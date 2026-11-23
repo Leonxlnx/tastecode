@@ -3,12 +3,10 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   ACCENT_KEY,
   BACKDROP_KEY,
-  GLASS_KEY,
   THEME_KEY,
   applyAccentPreference,
   applyBackdropPreference,
   applyFontPreference,
-  applyGlassPreference,
   applyTheme,
   colorSchemeForTheme,
   fontFamilyFromPreference,
@@ -19,7 +17,6 @@ import {
   FONT_KEY,
   readBackdropPreference,
   readFontPreference,
-  readGlassPreference,
   readThemePreference,
 } from './theme.js'
 
@@ -47,10 +44,9 @@ describe('preference readers', () => {
     localStorage.setItem(appearanceKey(FONT_KEY, 'light'), 'serif')
     localStorage.setItem(appearanceKey(ACCENT_KEY, 'dark'), '#abc')
     localStorage.setItem(appearanceKey(BACKDROP_KEY, 'light'), '#fff')
-    localStorage.setItem(appearanceKey(GLASS_KEY, 'dark'), '0')
     expect(readAppearancePreferences()).toEqual({
-      light: { font: 'serif', accent: 'ocean', backdrop: '#FFFFFF', glass: 35 },
-      dark: { font: 'inter', accent: '#AABBCC', backdrop: 'default', glass: 0 },
+      light: { font: 'serif', accent: 'ocean', backdrop: '#FFFFFF' },
+      dark: { font: 'inter', accent: '#AABBCC', backdrop: 'default' },
     })
   })
 
@@ -166,33 +162,5 @@ describe('font preference', () => {
     applyFontPreference('inter')
     expect(document.documentElement.dataset['font']).toBe('inter')
     expect(document.documentElement.style.getPropertyValue('--font-ui')).toBe('')
-  })
-})
-
-describe('glass preference', () => {
-  it('clamps to the readable 0-60 range and survives garbage', () => {
-    localStorage.setItem(GLASS_KEY, '95')
-    expect(readGlassPreference()).toBe(60)
-    localStorage.setItem(GLASS_KEY, '-10')
-    expect(readGlassPreference()).toBe(0)
-    localStorage.setItem(GLASS_KEY, 'opaque')
-    expect(readGlassPreference()).toBe(35)
-    localStorage.setItem(GLASS_KEY, '33.4')
-    expect(readGlassPreference()).toBe(33)
-  })
-
-  it('defaults to Medium when nothing is stored, and honors an explicit Off', () => {
-    localStorage.removeItem(GLASS_KEY)
-    expect(readGlassPreference()).toBe(35)
-    localStorage.setItem(GLASS_KEY, '0')
-    expect(readGlassPreference()).toBe(0)
-  })
-
-  it('applies as a data flag plus a 0-1 custom property', () => {
-    applyGlassPreference(40)
-    expect(document.documentElement.dataset['glass']).toBe('on')
-    expect(document.documentElement.style.getPropertyValue('--rail-glass')).toBe('0.4')
-    applyGlassPreference(0)
-    expect(document.documentElement.dataset['glass']).toBe('off')
   })
 })

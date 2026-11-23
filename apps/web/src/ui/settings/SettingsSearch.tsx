@@ -1,9 +1,5 @@
 import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from 'react'
-import {
-  readAppBackground,
-  subscribeAppBackground,
-  windowMaterialSupport,
-} from '../../app-background.js'
+import { readAppBackground, subscribeAppBackground } from '../../app-background.js'
 import { canNotifyChats, isDesktop } from '../../bridge.js'
 import type { Transport } from '../../transport.js'
 import { type Account, type ProviderStatus } from '@harness/contracts'
@@ -106,7 +102,6 @@ export function SettingsSearch(props: {
           fontSmoothing: props.fontSmoothing,
           backgroundMode: background.mode,
           backgroundImage: background.image !== undefined,
-          material: windowMaterialSupport() === 'material',
           backgroundEffort: backgroundOptions.effort,
           backgroundSpeed: backgroundOptions.speed,
         }) !== false,

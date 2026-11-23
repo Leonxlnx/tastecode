@@ -85,8 +85,8 @@ function renderSettings(
       themePreference="system"
       onThemePreferenceChange={() => {}}
       appearancePreferences={{
-        light: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
-        dark: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
+        light: { font: 'geist', accent: 'neutral', backdrop: 'default' },
+        dark: { font: 'geist', accent: 'neutral', backdrop: 'default' },
       }}
       onAppearancePreferenceChange={() => {}}
       showMacOSFontSmoothing={false}
@@ -238,7 +238,7 @@ describe('settings viewport layout', () => {
       within(details)
         .getAllByRole('combobox')
         .map((control) => control.getAttribute('aria-label')),
-    ).toEqual(['Interface font', 'Sidebar translucency'])
+    ).toEqual(['Interface font'])
     const accent = within(details).getByRole('button', { name: 'Accent palette: #4C9DFF' })
     expect(accent.textContent).toBe('Neutral')
     expect(within(details).getByRole('button', { name: 'Background: #0F0F0F' })).toBeTruthy()
@@ -250,8 +250,8 @@ describe('settings viewport layout', () => {
     renderSettings({
       overrides: {
         appearancePreferences: {
-          light: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
-          dark: { font: 'geist', accent: 'rose', backdrop: '#1B1A17', glass: 0 },
+          light: { font: 'geist', accent: 'neutral', backdrop: 'default' },
+          dark: { font: 'geist', accent: 'rose', backdrop: '#1B1A17' },
         },
         onAppearancePreferenceChange,
       },
@@ -670,7 +670,7 @@ describe('settings dialog keyboard behavior', () => {
     renderSettings({ onClose })
     const nestedControl = within(screen.getByRole('region', { name: 'Dark mode' })).getByRole(
       'combobox',
-      { name: 'Sidebar translucency' },
+      { name: 'Interface font' },
     )
     nestedControl.addEventListener('keydown', (event) => event.preventDefault())
 
@@ -1665,8 +1665,8 @@ describe('model settings', () => {
         themePreference="system"
         onThemePreferenceChange={() => {}}
         appearancePreferences={{
-          light: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
-          dark: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
+          light: { font: 'geist', accent: 'neutral', backdrop: 'default' },
+          dark: { font: 'geist', accent: 'neutral', backdrop: 'default' },
         }}
         onAppearancePreferenceChange={() => {}}
         showMacOSFontSmoothing={false}
@@ -1830,8 +1830,8 @@ describe('model settings', () => {
         themePreference="system"
         onThemePreferenceChange={() => {}}
         appearancePreferences={{
-          light: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
-          dark: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
+          light: { font: 'geist', accent: 'neutral', backdrop: 'default' },
+          dark: { font: 'geist', accent: 'neutral', backdrop: 'default' },
         }}
         onAppearancePreferenceChange={() => {}}
         showMacOSFontSmoothing={false}
@@ -1894,8 +1894,8 @@ describe('model settings', () => {
         themePreference="system"
         onThemePreferenceChange={() => {}}
         appearancePreferences={{
-          light: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
-          dark: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
+          light: { font: 'geist', accent: 'neutral', backdrop: 'default' },
+          dark: { font: 'geist', accent: 'neutral', backdrop: 'default' },
         }}
         onAppearancePreferenceChange={() => {}}
         showMacOSFontSmoothing={false}
@@ -2107,8 +2107,8 @@ describe('provider settings', () => {
         themePreference="system"
         onThemePreferenceChange={() => {}}
         appearancePreferences={{
-          light: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
-          dark: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
+          light: { font: 'geist', accent: 'neutral', backdrop: 'default' },
+          dark: { font: 'geist', accent: 'neutral', backdrop: 'default' },
         }}
         onAppearancePreferenceChange={() => {}}
         showMacOSFontSmoothing={false}
@@ -2228,8 +2228,8 @@ describe('provider settings', () => {
         themePreference="system"
         onThemePreferenceChange={() => {}}
         appearancePreferences={{
-          light: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
-          dark: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
+          light: { font: 'geist', accent: 'neutral', backdrop: 'default' },
+          dark: { font: 'geist', accent: 'neutral', backdrop: 'default' },
         }}
         onAppearancePreferenceChange={() => {}}
         showMacOSFontSmoothing={false}
@@ -2387,8 +2387,8 @@ describe('provider settings', () => {
         themePreference="system"
         onThemePreferenceChange={() => {}}
         appearancePreferences={{
-          light: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
-          dark: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
+          light: { font: 'geist', accent: 'neutral', backdrop: 'default' },
+          dark: { font: 'geist', accent: 'neutral', backdrop: 'default' },
         }}
         onAppearancePreferenceChange={() => {}}
         showMacOSFontSmoothing={false}

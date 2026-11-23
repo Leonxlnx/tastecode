@@ -315,20 +315,6 @@ const ACCENT_OPTIONS = [
   { value: 'lavender', label: 'Lavender' },
 ] as const satisfies ReadonlyArray<{ value: AccentPreference; label: string }>
 
-/** Stepped, not a raw range: four honest strengths beat 13 near-identical
- *  stops, and the picker matches the other appearance choices. */
-const GLASS_OPTIONS = [
-  { value: 0, label: 'Off' },
-  { value: 20, label: 'Subtle' },
-  { value: 35, label: 'Medium' },
-  { value: 50, label: 'Strong' },
-] as const satisfies ReadonlyArray<{ value: number; label: string }>
-
-const GLASS_SELECT_OPTIONS = GLASS_OPTIONS.map((option) => ({
-  value: String(option.value),
-  label: option.label,
-}))
-
 const BACKDROP_OPTIONS = [
   { value: 'default', label: 'Graphite' },
   { value: 'slate', label: 'Slate' },
@@ -2443,12 +2429,6 @@ function AppearanceEditor(props: {
         .map((option) => ({ ...option, group: 'Installed' })),
     ].map((option) => ({ ...option, sampleFont: fontFamilyStack(option.value) }))
   }, [installedFontFamilies, props.preference.font])
-  const selectedGlass = GLASS_OPTIONS.reduce((best, candidate) =>
-    Math.abs(candidate.value - props.preference.glass) <
-    Math.abs(best.value - props.preference.glass)
-      ? candidate
-      : best,
-  )
   const light = (backdropColorScheme(props.preference.backdrop) ?? props.mode) === 'light'
   const title = props.mode === 'light' ? 'Light mode' : 'Dark mode'
 
@@ -2499,19 +2479,6 @@ function AppearanceEditor(props: {
           loadingMessage={installedFontFamilies === undefined ? 'Loading fonts…' : undefined}
           search={FONT_SEARCH}
           onChange={(font) => props.onChange({ font })}
-        />
-      </SettingsRow>
-      <SettingsRow
-        searchId={`appearance:${props.mode}:sidebar-translucency`}
-        name="Sidebar translucency"
-      >
-        <AppSelect
-          className="set-select--inline"
-          ariaLabel="Sidebar translucency"
-          align="right"
-          value={String(selectedGlass.value)}
-          options={GLASS_SELECT_OPTIONS}
-          onChange={(value) => props.onChange({ glass: Number(value) })}
         />
       </SettingsRow>
     </SettingsSection>

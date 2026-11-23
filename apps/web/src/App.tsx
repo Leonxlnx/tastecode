@@ -289,13 +289,11 @@ import {
   applyAccentPreference,
   applyBackdropPreference,
   applyFontPreference,
-  applyGlassPreference,
   applyTheme,
   BACKDROP_KEY,
   colorSchemeForTheme,
   DARK_THEME_QUERY,
   FONT_KEY,
-  GLASS_KEY,
   appearanceKey,
   readAppearancePreferences,
   type AppearancePreference,
@@ -1348,7 +1346,6 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     font: fontPreference,
     accent: accentPreference,
     backdrop: backdropPreference,
-    glass: sidebarGlass,
   } = appearancePreferences[appearanceMode]
   const updateAppearancePreference = useCallback(
     (mode: Theme, updates: Partial<AppearancePreference>) => {
@@ -1947,21 +1944,10 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     appearancePreferences.dark.backdrop,
   )
 
-  useLayoutEffect(() => {
-    applyGlassPreference(sidebarGlass)
-  }, [sidebarGlass])
-  usePersistedSettingChange(
-    appearanceKey(GLASS_KEY, 'light'),
-    String(appearancePreferences.light.glass),
-  )
-  usePersistedSettingChange(
-    appearanceKey(GLASS_KEY, 'dark'),
-    String(appearancePreferences.dark.glass),
-  )
-  // After the theme, backdrop and glass above have reached the document.
+  // After the theme and backdrop above have reached the document.
   useWindowChrome(
     theme,
-    `${backdropPreference}|${sidebarGlass}|${settingsOpen}|${onboardingMounted}|${providerLoginTerminal !== undefined}`,
+    `${backdropPreference}|${settingsOpen}|${onboardingMounted}|${providerLoginTerminal !== undefined}`,
   )
 
   useEffect(() => {

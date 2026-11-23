@@ -17,7 +17,6 @@ export type AppearancePreference = {
   font: FontPreference
   accent: AccentPreference
   backdrop: BackdropPreference
-  glass: number
 }
 export type AppearancePreferences = {
   light: AppearancePreference
@@ -37,7 +36,6 @@ export function readAppearancePreferences(): AppearancePreferences {
     font: readFontPreference(theme),
     accent: readAccentPreference(theme),
     backdrop: readBackdropPreference(theme),
-    glass: readGlassPreference(theme),
   })
   return { light: read('light'), dark: read('dark') }
 }
@@ -56,10 +54,6 @@ export const THEME_KEY = 'harness.theme'
 export const FONT_KEY = 'harness.font'
 export const ACCENT_KEY = 'harness.accent'
 export const BACKDROP_KEY = 'harness.backdrop'
-// v2: the default changed from Off to Medium. The v1 key is deliberately
-// abandoned — every install under the old default had "0" auto-written on
-// mount, which would pin the new default to Off forever.
-export const GLASS_KEY = 'harness.sidebarGlass2'
 export const DARK_THEME_QUERY = '(prefers-color-scheme: dark)'
 const LOCAL_FONT_PREFIX = 'local:'
 const MAX_LOCAL_FONT_FAMILY_LENGTH = 256
@@ -182,22 +176,4 @@ export function applyBackdropPreference(backdrop: BackdropPreference): void {
   root.dataset.backdrop = custom ? 'custom' : backdrop
   if (custom) root.style.setProperty('--custom-backdrop', custom)
   else root.style.removeProperty('--custom-backdrop')
-}
-
-/**
- * Sidebar translucency in percent, 0 (opaque) to 60 — anything above that
- * makes text sit on too little contrast to read comfortably. Defaults to
- * Medium (35): the glass is meant to be seen, not discovered in a submenu.
- */
-export function readGlassPreference(theme?: Theme): number {
-  const raw = readAppearanceValue(GLASS_KEY, theme)
-  if (raw === null || raw === '') return 35
-  const stored = Number(raw)
-  return Number.isFinite(stored) ? Math.min(60, Math.max(0, Math.round(stored))) : 35
-}
-
-export function applyGlassPreference(glass: number): void {
-  const root = document.documentElement
-  root.dataset.glass = glass > 0 ? 'on' : 'off'
-  root.style.setProperty('--rail-glass', String(glass / 100))
 }

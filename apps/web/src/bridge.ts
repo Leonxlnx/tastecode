@@ -44,7 +44,6 @@ type Bridge = {
   setTheme: (preference: AppThemePreference) => Promise<void>
   setWindowChrome?: (chrome: WindowChrome) => Promise<void>
   getWindowMaterialSupport?: () => Promise<WindowMaterialSupport>
-  setWindowMaterial?: (material: WindowMaterial) => Promise<void>
   prepareHaptics?: () => void
   performHaptic?: (pattern: NativeHapticPattern) => void
   capturePreview: (request: PreviewCaptureRequest) => Promise<PreviewCaptureResult>
@@ -374,8 +373,6 @@ export function setDesktopWindowChrome(chrome: WindowChrome): Promise<void> {
  * Mirrors apps/desktop/src/window-material.ts.
  */
 export type WindowMaterialSupport = 'material' | 'vibrancy' | 'none'
-/** The Windows 11 backdrop: Acrylic blurs what is behind, Mica tints the wallpaper. */
-export type WindowMaterial = 'acrylic' | 'mica'
 
 export async function desktopWindowMaterialSupport(): Promise<WindowMaterialSupport> {
   try {
@@ -384,10 +381,6 @@ export async function desktopWindowMaterialSupport(): Promise<WindowMaterialSupp
   } catch {
     return 'none'
   }
-}
-
-export function setDesktopWindowMaterial(material: WindowMaterial): Promise<void> {
-  return bridge?.setWindowMaterial?.(material) ?? Promise.resolve()
 }
 
 export function prepareNativeHaptics(): void {

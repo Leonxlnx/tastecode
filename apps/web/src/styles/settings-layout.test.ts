@@ -297,8 +297,8 @@ describe('settings viewport CSS', () => {
     expect(tuningCss).not.toMatch(/\.menutrigger\.provider-tune__trigger \{/)
     expect(settingsCss).not.toMatch(/\.provider-form__select \{[^}]*height:/s)
     expect(settingsSource).not.toContain('appearance-select')
-    // Appearance's font and translucency, Background work's model, effort and speed.
-    expect(settingsSource.match(/className="set-select--inline"/g)).toHaveLength(5)
+    // Appearance's font, Background work's model, effort and speed.
+    expect(settingsSource.match(/className="set-select--inline"/g)).toHaveLength(4)
     expect(settingsCss).not.toMatch(/background-model-settings|settings__select/)
   })
 

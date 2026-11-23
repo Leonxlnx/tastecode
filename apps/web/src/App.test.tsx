@@ -10326,7 +10326,6 @@ describe('new chats', () => {
       ['harness.font', 'system'],
       ['harness.accent', 'ocean'],
       ['harness.backdrop', 'slate'],
-      ['harness.sidebarGlass2', '42'],
       ['harness.macosFontSmoothing', 'false'],
       ['harness.terminal.open', 'false'],
       ['harness.terminal.height', '320'],
@@ -10526,8 +10525,6 @@ describe('new chats', () => {
     localStorage.setItem('harness.accent.dark', 'ocean')
     localStorage.setItem('harness.backdrop.light', '#FFFFFF')
     localStorage.setItem('harness.backdrop.dark', '#111111')
-    localStorage.setItem('harness.sidebarGlass2.light', '0')
-    localStorage.setItem('harness.sidebarGlass2.dark', '50')
     const first = render(<App />)
     openSettings()
     fireEvent.click(await screen.findByRole('button', { name: 'Appearance' }))
@@ -10538,12 +10535,10 @@ describe('new chats', () => {
     expect(document.documentElement.dataset.font).toBe('system')
     expect(document.documentElement.dataset.accent).toBe('forest')
     expect(document.documentElement.style.getPropertyValue('--custom-backdrop')).toBe('#FFFFFF')
-    expect(document.documentElement.dataset.glass).toBe('off')
     fireEvent.click(screen.getByRole('radio', { name: 'Dark' }))
     expect(document.documentElement.dataset.font).toBe('inter')
     expect(document.documentElement.dataset.accent).toBe('ocean')
     expect(document.documentElement.style.getPropertyValue('--custom-backdrop')).toBe('#111111')
-    expect(document.documentElement.style.getPropertyValue('--rail-glass')).toBe('0.5')
     first.unmount()
     render(<App />)
     expect(document.documentElement.dataset.font).toBe('inter')
@@ -10552,7 +10547,6 @@ describe('new chats', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Light' }))
     expect(document.documentElement.dataset.font).toBe('system')
     expect(document.documentElement.dataset.accent).toBe('forest')
-    expect(document.documentElement.dataset.glass).toBe('off')
   })
 
   it('persists the selected interface font', async () => {
