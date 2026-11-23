@@ -33,6 +33,7 @@ import type {
 } from '@harness/contracts'
 import { DEFAULT_ACCOUNT_ID } from '@harness/contracts'
 import {
+  appUpdateState,
   isDesktop,
   isMacOS,
   onNativeMenuAction,
@@ -40,6 +41,7 @@ import {
   ownServerToken,
   pickFolder,
   reportStartupMilestone,
+  setAppUpdateWindow,
   setDesktopTheme,
   syncNativeMenuShortcuts,
 } from './bridge.js'
@@ -64,7 +66,12 @@ import {
 import { sliceCodeUnits } from './slice-code-units.js'
 import { readTerminalPlacement, subscribeTerminalPlacement } from './terminal-placement.js'
 import { useChatNotifications } from './use-chat-notifications.js'
-import { useAppUpdateInstallGate } from './app-update-install.js'
+import {
+  appUpdateInstallState,
+  chatCount,
+  subscribeAppUpdateInstall,
+  useAppUpdateInstallGate,
+} from './app-update-install.js'
 import { ProviderUpdateNotice } from './ui/ProviderUpdates.js'
 import { AppUpdateToast } from './ui/AppUpdateToast.js'
 import { NoticeBody } from './ui/Notice.js'
@@ -6619,6 +6626,50 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   useChatNotifications(projects, projectsStatus === 'ready', openNotifiedChat)
   // An app update waits for running chats instead of cutting them off.
   useAppUpdateInstallGate(transport, projects, projectsStatus === 'ready')
+  useEffect(() => {
+    if (!isDesktop) return
+    let active = false
+    let version: string | undefined
+    const sync = () => {
+      const install = appUpdateInstallState()
+      if (install.phase === 'stopping' || install.phase === 'installing') {
+        active = true
+        const show = (ver?: string) =>
+          setAppUpdateWindow({
+            ...(ver ? { version: ver } : {}),
+            status:
+              install.phase === 'stopping'
+                ? `Stopping ${chatCount(install.running)}…`
+                : 'Restarting TasteCode…',
+            progress: install.phase === 'stopping' ? 76 : 82,
+          })
+        show(version)
+        if (!version) {
+          void appUpdateState()
+            .then((next) => {
+              version = next.version
+              const current = appUpdateInstallState()
+              if (current.phase === 'stopping' || current.phase === 'installing') {
+                setAppUpdateWindow({
+                  ...(version ? { version } : {}),
+                  status:
+                    current.phase === 'stopping'
+                      ? `Stopping ${chatCount(current.running)}…`
+                      : 'Restarting TasteCode…',
+                  progress: current.phase === 'stopping' ? 76 : 82,
+                })
+              }
+            })
+            .catch(() => {})
+        }
+      } else if (active) {
+        active = false
+        version = undefined
+        setAppUpdateWindow(null)
+      }
+    }
+    return subscribeAppUpdateInstall(sync)
+  }, [])
   // The pull request the header chip asked the surface to open with.
   const [pullRequestFocus, setPullRequestFocus] = useState<PullRequestTarget>()
   const openPullRequests = useCallback(() => {

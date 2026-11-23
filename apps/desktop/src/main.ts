@@ -45,6 +45,7 @@ import {
   type AppUpdateController,
   type AppUpdateState,
 } from './app-updater.js'
+import type { UpdateProgressWindowController, UpdateWindowState } from './update-window.js'
 import { createApplicationMenuTemplate } from './app-menu.js'
 import { badgeBitmap, badgeDescription } from './attention-badge.js'
 import { ChatNotifier, type ShownNotification } from './chat-notifier.js'
@@ -306,6 +307,46 @@ function showServerFailureNotice(): void {
 }
 let diagnostics: LocalDiagnostics | undefined
 let appUpdater: AppUpdateController | undefined
+let updateProgressWindow: UpdateProgressWindowController | undefined
+let loadingUpdateWindow: Promise<typeof import('./update-window.js')> | undefined
+/** Pending state while the update window module loads lazily. */
+let pendingUpdateWindowState: UpdateWindowState | null | undefined
+let userTriggeredUpdate = false
+let installingUpdate = false
+let updateWindowDismissed = false
+
+function loadUpdateWindowModule(): Promise<typeof import('./update-window.js')> {
+  loadingUpdateWindow ??= import('./update-window.js')
+  return loadingUpdateWindow
+}
+
+function showUpdateWindow(state: UpdateWindowState): void {
+  pendingUpdateWindowState = state
+  if (updateProgressWindow) {
+    updateProgressWindow.show(state)
+    return
+  }
+  void loadUpdateWindowModule()
+    .then((mod) => {
+      if (pendingUpdateWindowState === null || appIsQuitting) return
+      updateProgressWindow ??= mod.createUpdateProgressWindow({
+        iconPath: productIconPath,
+        anchorWindow: () => mainWindow,
+        onUserClose: () => {
+          if (!installingUpdate) updateWindowDismissed = true
+        },
+      })
+      if (pendingUpdateWindowState) updateProgressWindow.show(pendingUpdateWindowState)
+    })
+    .catch((error) => {
+      console.warn('[desktop] failed to open update window:', error)
+    })
+}
+
+function hideUpdateWindow(): void {
+  pendingUpdateWindowState = null
+  updateProgressWindow?.hide()
+}
 /** Chats with a running turn, as the main window's page last reported them. */
 let runningAgents = 0
 let waitingForUpdateCleanup = false
@@ -728,6 +769,7 @@ function createWindow(): void {
       chatNotifier.pageReplaced()
       // A reload during shortcut recording must not leave accelerators off.
       window.webContents.setIgnoreMenuShortcuts(false)
+      if (!installingUpdate) hideUpdateWindow()
     },
     isQuitting: () => appIsQuitting,
     onRepeatedCrash: () => {
@@ -821,7 +863,10 @@ function rendererIndexPath(): string {
 }
 
 function appWindows(): BrowserWindow[] {
-  return BrowserWindow.getAllWindows().filter((window) => !captureWindows.has(window))
+  const updaterWin = updateProgressWindow?.window()
+  return BrowserWindow.getAllWindows().filter(
+    (window) => !captureWindows.has(window) && window !== updaterWin,
+  )
 }
 
 function showMainWindow(): void {
@@ -988,12 +1033,44 @@ ipcMain.handle('harness:getUpdateState', (event): AppUpdateState => {
 
 ipcMain.handle('harness:checkForUpdates', (event) => {
   requireOwnRenderer(event.sender)
+  userTriggeredUpdate = true
+  updateWindowDismissed = false
   return appUpdater?.check()
 })
 
 ipcMain.handle('harness:installUpdate', (event) => {
   requireOwnRenderer(event.sender)
-  return appUpdater?.install() ?? false
+  const current = appUpdater?.state()
+  installingUpdate = true
+  updateWindowDismissed = false
+  showUpdateWindow({
+    ...(current?.version ? { version: current.version } : {}),
+    status: 'Restarting TasteCode…',
+    progress: 82,
+  })
+  const started = appUpdater?.install() ?? false
+  if (!started) {
+    installingUpdate = false
+    hideUpdateWindow()
+  }
+  return started
+})
+
+ipcMain.on('harness:setUpdateWindow', (event, value: unknown) => {
+  if (!isOwnRenderer(event.sender) || installingUpdate) return
+  if (value === null) {
+    hideUpdateWindow()
+    return
+  }
+  void loadUpdateWindowModule()
+    .then((mod) => {
+      if (installingUpdate) return
+      const parsed = mod.parseUpdateWindowState(value)
+      if (parsed === undefined) return
+      if (parsed === null) hideUpdateWindow()
+      else showUpdateWindow(parsed)
+    })
+    .catch(() => {})
 })
 
 // Sent after every sidebar status change. Only the main window's page reports;
@@ -1341,6 +1418,8 @@ if (ownsSingleInstance) {
     chatNotifier.dispose()
     appUpdater?.dispose()
     appUpdater = undefined
+    updateProgressWindow?.dispose()
+    updateProgressWindow = undefined
     macOSHaptics.stop()
     void serverSupervisor?.stop()
     serverSupervisor = undefined
@@ -1375,6 +1454,26 @@ if (ownsSingleInstance) {
     appUpdater.subscribe((state) => {
       const window = mainWindow
       if (window && !window.isDestroyed()) window.webContents.send('harness:updateState', state)
+      if (installingUpdate) return
+      if (state.status === 'downloading' || state.status === 'preparing') {
+        if (!userTriggeredUpdate || updateWindowDismissed) return
+        void loadUpdateWindowModule()
+          .then((mod) => {
+            if (installingUpdate || !userTriggeredUpdate || updateWindowDismissed) return
+            const next = mod.updateWindowStateFromAppUpdate(state)
+            if (next) showUpdateWindow(next)
+          })
+          .catch(() => {})
+      } else if (
+        state.status === 'ready' ||
+        state.status === 'current' ||
+        state.status === 'error' ||
+        state.status === 'idle'
+      ) {
+        userTriggeredUpdate = false
+        updateWindowDismissed = false
+        hideUpdateWindow()
+      }
     })
     appUpdater.start()
     powerMonitor.on('resume', () => appUpdater?.resume())

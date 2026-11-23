@@ -121,6 +121,7 @@ import {
   onAppUpdateState,
   openLocalDiagnostics,
   setLocalDiagnosticsEnabled,
+  setAppUpdateWindow,
   simulateAppUpdate,
   writeClipboardText,
   type AppUpdateState,
@@ -807,29 +808,57 @@ const UPDATE_SIMULATIONS = [
 
 function AppUpdateSimulationRow() {
   const [running, setRunning] = useState(() => simulatedAppUpdate() !== undefined)
+  const [previewingWindow, setPreviewingWindow] = useState(false)
   useEffect(() => onSimulatedAppUpdate((state) => setRunning(state !== undefined)), [])
+
+  const previewWindow = async () => {
+    const current = await appUpdateState()
+    const version =
+      current.version ??
+      (current.currentVersion && current.currentVersion !== 'pre-release'
+        ? current.currentVersion
+        : '0.5.2')
+    setPreviewingWindow(true)
+    setAppUpdateWindow({
+      version,
+      status: 'Restarting TasteCode…',
+      progress: 80,
+    })
+  }
 
   return (
     <SettingsRow
       searchId="debug-app-update"
       name="Simulate app update"
-      note="Plays a fake release through the sidebar button and About. Nothing is downloaded; restarting reloads the window."
+      note="Plays a fake release through the sidebar button, updater window, and About. Nothing is downloaded; restarting reloads the window."
     >
       {UPDATE_SIMULATIONS.map(({ scenario, label }) => (
         <button
           key={scenario}
           className="set-button"
           type="button"
-          onClick={() => void simulateAppUpdate(scenario)}
+          onClick={() => {
+            setPreviewingWindow(false)
+            void simulateAppUpdate(scenario)
+          }}
         >
           {label}
         </button>
       ))}
+      {isDesktop ? (
+        <button className="set-button" type="button" onClick={() => void previewWindow()}>
+          Preview window
+        </button>
+      ) : null}
       <button
         className="set-button"
         type="button"
-        disabled={!running}
-        onClick={stopAppUpdateSimulation}
+        disabled={!running && !previewingWindow}
+        onClick={() => {
+          setPreviewingWindow(false)
+          setAppUpdateWindow(null)
+          stopAppUpdateSimulation()
+        }}
       >
         Stop
       </button>
