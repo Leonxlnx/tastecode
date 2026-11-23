@@ -39,8 +39,8 @@ describe('chat column', () => {
   it('defines one gutter and one text inset next to the chat width', () => {
     expect(tokensCss).toContain('--chat-w: 808px;')
     expect(tokensCss).toContain('--chat-gutter: 24px;')
-    // 1px prompt border + the textarea's 16px padding.
-    expect(tokensCss).toContain('--chat-text-inset: 17px;')
+    // 1px prompt border + the textarea's 14px padding.
+    expect(tokensCss).toContain('--chat-text-inset: 15px;')
   })
 
   it('sizes the transcript and its skeleton as the prompt bar text box', () => {

@@ -1218,7 +1218,7 @@
   grid-template-rows: minmax(0, 1fr);
   min-height: 0;
   min-width: 0;
-  --composer-overlay-height: 120px;
+  --composer-overlay-height: 116px;
 }
 
 .stage__conversation.is-new-session {
@@ -2333,7 +2333,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 9px 8px;
+  padding: 4px 9px 9px;
   /* Never wraps. Send has to stay on the row at every width, so the labels in
      the middle shrink and truncate instead. */
   flex-wrap: nowrap;
@@ -2360,7 +2360,7 @@
 .composer__dictation-options-content {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
   width: max-content;
 }
 
@@ -2446,6 +2446,7 @@
   border: 1px solid transparent;
   box-shadow: none;
   transition:
+    background-color var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out),
     box-shadow var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out);
@@ -2465,17 +2466,36 @@
 /* Scoped under .tools so these outrank the later generic .menutrigger
    radius/padding, which ties on bare class specificity and would win. */
 .tools .composer__add {
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
+  justify-content: center;
+  padding: 0;
+  background: var(--composer-add-bg);
+  border-radius: var(--r-circle);
+}
+
+.tools :is(.composer__permission, .composer__design) {
+  min-height: 28px;
   justify-content: center;
   padding: 0;
   border-radius: var(--r-xl);
 }
 
-.tools :is(.composer__permission, .composer__design) {
-  min-height: 32px;
-  padding: 4px 11px;
-  border-radius: var(--r-xl);
+/* Permission and Design are icon squares the size of Add at every width: the
+   bar stays quiet, and their names live in the tooltip and the menu. */
+.tools .composer__permission,
+.tools .composer__design-button-beam {
+  width: var(--composer-control, 28px);
+}
+
+.tools .composer__design {
+  width: 100%;
+}
+
+/* The permission icon is an IconMorph span, so only the label goes. */
+.composer__permission .tool > span:not(.icon-morph),
+.composer__design > span {
+  display: none;
 }
 
 .tools .composer__permission .tool,
@@ -2484,22 +2504,23 @@
 }
 
 .tools .menutrigger--model-selector {
-  min-height: 32px;
-  padding: 4px 12px;
+  min-height: 28px;
+  padding: 2px 10px;
   border-radius: var(--r-xl);
 }
 
 .composer-voice-button {
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   border-radius: var(--r-circle);
 }
 
 .tools :is(.composer__add, .composer__permission) .tool:not(.tool--review):not(.tool--danger),
 .tools :is(.composer__add, .composer__permission) .tool:not(.tool--review):not(.tool--danger) svg,
 .tools .composer__design:not(.is-active),
-.tools .composer__design:not(.is-active) svg {
-  color: color-mix(in srgb, var(--text) 55%, var(--text-2));
+.tools .composer__design:not(.is-active) svg,
+.tools .model-selector__trigger-model {
+  color: var(--composer-ink);
 }
 
 @property --composer-permission-ink {
@@ -2512,7 +2533,7 @@
    snapping ahead of it. The ink moves through a registered property so the
    hover, which sets `color` directly, stays instant. */
 .tools .composer__permission .tool {
-  --composer-permission-ink: color-mix(in srgb, var(--text) 55%, var(--text-2));
+  --composer-permission-ink: var(--composer-ink);
   transition: --composer-permission-ink var(--dur-slow) var(--ease-in-out);
 }
 
@@ -3099,8 +3120,8 @@
 }
 
 .icon-btn.composer-voice-button {
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   margin-left: 2px;
   background: none;
   border: 0;
@@ -3127,9 +3148,17 @@
     box-shadow: none;
   }
 
+  .tools .composer__add:hover:not(:disabled) {
+    background: var(--composer-add-bg-hover);
+  }
+
   /* Hover inks the label like every other chip instead of fading it. */
   .tools .composer__design:hover:not(:disabled),
   .tools .composer__design:hover:not(:disabled) svg {
+    color: var(--text);
+  }
+
+  .tools .menutrigger--model-selector:hover:not(:disabled) .model-selector__trigger-model {
     color: var(--text);
   }
 
@@ -3170,8 +3199,8 @@
 
 .composer__send-beam {
   display: grid;
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   flex: none;
   margin-left: 2px;
   border-radius: var(--r-circle);
@@ -3181,8 +3210,8 @@
   position: relative;
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   flex: none;
   background: var(--composer-orb);
   border: 0;
@@ -3207,6 +3236,13 @@
   box-shadow: none;
   color: var(--text-3);
   cursor: default;
+}
+
+/* Nothing to send yet: the same disc, dimmed, so the bar keeps its one light
+   spot on the right instead of a second dark circle mirroring Add. */
+.orb:disabled:not(.orb--stop) {
+  background: color-mix(in srgb, var(--composer-orb) 34%, var(--composer-surface));
+  color: var(--composer-on-orb);
 }
 
 .orb--stop {
@@ -3284,36 +3320,11 @@
 
 /* ---------- empty & notice ---------- */
 
-/* Icon-only chips: squares the size of Add, one gap between every control. */
+/* A narrow pane only tightens the row. */
 @container chat-stage (max-width: 620px) {
-  .tools,
-  .composer__dictation-options-content {
-    gap: 6px;
-  }
-
   .tools {
+    gap: 6px;
     padding-inline: 6px;
-  }
-
-  .tools .composer__permission,
-  .tools .composer__design-button-beam {
-    width: var(--composer-control, 32px);
-  }
-
-  .tools .composer__permission,
-  .tools .composer__design {
-    justify-content: center;
-    padding-inline: 0;
-  }
-
-  .tools .composer__design {
-    width: 100%;
-  }
-
-  /* The permission icon is an IconMorph span, so only the label goes. */
-  .composer__permission .tool > span:not(.icon-morph),
-  .composer__design > span {
-    display: none;
   }
 }
 
@@ -3590,19 +3601,5 @@
   .proj__head .dots {
     opacity: 1;
     pointer-events: auto;
-  }
-}
-
-@media (max-width: 520px) {
-  /* Below this width the pill labels cannot sit next to the model picker
-     and still fit one line. Keep the icons (their aria-labels stay intact)
-     so the whole rail reads left to right at any phone width. */
-  .tools .composer__permission .tool > span:not(.icon-morph),
-  .tools .composer__design > span {
-    display: none;
-  }
-
-  .tools :is(.composer__permission, .composer__design) {
-    padding: 5px 9px;
   }
 }

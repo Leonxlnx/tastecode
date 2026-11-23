@@ -51,7 +51,7 @@ const componentSources = collectFiles(sourceDirectory, '.tsx')
   .join('\n')
 
 describe('radius system', () => {
-  it('tunes every corner by eye against the prompt bar and its 32px controls', () => {
+  it('tunes every corner by eye against the prompt bar and its 28px controls', () => {
     expect(tokensCss).toContain('--r-xs: 2px;')
     expect(tokensCss).toContain('--r-sm: 5px;')
     expect(tokensCss).toContain('--r-md: 8px;')
@@ -79,8 +79,12 @@ describe('radius system', () => {
     expect(tokensCss).toContain('--r-composer: var(--r-2xl);')
     expect(appCss).toMatch(/\.composer__box \{[^}]*border-radius: var\(--r-composer\)/s)
     expect(appCss).toMatch(/\.composer__prompt \{[^}]*border-radius: var\(--r-composer\)/s)
+    // Attach is a small filled disc; the labelled chips keep the 10px corner.
     expect(appCss).toMatch(
-      /\.tools \.composer__add \{[^}]*height: 32px;[^}]*border-radius: var\(--r-xl\)/s,
+      /\.tools \.composer__add \{[^}]*height: 28px;[^}]*border-radius: var\(--r-circle\)/s,
+    )
+    expect(appCss).toMatch(
+      /\.tools :is\(\.composer__permission, \.composer__design\) \{[^}]*min-height: 28px;[^}]*border-radius: var\(--r-xl\)/s,
     )
     expect(appCss).toMatch(/\.icon-btn\.titlebar__toggle \{[^}]*border-radius: var\(--r-md\);/s)
     expect(appCss).toMatch(/\.stage \{[^}]*border-top-left-radius: var\(--r-lg\)/s)

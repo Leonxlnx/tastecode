@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 const css = readFileSync(new URL('./app.css', import.meta.url), 'utf8')
+const tokensCss = readFileSync(new URL('./tokens.css', import.meta.url), 'utf8')
 const workspacePanelCss = readFileSync(
   new URL('../ui/workspace-panel.css', import.meta.url),
   'utf8',
@@ -30,6 +31,11 @@ describe('top-bar tool spacing', () => {
     expect(content).toContain('gap: 6px;')
     expect(rule(css, '.composer__shelf .shelf-control:hover:not(:disabled)')).toContain(
       'box-shadow: none;',
+    )
+    // The shelf's ::after and the queue tuck behind the prompt's top corners, so
+    // --composer-surface must stay opaque or they bleed through as a seam.
+    expect(tokensCss).toContain(
+      '--composer-surface: color-mix(in srgb, var(--bg-prompt) 92%, var(--bg));',
     )
   })
 

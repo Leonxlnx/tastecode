@@ -16,6 +16,7 @@ import type { ApprovalMode, ProviderId, QueuedTurn, Usage } from '@harness/contr
 import type { ModelChoice } from '../model-catalog.js'
 import {
   IconArrowUp as ArrowUp,
+  IconChevronDown as ChevronDown,
   IconCornerDownRight as CornerDownRight,
   IconFile as FileIcon,
   IconFolder as Folder,
@@ -88,6 +89,7 @@ import { ModelSearchField } from './ModelSearchField.js'
 import { ComposerErrors, useComposerError, type ComposerError } from './ComposerErrors.js'
 import { Skeleton, SkeletonRows, SkeletonStatus } from './Skeleton.js'
 import { droppedFilePath } from './composer-dropped-file.js'
+import '../styles/composer-context.css'
 
 const loadResourcePicker = () => import('./ComposerResourcePicker.js')
 const ComposerResourcePicker = lazy(() =>
@@ -2075,11 +2077,159 @@ function ComposerComponent(props: {
             </div>
           ) : null}
 
+          {/* Project, branch and workspace mode float above the prompt card as plain
+              labels. They come before the notices so a notice still docks onto
+              the card itself. */}
+          {props.newSession ? (
+            <div className="composer__shelf composer__shelf--context">
+              <Menu
+                label="Choose project"
+                drop="down"
+                triggerClassName="shelf-control shelf-control--project"
+                panelClassName="menu--compact menu--project-picker"
+                trigger={() => (
+                  <span className="shelf-control__content">
+                    {props.projectName === undefined && props.projectsLoading ? (
+                      <Skeleton className="skeleton-group" width={56} height={9} />
+                    ) : (
+                      <span>{props.projectName ?? 'Choose project'}</span>
+                    )}
+                    <ChevronDown
+                      className="shelf-control__chevron"
+                      size={16}
+                      stroke={1.5}
+                      aria-hidden
+                    />
+                  </span>
+                )}
+              >
+                {(close) => (
+                  <>
+                    {props.projects.map((project) => (
+                      <MenuItem
+                        key={project.path}
+                        title={project.name ?? basename(project.path)}
+                        icon={<Folder size={14} aria-hidden />}
+                        detail={project.path}
+                        active={project.path === props.projectPath}
+                        onClick={() => {
+                          props.onProjectChange(project.path)
+                          close()
+                        }}
+                      />
+                    ))}
+                    {/* With no project yet the list was empty, and no folder could be chosen here (#2194). */}
+                    <MenuItem
+                      title="New project"
+                      icon={<FolderPlus size={14} aria-hidden />}
+                      onClick={() => {
+                        close()
+                        props.onAddProject()
+                      }}
+                    />
+                  </>
+                )}
+              </Menu>
+
+              {props.branches.length > 0 ? (
+                <Menu
+                  label="Choose branch"
+                  drop="down"
+                  triggerClassName="shelf-control shelf-control--branch"
+                  panelRole="dialog"
+                  panelLabel="Choose branch"
+                  panelClassName="branch-menu"
+                  onOpen={props.onBranchMenuOpen}
+                  trigger={() => (
+                    <span className="shelf-control__content">
+                      <span>{props.branch ?? 'No branch'}</span>
+                      <ChevronDown
+                        className="shelf-control__chevron"
+                        size={16}
+                        stroke={1.5}
+                        aria-hidden
+                      />
+                    </span>
+                  )}
+                >
+                  {(close) => (
+                    <BranchMenu
+                      branches={props.branches}
+                      activeBranch={props.branch}
+                      onSelect={(branch) => {
+                        props.onBranchChange(branch)
+                        close()
+                      }}
+                    />
+                  )}
+                </Menu>
+              ) : props.branchesLoading ? (
+                <SkeletonStatus
+                  label="Loading branches"
+                  className="menutrigger shelf-control shelf-control--branch composer-skeleton-branch"
+                >
+                  <span className="shelf-control__content">
+                    <Skeleton width={64} height={9} />
+                  </span>
+                </SkeletonStatus>
+              ) : null}
+
+              <Menu
+                label="Workspace mode"
+                drop="down"
+                triggerClassName="shelf-control shelf-control--mode"
+                panelClassName="menu--compact menu--mode"
+                shortcutAria={shortcutAria(keybindings.toggleIsolatedSession)}
+                trigger={() => (
+                  <span className="shelf-control__content">
+                    <IconMorph active={props.isolate ? 1 : 0}>
+                      <Laptop size={15} aria-hidden />
+                      <GitBranch size={15} aria-hidden />
+                    </IconMorph>
+                    <span>{props.isolate ? 'Isolated' : 'Local'}</span>
+                    <ChevronDown
+                      className="shelf-control__chevron"
+                      size={16}
+                      stroke={1.5}
+                      aria-hidden
+                    />
+                  </span>
+                )}
+              >
+                {(close) => (
+                  <>
+                    <MenuItem
+                      title="Local"
+                      icon={<Laptop size={14} aria-hidden />}
+                      checked={!props.isolate}
+                      onClick={() => {
+                        props.onIsolateChange(false)
+                        close()
+                      }}
+                    />
+                    <MenuItem
+                      title="Isolated"
+                      icon={<GitBranch size={14} aria-hidden />}
+                      detail={props.isolateUnavailable}
+                      disabled={props.isolateUnavailable !== undefined}
+                      checked={props.isolate}
+                      onClick={() => {
+                        props.onIsolateChange(true)
+                        close()
+                      }}
+                    />
+                  </>
+                )}
+              </Menu>
+            </div>
+          ) : null}
+
           <ComposerErrors
             errors={composerErrors}
             visible={props.errorsVisible ?? true}
             onDismiss={() => area.current?.focus()}
           />
+
           {resourcePickerMounted ? (
             <Suspense
               fallback={
@@ -2100,141 +2250,7 @@ function ComposerComponent(props: {
             </Suspense>
           ) : null}
 
-          <DesignBeam
-            className={`composer__design-beam${props.newSession ? ' is-shelved' : ''}`}
-            strength={1}
-            active={props.designMode}
-          >
-            {/* New chat: the beam wraps shelf and prompt, so its clip and glow follow the one surface. */}
-            {props.newSession ? (
-              <div className="composer__shelf composer__shelf--project">
-                <Menu
-                  label="Choose project"
-                  drop="down"
-                  triggerClassName="shelf-control shelf-control--project"
-                  panelClassName="menu--compact menu--project-picker"
-                  trigger={() => (
-                    <span className="shelf-control__content">
-                      <Folder size={15} aria-hidden />
-                      {props.projectName === undefined && props.projectsLoading ? (
-                        <Skeleton className="skeleton-group" width={56} height={9} />
-                      ) : (
-                        <span>{props.projectName ?? 'Choose project'}</span>
-                      )}
-                    </span>
-                  )}
-                >
-                  {(close) => (
-                    <>
-                      {props.projects.map((project) => (
-                        <MenuItem
-                          key={project.path}
-                          title={project.name ?? basename(project.path)}
-                          icon={<Folder size={14} aria-hidden />}
-                          detail={project.path}
-                          active={project.path === props.projectPath}
-                          onClick={() => {
-                            props.onProjectChange(project.path)
-                            close()
-                          }}
-                        />
-                      ))}
-                      {/* With no project yet the list was empty, and no folder could be chosen here (#2194). */}
-                      <MenuItem
-                        title="New project"
-                        icon={<FolderPlus size={14} aria-hidden />}
-                        onClick={() => {
-                          close()
-                          props.onAddProject()
-                        }}
-                      />
-                    </>
-                  )}
-                </Menu>
-
-                <Menu
-                  label="Workspace mode"
-                  drop="down"
-                  triggerClassName="shelf-control shelf-control--mode"
-                  panelClassName="menu--compact menu--mode"
-                  shortcutAria={shortcutAria(keybindings.toggleIsolatedSession)}
-                  trigger={() => (
-                    <span className="shelf-control__content">
-                      <IconMorph active={props.isolate ? 1 : 0}>
-                        <Laptop size={15} aria-hidden />
-                        <GitBranch size={15} aria-hidden />
-                      </IconMorph>
-                      <span>{props.isolate ? 'Isolated' : 'Local'}</span>
-                    </span>
-                  )}
-                >
-                  {(close) => (
-                    <>
-                      <MenuItem
-                        title="Local"
-                        icon={<Laptop size={14} aria-hidden />}
-                        checked={!props.isolate}
-                        onClick={() => {
-                          props.onIsolateChange(false)
-                          close()
-                        }}
-                      />
-                      <MenuItem
-                        title="Isolated"
-                        icon={<GitBranch size={14} aria-hidden />}
-                        detail={props.isolateUnavailable}
-                        disabled={props.isolateUnavailable !== undefined}
-                        checked={props.isolate}
-                        onClick={() => {
-                          props.onIsolateChange(true)
-                          close()
-                        }}
-                      />
-                    </>
-                  )}
-                </Menu>
-
-                {props.branches.length > 0 ? (
-                  <Menu
-                    label="Choose branch"
-                    drop="down"
-                    triggerClassName="shelf-control shelf-control--branch"
-                    panelRole="dialog"
-                    panelLabel="Choose branch"
-                    panelClassName="branch-menu"
-                    onOpen={props.onBranchMenuOpen}
-                    trigger={() => (
-                      <span className="shelf-control__content">
-                        <GitBranch size={15} aria-hidden />
-                        <span>{props.branch ?? 'No branch'}</span>
-                      </span>
-                    )}
-                  >
-                    {(close) => (
-                      <BranchMenu
-                        branches={props.branches}
-                        activeBranch={props.branch}
-                        onSelect={(branch) => {
-                          props.onBranchChange(branch)
-                          close()
-                        }}
-                      />
-                    )}
-                  </Menu>
-                ) : props.branchesLoading ? (
-                  <SkeletonStatus
-                    label="Loading branches"
-                    className="menutrigger shelf-control shelf-control--branch composer-skeleton-branch"
-                  >
-                    <span className="shelf-control__content">
-                      <Skeleton className="skeleton--icon" />
-                      <Skeleton width={64} height={9} />
-                    </span>
-                  </SkeletonStatus>
-                ) : null}
-              </div>
-            ) : null}
-
+          <DesignBeam className="composer__design-beam" strength={1} active={props.designMode}>
             <div className="composer__prompt">
               <div className="chips">
                 {attachments.map((attachment) =>
@@ -2504,7 +2520,8 @@ function ComposerComponent(props: {
                     onClick={() => void pickFiles().then(attachFiles)}
                   >
                     <span className="tool tool--icon">
-                      <Plus size={16} aria-hidden />
+                      {/* 18px at this stroke draws a 10.5px cross one pixel thick. */}
+                      <Plus size={18} stroke={1.35} aria-hidden />
                     </span>
                   </button>
                 ) : props.attachmentsLoading ? (
@@ -2543,7 +2560,7 @@ function ComposerComponent(props: {
                                 {/* Shown instead of the skeleton where the label is hidden. */}
                                 <approval.icon
                                   className="composer-skeleton-permission__glyph"
-                                  size={13}
+                                  size={15}
                                   aria-hidden
                                 />
                               </div>
@@ -2558,7 +2575,7 @@ function ComposerComponent(props: {
                             >
                               <IconMorph active={APPROVAL_MODES.indexOf(approval)}>
                                 {APPROVAL_MODES.map((mode) => (
-                                  <mode.icon key={mode.id} size={13} aria-hidden />
+                                  <mode.icon key={mode.id} size={15} aria-hidden />
                                 ))}
                               </IconMorph>
                               <span>{approval.short}</span>
@@ -2604,6 +2621,8 @@ function ComposerComponent(props: {
                         <button
                           type="button"
                           className={`menutrigger tool composer__design${props.designMode ? ' is-active' : ''}`}
+                          // The chip shows only its icon, so the name is set here.
+                          aria-label="Creatify"
                           aria-pressed={props.designMode}
                           aria-keyshortcuts={shortcutAria(keybindings.toggleDesignMode)}
                           onFocus={preloadDesignBeamStyles}
@@ -2615,7 +2634,7 @@ function ComposerComponent(props: {
                               : 'Creatify: the agent uses the creative skill that fits, for websites, motion, sound and demos'
                           }
                         >
-                          <Palette size={13} aria-hidden />
+                          <Palette size={15} aria-hidden />
                           <span>Creatify</span>
                         </button>
                       </DesignBeam>

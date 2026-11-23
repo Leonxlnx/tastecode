@@ -239,6 +239,12 @@
   --skeleton-shine: color-mix(in srgb, var(--text) 15%, var(--bg-shelf));
 }
 
+/* The new-chat labels sit on the page, not on a shelf. */
+.composer__shelf--context {
+  --skeleton: color-mix(in srgb, var(--text) 9%, var(--bg));
+  --skeleton-shine: color-mix(in srgb, var(--text) 15%, var(--bg));
+}
+
 .tools .composer-skeleton-model {
   /* Painted in the control colour like the permission placeholder, so its
      bars step up from that surface instead of matching it. */
@@ -257,12 +263,12 @@
 
 .composer-skeleton-slot {
   flex: none;
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
 }
 
 .composer-skeleton-attachment > .skeleton {
-  border-radius: var(--r-xl);
+  border-radius: var(--r-circle);
 }
 
 .composer-skeleton-voice {
@@ -272,38 +278,20 @@
 .composer-skeleton-permission__icon {
   display: grid;
   flex: none;
-  width: 13px;
+  width: 15px;
   color: var(--text-3);
 }
 
-.composer-skeleton-permission__glyph {
+/* The permission chip shows only its icon (app.css), so an icon skeleton would
+   be all that is left, in the chip's own colour: an empty grey square. Draw
+   the mode's icon, dimmed, so the chip still says what it is while it loads. */
+.tools .composer-skeleton-permission__icon > .skeleton {
   display: none;
 }
 
-/* Where the composer hides the permission label (app.css: a stage of 620px or
-   less, a window of 520px or less) the icon skeleton is all that is left, and
-   it has the chip's own colour: an empty grey square. Draw the mode's icon,
-   dimmed, so the chip still says what it is while the mode loads. */
-@container chat-stage (max-width: 620px) {
-  .tools .composer-skeleton-permission__icon > .skeleton {
-    display: none;
-  }
-
-  .tools .composer-skeleton-permission__glyph {
-    display: block;
-    opacity: 0.55;
-  }
-}
-
-@media (max-width: 520px) {
-  .tools .composer-skeleton-permission__icon > .skeleton {
-    display: none;
-  }
-
-  .tools .composer-skeleton-permission__glyph {
-    display: block;
-    opacity: 0.55;
-  }
+.composer-skeleton-permission__glyph {
+  display: block;
+  opacity: 0.55;
 }
 
 /* Reserve the actual permission label's width instead of guessing each mode. */
