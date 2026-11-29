@@ -224,8 +224,15 @@ describe('sub-agent chats in the store', () => {
     seeded.addThread({ id: 'main', projectPath: '/repo', provider: 'codex', title: 'Main' })
     seeded.close()
     const old = new DatabaseSync(file)
-    old.exec('DROP INDEX threads_by_owner; ALTER TABLE threads DROP COLUMN owner_thread_id')
-    old.close()
+    try {
+      old.exec(`
+        DROP INDEX threads_by_owner;
+        DROP INDEX threads_ephemeral_by_owner;
+        ALTER TABLE threads DROP COLUMN owner_thread_id;
+      `)
+    } finally {
+      old.close()
+    }
     const reopened = new Store(file)
     try {
       reopened.addThread({

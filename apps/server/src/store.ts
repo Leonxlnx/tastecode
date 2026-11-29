@@ -366,10 +366,12 @@ CREATE INDEX IF NOT EXISTS threads_inactive
 `
 
 /** Runs after the column migration, which an older database needs first. */
-const OWNED_THREAD_INDEX = `
+const THREAD_OWNER_INDEXES = `
 CREATE INDEX IF NOT EXISTS threads_by_owner
   ON threads (owner_thread_id)
   WHERE owner_thread_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS threads_ephemeral_by_owner
+  ON threads (owner_thread_id, id) WHERE ephemeral = 1;
 `
 
 const SESSION_SEARCH_TABLE = `
@@ -1333,7 +1335,7 @@ export class Store {
     )
     this.#migrate()
     this.#db.exec(LIFECYCLE_INDEXES)
-    this.#db.exec(OWNED_THREAD_INDEX)
+    this.#db.exec(THREAD_OWNER_INDEXES)
     this.subagents = new SubagentRunTable(this.#db)
     this.#insertProject = this.#db.prepare(
       `INSERT INTO projects (path, name, pinned, created_at) VALUES (?, ?, 0, ?)
