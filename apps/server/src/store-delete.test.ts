@@ -114,9 +114,9 @@ function seed(location: string, root: string) {
 function contents(location: string) {
   const db = new DatabaseSync(location)
   const tables = (
-    db
-      .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
-      .all() as Array<{ name: string }>
+    db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all() as Array<{
+      name: string
+    }>
   ).map(({ name }) => name)
   const result = Object.fromEntries(
     tables
@@ -196,4 +196,129 @@ it('adds the event-reference indexes to a database written without them', () => 
     'recovery_errors_event_seq',
   )
   db.close()
+})
+
+const OLD_SEARCH_DELETE = 'DELETE FROM session_search WHERE thread_id = ?'
+const isSearchDelete = (sql: string) => /^\s*DELETE FROM session_search\b/i.test(sql)
+
+it.each(['deleteThread', 'pruneHistory'] as const)(
+  '%s removes exactly the same search rows as the thread predicate',
+  (method) => {
+    const root = folder()
+    const indexed = path.join(root, 'indexed.db')
+    const plain = path.join(root, 'plain.db')
+    seed(indexed, root)
+    const raw = new DatabaseSync(indexed)
+    // A lookup through events would miss an orphan and delete the survivor
+    // whose rowid happens to be a non-searchable event in the departing chat.
+    raw.exec(`
+      UPDATE threads SET closed_at = 4 WHERE id = 'gone';
+      INSERT INTO session_search (rowid, thread_id, event_seq, turn_id, created_at, text)
+        VALUES (1000001, 'gone', 1000001, 'orphan', 1, 'needle orphan');
+      INSERT INTO session_search (rowid, thread_id, event_seq, turn_id, created_at, text)
+        SELECT seq, 'keep', seq, 'survivor', 1, 'needle survivor' FROM events
+        WHERE thread_id = 'gone' AND seq NOT IN (SELECT rowid FROM session_search)
+        ORDER BY seq LIMIT 1;
+    `)
+    raw.close()
+    copyFileSync(indexed, plain)
+
+    const withIndex = new Store(indexed)
+    const without = new Store(plain)
+    const oldSchema = new DatabaseSync(plain)
+    oldSchema.exec('DROP INDEX IF EXISTS session_search_content_by_thread')
+    oldSchema.close()
+    const remove = (store: Store, archive: string) => {
+      if (method === 'deleteThread') store.deleteThread('gone', { keepSessionOut: true })
+      else expect(store.pruneHistory(5, path.join(root, archive))).toBe(1)
+    }
+    const search = (store: Store, query: string) => store.searchSessions({ query, limit: 100 })
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000)
+    try {
+      expect(search(withIndex, 'needle').results).toHaveLength(2)
+      remove(withIndex, 'indexed.jsonl')
+      // Run the same Store transaction on the copy with just the old search DELETE.
+      const prepare = DatabaseSync.prototype.prepare
+      const old = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+        this: DatabaseSync,
+        sql,
+      ) {
+        return prepare.call(this, isSearchDelete(sql) ? OLD_SEARCH_DELETE : sql)
+      })
+      try {
+        remove(without, 'plain.jsonl')
+      } finally {
+        old.mockRestore()
+      }
+      for (const query of ['needle', 'searchable', 'ask']) {
+        expect(search(withIndex, query)).toEqual(search(without, query))
+      }
+      expect(search(withIndex, 'needle').results.map((hit) => hit.threadId)).toEqual(['keep'])
+    } finally {
+      now.mockRestore()
+      withIndex.close()
+      without.close()
+    }
+    const after = contents(indexed)
+    expect(after).toEqual(contents(plain))
+    expect(after.threads.map((row) => JSON.parse(row).id).sort()).toEqual(['imported', 'keep'])
+  },
+)
+
+it('visits only matching FTS rows after opening a database without the content index', () => {
+  const file = path.join(folder(), 'older.db')
+  new Store(file).close()
+  const setup = new DatabaseSync(file)
+  setup.exec(`
+    DROP INDEX IF EXISTS session_search_content_by_thread;
+    WITH RECURSIVE n(i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM n WHERE i < 515)
+    INSERT INTO session_search (rowid, thread_id, event_seq, turn_id, created_at, text)
+      SELECT i, CASE WHEN i % 150 = 0 THEN 'target' ELSE 'other' END, i, 'turn', 1, 'word' FROM n;
+  `)
+  setup.close()
+
+  const store = new Store(file)
+  const prepare = vi.spyOn(DatabaseSync.prototype, 'prepare')
+  let actual: string | undefined
+  try {
+    store.deleteThread('missing')
+    actual = prepare.mock.calls.map(([sql]) => sql).find(isSearchDelete)
+  } finally {
+    prepare.mockRestore()
+    store.close()
+  }
+  expect(actual).toBeDefined()
+  const db = new DatabaseSync(file)
+  try {
+    const plan = (db.prepare(`EXPLAIN QUERY PLAN ${actual}`).all('target') as { detail: string }[])
+      .map(({ detail }) => detail)
+      .join(' ')
+    expect(plan).toContain('USING COVERING INDEX session_search_content_by_thread')
+    expect(plan).toMatch(/VIRTUAL TABLE INDEX \d+:=/)
+
+    let visits = 0
+    db.function('visit', () => ++visits)
+    const countVisits = (sql: string) => {
+      visits = 0
+      db.exec('SAVEPOINT count_visits')
+      // The first conjunct counts each candidate before SQLite tests the thread.
+      const counted = sql.replace(/\bWHERE\b/i, 'WHERE visit() AND')
+      expect(db.prepare(counted).run('target').changes).toBe(3)
+      db.exec('ROLLBACK TO count_visits; RELEASE count_visits')
+      return visits
+    }
+    expect(countVisits(OLD_SEARCH_DELETE)).toBe(515)
+    expect(countVisits(actual!)).toBe(3)
+
+    // A search-version migration drops and recreates FTS5 and its content table.
+    db.exec("DELETE FROM schema_migrations WHERE name = 'session_search_v2'")
+    new Store(file).close()
+    expect(
+      db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE name = 'session_search_content_by_thread'")
+        .get(),
+    ).toBeDefined()
+  } finally {
+    db.close()
+  }
 })

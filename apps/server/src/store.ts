@@ -380,7 +380,17 @@ CREATE VIRTUAL TABLE IF NOT EXISTS session_search USING fts5 (
   created_at UNINDEXED,
   text,
   tokenize = 'unicode61'
-);`
+);
+CREATE INDEX IF NOT EXISTS session_search_content_by_thread ON session_search_content (c0);
+`
+
+// FTS5 stores thread_id (its first column) in c0 and the virtual rowid in id.
+// Look up the actual search rows, including any without a corresponding event.
+// Delete through FTS5 so it maintains its posting lists and other shadow tables.
+const DELETE_THREAD_SEARCH = `
+DELETE FROM session_search
+WHERE rowid IN (SELECT id FROM session_search_content WHERE c0 = ?)
+`
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS projects (
@@ -3043,7 +3053,7 @@ export class Store {
           .run(thread.provider, session, id, Date.now(), thread.provider, id, session)
       }
       for (const threadId of ids) {
-        this.#db.prepare(`DELETE FROM session_search WHERE thread_id = ?`).run(threadId)
+        this.#db.prepare(DELETE_THREAD_SEARCH).run(threadId)
         this.#db.prepare(`DELETE FROM events WHERE thread_id = ?`).run(threadId)
         this.#db.prepare(`DELETE FROM checkpoints WHERE thread_id = ?`).run(threadId)
         this.#db.prepare(`DELETE FROM restore_undos WHERE thread_id = ?`).run(threadId)
@@ -3113,7 +3123,7 @@ export class Store {
       // selected state. A failed write cannot erase even one conversation.
       this.#writeHistoryArchive(archive, ids)
       for (const id of ids) {
-        this.#db.prepare('DELETE FROM session_search WHERE thread_id = ?').run(id)
+        this.#db.prepare(DELETE_THREAD_SEARCH).run(id)
         for (const table of [
           'events',
           'checkpoints',
