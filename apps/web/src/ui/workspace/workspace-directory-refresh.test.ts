@@ -139,6 +139,27 @@ describe('workspace directory refresh', () => {
       reconcile('', [{ ...src, restricted: true }, folder('src-old'), src, src]).refresh,
     ).toEqual(['src-old', 'src'])
     expect(reconcile('src', [folder('src/deep'), folder('src/deep')]).refresh).toEqual(['src/deep'])
+    expect(reconcile('src-old', [folder('src/deep')]).refresh).toEqual([])
+  })
+
+  it('compares mixed separators with the same literal path keys as the original refresh', () => {
+    const raw = 'src\\deep'
+    const inner = `${raw}/inner`
+    const expanded = new Set(['', 'src', raw, inner])
+    const original = legacyPlan(expanded)
+    const indexed = planDirectoryRefresh(expanded)
+    const replies: [string, Entry[]][] = [
+      ['', [folder('src')]],
+      ['src', [folder(raw)]],
+      [raw, [folder(inner)]],
+      [inner, []],
+    ]
+    for (const [directory, entries] of replies) {
+      const before = original(directory, entries)
+      const after = indexed(directory, entries)
+      expect(after.refresh).toEqual(before.refresh)
+      expect(after.gone).toEqual(before.gone)
+    }
   })
 })
 
