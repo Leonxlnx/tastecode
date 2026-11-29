@@ -28,6 +28,7 @@ import { Skeleton, SkeletonCode, SkeletonRows, SkeletonStatus } from '../Skeleto
 import { indexedTextLine, indexTextLines } from '../text-line-index.js'
 import { WorkspaceEmptyState } from './WorkspaceEmptyState.js'
 import { useWorkspaceRefresh } from './useWorkspaceRefresh.js'
+import { planDirectoryRefresh } from './workspace-directory-refresh.js'
 
 type Entry = ResultOf<'workspace.listDirectory'>['entries'][number]
 type FileContents = ResultOf<'workspace.readFile'>
@@ -291,37 +292,25 @@ export const WorkspaceFiles = memo(function WorkspaceFiles(props: {
 
   const refreshDirectories = useCallback(() => {
     setError(undefined)
-    // A folder left open inside a collapsed one still refreshes, so its ancestors do too.
-    const open = new Set([''])
-    for (const directory of expandedRef.current)
-      for (let end = directory.length; end > 0; end = directory.lastIndexOf('/', end - 1))
-        open.add(directory.slice(0, end))
+    const reconcileListing = planDirectoryRefresh(expandedRef.current)
     const generation = directoryGeneration.current
-    // Parents refresh before their children. A folder missing from its parent's new
-    // listing was deleted or replaced: it is closed rather than requested, since
-    // listing it would only fail and keep reporting the error on every refresh.
     const refresh = async (directory: string) => {
       const entries = await loadDirectory(directory)
       if (!entries || directoryGeneration.current !== generation) return
-      const folders = new Set<string>()
-      for (const entry of entries)
-        if (entry.kind === 'directory' && !entry.restricted) folders.add(entry.path)
-      const prefix = directory ? `${directory}/` : ''
-      const gone = new Set<string>()
-      for (const path of open) {
-        if (path === directory || !path.startsWith(prefix)) continue
-        const end = path.indexOf('/', prefix.length)
-        if (!folders.has(end < 0 ? path : path.slice(0, end))) gone.add(path)
-      }
+      const { refresh: folders, gone } = reconcileListing(directory, entries)
       if (gone.size > 0) {
-        setExpanded((current) => new Set([...current].filter((path) => !gone.has(path))))
+        setExpanded((current) => {
+          const next = new Set(current)
+          for (const path of gone) next.delete(path)
+          return next
+        })
         setDirectories((current) => {
           const next = new Map(current)
           for (const path of gone) next.delete(path)
           return next
         })
       }
-      for (const folder of folders) if (open.has(folder)) void refresh(folder)
+      for (const folder of folders) void refresh(folder)
     }
     void refresh('')
     if (selectedPathRef.current) void readFile(selectedPathRef.current, true)

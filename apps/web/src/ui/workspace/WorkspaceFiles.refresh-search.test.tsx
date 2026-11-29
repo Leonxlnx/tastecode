@@ -106,6 +106,81 @@ describe('workspace file refresh', () => {
     expect(screen.queryByText('14 B')).toBeNull()
     expect(screen.getByText('3 B')).toBeTruthy()
   })
+  it('lists each expanded sibling once without comparing every sibling to every reply', async () => {
+    const paths = Array.from({ length: 12 }, (_, index) => `refresh-probe-${index}`)
+    const roots = paths.map((path) => ({ ...entry(path), kind: 'directory' as const }))
+    const requests: string[] = []
+    const transport = new TestTransport((method, params) => {
+      if (method !== 'workspace.listDirectory') throw new Error(`Unexpected ${method}`)
+      const directory = (params as { directory?: string }).directory ?? ''
+      requests.push(directory)
+      return { path: directory, entries: directory ? [] : roots }
+    })
+    render(<WorkspaceFiles transport={transport} projectPath="/work/site" />)
+    await screen.findByTitle(paths[0]!)
+    await act(async () => {
+      for (const path of paths) fireEvent.click(screen.getByTitle(path))
+    })
+    requests.length = 0
+    const prefixes = new Set(paths.map((path) => `${path}/`))
+    const matchesPrefix = vi.spyOn(String.prototype, 'startsWith')
+    try {
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Refresh files' })))
+      const checks = matchesPrefix.mock.calls.filter(([prefix]) => prefixes.has(prefix)).length
+      expect(checks).toBeLessThanOrEqual(paths.length)
+    } finally {
+      matchesPrefix.mockRestore()
+    }
+    expect(requests).toEqual(['', ...paths])
+  })
+
+  it.each(['/work/site', 'C:\\work\\site'])(
+    'prunes a renamed child under a collapsed folder while preserving newer expansions in %s',
+    async (projectPath) => {
+      const folder = (path: string) => ({ ...entry(path), kind: 'directory' as const })
+      const root = { path: '', entries: [folder('src'), folder('src-old')] }
+      const delayed = deferred<typeof root>()
+      let holdRoot = false
+      let renamed = false
+      const requests: string[] = []
+      const transport = new TestTransport((method, params) => {
+        if (method !== 'workspace.listDirectory') throw new Error(`Unexpected ${method}`)
+        const directory = (params as { directory?: string }).directory ?? ''
+        requests.push(directory)
+        if (!directory) return holdRoot ? delayed.promise : root
+        if (directory === 'src')
+          return { path: directory, entries: [folder(renamed ? 'src/moved' : 'src/deep')] }
+        return { path: directory, entries: [entry(`${directory}/file.ts`)] }
+      })
+      render(<WorkspaceFiles transport={transport} projectPath={projectPath} />)
+      fireEvent.click(await screen.findByTitle('src'))
+      fireEvent.click(await screen.findByTitle('src/deep'))
+      await screen.findByTitle('src/deep/file.ts')
+      fireEvent.click(screen.getByTitle('src'))
+
+      requests.length = 0
+      holdRoot = true
+      renamed = true
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh files' }))
+      fireEvent.click(screen.getByTitle('src-old'))
+      await screen.findByTitle('src-old/file.ts')
+      await act(async () => delayed.resolve(root))
+      expect(requests).toEqual(['', 'src-old', 'src'])
+      expect(screen.getByTitle('src').getAttribute('aria-expanded')).toBe('false')
+      expect(screen.getByTitle('src-old/file.ts')).toBeTruthy()
+
+      fireEvent.click(screen.getByTitle('src'))
+      expect((await screen.findByTitle('src/moved')).getAttribute('aria-expanded')).toBe('false')
+      renamed = false
+      holdRoot = false
+      requests.length = 0
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Refresh files' })))
+      expect(requests).toEqual(['', 'src', 'src-old'])
+      expect(screen.getByTitle('src/deep').getAttribute('aria-expanded')).toBe('false')
+      expect(screen.queryByTitle('src/deep/file.ts')).toBeNull()
+    },
+  )
+
   it('closes a folder the agent deleted instead of reporting it missing on every refresh', async () => {
     const folder = (path: string) => ({ ...entry(path), kind: 'directory' as const })
     let deleted = false
