@@ -31,6 +31,7 @@ import type { FeedbackConfig } from './feedback-config.js'
 import { FeedbackService, providerVersionLabel } from './feedback.js'
 import { PushBus } from './push-bus.js'
 import { storeLocation } from './data-location.js'
+import { TasteProfileStore } from './taste-profile.js'
 import { acquireDataLease } from './data-lease.js'
 import { BrowserCommandCoordinator } from './browser-commands.js'
 import { PreviewCaptureCoordinator } from './preview-capture.js'
@@ -360,6 +361,19 @@ export function startServer(
     }))
   const streamQuiet = new StreamQuiet()
   cliProbe.waitBeforeReads(() => streamQuiet.whenQuiet(STREAM_QUIET_BACKGROUND_WAIT_MS))
+  const tasteProfile = new TasteProfileStore(
+    // An in-memory store has no data folder of its own.
+    databasePath === ':memory:'
+      ? path.join(os.tmpdir(), 'tastecode-taste-memory')
+      : path.dirname(databasePath),
+    {
+      enabled: () => store.tasteProfileEnabled(),
+      setEnabled: (enabled) => store.setTasteProfileEnabled(enabled),
+      // Says what changed, never the text: clients that show it read it again.
+      onChanged: (projectPath) =>
+        push.broadcast('taste.changed', projectPath === undefined ? {} : { projectPath }),
+    },
+  )
   const orchestrator = new Orchestrator(store, {
     onEvent: (threadId, event, seq, serializedEvent) => {
       if (event.type === 'item.delta') streamQuiet.noteDelta()
@@ -392,6 +406,7 @@ export function startServer(
       }
     },
     agentTools: true,
+    tasteProfile,
     browserTools: {
       run: (caller, request, signal) => browserCommands.run(caller.threadId, request, signal),
     },
@@ -1996,6 +2011,30 @@ export function startServer(
 
       case 'subagents.updateSettings':
         return store.setSubagentOtherProviders(parseParams(method, params).otherProviders)
+
+      case 'taste.profile':
+        return tasteProfile.profile()
+
+      case 'taste.updateProfile':
+        return tasteProfile.updateProfile(parseParams(method, params))
+
+      case 'taste.forgetFact':
+        return tasteProfile.forgetFact(parseParams(method, params).id)
+
+      case 'taste.project':
+        return tasteProfile.project(parseParams(method, params).projectPath)
+
+      case 'taste.updateProject': {
+        const p = parseParams(method, params)
+        // Notes are kept only for a project the app knows, not for any path a client names.
+        if (!store.project(p.projectPath)) throw new Error('Unknown project.')
+        return tasteProfile.updateProject(p.projectPath, p.text)
+      }
+
+      case 'taste.forgetProjectFact': {
+        const p = parseParams(method, params)
+        return tasteProfile.forgetProjectFact(p.projectPath, p.id)
+      }
 
       case 'phone.status':
         return phoneAccess.status()

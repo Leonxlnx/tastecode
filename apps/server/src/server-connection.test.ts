@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { connect, createServer, Server, type Socket } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WebSocket, type ServerOptions, type WebSocketServer } from 'ws'
 import { InvalidHistoryCursorError } from './history-page.js'
 import { PHONE_ACCESS_UNAVAILABLE } from './phone-access.js'
@@ -14,6 +14,12 @@ import { startServer } from './server.js'
 const state = vi.hoisted(() => ({
   servers: [] as WebSocketServer[],
   projects: [] as Array<{ path: string }>,
+  tasteProfileEnabled: true,
+  /** The profile each started server gave its orchestrator, which agents save facts through. */
+  tasteProfiles: [] as Array<{
+    rememberAboutUser(fact: unknown): unknown
+    rememberAboutProject(projectPath: string, fact: unknown): unknown
+  }>,
   threads: new Map<
     string,
     { projectPath: string; worktreePath?: string; provider?: string; accountId?: string }
@@ -82,6 +88,15 @@ vi.mock('./store.js', () => ({
     projects() {
       state.handled.push('projects.list')
       return state.projects
+    }
+    project(projectPath: string) {
+      return state.projects.find((project) => project.path === projectPath)
+    }
+    tasteProfileEnabled() {
+      return state.tasteProfileEnabled
+    }
+    setTasteProfileEnabled(enabled: boolean) {
+      state.tasteProfileEnabled = enabled
     }
     thread(id: string) {
       return state.threads.get(id)
@@ -164,6 +179,9 @@ vi.mock('./store.js', () => ({
 vi.mock('./orchestrator.js', () => ({
   resolveWorkspacePath: (workspace: string) => workspace,
   Orchestrator: class {
+    constructor(_store: unknown, options: { tasteProfile: (typeof state.tasteProfiles)[number] }) {
+      state.tasteProfiles.push(options.tasteProfile)
+    }
     async protectStoredCheckpoints() {}
     refreshLifecycle() {}
     async recoverWorktrees() {
@@ -451,6 +469,8 @@ afterEach(async () => {
   state.credentials.clear()
   state.renamed.length = 0
   state.settings.clear()
+  state.tasteProfileEnabled = true
+  state.tasteProfiles.length = 0
   state.approvals.clear()
   state.hiddenModels = []
   state.providerRoster = null
@@ -1923,6 +1943,163 @@ describe('chat deletes', () => {
       'store.deleteThread(t, {"keepSessionOut":true})',
       'orchestrator.forgetDeletedThread(t)',
     ])
+  })
+})
+
+describe('taste profile routes', () => {
+  // Where a server on an in-memory store keeps the profile: never the user's data folder.
+  const directory = path.join(os.tmpdir(), 'tastecode-taste-memory')
+  const clear = () => rm(directory, { recursive: true, force: true, maxRetries: 5 })
+  beforeEach(clear)
+  afterEach(clear)
+
+  /** One client: its answers by request, and the pushes it was sent meanwhile. */
+  async function connect(port: number) {
+    const client = new WebSocket(`ws://127.0.0.1:${port}`)
+    const pushes: Array<{ channel: string; data: unknown }> = []
+    const waiting = new Map<string, (message: Record<string, unknown>) => void>()
+    client.on('message', (raw) => {
+      const message = JSON.parse(String(raw)) as Record<string, unknown>
+      if (typeof message['channel'] === 'string') {
+        pushes.push({ channel: message['channel'], data: message['data'] })
+      } else if (typeof message['id'] === 'string') {
+        waiting.get(message['id'])?.(message)
+      }
+    })
+    await once(client, 'open')
+    let serial = 0
+    const ask = (method: string, params: unknown) =>
+      new Promise<Record<string, unknown>>((resolve) => {
+        const id = `taste-${(serial += 1)}`
+        waiting.set(id, resolve)
+        client.send(JSON.stringify({ id, method, params }))
+      })
+    return { ask, pushes, close: () => client.terminate() }
+  }
+  const tasteChanges = (pushes: Array<{ channel: string; data: unknown }>) =>
+    pushes.filter((push) => push.channel === 'taste.changed').map((push) => push.data)
+
+  it('reads, edits and switches the profile, and tells other clients without the text', async () => {
+    const { port } = await listen()
+    const editor = await connect(port)
+    const watcher = await connect(port)
+    try {
+      expect((await editor.ask('taste.profile', {}))['result']).toEqual({
+        enabled: true,
+        text: '',
+        facts: [],
+        promptWords: 0,
+      })
+      expect(
+        (await editor.ask('taste.updateProfile', { text: 'Dark, quiet, flat controls.' }))[
+          'result'
+        ],
+      ).toEqual({ enabled: true, text: 'Dark, quiet, flat controls.', facts: [], promptWords: 4 })
+      expect((await editor.ask('taste.updateProfile', { enabled: false }))['result']).toMatchObject(
+        { enabled: false, text: 'Dark, quiet, flat controls.' },
+      )
+      expect(state.tasteProfileEnabled).toBe(false)
+      expect((await watcher.ask('taste.profile', {}))['result']).toMatchObject({
+        enabled: false,
+        text: 'Dark, quiet, flat controls.',
+      })
+      expect(tasteChanges(watcher.pushes)).toEqual([{}, {}])
+      expect(JSON.stringify(watcher.pushes)).not.toContain('quiet')
+    } finally {
+      editor.close()
+      watcher.close()
+    }
+  })
+
+  it('keeps design notes per project and only for a project it knows', async () => {
+    const shop = path.join(os.tmpdir(), 'taste-routes', 'shop')
+    const admin = path.join(os.tmpdir(), 'taste-routes', 'admin')
+    state.projects.push({ path: shop })
+    const { port } = await listen()
+    const client = await connect(port)
+    try {
+      expect(
+        (await client.ask('taste.updateProject', { projectPath: shop, text: 'Teal on sand.' }))[
+          'result'
+        ],
+      ).toEqual({ projectPath: shop, text: 'Teal on sand.', facts: [], promptWords: 3 })
+      expect((await client.ask('taste.project', { projectPath: admin }))['result']).toEqual({
+        projectPath: admin,
+        text: '',
+        facts: [],
+        promptWords: 0,
+      })
+      expect(
+        await client.ask('taste.updateProject', { projectPath: admin, text: 'Anything.' }),
+      ).toMatchObject({ error: { message: 'Unknown project.' } })
+      expect((await client.ask('taste.profile', {}))['result']).toMatchObject({ text: '' })
+      expect(tasteChanges(client.pushes)).toEqual([{ projectPath: shop }])
+    } finally {
+      client.close()
+    }
+  })
+
+  it('forgets a saved fact by id and ignores an id it does not know', async () => {
+    const shop = path.join(os.tmpdir(), 'taste-routes', 'shop')
+    state.projects.push({ path: shop })
+    const { port } = await listen()
+    const taste = state.tasteProfiles.at(-1)!
+    taste.rememberAboutUser('Prefers dark UIs')
+    taste.rememberAboutProject(shop, 'Uses Inter at 15/24 for body text')
+    const client = await connect(port)
+    try {
+      const profile = (await client.ask('taste.profile', {}))['result'] as {
+        facts: Array<{ id: string; text: string; date: string }>
+      }
+      expect(profile.facts).toEqual([
+        {
+          id: expect.any(String),
+          text: 'Prefers dark UIs',
+          date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+        },
+      ])
+      expect((await client.ask('taste.forgetFact', { id: 'unknown' }))['result']).toMatchObject({
+        facts: profile.facts,
+      })
+      expect(
+        (await client.ask('taste.forgetFact', { id: profile.facts[0]!.id }))['result'],
+      ).toMatchObject({ facts: [] })
+
+      const design = (await client.ask('taste.project', { projectPath: shop }))['result'] as {
+        facts: Array<{ id: string }>
+      }
+      expect(design.facts).toHaveLength(1)
+      expect(
+        (
+          await client.ask('taste.forgetProjectFact', {
+            projectPath: shop,
+            id: design.facts[0]!.id,
+          })
+        )['result'],
+      ).toEqual({ projectPath: shop, text: '', facts: [], promptWords: 0 })
+    } finally {
+      client.close()
+    }
+  })
+
+  it('refuses malformed requests', async () => {
+    const { port } = await listen()
+    const client = await connect(port)
+    try {
+      for (const [method, params] of [
+        ['taste.updateProfile', { text: 7 }],
+        ['taste.updateProfile', { text: 'x'.repeat(40_001) }],
+        ['taste.forgetFact', {}],
+        ['taste.project', { projectPath: '' }],
+        ['taste.updateProject', { projectPath: 'p' }],
+        ['taste.forgetProjectFact', { projectPath: 'p' }],
+      ] as const) {
+        expect(await client.ask(method, params), method).toHaveProperty('error')
+      }
+      expect(tasteChanges(client.pushes)).toEqual([])
+    } finally {
+      client.close()
+    }
   })
 })
 
