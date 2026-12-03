@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { CapabilitiesSchema, DomainEventSchema, ItemSchema, ModelSchema } from './domain.js'
+import {
+  CapabilitiesSchema,
+  DomainEventSchema,
+  ItemSchema,
+  ModelSchema,
+  TASTE_TEXT_MAX_CHARACTERS,
+} from './domain.js'
 import {
   BROWSER_CONSOLE_MAX,
   BROWSER_PNG_MAX,
@@ -2702,6 +2708,62 @@ describe('subagents.settings', () => {
     expect(update.params.parse({ otherProviders: false })).toEqual({ otherProviders: false })
     expect(update.params.safeParse({}).success).toBe(false)
     expect(update.params.safeParse({ otherProviders: 'yes' }).success).toBe(false)
+  })
+})
+
+describe('taste profile contracts', () => {
+  const fact = { id: 'a1b2c3', text: 'Prefers dark UIs', date: '2026-12-04' }
+
+  it('reads the profile with its switch, text, facts and prompt size', () => {
+    const profile = { enabled: true, text: 'Quiet, flat controls.', facts: [fact], promptWords: 6 }
+    expect(methods['taste.profile'].params.parse({})).toEqual({})
+    expect(methods['taste.profile'].result.parse(profile)).toEqual(profile)
+    expect(
+      methods['taste.profile'].result.safeParse({ ...profile, enabled: undefined }).success,
+    ).toBe(false)
+    expect(
+      methods['taste.profile'].result.safeParse({
+        ...profile,
+        facts: [{ ...fact, date: '4 December' }],
+      }).success,
+    ).toBe(false)
+  })
+
+  it('updates the text, the switch or both, and bounds the text', () => {
+    const params = methods['taste.updateProfile'].params
+    expect(params.parse({ text: '' })).toEqual({ text: '' })
+    expect(params.parse({ enabled: false })).toEqual({ enabled: false })
+    expect(params.parse({ text: 'a', enabled: true })).toEqual({ text: 'a', enabled: true })
+    expect(params.safeParse({ text: 'x'.repeat(TASTE_TEXT_MAX_CHARACTERS + 1) }).success).toBe(
+      false,
+    )
+    expect(methods['taste.forgetFact'].params.safeParse({ id: '' }).success).toBe(false)
+  })
+
+  it('keys design notes by project', () => {
+    const design = { projectPath: 'C:\\work\\shop', text: '', facts: [fact], promptWords: 3 }
+    expect(methods['taste.project'].result.parse(design)).toEqual(design)
+    expect(methods['taste.project'].params.safeParse({ projectPath: '' }).success).toBe(false)
+    expect(methods['taste.updateProject'].params.safeParse({ projectPath: 'p' }).success).toBe(
+      false,
+    )
+    expect(
+      methods['taste.updateProject'].params.safeParse({
+        projectPath: 'p',
+        text: 'x'.repeat(TASTE_TEXT_MAX_CHARACTERS + 1),
+      }).success,
+    ).toBe(false)
+    expect(methods['taste.forgetProjectFact'].params.parse({ projectPath: 'p', id: 'a' })).toEqual({
+      projectPath: 'p',
+      id: 'a',
+    })
+  })
+
+  it('pushes what changed without the text', () => {
+    expect(channels['taste.changed'].parse({})).toEqual({})
+    expect(channels['taste.changed'].parse({ projectPath: 'p', text: 'secret taste' })).toEqual({
+      projectPath: 'p',
+    })
   })
 })
 

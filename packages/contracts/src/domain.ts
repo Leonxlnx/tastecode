@@ -104,6 +104,43 @@ export const SubagentSettingsSchema = z.object({
 })
 export type SubagentSettings = z.infer<typeof SubagentSettingsSchema>
 
+/** The most text the user's own part of a taste profile or a project's design notes holds. */
+export const TASTE_TEXT_MAX_CHARACTERS = 40_000
+
+/**
+ * One short fact an agent saved with `remember_about_user` or
+ * `remember_about_project`. The user sees each one and can delete it.
+ */
+export const TasteFactSchema = z.object({
+  /** Stable for the same wording; what the forget methods take. */
+  id: z.string().min(1),
+  text: z.string().min(1),
+  /** The local day it was saved or last confirmed, as YYYY-MM-DD. */
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+})
+export type TasteFact = z.infer<typeof TasteFactSchema>
+
+const TasteNotesSchema = z.object({
+  /** The user's own words, as they edit them in Settings. */
+  text: z.string(),
+  /** What agents saved, newest first. */
+  facts: z.array(TasteFactSchema),
+  /** How many words of all this an agent's instructions carry right now. */
+  promptWords: z.number().int().nonnegative(),
+})
+
+/**
+ * What the user told TasteCode about themselves and their taste, for every
+ * chat of every project. `enabled` covers the project design notes too: off
+ * means agents get none of it and are not offered the tools that save facts.
+ */
+export const TasteProfileSchema = TasteNotesSchema.extend({ enabled: z.boolean() })
+export type TasteProfile = z.infer<typeof TasteProfileSchema>
+
+/** One project's design notes, which only that project's chats get. */
+export const ProjectDesignSchema = TasteNotesSchema.extend({ projectPath: z.string().min(1) })
+export type ProjectDesign = z.infer<typeof ProjectDesignSchema>
+
 /**
  * The chat moved to another provider, agent or account; the turns after it run
  * there. The conversation before it went along as context.
