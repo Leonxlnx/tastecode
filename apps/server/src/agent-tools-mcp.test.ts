@@ -6,6 +6,7 @@ import {
   type AgentToolsBroker,
   type AgentToolsCaller,
   type BrowserToolsBroker,
+  type TasteToolsBroker,
 } from './agent-tools-mcp.js'
 import { BrowserCommandCoordinator, BrowserCommandError } from './browser-commands.js'
 
@@ -54,8 +55,8 @@ afterEach(async () => {
   await Promise.all(endpoints.splice(0).map((endpoint) => endpoint.close()))
 })
 
-async function open(broker = fakeBroker(), browser?: BrowserToolsBroker) {
-  const endpoint = new AgentToolsEndpoint(broker, browser)
+async function open(broker = fakeBroker(), browser?: BrowserToolsBroker, taste?: TasteToolsBroker) {
+  const endpoint = new AgentToolsEndpoint(broker, browser, taste)
   endpoints.push(endpoint)
   const url = await endpoint.url()
   const grant = endpoint.grant()
@@ -255,6 +256,121 @@ describe('agent tools MCP endpoint', () => {
     await endpoint.close()
     await expect(post(url, '{}', { authorization: grant.authorization })).rejects.toThrow()
     await expect(endpoint.url()).rejects.toThrow(/closed/)
+  })
+})
+
+describe('agent taste tools', () => {
+  const tasteBroker = (offered = true) =>
+    ({
+      offered: vi.fn(() => offered),
+      rememberAboutUser: vi.fn((_caller: AgentToolsCaller, fact: string) =>
+        fact.includes('@')
+          ? { ok: false, text: 'Not remembered: it contains an email address.' }
+          : { ok: true, text: 'Remembered.' },
+      ),
+      rememberAboutProject: vi.fn(() => ({ ok: true, text: 'Updated the earlier note.' })),
+    }) satisfies TasteToolsBroker
+  const names = async (taste?: TasteToolsBroker) =>
+    (await (await open(fakeBroker(), undefined, taste)).rpc('tools/list')).json.result.tools.map(
+      (tool: { name: string }) => tool.name,
+    )
+  const call = (rpc: Awaited<ReturnType<typeof open>>['rpc'], name: string, args: unknown) =>
+    rpc('tools/call', { name, arguments: args }).then((reply) => reply.json.result)
+
+  it('offers the two tools only with a profile behind them that is on', async () => {
+    expect(await names()).not.toContain('remember_about_user')
+    expect(await names(tasteBroker(false))).not.toContain('remember_about_user')
+    expect(await names(tasteBroker())).toEqual([
+      'list_agent_models',
+      'start_agent',
+      'wait_for_agents',
+      'stop_agent',
+      'remember_about_user',
+      'remember_about_project',
+    ])
+  })
+
+  it('describes each tool with one required fact and says secrets are refused', async () => {
+    const { rpc } = await open(fakeBroker(), undefined, tasteBroker())
+    const tools = (await rpc('tools/list')).json.result.tools.filter((tool: { name: string }) =>
+      tool.name.startsWith('remember_about_'),
+    )
+    for (const tool of tools) {
+      expect(tool.inputSchema).toMatchObject({ required: ['fact'], additionalProperties: false })
+      expect(tool.description).toContain('Never secrets')
+      expect(tool.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false })
+    }
+  })
+
+  it('saves a fact for the calling chat and answers in plain words', async () => {
+    const taste = tasteBroker()
+    const { rpc } = await open(fakeBroker(), undefined, taste)
+    expect(await call(rpc, 'remember_about_user', { fact: 'Prefers dark UIs' })).toEqual({
+      content: [{ type: 'text', text: 'Remembered.' }],
+    })
+    expect(taste.rememberAboutUser).toHaveBeenCalledWith(
+      { threadId: 'claude-code-parent' },
+      'Prefers dark UIs',
+    )
+    expect(await call(rpc, 'remember_about_project', { fact: 'Uses Inter' })).toEqual({
+      content: [{ type: 'text', text: 'Updated the earlier note.' }],
+    })
+    expect(taste.rememberAboutProject).toHaveBeenCalledWith(
+      { threadId: 'claude-code-parent' },
+      'Uses Inter',
+    )
+  })
+
+  it('hands a refusal to the agent as an error it can read', async () => {
+    const { rpc } = await open(fakeBroker(), undefined, tasteBroker())
+    expect(await call(rpc, 'remember_about_user', { fact: 'Mail someone@example.com' })).toEqual({
+      content: [{ type: 'text', text: 'Not remembered: it contains an email address.' }],
+      isError: true,
+    })
+  })
+
+  it('refuses bad arguments and a broker that throws without leaking why', async () => {
+    const taste = tasteBroker()
+    taste.rememberAboutProject.mockImplementation(() => {
+      throw new Error('EACCES: C:\\Users\\someone\\profile.md')
+    })
+    const { rpc } = await open(fakeBroker(), undefined, taste)
+    for (const args of [{}, { fact: 7 }, { fact: 'a', extra: true }]) {
+      const result = await call(rpc, 'remember_about_user', args)
+      expect(result.isError).toBe(true)
+      expect(result.content[0].text).toMatch(/^Invalid arguments: /)
+    }
+    expect(taste.rememberAboutUser).not.toHaveBeenCalled()
+    expect(await call(rpc, 'remember_about_project', { fact: 'Uses Inter' })).toEqual({
+      content: [{ type: 'text', text: 'Could not save it. Continue without it.' }],
+      isError: true,
+    })
+  })
+
+  it('is an unknown tool without a profile behind it, and waits for a starting chat', async () => {
+    const without = await open()
+    expect(await call(without.rpc, 'remember_about_user', { fact: 'Prefers dark UIs' })).toEqual({
+      content: [{ type: 'text', text: 'Unknown tool: remember_about_user' }],
+      isError: true,
+    })
+    const endpoint = new AgentToolsEndpoint(fakeBroker(), undefined, tasteBroker())
+    endpoints.push(endpoint)
+    const url = await endpoint.url()
+    const unbound = endpoint.grant()
+    const reply = await post(
+      url,
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'remember_about_user', arguments: { fact: 'Prefers dark UIs' } },
+      }),
+      { authorization: unbound.authorization },
+    )
+    expect(JSON.parse(reply.body).result).toEqual({
+      content: [{ type: 'text', text: 'This chat is still starting. Try again shortly.' }],
+      isError: true,
+    })
   })
 })
 
