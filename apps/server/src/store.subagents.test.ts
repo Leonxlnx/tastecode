@@ -274,3 +274,14 @@ describe('sub-agent settings', () => {
     expect(store.subagentSettings()).toEqual({ otherProviders: false })
   })
 })
+
+describe('taste profile switch', () => {
+  it('is on until the user turns it off, and keeps the answer', () => {
+    const store = new Store(':memory:')
+    expect(store.tasteProfileEnabled()).toBe(true)
+    store.setTasteProfileEnabled(false)
+    expect(store.tasteProfileEnabled()).toBe(false)
+    store.setTasteProfileEnabled(true)
+    expect(store.tasteProfileEnabled()).toBe(true)
+  })
+})
