@@ -434,6 +434,10 @@ describe('TasteProfileStore', () => {
         projectDesignFileName(projectA).slice(-20),
       )
     }
+    expect(projectDesignFileName('~/shop')).toBe(
+      projectDesignFileName(path.join(os.homedir(), 'shop')),
+    )
+    expect(projectDesignFileName('~')).toBe(projectDesignFileName(os.homedir()))
     expect(projectDesignFileName(path.join(os.tmpdir(), 'con'))).toMatch(/^con-[0-9a-f]{16}\.md$/)
     expect(projectDesignFileName(path.join(os.tmpdir(), '日本語'))).toMatch(
       /^project-[0-9a-f]{16}\.md$/,

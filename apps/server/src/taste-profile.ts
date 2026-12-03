@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import {
   TASTE_TEXT_MAX_CHARACTERS,
@@ -368,7 +369,12 @@ export type RememberAnswer = { ok: boolean; text: string }
 
 /** The file name of a project's design notes: readable, and stable for the same folder. */
 export function projectDesignFileName(projectPath: string): string {
-  const resolved = path.resolve(projectPath)
+  // A project may be stored as typed, "~/shop": resolved against the working
+  // directory it would name another file on every start.
+  const home = /^~(?=$|[\\/])/.test(projectPath)
+    ? path.join(os.homedir(), projectPath.slice(1))
+    : projectPath
+  const resolved = path.resolve(home)
   // Windows paths ignore case, so one folder is one file however it was typed.
   const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved
   const name = path
