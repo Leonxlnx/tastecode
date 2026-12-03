@@ -3030,17 +3030,7 @@ export class Store {
     this.#db.exec('BEGIN IMMEDIATE')
     try {
       if (options.keepSessionOut && thread && !thread.ephemeral) {
-        const session = thread.providerSessionId ?? thread.id
-        // Another chat on the same session still owns it, and still reads it.
-        this.#db
-          .prepare(
-            `INSERT INTO left_provider_sessions (provider, session_id, thread_id, left_at)
-             SELECT ?, ?, ?, ? WHERE NOT EXISTS (
-               SELECT 1 FROM threads
-               WHERE provider = ? AND id <> ? AND COALESCE(provider_session_id, id) = ?)
-             ON CONFLICT(provider, session_id) DO NOTHING`,
-          )
-          .run(thread.provider, session, id, Date.now(), thread.provider, id, session)
+        this.#leaveProviderSession(thread)
       }
       for (const threadId of ids) {
         this.#db.prepare(`DELETE FROM session_search WHERE thread_id = ?`).run(threadId)
@@ -3067,6 +3057,21 @@ export class Store {
       this.#db.exec('ROLLBACK')
       throw error
     }
+  }
+
+  /** Keeps a deleted chat's saved session out of history imports. */
+  #leaveProviderSession(thread: StoredThread): void {
+    const session = thread.providerSessionId ?? thread.id
+    // Another chat on the same session still owns it, and still reads it.
+    this.#db
+      .prepare(
+        `INSERT INTO left_provider_sessions (provider, session_id, thread_id, left_at)
+         SELECT ?, ?, ?, ? WHERE NOT EXISTS (
+           SELECT 1 FROM threads
+           WHERE provider = ? AND id <> ? AND COALESCE(provider_session_id, id) = ?)
+         ON CONFLICT(provider, session_id) DO NOTHING`,
+      )
+      .run(thread.provider, session, thread.id, Date.now(), thread.provider, thread.id, session)
   }
 
   historyStorage() {
