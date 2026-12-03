@@ -822,6 +822,53 @@ describe('thread reducer', () => {
     expect(idReads).toBeLessThanOrEqual(readBudget)
   })
 
+  it.each([false, true])('keeps post-turn row IDs identical to replay (batched=%s)', (batched) => {
+    const events: DomainEvent[] = [
+      { type: 'item.completed', item: item({ id: 'm', status: 'completed', text: 'Final' }) },
+      { type: 'item.completed', item: item({ id: 'n', status: 'completed', text: 'Also final' }) },
+      { type: 'turn.completed', turnId: 't1', status: 'completed' },
+    ]
+    const deltas: ItemDeltaEvent[] = (batched ? ['m', 'n'] : ['m']).map((itemId) => ({
+      type: 'item.delta',
+      turnId: 't1',
+      itemId,
+      textDelta: ' late',
+    }))
+    const settled = apply(events)
+    const live = reduceDeltas(settled, deltas)
+    const replay = reduceEventLog(
+      emptyThread,
+      [...events, ...deltas].map((event) => ({ event })),
+    )
+    expect(live.items.map(({ id }) => id)).toEqual(replay.items.map(({ id }) => id))
+    expect(live).toBe(settled)
+    expect(live.items[0]?.text).toBe('Final')
+  })
+
+  it.each([false, true])(
+    'preserves unseen pre-start output after a turn (batched=%s)',
+    (batched) => {
+      const settled = apply([
+        { type: 'item.completed', item: item({ status: 'completed', text: 'Final' }) },
+        { type: 'turn.completed', turnId: 't1', status: 'completed' },
+      ])
+      const early: ItemDeltaEvent = {
+        type: 'item.delta',
+        turnId: 'next',
+        itemId: 'new',
+        textDelta: 'First words',
+      }
+      const updated = reduceDeltas(
+        settled,
+        batched ? [early, { ...early, itemId: 'i1', turnId: 't1' }] : [early],
+      )
+      expect(updated.items.map(({ id, text }) => [id, text])).toEqual([
+        ['i1', 'Final'],
+        ['new', 'First words'],
+      ])
+    },
+  )
+
   it('keeps parallel subagent activity final after replay and stale events', () => {
     const subagent = (id: string, status: Item['status'], text: string): Item =>
       item({ id, type: 'tool_call', role: undefined, status, text })
