@@ -1429,6 +1429,75 @@ describe('provider history integration', () => {
     expect(store.usageSummary(id, 0).session.totalTokens).toBe(475)
   })
 
+  it.each([
+    ['inline', Infinity],
+    ['worker', 0],
+  ] as const)(
+    'keeps listed Claude turns across an incomplete %s read',
+    async (_mode, fromBytes) => {
+      const configDir = mkdtempSync(path.join(tmpdir(), 'claude-retry-'))
+      try {
+        const session = '33333333-3333-4333-8333-333333333333'
+        const id = `external:claude-code:${session}`
+        const folder = path.join(configDir, 'projects', '-fixture')
+        mkdirSync(folder, { recursive: true })
+        const file = path.join(folder, `${session}.jsonl`)
+        const prompts = ['First prompt', 'Second prompt', 'Third prompt']
+        const rows = prompts.map((content, index) =>
+          JSON.stringify({
+            uuid: `prompt-${index}`,
+            parentUuid: index ? `prompt-${index - 1}` : null,
+            type: 'user',
+            sessionId: session,
+            cwd: process.cwd(),
+            timestamp: new Date(1700000000000 + index * 1000).toISOString(),
+            message: { role: 'user', content },
+          }),
+        )
+        const source = createClaudeHistorySource({
+          configDir,
+          readWorker: {
+            fromBytes,
+            url: new URL(
+              './history-worker.js',
+              import.meta.resolve('@harness/adapter-claude-code'),
+            ),
+          },
+        })
+        const history = new ProviderHistory(store, [{ provider: 'claude-code', history: source }], {
+          isBusy: () => false,
+          changed: vi.fn(),
+          log: vi.fn(),
+        })
+        histories.push(history)
+        writeFileSync(file, rows.slice(0, 2).join('\n') + '\n')
+        await history.refresh()
+        await history.load(id)
+        expect(messages(id).map((item) => item.text)).toEqual(prompts.slice(0, 2))
+        const previous = store.history(id)
+        const revision = store.providerHistories()[0]!.loadedRevision
+
+        const complete = rows.join('\n') + '\n'
+        writeFileSync(file, complete)
+        await history.refresh()
+        const listed = store.providerHistories()[0]!.session.revision
+        expect(listed).not.toBe(revision)
+        for (const incomplete of ['', '{"type":']) {
+          writeFileSync(file, incomplete)
+          await expect.soft(history.load(id)).rejects.toThrow('unavailable')
+          expect.soft(store.providerHistories()[0]!.loadedRevision).toBe(revision)
+          expect(store.history(id)).toEqual(previous)
+        }
+        writeFileSync(file, complete)
+        await history.load(id)
+        expect(messages(id).map((item) => item.text)).toEqual(prompts)
+        expect(store.providerHistories()[0]!.loadedRevision).toBe(listed)
+      } finally {
+        rmSync(configDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+      }
+    },
+  )
+
   it('retries an empty read without deleting the previous saved transcript', async () => {
     const { history, source } = setup()
     await history.refresh()

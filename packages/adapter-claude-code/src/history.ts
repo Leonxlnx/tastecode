@@ -976,7 +976,8 @@ function eventsFor(rows: SavedRecord[], session: ProviderHistorySession): Domain
       events.push({ type: item.status === 'started' ? 'item.started' : 'item.completed', item })
   }
   finish()
-  return events
+  // Discovery saw a conversation. A lone thread marker can mean the file was truncated since.
+  return events.length === 1 ? [] : events
 }
 
 /** A transcript's events, read whole: compaction and branches are resolved over every row. */
