@@ -298,7 +298,7 @@ export class SimulatorService {
           (other) => other.deviceId === session.deviceId,
         )
         if (!stillOpenElsewhere) {
-          await this.shutdown(session.deviceId)
+          await this.shutdown(session.deviceId, session.platform)
         }
       }
     }
@@ -309,12 +309,12 @@ export class SimulatorService {
     await this.close({ threadId })
   }
 
-  async shutdown(deviceId: string): Promise<void> {
+  async shutdown(deviceId: string, sessionPlatform?: SimulatorPlatform): Promise<void> {
     if (!this.#settings.enabled) return
     await this.#ensureHubReady()
     const device = this.#devices.find((candidate) => candidate.id === deviceId)
     const sessionMatches = this.#sessions.filter((entry) => entry.deviceId === deviceId)
-    const platform = device?.platform ?? sessionMatches[0]?.platform
+    const platform = sessionPlatform ?? device?.platform ?? sessionMatches[0]?.platform
     if (!platform) {
       throw new Error(`Simulator "${deviceId}" was not found.`)
     }
@@ -777,6 +777,8 @@ function sameDevice(
     (candidate) => candidate.platform === device.platform && (!bootedByName || !candidate.physical),
   )
   const exact = onPlatform.find((candidate) => candidate.id === (bootId ?? device.id))
+  // iOS UDIDs stay stable across boot, even when the refreshed list lags behind.
+  if (device.platform === 'ios') return exact
   if (exact && (!bootedByName || exact.booted)) return exact
   const named = onPlatform.filter((candidate) => candidate.name === device.name)
   const booted = named.filter((candidate) => candidate.booted)

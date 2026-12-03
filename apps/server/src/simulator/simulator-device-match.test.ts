@@ -121,6 +121,40 @@ describe('opening a simulator', () => {
     expect(opened.session.deviceId).toBe(running.id)
   })
 
+  it('keeps the booted iOS UDID when a stale refresh lists only a namesake', async () => {
+    const requested = iphone('SIM-IOS-27', 'iOS 27.0', false)
+    const other = iphone('SIM-IOS-26', 'iOS 26.0', true)
+    vi.spyOn(host, 'listDevices')
+      .mockResolvedValueOnce({ devices: [requested, other] })
+      .mockResolvedValue({ devices: [other] })
+    vi.spyOn(host, 'bootDevice').mockResolvedValue(requested.id)
+    const shutdown = vi.spyOn(host, 'shutdownDevice').mockResolvedValue(undefined)
+
+    const opened = await service.open({ threadId: 'thread-1', deviceId: requested.id })
+    expect(opened.device).toEqual({ ...requested, booted: true })
+    expect(opened.session.deviceId).toBe(requested.id)
+    expect(service.cachedState?.sessions).toEqual([opened.session])
+
+    await service.close({ threadId: 'thread-1', shutdown: true })
+    expect(shutdown).toHaveBeenCalledWith({ id: requested.id, platform: 'ios' })
+  })
+
+  it('keeps the created iOS UDID when a stale refresh lists only a namesake', async () => {
+    const created = iphone('SIM-IOS-27', 'iOS 27.0', false)
+    vi.spyOn(host, 'createDevice').mockResolvedValue(created)
+    vi.spyOn(host, 'listDevices').mockResolvedValue({
+      devices: [iphone('SIM-IOS-26', 'iOS 26.0', true)],
+    })
+
+    const result = await service.create({
+      platform: 'ios',
+      name: created.name,
+      runtime: 'iOS 27.0',
+      deviceType: 'iPhone 17 Pro',
+    })
+    expect(result.device).toEqual(created)
+  })
+
   it('attaches the requested device, not a booted namesake on another runtime', async () => {
     let devices = [iphone('SIM-IOS-26', 'iOS 26.0', true), iphone('SIM-IOS-27', 'iOS 27.0', false)]
     vi.spyOn(host, 'listDevices').mockImplementation(async () => ({ devices }))
