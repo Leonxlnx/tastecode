@@ -23,8 +23,7 @@ const NATIVE_SHIM = [
   '',
 ].join('\r\n')
 
-// The same generator's shim for a node script (codex.cmd from @openai/codex), which must
-// keep going through cmd.
+// The same generator's Node shim from an npm install of @openai/codex.
 const NODE_SHIM = [
   '@ECHO off',
   'GOTO start',
@@ -63,11 +62,20 @@ async function npmFolder(files: Record<string, string>) {
 }
 
 describe.runIf(process.platform === 'win32')('npm native shim target', () => {
-  it('resolves the Codex npm launcher to its managed vendor executable', async () => {
+  const pkg = 'node_modules/@openai/codex'
+  const platformPackage = `node_modules/@openai/codex-win32-${process.arch}`
+  it.each([
+    ['nested', `${pkg}/${platformPackage}`],
+    ['hoisted', platformPackage],
+    ['bundled', pkg],
+  ])('resolves a %s Codex npm binary with its launcher environment', async (_layout, prefix) => {
     const triple = process.arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc'
-    const pkg = 'node_modules/@openai/codex'
-    const vendor = `${pkg}/node_modules/@openai/codex-win32-${process.arch}/vendor/${triple}/bin/codex.exe`
-    const { folder } = await npmFolder({ 'codex.cmd': NODE_SHIM, [vendor]: 'MZ' })
+    const vendor = `${prefix}/vendor/${triple}/bin/codex.exe`
+    const { folder } = await npmFolder({
+      'codex.cmd': NODE_SHIM,
+      [`${pkg}/bin/codex.js`]: '',
+      [vendor]: 'MZ',
+    })
     const env = { PATH: folder, USERPROFILE: folder, CODEX_MANAGED_BY_BUN: '1' }
     spawnCli('codex', ['app-server'], { env, replaceEnv: true, nativeShim: 'codex' })
     const call = vi.mocked(spawnOwned).mock.lastCall
@@ -91,6 +99,17 @@ describe.runIf(process.platform === 'win32')('npm native shim target', () => {
     })
     spawnCli('claude', ['--stdio'], { env: { PATH: folder }, replaceEnv: true, nativeShim: 'exe' })
     expect(vi.mocked(spawnOwned).mock.lastCall?.[0]).toBe(path.join(folder, bin))
+  })
+
+  it('keeps an edited Codex shim in charge of its own environment', async () => {
+    const triple = process.arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc'
+    const vendor = `node_modules/@openai/codex/vendor/${triple}/bin/codex.exe`
+    const { folder } = await npmFolder({
+      'codex.cmd': NODE_SHIM.replace('GOTO start', 'SET CUSTOM_CONFIG=work\r\nGOTO start'),
+      [vendor]: 'MZ',
+    })
+    spawnCli('codex', [], { env: { PATH: folder }, replaceEnv: true, nativeShim: 'codex' })
+    expect(vi.mocked(spawnOwned).mock.lastCall?.[0]).toBe('cmd.exe')
   })
 
   it('keeps a Codex shim when its vendor executable is missing', async () => {

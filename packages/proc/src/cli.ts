@@ -359,6 +359,25 @@ function nativeShimExecutable(shim: string, text: string): string | undefined {
   return target ? path.win32.join(path.win32.dirname(shim), target) : undefined
 }
 
+/** npm's cmd-shim wrapper for the Codex Node launcher, with LF line endings. */
+const NPM_CODEX_SHIM = String.raw`@ECHO off
+GOTO start
+:find_dp0
+SET dp0=%~dp0
+EXIT /b
+:start
+SETLOCAL
+CALL :find_dp0
+
+IF EXIST "%dp0%\node.exe" (
+  SET "_prog=%dp0%\node.exe"
+) ELSE (
+  SET "_prog=node"
+  SET PATHEXT=%PATHEXT:;.JS;=;%
+)
+
+endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\node_modules\@openai\codex\bin\codex.js" %*`
+
 /** Resolve the app-server synchronously so disposal cannot race a pending spawn. */
 function codexNativeTarget(
   environment: NodeJS.ProcessEnv,
@@ -374,8 +393,7 @@ function codexNativeTarget(
   let packageRoot: string
   try {
     const text = readFileSync(shim, 'utf8')
-    if (!text.trimEnd().endsWith('"%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*'))
-      return undefined
+    if (text.replace(/\r\n/g, '\n').trimEnd() !== NPM_CODEX_SHIM) return undefined
     packageRoot = realpathSync(root)
   } catch {
     return undefined
