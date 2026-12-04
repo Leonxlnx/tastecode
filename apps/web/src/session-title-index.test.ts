@@ -126,6 +126,74 @@ describe('session title index', () => {
     expect(word).toEqual(searchSessionTitles(index, ['zeb', '1']))
   })
 
+  describe('a search that was cleared', () => {
+    const library = (count: number) =>
+      createSessionTitleIndex([
+        {
+          path: '/project',
+          sessions: Array.from({ length: count }, (_, index) => ({
+            id: `thread-${index}`,
+            title: index % 100 === 0 ? `Zebra ${index}` : `Chat ${index}`,
+            provider: 'codex' as const,
+            createdAt: index,
+          })),
+        },
+      ])
+
+    it('scans the index again instead of narrowing matches it no longer holds', () => {
+      let titleReads = 0
+      const index = library(2_000).map((entry) => {
+        const { normalizedTitle, ...rest } = entry
+        return Object.defineProperty(rest, 'normalizedTitle', {
+          enumerable: true,
+          get() {
+            titleReads += 1
+            return normalizedTitle
+          },
+        }) as SessionTitleIndexEntry
+      })
+      const search = createSessionTitleSearcher()
+      expect(search(index, ['z'])).toHaveLength(6)
+      expect(search(index, [])).toEqual([])
+
+      titleReads = 0
+      const again = search(index, ['ze'])
+      const reads = titleReads
+      titleReads = Number.NEGATIVE_INFINITY
+      expect(reads).toBeGreaterThanOrEqual(index.length)
+      expect(again).toEqual(searchSessionTitles(index, ['ze']))
+      // From there on it narrows as before.
+      titleReads = 0
+      expect(search(index, ['zeb'])).toEqual(again)
+      expect(titleReads).toBeLessThanOrEqual(20 * 3)
+    })
+
+    it('keeps the previous matches when only the limit asks for nothing', () => {
+      const index = library(300)
+      const search = createSessionTitleSearcher()
+      search(index, ['z'])
+      expect(search(index, ['ze'], { limit: 0 })).toEqual([])
+      expect(search(index, ['ze'])).toEqual(searchSessionTitles(index, ['ze']))
+    })
+
+    // Needs node --expose-gc; skipped in an ordinary run.
+    it.runIf(typeof globalThis.gc === 'function')(
+      'lets the replaced library be collected while the box is empty',
+      async () => {
+        const search = createSessionTitleSearcher()
+        const held = (() => {
+          const index = library(2_000)
+          expect(search(index, ['z'])).toHaveLength(6)
+          return new WeakRef(index)
+        })()
+        search(library(1), [])
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        globalThis.gc!()
+        expect(held.deref()).toBeUndefined()
+      },
+    )
+  })
+
   it('returns exactly what a full scan returns for every edit of a query', () => {
     const words = [
       'Alpha',
