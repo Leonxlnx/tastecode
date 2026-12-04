@@ -65,6 +65,8 @@ export class ProviderHistory {
   #openTurns = new Map<string, string>()
   /** Live sessions no listing had, each of which asked for one refresh. */
   #unlistedLive = new Set<string>()
+  /** A fingerprint change or the end of a run can require a read at the same listed revision. */
+  #liveReads = new Map<string, { retry: boolean }>()
   #polling: Promise<string[]> | undefined
 
   constructor(
@@ -173,9 +175,13 @@ export class ProviderHistory {
       this.#openTurns.delete(threadId)
     }
     this.#elsewhere = next
-    for (const threadId of reread) {
-      const entry = this.#byThread.get(threadId)
-      if (entry) entry.loadedRevision = null
+    for (const threadId of reread) this.#liveReads.set(threadId, { retry: false })
+    for (const [threadId, request] of this.#liveReads) {
+      if (!reread.has(threadId) && !request.retry) continue
+      if (!this.#byThread.has(threadId) || !this.store.thread(threadId)) {
+        this.#liveReads.delete(threadId)
+        continue
+      }
       try {
         if (await this.load(threadId)) changed.add(threadId)
       } catch {
@@ -327,6 +333,7 @@ export class ProviderHistory {
     const entry = this.#byThread.get(threadId)
     if (!entry) return
     this.#byThread.delete(threadId)
+    this.#liveReads.delete(threadId)
     const key = `${entry.provider}:${entry.session.id}`
     if (this.#entries.get(key)?.threadId === threadId) this.#entries.delete(key)
   }
@@ -608,6 +615,10 @@ export class ProviderHistory {
     return anyChanged
   }
 
+  #needsRead(entry: Imported): boolean {
+    return entry.loadedRevision !== entry.session.revision || this.#liveReads.has(entry.threadId)
+  }
+
   async load(threadId: string): Promise<boolean> {
     if (this.#closed || this.hooks.isBusy(threadId)) return false
     const pending = this.#reading.get(threadId)
@@ -619,25 +630,33 @@ export class ProviderHistory {
       this.forget(threadId)
       return false
     }
-    if (
-      !entry ||
-      entry.session.internal ||
-      !thread ||
-      entry.loadedRevision === entry.session.revision
-    )
-      return false
+    if (!entry || entry.session.internal || !thread || !this.#needsRead(entry)) return false
     const provider = entry.provider
     const source = this.sources.find((source) => source.provider === provider)
     if (!source) return false
     const reading = (async () => {
       let changed = false
-      while (entry && entry.loadedRevision !== entry.session.revision) {
+      while (entry && this.#needsRead(entry)) {
         const current = entry
+        const request = this.#liveReads.get(threadId)
+        const markLoaded = () => {
+          current.loadedRevision = current.session.revision
+          // A poll may have requested a newer fingerprint while this read was in flight.
+          if (request && this.#liveReads.get(threadId) === request) this.#liveReads.delete(threadId)
+        }
         const seq = this.store.lastSeq(threadId)
         let local = this.store.localHistory(threadId).map(({ event }) => event)
-        const events = await source.history.read(current.session, {
-          localTurnIds: startedTurnIds(local),
-        })
+        const events = await source.history
+          .read(current.session, { localTurnIds: startedTurnIds(local) })
+          .catch((error: unknown) => {
+            if (
+              error instanceof Error &&
+              'code' in error &&
+              error.code === 'INCOMPLETE_PROVIDER_HISTORY'
+            )
+              return undefined
+            throw error
+          })
         if (
           this.#closed ||
           this.hooks.isBusy(threadId) ||
@@ -651,15 +670,22 @@ export class ProviderHistory {
           (this.hooks.isBusy(duplicateId) || this.store.queuedTurns(duplicateId).length)
         )
           return changed
-        if (events.length === 0) {
-          // An imported chat has no transcript but this copy, so the reader retries.
+        // A poll can join an open started before the fingerprint changed.
+        const pendingLiveRead = this.#liveReads.get(threadId)
+        if (pendingLiveRead) pendingLiveRead.retry = events === undefined
+        if (events === undefined) {
+          // A native chat has local rows, and a successful import has saved rows.
+          // Keep them until a complete read replaces them, even at the same revision.
+          if (duplicateId !== threadId || current.loadedRevision !== null) return changed
+        }
+        if (!events?.length) {
           if (duplicateId === threadId)
             throw new Error('Saved provider chat is unavailable; try again')
           // A native chat keeps its own transcript; the copy only adds turns taken
           // outside TasteCode. A copy that is gone (Codex archived the session and
           // its rollout was deleted) must not keep the chat from opening. This
           // revision is not read again; a changed copy is.
-          current.loadedRevision = current.session.revision
+          markLoaded()
           break
         }
         // A turn that finished during the read is local too; its echo must still be dropped.
@@ -699,7 +725,7 @@ export class ProviderHistory {
           )
         changed =
           this.store.mergeProviderHistory(threadId, current.session.revision, entries) || changed
-        current.loadedRevision = current.session.revision
+        markLoaded()
         if (duplicate) {
           // Only remove a read-only mirror after its real outside turns have been
           // imported successfully. Replies written in the duplicate remain intact.

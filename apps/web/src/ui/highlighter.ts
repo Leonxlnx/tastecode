@@ -5,7 +5,7 @@ import {
   HIGHLIGHT_QUEUE_CHARACTER_LIMIT,
   HIGHLIGHT_QUEUE_ENTRY_LIMIT,
   LIGHT_THEME,
-  MAX_HIGHLIGHT_CHARACTERS,
+  canHighlight,
   plainHighlight,
 } from './highlighter-config.js'
 import type { HighlighterRuntime } from './highlighter-runtime.js'
@@ -28,9 +28,11 @@ type BootHighlight = {
 const bootHighlights = new Map<string, BootHighlight>()
 let bootHighlightCharacters = 0
 
-function queueBootHighlight(options: HighlightOptions, callback: HighlightCallback): void {
-  const language = String(options.language ?? '').toLowerCase()
-  if (options.code.length > MAX_HIGHLIGHT_CHARACTERS) return
+function queueBootHighlight(
+  language: string,
+  options: HighlightOptions,
+  callback: HighlightCallback,
+): void {
   const key = `${language}\0${options.code}`
   const pending = bootHighlights.get(key)
   if (pending) {
@@ -58,11 +60,9 @@ function flushBootHighlights(created: HighlighterRuntime): void {
   }
 }
 
-function boot(initialLanguage?: string): void {
+function boot(initialLanguage: string): void {
   booting ??= import('./highlighter-runtime.js')
-    .then(({ createHighlighterRuntime }) =>
-      createHighlighterRuntime(initialLanguage ? [initialLanguage] : undefined),
-    )
+    .then(({ createHighlighterRuntime }) => createHighlighterRuntime([initialLanguage]))
     .then((created) => {
       runtime = created
       flushBootHighlights(created)
@@ -86,8 +86,10 @@ export const shikiPlugin: CodeHighlighterPlugin = {
 
   highlight(options, callback) {
     if (!runtime) {
-      if (callback) queueBootHighlight(options, callback)
-      boot(String(options.language ?? '').toLowerCase())
+      const language = String(options.language ?? '').toLowerCase()
+      if (!canHighlight(language, options.code)) return plainHighlight(options.code)
+      if (callback) queueBootHighlight(language, options, callback)
+      boot(language)
       return plainHighlight(options.code)
     }
     return runtime.highlight(options, callback)

@@ -320,6 +320,18 @@ function itemCharacters(item: ThreadState['items'][number]): number {
   characters += item.command?.length ?? 0
   characters += item.path?.length ?? 0
   for (const attachment of item.attachments ?? []) characters += attachment.length
+  // A sub-agent's task and result, and a notice's names, are held with the row too.
+  if (item.subagent) characters += stringFieldCharacters(item.subagent)
+  if (item.notice) characters += stringFieldCharacters(item.notice)
+  return characters
+}
+
+/** The characters in an object's string fields, including any the contract adds later. */
+function stringFieldCharacters(value: object): number {
+  let characters = 0
+  for (const field of Object.values(value)) {
+    if (typeof field === 'string') characters += field.length
+  }
   return characters
 }
 
