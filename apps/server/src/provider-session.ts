@@ -113,6 +113,7 @@ export function mapProviderSession(
   const nativeId = result.thread.id
   if (threadId === nativeId) return result
   const withThreadId = new Set([
+    'prepareTurn',
     'sendTurn',
     'steer',
     'interrupt',
