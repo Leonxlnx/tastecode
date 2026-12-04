@@ -5,8 +5,40 @@ import { parseMarkdownIntoBlocks } from 'streamdown'
  * in another block. Like Streamdown's own footnote handling, such a text stays one
  * block; everything else keeps per-block rendering and the large-fence fast path.
  */
-// A label may also hold an escaped bracket, as in `[a\]b]:`.
-const REFERENCE_DEFINITION = /^[ \t]{0,3}(?:>[ \t]*)*\[(?:[^\]\r\n]+|(?:\\.|[^\\\]\r\n])+)\]:/m
+const REFERENCE_DEFINITION = /^[ \t]{0,3}(?:>[ \t]*)*\[[^\]\r\n]+\]:/m
+/** A definition whose label holds an escaped bracket, as in `[a\]b]:`. */
+const ESCAPED_DEFINITION = /^[ \t]{0,3}(?:>[ \t]*)*\[(?:\\.|[^\\\]\r\n])+\]:/
+const ESCAPED_DEFINITION_ANYWHERE = new RegExp(ESCAPED_DEFINITION.source, 'm')
+const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})(.*)$/
+const LINES = /\r\n?|\n/
+
+/**
+ * Whether the text defines a link reference. One with an escaped label counts
+ * only outside fenced code: a fenced example of one must leave the reply in
+ * blocks, so a large fence keeps its own block. The rare text that has one
+ * at all is walked line by line.
+ */
+function hasReferenceDefinition(markdown: string): boolean {
+  if (REFERENCE_DEFINITION.test(markdown)) return true
+  if (!ESCAPED_DEFINITION_ANYWHERE.test(markdown)) return false
+  let fence: string | undefined
+  for (const line of markdown.split(LINES)) {
+    const marker = FENCE_LINE.exec(line)
+    if (fence !== undefined) {
+      const closes =
+        marker !== null &&
+        marker[1]![0] === fence[0] &&
+        marker[1]!.length >= fence.length &&
+        marker[2]!.trim() === ''
+      if (closes) fence = undefined
+    } else if (marker && !(marker[1]![0] === '`' && marker[2]!.includes('`'))) {
+      fence = marker[1]
+    } else if (ESCAPED_DEFINITION.test(line)) {
+      return true
+    }
+  }
+  return false
+}
 /** Streamdown keeps a text that has footnote references or definitions as one block. */
 const FOOTNOTE = /\[\^[\w-]{1,200}\]/
 const LINE_BREAK = /\r\n?/g
@@ -27,9 +59,9 @@ const IMAGE_START = /^ {0,3}!/
 
 export type BlockSplitter = (markdown: string) => string[]
 
-/** The blocks Streamdown renders for a completed text (see REFERENCE_DEFINITION). */
+/** The blocks Streamdown renders for a completed text (see hasReferenceDefinition). */
 export function completedBlocks(markdown: string): string[] {
-  return REFERENCE_DEFINITION.test(markdown)
+  return hasReferenceDefinition(markdown)
     ? [markdown]
     : joinImageRuns(parseMarkdownIntoBlocks(markdown))
 }
@@ -108,7 +140,7 @@ function firstOpenBlock(blocks: readonly string[]): number {
 export function createBlockSplitter(split: BlockSplitter = completedBlocks): BlockSplitter {
   let last: { text: string; blocks: string[]; starts: number[] } | undefined
   return (markdown) => {
-    if (REFERENCE_DEFINITION.test(markdown) || FOOTNOTE.test(markdown)) {
+    if (hasReferenceDefinition(markdown) || FOOTNOTE.test(markdown)) {
       last = undefined
       return split(markdown)
     }

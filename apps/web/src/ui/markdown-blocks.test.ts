@@ -41,6 +41,8 @@ const TRICKY = [
   '---\n[a\\]b]:x\n\n[a\\]b]:x',
   // Images the grouper joins across a line marked reads as text (a no-break space).
   '![a](/a.png)\n\n \n\n![b](/b.png)\n\nAfter\n\n![c](/c.png)\n \n![d](/d.png)',
+  // An escaped definition shown inside nested fences, then one outside them.
+  '# Example\n\n````md\n```\n[a\\]b]: /docs\n```\n````\n\nSee [the docs][a\\]b].\n\n[a\\]b]: /docs',
 ]
 
 /** Feeds `chunks` one after another, as a stream does, and checks every step. */
@@ -132,6 +134,23 @@ describe('createBlockSplitter', () => {
     expect(split(escaped)).toEqual([escaped])
     expect(completedBlocks(escaped)).toEqual([escaped])
   })
+
+  it.each([
+    ['```text', '```'],
+    ['~~~', '~~~'],
+    // A shorter fence inside a longer one does not close it.
+    ['````md\n```', '```\n````'],
+  ])('splits a reply that only shows an escaped definition in a %s fence', (open, close) => {
+    const fence = `${open}\n[a\\]b]: /docs\n${'plain line of the example\n'.repeat(1_600)}${close}`
+    const text = `# Example\n\n${fence}\n\nAfter.`
+    const blocks = completedBlocks(text)
+
+    // About 40 KiB of code stays one block of its own (the large-fence path).
+    expect(fence.length).toBeGreaterThan(40_000)
+    expect(blocks).toContain(fence)
+    expect(blocks.length).toBeGreaterThan(1)
+    expect(createBlockSplitter()(text)).toEqual(blocks)
+  })
 })
 
 describe('the finished block cache', () => {
@@ -142,7 +161,7 @@ describe('the finished block cache', () => {
     return split
   }
 
-  it.each(TRICKY.slice(-2))(
+  it.each(TRICKY.slice(-4))(
     'holds the blocks a fresh split gives, whoever filled it: %j',
     (text) => {
       const warmFirst = createFinishedBlockCache()
