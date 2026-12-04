@@ -656,13 +656,16 @@ gone for every reader: readers of the rows left behind (events, search rows, the
 from events, history keys, checkpoints) join `threads` or check the mark. Those rows then go in
 transactions of at most 1,000 events, one per event-loop turn, rows naming the chat before its
 events so no cascade or `SET NULL` runs for a row about to go. One pass over the search table's content finds search rows no event names any more. The
-request answers once the last row is gone; a start resumes a delete that a quit or crash cut
-short, and a new chat with the same id first finishes the old one. A 100,000-event chat used to
+request answers once the last row is gone. A batch that fails is logged and leaves its rows under
+the mark for the next delete or start: the chat is already gone for the user, and every client
+heard so at the hide. A start resumes a delete that a quit or crash cut short, drops a mark under
+a chat row (an older build imported the chat again), and a new chat with the same id first
+finishes the old one. A database that could not grow when it opened has no table for the marks
+and deletes in one transaction, as before. A 100,000-event chat used to
 take 3-10 s in one transaction that every other request waited for. _Rejected:_ one transaction
 with cheaper statements (the events alone took 1.3-4.4 s) · keeping the chat's row under a
 "deleting" flag that every list, lifecycle and search query would have to check · answering
-before the rows are gone (the answer would no longer mean the delete finished, and a later
-failure would reach nobody) · a windowed scan of the search table itself (FTS5 reads every row
+before the rows are gone (the answer would no longer mean the delete finished) · a windowed scan of the search table itself (FTS5 reads every row
 whatever rowid range is asked) · a WAL checkpoint after every batch (more total time, and no
 shorter longest stall on a loaded disk than SQLite's own checkpoint).
 
