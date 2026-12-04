@@ -55,6 +55,34 @@ describe('cross-session search', () => {
     vi.restoreAllMocks()
   })
 
+  it('keeps the project choices while typing and refreshes them when the library changes', () => {
+    const readName = vi.fn((index: number) => `Project ${index}`)
+    const projects = Array.from({ length: 32 }, (_, index) => ({
+      path: `/project-${index}`,
+      get name() {
+        return readName(index)
+      },
+      sessions: PROJECTS[0]!.sessions,
+    }))
+    const props = { transport: new TestTransport(), onSelect: vi.fn(), onClose: vi.fn() }
+    const view = render(<SessionSearch {...props} projects={projects} />)
+    const input = screen.getByRole('combobox', { name: 'Search every chat' })
+
+    readName.mockClear()
+    fireEvent.change(input, { target: { value: 'r' } })
+    fireEvent.change(input, { target: { value: 're' } })
+    expect(readName).toHaveBeenCalledTimes(0)
+
+    view.rerender(
+      <SessionSearch
+        {...props}
+        projects={[...projects, { path: '/new', name: 'New project', sessions: [] }]}
+      />,
+    )
+    fireEvent.click(screen.getByRole('combobox', { name: 'Project' }))
+    expect(screen.getByRole('option', { name: 'New project' })).toBeTruthy()
+  })
+
   it('contains forward and reverse Tab navigation inside the modal', () => {
     render(
       <SessionSearch
@@ -371,11 +399,12 @@ describe('cross-session search', () => {
             resolveRefresh = resolve
           }),
       )
+    const onSelect = vi.fn()
     render(
       <SessionSearch
         transport={new TestTransport((method, params) => request(method, params))}
         projects={PROJECTS}
-        onSelect={() => undefined}
+        onSelect={onSelect}
         onClose={() => undefined}
       />,
     )
@@ -392,6 +421,9 @@ describe('cross-session search', () => {
     fireEvent.change(search, { target: { value: 'second' } })
     expect(screen.getByText('Messages and output')).toBeTruthy()
     expect(screen.getByRole('option', { name: /Fix regression/ })).toBeTruthy()
+    fireEvent.keyDown(search, { key: 'Enter' })
+    fireEvent.click(screen.getByRole('option', { name: /Fix regression/ }))
+    expect(onSelect).not.toHaveBeenCalled()
     await act(async () => vi.advanceTimersByTime(80))
     expect(screen.getByText('Messages and output')).toBeTruthy()
 
@@ -400,6 +432,7 @@ describe('cross-session search', () => {
         results: [
           {
             ...RESULT,
+            threadId: 'second-thread',
             threadTitle: 'Second result',
             snippet: [{ text: 'second', highlighted: true }],
           },
@@ -410,6 +443,8 @@ describe('cross-session search', () => {
     })
     expect(screen.queryByRole('option', { name: /Fix regression/ })).toBeNull()
     expect(screen.getByRole('option', { name: /Second result/ })).toBeTruthy()
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(onSelect).toHaveBeenCalledWith('second-thread', RESULT.turnId)
   })
 
   it('shows ACP title and content matches with their source product name', async () => {

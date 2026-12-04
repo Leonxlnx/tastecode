@@ -57,6 +57,7 @@ const state = vi.hoisted(() => ({
   providerRoster: null as string[] | null,
   composerDefaults: null as Record<string, unknown> | null,
   phoneAccessState: undefined as string | undefined,
+  simulatorSettings: undefined as string | undefined,
   /** Threads with a prompt on its way, as the orchestrator was told. */
   submitting: [] as string[],
 }))
@@ -154,6 +155,12 @@ vi.mock('./store.js', () => ({
     }
     setPhoneAccessState(value: string) {
       state.phoneAccessState = value
+    }
+    simulatorSettings() {
+      return state.simulatorSettings
+    }
+    setSimulatorSettings(value: string) {
+      state.simulatorSettings = value
     }
     renameThread(threadId: string) {
       state.renamed.push(threadId)
@@ -480,6 +487,7 @@ afterEach(async () => {
   state.providerRoster = null
   state.composerDefaults = null
   state.phoneAccessState = undefined
+  state.simulatorSettings = undefined
   state.submitting.length = 0
   vi.unstubAllEnvs()
   await Promise.all(

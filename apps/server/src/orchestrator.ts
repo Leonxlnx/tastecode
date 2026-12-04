@@ -95,6 +95,7 @@ import type {
   PanicStopResult,
   ParamsOf,
   AccountContextSettings,
+  AccountRuntimeSetting,
   ProviderContextSettings,
   ProviderContextSettingsMap,
   ProviderAccount,
@@ -191,6 +192,19 @@ type SubagentEventHandler = (
 
 /** The header value's credential reference in the reserved `tastecode` server. */
 const AGENT_TOOLS_CREDENTIAL = 'tastecode-agent-tools'
+
+export type SimulatorAgentBridge = {
+  readonly serverId: string
+  readonly instructions: string
+  mcpConfigForThread(threadId: string):
+    | {
+        readonly server: McpServerConfig
+        readonly credentials: Record<string, string>
+      }
+    | undefined
+  rebindThread(fromId: string, toThreadId: string): void
+  onThreadClosed(threadId: string): void
+}
 
 type HistoryEntry = { seq: number; event: DomainEvent }
 type HistoryRead = { events: HistoryEntry[]; serializedEvents?: string | undefined }
@@ -300,6 +314,12 @@ export function resolveWorkspacePath(workspacePath: string): string {
   return workspacePath
 }
 
+/** One key per file whichever way an agent named it; Windows paths ignore case. */
+function checkoutPathKey(folder: string, file: string): string {
+  const resolved = path.resolve(folder, file)
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
 /**
  * The private checkout a chat's stored folder belongs to.
  *
@@ -310,12 +330,6 @@ export function resolveWorkspacePath(workspacePath: string): string {
  * checkout is gone, the walk up can reach an unrelated repository above the
  * worktree directory.
  */
-/** One key per file whichever way an agent named it; Windows paths ignore case. */
-function checkoutPathKey(folder: string, file: string): string {
-  const resolved = path.resolve(folder, file)
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
-}
-
 function privateCheckoutPath(worktreePath: string): string {
   const root = canonicalCheckoutRoot(worktreePath)
   const marker = statSync(path.join(root, '.git'), { throwIfNoEntry: false })
@@ -466,6 +480,8 @@ export class Orchestrator {
   #subagents: SubagentBroker
   /** TasteCode's agent tools; absent when this orchestrator serves none. */
   #agentTools: AgentToolsEndpoint | undefined
+  /** Optional local iOS/Android simulator MCP bridge. */
+  #simulatorAgent: SimulatorAgentBridge | undefined
   /** Each parent chat's token for the agent tools, kept while it exists. */
   #agentToolGrants = new Map<string, AgentToolsGrant>()
   #activeTurns = new Set<string>()
@@ -619,7 +635,7 @@ export class Orchestrator {
   /** What every account's controls share with the default account's. */
   #scopeOptions: Pick<
     ProviderControlsOptions,
-    'controlIdleMs' | 'beforeLimitRead' | 'services' | 'createCodex' | 'chosenRuntime'
+    'controlIdleMs' | 'beforeLimitRead' | 'services' | 'createCodex'
   >
   /** Install, update and sign-in terminals, by terminal id, and the source they change. */
   #providerTerminals = new Map<
@@ -667,6 +683,7 @@ export class Orchestrator {
       onLifecycle?: (threadId: string, lifecycle: ThreadLifecycle) => void
       onLifecycleScheduleChanged?: (hint?: LifecycleScheduleHint) => void
       mcpConfig?: McpConfigStore
+      simulatorAgent?: SimulatorAgentBridge
       customHarnesses?: CustomHarnessStore
       readCredential?: (reference: string) => string
       voiceTranscriber?: VoiceTranscriber
@@ -760,6 +777,7 @@ export class Orchestrator {
     this.#onLifecycle = handlers.onLifecycle ?? (() => {})
     this.#onLifecycleScheduleChanged = handlers.onLifecycleScheduleChanged ?? (() => {})
     this.#mcpConfig = handlers.mcpConfig ?? new McpConfigStore()
+    this.#simulatorAgent = handlers.simulatorAgent
     this.#customHarnesses = handlers.customHarnesses ?? new CustomHarnessStore()
     this.#readCredential = handlers.readCredential ?? readCredential
     this.#voice = new VoiceService(handlers.voiceTranscriber)
@@ -787,7 +805,6 @@ export class Orchestrator {
     )
     this.#stopSettleMs = Math.max(1, handlers.stopSettleMs ?? STOP_SETTLE_TIMEOUT_MS)
     this.#scopeOptions = {
-      chosenRuntime: (provider) => this.#chosenRuntime(provider),
       ...(handlers.controlIdleMs !== undefined ? { controlIdleMs: handlers.controlIdleMs } : {}),
       ...(handlers.beforeLimitRead ? { beforeLimitRead: handlers.beforeLimitRead } : {}),
       ...(handlers.providerServices ? { services: handlers.providerServices } : {}),
@@ -817,6 +834,7 @@ export class Orchestrator {
         read: () => this.#store.limitSnapshot(),
         write: (value) => this.#store.setLimitSnapshot(value),
       },
+      chosenRuntime: (provider) => this.#chosenRuntime(provider),
       ...this.#scopeOptions,
     })
     this.#modelLists = new ModelListCache({
@@ -872,7 +890,7 @@ export class Orchestrator {
         this.#runtimeFor(provider, this.#onLog, accountHome).listModels(
           agent,
           read,
-          this.#runtimeLaunch(provider, agent),
+          this.#runtimeLaunch(provider, agent, accountId),
         ),
       onLog: (_provider, line) => this.#onLog(line),
       onLogin: (_provider, result) => this.#onLogin(provider, result, accountId),
@@ -880,6 +898,7 @@ export class Orchestrator {
       onLimitsChanged: (_provider, source) => this.#onLimitsChanged({ ...source, accountId }),
       onAuthChanged: () => modelLists.invalidate(provider),
       limitSnapshot: snapshot('limits'),
+      chosenRuntime: () => this.#chosenRuntime(provider, accountId),
       ...this.#scopeOptions,
     })
     const modelLists = new ModelListCache({
@@ -967,20 +986,52 @@ export class Orchestrator {
     return this.#store.providerRuntimeSettings()
   }
 
-  /** New sessions, model lists and limit reads use it; sessions already running keep theirs. */
+  /** The default account's new sessions, model lists and limit reads use it; running ones keep theirs. */
   updateRuntimeSettings(provider: ProviderId, runtime: string | null): ProviderRuntimeSettings {
     validateRuntime(provider, runtime)
     return this.#store.updateProviderRuntimeSettings(provider, runtime)
   }
 
-  /** The provider's chosen runtime, or undefined for its default. Every account shares it. */
-  #chosenRuntime(provider: ProviderId): string | undefined {
-    return runtimeForLaunch(provider, this.#store.providerRuntimeSettings()[provider])
+  accountRuntimeSettings(): readonly AccountRuntimeSetting[] {
+    return this.#store.accountRuntimeSettings()
+  }
+
+  /** A further account's runtime, used as {@link updateRuntimeSettings} uses the default account's. */
+  updateAccountRuntimeSetting(
+    provider: ProviderId,
+    accountId: AccountId,
+    runtime: string | null,
+  ): readonly AccountRuntimeSetting[] {
+    if (accountId === DEFAULT_ACCOUNT_ID) {
+      throw new Error("The default account uses its provider's runtime setting.")
+    }
+    validateRuntime(provider, runtime)
+    // Throws for an account that is gone or one this provider cannot have.
+    this.#accounts.home(provider, accountId)
+    return this.#store.updateAccountRuntimeSetting(provider, accountId, runtime)
+  }
+
+  /**
+   * The account's chosen runtime, or undefined for the default one. Each account
+   * chooses alone: one without a choice does not follow another account's.
+   */
+  #chosenRuntime(provider: ProviderId, accountId?: AccountId): string | undefined {
+    const chosen =
+      accountId === undefined || accountId === DEFAULT_ACCOUNT_ID
+        ? this.#store.providerRuntimeSettings()[provider]
+        : this.#store
+            .accountRuntimeSettings()
+            .find((entry) => entry.provider === provider && entry.accountId === accountId)?.runtime
+    return runtimeForLaunch(provider, chosen)
   }
 
   /** Custom harnesses start their own engine; only the provider's own CLI follows the choice. */
-  #runtimeLaunch(provider: ProviderId, agent: string | undefined): Pick<StartOptions, 'runtime'> {
-    const runtime = agent ? undefined : this.#chosenRuntime(provider)
+  #runtimeLaunch(
+    provider: ProviderId,
+    agent: string | undefined,
+    accountId?: AccountId,
+  ): Pick<StartOptions, 'runtime'> {
+    const runtime = agent ? undefined : this.#chosenRuntime(provider, accountId)
     return runtime === undefined ? {} : { runtime }
   }
 
@@ -998,8 +1049,8 @@ export class Orchestrator {
   /**
    * Custom harnesses configure their own engine, so only the provider's own
    * CLI is tuned. A further account's own context settings come first; without
-   * any it runs with its provider's. Every account runs through the provider's
-   * chosen runtime.
+   * any it runs with its provider's. Each account runs through its own chosen
+   * runtime.
    */
   #contextRuntimeOptions(
     provider: ProviderId,
@@ -1007,7 +1058,7 @@ export class Orchestrator {
     accountId: string | undefined,
   ): StartOptions {
     if (agent) return {}
-    const launch = this.#runtimeLaunch(provider, agent)
+    const launch = this.#runtimeLaunch(provider, agent, accountId)
     const own =
       accountId === undefined || accountId === DEFAULT_ACCOUNT_ID
         ? undefined
@@ -1147,7 +1198,7 @@ export class Orchestrator {
       []
     let lastError: unknown
     for (;;) {
-      const loaders = this.#backgroundSourceLoaders().filter(
+      const loaders = this.#backgroundSourceLoaders(chat).filter(
         (loader) =>
           !failed.some(
             (source) =>
@@ -1158,17 +1209,23 @@ export class Orchestrator {
       )
       const resolved = await resolveBackgroundModelFrom(preference, loaders)
       if (!resolved) break
+      // A custom harness keeps its own sign-in; another provider has no account of this chat.
+      const ownAccount = chat && !resolved.agent && resolved.provider === chat.provider
       const runtime = this.#runtimeFor(
         resolved.provider,
         this.#onLog,
-        // A custom harness keeps its own sign-in; another provider has no account of this chat.
-        chat && !resolved.agent && resolved.provider === chat.provider
-          ? threadAccountHome(this.#accounts, chat)
-          : undefined,
+        ownAccount ? threadAccountHome(this.#accounts, chat) : undefined,
+      )
+      // The account's own runtime choice, as its chats and model lists use it.
+      const { runtime: runtimeChoice } = this.#runtimeLaunch(
+        resolved.provider,
+        resolved.agent,
+        ownAccount ? chat.accountId : undefined,
       )
       try {
         return await runBackgroundCompletion({
           runtime,
+          runtimeChoice,
           selection: resolved,
           prompt,
           onCleanupError: (error) =>
@@ -1192,18 +1249,36 @@ export class Orchestrator {
     )
   }
 
-  #backgroundSourceLoaders(): BackgroundModelSourceLoader[] {
+  /**
+   * `chat`: its own provider answers as its account, whose sign-in and plan
+   * decide what can write for it, whatever the default account has.
+   */
+  #backgroundSourceLoaders(chat?: {
+    provider: ProviderId
+    accountId?: AccountId | undefined
+  }): BackgroundModelSourceLoader[] {
     // The desktop starts only the providers the user added; background writing
     // is no exception. Custom harnesses are not part of the roster.
     const roster = this.#store.providerRoster()
     const added = BACKGROUND_PROVIDERS.filter(
       ([provider]) => roster === null || roster.includes(provider),
     )
-    const builtIns = added.map(([provider, displayName]) => ({
-      provider,
-      load: () =>
-        this.#backgroundSource(provider, () => this.#discoverProviderSource(provider, displayName)),
-    }))
+    const builtIns = added.map(([provider, displayName]) => {
+      const accountId =
+        chat?.provider === provider && chat.accountId !== DEFAULT_ACCOUNT_ID
+          ? chat.accountId
+          : undefined
+      return {
+        provider,
+        load: async () => {
+          // A chat whose account is gone gets no writing, rather than another account's.
+          if (accountId) threadAccountHome(this.#accounts, { provider, accountId })
+          return this.#backgroundSource(accountId ? `${provider}@${accountId}` : provider, () =>
+            this.#discoverProviderSource(provider, displayName, accountId),
+          )
+        },
+      }
+    })
     const custom = this.#customHarnesses.list().map((harness) => ({
       provider: harness.provider,
       agent: harness.id,
@@ -1248,11 +1323,12 @@ export class Orchestrator {
   async #discoverProviderSource(
     provider: (typeof BACKGROUND_PROVIDERS)[number][0],
     displayName: string,
+    accountId?: AccountId,
   ): Promise<AvailableBackgroundModelSource | undefined> {
     try {
-      const account = await this.account(provider)
+      const account = await this.account(provider, undefined, accountId)
       if (!account.signedIn) return undefined
-      const models = await this.listModels(provider)
+      const models = await this.listModels(provider, undefined, accountId)
       if (models.length === 0) return undefined
       return {
         id: provider,
@@ -1350,6 +1426,7 @@ export class Orchestrator {
             }),
       })
     }
+    if (this.#simulatorAgent) servers.delete(this.#simulatorAgent.serverId)
     return {
       capabilities: inventory.capabilities,
       servers: [...servers.values()],
@@ -1463,14 +1540,20 @@ export class Orchestrator {
   #sessionStart(
     provider: ProviderId,
     instructions?: string,
-    { skills = true }: { skills?: boolean } = {},
+    { skills = true, threadId }: { skills?: boolean; threadId?: string | undefined } = {},
   ): Pick<StartOptions, 'instructions' | 'skillPlugin'> {
     const bundled = skills ? this.#bundledSkills() : undefined
     const native = this.#controls.forProvider(provider).capabilities.defaultSkillsPlugin
     const catalog = bundled && !native ? bundled.catalog : ''
+    const simulatorInstructions =
+      threadId !== undefined &&
+      (PROVIDER_CAPABILITIES[provider].managedMcp || PROVIDER_CAPABILITIES[provider].agentTools) &&
+      this.#simulatorAgent?.mcpConfigForThread(threadId)
+        ? this.#simulatorAgent.instructions
+        : undefined
     return {
       instructions: composeInstructions(
-        [catalog, instructions?.trim()].filter(Boolean).join('\n\n'),
+        [catalog, instructions?.trim(), simulatorInstructions].filter(Boolean).join('\n\n'),
       ),
       ...(bundled?.skills.length && native ? { skillPlugin: bundled.root } : {}),
     }
@@ -1555,10 +1638,10 @@ export class Orchestrator {
     }
     // A runtime that starts from here reads the saved servers.
     if (active.size === 0) return
-    const options = this.#mcpRuntimeOptions(provider, projectPath)
     const results = await Promise.allSettled(
       [...active].map(async ([threadId, entry]) => {
         if (entry.session.reloadMcpServers) {
+          const options = this.#mcpRuntimeOptions(provider, projectPath, threadId)
           // A chat with agent tools keeps them through a reload.
           const own = this.#agentToolGrants.has(threadId)
             ? (await this.#agentToolsOptions(provider, threadId, options)).options
@@ -1680,9 +1763,11 @@ export class Orchestrator {
       throw new Error(`provider "${provider}" cannot manage MCP servers yet`)
   }
 
-  #mcpRuntimeOptions(provider: ProviderId, projectPath: string): StartOptions {
-    if (!PROVIDER_CAPABILITIES[provider].managedMcp) return {}
-    const mcpServers = this.#mcpConfig.list(provider, projectPath)
+  #mcpRuntimeOptions(provider: ProviderId, projectPath: string, threadId?: string): StartOptions {
+    const canManage = PROVIDER_CAPABILITIES[provider].managedMcp
+    const canInjectSimulator = canManage || PROVIDER_CAPABILITIES[provider].agentTools
+    if (!canInjectSimulator) return {}
+    const mcpServers = canManage ? [...this.#mcpConfig.list(provider, projectPath)] : []
     const mcpCredentials: Record<string, string> = {}
     for (const server of mcpServers) {
       if (!server.enabled) continue
@@ -1696,6 +1781,14 @@ export class Orchestrator {
         }
       }
     }
+    if (threadId !== undefined && this.#simulatorAgent) {
+      const injected = this.#simulatorAgent.mcpConfigForThread(threadId)
+      if (injected && !mcpServers.some((entry) => entry.id === injected.server.id)) {
+        mcpServers.push(injected.server)
+        Object.assign(mcpCredentials, injected.credentials)
+      }
+    }
+    if (!canManage && mcpServers.length === 0) return {}
     return { mcpServers, mcpCredentials }
   }
 
@@ -2118,16 +2211,16 @@ export class Orchestrator {
         ...(target.effort ? { effort: target.effort } : {}),
         ...(target.serviceTier ? { serviceTier: target.serviceTier } : {}),
         ...(approval ? { approval } : {}),
-        ...this.#sessionStart(target.provider),
+        ...this.#sessionStart(target.provider, undefined, { threadId }),
         ...(this.#offersAgentTools(target.provider)
           ? (
               await this.#agentToolsOptions(
                 target.provider,
                 threadId,
-                this.#mcpRuntimeOptions(target.provider, stored.projectPath),
+                this.#mcpRuntimeOptions(target.provider, stored.projectPath, threadId),
               )
             ).options
-          : this.#mcpRuntimeOptions(target.provider, stored.projectPath)),
+          : this.#mcpRuntimeOptions(target.provider, stored.projectPath, threadId)),
         ...this.#contextRuntimeOptions(target.provider, target.agent, accountId),
       }
       // Another account of the same provider can take the session itself.
@@ -2300,11 +2393,13 @@ export class Orchestrator {
     },
     generation: { dispose: number; panic: number; project: number },
   ): Promise<Thread> {
-    const mcp = this.#mcpRuntimeOptions(provider, workspacePath)
+    const simulatorThreadKey = options.ephemeral ? undefined : `${provider}-${crypto.randomUUID()}`
+    const mcp = this.#mcpRuntimeOptions(provider, workspacePath, simulatorThreadKey)
     // Awaited only when offered, so other starts keep their timing.
-    const agentTools = this.#offersAgentTools(provider)
-      ? await this.#agentToolsOptions(provider, undefined, mcp)
-      : { options: mcp, grant: undefined }
+    const agentTools =
+      !options.ephemeral && this.#offersAgentTools(provider)
+        ? await this.#agentToolsOptions(provider, undefined, mcp)
+        : { options: mcp, grant: undefined }
     try {
       const thread = await this.#launchThread(
         provider,
@@ -2312,6 +2407,7 @@ export class Orchestrator {
         options,
         generation,
         agentTools.options,
+        simulatorThreadKey,
       )
       if (agentTools.grant) {
         agentTools.grant.bind(thread.id)
@@ -2319,6 +2415,9 @@ export class Orchestrator {
       }
       return thread
     } catch (error) {
+      if (simulatorThreadKey !== undefined) {
+        this.#simulatorAgent?.onThreadClosed(simulatorThreadKey)
+      }
       agentTools.grant?.revoke()
       throw error
     }
@@ -2334,6 +2433,7 @@ export class Orchestrator {
     }: StartOptions & { accountId?: AccountId | undefined; continueFrom?: string | undefined },
     generation: { dispose: number; panic: number; project: number },
     mcpOptions: StartOptions,
+    simulatorThreadKey?: string,
   ): Promise<Thread> {
     const cancelled = () =>
       generation.dispose !== this.#disposeGeneration ||
@@ -2351,13 +2451,14 @@ export class Orchestrator {
     if (continueFrom !== undefined) this.#assertContinuable(continueFrom, provider)
     // The id has to exist before the worktree, and the worktree before the
     // agent — it is the directory the agent will be spawned in.
-    const threadId = `${provider}-${crypto.randomUUID()}`
+    const threadId = simulatorThreadKey ?? `${provider}-${crypto.randomUUID()}`
     const resolvedWorkspacePath = resolveWorkspacePath(workspacePath)
     const runtime = this.#runtimeFor(provider, this.#onLog, accountHome)
     const runtimeOptions = {
       ...options,
       ...this.#sessionStart(provider, options.instructions, {
         skills: !options.ephemeral,
+        threadId: simulatorThreadKey,
       }),
       ...mcpOptions,
       ...this.#contextRuntimeOptions(provider, options.agent, accountId),
@@ -2405,7 +2506,11 @@ export class Orchestrator {
 
     const { session } = started
     const thread = onAccount(started.thread, accountId)
+    if (simulatorThreadKey !== undefined) {
+      this.#simulatorAgent?.rebindThread(simulatorThreadKey, thread.id)
+    }
     if (cancelled()) {
+      if (simulatorThreadKey !== undefined) this.#simulatorAgent?.onThreadClosed(thread.id)
       this.#checkoutAccess.retainStopping(directory, thread.id)
       await this.#stopThreadProvider(thread.id, session)
       if (worktree) await removeWorktree(worktree, true)
@@ -2530,8 +2635,11 @@ export class Orchestrator {
       ...options,
       approval,
       ...(storedParent.agent ? { agent: storedParent.agent } : {}),
-      instructions: composeInstructions(sideChatInstructionsFromReplay(parentHistory)),
-      ...this.#mcpRuntimeOptions(provider, storedParent.projectPath),
+      ...this.#sessionStart(provider, sideChatInstructionsFromReplay(parentHistory), {
+        skills: false,
+        threadId: parentThreadId,
+      }),
+      ...this.#mcpRuntimeOptions(provider, storedParent.projectPath, parentThreadId),
       ...this.#contextRuntimeOptions(provider, storedParent.agent, storedParent.accountId),
     }
 
@@ -3795,6 +3903,7 @@ export class Orchestrator {
     }
     this.#inboxProjections.delete(threadId)
     this.#staleInboxProjectionThreads.delete(threadId)
+    this.#simulatorAgent?.onThreadClosed(threadId)
     this.#heldQueues.delete(threadId)
   }
 
@@ -5108,6 +5217,7 @@ export class Orchestrator {
     // chat that starts meanwhile sees the closed parent and refuses to attach.
     this.#store.closeThread(threadId)
     this.#revokeAgentTools(threadId)
+    this.#simulatorAgent?.onThreadClosed(threadId)
     this.#onLifecycleScheduleChanged()
     await Promise.all([
       sideThreadId ? this.closeSideThread(sideThreadId) : undefined,
@@ -5586,18 +5696,23 @@ export class Orchestrator {
       ...(approval ? { approval } : {}),
       // Side chats and sub-agents never get the agent tools: one level deep.
       ...(stored.ephemeral || !this.#offersAgentTools(stored.provider)
-        ? this.#mcpRuntimeOptions(stored.provider, stored.projectPath)
+        ? this.#mcpRuntimeOptions(
+            stored.provider,
+            stored.projectPath,
+            stored.ephemeral ? undefined : threadId,
+          )
         : (
             await this.#agentToolsOptions(
               stored.provider,
               threadId,
-              this.#mcpRuntimeOptions(stored.provider, stored.projectPath),
+              this.#mcpRuntimeOptions(stored.provider, stored.projectPath, threadId),
             )
           ).options),
       ...this.#contextRuntimeOptions(stored.provider, stored.agent, stored.accountId),
     }
     const sessionStart = this.#sessionStart(stored.provider, undefined, {
       skills: !stored.ephemeral,
+      threadId: stored.ephemeral ? undefined : threadId,
     })
     let freshSessionId: string | undefined
     // The provider has no saved conversation for this chat's session. With no turn ever

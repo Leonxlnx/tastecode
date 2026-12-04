@@ -291,12 +291,69 @@
           <a href="./feature-inventory.html">Inventory</a>
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
-        <span class="meta">2026-11-22 dev 594d8b30 · nightly 8a60342f · main dd8f4264</span>
+        <span class="meta">2026-11-26 dev 031e93e9 · nightly 8a60342f · main dd8f4264</span>
       </div>
     </div>
 
     <div class="wrap">
       <section id="scope">
+        <p>
+          November 26 on dev (031e93e9, not on nightly or main): deleting a chat no longer blocks
+          the server for up to minutes: four columns that reference events got indexes, so a small
+          chat deletes in 0.3 s instead of 40 to 50 s on a large library (#2531). The Review pane
+          reads one combined patch instead of one git process per changed file, 4.5 s instead of
+          19.4 s for 200 files, and reuses parsed files while filtering (#2529, #2530). Session
+          diffs read their decisions in batches (#2532), the clean-checkout check before a turn no
+          longer builds a list of every tracked path (#2533), and the block split of finished
+          Markdown answers is cached (#2539). Fixed: Enter in chat search could open a result of the
+          previous query (#2540), a late feedback acknowledgement closed a newer feedback draft
+          (#2541), and Escape for an input-method candidate discarded a pull request draft (#2542).
+          Cleanup: two unused dependencies removed, stale comments corrected, module-local exports,
+          four tests without real sleeps (#2534 to #2538).
+        </p>
+        <p>
+          November 25 on dev (ecce9e04, not on nightly or main): performance with large libraries
+          and long turns. While a tool's output streams, the other rows of its work group no longer
+          render or get notified per delta (#2510, #2511). Hidden rows of finished work sections are
+          not mounted: the owner's largest chat mounts 512 rows instead of 1,854 on open (#2515).
+          The sidebar no longer redraws every pinned chat and every chat without a project on each
+          change or clock tick, lists and regroups them only when they change, keeps unaffected
+          projects untouched while a deletion waits for Undo, and finds the held chat's project
+          without scanning every chat (#2513, #2514, #2516, #2517). Chat search keeps its project
+          filter across keystrokes (#2512) and searches only the previous matches when a query grows
+          (#2523). The Inbox sidebar classifies only the project whose chats changed (#2522) and
+          looks chats up during the Undo window without rebuilding its index (#2526). A chat deleted
+          while chat search is open no longer comes back in its results (#2521). Four unreliable
+          tests were repaired (#2519, #2520, #2525, #2527).
+        </p>
+        <p>
+          November 24 on dev (f8a0b97a, not on nightly or main): performance and fixes, measured in
+          packaged builds with 55 imported real chats. Switching back to a chat is several times
+          faster: a reopened transcript starts at its end instead of rendering twice (#2504), and
+          chats the reader left stay in memory within 16 chats, 24,000 rows and 24 Mi characters,
+          the chat just left always (#2505), for about 16 to 21 MiB more renderer memory after ten
+          large chats. Opening a chat with many rows no longer freezes while detached rows are
+          cleaned up (#2503). A large Claude Code transcript that changed outside TasteCode is read
+          in a fraction of the time with the same result, compared on 2,230 real transcripts
+          (#2508). The renderer's startup chunk no longer builds the protocol's schemas (#2506,
+          #2507). Fixes for what landed on November 23: creating an Android emulator no longer
+          overwrites an existing one (#2496), a simulator attaches by its exact id (#2497), titles
+          and commit messages run on the chat account's runtime (#2498), pull request discovery
+          skips chat folders (#2499), the sidebar rail reuses unchanged groups (#2500), the chat
+          after a deleted chat without a project gets its own folder (#2501), and an open chat can
+          pick a model only its own account offers (#2502).
+        </p>
+        <p>
+          November 23 on dev (e1920a0d, not on nightly or main): performance, measured in a packaged
+          build with 55 imported real chats. The desktop page connects once its own server listens,
+          and the server reports listening only once its port is bound, so the sidebar shows about
+          0.4 s sooner on every start (#2478). Opening a large chat no longer waits for its replay
+          snapshot to be written (#2476). A large Claude Code transcript that changed outside
+          TasteCode is read in a worker thread, one at a time, so other chats and requests stay
+          responsive while it is read (#2479). The provider-history refresh reads only the rows and
+          index files it needs (#2477). Typing measures a one-line composer once per key (#2475),
+          and closures in the app no longer keep a closed chat's state in memory (#2482).
+        </p>
         <p>
           November 22 on dev (594d8b30, not on nightly or main): 73 pull requests merged, besides
           the dashboard entries. Creatify replaces the Design button in the prompt bar: with it on,

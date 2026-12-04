@@ -44,6 +44,18 @@ import {
   PullRequestListResultSchema,
   PullRequestMetadataOptionsSchema,
 } from './pull-requests.js'
+import {
+  SimulatorActionInputSchema,
+  SimulatorDetailSchema,
+  SimulatorDeviceIdSchema,
+  SimulatorDeviceSchema,
+  SimulatorHubAccessSchema,
+  SimulatorNewOptionsSchema,
+  SimulatorOpenedEventSchema,
+  SimulatorPlatformSchema,
+  SimulatorSessionSchema,
+  SimulatorStateSchema,
+} from './simulator.js'
 
 /**
  * The wire protocol between the desktop renderer, web client, and local core
@@ -565,8 +577,9 @@ export const ProviderContextSettingsMapSchema = z.partialRecord(
 export type ProviderContextSettingsMap = z.infer<typeof ProviderContextSettingsMapSchema>
 
 /**
- * The runtime each provider runs through, by id from its declared `runtimes`.
- * A provider without an entry runs through its default.
+ * The runtime each provider's default account runs through, by id from the
+ * provider's declared `runtimes`. A provider without an entry runs through its
+ * default.
  */
 export const ProviderRuntimeSettingsSchema = z.partialRecord(ProviderIdSchema, z.string().min(1))
 export type ProviderRuntimeSettings = z.infer<typeof ProviderRuntimeSettingsSchema>
@@ -581,6 +594,17 @@ export const AccountContextSettingsSchema = z.object({
   settings: ProviderContextSettingsSchema,
 })
 export type AccountContextSettings = z.infer<typeof AccountContextSettingsSchema>
+
+/**
+ * A further provider account's own runtime. An account without an entry runs
+ * through the provider's default runtime, whatever another account chose.
+ */
+export const AccountRuntimeSettingSchema = z.object({
+  provider: ProviderIdSchema,
+  accountId: AccountIdSchema,
+  runtime: z.string().min(1),
+})
+export type AccountRuntimeSetting = z.infer<typeof AccountRuntimeSettingSchema>
 
 export const SidebarSettingsSchema = z.object({
   mode: z.enum(['classic', 'inbox']),
@@ -1162,18 +1186,31 @@ export const methods = {
     }),
     result: ProviderContextSettingsMapSchema,
   },
-  /** The runtime each provider's sessions launch through; applies to every account. */
+  /** The runtime each provider's default account launches through. */
   'providers.runtimeSettings': {
     params: z.object({}),
     result: ProviderRuntimeSettingsSchema,
   },
   /**
-   * Chooses one of the provider's declared runtimes; null returns it to its
-   * default. Sessions already running keep theirs.
+   * Chooses one of the provider's declared runtimes for its default account;
+   * null returns it to the default runtime. Sessions already running keep theirs.
    */
   'providers.updateRuntimeSettings': {
     params: z.object({ provider: ProviderIdSchema, runtime: z.string().min(1).nullable() }),
     result: ProviderRuntimeSettingsSchema,
+  },
+  /** Every further account that has chosen a runtime of its own. */
+  'providers.accountRuntimeSettings': {
+    params: z.object({}),
+    result: z.object({ accounts: z.array(AccountRuntimeSettingSchema) }),
+  },
+  /**
+   * Chooses one of the provider's declared runtimes for a further account; null
+   * returns it to the default runtime. Sessions already running keep theirs.
+   */
+  'providers.updateAccountRuntimeSetting': {
+    params: AccountRuntimeSettingSchema.extend({ runtime: z.string().min(1).nullable() }),
+    result: z.object({ accounts: z.array(AccountRuntimeSettingSchema) }),
   },
   /** Custom executables for built-in CLI providers, keyed by roster entry. */
   'providers.executablePaths': {
@@ -1918,6 +1955,12 @@ export const methods = {
           name: z.string(),
           pinned: z.boolean(),
           createdAt: z.number(),
+          /**
+           * A folder the server made for a chat started without a project
+           * (`projects.createChatFolder`). Clients list its chats on their own
+           * rather than as a project of their own.
+           */
+          chat: z.boolean().optional(),
           sessions: z.array(
             z.object({
               id: z.string(),
@@ -1984,6 +2027,21 @@ export const methods = {
       name: z.string(),
       pinned: z.boolean(),
       createdAt: z.number(),
+    }),
+  },
+  /**
+   * Make a new, empty folder for a chat that belongs to no project and
+   * register it as a project, so the chat can start there. The server names
+   * it after the date and two random words, inside its own data folder.
+   */
+  'projects.createChatFolder': {
+    params: z.object({}),
+    result: z.object({
+      path: z.string(),
+      name: z.string(),
+      pinned: z.boolean(),
+      createdAt: z.number(),
+      chat: z.literal(true),
     }),
   },
   'projects.pin': {
@@ -2540,6 +2598,114 @@ export const methods = {
     params: z.object({ otherProviders: z.boolean() }),
     result: SubagentSettingsSchema,
   },
+  /** Current local simulator hub status, platform availability, devices and open sessions. */
+  'simulator.state': {
+    params: z.object({}),
+    result: SimulatorStateSchema,
+  },
+  /** Enable or disable simulator support, agent control, or complete first-run setup. */
+  'simulator.configure': {
+    params: z.object({
+      enabled: z.boolean().optional(),
+      agentAccessEnabled: z.boolean().optional(),
+      onboardingCompleted: z.boolean().optional(),
+    }),
+    result: SimulatorStateSchema,
+  },
+  /** Ensure the simulator hub is running (when enabled) and refresh the available device list. */
+  'simulator.list': {
+    params: z.object({}),
+    result: SimulatorStateSchema,
+  },
+  /** Boot (if needed) and attach a simulator/emulator to a thread's Simulator panel. */
+  'simulator.open': {
+    params: z.object({
+      threadId: z.string().min(1),
+      deviceId: SimulatorDeviceIdSchema,
+      platform: SimulatorPlatformSchema.optional(),
+    }),
+    result: z.object({
+      session: SimulatorSessionSchema,
+      device: SimulatorDeviceSchema,
+    }),
+  },
+  /** Stop watching a simulator in a thread (and optionally shut it down). */
+  'simulator.close': {
+    params: z.object({
+      threadId: z.string().min(1),
+      deviceId: SimulatorDeviceIdSchema.optional(),
+      shutdown: z.boolean().optional(),
+    }),
+    result: z.object({}),
+  },
+  /** Power off a simulator/emulator directly and close any thread sessions watching it. */
+  'simulator.shutdown': {
+    params: z.object({
+      deviceId: SimulatorDeviceIdSchema,
+    }),
+    result: z.object({}),
+  },
+  /** Mint an authenticated short-lived loopback proxy ticket for simulator video and input streams. */
+  'simulator.hubAccess': {
+    params: z.object({}),
+    result: SimulatorHubAccessSchema,
+  },
+  /** Read current simulator settings, foreground app and supported host actions. */
+  'simulator.detail': {
+    params: z.object({
+      deviceId: SimulatorDeviceIdSchema,
+    }),
+    result: SimulatorDetailSchema,
+  },
+  /** Run a typed simulator host action (`simctl` / `adb`) and return refreshed details. */
+  'simulator.action': {
+    params: SimulatorActionInputSchema,
+    result: SimulatorDetailSchema,
+  },
+  /** List available runtimes, system images and device profiles for creating new simulators. */
+  'simulator.newOptions': {
+    params: z.object({}),
+    result: SimulatorNewOptionsSchema,
+  },
+  /** Create a new local iOS Simulator or Android Virtual Device and optionally boot it. */
+  'simulator.create': {
+    params: z.object({
+      platform: SimulatorPlatformSchema,
+      name: z.string().trim().min(1).max(128),
+      runtime: z.string().trim().min(1).max(256),
+      deviceType: z.string().trim().min(1).max(256),
+      boot: z.boolean().optional(),
+    }),
+    result: z.object({
+      device: SimulatorDeviceSchema,
+      state: SimulatorStateSchema,
+    }),
+  },
+  /** Shut down (if running) and permanently remove a local iOS Simulator or Android Emulator AVD. */
+  'simulator.remove': {
+    params: z.object({
+      platform: SimulatorPlatformSchema,
+      deviceId: SimulatorDeviceIdSchema,
+      name: z.string().trim().min(1).max(256).optional(),
+    }),
+    result: SimulatorStateSchema,
+  },
+  /** Install missing Android SDK tools (`cmdline-tools`, `platform-tools`, `emulator`) and a system image. */
+  'simulator.installAndroid': {
+    params: z.object({
+      systemImage: z.string().trim().min(1).max(256).optional(),
+      sdkRoot: z.string().trim().min(1).max(512).optional(),
+      createDefaultAvd: z.boolean().optional(),
+    }),
+    result: SimulatorStateSchema,
+  },
+  /** Uninstall an installed Android system image (`system-images;...`) to reclaim disk space. */
+  'simulator.uninstallAndroidImage': {
+    params: z.object({
+      packageId: z.string().trim().min(1).max(256),
+    }),
+    result: SimulatorStateSchema,
+  },
 } as const
 
 export type MethodName = keyof typeof methods
@@ -2701,6 +2867,10 @@ export const channels = {
     /** Null when the platform reports termination without a numeric status. */
     exitCode: z.number().int().nullable(),
   }),
+  /** Simulator hub status, available devices or open thread sessions changed. */
+  'simulator.changed': SimulatorStateSchema,
+  /** A simulator was opened for a thread (for example by an agent calling `device_open`). */
+  'simulator.opened': SimulatorOpenedEventSchema,
 } as const
 
 export type ChannelName = keyof typeof channels

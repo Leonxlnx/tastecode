@@ -111,27 +111,27 @@ function inheritSessionIndex(source: Project[], target: Project[]): void {
 }
 
 /** Flatten immutable reorder history, then periodically reset it to one exact map. */
-function appendSessionIndexMutation(
+function appendSessionIndexMutations(
   source: Project[],
   target: Project[],
-  mutation: SessionIndexMutation,
+  mutations: readonly SessionIndexMutation[],
 ): void {
   const inherited = sessionIndexOverlays.get(source)
   if (
     inherited &&
     !sessionIndexes.has(source) &&
-    inherited.mutations.length >= MAX_SESSION_INDEX_OVERLAY_MUTATIONS
+    inherited.mutations.length + mutations.length > MAX_SESSION_INDEX_OVERLAY_MUTATIONS
   ) {
     locationsFor(target)
     return
   }
   if (!inherited || sessionIndexes.has(source)) {
-    sessionIndexOverlays.set(target, { source, mutations: [mutation] })
+    sessionIndexOverlays.set(target, { source, mutations: [...mutations] })
     return
   }
   sessionIndexOverlays.set(target, {
     source: inherited.source,
-    mutations: [...inherited.mutations, mutation],
+    mutations: [...inherited.mutations, ...mutations],
   })
 }
 
@@ -288,12 +288,14 @@ export function promoteSession(projects: Project[], threadId: string): Project[]
   sessions.unshift(session)
   const next = [...projects]
   next[location.projectIndex] = { ...project, sessions }
-  appendSessionIndexMutation(projects, next, {
-    kind: 'promote',
-    threadId,
-    projectIndex: location.projectIndex,
-    sessionIndex: location.sessionIndex,
-  })
+  appendSessionIndexMutations(projects, next, [
+    {
+      kind: 'promote',
+      threadId,
+      projectIndex: location.projectIndex,
+      sessionIndex: location.sessionIndex,
+    },
+  ])
   return next
 }
 
@@ -305,12 +307,14 @@ export function removeSession(projects: Project[], threadId: string): Project[] 
   sessions.splice(location.sessionIndex, 1)
   const next = [...projects]
   next[location.projectIndex] = { ...project, sessions }
-  appendSessionIndexMutation(projects, next, {
-    kind: 'remove',
-    threadId,
-    projectIndex: location.projectIndex,
-    sessionIndex: location.sessionIndex,
-  })
+  appendSessionIndexMutations(projects, next, [
+    {
+      kind: 'remove',
+      threadId,
+      projectIndex: location.projectIndex,
+      sessionIndex: location.sessionIndex,
+    },
+  ])
   return next
 }
 
@@ -332,6 +336,69 @@ export function withoutDeletedSessions(
     return { ...project, sessions: project.sessions.filter((session) => !deleted.has(session.id)) }
   })
   return changed ? projects : snapshot
+}
+
+/** A project as last shown without some of its chats, kept while the same chats stay hidden. */
+type HiddenSession = { threadId: string; sessionIndex: number }
+const hiddenSessionProjects = new WeakMap<
+  Project,
+  { ids: readonly string[]; project: Project; removed: readonly HiddenSession[] }
+>()
+
+/**
+ * The sidebar without the chats that wait for Undo. Each hidden chat is found
+ * through the session index rather than a scan of every chat, and only the
+ * project holding it is copied, once for as long as the same chats of it stay
+ * hidden. A status change elsewhere during the Undo window then keeps every
+ * project as it was, and the rail's per-project caches and rows with it.
+ */
+export function withoutHiddenSessions(
+  projects: Project[],
+  hiddenIds: readonly string[],
+): Project[] {
+  if (hiddenIds.length === 0) return projects
+  const hiddenByProject = new Map<number, string[]>()
+  for (const id of hiddenIds) {
+    const location = locationFor(projects, id)
+    if (!location) continue
+    const ids = hiddenByProject.get(location.projectIndex)
+    if (!ids) hiddenByProject.set(location.projectIndex, [id])
+    else if (!ids.includes(id)) ids.push(id)
+  }
+  if (hiddenByProject.size === 0) return projects
+  const next = [...projects]
+  const removals: SessionIndexMutation[] = []
+  for (const [projectIndex, ids] of hiddenByProject) {
+    const source = projects[projectIndex]!
+    let shown = hiddenSessionProjects.get(source)
+    if (!shown || shown.ids.length !== ids.length || !ids.every((id) => shown!.ids.includes(id))) {
+      const hidden = new Set(ids)
+      const sessions: Session[] = []
+      const removed: HiddenSession[] = []
+      for (let sessionIndex = 0; sessionIndex < source.sessions.length; sessionIndex += 1) {
+        const session = source.sessions[sessionIndex]!
+        const threadId = session.id
+        if (hidden.has(threadId)) removed.unshift({ threadId, sessionIndex })
+        else sessions.push(session)
+      }
+      shown = { ids, project: { ...source, sessions }, removed }
+      hiddenSessionProjects.set(source, shown)
+    }
+    next[projectIndex] = shown.project
+    for (const { threadId, sessionIndex } of shown.removed) {
+      removals.push({ kind: 'remove', threadId, projectIndex, sessionIndex })
+    }
+  }
+  // The filtered list answers lookups through its source's index: each removal
+  // (highest position first, so the ones before it still hold) shifts the chats
+  // after it, instead of a rebuild of every chat's location on the first lookup.
+  // A chain that would pass the cap is left to a rebuild on its first lookup.
+  const inherited = sessionIndexes.has(projects) ? undefined : sessionIndexOverlays.get(projects)
+  const chained = inherited?.mutations.length ?? 0
+  if (chained + removals.length <= MAX_SESSION_INDEX_OVERLAY_MUTATIONS) {
+    appendSessionIndexMutations(projects, next, removals)
+  }
+  return next
 }
 
 /**
@@ -385,6 +452,7 @@ export function reconcileProjectList(
     if (
       previous.name !== project.name ||
       previous.pinned !== project.pinned ||
+      Boolean(previous.chat) !== Boolean(project.chat) ||
       previous.sessions.length !== orderedSessions.length
     ) {
       exactSessionChanges = false
@@ -420,13 +488,17 @@ export function reconcileProjectList(
     }
 
     const sameProject =
-      previous.name === project.name && previous.pinned === project.pinned && !sessionsChanged
+      previous.name === project.name &&
+      previous.pinned === project.pinned &&
+      Boolean(previous.chat) === Boolean(project.chat) &&
+      !sessionsChanged
     const next = sameProject
       ? previous
       : {
           path: project.path,
           name: project.name,
           pinned: project.pinned,
+          ...(project.chat ? { chat: true } : {}),
           sessions: sessionsChanged ? sessions : previous.sessions,
         }
     projects.push(next)
@@ -454,6 +526,7 @@ function materializeProject(
     path: project.path,
     name: project.name,
     pinned: project.pinned,
+    ...(project.chat ? { chat: true } : {}),
     sessions: applySessionOrder(project.path, project.sessions, sessionOrder).map((session) =>
       reconcileServerSession(undefined, session, now),
     ),

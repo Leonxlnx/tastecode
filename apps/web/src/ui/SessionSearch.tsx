@@ -16,7 +16,7 @@ import { AppSelect } from './AppSelect.js'
 import { Skeleton, SkeletonStatus } from './Skeleton.js'
 import {
   createSessionTitleIndexer,
-  searchSessionTitles,
+  createSessionTitleSearcher,
   type SessionSearchProject,
 } from '../session-title-index.js'
 
@@ -88,6 +88,11 @@ function SessionSearchComponent(props: {
   const [projectPath, setProjectPath] = useState(props.initialProjectPath ?? '')
   const [provider, setProvider] = useState<ProviderId | ''>('')
   const [results, setResults] = useState<SessionSearchResult[]>([])
+  const [resultScope, setResultScope] = useState<{
+    term: string
+    projectPath: string
+    provider: string
+  }>()
   const [nextCursor, setNextCursor] = useState<string | null>(null)
   const [searching, setSearching] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -102,6 +107,26 @@ function SessionSearchComponent(props: {
   const searchable = terms.length > 0
   const indexTitles = useMemo(createSessionTitleIndexer, [])
   const titleIndex = useMemo(() => indexTitles(props.projects), [indexTitles, props.projects])
+  // Typing one more character searches only the previous matches.
+  const searchTitles = useMemo(createSessionTitleSearcher, [])
+
+  const projectFilter = useMemo(
+    () => (
+      <AppSelect
+        ariaLabel="Project"
+        value={projectPath}
+        onChange={setProjectPath}
+        options={[
+          { value: '', label: 'All projects' },
+          ...props.projects.map((project) => ({
+            value: project.path,
+            label: project.name ?? basename(project.path),
+          })),
+        ]}
+      />
+    ),
+    [projectPath, props.projects],
+  )
 
   const availableProviders = useMemo(() => {
     const present = new Set(titleIndex.map((entry) => entry.provider))
@@ -123,7 +148,7 @@ function SessionSearchComponent(props: {
 
   const titleResults = useMemo<DisplaySearchResult[]>(() => {
     if (!searchable) return []
-    return searchSessionTitles(titleIndex, terms, {
+    return searchTitles(titleIndex, terms, {
       ...(projectPath ? { projectPath } : {}),
       ...(provider ? { provider } : {}),
       limit: MAX_TITLE_RESULTS,
@@ -140,7 +165,7 @@ function SessionSearchComponent(props: {
       titleParts: highlightText(entry.threadTitle, terms),
       snippet: undefined,
     }))
-  }, [projectPath, provider, searchable, sources, terms, titleIndex])
+  }, [projectPath, provider, searchTitles, searchable, sources, terms, titleIndex])
 
   const { hiddenThreadIds } = props
   const displayResults = useMemo<DisplaySearchResult[]>(() => {
@@ -201,6 +226,7 @@ function SessionSearchComponent(props: {
         })
         .then((page) => {
           if (revision.current !== current) return
+          setResultScope({ term, projectPath, provider })
           setResults(page.results)
           setNextCursor(page.nextCursor)
         })
@@ -259,7 +285,15 @@ function SessionSearchComponent(props: {
   }
 
   const choose = (result: DisplaySearchResult | undefined) => {
-    if (result) props.onSelect(result.threadId, result.turnId)
+    if (!result) return
+    if (
+      result.kind === 'content' &&
+      (resultScope?.term !== term ||
+        resultScope.projectPath !== projectPath ||
+        resultScope.provider !== provider)
+    )
+      return
+    props.onSelect(result.threadId, result.turnId)
   }
 
   return (
@@ -340,18 +374,7 @@ function SessionSearchComponent(props: {
         <div className="session-search__filters">
           <label>
             <span>Project</span>
-            <AppSelect
-              ariaLabel="Project"
-              value={projectPath}
-              onChange={setProjectPath}
-              options={[
-                { value: '', label: 'All projects' },
-                ...props.projects.map((project) => ({
-                  value: project.path,
-                  label: project.name ?? basename(project.path),
-                })),
-              ]}
-            />
+            {projectFilter}
           </label>
           <label>
             <span>Agent</span>

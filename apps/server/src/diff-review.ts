@@ -9,6 +9,7 @@ import { promisify } from 'node:util'
 import { z } from 'zod'
 import { snapshotBase, takeSnapshot } from './checkpoint.js'
 import { canonicalCheckoutRoot } from './checkout-access.js'
+import { readFilePatch, readReviewPatches } from './review-patches.js'
 import type { Store } from './store.js'
 
 const run = promisify(execFile)
@@ -16,9 +17,7 @@ const run = promisify(execFile)
 type ParsedHunk = { value: DiffHunk; patch: string }
 type ParsedFile = { value: DiffFile; patch: string; targetId: string; hunks: ParsedHunk[] }
 type ParsedDiff = { value: SessionDiff; files: ParsedFile[] }
-type DecisionReader = Pick<Store, 'diffDecision'>
-
-const NO_DECISIONS: DecisionReader = { diffDecision: () => undefined }
+type DecisionReader = Pick<Store, 'diffDecisions'>
 
 export class StaleDiffSnapshotError extends Error {
   constructor() {
@@ -37,7 +36,7 @@ export async function readSessionDiff(
 
 /** Read the current checkout against HEAD without enabling destructive review actions. */
 export async function readWorkspaceDiff(repoPath: string): Promise<SessionDiff> {
-  return (await parseDiff(repoPath, `workspace-${digest(repoPath)}`, NO_DECISIONS)).value
+  return (await parseDiff(repoPath, `workspace-${digest(repoPath)}`)).value
 }
 
 export async function reviewDiffHunk(
@@ -90,7 +89,7 @@ async function currentDiff(
 async function parseDiff(
   repoPath: string,
   threadId: string,
-  store: DecisionReader,
+  store?: DecisionReader,
 ): Promise<ParsedDiff> {
   const root = canonicalCheckoutRoot(repoPath)
   const scope = path.relative(root, realpathSync(repoPath)) || '.'
@@ -101,9 +100,28 @@ async function parseDiff(
   repoPath = root
   const tree = (await git(repoPath, ['rev-parse', `${snapshot.commit}^{tree}`])).trim()
   const version = digest(`${base}\0${tree}`)
-  const files = await changedFiles(repoPath, base, snapshot.commit, scope)
-  // Bounded fan-out: a formatter sweep can touch thousands of files, and one
-  // git process per file all at once hits Windows process-creation limits.
+  const parsed = await parseReviewFiles(repoPath, threadId, store, base, snapshot.commit, scope)
+  return {
+    value: { threadId, version, files: parsed.map((file) => file.value) },
+    files: parsed,
+  }
+}
+
+/** Parse the immutable trees captured for this refresh, including patches used by reject. */
+export async function parseReviewFiles(
+  repoPath: string,
+  threadId: string,
+  store: DecisionReader | undefined,
+  base: string,
+  commit: string,
+  scope = '.',
+): Promise<ParsedFile[]> {
+  const files = await changedFiles(repoPath, base, commit, scope)
+  const patches =
+    files.length > 1
+      ? await readReviewPatches(git, repoPath, base, commit, scope)
+      : new Map<string, string>()
+  // Bound concurrent Git processes when several paths require the individual reader.
   const parsed: ParsedFile[] = []
   const batch = 8
   for (let offset = 0; offset < files.length; offset += batch) {
@@ -113,45 +131,36 @@ async function parseDiff(
   async function parseFile(
     file: Awaited<ReturnType<typeof changedFiles>>[number],
   ): Promise<ParsedFile> {
-    const paths = file.previousPath ? [file.previousPath, file.path] : [file.path]
-    const patch = await git(repoPath, [
-      'diff',
-      '--binary',
-      '--no-color',
-      '--no-ext-diff',
-      '--no-textconv',
-      '--src-prefix=a/',
-      '--dst-prefix=b/',
-      '--find-renames',
-      '--unified=3',
-      base,
-      snapshot.commit,
-      '--',
-      // A pathspec also matches everything below a folder of the same name,
-      // such as foo/bar.ts added where the file foo was deleted.
-      ...paths.flatMap((file) => [`:(top,literal)${file}`, `:(top,literal,exclude)${file}/`]),
-    ])
+    const patch = patches.get(file.path) ?? (await readFilePatch(git, repoPath, base, commit, file))
     const hunks = parseHunks(file.path, patch, file.status === 'renamed')
     const targetId = digest(`file\0${file.path}\0${patch}`)
-    const fileDecision = store.diffDecision(threadId, fileTarget(targetId))
     const value: DiffFile = {
       path: file.path,
       ...(file.previousPath ? { previousPath: file.previousPath } : {}),
       status: file.status,
       binary: isBinaryPatch(patch),
-      hunks: hunks.map((hunk) => {
-        const decision = store.diffDecision(threadId, hunkTarget(hunk.value.id))
-        return { ...hunk.value, ...(decision ? { decision } : {}) }
-      }),
-      ...(fileDecision ? { decision: fileDecision } : {}),
+      hunks: hunks.map((hunk) => hunk.value),
     }
     return { value, patch, targetId, hunks }
   }
 
-  return {
-    value: { threadId, version, files: parsed.map((file) => file.value) },
-    files: parsed,
+  if (store) {
+    const targets = parsed.flatMap((file) => [
+      fileTarget(file.targetId),
+      ...file.hunks.map((hunk) => hunkTarget(hunk.value.id)),
+    ])
+    const decisions = store.diffDecisions(threadId, targets)
+    for (const file of parsed) {
+      const decision = decisions.get(fileTarget(file.targetId))
+      if (decision) file.value.decision = decision
+      for (const hunk of file.value.hunks) {
+        const decision = decisions.get(hunkTarget(hunk.id))
+        if (decision) hunk.decision = decision
+      }
+    }
   }
+
+  return parsed
 }
 
 /** Only the header can say a file is binary; its own text may quote these markers. */

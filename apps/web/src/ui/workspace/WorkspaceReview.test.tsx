@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
+import { parsePatchFiles } from '@pierre/diffs'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { CheckoutPullRequestResult, PullRequestTarget, SessionDiff } from '@harness/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TestTransport } from '../../test-transport.js'
 import { WorkspaceReview } from './WorkspaceReview.js'
 
+vi.mock('@pierre/diffs', { spy: true })
 vi.mock('@pierre/diffs/react', () => ({
   CodeView: ({ items }: { items: Array<{ fileDiff: { name: string } }> }) => (
     <div>{items.map((item) => item.fileDiff.name).join(', ')}</div>
@@ -17,6 +19,42 @@ afterEach(() => {
 })
 
 describe('WorkspaceReview', () => {
+  it('reuses parsed files across filter edits until the next diff arrives', async () => {
+    const files = ['src/a.ts', 'docs/b.md'].map((path) => ({
+      path,
+      status: 'added' as const,
+      binary: false,
+      hunks: [],
+    }))
+    let diff: SessionDiff = { threadId: 'w', version: 'first', files }
+    const parse = vi.mocked(parsePatchFiles)
+    parse.mockClear()
+    render(
+      <WorkspaceReview
+        transport={
+          new TestTransport(async (method: string) => {
+            if (method === 'workspace.diff') return diff
+            throw new Error(method)
+          })
+        }
+        projectPath="/repo"
+        branch="main"
+        theme="dark"
+      />,
+    )
+    const input = await screen.findByRole('textbox', { name: 'Filter changed files' })
+    expect(parse).toHaveBeenCalledTimes(2)
+    for (const value of ['s', ' SRC ', 'missing', 'd', '']) {
+      fireEvent.change(input, { target: { value } })
+    }
+    expect(screen.getByText('src/a.ts, docs/b.md')).toBeTruthy()
+    expect(parse).toHaveBeenCalledTimes(2)
+    diff = { ...diff, version: 'second', files: [files[0]!] }
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh diff' }))
+    await screen.findByText('src/a.ts')
+    expect(parse).toHaveBeenCalledTimes(3)
+  })
+
   it('loads the active checkout diff without requiring an isolated thread', async () => {
     const diff = {
       threadId: 'workspace-checkout',
@@ -526,6 +564,57 @@ describe('WorkspaceReview git actions', () => {
     expect(screen.queryByRole('button', { name: /^(?:Push|Publish) / })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Create pull request' })).toBeNull()
   })
+
+  it.each([
+    ['Windows', { isComposing: true }, { ctrlKey: true }],
+    ['macOS', { keyCode: 229 }, { metaKey: true }],
+  ] as const)(
+    'keeps PR candidate keys inside the input method on %s',
+    async (_platform, ime, modifier) => {
+      const { transport, calls, answers } = gitCheckout({
+        diff: clean,
+        checkout: lookup({ upstream: 'origin/feature/review', ahead: 0 }),
+      })
+      let finish!: () => void
+      const pending = new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      answers['pullRequests.create'] = async () => {
+        await pending
+        return {
+          repository: 'owner/repo',
+          number: 42,
+          url: 'https://github.com/owner/repo/pull/42',
+        }
+      }
+      renderReview(transport)
+      fireEvent.click(await screen.findByRole('button', { name: 'Create pull request' }))
+      const title = screen.getByRole('textbox', { name: 'Pull request title' })
+      const body = screen.getByRole('textbox', { name: 'Pull request description' })
+      fireEvent.change(title, { target: { value: 'My title' } })
+      fireEvent.change(body, { target: { value: 'My candidate' } })
+      fireEvent.compositionStart(body)
+      fireEvent.keyDown(body, { key: 'Escape', ...ime })
+      expect(screen.getByDisplayValue('My candidate')).toBe(body)
+      fireEvent.keyDown(title, { key: 'Enter', ...modifier, ...ime })
+      expect(calls('pullRequests.create')).toHaveLength(0)
+      fireEvent.compositionEnd(body)
+      fireEvent.keyDown(body, { key: 'Escape', isComposing: false, keyCode: 27 })
+      expect(screen.getByDisplayValue('My candidate')).toBe(body)
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+      fireEvent.keyDown(body, { key: 'Escape' })
+      expect(screen.queryByRole('form', { name: 'Create pull request' })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Create pull request' }))
+      const freshTitle = screen.getByRole('textbox', { name: 'Pull request title' })
+      fireEvent.change(freshTitle, { target: { value: 'Ready' } })
+      fireEvent.keyDown(freshTitle, { key: 'Enter', ...modifier })
+      expect(calls('pullRequests.create')).toHaveLength(1)
+      await act(async () => finish())
+      expect(await screen.findByText('Opened pull request #42')).toBeTruthy()
+    },
+  )
 
   it('opens a pull request from the last commit, then shows its chip', async () => {
     const pushed = lookup({ upstream: 'origin/feature/review', ahead: 1 })

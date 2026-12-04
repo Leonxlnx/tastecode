@@ -12,6 +12,7 @@ import {
   updateSession,
   updateSessions,
   withoutDeletedSessions,
+  withoutHiddenSessions,
   withStoppingSessions,
 } from './project-store.js'
 
@@ -75,6 +76,137 @@ describe('deleted chats in a server list', () => {
     const snapshot = serverProjects(2, 2)
     expect(withoutDeletedSessions(snapshot, new Set())).toBe(snapshot)
     expect(withoutDeletedSessions(snapshot, new Set(['gone']))).toBe(snapshot)
+  })
+})
+
+describe('chats waiting for Undo', () => {
+  /** A library whose chat ids count how often they are read. */
+  function countedLibrary(projectCount: number, sessionsPerProject: number) {
+    const reads = { count: 0 }
+    const library = projects(projectCount, sessionsPerProject).map((project) => ({
+      ...project,
+      sessions: project.sessions.map(
+        ({ id, ...rest }) =>
+          Object.defineProperty(rest, 'id', {
+            enumerable: true,
+            get: () => {
+              reads.count += 1
+              return id
+            },
+          }) as Session,
+      ),
+    }))
+    return { library, reads }
+  }
+
+  it('copies only the project holding a hidden chat, and keeps it through a change elsewhere', () => {
+    const { library, reads } = countedLibrary(300, 100)
+    // The session index the app builds for its own lookups anyway.
+    findSession(library, 'thread-0-0')
+    reads.count = 0
+
+    const hidden = ['thread-150-7']
+    const shown = withoutHiddenSessions(library, hidden)
+    const firstReads = reads.count
+    expect(shown[150]?.sessions).toHaveLength(99)
+    expect(findSession(shown, 'thread-150-7')).toBeUndefined()
+    for (const [index, project] of shown.entries()) {
+      if (index !== 150) expect(project).toBe(library[index])
+    }
+    // One lookup and the one project's chats, not every chat in the library.
+    expect(firstReads).toBeLessThanOrEqual(101)
+
+    // Another chat changes status while the deleted one waits for Undo.
+    const changed = updateSession(library, 'thread-20-3', (entry) => ({
+      ...entry,
+      status: 'working',
+    }))
+    reads.count = 0
+    const next = withoutHiddenSessions(changed, hidden)
+    expect(next[150]).toBe(shown[150])
+    expect(next[20]).toBe(changed[20])
+    expect(next[21]).toBe(library[21])
+    expect(reads.count).toBeLessThanOrEqual(2)
+
+    // Undo shows the library itself again.
+    expect(withoutHiddenSessions(changed, [])).toBe(changed)
+  })
+
+  it('hides exactly the chats waiting for Undo', () => {
+    const library = projects(4, 3)
+    const hidden = ['thread-1-0', 'thread-3-2', 'thread-1-2', 'thread-1-0', 'gone']
+    const shown = withoutHiddenSessions(library, hidden)
+    expect(shown.map((project) => project.sessions.map(({ id }) => id))).toEqual(
+      library.map((project) =>
+        project.sessions.map(({ id }) => id).filter((id) => !hidden.includes(id)),
+      ),
+    )
+    expect(shown[0]).toBe(library[0])
+    expect(shown[2]).toBe(library[2])
+    // The same chats hidden in another order keep the copied project.
+    expect(withoutHiddenSessions(library, ['thread-1-2', 'thread-1-0', 'thread-3-2'])[1]).toBe(
+      shown[1],
+    )
+    // Restoring one of a project's hidden chats shows it again.
+    expect(
+      withoutHiddenSessions(library, ['thread-1-2', 'thread-3-2'])[1]?.sessions.map(({ id }) => id),
+    ).toEqual(['thread-1-0', 'thread-1-1'])
+    expect(withoutHiddenSessions(library, ['gone'])).toBe(library)
+  })
+
+  it('finds a chat in the list without the hidden chats without reading every chat again', () => {
+    const { library, reads } = countedLibrary(300, 100)
+    findSession(library, 'thread-0-0')
+    const shown = withoutHiddenSessions(library, ['thread-150-7', 'thread-150-2'])
+    reads.count = 0
+
+    // The Inbox looks up the selected chat in the list it shows.
+    expect(findSession(shown, 'thread-150-50')?.session).toBe(library[150]!.sessions[50])
+    expect(findSession(shown, 'thread-299-99')?.session).toBe(library[299]!.sessions[99])
+    expect(findSession(shown, 'thread-150-7')).toBeUndefined()
+    // A handful of id checks, not a new index of all 30,000 chats.
+    expect(reads.count).toBeLessThanOrEqual(6)
+  })
+
+  it('answers every lookup as an index built from the shown list would', () => {
+    /** A fresh array of the same projects has no index and builds one from scratch. */
+    function expectSameAnswers(shown: Project[], ids: readonly string[]) {
+      const rebuilt = [...shown]
+      for (const id of ids) {
+        const found = findSession(shown, id)
+        const expected = findSession(rebuilt, id)
+        expect(found?.project).toBe(expected?.project)
+        expect(found?.session).toBe(expected?.session)
+      }
+    }
+
+    const library = projects(5, 8)
+    const ids = [...library.flatMap((project) => project.sessions.map(({ id }) => id)), 'gone']
+    findSession(library, 'thread-0-0')
+    const steps: (readonly string[])[] = [
+      // Several chats of one project: first, adjacent, last.
+      ['thread-2-0', 'thread-2-3', 'thread-2-4', 'thread-2-7'],
+      // Several projects, given out of order.
+      ['thread-4-5', 'thread-1-1', 'thread-2-6', 'thread-1-6', 'thread-0-0', 'gone'],
+      // Undo of some of them, then of all.
+      ['thread-4-5', 'thread-1-6'],
+      [],
+    ]
+    for (const hidden of steps) expectSameAnswers(withoutHiddenSessions(library, hidden), ids)
+
+    // A library whose own index is a chain of reorders and removals, then a
+    // status change: the hidden chats' shifts are added to that chain.
+    let changed = promoteSession(library, 'thread-1-5')
+    changed = removeSession(changed, 'thread-3-2')
+    changed = updateSession(changed, 'thread-1-3', (entry) => ({ ...entry, unread: true }))
+    findSession(changed, 'thread-0-0')
+    for (const hidden of [
+      ['thread-1-5', 'thread-1-0', 'thread-3-3', 'thread-3-7'],
+      ['thread-1-0', 'thread-3-7'],
+      [],
+    ]) {
+      expectSameAnswers(withoutHiddenSessions(changed, hidden), ids)
+    }
   })
 })
 
@@ -392,6 +524,18 @@ describe('server project snapshot reconciliation', () => {
     const next = reconcileProjectList(current, changed, [], {}, 300)
     expect(next[0]!.sessions[0]!.connectionId).toBe('third-api')
     expect(next[0]!.sessions[1]).toBe(current[0]!.sessions[1])
+  })
+
+  it('keeps the mark of a folder made for a chat without a project', () => {
+    const [plain, folder] = serverProjects(2, 1)
+    const snapshot = [plain!, { ...folder!, chat: true }]
+    const current = reconcileProjectList([], snapshot, [], {}, 100)
+
+    expect(current.map(({ chat }) => chat)).toEqual([undefined, true])
+    expect(reconcileProjectList(current, snapshot, [], {}, 200)).toBe(current)
+    const unmarked = reconcileProjectList(current, [plain!, folder!], [], {}, 300)
+    expect(unmarked[1]!.chat).toBeUndefined()
+    expect(unmarked[0]).toBe(current[0])
   })
 
   it('converts once, retains an unchanged tree, and copies one changed status', () => {

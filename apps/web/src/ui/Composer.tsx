@@ -24,6 +24,7 @@ import {
   IconFolderPlus as FolderPlus,
   IconGitBranch as GitBranch,
   IconGripVertical as GripVertical,
+  IconMessage as MessageIcon,
   IconPhoto as ImageIcon,
   IconDeviceLaptop as Laptop,
   IconPalette as Palette,
@@ -860,6 +861,8 @@ function ComposerComponent(props: {
   projects: ReadonlyArray<ProjectChoice>
   projectPath: string | undefined
   projectName: string | undefined
+  /** The new chat belongs to no project; its first message gives it a folder of its own. */
+  withoutProject?: boolean | undefined
   /** The started chat this composer writes to; absent for a new chat. */
   threadId?: string | undefined
   projectsLoading?: boolean
@@ -952,6 +955,7 @@ function ComposerComponent(props: {
   onProjectChange: (path: string) => void
   /** Opens the folder picker and makes the chosen folder a project. */
   onAddProject: () => void
+  onChooseWithoutProject?: (() => void) | undefined
   onBranchChange: (branch: string) => void
   onProjectRequired: () => void
   onSetupProvider: () => void
@@ -1238,14 +1242,23 @@ function ComposerComponent(props: {
     }
   }, [])
 
+  const queueShown = renderedQueue.items.length > 0
   useLayoutEffect(() => {
     if (props.newSession) return
     const root = composerRoot.current
     const conversation = root?.parentElement
     if (!root || !conversation?.classList.contains('stage__conversation')) return
+    const queue = queueShown ? queuePanel.current : null
 
     const updateOverlayHeight = () => {
-      const height = root.getBoundingClientRect().height
+      const box = root.getBoundingClientRect()
+      // Queued prompts hang above the box, outside the root's own height. The
+      // transcript ends above them with the room the root keeps above the box.
+      const queueTop = queue
+        ? queue.getBoundingClientRect().top -
+          (Number.parseFloat(getComputedStyle(root).paddingTop) || 0)
+        : box.top
+      const height = box.bottom - Math.min(box.top, queueTop)
       if (height > 0) {
         conversation.style.setProperty('--composer-overlay-height', `${height}px`)
       }
@@ -1257,12 +1270,13 @@ function ComposerComponent(props: {
       ? new ResizeObserverConstructor(updateOverlayHeight)
       : undefined
     observer?.observe(root)
+    if (queue) observer?.observe(queue)
 
     return () => {
       observer?.disconnect()
       conversation.style.removeProperty('--composer-overlay-height')
     }
-  }, [props.newSession])
+  }, [props.newSession, queueShown])
 
   // The new-chat card and the docked bar are one composer, so focus and the
   // textarea survive the switch. ComposerDockSnapshot measured the card on
@@ -1905,7 +1919,7 @@ function ComposerComponent(props: {
       (!props.attachmentsSupported && attachments.length > 0)
     )
       return false
-    if (!props.projectPath) {
+    if (!props.projectPath && !props.withoutProject) {
       props.onProjectRequired()
       return false
     }
@@ -2413,7 +2427,9 @@ function ComposerComponent(props: {
                 panelClassName="menu--shelf menu--project-picker"
                 trigger={() => (
                   <span className="shelf-control__content">
-                    {props.projectName === undefined && props.projectsLoading ? (
+                    {props.withoutProject ? (
+                      <span>No project</span>
+                    ) : props.projectName === undefined && props.projectsLoading ? (
                       <Skeleton className="skeleton-group" width={56} height={9} />
                     ) : (
                       <span>{props.projectName ?? 'Choose project'}</span>
@@ -2442,6 +2458,18 @@ function ComposerComponent(props: {
                         }}
                       />
                     ))}
+                    {props.onChooseWithoutProject ? (
+                      <MenuItem
+                        title="No project"
+                        icon={null}
+                        detail="Gets a folder of its own"
+                        active={props.withoutProject === true}
+                        onClick={() => {
+                          props.onChooseWithoutProject?.()
+                          close()
+                        }}
+                      />
+                    ) : null}
                     {props.projects.length > 0 ? <div className="menu__rule" aria-hidden /> : null}
                     {/* With no project yet the list was empty, and no folder could be chosen here (#2194). */}
                     <MenuItem
@@ -2500,56 +2528,59 @@ function ComposerComponent(props: {
                 </SkeletonStatus>
               ) : null}
 
-              <Menu
-                label="Workspace mode"
-                drop="down"
-                gap={CONTEXT_MENU_GAP}
-                triggerClassName="shelf-control shelf-control--mode"
-                panelClassName="menu--shelf menu--mode"
-                shortcutAria={shortcutAria(keybindings.toggleIsolatedSession)}
-                trigger={() => (
-                  <span className="shelf-control__content">
-                    <IconMorph active={props.isolate ? 1 : 0}>
-                      <Laptop size={15} aria-hidden />
-                      <GitBranch size={15} aria-hidden />
-                    </IconMorph>
-                    <span>{props.isolate ? 'Isolated' : 'Local'}</span>
-                    <ChevronDown
-                      className="shelf-control__chevron"
-                      size={16}
-                      stroke={1.5}
-                      aria-hidden
-                    />
-                  </span>
-                )}
-              >
-                {(close) => (
-                  <>
-                    <MenuItem
-                      title="Local"
-                      icon={null}
-                      active={!props.isolate}
-                      checked={!props.isolate}
-                      onClick={() => {
-                        props.onIsolateChange(false)
-                        close()
-                      }}
-                    />
-                    <MenuItem
-                      title="Isolated"
-                      icon={null}
-                      detail={props.isolateUnavailable}
-                      disabled={props.isolateUnavailable !== undefined}
-                      active={props.isolate}
-                      checked={props.isolate}
-                      onClick={() => {
-                        props.onIsolateChange(true)
-                        close()
-                      }}
-                    />
-                  </>
-                )}
-              </Menu>
+              {/* A chat without a project gets a fresh folder, not a git checkout to isolate. */}
+              {props.withoutProject ? null : (
+                <Menu
+                  label="Workspace mode"
+                  drop="down"
+                  gap={CONTEXT_MENU_GAP}
+                  triggerClassName="shelf-control shelf-control--mode"
+                  panelClassName="menu--shelf menu--mode"
+                  shortcutAria={shortcutAria(keybindings.toggleIsolatedSession)}
+                  trigger={() => (
+                    <span className="shelf-control__content">
+                      <IconMorph active={props.isolate ? 1 : 0}>
+                        <Laptop size={15} aria-hidden />
+                        <GitBranch size={15} aria-hidden />
+                      </IconMorph>
+                      <span>{props.isolate ? 'Isolated' : 'Local'}</span>
+                      <ChevronDown
+                        className="shelf-control__chevron"
+                        size={16}
+                        stroke={1.5}
+                        aria-hidden
+                      />
+                    </span>
+                  )}
+                >
+                  {(close) => (
+                    <>
+                      <MenuItem
+                        title="Local"
+                        icon={null}
+                        active={!props.isolate}
+                        checked={!props.isolate}
+                        onClick={() => {
+                          props.onIsolateChange(false)
+                          close()
+                        }}
+                      />
+                      <MenuItem
+                        title="Isolated"
+                        icon={null}
+                        detail={props.isolateUnavailable}
+                        disabled={props.isolateUnavailable !== undefined}
+                        active={props.isolate}
+                        checked={props.isolate}
+                        onClick={() => {
+                          props.onIsolateChange(true)
+                          close()
+                        }}
+                      />
+                    </>
+                  )}
+                </Menu>
+              )}
             </div>
           ) : null}
 

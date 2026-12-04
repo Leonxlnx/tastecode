@@ -494,6 +494,9 @@ export const Thread = memo(function Thread(props: ThreadProps) {
   // its own. Running already excludes a stop the user asked for.
   const steerPendingIndex =
     railIndex === undefined ? undefined : pendingSteerIndex(thread.items, railIndex)
+  // A working turn's last line keeps clear of the prompt bar. A finished turn
+  // ends on its answer's taller actions row, so the end never moves up.
+  const runwayEnd = railReserve + (showWorkingRail ? WORKING_TAIL_PX : 0)
 
   /**
    * The virtual list moves the scroll itself: when a row above the viewport
@@ -600,6 +603,17 @@ export const Thread = memo(function Thread(props: ThreadProps) {
     // Without it the first frame contains no rows at all, which reads as a
     // blank thread for one frame when switching sessions.
     initialRect: { width: 720, height: 800 },
+    // A chat opens at its end (FrameScrollFollower), so the first render lays
+    // out the rows there. From the top, a chat the renderer still held drew a
+    // screen of its oldest rows, Markdown and all, only for the open to scroll
+    // past them and draw the end in the next frame: a second full render.
+    // Read once, on the list's first position; an empty transcript starts at 0.
+    initialOffset: () => {
+      const list = virtualizerRef.current
+      if (!list) return 0
+      const viewport = (list.scrollRect ?? list.options.initialRect)?.height ?? 0
+      return Math.max(0, list.getTotalSize() - viewport)
+    },
     // Row positions and the runway height go to the DOM in the same callback
     // that measured a row. Through React, every wrapped line of a streamed
     // reply rendered the whole transcript again, and the runway took its new
@@ -607,7 +621,7 @@ export const Thread = memo(function Thread(props: ThreadProps) {
     // the rows it shows change.
     directDomUpdates: true,
     onChange: onVirtualChange,
-    paddingEnd: railReserve,
+    paddingEnd: runwayEnd,
   })
   virtualizerRef.current = virtualizer
   /**
@@ -626,6 +640,29 @@ export const Thread = memo(function Thread(props: ThreadProps) {
         virtualizer.resizeItem(virtualizer.indexFromElement(row), sizes[index]!)
     })
   }, [virtualizer])
+  /**
+   * The rows' ref. The list answers each row that detaches by checking every
+   * row it still holds, so a commit that unmounted many rows checked them all
+   * once per row: a chat whose work disclosures hold 1,850 hidden rows spent
+   * seconds there on every open and scroll. Rows that left are swept once,
+   * after the commit that removed them; a row that mounts is measured at once.
+   */
+  const rowSweepQueued = useRef(false)
+  const rowRef = useCallback(
+    (node: Element | null) => {
+      if (node) {
+        virtualizer.measureElement(node)
+        return
+      }
+      if (rowSweepQueued.current) return
+      rowSweepQueued.current = true
+      queueMicrotask(() => {
+        rowSweepQueued.current = false
+        virtualizer.measureElement(null)
+      })
+    },
+    [virtualizer],
+  )
   // Mocked lists in tests have no container to size.
   const sizeRunway = (virtualizer as { containerRef?: (node: HTMLElement | null) => void })
     .containerRef
@@ -1091,8 +1128,8 @@ export const Thread = memo(function Thread(props: ThreadProps) {
   // whenever the thread is shorter than the viewport.
   const railIndexRef = useRef(railIndex)
   railIndexRef.current = railIndex
-  const railReserveRef = useRef(railReserve)
-  railReserveRef.current = railReserve
+  const runwayEndRef = useRef(runwayEnd)
+  runwayEndRef.current = runwayEnd
   const rail = useRef<{ element: HTMLDivElement | null; offset: number | undefined }>({
     element: null,
     offset: undefined,
@@ -1104,7 +1141,7 @@ export const Thread = memo(function Thread(props: ThreadProps) {
     if (!element) return
     const index = railIndexRef.current
     // Without a response row, over the room the runway keeps at its end.
-    const reserved = virtualizer.getTotalSize() - railReserveRef.current
+    const reserved = virtualizer.getTotalSize() - runwayEndRef.current
     const next =
       index === undefined ? reserved : (virtualizer.measurementsCache[index]?.start ?? reserved)
     if (next === offset) return
@@ -1369,11 +1406,21 @@ export const Thread = memo(function Thread(props: ThreadProps) {
                 const activityGroup = presentation
                   ? activityGroupAt(presentation.activityGroups, row.index)
                   : undefined
+                if (
+                  isHiddenWorkRow(
+                    item,
+                    row.index,
+                    presentation,
+                    activityGroup,
+                    virtualizer.measurementsCache[row.index]?.size,
+                  )
+                )
+                  return null
                 return (
                   <ThreadFrameRow
                     key={row.key}
                     index={row.index}
-                    measureElement={virtualizer.measureElement}
+                    measureElement={rowRef}
                     frameStore={props.frameStore}
                     items={thread.items}
                     presentation={presentation}
@@ -1728,7 +1775,9 @@ const JUMP_HANDOVER_PX = JUMP_MIN_PX_PER_MS * JUMP_EASE_MS
 /** How long after a turn ends its last changes still glide into view. */
 const FOLLOW_SETTLE_MS = 1_200
 /** The working rail's footprint above its turn's first response: --working-rail-h in thread.css. */
-const WORKING_RAIL_PX = 42
+const WORKING_RAIL_PX = 38
+/** The extra room below a working turn's last line, above the prompt bar. */
+const WORKING_TAIL_PX = 16
 /** How long after a chat opens its rows are still measuring themselves in. */
 const OPEN_SETTLE_MS = 400
 /** A requested end at most this many viewports away glides there; a further one is written at once. */
@@ -1914,8 +1963,12 @@ const ThreadFrameRow = memo(function ThreadFrameRow({
   checkpointIndex: CheckpointIndex<Checkpoint>
   onRevertCheckpoint: ((checkpoint: Checkpoint) => void) | undefined
 }) {
-  const firstSubscribedIndex = activityGroup?.firstIndex ?? index
-  const lastSubscribedIndex = activityGroup?.lastIndex ?? index
+  // A stacked tool below the lead always renders a suppressed row. Only the
+  // disclosure needs its siblings' output. Reasoning placeholders can become visible.
+  const sibling = activityGroup && index !== activityGroup.firstIndex ? items[index] : undefined
+  const subscribedGroup = sibling && isStackedActivity(sibling) ? undefined : activityGroup
+  const firstSubscribedIndex = subscribedGroup?.firstIndex ?? index
+  const lastSubscribedIndex = subscribedGroup?.lastIndex ?? index
   const liveItems = useFrameLiveItemRange(frameStore, firstSubscribedIndex, lastSubscribedIndex)
   const item = threadItemAt(items, liveItems, index)
   if (!item) return null
@@ -1951,6 +2004,15 @@ const ThreadFrameRow = memo(function ThreadFrameRow({
         item.id.startsWith('design-not-applicable-'))) &&
     !(item.type === 'message' && item.role === 'user') &&
     !(nextVisibleItem.type === 'message' && nextVisibleItem.role === 'user')
+  const nextShownItem = compactToNext
+    ? nextItemWithARow(
+        items,
+        liveItems,
+        activityLead && activityGroup ? activityGroup.lastIndex + 1 : index + 1,
+      )
+    : undefined
+  const workToNext =
+    (activityLead || isActivity(item)) && nextShownItem !== undefined && isActivity(nextShownItem)
   const settling = settlingTurnId === item.turnId
   const railAnchor = showWorkingRail && live && presentation?.firstResponseIndex === index
   const activityComplete = presentation?.complete === true && !live && presentation.design !== true
@@ -1977,7 +2039,7 @@ const ThreadFrameRow = memo(function ThreadFrameRow({
 
   return (
     <div
-      className={`thread__row${suppressed ? ' is-suppressed' : ''}${compactToNext ? ' is-compact-to-next' : ''}${entering ? ' is-entering' : ''}${settling ? ' is-settling' : ''}${railAnchor ? ' is-rail-anchor' : ''}`}
+      className={`thread__row${suppressed ? ' is-suppressed' : ''}${compactToNext ? ' is-compact-to-next' : ''}${workToNext ? ' is-work-to-next' : ''}${entering ? ' is-entering' : ''}${settling ? ' is-settling' : ''}${railAnchor ? ' is-rail-anchor' : ''}`}
       data-index={index}
       // The virtual list writes the row's position itself (directDomUpdates).
       ref={measureElement}
@@ -2023,6 +2085,21 @@ function SteerPending() {
   )
 }
 
+/** The next item that draws anything: reasoning with no text takes no row. */
+function nextItemWithARow(
+  items: readonly Item[],
+  liveItems: ReadonlyMap<number, LiveItemUpdate>,
+  from: number,
+): Item | undefined {
+  let index = from
+  let item = threadItemAt(items, liveItems, index)
+  while (item && isBlankReasoning(item)) {
+    index += 1
+    item = threadItemAt(items, liveItems, index)
+  }
+  return item
+}
+
 /** Roughly one paragraph, for rows whose height depends on their text. */
 const DEFAULT_ROW_ESTIMATE = 72
 /** A collapsed one-line work summary: its 30px line, 8px margin and the row gap. */
@@ -2041,6 +2118,32 @@ function isCompactedActivity(
       (presentation?.complete === true &&
         isWorkDisclosureItem(item) &&
         index !== presentation.finalAnswerIndex))
+  )
+}
+
+/**
+ * A row inside a finished work disclosure other than its lead: the lead shows
+ * the whole group, so this row renders an empty, zero-height box. A long chat
+ * mounted thousands of them on open (10,532 of 10,543 rows in one), and laying
+ * them out and measuring them took seconds. One the list already takes as 0
+ * is left out; a row it still holds at another height (one that was on screen
+ * before its turn compacted) still mounts once to measure 0. Only a complete
+ * turn qualifies: a running turn's rows mount as before, also while a Stop is
+ * pending or after one was rejected, and so do an unfinished older turn's.
+ */
+export function isHiddenWorkRow(
+  item: Item,
+  index: number,
+  presentation: TurnPresentation | undefined,
+  activityGroup: TurnActivityGroup | undefined,
+  listedSize: number | undefined,
+): boolean {
+  return (
+    presentation?.complete === true &&
+    listedSize === 0 &&
+    activityGroup !== undefined &&
+    activityGroup.firstIndex !== index &&
+    isCompactedActivity(item, index, presentation, activityGroup)
   )
 }
 
@@ -2402,7 +2505,7 @@ export function providerNoticeLabel(
 }
 
 /** A call that started a subagent draws as that subagent; anything else as a plain row. */
-function ActivityRow({
+const ActivityRow = memo(function ActivityRow({
   item,
   live,
   batched = false,
@@ -2416,7 +2519,7 @@ function ActivityRow({
   ) : (
     <AuxDisclosure item={item} live={live} batched={batched} />
   )
-}
+})
 
 function loneToolCall(activity: ActivityRenderSource): Item | undefined {
   const items = activityItemsForRender(activity.group, activity.items, activity.liveItems)

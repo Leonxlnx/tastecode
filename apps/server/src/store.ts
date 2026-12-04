@@ -12,6 +12,7 @@ import {
 import path from 'node:path'
 import {
   AccountContextSettingsSchema,
+  AccountRuntimeSettingSchema,
   ApprovalModeSchema,
   BackgroundModelPreferenceSchema,
   ComposerDefaultsSchema,
@@ -25,6 +26,8 @@ import {
 } from '@harness/contracts'
 import type {
   AccountContextSettings,
+  AccountId,
+  AccountRuntimeSetting,
   ApprovalMode,
   BackgroundModelPreference,
   ComposerDefaults,
@@ -69,9 +72,11 @@ const ACCOUNT_CONTEXT_SETTING = 'provider-account-context'
 /** The runtime each provider launches through; a provider without one uses its default. */
 const PROVIDER_RUNTIME_SETTING = 'provider-runtime'
 const PROVIDER_EXECUTABLE_PATHS_SETTING = 'provider-executable-paths'
+const ACCOUNT_RUNTIME_SETTING = 'provider-account-runtime'
 const FEEDBACK_LEDGER_SETTING = 'feedback-ledger'
 const MODEL_LISTS_SETTING = 'model-lists'
 const PHONE_ACCESS_SETTING = 'phone-access'
+const SIMULATOR_SETTINGS_SETTING = 'simulator-settings'
 /** The model picker's hidden choice keys, as the desktop resolves them. */
 const HIDDEN_MODELS_SETTING = 'hidden-models'
 const PROVIDER_ROSTER_SETTING = 'provider-roster'
@@ -493,6 +498,7 @@ CREATE TABLE IF NOT EXISTS user_submission_items (
   event_seq INTEGER NOT NULL REFERENCES events(seq) ON DELETE CASCADE,
   PRIMARY KEY (thread_id, item_id)
 );
+CREATE INDEX IF NOT EXISTS user_submission_items_event_seq ON user_submission_items (event_seq);
 
 CREATE TABLE IF NOT EXISTS turn_diff_events (
   event_seq INTEGER PRIMARY KEY REFERENCES events(seq) ON DELETE CASCADE,
@@ -517,10 +523,17 @@ CREATE INDEX IF NOT EXISTS recovery_lifecycles_open
   ON recovery_lifecycles (started_seq)
   WHERE started_seq IS NOT NULL AND terminal_seq IS NULL;
 
+-- Deleting an events row checks every table that references it. Without an
+-- index on the referencing column that check scans the whole table once per
+-- deleted row, which made deleting a long chat take minutes.
+CREATE INDEX IF NOT EXISTS recovery_lifecycles_started_seq ON recovery_lifecycles (started_seq);
+CREATE INDEX IF NOT EXISTS recovery_lifecycles_terminal_seq ON recovery_lifecycles (terminal_seq);
+
 CREATE TABLE IF NOT EXISTS recovery_errors (
   thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
   event_seq INTEGER NOT NULL REFERENCES events(seq) ON DELETE CASCADE
 );
+CREATE INDEX IF NOT EXISTS recovery_errors_event_seq ON recovery_errors (event_seq);
 
 CREATE TABLE IF NOT EXISTS queued_turn_events (
   seq       INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1041,6 +1054,7 @@ export class Store {
   #accountContextSettingsCache: readonly AccountContextSettings[] | undefined
   #providerRuntimeSettingsCache: ProviderRuntimeSettings | undefined
   #providerExecutablePathsCache: Readonly<Record<string, string>> | undefined
+  #accountRuntimeSettingsCache: readonly AccountRuntimeSetting[] | undefined
   /**
    * Compact replays by thread. `tail` is false once an event lands after the
    * snapshot: the entry still serves as a base and for older history pages.
@@ -2631,6 +2645,39 @@ export class Store {
     return this.#providerExecutablePathsCache
   }
 
+  accountRuntimeSettings(): readonly AccountRuntimeSetting[] {
+    if (this.#accountRuntimeSettingsCache) return this.#accountRuntimeSettingsCache
+    const row = sqliteRow<StringValueRow>(this.#readAppSetting, ACCOUNT_RUNTIME_SETTING)
+    let settings: AccountRuntimeSetting[] = []
+    if (row) {
+      try {
+        settings = z.array(AccountRuntimeSettingSchema).parse(JSON.parse(row.value))
+      } catch {
+        // A shape a newer build wrote leaves every account on the default runtime.
+        console.warn('[store] unreadable account runtime settings, using engine defaults')
+      }
+    }
+    this.#accountRuntimeSettingsCache = Object.freeze(settings)
+    return this.#accountRuntimeSettingsCache
+  }
+
+  /** `null` returns the account to the default runtime. */
+  updateAccountRuntimeSetting(
+    provider: ProviderId,
+    accountId: AccountId,
+    runtime: string | null,
+  ): readonly AccountRuntimeSetting[] {
+    const others = this.accountRuntimeSettings().filter(
+      (each) => each.provider !== provider || each.accountId !== accountId,
+    )
+    const next = Object.freeze(
+      runtime === null ? others : [...others, Object.freeze({ provider, accountId, runtime })],
+    )
+    this.#writeAppSetting.run(ACCOUNT_RUNTIME_SETTING, JSON.stringify(next))
+    this.#accountRuntimeSettingsCache = next
+    return next
+  }
+
   accountContextSettings(): readonly AccountContextSettings[] {
     if (this.#accountContextSettingsCache) return this.#accountContextSettingsCache
     const row = sqliteRow<StringValueRow>(this.#readAppSetting, ACCOUNT_CONTEXT_SETTING)
@@ -2675,6 +2722,15 @@ export class Store {
 
   setPhoneAccessState(value: string): void {
     this.#writeAppSetting.run(PHONE_ACCESS_SETTING, value)
+  }
+
+  /** Persisted simulator hub and agent control toggles. */
+  simulatorSettings(): string | undefined {
+    return sqliteRow<StringValueRow>(this.#readAppSetting, SIMULATOR_SETTINGS_SETTING)?.value
+  }
+
+  setSimulatorSettings(value: string): void {
+    this.#writeAppSetting.run(SIMULATOR_SETTINGS_SETTING, value)
   }
 
   hiddenModels(): string[] {
@@ -3129,8 +3185,8 @@ export class Store {
    */
   foldCompletedItemDeltas(): number {
     let removed = 0
-    // No derived table references a stream fragment, but every deleted event
-    // would still scan the child tables whose event columns have no index.
+    // The DELETE excludes fragments retained by provider history. The remaining
+    // fragments have no child references, so skip per-event foreign-key checks.
     // The setting cannot change inside a transaction, so it wraps this one.
     this.#db.exec('PRAGMA foreign_keys = OFF')
     try {
@@ -3457,9 +3513,35 @@ export class Store {
       targetId,
     )
     if (!row) return undefined
-    const parsed = DiffDecisionSchema.safeParse(row.decision)
+    return this.#parseDiffDecision(row.decision)
+  }
+
+  diffDecisions(threadId: string, targetIds: readonly string[]): Map<string, DiffDecision> {
+    const decisions = new Map<string, DiffDecision>()
+    // Leave room for the thread ID even on SQLite builds with a 999-variable limit.
+    const batchSize = 500
+    for (let offset = 0; offset < targetIds.length; offset += batchSize) {
+      const keys = targetIds.slice(offset, offset + batchSize)
+      const rows = sqliteRows<DiffDecisionRow & { target_id: string }>(
+        this.#db.prepare(
+          `SELECT target_id, decision FROM diff_decisions
+           WHERE thread_id = ? AND target_id IN (${keys.map(() => '?').join(',')})`,
+        ),
+        threadId,
+        ...keys,
+      )
+      for (const row of rows) {
+        const decision = this.#parseDiffDecision(row.decision)
+        if (decision) decisions.set(row.target_id, decision)
+      }
+    }
+    return decisions
+  }
+
+  #parseDiffDecision(value: string): DiffDecision | undefined {
+    const parsed = DiffDecisionSchema.safeParse(value)
     if (parsed.success) return parsed.data
-    console.warn(`[store] unknown diff decision '${row.decision}', treating as undecided`)
+    console.warn(`[store] unknown diff decision '${value}', treating as undecided`)
     return undefined
   }
 

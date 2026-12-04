@@ -19,6 +19,10 @@
     "./history": {
       "types": "./dist/history.d.ts",
       "default": "./dist/history.js"
+    },
+    "./mcp": {
+      "types": "./dist/mcp.d.ts",
+      "default": "./dist/mcp.js"
     }
   },
   "main": "./dist/index.js",

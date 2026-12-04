@@ -41,7 +41,7 @@ describe('markdown tables', () => {
     )
   })
 
-  it('draws the actions as the same ghost buttons as a code block', () => {
+  it('draws the actions as ghost buttons on the header fill', () => {
     const controls = rule(CONTROLS)
     const button = /> button,\s*> div > button \{([\s\S]*?)\n {4}svg/.exec(controls)?.[1] ?? ''
     expect(button).toMatch(/width: 28px;\s*height: 28px;/)
