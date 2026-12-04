@@ -1016,6 +1016,25 @@ export const Thread = memo(function Thread(props: ThreadProps) {
       ? estimateThreadRowSize(item, index, presentations.get(item.turnId))
       : DEFAULT_ROW_ESTIMATE
   }
+  // A finished turn folds its commentary into the work disclosure, where every
+  // row but the lead measures 0. The list keeps the height it measured for such
+  // a row while the turn ran, and a row outside the rendered range has no
+  // element to measure 0 again: the runway kept a paragraph that no longer
+  // showed until the reader scrolled back to it. Checked once per structural
+  // change, and the rows are visited once per finished turn.
+  const foldingTurnId = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => {
+    const turnId = foldingTurnId.current
+    const activeTurnId = thread.activeTurn?.id
+    if (turnId !== undefined && turnId !== activeTurnId) {
+      const presentation = presentations.get(turnId)
+      if (!presentation || presentation.complete) {
+        foldingTurnId.current = undefined
+        if (presentation) zeroFoldedWorkRows(virtualizer, thread.items, liveItems, presentation)
+      }
+    }
+    if (activeTurnId !== undefined) foldingTurnId.current = activeTurnId
+  }, [liveItems, presentations, thread.activeTurn?.id, thread.items, virtualizer])
   const checkpoints = thread.running ? EMPTY_CHECKPOINTS : (props.checkpoints ?? EMPTY_CHECKPOINTS)
   const checkpointIndex = useMemo(() => createCheckpointIndex(checkpoints), [checkpoints])
   const searchJumpRead = useRef<{ request: number; cursor: string } | undefined>(undefined)
@@ -2210,6 +2229,32 @@ export function isHiddenWorkRow(
     activityGroup.firstIndex !== index &&
     isCompactedActivity(item, index, presentation, activityGroup)
   )
+}
+
+/**
+ * Gives the list 0 for each row a finished turn folded into its work disclosure
+ * (see isHiddenWorkRow) that still holds a height measured while the turn ran.
+ * For a row above the viewport the list moves the scroll by the same amount,
+ * so nothing on screen moves; the corrections are written once (scrollToFn).
+ */
+function zeroFoldedWorkRows(
+  virtualizer: Virtualizer<HTMLDivElement, Element>,
+  items: readonly Item[],
+  liveItems: ReadonlyMap<number, LiveItemUpdate>,
+  presentation: TurnPresentation,
+): void {
+  // Mocked lists in tests measure nothing.
+  const { itemSizeCache: sizes, options } = virtualizer as Partial<typeof virtualizer>
+  if (!sizes || !options) return
+  for (const group of presentation.activityGroups) {
+    for (let index = group.firstIndex + 1; index <= group.lastIndex; index += 1) {
+      if (!((sizes.get(options.getItemKey(index)) ?? 0) > 0)) continue
+      const item = threadItemAt(items, liveItems, index)
+      if (item && isCompactedActivity(item, index, presentation, group)) {
+        virtualizer.resizeItem(index, 0)
+      }
+    }
+  }
 }
 
 /**

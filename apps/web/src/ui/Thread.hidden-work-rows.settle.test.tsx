@@ -44,6 +44,8 @@ const EXPANDED = 400
 /** More than the 256 rows the overscan walks past zero-height rows. */
 const OLD_GROUP = 600
 const LAST_GROUP = 300
+/** Commentary a running turn showed before its turn folded it into the work disclosure. */
+const TALL = 740
 /** Far above what the whole sequence needs (4 writes), far below what a scroll loop reaches. */
 const WRITE_BOUND = 100
 
@@ -67,6 +69,7 @@ function heightOf(element: Element): number {
   const activity = element.querySelector('.activity')
   if (activity) return activity.getAttribute('data-expanded') === 'true' ? EXPANDED : COLLAPSED
   const item = items[Number(element.getAttribute('data-index'))]
+  if (item?.id.endsWith('-tall')) return TALL
   return item?.type === 'message' && item.role === 'user' ? PROMPT : ANSWER
 }
 
@@ -402,5 +405,110 @@ describe('hidden work rows with the real virtual list', () => {
     expect(frameRequests).toBe(requested)
     expect(frames.size).toBe(0)
     // Its own limit, whatever the run passes as the default.
+  }, 20_000)
+
+  /** Old turns, then tool calls, tall commentary and the answer of a turn that runs or finished. */
+  function commentaryChat(finished: boolean): ThreadState {
+    const turns = [
+      workTurn('t0', OLD_GROUP),
+      ...Array.from({ length: 9 }, (_, index) => workTurn(`t${index + 1}`, 0)),
+      [
+        item('last-prompt', 'last', { type: 'message', role: 'user', text: 'Prompt last' }),
+        // Two calls: the running turn already shows them as one collapsed group.
+        item('last-command', 'last', { type: 'command', command: 'ls', text: 'a\n', exitCode: 0 }),
+        item('last-read', 'last', { type: 'tool_call', text: 'Read {"file_path":"a.ts"}' }),
+        item('last-tall', 'last', {
+          type: 'message',
+          role: 'assistant',
+          phase: 'commentary',
+          text: 'Checking the listing first.',
+        }),
+        item('last-answer', 'last', {
+          type: 'message',
+          role: 'assistant',
+          phase: 'final_answer',
+          text: 'Answer last',
+          status: finished ? 'completed' : 'started',
+        }),
+      ],
+    ]
+    items = turns.flat()
+    const turnTiming = Object.fromEntries(
+      turns.map((turn) => [turn[0]!.turnId, { startedAt: 0, completedAt: 1 }]),
+    )
+    return {
+      ...emptyThread,
+      items,
+      turnTiming,
+      ...(finished ? {} : { running: true, activeTurn: { id: 'last', startedAt: 0 } }),
+    } as ThreadState
+  }
+
+  function renderChat(state: ThreadState) {
+    const store = new ThreadFrameStore(state)
+    const { container } = render(
+      <Thread
+        frameStore={store}
+        threadId="commentary"
+        onDecide={() => undefined}
+        onAnswerUserInput={() => undefined}
+      />,
+    )
+    const scroller = container.querySelector<HTMLElement>('.thread')!
+    const row = (index: number) =>
+      container.querySelector<HTMLElement>(`.thread__row[data-index="${index}"]`)
+    return { store, container, scroller, row }
+  }
+
+  it('leaves no folded height in the runway for commentary measured offscreen', async () => {
+    const { store, container, scroller, row } = renderChat(commentaryChat(false))
+    const tallIndex = items.findIndex((entry) => entry.id === 'last-tall')
+
+    // The running turn shows its commentary at the end, where it is measured.
+    await settle(scroller)
+    expect(row(tallIndex)?.classList.contains('is-suppressed')).toBe(false)
+
+    // The reader goes up to the first turn; the commentary is no longer rendered.
+    top = 0
+    await settle(scroller)
+    expect(row(tallIndex)).toBeNull()
+    const firstAnswer = row(OLD_GROUP + 1)!
+    const firstAnswerAt = firstAnswer.style.transform
+
+    // The turn finishes out of view and folds the commentary into its work.
+    await act(async () => {
+      store.publish(commentaryChat(true))
+    })
+    await settle(scroller)
+    expect(top).toBe(0)
+    expect(row(OLD_GROUP + 1)?.style.transform).toBe(firstAnswerAt)
+    const finishedTotal = runwayHeight(container)
+
+    // Back at the end, nothing is left to correct: the total was already right.
+    top = finishedTotal - VIEWPORT
+    await settle(scroller)
+    expect(runwayHeight(container)).toBe(finishedTotal)
+    expect(top).toBe(finishedTotal - VIEWPORT)
+    expect(row(tallIndex)).toBeNull()
+    expect(row(items.length - 1)?.textContent).toContain('Answer last')
+  }, 20_000)
+
+  it('keeps the end in place when the commentary folds on screen', async () => {
+    const { store, container, scroller, row } = renderChat(commentaryChat(false))
+    const tallIndex = items.findIndex((entry) => entry.id === 'last-tall')
+    await settle(scroller)
+    expect(row(tallIndex)?.classList.contains('is-suppressed')).toBe(false)
+    const runningTotal = runwayHeight(container)
+
+    await act(async () => {
+      store.publish(commentaryChat(true))
+    })
+    await settle(scroller)
+
+    const total = runwayHeight(container)
+    expect(total).toBeLessThanOrEqual(runningTotal - TALL)
+    expect(top).toBe(total - VIEWPORT)
+    expect(row(tallIndex)).toBeNull()
+    expect(row(items.length - 1)?.textContent).toContain('Answer last')
   }, 20_000)
 })
