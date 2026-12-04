@@ -60,14 +60,7 @@ describe('window background stylesheet', () => {
   })
 
   it('keeps the narrow-window drawer as solid as it is without a background', () => {
-    // app.css makes the open rail solid below 700px, where it is a drawer
-    // over the chat. The pane rule here outranks that one, so the drawer
-    // needs its own override: the same selector, inside the same query, later.
-    const pane =
-      ':root[data-app-bg][data-theme][data-shell][data-glass] .rail-slot:not(.is-collapsed) .rail {'
-    expect(read('./app.css')).toMatch(
-      /@media \(max-width: 700px\) \{\s*:root\[data-glass='on'\] \.rail-slot \.rail \{[^}]*background: var\(--bg-rail\);/,
-    )
+    const pane = ':root[data-app-bg][data-theme][data-shell] .rail-slot:not(.is-collapsed) .rail {'
     const translucent = sheet.indexOf(`${pane}\n  background: var(--app-bg-rail-pane);`)
     const drawerRule = `@media (max-width: 700px) {\n  ${pane}\n    background: var(--bg-rail);\n  }\n}`
     const drawer = sheet.indexOf(drawerRule)
@@ -79,7 +72,7 @@ describe('window background stylesheet', () => {
 
   it('turns the title bar into the sidebar pane, except where a Mac already paints it', () => {
     expect(sheet).toContain(
-      ':root[data-app-bg][data-theme][data-shell][data-glass] .shell:not(.is-macos) > .titlebar {\n  background: var(--app-bg-rail-pane);\n}',
+      ':root[data-app-bg][data-theme][data-shell] .shell:not(.is-macos) > .titlebar {\n  background: var(--app-bg-rail-pane);\n}',
     )
   })
 

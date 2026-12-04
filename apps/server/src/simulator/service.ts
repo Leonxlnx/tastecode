@@ -230,7 +230,7 @@ export class SimulatorService {
     if (!device.booted) {
       effectiveId = await this.#host.bootDevice(device)
       await this.#refreshDeviceList()
-      const booted = sameDevice(this.#devices, device.platform, effectiveId, device.name)
+      const booted = sameDevice(this.#devices, device, effectiveId)
       if (booted) {
         device = booted
         effectiveId = booted.id
@@ -298,7 +298,7 @@ export class SimulatorService {
           (other) => other.deviceId === session.deviceId,
         )
         if (!stillOpenElsewhere) {
-          await this.shutdown(session.deviceId)
+          await this.shutdown(session.deviceId, session.platform)
         }
       }
     }
@@ -309,12 +309,12 @@ export class SimulatorService {
     await this.close({ threadId })
   }
 
-  async shutdown(deviceId: string): Promise<void> {
+  async shutdown(deviceId: string, sessionPlatform?: SimulatorPlatform): Promise<void> {
     if (!this.#settings.enabled) return
     await this.#ensureHubReady()
     const device = this.#devices.find((candidate) => candidate.id === deviceId)
     const sessionMatches = this.#sessions.filter((entry) => entry.deviceId === deviceId)
-    const platform = device?.platform ?? sessionMatches[0]?.platform
+    const platform = sessionPlatform ?? device?.platform ?? sessionMatches[0]?.platform
     if (!platform) {
       throw new Error(`Simulator "${deviceId}" was not found.`)
     }
@@ -349,7 +349,7 @@ export class SimulatorService {
       await this.#refreshDeviceList().catch(() => undefined)
     }
     const state = await this.#publishState()
-    const refreshed = sameDevice(state.devices, device.platform, device.id, device.name) ?? device
+    const refreshed = sameDevice(state.devices, device) ?? device
     return { device: refreshed, state }
   }
 
@@ -762,23 +762,26 @@ export class SimulatorService {
   }
 }
 
-/**
- * The listed device a host operation answered with. Its id decides; the name
- * stands in only when no device has that id (a platform that changes the id
- * at boot) and exactly one device of the platform has the name, booted first,
- * so a namesake on another runtime is never taken for it.
- */
 function sameDevice(
   devices: readonly SimulatorDevice[],
-  platform: SimulatorPlatform,
-  id: string,
-  name: string,
+  device: SimulatorDevice,
+  bootId?: string,
 ): SimulatorDevice | undefined {
-  const onPlatform = devices.filter((candidate) => candidate.platform === platform)
-  const exact = onPlatform.find((candidate) => candidate.id === id)
-  if (exact) return exact
-  const named = onPlatform.filter((candidate) => candidate.name === name)
+  // A serial-less Android boot returns the AVD name, which can still list a stopped definition.
+  const bootedByName =
+    device.platform === 'android' &&
+    !device.physical &&
+    bootId === device.id &&
+    bootId === device.name
+  const onPlatform = devices.filter(
+    (candidate) => candidate.platform === device.platform && (!bootedByName || !candidate.physical),
+  )
+  const exact = onPlatform.find((candidate) => candidate.id === (bootId ?? device.id))
+  // A stable iOS UDID or a reported Android serial can be missing from a stale list.
+  if (device.platform === 'ios' || (bootId !== undefined && !bootedByName)) return exact
+  if (exact && (!bootedByName || exact.booted)) return exact
+  const named = onPlatform.filter((candidate) => candidate.name === device.name)
   const booted = named.filter((candidate) => candidate.booted)
   if (booted.length === 1) return booted[0]
-  return booted.length === 0 && named.length === 1 ? named[0] : undefined
+  return exact ?? (booted.length === 0 && named.length === 1 ? named[0] : undefined)
 }

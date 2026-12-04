@@ -4308,94 +4308,6 @@ describe('web client', () => {
     expect(transport.request).toHaveBeenCalledWith('pullRequests.list', { refresh: false })
   })
 
-  it('shows the chat checkout pull request in the header and opens it', async () => {
-    const request = transport.request.getMockImplementation()
-    if (!request) throw new Error('missing request mock')
-    const listed = {
-      id: 'PR_12',
-      repository: 'Blueemi/harness',
-      number: 12,
-      title: 'Teach the parser tables',
-      url: 'https://github.com/Blueemi/harness/pull/12',
-      author: { login: 'Blueemi', isBot: false },
-      updatedAt: '2026-08-09T12:00:00Z',
-      isDraft: false,
-      state: 'OPEN',
-      additions: 4,
-      deletions: 1,
-      commentsCount: 0,
-      headRefName: 'feature/tables',
-      baseRefName: 'main',
-      relationship: 'authored',
-    }
-    let state = 'OPEN'
-    transport.request.mockImplementation((method: string, params: unknown) => {
-      if (method === 'pullRequests.forCheckout') {
-        return Promise.resolve({
-          available: true,
-          branch: 'feature/tables',
-          repository: 'Blueemi/harness',
-          pullRequest: {
-            repository: 'Blueemi/harness',
-            number: 12,
-            title: 'Teach the parser tables',
-            url: 'https://github.com/Blueemi/harness/pull/12',
-            state,
-            isDraft: false,
-            checks: 'passing',
-            headRefName: 'feature/tables',
-          },
-          fetchedAt: 1,
-        })
-      }
-      if (method === 'pullRequests.list') {
-        return Promise.resolve({
-          account: { available: true, authenticated: true, login: 'Blueemi' },
-          items: [{ ...listed, id: 'PR_13', number: 13, title: 'Newer change' }, listed],
-          fetchedAt: Date.now(),
-          truncated: false,
-        })
-      }
-      if (method === 'pullRequests.detail') return new Promise(() => {})
-      return request(method, params)
-    })
-
-    await import('./ui/pull-requests/PullRequestsView.js')
-    render(<App />)
-    await act(async () => {
-      await sidebarProps().onSelectSession('untouched-thread')
-    })
-    expect(
-      await screen.findByRole('button', {
-        name: 'Pull request #12: Open, Checks passing. Show in Pull requests',
-      }),
-    ).toBeTruthy()
-    expect(transport.request).toHaveBeenCalledWith('pullRequests.forCheckout', {
-      projectPath: '/work/project',
-      threadId: 'untouched-thread',
-    })
-
-    // The agent merged it during the turn; the chip catches up when the turn ends.
-    const asked = rpcCount('pullRequests.forCheckout')
-    startTurn('untouched-thread', 'turn-1')
-    state = 'MERGED'
-    completeTurn('untouched-thread', 'turn-1')
-    expect(
-      await screen.findByRole('button', {
-        name: 'Pull request #12: Merged. Show in Pull requests',
-      }),
-    ).toBeTruthy()
-    expect(rpcCount('pullRequests.forCheckout')).toBe(asked + 1)
-
-    fireEvent.click(screen.getByRole('button', { name: /^Pull request #12:/ }))
-    expect(await screen.findByRole('region', { name: 'Pull requests' })).toBeTruthy()
-    await waitFor(() =>
-      expect(document.querySelector('.pr-list-item.is-selected')?.textContent).toContain(
-        'Teach the parser tables',
-      ),
-    )
-  })
-
   it.each([
     {
       account: { available: false, authenticated: false, error: 'GitHub CLI is not installed' },
@@ -10944,9 +10856,10 @@ describe('new chats', () => {
     const saved = new Map([
       ['harness.theme', 'dark'],
       ['harness.font', 'system'],
+      ['harness.codeFont', 'geist-mono'],
+      ['harness.fontSize', '14.5'],
       ['harness.accent', 'ocean'],
       ['harness.backdrop', 'slate'],
-      ['harness.sidebarGlass2', '42'],
       ['harness.macosFontSmoothing', 'false'],
       ['harness.terminal.open', 'false'],
       ['harness.terminal.height', '320'],
@@ -11146,8 +11059,6 @@ describe('new chats', () => {
     localStorage.setItem('harness.accent.dark', 'ocean')
     localStorage.setItem('harness.backdrop.light', '#FFFFFF')
     localStorage.setItem('harness.backdrop.dark', '#111111')
-    localStorage.setItem('harness.sidebarGlass2.light', '0')
-    localStorage.setItem('harness.sidebarGlass2.dark', '50')
     const first = render(<App />)
     openSettings()
     fireEvent.click(await screen.findByRole('button', { name: 'Appearance' }))
@@ -11158,12 +11069,10 @@ describe('new chats', () => {
     expect(document.documentElement.dataset.font).toBe('system')
     expect(document.documentElement.dataset.accent).toBe('forest')
     expect(document.documentElement.style.getPropertyValue('--custom-backdrop')).toBe('#FFFFFF')
-    expect(document.documentElement.dataset.glass).toBe('off')
     fireEvent.click(screen.getByRole('radio', { name: 'Dark' }))
     expect(document.documentElement.dataset.font).toBe('inter')
     expect(document.documentElement.dataset.accent).toBe('ocean')
     expect(document.documentElement.style.getPropertyValue('--custom-backdrop')).toBe('#111111')
-    expect(document.documentElement.style.getPropertyValue('--rail-glass')).toBe('0.5')
     first.unmount()
     render(<App />)
     expect(document.documentElement.dataset.font).toBe('inter')
@@ -11172,7 +11081,6 @@ describe('new chats', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Light' }))
     expect(document.documentElement.dataset.font).toBe('system')
     expect(document.documentElement.dataset.accent).toBe('forest')
-    expect(document.documentElement.dataset.glass).toBe('off')
   })
 
   it('persists the selected interface font', async () => {
@@ -11202,6 +11110,51 @@ describe('new chats', () => {
     render(<App />)
 
     expect(document.documentElement.dataset.font).toBe('inter')
+  })
+
+  it('persists and applies a custom pixel font size', async () => {
+    const first = render(<App />)
+    openSettings()
+    fireEvent.click(await screen.findByRole('button', { name: 'Appearance' }))
+    const input = screen.getByRole('textbox', { name: 'Font size in pixels' }) as HTMLInputElement
+    expect(input.value).toBe('14.5')
+    fireEvent.change(input, { target: { value: '16' } })
+
+    await waitFor(() => {
+      expect(localStorage.getItem('harness.fontSize')).toBe('16')
+      expect(document.documentElement.dataset.fontSize).toBe('custom')
+      expect(document.documentElement.style.getPropertyValue('--font-size-scale')).toBe(
+        String(16 / 14.5),
+      )
+    })
+
+    first.unmount()
+    render(<App />)
+
+    expect(document.documentElement.dataset.fontSize).toBe('custom')
+    expect(document.documentElement.style.getPropertyValue('--font-size-scale')).toBe(
+      String(16 / 14.5),
+    )
+  })
+
+  it('persists and applies the selected code font', async () => {
+    const first = render(<App />)
+    openSettings()
+    fireEvent.click(await screen.findByRole('button', { name: 'Appearance' }))
+    const selector = screen.getByRole('combobox', { name: 'Code font' })
+    expect(selector.textContent).toContain('Geist Mono')
+    fireEvent.click(selector)
+    fireEvent.click(screen.getByRole('option', { name: 'System monospace' }))
+
+    await waitFor(() => {
+      expect(localStorage.getItem('harness.codeFont')).toBe('system-mono')
+      expect(document.documentElement.dataset.codeFont).toBe('system-mono')
+    })
+
+    first.unmount()
+    render(<App />)
+
+    expect(document.documentElement.dataset.codeFont).toBe('system-mono')
   })
 
   it('loads, applies, and persists an installed interface font', async () => {

@@ -70,7 +70,7 @@ import { parseFrequentMethodParams, parseRequestEnvelope } from './request-envel
 import { createHistoryResponseProjector } from './history-response.js'
 import { InvalidHistoryCursorError } from './history-page.js'
 import { createSerializedResultCache, serializeSuccessResponse } from './response-serializer.js'
-import { ChatImportService, openCodeChatReader } from './chat-import.js'
+import { ChatImportService } from './chat-import.js'
 import { createT3CodeReader } from './chat-import-t3.js'
 import { SimulatorService } from './simulator/service.js'
 import { createSimulatorHubProxy } from './simulator/proxy.js'
@@ -79,7 +79,7 @@ import {
   SIMULATOR_MCP_SERVER_ID,
   SimulatorMcpServer,
 } from './simulator/mcp.js'
-import { addProjectFolder, ProviderHistory } from './provider-history.js'
+import { addProjectFolder, ProviderHistory, withOpenTurn } from './provider-history.js'
 import { HistoryRefreshSchedule } from './history-refresh-schedule.js'
 import { STREAM_QUIET_BACKGROUND_WAIT_MS, StreamQuiet } from './stream-quiet.js'
 
@@ -482,6 +482,7 @@ export function startServer(
   const projectListState: ProjectListState = {
     isTurnRunning: (threadId) => orchestrator.isTurnRunning(threadId),
     inboxStatus: (threadId, queued, unread) => orchestrator.inboxStatus(threadId, queued, unread),
+    isRunningElsewhere: (threadId) => providerHistoryReady?.runningElsewhere(threadId) ?? false,
     revision: () => orchestrator.sidebarStatusRevision(),
     changesSince: (revision) => orchestrator.sidebarStatusChangesSince(revision),
   }
@@ -524,9 +525,40 @@ export function startServer(
           accountHome === undefined ? {} : { root: accountHome },
         ),
     },
+    {
+      provider: 'opencode',
+      name: 'OpenCode',
+      load: async (accountHome?: string) =>
+        (await import('@harness/adapter-opencode/history')).createOpenCodeHistorySource(
+          accountHome === undefined ? {} : { root: accountHome },
+        ),
+    },
+    {
+      provider: 'cursor',
+      name: 'Cursor',
+      load: async () =>
+        (await import('@harness/adapter-cursor/history')).createCursorHistorySource(),
+    },
+    {
+      provider: 'pi',
+      name: 'Pi',
+      // TasteCode cannot reopen a Pi session; an imported chat goes on in a new one.
+      resumes: false,
+      load: async () => (await import('@harness/adapter-pi/history')).createPiHistorySource(),
+    },
+    {
+      provider: 'antigravity',
+      name: 'Antigravity',
+      // TasteCode cannot reopen an Antigravity conversation; an imported chat goes on in a new one.
+      resumes: false,
+      load: async () =>
+        (await import('@harness/adapter-antigravity/history')).createAntigravityHistorySource(),
+    },
   ] satisfies Array<{
     provider: ProviderId
     name: string
+    /** False when TasteCode cannot reopen the provider's saved sessions. */
+    resumes?: boolean
     load(accountHome?: string): Promise<ProviderHistorySource>
   }>
   /** Why a source failed to load, keyed by the id prefix of the chats it imports. */
@@ -536,10 +568,18 @@ export function startServer(
       (results) =>
         new ProviderHistory(
           store,
-          historySources.flatMap(({ provider, load }, index) => {
+          historySources.flatMap((source, index) => {
+            const { provider, load } = source
             const result = results[index]!
             if (result.status === 'fulfilled')
-              return [{ provider, history: result.value, forAccount: load }]
+              return [
+                {
+                  provider,
+                  history: result.value,
+                  forAccount: load,
+                  ...('resumes' in source ? { resumes: source.resumes } : {}),
+                },
+              ]
             unavailableHistory.set(`external:${provider}:`, result.reason)
             console.log(`[history] ${provider} history could not be loaded`)
             return []
@@ -578,6 +618,37 @@ export function startServer(
     await streamQuiet.whenQuiet(STREAM_QUIET_BACKGROUND_WAIT_MS)
     return historyClosing ? false : (await providerHistory).refresh()
   })
+  // A chat whose turn runs outside TasteCode, in its provider's CLI or app, shows as
+  // working, and its transcript is read again as the provider saves more of it.
+  const LIVE_POLL_MS = 3_000
+  let livePoll: ReturnType<typeof setTimeout> | undefined
+  const scheduleLivePoll = () => {
+    clearTimeout(livePoll)
+    livePoll = setTimeout(() => {
+      void pollLiveSessions().finally(() => {
+        if (!historyClosing) scheduleLivePoll()
+      })
+    }, LIVE_POLL_MS)
+  }
+  async function pollLiveSessions(): Promise<void> {
+    const history = providerHistoryReady
+    if (!history || historyClosing) return
+    try {
+      const changed = await history.pollLive()
+      if (!changed.length || historyClosing) return
+      for (const threadId of changed) orchestrator.invalidateImportedHistory(threadId)
+      lifecycleScheduler.changed()
+      push.broadcast('providerHistory.changed', { threadIds: changed })
+      announceListChange()
+    } catch {
+      // The next poll asks again.
+    }
+  }
+  /** The name of the app a chat's outside turn runs in, for messages. */
+  const elsewhereName = (threadId: string) => {
+    const provider = store.thread(threadId)?.provider
+    return historySources.find((source) => source.provider === provider)?.name ?? 'another app'
+  }
   const refreshProviderHistory = () => {
     // Before background work starts, its first scan will pick the change up.
     if (historyClosing) return
@@ -602,6 +673,13 @@ export function startServer(
       return history
     })
     historySchedule.start()
+    void initial.then(
+      () => {
+        if (!historyClosing) scheduleLivePoll()
+      },
+      // A history service that could not start has nothing to poll.
+      () => undefined,
+    )
     void initial
       .then(async (history) => {
         initialProviderHistorySettled = true
@@ -696,11 +774,16 @@ export function startServer(
       return providerHistory ?? Promise.reject(new Error('Provider history is closed'))
     },
     providerNames: new Map(historySources.map(({ provider, name }) => [provider, name])),
+    copiedProviders: new Set(
+      historySources.flatMap((source) =>
+        'resumes' in source && source.resumes === false ? [source.provider] : [],
+      ),
+    ),
     readers: [
+      // OpenCode's saved chats come from its history source, like the other providers'.
       createT3CodeReader({
         attachmentsDir: path.join(path.dirname(databasePath), 'imported-attachments'),
       }),
-      openCodeChatReader(),
     ],
     changed: (threadIds) => {
       lifecycleScheduler.changed()
@@ -1640,14 +1723,20 @@ export function startServer(
         const p = parseParams(method, params)
         historySchedule.activity()
         await loadProviderHistoryForRead(p.threadId)
+        // A turn running outside TasteCode keeps no end until its provider saves one.
+        const elsewhere =
+          !orchestrator.isTurnRunning(p.threadId) &&
+          providerHistoryReady?.runningElsewhere(p.threadId) === true
+        const openTurn = elsewhere ? providerHistoryReady?.openTurn(p.threadId) : undefined
         if (p.page) {
           const history = await orchestrator.historyPage(p.threadId, p.page)
           const running = orchestrator.isTurnRunning(p.threadId)
           const approval = store.threadApproval(p.threadId) ?? 'ask'
           if (p.page.before === undefined) orchestrator.markThreadRead(p.threadId)
           return {
-            events: history.events,
+            events: withOpenTurn(history.events, openTurn),
             running,
+            ...(elsewhere ? { runningElsewhere: true } : {}),
             approval,
             ...(history.reset ? { reset: true } : {}),
             page: history.page,
@@ -1665,6 +1754,13 @@ export function startServer(
         const approval = store.threadApproval(p.threadId) ?? 'ask'
         const result = historyResponse(history.events, running, approval)
         orchestrator.markThreadRead(p.threadId)
+        if (elsewhere)
+          return {
+            ...result,
+            events: withOpenTurn(history.events, openTurn),
+            runningElsewhere: true,
+            ...(reset ? { reset: true } : {}),
+          }
         if (reset) return { ...result, reset: true }
         return serializeHistory(
           result,
@@ -1876,6 +1972,10 @@ export function startServer(
 
       case 'thread.sendTurn': {
         const p = parseParams(method, params)
+        if (providerHistoryReady?.runningElsewhere(p.threadId))
+          throw new Error(
+            `This chat is running in ${elsewhereName(p.threadId)} right now. Send your message when that turn ends.`,
+          )
         // A Stop sent right behind the prompt waits for it, history read included.
         const result = await orchestrator.trackSubmission(p.threadId, async () => {
           await loadProviderHistory(p.threadId)
@@ -1933,6 +2033,8 @@ export function startServer(
 
       case 'thread.interrupt': {
         const p = parseParams(method, params)
+        if (providerHistoryReady?.runningElsewhere(p.threadId))
+          throw new Error(`This turn runs in ${elsewhereName(p.threadId)}. Stop it there.`)
         await orchestrator.interrupt(p.threadId)
         return {}
       }
@@ -1966,6 +2068,18 @@ export function startServer(
         if (JSON.stringify(keys) !== JSON.stringify(store.providerRoster())) {
           store.setProviderRoster(keys)
           push.broadcast('providers.roster', { keys })
+        }
+        return {}
+      }
+
+      case 'composer.defaults':
+        return { defaults: store.composerDefaults() }
+
+      case 'composer.setDefaults': {
+        const { defaults } = parseParams(method, params)
+        if (JSON.stringify(defaults) !== JSON.stringify(store.composerDefaults())) {
+          store.setComposerDefaults(defaults)
+          push.broadcast('composer.defaults', { defaults })
         }
         return {}
       }
@@ -2103,6 +2217,7 @@ export function startServer(
       historyClosing = true
       clearTimeout(backgroundTimer)
       historySchedule.stop()
+      clearTimeout(livePoll)
       cliProbe.waitBeforeReads(undefined)
       // Terminal jobs get a fixed shutdown budget; waiting on provider history
       // first would spend it. disposeAll below waits for the same close.

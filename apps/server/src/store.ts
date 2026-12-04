@@ -15,6 +15,7 @@ import {
   AccountRuntimeSettingSchema,
   ApprovalModeSchema,
   BackgroundModelPreferenceSchema,
+  ComposerDefaultsSchema,
   DEFAULT_ACCOUNT_ID,
   DiffDecisionSchema,
   DomainEventSchema,
@@ -29,6 +30,7 @@ import type {
   AccountRuntimeSetting,
   ApprovalMode,
   BackgroundModelPreference,
+  ComposerDefaults,
   DiffDecision,
   DomainEvent,
   Item,
@@ -78,6 +80,7 @@ const SIMULATOR_SETTINGS_SETTING = 'simulator-settings'
 /** The model picker's hidden choice keys, as the desktop resolves them. */
 const HIDDEN_MODELS_SETTING = 'hidden-models'
 const PROVIDER_ROSTER_SETTING = 'provider-roster'
+const COMPOSER_DEFAULTS_SETTING = 'composer-defaults'
 const SUBAGENT_OTHER_PROVIDERS_SETTING = 'subagent-other-providers'
 const LIMIT_SNAPSHOT_SETTING = 'limit-snapshot'
 const AUTOMATIC_BACKGROUND_MODEL_PREFERENCE: BackgroundModelPreference = Object.freeze({
@@ -356,21 +359,34 @@ function searchRowIdPage(rowIds: SearchRowIds, start: number, end: number): numb
   return Array.from(rowIds.subarray(start, end))
 }
 
-const LIFECYCLE_INDEXES = `
-CREATE INDEX IF NOT EXISTS threads_due_snooze
-  ON threads (wake_at)
-  WHERE closed_at IS NULL AND lifecycle_state = 'snoozed' AND ephemeral = 0;
-CREATE INDEX IF NOT EXISTS threads_inactive
-  ON threads (last_active_at)
-  WHERE closed_at IS NULL AND lifecycle_state = 'active' AND ephemeral = 0 AND keep_active = 0;
-`
-
-/** Runs after the column migration, which an older database needs first. */
-const OWNED_THREAD_INDEX = `
-CREATE INDEX IF NOT EXISTS threads_by_owner
-  ON threads (owner_thread_id)
-  WHERE owner_thread_id IS NOT NULL;
-`
+/** Built after the column migrations. Missing lookup indexes only affect query speed. */
+const OPTIONAL_INDEXES = [
+  'provider_history_event_seq ON provider_history_events (event_seq)',
+  'usage_events_thread_seq ON usage_events (thread_id, event_seq)',
+  'usage_events_at ON usage_events (at)',
+  'inbox_events_thread_seq ON inbox_events (thread_id, event_seq)',
+  'user_submission_items_event_seq ON user_submission_items (event_seq)',
+  'turn_diff_events_thread_turn_seq ON turn_diff_events (thread_id, turn_id, event_seq DESC)',
+  `recovery_lifecycles_open ON recovery_lifecycles (started_seq)
+    WHERE started_seq IS NOT NULL AND terminal_seq IS NULL`,
+  // Event deletion checks each referencing column once per deleted row.
+  'recovery_lifecycles_started_seq ON recovery_lifecycles (started_seq)',
+  'recovery_lifecycles_terminal_seq ON recovery_lifecycles (terminal_seq)',
+  'recovery_errors_event_seq ON recovery_errors (event_seq)',
+  'checkpoints_by_thread ON checkpoints (thread_id, seq)',
+  'events_by_thread ON events (thread_id, seq)',
+  'queued_turn_events_by_thread ON queued_turn_events (thread_id, seq)',
+  'queued_turns_by_thread ON queued_turns (thread_id, state, position)',
+  'threads_by_project ON threads (project_path)',
+  `threads_due_snooze ON threads (wake_at)
+    WHERE closed_at IS NULL AND lifecycle_state = 'snoozed' AND ephemeral = 0`,
+  `threads_inactive ON threads (last_active_at)
+    WHERE closed_at IS NULL AND lifecycle_state = 'active' AND ephemeral = 0 AND keep_active = 0`,
+  `threads_by_owner ON threads (owner_thread_id)
+    WHERE owner_thread_id IS NOT NULL`,
+  'subagent_runs_by_parent ON subagent_runs (parent_thread_id, created_at)',
+  'subagent_runs_by_thread ON subagent_runs (thread_id) WHERE thread_id IS NOT NULL',
+]
 
 const SESSION_SEARCH_TABLE = `
 CREATE VIRTUAL TABLE IF NOT EXISTS session_search USING fts5 (
@@ -449,7 +465,6 @@ CREATE TABLE IF NOT EXISTS provider_history_events (
   active INTEGER NOT NULL DEFAULT 1,
   PRIMARY KEY (thread_id, event_seq)
 );
-CREATE INDEX IF NOT EXISTS provider_history_event_seq ON provider_history_events (event_seq);
 
 -- What a history source last listed for one saved transcript, so a restart does
 -- not read every transcript again. Locator and revision are opaque source keys;
@@ -478,16 +493,11 @@ CREATE TABLE IF NOT EXISTS usage_events (
   payload   TEXT NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS usage_events_thread_seq ON usage_events (thread_id, event_seq);
-CREATE INDEX IF NOT EXISTS usage_events_at ON usage_events (at);
-
 CREATE TABLE IF NOT EXISTS inbox_events (
   event_seq INTEGER PRIMARY KEY REFERENCES events(seq) ON DELETE CASCADE,
   thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
   payload   TEXT NOT NULL
 );
-
-CREATE INDEX IF NOT EXISTS inbox_events_thread_seq ON inbox_events (thread_id, event_seq);
 
 CREATE TABLE IF NOT EXISTS user_submission_items (
   thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
@@ -495,16 +505,12 @@ CREATE TABLE IF NOT EXISTS user_submission_items (
   event_seq INTEGER NOT NULL REFERENCES events(seq) ON DELETE CASCADE,
   PRIMARY KEY (thread_id, item_id)
 );
-CREATE INDEX IF NOT EXISTS user_submission_items_event_seq ON user_submission_items (event_seq);
 
 CREATE TABLE IF NOT EXISTS turn_diff_events (
   event_seq INTEGER PRIMARY KEY REFERENCES events(seq) ON DELETE CASCADE,
   thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
   turn_id   TEXT NOT NULL
 );
-
-CREATE INDEX IF NOT EXISTS turn_diff_events_thread_turn_seq
-  ON turn_diff_events (thread_id, turn_id, event_seq DESC);
 
 CREATE TABLE IF NOT EXISTS recovery_lifecycles (
   thread_id     TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
@@ -516,21 +522,10 @@ CREATE TABLE IF NOT EXISTS recovery_lifecycles (
   PRIMARY KEY (thread_id, lifecycle_key)
 );
 
-CREATE INDEX IF NOT EXISTS recovery_lifecycles_open
-  ON recovery_lifecycles (started_seq)
-  WHERE started_seq IS NOT NULL AND terminal_seq IS NULL;
-
--- Deleting an events row checks every table that references it. Without an
--- index on the referencing column that check scans the whole table once per
--- deleted row, which made deleting a long chat take minutes.
-CREATE INDEX IF NOT EXISTS recovery_lifecycles_started_seq ON recovery_lifecycles (started_seq);
-CREATE INDEX IF NOT EXISTS recovery_lifecycles_terminal_seq ON recovery_lifecycles (terminal_seq);
-
 CREATE TABLE IF NOT EXISTS recovery_errors (
   thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
   event_seq INTEGER NOT NULL REFERENCES events(seq) ON DELETE CASCADE
 );
-CREATE INDEX IF NOT EXISTS recovery_errors_event_seq ON recovery_errors (event_seq);
 
 CREATE TABLE IF NOT EXISTS queued_turn_events (
   seq       INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -675,16 +670,9 @@ CREATE TABLE IF NOT EXISTS provider_account_snapshots (
   PRIMARY KEY (provider, id, kind)
 ) WITHOUT ROWID;
 
-CREATE INDEX IF NOT EXISTS checkpoints_by_thread ON checkpoints (thread_id, seq);
-CREATE INDEX IF NOT EXISTS events_by_thread ON events (thread_id, seq);
-CREATE INDEX IF NOT EXISTS queued_turn_events_by_thread
-  ON queued_turn_events (thread_id, seq);
-CREATE INDEX IF NOT EXISTS queued_turns_by_thread
-  ON queued_turns (thread_id, state, position);
 CREATE UNIQUE INDEX IF NOT EXISTS queued_turn_submission_id
   ON queued_turns (thread_id, client_submission_id)
   WHERE client_submission_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS threads_by_project ON threads (project_path);
 `
 
 /**
@@ -1029,6 +1017,7 @@ export class Store {
   #historyStateBefore: StatementSync
   #historyStateBetween: StatementSync
   #threadHasEvents: StatementSync
+  #hasImportedChat: StatementSync
   #selectSearchSnapshot = new Map<number, StatementSync>()
   #readSearchResults: StatementSync
   #readSidebarSettings: StatementSync
@@ -1332,9 +1321,18 @@ export class Store {
       `DELETE FROM queued_turns WHERE thread_id = ?`,
     )
     this.#migrate()
-    this.#db.exec(LIFECYCLE_INDEXES)
-    this.#db.exec(OWNED_THREAD_INDEX)
     this.subagents = new SubagentRunTable(this.#db)
+    let warned = false
+    for (const index of OPTIONAL_INDEXES) {
+      try {
+        this.#db.exec(`CREATE INDEX IF NOT EXISTS ${index}`)
+      } catch (error) {
+        if (!warned) {
+          console.warn('[store] could not build optional indexes; will retry on next open', error)
+          warned = true
+        }
+      }
+    }
     this.#insertProject = this.#db.prepare(
       `INSERT INTO projects (path, name, pinned, created_at) VALUES (?, ?, 0, ?)
        ON CONFLICT (path) DO NOTHING`,
@@ -1407,6 +1405,8 @@ export class Store {
        `,
     )
     this.#findThread = this.#db.prepare(`SELECT * FROM threads WHERE id = ?`)
+    this.#hasImportedChat = this.#db.prepare(`SELECT 1 FROM threads WHERE id = ? AND
+      (restored_at IS NOT NULL OR EXISTS (SELECT 1 FROM events WHERE thread_id = threads.id))`)
     this.#threadHistory = this.#db.prepare(
       `SELECT e.seq, e.payload FROM events e
        LEFT JOIN provider_history_events p ON p.event_seq = e.seq
@@ -1832,22 +1832,45 @@ export class Store {
       createdAt: number
       updatedAt: number
       archived?: boolean | undefined
+      revision: string
       providerSessionId?: string | undefined
     },
+    entries: Array<{ key: string; event: DomainEvent }>,
   ): void {
-    const thread = this.addThread({
-      id,
-      provider,
-      ...(chat.providerSessionId ? { providerSessionId: chat.providerSessionId } : {}),
-      projectPath: chat.projectPath,
-      title: chat.title || 'Untitled chat',
-      createdAt: chat.createdAt,
-    })
-    const closedAt = chat.archived ? chat.updatedAt : undefined
-    this.#db
-      .prepare('UPDATE threads SET closed_at = ?, last_active_at = ? WHERE id = ?')
-      .run(closedAt ?? null, chat.updatedAt, id)
-    this.#cacheThread(id, { ...thread, closedAt, lastActiveAt: chat.updatedAt })
+    try {
+      this.#transaction(() => {
+        if (this.hasImportedChat(id)) return
+        if (!this.#findThread.get(id)) {
+          this.addThread({
+            id,
+            provider,
+            providerSessionId: chat.providerSessionId,
+            projectPath: chat.projectPath,
+            title: chat.title || 'Untitled chat',
+            createdAt: chat.createdAt,
+          })
+        } else {
+          // Older builds could commit the header before marking its history index complete.
+          this.#markHistoryIndexed.run(id, HISTORY_INDEX_COMPLETE_KEY)
+        }
+        this.#db
+          .prepare('UPDATE threads SET closed_at = ?, last_active_at = ? WHERE id = ?')
+          .run(chat.archived ? chat.updatedAt : null, chat.updatedAt, id)
+        this.#threadCache.delete(id)
+        this.#invalidateSidebarThreads()
+        this.#writeProviderHistory(id, chat.revision, entries)
+        if (!chat.providerSessionId) this.rearmThreadHandover(id)
+      })
+    } catch (error) {
+      this.#threadCache.delete(id)
+      this.#invalidateSidebarThreads()
+      throw error
+    }
+  }
+
+  /** An intentional restore to an empty transcript is still a completed import. */
+  hasImportedChat(id: string): boolean {
+    return this.#hasImportedChat.get(id) !== undefined
   }
 
   forgetWorktree(threadId: string): void {
@@ -2034,6 +2057,23 @@ export class Store {
    * An imported chat that moved to another provider runs a session of its own
    * since, so it counts as native too.
    */
+  /**
+   * Imported chats of this provider that now run on a session of their own: a
+   * provider that cannot reopen a saved session continued the chat in a new one.
+   */
+  movedProviderThreads(provider: ProviderId): StoredThread[] {
+    return sqliteRows<ThreadRow>(
+      this.#db.prepare(
+        `SELECT * FROM threads WHERE provider = ? AND id LIKE 'external:%'
+           AND provider_session_id IS NOT NULL`,
+      ),
+      provider,
+    ).flatMap((row) => {
+      const thread = toThread(row)
+      return thread ? [thread] : []
+    })
+  }
+
   nativeProviderThreads(provider: ProviderId): StoredThread[] {
     return sqliteRows<ThreadRow>(
       this.#db.prepare(
@@ -2181,6 +2221,14 @@ export class Store {
     revision: string,
     entries: Array<{ key: string; event: DomainEvent }>,
   ): boolean {
+    return this.#transaction(() => this.#writeProviderHistory(threadId, revision, entries))
+  }
+
+  #writeProviderHistory(
+    threadId: string,
+    revision: string,
+    entries: Array<{ key: string; event: DomainEvent }>,
+  ): boolean {
     const previous = new Map(
       sqliteRows<{ event_key: string; event_seq: number; payload: string; active: number }>(
         this.#db
@@ -2193,72 +2241,70 @@ export class Store {
       'INSERT INTO provider_history_events (thread_id, event_key, event_seq) VALUES (?, ?, ?)',
     )
     let changed = false
-    this.#transaction(() => {
-      const keys = JSON.stringify(entries.map(({ key }) => key))
-      const retired = this.#db
-        .prepare(
-          `UPDATE provider_history_events SET active = 0
-        WHERE thread_id = ? AND active = 1 AND event_key NOT IN (SELECT value FROM json_each(?))`,
-        )
-        .run(threadId, keys).changes
-      if (retired) changed = true
-      // After a restore the local log holds, or deliberately dropped, everything
-      // the provider saved until then; only what the provider saves later is new.
-      const restoredAt = sqliteRow<{ restored_at: SqliteInteger | null }>(
-        this.#db.prepare('SELECT restored_at FROM threads WHERE id = ?'),
-        threadId,
-      )?.restored_at
-      let turnAt = this.thread(threadId)?.createdAt ?? 0
-      for (const { key, event } of entries) {
-        const payload = JSON.stringify(event)
-        const existing = previous.get(key)
-        if (event.type === 'turn.started') turnAt = event.turn.createdAt
-        if (
-          !(retired && event.type === 'thread.started') &&
-          ((existing?.active && existing.payload === payload) ||
-            (restoredAt != null && turnAt <= Number(restoredAt)))
-        )
-          continue
-        if (existing)
-          this.#db
-            .prepare(
-              'UPDATE provider_history_events SET active = 0 WHERE thread_id = ? AND event_key = ?',
-            )
-            .run(threadId, key)
-        const at =
-          event.type === 'item.completed' || event.type === 'item.started'
-            ? event.item.createdAt
-            : event.type === 'turn.started'
-              ? event.turn.createdAt
-              : turnAt
-        const seq = this.#appendEventPayload(threadId, event, at, payload)
-        link.run(threadId, key, seq)
-        previous.set(key, { event_key: key, event_seq: seq, payload, active: 1 })
-        changed = true
-      }
+    const keys = JSON.stringify(entries.map(({ key }) => key))
+    const retired = this.#db
+      .prepare(
+        `UPDATE provider_history_events SET active = 0
+      WHERE thread_id = ? AND active = 1 AND event_key NOT IN (SELECT value FROM json_each(?))`,
+      )
+      .run(threadId, keys).changes
+    if (retired) changed = true
+    // After a restore the local log holds, or deliberately dropped, everything
+    // the provider saved until then; only what the provider saves later is new.
+    const restoredAt = sqliteRow<{ restored_at: SqliteInteger | null }>(
+      this.#db.prepare('SELECT restored_at FROM threads WHERE id = ?'),
+      threadId,
+    )?.restored_at
+    let turnAt = this.thread(threadId)?.createdAt ?? 0
+    for (const { key, event } of entries) {
+      const payload = JSON.stringify(event)
+      const existing = previous.get(key)
+      if (event.type === 'turn.started') turnAt = event.turn.createdAt
+      if (
+        !(retired && event.type === 'thread.started') &&
+        ((existing?.active && existing.payload === payload) ||
+          (restoredAt != null && turnAt <= Number(restoredAt)))
+      )
+        continue
+      if (existing)
+        this.#db
+          .prepare(
+            'UPDATE provider_history_events SET active = 0 WHERE thread_id = ? AND event_key = ?',
+          )
+          .run(threadId, key)
+      const at =
+        event.type === 'item.completed' || event.type === 'item.started'
+          ? event.item.createdAt
+          : event.type === 'turn.started'
+            ? event.turn.createdAt
+            : turnAt
+      const seq = this.#appendEventPayload(threadId, event, at, payload)
+      link.run(threadId, key, seq)
+      previous.set(key, { event_key: key, event_seq: seq, payload, active: 1 })
+      changed = true
+    }
+    this.#db
+      .prepare('UPDATE provider_history SET loaded_revision = ? WHERE thread_id = ?')
+      .run(revision, threadId)
+    if (changed) {
       this.#db
-        .prepare('UPDATE provider_history SET loaded_revision = ? WHERE thread_id = ?')
-        .run(revision, threadId)
-      if (changed) {
-        this.#db
-          .prepare(
-            `DELETE FROM session_search WHERE rowid IN
-          (SELECT event_seq FROM provider_history_events WHERE thread_id = ? AND active = 0)`,
-          )
-          .run(threadId)
-        this.#db
-          .prepare(
-            `DELETE FROM usage_events WHERE event_seq IN
-          (SELECT event_seq FROM provider_history_events WHERE thread_id = ? AND active = 0)`,
-          )
-          .run(threadId)
-        this.#searchRevision += 1
-        this.#deleteReplaySnapshot.run(threadId)
-        this.#forgetReplaySnapshot(threadId)
-        this.#rebuildThreadInboxState(threadId)
-        this.#rebuildThreadRecoveryState(threadId)
-      }
-    })
+        .prepare(
+          `DELETE FROM session_search WHERE rowid IN
+        (SELECT event_seq FROM provider_history_events WHERE thread_id = ? AND active = 0)`,
+        )
+        .run(threadId)
+      this.#db
+        .prepare(
+          `DELETE FROM usage_events WHERE event_seq IN
+        (SELECT event_seq FROM provider_history_events WHERE thread_id = ? AND active = 0)`,
+        )
+        .run(threadId)
+      this.#searchRevision += 1
+      this.#deleteReplaySnapshot.run(threadId)
+      this.#forgetReplaySnapshot(threadId)
+      this.#rebuildThreadInboxState(threadId)
+      this.#rebuildThreadRecoveryState(threadId)
+    }
     return changed
   }
 
@@ -2754,6 +2800,21 @@ export class Store {
 
   setProviderRoster(keys: readonly string[]): void {
     this.#writeAppSetting.run(PROVIDER_ROSTER_SETTING, JSON.stringify(keys))
+  }
+
+  /** The desktop's latest new-chat model and permission; null until a desktop saved one. */
+  composerDefaults(): ComposerDefaults | null {
+    const value = sqliteRow<StringValueRow>(this.#readAppSetting, COMPOSER_DEFAULTS_SETTING)?.value
+    if (value === undefined) return null
+    try {
+      return ComposerDefaultsSchema.nullable().catch(null).parse(JSON.parse(value))
+    } catch {
+      return null
+    }
+  }
+
+  setComposerDefaults(defaults: ComposerDefaults): void {
+    this.#writeAppSetting.run(COMPOSER_DEFAULTS_SETTING, JSON.stringify(defaults))
   }
 
   /** The last good model list per source, as `ModelListCache` serialized it. */

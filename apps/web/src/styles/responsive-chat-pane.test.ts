@@ -13,12 +13,14 @@ describe('responsive chat pane CSS', () => {
     expect(css).toMatch(/\.stage \{[^}]*container: chat-stage \/ inline-size;/s)
     expect(css).toMatch(/\.composer \{[^}]*min-width: 0;/s)
     expect(css).toMatch(/\.composer__box \{[^}]*width: 100%;[^}]*min-width: 0;/s)
+    // The option chips are icon squares at every width, so a narrow pane has
+    // only the row itself left to tighten.
     expect(css).toMatch(
-      /@container chat-stage \(max-width: 620px\) \{[\s\S]*?\.tools \.composer__permission,[\s\S]*?width: 34px;[\s\S]*?\.composer__permission \.tool > span:not\(\.icon-morph\),[\s\S]*?display: none;/s,
+      /@container chat-stage \(max-width: 620px\) \{\s*\.tools \{\s*gap: 6px;\s*padding-inline: 6px;\s*\}\s*\}/,
     )
   })
 
-  it('keeps the permission icon when a narrow composer drops the label', () => {
+  it('keeps the permission icon when the chip drops its label', () => {
     // The icon is the IconMorph span next to the label span, so a bare
     // `.tool > span` rule leaves an empty chip.
     const labelRules = [
@@ -28,7 +30,7 @@ describe('responsive chat pane CSS', () => {
       expect(selector).toContain('.composer__permission .tool > span:not(.icon-morph)')
     }
     const iconOnlyRules = labelRules.filter(([, , body]) => body?.includes('display: none'))
-    expect(iconOnlyRules).toHaveLength(2)
+    expect(iconOnlyRules).toHaveLength(1)
     for (const [, selector] of iconOnlyRules) {
       expect(selector).toContain('.composer__permission .tool > span:not(.icon-morph),')
     }
