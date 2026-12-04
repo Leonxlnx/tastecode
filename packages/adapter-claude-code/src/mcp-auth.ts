@@ -1,7 +1,13 @@
+import { randomUUID } from 'node:crypto'
+import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { z } from 'zod'
 import { killTree, runCli, spawnCli } from '@harness/proc'
 import { withClaudeAccount } from './account-home.js'
 import { createClaudeCliQuery } from './cli-runtime.js'
 import type { ClaudeRuntime } from './capabilities.js'
+import { isClaudePluginMcpServer } from './inventory.js'
 import {
   claudeSdkSpawner,
   createClaudeQuery,
@@ -129,6 +135,7 @@ export async function startClaudeMcpSignIn(
 export type ClaudeMcpControlOptions = {
   /** Act on the account in this config folder. Absent: the default account. */
   accountHome?: string | undefined
+  environment?: NodeJS.ProcessEnv
   run?: typeof runCli
 }
 
@@ -146,15 +153,130 @@ export async function signOutClaudeMcpServer(
 }
 
 /**
- * `claude mcp remove <name>` removes the server from whichever of the user,
- * project (`.mcp.json`) and local settings holds it.
+ * Removes an inherited Claude Code MCP server.
+ *
+ * User, project (`.mcp.json`) and local servers are removed with `claude mcp
+ * remove <name>`. Plugin-bundled servers (`plugin:<plugin>:<name>`) live in
+ * the plugin's own manifest, so `claude mcp remove` cannot touch them; adding
+ * `{ serverName }` to `deniedMcpServers` in `<CLAUDE_CONFIG_DIR>/settings.json`
+ * suppresses that server across every project without disturbing the plugin's
+ * other servers or skills (verified on claude 2.1.336).
  */
 export async function removeClaudeMcpServer(
   projectPath: string,
   serverId: string,
   options: ClaudeMcpControlOptions = {},
 ): Promise<void> {
+  if (isClaudePluginMcpServer(serverId)) {
+    await denyClaudeMcpServer(serverId, options)
+    return
+  }
   await runClaudeMcp(['remove', serverId], projectPath, options, `remove ${serverId}`)
+}
+
+const settingsWrites = new Map<string, Promise<void>>()
+
+function serializeSettingsWrite(settingsPath: string, task: () => Promise<void>): Promise<void> {
+  const previous = settingsWrites.get(settingsPath) ?? Promise.resolve()
+  const next = previous.catch(() => undefined).then(task)
+  settingsWrites.set(settingsPath, next)
+  const cleanup = () => {
+    if (settingsWrites.get(settingsPath) === next) settingsWrites.delete(settingsPath)
+  }
+  void next.then(cleanup, cleanup)
+  return next
+}
+
+function claudeSettingsPath(options: ClaudeMcpControlOptions): string {
+  const env = options.environment ?? process.env
+  const configDir =
+    options.accountHome !== undefined
+      ? options.accountHome
+      : env['CLAUDE_CONFIG_DIR']?.trim() || path.join(os.homedir(), '.claude')
+  return path.join(configDir, 'settings.json')
+}
+
+async function resolveSettingsTarget(
+  settingsPath: string,
+): Promise<{ targetPath: string; mode?: number }> {
+  try {
+    const info = await lstat(settingsPath)
+    if (info.isSymbolicLink()) {
+      const resolved = await realpath(settingsPath)
+      const targetInfo = await lstat(resolved)
+      return { targetPath: resolved, mode: targetInfo.mode & 0o777 }
+    }
+    return { targetPath: settingsPath, mode: info.mode & 0o777 }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { targetPath: settingsPath }
+    throw error
+  }
+}
+
+const ClaudeDeniedMcpEntrySchema = z.looseObject({
+  serverName: z.string().optional(),
+})
+const ClaudeSettingsFileSchema = z.looseObject({
+  deniedMcpServers: z.array(z.unknown()).optional(),
+})
+
+function parseClaudeSettings(raw: string | undefined, targetPath: string) {
+  if (raw === undefined || raw.trim() === '') return ClaudeSettingsFileSchema.parse({})
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new Error(`Claude Code's settings.json at ${targetPath} is not valid JSON.`)
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error(`Claude Code's settings.json at ${targetPath} is not a JSON object.`)
+  }
+  const result = ClaudeSettingsFileSchema.safeParse(parsed)
+  if (!result.success) {
+    throw new Error(
+      `Claude Code's settings.json at ${targetPath} has an invalid deniedMcpServers value.`,
+    )
+  }
+  return result.data
+}
+
+async function denyClaudeMcpServer(
+  serverId: string,
+  options: ClaudeMcpControlOptions,
+): Promise<void> {
+  const settingsPath = claudeSettingsPath(options)
+  await serializeSettingsWrite(settingsPath, async () => {
+    const { targetPath, mode } = await resolveSettingsTarget(settingsPath)
+    let raw: string | undefined
+    try {
+      raw = await readFile(targetPath, 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+    const settings = parseClaudeSettings(raw, targetPath)
+    const denied = settings.deniedMcpServers ? [...settings.deniedMcpServers] : []
+    const alreadyDenied = denied.some((entry) => {
+      const parsed = ClaudeDeniedMcpEntrySchema.safeParse(entry)
+      return parsed.success && parsed.data.serverName === serverId
+    })
+    if (alreadyDenied) return
+    denied.push({ serverName: serverId })
+    const updated = { ...settings, deniedMcpServers: denied }
+
+    const directory = path.dirname(targetPath)
+    await mkdir(directory, { recursive: true })
+    const temporary = path.join(directory, `.settings.${process.pid}.${randomUUID()}.tmp`)
+    try {
+      await writeFile(temporary, `${JSON.stringify(updated, null, 2)}\n`, {
+        encoding: 'utf8',
+        ...(mode !== undefined ? { mode } : {}),
+      })
+      await rename(temporary, targetPath)
+    } catch (error) {
+      await rm(temporary, { force: true }).catch(() => undefined)
+      throw error
+    }
+  })
 }
 
 async function runClaudeMcp(
