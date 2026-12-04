@@ -2,6 +2,7 @@ import {
   lazy,
   memo,
   Suspense,
+  startTransition,
   useCallback,
   useEffect,
   useId,
@@ -10,6 +11,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
@@ -218,7 +220,7 @@ import { sameAccount } from '../usage-summary-state.js'
 import { ProviderIcon } from './ProviderIcon.js'
 import { McpSettings } from './McpSettings.js'
 import { groupModelsBySource } from './model-selector-utils.js'
-import { ImportSettings } from './ImportSettings.js'
+import { preloadWhenIdle } from '../idle-preload.js'
 import { SkillsSettings } from './SkillsSettings.js'
 import { ProviderRow, ProviderRowSkeleton, type ProviderAction } from './ProviderRow.js'
 import { ProviderExecutablePath, useProviderExecutablePaths } from './ProviderExecutablePath.js'
@@ -254,6 +256,27 @@ import type { SettingsSearchEntry } from './settings/settings-search.js'
 import { ProviderUpdateCheck } from './ProviderUpdates.js'
 import { useProviderUpdates, type ProviderUpdateSimulation } from '../provider-updates.js'
 import { useInstallCheck } from '../provider-recheck.js'
+
+type ImportPage = (typeof import('./ImportSettings.js'))['ImportSettings']
+let importPage: ImportPage | undefined
+let importLoad: Promise<ImportPage> | undefined
+function loadImportPage() {
+  return (importLoad ??= import('./ImportSettings.js').then(
+    (module) => (importPage = module.ImportSettings),
+    (cause: unknown) => {
+      importLoad = undefined
+      return surfaceLoadFailed(cause)
+    },
+  ))
+}
+
+const LazyImportSettings = lazy(() => loadImportPage().then((Page) => ({ default: Page })))
+
+function DeferredImportSettings(props: ComponentProps<ImportPage>) {
+  // Pin the component for this visit so a parent update preserves the scan and selection.
+  const [Page] = useState(() => importPage ?? LazyImportSettings)
+  return <Page {...props} />
+}
 
 const PhoneSettings = lazy(() =>
   import('./PhoneSettings.js')
@@ -478,9 +501,17 @@ function SettingsComponent(props: {
   onOpenChat: (threadId: string) => void
   onProviderLoginTerminalOpen?: ((target: ProviderLoginTerminalTarget) => void) | undefined
 }) {
-  const [selectedSection, setSection] = useState<SettingsSection>(
+  const [selectedSection, selectSection] = useState<SettingsSection>(
     props.initialSection ?? 'workflows',
   )
+  useEffect(() => {
+    if (!importLoad) return preloadWhenIdle(loadImportPage)
+  }, [])
+  const setSection = useCallback((next: SettingsSection) => {
+    // Keep the current page visible for a selection made before its idle preload.
+    if (next === 'import' && !importPage) startTransition(() => selectSection(next))
+    else selectSection(next)
+  }, [])
   const phoneAvailable = usePhoneAccessAvailable(props.transport)
   const section =
     (selectedSection === 'debug' && !props.showDebug) ||
@@ -490,7 +521,7 @@ function SettingsComponent(props: {
 
   useEffect(() => {
     setSection(props.initialSection ?? 'workflows')
-  }, [props.initialSection, props.sectionRequest])
+  }, [props.initialSection, props.sectionRequest, setSection])
 
   // Models and Providers show the model lists. Any other page, MCP servers
   // included, must not wait behind every provider's CLI starting to list them.
@@ -845,7 +876,7 @@ function SettingsComponent(props: {
               />
             ) : null}
             {section === 'import' ? (
-              <ImportSettings transport={props.transport} onOpenChat={props.onOpenChat} />
+              <DeferredImportSettings transport={props.transport} onOpenChat={props.onOpenChat} />
             ) : null}
             {section === 'data' ? <DataSettings {...props} /> : null}
             {section === 'debug' ? (

@@ -27,6 +27,7 @@ type ProviderStatus = ResultOf<'providers.list'>['providers'][number]
 
 const settingsLoading = vi.hoisted(() => ({
   desktop: false,
+  importPage: undefined as Promise<void> | undefined,
   terminal: undefined as Promise<void> | undefined,
 }))
 
@@ -36,6 +37,11 @@ vi.mock('../bridge.js', async (importOriginal) => ({
     return settingsLoading.desktop
   },
 }))
+
+vi.mock('./ImportSettings.js', async (importOriginal) => {
+  await settingsLoading.importPage
+  return importOriginal()
+})
 
 vi.mock('./InstallTerminal.js', () => ({
   InstallTerminal: (props: { installKey: string; profile?: string }) => {
@@ -141,6 +147,29 @@ afterEach(() => {
 })
 
 describe('settings viewport layout', () => {
+  it('keeps the selected page in place until Import chats can open', async () => {
+    let release!: () => void
+    settingsLoading.importPage = new Promise((resolve) => (release = resolve))
+    try {
+      const { rerenderSettings } = renderSettings({ initialSection: 'workflows' })
+      const nav = screen.getByRole('navigation', { name: 'Settings categories' })
+      const general = screen.getByRole('heading', { name: 'General' })
+      fireEvent.click(within(nav).getByRole('button', { name: 'Import chats' }))
+      expect(general.isConnected).toBe(true)
+      await act(async () => {
+        release()
+        await vi.dynamicImportSettled()
+      })
+      const title = await screen.findByRole('heading', { name: 'Import chats' })
+      rerenderSettings({ showDebug: true })
+      expect(screen.getByRole('heading', { name: 'Import chats' })).toBe(title)
+      expect(screen.getByRole('navigation', { name: 'Settings categories' })).toBe(nav)
+    } finally {
+      release()
+      settingsLoading.importPage = undefined
+    }
+  })
+
   it('keeps both desktop panes scrollable inside short windows', () => {
     const { container } = renderSettings()
     const settings = container.querySelector('.settings')

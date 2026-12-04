@@ -182,7 +182,6 @@ import { useChatDrop } from './ui/chat-drop.js'
 import { ChatDropOverlay } from './ui/ChatDropOverlay.js'
 import { SurfaceErrorBoundary } from './ui/SurfaceErrorBoundary.js'
 import { surfaceLoadFailed } from './surface-load-error.js'
-import { preloadWhenIdle } from './idle-preload.js'
 import { NoticePresence } from './ui/NoticePresence.js'
 import type { ComposerError } from './ui/ComposerErrors.js'
 import { LazyThread } from './ui/LazyThread.js'
@@ -467,7 +466,7 @@ const WorkspacePanel = lazy(loadWorkspacePanel)
 type SettingsComponent = (typeof import('./ui/Settings.js'))['Settings']
 let settingsPromise: Promise<{ default: SettingsComponent }> | undefined
 let resolvedSettings: SettingsComponent | undefined
-/** One import for the idle preload and the first open; a failed one is tried again by the next caller. */
+/** A later opening can reuse the resolved component without suspending. */
 const loadSettings = (): Promise<{ default: SettingsComponent }> =>
   (settingsPromise ??= import('./ui/Settings.js').then(
     (module) => {
@@ -1096,12 +1095,6 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       reportStartupMilestone('catalog-ready')
     }
   }, [catalogAvailability, projectsStatus])
-  // Settings is the largest lazy surface. Once the sidebar is up, its chunk
-  // loads in an idle moment, so the first open does not compile it on the click.
-  useEffect(() => {
-    if (projectsStatus !== 'ready') return
-    return preloadWhenIdle(loadSettings)
-  }, [projectsStatus])
   const [modelVisibility, setModelVisibility] = useState(readModelVisibility)
   // The catalog effect reads and settles the record per source without
   // depending on it, so a visibility click never refetches any model list.

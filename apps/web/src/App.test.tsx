@@ -269,7 +269,15 @@ vi.mock('./ui/CommandPalette.js', async (importOriginal) => {
   }
 })
 
+const settingsLoads = vi.hoisted(() => ({ frame: vi.fn(), imports: vi.fn() }))
+vi.mock('./ui/ImportSettings.js', async (importOriginal) => {
+  const page = await importOriginal()
+  settingsLoads.imports()
+  return page
+})
+
 vi.mock('./ui/Settings.js', async (importOriginal) => {
+  settingsLoads.frame()
   const original = await importOriginal<typeof import('./ui/Settings.js')>()
   const { memo } = await import('react')
   return {
@@ -1086,6 +1094,44 @@ function restoreButton() {
 }
 
 describe('web client', () => {
+  it('preloads secondary settings only after Settings opens', async () => {
+    const callbacks = new Map<number, IdleRequestCallback>()
+    let next = 0
+    vi.stubGlobal('requestIdleCallback', (callback: IdleRequestCallback) => {
+      callbacks.set(++next, callback)
+      return next
+    })
+    vi.stubGlobal('cancelIdleCallback', (id: number) => callbacks.delete(id))
+    const idle = async () => {
+      await act(async () => {
+        const pending = [...callbacks.values()]
+        callbacks.clear()
+        for (const callback of pending) {
+          callback({ didTimeout: false, timeRemaining: () => 10 })
+        }
+        await vi.dynamicImportSettled()
+      })
+    }
+    render(<App />)
+    await waitFor(() =>
+      expect(sidebarProps().projects.some((project) => project.path === '/work/project')).toBe(
+        true,
+      ),
+    )
+    await idle()
+    expect(settingsLoads.frame).not.toHaveBeenCalled()
+    expect(settingsLoads.imports).not.toHaveBeenCalled()
+
+    openSettings()
+    await screen.findByRole('navigation', { name: 'Settings categories' }, { timeout: 10_000 })
+    expect(settingsLoads.frame).toHaveBeenCalledOnce()
+    expect(settingsLoads.imports).not.toHaveBeenCalled()
+    await idle()
+    await waitFor(() => expect(settingsLoads.imports).toHaveBeenCalledOnce(), { timeout: 10_000 })
+    fireEvent.click(screen.getByRole('button', { name: 'Import chats' }))
+    expect(await screen.findByRole('heading', { name: 'Import chats' })).toBeTruthy()
+  }, 15_000)
+
   it('publishes a healthy source while another model catalog remains pending', async () => {
     serverProviders.push({ ...serverProviders[0]!, id: 'claude-code', displayName: 'Claude Code' })
     const request = transport.request.getMockImplementation()!
