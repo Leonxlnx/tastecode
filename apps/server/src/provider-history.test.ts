@@ -1470,8 +1470,15 @@ describe('provider history integration', () => {
           log: vi.fn(),
         })
         histories.push(history)
-        writeFileSync(file, rows.slice(0, 2).join('\n') + '\n')
+        const first = rows.slice(0, 2).join('\n') + '\n'
+        writeFileSync(file, first)
         await history.refresh()
+        // A first load has nothing to show yet: it fails, so the reader retries
+        // and chat import deletes the chat it has just made.
+        writeFileSync(file, '')
+        await expect(history.load(id)).rejects.toThrow('unavailable')
+        expect(store.providerHistories()[0]!.loadedRevision).toBeNull()
+        writeFileSync(file, first)
         await history.load(id)
         expect(messages(id).map((item) => item.text)).toEqual(prompts.slice(0, 2))
         const previous = store.history(id)
@@ -1484,7 +1491,12 @@ describe('provider history integration', () => {
         expect(listed).not.toBe(revision)
         for (const incomplete of ['', '{"type":']) {
           writeFileSync(file, incomplete)
-          await expect.soft(history.load(id)).rejects.toThrow('unavailable')
+          // The listing no longer shows the transcript; the chat keeps its entry.
+          await history.refresh()
+          expect(store.providerHistories()[0]!.session.revision).toBe(listed)
+          // A chat that loaded before opens with what it showed and reads again next time.
+          await expect.soft(history.load(id)).resolves.toBe(false)
+          await expect.soft(history.load(id)).resolves.toBe(false)
           expect.soft(store.providerHistories()[0]!.loadedRevision).toBe(revision)
           expect(store.history(id)).toEqual(previous)
         }
@@ -1506,7 +1518,7 @@ describe('provider history integration', () => {
     vi.mocked(source.list).mockResolvedValue([{ ...metadata(), revision: '2' }])
     vi.mocked(source.read).mockResolvedValueOnce([])
     await history.refresh()
-    await expect(history.load(id)).rejects.toThrow('unavailable')
+    await expect(history.load(id)).resolves.toBe(false)
     expect(messages(id)).toHaveLength(2)
     await history.load(id)
     expect(store.providerHistories()[0]!.loadedRevision).toBe('2')

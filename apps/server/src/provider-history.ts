@@ -519,9 +519,15 @@ export class ProviderHistory {
         )
           return changed
         if (events.length === 0) {
-          // An imported chat has no transcript but this copy, so the reader retries.
-          if (duplicateId === threadId)
-            throw new Error('Saved provider chat is unavailable; try again')
+          // An imported chat has no transcript but this copy. A first load has
+          // nothing to show, so the reader retries (chat import then deletes the
+          // chat it has just made). A chat that loaded before opens with what it
+          // showed; the revision stays unread, so the next open reads again.
+          if (duplicateId === threadId) {
+            if (current.loadedRevision === null)
+              throw new Error('Saved provider chat is unavailable; try again')
+            return changed
+          }
           // A native chat keeps its own transcript; the copy only adds turns taken
           // outside TasteCode. A copy that is gone (Codex archived the session and
           // its rollout was deleted) must not keep the chat from opening. This
