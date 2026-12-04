@@ -2468,6 +2468,29 @@ describe('a chat that ran in TasteCode before it was imported', () => {
     expect(imported(ownWords)[0]).toEqual(['user', ownWords])
   })
 
+  it('shortens a long lost task label without splitting a character', () => {
+    const prefix = 'x'.repeat(118)
+    const note = lostTasksNotice([prefix + '🚀 build'])
+    expect(note).toContain(JSON.stringify(prefix + '…'))
+    expect(imported(note + words)[0]).toEqual(['user', words])
+  })
+
+  it('lists the first ten lost tasks, counts the rest and hides the capped note on import', () => {
+    const tasks = Array.from({ length: 13 }, (_, index) => `task ${index + 1}`)
+    const note = lostTasksNotice(tasks)
+    expect(note).toContain(
+      tasks
+        .slice(0, 10)
+        .map((task) => JSON.stringify(task))
+        .join(', ') + ' and 3 more',
+    )
+    expect(note).not.toContain('task 11')
+    expect(imported(note + words)[0]).toEqual(['user', words])
+    expect(shown('local-thread', turn('native', note + words, 'Done'), typed(words))).toEqual([])
+    const similar = note.replace(' and 3 more', ' and several more') + words
+    expect(imported(similar)[0]).toEqual(['user', similar])
+  })
+
   it('takes off a restore notice and unread sub-agent results in front', () => {
     expect(
       imported(`${RESTORE_CONTEXT_NOTICE}${unreadResults}${DESIGN_FOLLOW_UP_NOTICE}${words}`)[0],

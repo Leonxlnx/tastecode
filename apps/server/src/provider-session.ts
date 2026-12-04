@@ -1,20 +1,36 @@
 import type { DomainEvent, Thread } from '@harness/contracts'
 import type { AgentSession } from './adapters.js'
+import { sliceCodeUnits } from './slice-code-units.js'
 
+const MAX_LOST_TASK_NAMES = 10
+const MAX_LOST_TASK_NAME_LENGTH = 120
 const LOST_TASKS_START = 'The previous agent process ended while running '
 const LOST_TASKS_END =
   ' in the background. No completion report will arrive. Check their status and restart any that still need to run.'
 
 export function lostTasksNotice(tasks: readonly string[]): string {
-  const labels = tasks.map((task) => JSON.stringify(task)).join(', ')
-  return `${LOST_TASKS_START}${labels}${LOST_TASKS_END}\n\n`
+  if (!tasks.length) return ''
+  const names = tasks
+    .slice(0, MAX_LOST_TASK_NAMES)
+    .map((task) =>
+      JSON.stringify(
+        task.length > MAX_LOST_TASK_NAME_LENGTH
+          ? `${sliceCodeUnits(task, MAX_LOST_TASK_NAME_LENGTH - 1)}…`
+          : task,
+      ),
+    )
+  const omitted = tasks.length - names.length
+  const rest = omitted ? ` and ${omitted} more` : ''
+  return `${LOST_TASKS_START}${names.join(', ')}${rest}${LOST_TASKS_END}\n\n`
 }
 
 /** Native history holds the agent-facing prompt. Only unwrap the complete generated paragraph. */
 export function withoutLostTasksNotice(text: string): string {
   if (!text.startsWith(LOST_TASKS_START + '"')) return text
   const end = text.indexOf('\n\n')
-  return end >= 0 && text.endsWith('"' + LOST_TASKS_END, end) ? text.slice(end + 2) : text
+  if (end < 0 || !text.endsWith(LOST_TASKS_END, end)) return text
+  const labels = text.slice(LOST_TASKS_START.length, end - LOST_TASKS_END.length)
+  return /"(?: and [1-9]\d* more)?$/.test(labels) ? text.slice(end + 2) : text
 }
 
 export const RESTORE_CONTEXT_NOTICE =
