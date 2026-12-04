@@ -82,6 +82,8 @@ import {
   REVEAL_CLOSE_MS,
   REVEAL_EASING,
   REVEAL_OPEN_MS,
+  FindWorkContext,
+  type FindWorkMatch,
   RowMeasureContext,
   useDisclosure,
 } from './disclosure.js'
@@ -234,6 +236,7 @@ export const Thread = memo(function Thread(props: ThreadProps) {
   const heldHeight = useRef(0)
   const [mode, setMode] = useState<ScrollMode>('follow-end')
   const [finding, setFinding] = useState(false)
+  const [findWork, setFindWork] = useState<FindWorkMatch>()
   const completedSearchJump = useRef(0)
   const completedRevealRequest = useRef(props.revealRequest ?? 0)
   const modeRef = useRef(mode)
@@ -414,6 +417,7 @@ export const Thread = memo(function Thread(props: ThreadProps) {
   const findOpener = useRef<HTMLElement | null>(null)
   const closeFind = useCallback(() => {
     setFinding(false)
+    setFindWork(undefined)
     const opener = findOpener.current
     findOpener.current = null
     if (opener?.isConnected) opener.focus()
@@ -963,11 +967,63 @@ export const Thread = memo(function Thread(props: ThreadProps) {
   }, [props.keyboardActive])
 
   const jumpTo = useCallback(
-    (index: number) => {
+    (index: number, term: string) => {
+      stopJump()
       setMode('free')
-      virtualizer.scrollToIndex(index, { align: 'center' })
+      const item = thread.items[index]
+      const presentation = item && presentations.get(item.turnId)
+      const group = presentation && activityGroupAt(presentation.activityGroups, index)
+      if (
+        !item ||
+        !presentation?.complete ||
+        !group ||
+        !isCompactedActivity(item, index, presentation, group)
+      ) {
+        setFindWork(undefined)
+        virtualizer.scrollToIndex(index, { align: 'center' })
+        return
+      }
+      // Only a Find navigation needs to resolve the path through a nested batch.
+      const batch = groupToolRuns(group.items.filter(isWorkDisclosureItem)).find(
+        (run) => Array.isArray(run) && run.some((entry) => entry.id === item.id),
+      )
+      const match: FindWorkMatch = {
+        threadId: props.threadId,
+        leadId: thread.items[group.firstIndex]!.id,
+        itemId: item.id,
+        batchId: Array.isArray(batch) ? batch[0]?.id : undefined,
+        reveal: (node) => {
+          if (!node) return
+          const frame = requestAnimationFrame(() => {
+            const viewport = scroller.current
+            const row = node.closest<HTMLElement>('.thread__row')
+            if (!viewport || !row || !node.isConnected || node.closest('[inert]')) return
+            virtualizer.resizeItem(
+              virtualizer.indexFromElement(row),
+              Math.round(row.getBoundingClientRect().height),
+            )
+            flushListScroll()
+            const box = workMatchRect(node, term)
+            const top = viewport.getBoundingClientRect().top
+            const height = Math.max(
+              1,
+              viewport.clientHeight - (parseFloat(getComputedStyle(viewport).paddingBottom) || 0),
+            )
+            const offset =
+              box.top < top || box.bottom > top + height
+                ? box.top - top - (height - Math.min(box.height, height)) / 2
+                : 0
+            // Replace the index target so the virtualizer does not recenter the lead.
+            virtualizer.scrollToOffset(viewport.scrollTop + offset)
+            setFindWork((current) => (current === match ? undefined : current))
+          })
+          return () => cancelAnimationFrame(frame)
+        },
+      }
+      setFindWork(match)
+      virtualizer.scrollToIndex(group.firstIndex, { align: 'center' })
     },
-    [virtualizer],
+    [flushListScroll, presentations, props.threadId, stopJump, thread.items, virtualizer],
   )
 
   // The turn rail goes to a turn's start the way Alt+Up/Down does.
@@ -1419,7 +1475,12 @@ export const Thread = memo(function Thread(props: ThreadProps) {
     // of a scroll container scrolls away with the content — Ctrl+F used to
     // yank the transcript to the top just to show the find bar, and "Jump to
     // latest" rendered below the viewport exactly when it was needed.
-    <ThreadContexts measureRow={measureRow} chatImages={chatImages} projectPath={props.projectPath}>
+    <ThreadContexts
+      findWork={finding && findWork?.threadId === props.threadId ? findWork : undefined}
+      measureRow={measureRow}
+      chatImages={chatImages}
+      projectPath={props.projectPath}
+    >
       <div className="thread-shell">
         {finding ? (
           <Suspense fallback={<FindBarSkeleton />}>
@@ -1649,11 +1710,13 @@ export const Thread = memo(function Thread(props: ThreadProps) {
 
 /** What every row of a transcript reads: how to measure itself and how to load its pictures. */
 function ThreadContexts({
+  findWork,
   measureRow,
   chatImages,
   projectPath,
   children,
 }: {
+  findWork: FindWorkMatch | undefined
   measureRow: ContextType<typeof RowMeasureContext>
   chatImages: ContextType<typeof ChatImageContext>
   projectPath: string | undefined
@@ -1662,7 +1725,9 @@ function ThreadContexts({
   return (
     <ChatImageContext.Provider value={chatImages}>
       <ProjectRootContext.Provider value={projectPath}>
-        <RowMeasureContext.Provider value={measureRow}>{children}</RowMeasureContext.Provider>
+        <RowMeasureContext.Provider value={measureRow}>
+          <FindWorkContext.Provider value={findWork}>{children}</FindWorkContext.Provider>
+        </RowMeasureContext.Provider>
       </ProjectRootContext.Provider>
     </ChatImageContext.Provider>
   )
@@ -2697,7 +2762,7 @@ function AuxDisclosure({
   /** In a batch, or a settled turn's work, the row's icon already says what kind of work it was. */
   batched?: boolean
 }) {
-  const disclosure = useDisclosure()
+  const disclosure = useDisclosure('item', item.id)
   const phase = item.type === 'tool_call' && designPhaseLabel(toolText(item)) !== undefined
   // An open row needs its detail anyway, so the detail answers whether it has
   // any; a closed row asks without building it.
@@ -2714,6 +2779,7 @@ function AuxDisclosure({
 
   return (
     <div
+      ref={disclosure.findRef}
       className={`aux aux--${item.type}${phase ? ' aux--phase' : ''}${live ? ' aux--live' : ''}`}
       data-expanded={disclosure.expanded}
       data-failed={isFailedActivity(item)}
@@ -2960,7 +3026,7 @@ function ReasoningDisclosure({
   /** Among the calls of a batch, a thought is named by its first line. */
   named?: boolean
 }) {
-  const disclosure = useDisclosure()
+  const disclosure = useDisclosure('item', item.id)
   const liveThinking = live && item.status === 'started'
   const labelRef = useRef<HTMLSpanElement>(null)
 
@@ -2990,6 +3056,7 @@ function ReasoningDisclosure({
 
   return (
     <div
+      ref={disclosure.findRef}
       className={`aux aux--reasoning ${live ? 'aux--live' : ''}`}
       data-expanded={disclosure.expanded}
     >
@@ -3111,7 +3178,7 @@ function ToolBatch({
   live: boolean
   projectPath: string | undefined
 }) {
-  const disclosure = useDisclosure()
+  const disclosure = useDisclosure('batch', items[0]?.id)
   const calls = items.filter(isStackedActivity)
   const tally = toolTally(calls, live)
 
@@ -3183,7 +3250,8 @@ function ActivityStack({
   projectPath: string | undefined
   settling: boolean
 }) {
-  const disclosure = useDisclosure()
+  const findWork = useContext(FindWorkContext)
+  const disclosure = useDisclosure('work', activity.items[activity.group.firstIndex]?.id)
   const completedActivity = activity.group.items.filter(isWorkDisclosureItem)
   const operationalActivity = completedActivity.filter(isStackedActivity)
   const current = live
@@ -3324,7 +3392,11 @@ function ActivityStack({
                 }
                 if (item.type === 'message') {
                   return (
-                    <div className="activity__message" key={item.id}>
+                    <div
+                      className="activity__message"
+                      key={item.id}
+                      ref={findWork?.itemId === item.id ? findWork.reveal : undefined}
+                    >
                       <Markdown text={item.text ?? ''} projectPath={projectPath} literalHtml />
                     </div>
                   )
@@ -3344,6 +3416,32 @@ function ActivityStack({
       </div>
     </div>
   )
+}
+
+function workMatchRect(root: HTMLElement, term: string): DOMRect {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.textContent ?? ''
+    const offset = text.toLowerCase().indexOf(term)
+    const element = node.parentElement
+    if (offset < 0 || !element || element.closest('[aria-hidden="true"], [inert]')) continue
+    const range = document.createRange()
+    range.setStart(node, Math.min(offset, text.length))
+    range.setEnd(node, Math.min(offset + term.length, text.length))
+    let box = range.getBoundingClientRect?.()
+    if (!box?.height) return element.getBoundingClientRect()
+    // Command output can have its own scrollport inside the transcript.
+    const output = element.closest<HTMLElement>('.aux__out')
+    if (output && output.scrollHeight > output.clientHeight) {
+      const bounds = output.getBoundingClientRect()
+      if (box.top < bounds.top || box.bottom > bounds.bottom) {
+        output.scrollTop += box.top - bounds.top - (output.clientHeight - box.height) / 2
+        box = range.getBoundingClientRect()
+      }
+    }
+    return box
+  }
+  return root.getBoundingClientRect()
 }
 
 function isWorkDisclosureItem(item: Item): boolean {
