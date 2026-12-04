@@ -69,7 +69,7 @@
   --composer-hairline-focus: color-mix(in srgb, var(--text) 6%, transparent);
   /* One quiet grey for every label and glyph in and above the bar. */
   --composer-ink: color-mix(in srgb, var(--text) 35%, var(--text-2));
-  /* Attach is the one control in the bar with a resting fill: a small disc. */
+  /* A soft fill for small controls: Attach's hover, Settings' segmented tracks. */
   --composer-add-bg: color-mix(in srgb, var(--text) 8%, transparent);
   --composer-add-bg-hover: color-mix(in srgb, var(--text) 14%, transparent);
   /* Chips in the bar are ghosts: no fill until hover or while their menu is open. */

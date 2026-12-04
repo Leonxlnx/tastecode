@@ -105,11 +105,12 @@ describe('new-chat context row', () => {
     expect(send).toBeGreaterThan(options)
   })
 
-  it('draws Attach as the one filled disc in the tool row', () => {
+  it('draws Attach as a bare paperclip that fills a disc only on hover', () => {
     const add = rule(appCss, '.tools .composer__add')
 
-    expect(add).toContain('background: var(--composer-add-bg);')
+    expect(add).not.toContain('background:')
     expect(add).toContain('border-radius: var(--r-circle);')
+    expect(composerSource).toContain('<Paperclip size={16} aria-hidden />')
     expect(tokensCss).toContain(
       '--composer-add-bg: color-mix(in srgb, var(--text) 8%, transparent);',
     )
