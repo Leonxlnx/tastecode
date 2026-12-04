@@ -216,6 +216,7 @@ describe('keep awake in the desktop shell', () => {
       app: { on: (name: string, listener: () => void) => listeners.set(name, listener) },
       chatNotifier: { dispose: stop },
       appUpdater: undefined,
+      updateProgressWindow: undefined,
       macOSHaptics: { stop },
       keepAwake: { dispose: vi.fn() },
       serverSupervisor: undefined,
