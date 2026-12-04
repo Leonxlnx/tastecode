@@ -29,17 +29,20 @@ function gatedWrites() {
     written.push(String(data))
     return actualWriteFile(file, data, options)
   })
+  const started = () => vi.waitFor(() => expect(gates.length).toBeGreaterThan(0))
   const release = async () => {
-    await vi.waitFor(() => expect(gates.length).toBeGreaterThan(0))
+    await started()
     gates.shift()?.()
   }
-  return { written, release }
+  return { written, started, release }
 }
 
 it('writes one value at a time and ends with the newest, skipping overtaken ones', async () => {
   const file = path.join(root, 'nested', 'state.json')
-  const { written, release } = gatedWrites()
+  const { written, started, release } = gatedWrites()
   saveSettingsFile(file, 'first\n')
+  await started()
+  // Both arrive while the first write is still running; only the newer is written next.
   saveSettingsFile(file, 'second\n')
   saveSettingsFile(file, 'third\n')
   expect(settingsFilesPending()).toBe(true)
