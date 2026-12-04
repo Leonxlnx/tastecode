@@ -104,6 +104,76 @@ export const SubagentSettingsSchema = z.object({
 })
 export type SubagentSettings = z.infer<typeof SubagentSettingsSchema>
 
+/** The most text the user's own part of a taste profile or a project's design notes holds. */
+export const TASTE_TEXT_MAX_CHARACTERS = 40_000
+/** The longest fact an agent may save. */
+export const TASTE_FACT_MAX_CHARACTERS = 240
+/** Saved facts kept per profile or project. */
+export const TASTE_FACTS_MAX = 60
+
+/** A real calendar day as YYYY-MM-DD; 2026-02-31 is not one. */
+export function isCalendarDay(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  if (!match) return false
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])]
+  if (month < 1 || month > 12 || day < 1) return false
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+  return day <= days[month - 1]!
+}
+
+/** What names a saved fact in the forget methods. */
+export const TasteFactIdSchema = z.string().min(1).max(64)
+/** A project as the app registered it. */
+export const TasteProjectPathSchema = z.string().min(1).max(4096)
+
+/**
+ * One short fact an agent saved with `remember_about_user` or
+ * `remember_about_project`. The user sees each one and can delete it.
+ */
+export const TasteFactSchema = z.object({
+  /** Stable for the same wording; what the forget methods take. */
+  id: TasteFactIdSchema,
+  text: z.string().min(1).max(TASTE_FACT_MAX_CHARACTERS),
+  /** The local day it was saved or last confirmed, as YYYY-MM-DD. */
+  date: z.string().refine(isCalendarDay, 'expected a calendar day as YYYY-MM-DD'),
+})
+export type TasteFact = z.infer<typeof TasteFactSchema>
+
+/**
+ * Replies and requests share these bounds, so everything a client is shown it
+ * can also send back. A file a person grew past them by hand is reported in
+ * `error`, with nothing to edit, rather than as text no update would accept.
+ */
+const TasteNotesSchema = z.object({
+  /** The user's own words, as they edit them in Settings. */
+  text: z.string().max(TASTE_TEXT_MAX_CHARACTERS),
+  /** What agents saved, newest first. */
+  facts: z.array(TasteFactSchema).max(TASTE_FACTS_MAX),
+  /** How many words of all this a session that starts now is told. */
+  promptWords: z.number().int().nonnegative(),
+  /**
+   * Why the file behind this cannot be shown or changed (too large, not text,
+   * not a plain file). Then `text` and `facts` are empty and sessions get none
+   * of it, and the user has to repair the file outside the app.
+   */
+  error: z.string().min(1).max(500).optional(),
+})
+
+/**
+ * What the user told TasteCode about themselves and their taste, for every
+ * chat of every project. `enabled` covers the project design notes too: off
+ * means sessions that start from then on get none of it and are not offered
+ * the tools that save facts. It is answered and can be changed even when the
+ * file cannot be read.
+ */
+export const TasteProfileSchema = TasteNotesSchema.extend({ enabled: z.boolean() })
+export type TasteProfile = z.infer<typeof TasteProfileSchema>
+
+/** One project's design notes, which only that project's chats get. */
+export const ProjectDesignSchema = TasteNotesSchema.extend({ projectPath: TasteProjectPathSchema })
+export type ProjectDesign = z.infer<typeof ProjectDesignSchema>
+
 /**
  * The chat moved to another provider, agent or account; the turns after it run
  * there. The conversation before it went along as context.
