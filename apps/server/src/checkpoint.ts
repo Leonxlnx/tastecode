@@ -1,4 +1,4 @@
-import { type ChildProcess, execFile, spawn } from 'node:child_process'
+import { type ChildProcessWithoutNullStreams, execFile } from 'node:child_process'
 import { lstat, mkdtemp, rm, stat, utimes } from 'node:fs/promises'
 import { createReadStream, createWriteStream, realpathSync } from 'node:fs'
 import os from 'node:os'
@@ -6,6 +6,7 @@ import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { StringDecoder } from 'node:string_decoder'
 import { promisify } from 'node:util'
+import { killTree, spawnOwned } from '@harness/proc/kill'
 import { indexTrustsWorkingTree } from './checkpoint-index.js'
 import { canonicalCheckoutRoot } from './checkout-access.js'
 import { ownershipRefusal } from './git-ownership.js'
@@ -791,7 +792,9 @@ const GIT_MAX_BUFFER = 256 * 1024 * 1024
 /**
  * `git` untrimmed, keeping at most `maxChars` of its output. Longer output is
  * only counted while git runs. Fails where `git` would: on a nonzero exit, the
- * timeout, or output past the same buffer limit, counted the same way.
+ * timeout, a pipe error, or output past the same buffer limit, counted the same
+ * way. A failure settles at once, even while a process Git started still holds
+ * one of its pipes.
  */
 export function gitOutputWithin(
   cwd: string,
@@ -800,50 +803,58 @@ export function gitOutputWithin(
   timeout = GIT_TIMEOUT_MS,
   maxBuffer = GIT_MAX_BUFFER,
 ): Promise<string | OversizedPatch | undefined> {
+  let child: ChildProcessWithoutNullStreams
+  try {
+    child = spawnOwned('git', args, { cwd, windowsHide: true })
+  } catch {
+    return Promise.resolve(undefined)
+  }
   return new Promise((resolve) => {
-    let child: ChildProcess
-    try {
-      child = spawn('git', args, { cwd, windowsHide: true })
-    } catch {
-      resolve(undefined)
-      return
-    }
     const decoder = new StringDecoder('utf8')
     let text = ''
     let length = 0
+    let stdoutBytes = 0
+    let stderrBytes = 0
     let failed = false
     const fail = () => {
+      if (failed) return
       failed = true
-      child.kill()
+      clearTimeout(timer)
+      // A descendant can keep pipes open after Git exits. Release our ends before cleanup.
+      child.stdout.removeAllListeners('data')
+      child.stderr.removeAllListeners('data')
+      child.stdin.destroy()
+      child.stdout.destroy()
+      child.stderr.destroy()
+      void killTree(child).then(
+        () => resolve(undefined),
+        () => resolve(undefined),
+      )
     }
     const timer = setTimeout(fail, timeout)
     const keep = (part: string) => {
       length += part.length
       text = length <= maxChars ? text + part : ''
     }
-    let stdoutBytes = 0
-    child.stdout!.on('data', (chunk: Buffer) => {
+    child.stdout.on('data', (chunk: Buffer) => {
       const part = decoder.write(chunk)
       stdoutBytes += Buffer.byteLength(part)
       if (stdoutBytes > maxBuffer) fail()
-      else if (!failed) keep(part)
+      else keep(part)
     })
-    let stderrBytes = 0
-    child.stderr!.setEncoding('utf8')
-    child.stderr!.on('data', (part: string) => {
+    child.stderr.setEncoding('utf8').on('data', (part: string) => {
       stderrBytes += Buffer.byteLength(part)
       if (stderrBytes > maxBuffer) fail()
     })
-    child.on('error', () => {
-      fail()
+    child.stdout.once('error', fail)
+    child.stderr.once('error', fail)
+    child.once('error', fail)
+    child.once('close', (code) => {
       clearTimeout(timer)
-      resolve(undefined)
-    })
-    child.on('close', (code) => {
-      clearTimeout(timer)
+      if (failed) return
       const rest = decoder.end()
       stdoutBytes += Buffer.byteLength(rest)
-      if (failed || code !== 0 || stdoutBytes > maxBuffer) {
+      if (code !== 0 || stdoutBytes > maxBuffer) {
         resolve(undefined)
         return
       }
