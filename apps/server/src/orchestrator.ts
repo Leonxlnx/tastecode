@@ -775,7 +775,12 @@ export class Orchestrator {
           this.#subagents,
           handlers.browserTools,
           taste && {
-            offered: () => taste.enabled(),
+            offered: ({ threadId, projectPath }) => {
+              const folder =
+                projectPath ?? (threadId ? this.#store.thread(threadId)?.projectPath : undefined)
+              const user = taste.enabled()
+              return { user, project: user && folder !== undefined && taste.isProject(folder) }
+            },
             rememberAboutUser: (_caller, fact) => taste.rememberAboutUser(fact),
             // The project is the calling chat's, never one the agent names.
             rememberAboutProject: (caller, fact) => {
@@ -1856,6 +1861,8 @@ export class Orchestrator {
     provider: ProviderId,
     threadId: string | undefined,
     mcp: StartOptions,
+    /** The folder a chat that does not exist yet starts in. */
+    projectPath?: string,
   ): Promise<{ options: StartOptions; grant?: AgentToolsGrant }> {
     const endpoint = this.#agentTools
     if (!endpoint || !PROVIDER_CAPABILITIES[provider].agentTools) return { options: mcp }
@@ -1866,7 +1873,8 @@ export class Orchestrator {
       this.#onLog(`[agent-tools] not offered: ${errorMessage(error)}`)
       return { options: mcp }
     }
-    const grant = (threadId && this.#agentToolGrants.get(threadId)) || endpoint.grant()
+    const grant =
+      (threadId && this.#agentToolGrants.get(threadId)) || endpoint.grant({ projectPath })
     if (threadId) {
       grant.bind(threadId)
       this.#agentToolGrants.set(threadId, grant)
@@ -2454,7 +2462,7 @@ export class Orchestrator {
     // Awaited only when offered, so other starts keep their timing.
     const agentTools =
       !options.ephemeral && this.#offersAgentTools(provider)
-        ? await this.#agentToolsOptions(provider, undefined, mcp)
+        ? await this.#agentToolsOptions(provider, undefined, mcp, workspacePath)
         : { options: mcp, grant: undefined }
     try {
       const thread = await this.#launchThread(

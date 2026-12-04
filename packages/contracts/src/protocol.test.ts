@@ -4,7 +4,10 @@ import {
   DomainEventSchema,
   ItemSchema,
   ModelSchema,
+  TASTE_FACTS_MAX,
+  TASTE_FACT_MAX_CHARACTERS,
   TASTE_TEXT_MAX_CHARACTERS,
+  isCalendarDay,
 } from './domain.js'
 import {
   BROWSER_CONSOLE_MAX,
@@ -2713,23 +2716,71 @@ describe('subagents.settings', () => {
 
 describe('taste profile contracts', () => {
   const fact = { id: 'a1b2c3', text: 'Prefers dark UIs', date: '2026-12-04' }
+  const profile = { enabled: true, text: 'Quiet, flat controls.', facts: [fact], promptWords: 6 }
+  const result = methods['taste.profile'].result
 
   it('reads the profile with its switch, text, facts and prompt size', () => {
-    const profile = { enabled: true, text: 'Quiet, flat controls.', facts: [fact], promptWords: 6 }
     expect(methods['taste.profile'].params.parse({})).toEqual({})
-    expect(methods['taste.profile'].result.parse(profile)).toEqual(profile)
-    expect(
-      methods['taste.profile'].result.safeParse({ ...profile, enabled: undefined }).success,
-    ).toBe(false)
-    expect(
-      methods['taste.profile'].result.safeParse({
-        ...profile,
-        facts: [{ ...fact, date: '4 December' }],
-      }).success,
-    ).toBe(false)
+    expect(result.parse(profile)).toEqual(profile)
+    expect(result.safeParse({ ...profile, enabled: undefined }).success).toBe(false)
   })
 
-  it('updates the text, the switch or both, and bounds the text', () => {
+  it('answers the switch beside the reason a file cannot be shown', () => {
+    const broken = { enabled: false, text: '', facts: [], promptWords: 0, error: 'Too large.' }
+    expect(result.parse(broken)).toEqual(broken)
+    expect(result.safeParse({ ...broken, error: '' }).success).toBe(false)
+    expect(methods['taste.project'].result.parse({ ...broken, projectPath: 'p' })).toMatchObject({
+      error: 'Too large.',
+    })
+  })
+
+  it('takes only real calendar days', () => {
+    const dated = (date: string) => result.safeParse({ ...profile, facts: [{ ...fact, date }] })
+    for (const date of ['2026-12-04', '2024-02-29', '2000-02-29', '0099-01-01'])
+      expect(dated(date).success, date).toBe(true)
+    for (const date of [
+      '4 December',
+      '2026-02-31',
+      '2026-02-29',
+      '1900-02-29',
+      '2026-13-01',
+      '2026-00-10',
+      '2026-04-31',
+      '2026-1-1',
+    ])
+      expect(dated(date).success, date).toBe(false)
+    expect(isCalendarDay('2026-06-30')).toBe(true)
+    expect(isCalendarDay('2026-06-31')).toBe(false)
+  })
+
+  it('bounds a reply the way it bounds a request, so what is shown can be sent back', () => {
+    const atLimit = {
+      ...profile,
+      text: 'x'.repeat(TASTE_TEXT_MAX_CHARACTERS),
+      facts: Array.from({ length: TASTE_FACTS_MAX }, (_, index) => ({
+        ...fact,
+        id: `f${index}`,
+        text: 'y'.repeat(TASTE_FACT_MAX_CHARACTERS),
+      })),
+    }
+    expect(result.safeParse(atLimit).success).toBe(true)
+    expect(methods['taste.updateProfile'].params.safeParse({ text: atLimit.text }).success).toBe(
+      true,
+    )
+    expect(result.safeParse({ ...atLimit, text: `${atLimit.text}x` }).success).toBe(false)
+    expect(result.safeParse({ ...atLimit, facts: [...atLimit.facts, fact] }).success).toBe(false)
+    expect(
+      result.safeParse({
+        ...profile,
+        facts: [{ ...fact, text: 'y'.repeat(TASTE_FACT_MAX_CHARACTERS + 1) }],
+      }).success,
+    ).toBe(false)
+    expect(result.safeParse({ ...profile, facts: [{ ...fact, id: 'i'.repeat(65) }] }).success).toBe(
+      false,
+    )
+  })
+
+  it('updates the text, the switch or both, and nothing else', () => {
     const params = methods['taste.updateProfile'].params
     expect(params.parse({ text: '' })).toEqual({ text: '' })
     expect(params.parse({ enabled: false })).toEqual({ enabled: false })
@@ -2737,16 +2788,32 @@ describe('taste profile contracts', () => {
     expect(params.safeParse({ text: 'x'.repeat(TASTE_TEXT_MAX_CHARACTERS + 1) }).success).toBe(
       false,
     )
+    // A typo must not answer as a change that did nothing.
+    expect(params.safeParse({}).success).toBe(false)
+    expect(params.safeParse({ enable: false }).success).toBe(false)
+    expect(params.safeParse({ enabled: false, enable: true }).success).toBe(false)
     expect(methods['taste.forgetFact'].params.safeParse({ id: '' }).success).toBe(false)
+    expect(methods['taste.forgetFact'].params.safeParse({ id: 'i'.repeat(65) }).success).toBe(false)
+    expect(methods['taste.forgetFact'].params.safeParse({ id: 'a', extra: 1 }).success).toBe(false)
   })
 
-  it('keys design notes by project', () => {
+  it('keys design notes by project, within bounds', () => {
     const design = { projectPath: 'C:\\work\\shop', text: '', facts: [fact], promptWords: 3 }
     expect(methods['taste.project'].result.parse(design)).toEqual(design)
     expect(methods['taste.project'].params.safeParse({ projectPath: '' }).success).toBe(false)
+    expect(
+      methods['taste.project'].params.safeParse({ projectPath: 'p'.repeat(4097) }).success,
+    ).toBe(false)
+    expect(
+      methods['taste.project'].params.safeParse({ projectPath: 'p'.repeat(4096) }).success,
+    ).toBe(true)
     expect(methods['taste.updateProject'].params.safeParse({ projectPath: 'p' }).success).toBe(
       false,
     )
+    expect(
+      methods['taste.updateProject'].params.safeParse({ projectPath: 'p', text: '', txt: '' })
+        .success,
+    ).toBe(false)
     expect(
       methods['taste.updateProject'].params.safeParse({
         projectPath: 'p',
@@ -2759,11 +2826,12 @@ describe('taste profile contracts', () => {
     })
   })
 
-  it('pushes what changed without the text', () => {
+  it('has no field for the text in the push', () => {
     expect(channels['taste.changed'].parse({})).toEqual({})
     expect(channels['taste.changed'].parse({ projectPath: 'p', text: 'secret taste' })).toEqual({
       projectPath: 'p',
     })
+    expect(Object.keys(channels['taste.changed'].shape)).toEqual(['projectPath'])
   })
 })
 

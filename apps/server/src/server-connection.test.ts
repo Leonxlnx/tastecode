@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { connect, createServer, Server, type Socket } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocket, type ServerOptions, type WebSocketServer } from 'ws'
 import { InvalidHistoryCursorError } from './history-page.js'
 import { PHONE_ACCESS_UNAVAILABLE } from './phone-access.js'
@@ -1947,11 +1947,10 @@ describe('chat deletes', () => {
 })
 
 describe('taste profile routes', () => {
-  // Where a server on an in-memory store keeps the profile: never the user's data folder.
-  const directory = path.join(os.tmpdir(), 'tastecode-taste-memory')
-  const clear = () => rm(directory, { recursive: true, force: true, maxRetries: 5 })
-  beforeEach(clear)
-  afterEach(clear)
+  // A server on an in-memory store keeps the profile in a temporary folder of its own,
+  // never the user's data folder, and removes it when it closes.
+  const memoryFolders = async () =>
+    (await readdir(os.tmpdir())).filter((name) => name.startsWith('tastecode-taste-memory-'))
 
   /** One client: its answers by request, and the pushes it was sent meanwhile. */
   async function connect(port: number) {
@@ -1995,6 +1994,7 @@ describe('taste profile routes', () => {
           'result'
         ],
       ).toEqual({ enabled: true, text: 'Dark, quiet, flat controls.', facts: [], promptWords: 4 })
+      // The switch alone, twice: the second changes nothing and announces nothing.
       expect((await editor.ask('taste.updateProfile', { enabled: false }))['result']).toMatchObject(
         { enabled: false, text: 'Dark, quiet, flat controls.' },
       )
@@ -2003,6 +2003,12 @@ describe('taste profile routes', () => {
         enabled: false,
         text: 'Dark, quiet, flat controls.',
       })
+      expect(tasteChanges(watcher.pushes)).toEqual([{}, {}])
+      expect((await editor.ask('taste.updateProfile', { enabled: false }))['result']).toMatchObject(
+        {
+          enabled: false,
+        },
+      )
       expect(tasteChanges(watcher.pushes)).toEqual([{}, {}])
       expect(JSON.stringify(watcher.pushes)).not.toContain('quiet')
     } finally {
@@ -2031,6 +2037,9 @@ describe('taste profile routes', () => {
       })
       expect(
         await client.ask('taste.updateProject', { projectPath: admin, text: 'Anything.' }),
+      ).toMatchObject({ error: { message: 'Unknown project.' } })
+      expect(
+        await client.ask('taste.forgetProjectFact', { projectPath: admin, id: 'a' }),
       ).toMatchObject({ error: { message: 'Unknown project.' } })
       expect((await client.ask('taste.profile', {}))['result']).toMatchObject({ text: '' })
       expect(tasteChanges(client.pushes)).toEqual([{ projectPath: shop }])
@@ -2082,24 +2091,119 @@ describe('taste profile routes', () => {
     }
   })
 
-  it('refuses malformed requests', async () => {
+  it('refuses malformed requests as invalid, names the field, and changes nothing', async () => {
     const { port } = await listen()
     const client = await connect(port)
     try {
-      for (const [method, params] of [
-        ['taste.updateProfile', { text: 7 }],
-        ['taste.updateProfile', { text: 'x'.repeat(40_001) }],
-        ['taste.forgetFact', {}],
-        ['taste.project', { projectPath: '' }],
-        ['taste.updateProject', { projectPath: 'p' }],
-        ['taste.forgetProjectFact', { projectPath: 'p' }],
+      // The control: the same methods answer when asked properly, so a refusal below
+      // is about the parameters and not about a method the server does not have.
+      expect(await client.ask('taste.profile', {})).toHaveProperty('result')
+      expect(await client.ask('taste.project', { projectPath: 'p' })).toHaveProperty('result')
+      for (const [method, params, field] of [
+        ['taste.updateProfile', { text: 7 }, 'text'],
+        ['taste.updateProfile', { text: 'x'.repeat(40_001) }, 'text'],
+        ['taste.updateProfile', {}, '(root)'],
+        ['taste.updateProfile', { enable: false }, '(root)'],
+        ['taste.profile', { extra: 1 }, '(root)'],
+        ['taste.forgetFact', {}, 'id'],
+        ['taste.forgetFact', { id: 'i'.repeat(65) }, 'id'],
+        ['taste.project', { projectPath: '' }, 'projectPath'],
+        ['taste.updateProject', { projectPath: 'p' }, 'text'],
+        ['taste.forgetProjectFact', { projectPath: 'p' }, 'id'],
       ] as const) {
-        expect(await client.ask(method, params), method).toHaveProperty('error')
+        const reply = (await client.ask(method, params)) as {
+          error?: { message: string; detail?: string }
+        }
+        expect(reply.error?.message, method).toBe(`invalid params for ${method}`)
+        expect(JSON.stringify(reply.error), `${method} ${field}`).toContain(`${field}: `)
       }
+      expect(state.tasteProfileEnabled).toBe(true)
       expect(tasteChanges(client.pushes)).toEqual([])
     } finally {
       client.close()
     }
+  })
+
+  it('keeps a removed project’s notes from whoever names its path, and from a stale delete', async () => {
+    const shop = path.join(os.tmpdir(), 'taste-routes', 'shop')
+    state.projects.push({ path: shop })
+    const { port } = await listen()
+    const taste = state.tasteProfiles.at(-1)!
+    taste.rememberAboutProject(shop, 'Uses Inter at 15/24 for body text')
+    const client = await connect(port)
+    try {
+      const design = (await client.ask('taste.project', { projectPath: shop }))['result'] as {
+        facts: Array<{ id: string }>
+      }
+      expect(design.facts).toHaveLength(1)
+      // The project is removed from the app; its file stays on disk.
+      state.projects.length = 0
+      expect((await client.ask('taste.project', { projectPath: shop }))['result']).toEqual({
+        projectPath: shop,
+        text: '',
+        facts: [],
+        promptWords: 0,
+      })
+      expect(
+        await client.ask('taste.forgetProjectFact', {
+          projectPath: shop,
+          id: design.facts[0]!.id,
+        }),
+      ).toMatchObject({ error: { message: 'Unknown project.' } })
+      // Added again, the notes are there, untouched by the stale delete.
+      state.projects.push({ path: shop })
+      expect((await client.ask('taste.project', { projectPath: shop }))['result']).toMatchObject({
+        facts: [{ text: 'Uses Inter at 15/24 for body text' }],
+      })
+    } finally {
+      client.close()
+    }
+  })
+
+  it('keeps no design notes for a folder made for a chat without a project', async () => {
+    const config = await mkdtemp(path.join(os.tmpdir(), 'harness-taste-config-'))
+    temporary.push(config)
+    vi.stubEnv('HARNESS_CONFIG_DIR', config)
+    const chatFolder = path.join(config, 'threads', '2026-12-04-chat')
+    state.projects.push({ path: chatFolder })
+    const { port } = await listen()
+    const client = await connect(port)
+    try {
+      expect(
+        await client.ask('taste.updateProject', { projectPath: chatFolder, text: 'Anything.' }),
+      ).toMatchObject({ error: { message: 'A chat without a project has no design notes.' } })
+      expect((await client.ask('taste.project', { projectPath: chatFolder }))['result']).toEqual({
+        projectPath: chatFolder,
+        text: '',
+        facts: [],
+        promptWords: 0,
+      })
+      expect(tasteChanges(client.pushes)).toEqual([])
+    } finally {
+      client.close()
+    }
+  })
+
+  it('gives each in-memory server a folder of its own and removes only that one', async () => {
+    const before = new Set(await memoryFolders())
+    const { port } = await listen()
+    const client = await connect(port)
+    try {
+      await client.ask('taste.updateProfile', { text: 'Mine.' })
+    } finally {
+      client.close()
+    }
+    const created = (await memoryFolders()).filter((name) => !before.has(name))
+    expect(created).toHaveLength(1)
+    // Another server's folder, as a second fixture would have.
+    const other = await mkdtemp(path.join(os.tmpdir(), 'tastecode-taste-memory-other-'))
+    temporary.push(other)
+    await writeFile(path.join(other, 'profile.md'), 'Theirs.')
+    await running?.close()
+    running = undefined
+    const after = await memoryFolders()
+    expect(after).not.toContain(created[0])
+    expect(after).toContain(path.basename(other))
   })
 })
 
