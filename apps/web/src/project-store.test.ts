@@ -13,6 +13,7 @@ import {
   updateSessions,
   withoutDeletedSessions,
   withoutHiddenSessions,
+  withSessionEdits,
   withStoppingSessions,
 } from './project-store.js'
 
@@ -76,6 +77,48 @@ describe('deleted chats in a server list', () => {
     const snapshot = serverProjects(2, 2)
     expect(withoutDeletedSessions(snapshot, new Set())).toBe(snapshot)
     expect(withoutDeletedSessions(snapshot, new Set(['gone']))).toBe(snapshot)
+  })
+})
+
+describe('unsaved renames and pins in a server list', () => {
+  it('keeps the edited title and pin of a chat the list read before the edit', () => {
+    const snapshot = serverProjects(3, 3)
+    const edited = withSessionEdits(
+      snapshot,
+      new Map([
+        ['thread-1-0', { title: 'Renamed' }],
+        ['thread-1-2', { pinned: true }],
+        ['thread-2-1', { title: 'Both', pinned: true }],
+      ]),
+    )
+    expect(edited[0]).toBe(snapshot[0])
+    expect(edited[1]?.sessions.map(({ title, pinned }) => [title, pinned ?? false])).toEqual([
+      ['Renamed', false],
+      ['Thread 1-1', false],
+      ['Thread 1-2', true],
+    ])
+    expect(edited[1]?.sessions[1]).toBe(snapshot[1]?.sessions[1])
+    expect(edited[2]?.sessions[1]).toMatchObject({ title: 'Both', pinned: true })
+    // The reconciled sidebar shows the edits.
+    const reconciled = reconcileProjectList(projects(3, 3), edited, [], {})
+    expect(findSession(reconciled, 'thread-1-0')?.session.title).toBe('Renamed')
+    expect(findSession(reconciled, 'thread-1-2')?.session.pinned).toBe(true)
+  })
+
+  it('unpins a chat the list still has pinned', () => {
+    const snapshot = serverProjects(1, 2)
+    snapshot[0]!.sessions[0] = { ...snapshot[0]!.sessions[0]!, pinned: true }
+    const edited = withSessionEdits(snapshot, new Map([['thread-0-0', { pinned: false }]]))
+    expect(edited[0]?.sessions[0]?.pinned).toBe(false)
+  })
+
+  it('returns the same list when nothing is being saved or the list already agrees', () => {
+    const snapshot = serverProjects(2, 2)
+    expect(withSessionEdits(snapshot, new Map())).toBe(snapshot)
+    expect(withSessionEdits(snapshot, new Map([['gone', { title: 'Gone' }]]))).toBe(snapshot)
+    expect(
+      withSessionEdits(snapshot, new Map([['thread-0-1', { title: 'Thread 0-1', pinned: false }]])),
+    ).toBe(snapshot)
   })
 })
 

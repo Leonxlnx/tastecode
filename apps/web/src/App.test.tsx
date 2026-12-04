@@ -10622,6 +10622,123 @@ describe('new chats', () => {
     },
   )
 
+  describe('a chat list read before a rename or pin', () => {
+    /** Lists and saves the test answers itself. A list answers with what the server had when asked. */
+    function holdReplies() {
+      const request = transport.request.getMockImplementation()!
+      const hold = { lists: false }
+      const lists: Array<() => void> = []
+      const saves: Array<{ method: string; answer: () => void; refuse: () => void }> = []
+      transport.request.mockImplementation((method, params) => {
+        if (method === 'projects.list' && hold.lists) {
+          const listed = { projects: contractValidServerProjects() }
+          return new Promise((resolve) => lists.push(() => resolve(listed)))
+        }
+        if (method === 'thread.rename' || method === 'thread.pin') {
+          return new Promise((resolve, reject) =>
+            saves.push({
+              method,
+              answer: () => {
+                const edit = params as { threadId: string; title?: string; pinned?: boolean }
+                for (const session of serverProjects[0]!.sessions) {
+                  if (session.id !== edit.threadId) continue
+                  if (edit.title !== undefined) session.title = edit.title
+                  if (edit.pinned !== undefined) session.pinned = edit.pinned
+                }
+                resolve({})
+              },
+              refuse: () => reject(new Error('Save was refused')),
+            }),
+          )
+        }
+        return request(method, params)
+      })
+      return { hold, lists, saves }
+    }
+    const rows = () =>
+      sidebarProps()
+        .projects.flatMap((project) => project.sessions)
+        .map(({ id, title, pinned }) => `${id}: ${title}${pinned ? ' (pinned)' : ''}`)
+    const askForList = async () => {
+      const listed = rpcCount('projects.list')
+      act(() => transport.listeners.get('providerHistory.changed')?.({ threadIds: [] }))
+      await waitFor(() => expect(rpcCount('projects.list')).toBe(listed + 1))
+    }
+    const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+
+    beforeEach(() => {
+      serverProjects = [
+        serverProject('/work/project', 'project', [
+          { id: 'x', title: 'Old title' },
+          { id: 'y', title: 'Other chat' },
+        ]),
+      ]
+    })
+
+    it('keeps the new title and pin when it arrives while they are being saved', async () => {
+      const { hold, lists, saves } = holdReplies()
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('Old title') })
+      hold.lists = true
+      await askForList()
+      hold.lists = false
+
+      act(() => sidebarProps().onRenameSession('x', 'New title'))
+      act(() => sidebarProps().onToggleSessionPin?.('y'))
+      expect(rows()).toEqual(['x: New title', 'y: Other chat (pinned)'])
+      await act(async () => lists[0]!())
+      await settle()
+      expect(rows()).toEqual(['x: New title', 'y: Other chat (pinned)'])
+
+      // Saved: the server's own list says the same from here on.
+      await act(async () => saves.forEach((save) => save.answer()))
+      await askForList()
+      await settle()
+      expect(rows()).toEqual(['x: New title', 'y: Other chat (pinned)'])
+      // With nothing being saved any more, a change made elsewhere shows.
+      serverProjects[0]!.sessions[0]!.title = 'Renamed elsewhere'
+      serverProjects[0]!.sessions[1]!.pinned = false
+      await askForList()
+      await waitFor(() => expect(rows()).toEqual(['x: Renamed elsewhere', 'y: Other chat']))
+    })
+
+    it('goes back to the saved title and pin only when the save is refused', async () => {
+      const { hold, lists, saves } = holdReplies()
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('Old title') })
+      hold.lists = true
+      await askForList()
+      hold.lists = false
+
+      act(() => sidebarProps().onRenameSession('x', 'New title'))
+      act(() => sidebarProps().onToggleSessionPin?.('y'))
+      await act(async () => lists[0]!())
+      await settle()
+      expect(rows()).toEqual(['x: New title', 'y: Other chat (pinned)'])
+
+      await act(async () => saves.forEach((save) => save.refuse()))
+      await waitFor(() => expect(rows()).toEqual(['x: Old title', 'y: Other chat']))
+      expect(await screen.findAllByText('Save was refused')).not.toHaveLength(0)
+    })
+
+    it('does not replace a newer list that arrived first', async () => {
+      const { hold, lists } = holdReplies()
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('Old title') })
+      hold.lists = true
+      await askForList()
+      hold.lists = false
+      // Another client renames the chat; the list asked for afterwards arrives first.
+      serverProjects[0]!.sessions[0]!.title = 'Renamed elsewhere'
+      await askForList()
+      await waitFor(() => expect(rows()).toEqual(['x: Renamed elsewhere', 'y: Other chat']))
+
+      await act(async () => lists[0]!())
+      await settle()
+      expect(rows()).toEqual(['x: Renamed elsewhere', 'y: Other chat'])
+    })
+  })
+
   it('shows changed files before restoring and offers undo afterwards', async () => {
     serverProjects = [
       {

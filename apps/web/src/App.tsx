@@ -118,7 +118,9 @@ import {
   updateSessions,
   withoutDeletedSessions,
   withoutHiddenSessions,
+  withSessionEdits,
   withStoppingSessions,
+  type SessionEdit,
 } from './project-store.js'
 import {
   applyProjectOrder,
@@ -3915,6 +3917,8 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   /** Chat ids the newest projects.list answer listed, and how many lists were asked for. */
   const listedThreadIds = useRef<ReadonlySet<string>>(new Set())
   const projectListRequests = useRef(0)
+  /** The request whose answer the sidebar shows. An answer to an earlier one is out of date. */
+  const shownProjectList = useRef(0)
   const refreshProjects = useCallback(async () => {
     if (!startupMilestones.current.projectsRequested) {
       startupMilestones.current.projectsRequested = true
@@ -3942,9 +3946,10 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         threadController.forget(kept)
       listedThreadIds.current = listed
     }
-    const list = withoutDeletedSessions(result.projects, deletedThreadIds.current).filter(
-      (project) => !removedProjectPaths.current.has(project.path),
-    )
+    const list = withSessionEdits(
+      withoutDeletedSessions(result.projects, deletedThreadIds.current),
+      sessionEdits.current,
+    ).filter((project) => !removedProjectPaths.current.has(project.path))
     if (!savedSetupsShared.current) {
       savedSetupsShared.current = true
       void shareSavedSetups(
@@ -3962,17 +3967,21 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     const firstProjectPath = applyProjectOrder(list, projectOrder).find(
       (project) => !project.chat,
     )?.path
-    // A full snapshot received after queued pushes is authoritative. Flush the
-    // older batch first so its state update cannot replay over this snapshot.
-    flushPendingLifecyclePushes.current?.()
-    setProjects((current) => {
-      const reconciled = reconcileProjectList(current, list, projectOrder, savedOrder)
-      if (!startupMilestones.current.projectsReconciled) {
-        startupMilestones.current.projectsReconciled = true
-        reportStartupMilestone('projects-reconciled')
-      }
-      return reconciled
-    })
+    // An answer that arrives after the answer to a later request would put older rows back.
+    if (listRequest > shownProjectList.current) {
+      shownProjectList.current = listRequest
+      // A full snapshot received after queued pushes is authoritative. Flush the
+      // older batch first so its state update cannot replay over this snapshot.
+      flushPendingLifecyclePushes.current?.()
+      setProjects((current) => {
+        const reconciled = reconcileProjectList(current, list, projectOrder, savedOrder)
+        if (!startupMilestones.current.projectsReconciled) {
+          startupMilestones.current.projectsReconciled = true
+          reportStartupMilestone('projects-reconciled')
+        }
+        return reconciled
+      })
+    }
     setActivePath(
       (current) => current ?? (chatWithoutProjectRef.current ? undefined : firstProjectPath),
     )
@@ -7148,6 +7157,29 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     [beginSession],
   )
   const [sidebarMutations] = useState(() => new OptimisticMutations(reportError))
+  // Renames and pins of chats that are still being saved. A list the server read before
+  // one of them must not put the old title or pin back; see withSessionEdits.
+  const sessionEdits = useRef(new Map<string, SessionEdit>())
+  const sessionEditOwners = useRef(new Map<string, object>())
+  const holdSessionEdit = useCallback(
+    (id: string, field: 'title' | 'pinned', edit: SessionEdit, saved: Promise<void>) => {
+      const key = `${id}\0${field}`
+      const owner = {}
+      sessionEditOwners.current.set(key, owner)
+      sessionEdits.current.set(id, { ...sessionEdits.current.get(id), ...edit })
+      // Settled means saved, or refused and put back to what the server has.
+      void saved.finally(() => {
+        if (sessionEditOwners.current.get(key) !== owner) return
+        sessionEditOwners.current.delete(key)
+        const current = sessionEdits.current.get(id)
+        const rest: SessionEdit =
+          field === 'title' ? { pinned: current?.pinned } : { title: current?.title }
+        if (rest.title === undefined && rest.pinned === undefined) sessionEdits.current.delete(id)
+        else sessionEdits.current.set(id, rest)
+      })
+    },
+    [],
+  )
   useEffect(
     () =>
       transport.onState((state) => {
@@ -7264,13 +7296,18 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       }
       // A provisional chat whose start failed has no thread to rename.
       if (id.startsWith('pending:')) return
-      void sidebarMutations.run(
-        `thread:${id}:title`,
-        () => transport.request('thread.rename', { threadId: id, title }),
-        () => recoverSidebarSession(id, 'title'),
+      holdSessionEdit(
+        id,
+        'title',
+        { title },
+        sidebarMutations.run(
+          `thread:${id}:title`,
+          () => transport.request('thread.rename', { threadId: id, title }),
+          () => recoverSidebarSession(id, 'title'),
+        ),
       )
     },
-    [recoverSidebarSession, sidebarMutations, transport],
+    [holdSessionEdit, recoverSidebarSession, sidebarMutations, transport],
   )
   const toggleSidebarSessionPin = useCallback(
     (id: string) => {
@@ -7284,13 +7321,18 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       }
       // A provisional chat whose start failed has no thread to pin.
       if (id.startsWith('pending:')) return
-      void sidebarMutations.run(
-        `thread:${id}:pinned`,
-        () => transport.request('thread.pin', { threadId: id, pinned }),
-        () => recoverSidebarSession(id, 'pinned'),
+      holdSessionEdit(
+        id,
+        'pinned',
+        { pinned },
+        sidebarMutations.run(
+          `thread:${id}:pinned`,
+          () => transport.request('thread.pin', { threadId: id, pinned }),
+          () => recoverSidebarSession(id, 'pinned'),
+        ),
       )
     },
-    [recoverSidebarSession, sidebarMutations, transport],
+    [holdSessionEdit, recoverSidebarSession, sidebarMutations, transport],
   )
   const deleteSidebarSession = useCallback(
     (id: string) => void archiveSession(id),
