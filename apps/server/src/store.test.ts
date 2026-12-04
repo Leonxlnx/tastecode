@@ -1,6 +1,8 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import v8 from 'node:v8'
+import vm from 'node:vm'
 import { DatabaseSync } from './sqlite.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
@@ -3149,8 +3151,10 @@ describe('usage totals', () => {
     vi.useFakeTimers()
     const statement = Object.getPrototypeOf(new DatabaseSync(':memory:').prepare('SELECT 1')) as {
       all: () => unknown[]
+      get: () => unknown
     }
     const all = vi.spyOn(statement, 'all')
+    const get = vi.spyOn(statement, 'get')
     try {
       store.addProject('/repo')
       for (const id of ['one', 'two', 'idle'])
@@ -3172,20 +3176,96 @@ describe('usage totals', () => {
       store.append('two', usage(60, undefined, true))
       store.append('claude', usage(25))
       all.mockClear()
+      get.mockClear()
 
       expect(store.usageSummary('one', new Date('2026-07-31T00:00:00').getTime())).toEqual({
         session: expect.objectContaining({ totalTokens: 160 }),
         today: expect.objectContaining({ totalTokens: 40 + 15 + 25 }),
       })
-      const seeds = all.mock.contexts.flatMap((context, index) =>
-        (context as { sourceSQL: string }).sourceSQL.includes('ROW_NUMBER')
-          ? (all.mock.results[index]!.value as unknown[])
-          : [],
+      const seeds = [all, get].flatMap((spy) =>
+        spy.mock.contexts.flatMap((context, index) => {
+          if (!(context as { sourceSQL: string }).sourceSQL.includes('at < ?')) return []
+          const value = spy.mock.results[index]!.value as unknown
+          return Array.isArray(value) ? value : value === undefined ? [] : [value]
+        }),
       )
       // The idle chat's older running total is never needed for today's sum.
       expect(seeds).toHaveLength(2)
     } finally {
       all.mockRestore()
+      get.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('adds up a busy day without keeping every decoded sample', () => {
+    v8.setFlagsFromString('--expose-gc')
+    const gc = vm.runInNewContext('gc') as () => void
+    store.addProject('/repo')
+    store.addThread({ id: 'quiet', projectPath: '/repo', provider: 'codex', title: 'Quiet' })
+    store.addThread({ id: 'busy', projectPath: '/repo', provider: 'claude-code', title: 'Busy' })
+    const samples = 50_000
+    store.appendBatchWithSerializedEvents(
+      Array.from({ length: samples }, () => ({ threadId: 'busy', event: usage(1, 0.001) })),
+    )
+    let calls = 0
+    const heap: number[] = []
+    // Called once per row of the day, in the middle of adding it up.
+    const counted = () => {
+      calls += 1
+      if (calls === 1 || calls === samples) {
+        gc()
+        heap.push(process.memoryUsage().heapUsed)
+      }
+      return true
+    }
+
+    const summary = store.usageSummary('quiet', 0, counted)
+    expect(summary.session.totalTokens).toBe(0)
+    expect(summary.today.totalTokens).toBe(samples)
+    expect(calls).toBe(samples)
+    // Each sample is added and let go: what the sum holds does not grow with the day.
+    expect(heap[1]! - heap[0]!).toBeLessThan(2 * 1024 * 1024)
+  })
+
+  it('finds a seed through the time index when the thread index is missing', () => {
+    vi.useFakeTimers()
+    const exec = vi.spyOn(DatabaseSync.prototype, 'exec')
+    const local = new Store(':memory:')
+    const db = exec.mock.contexts[0] as DatabaseSync
+    exec.mockRestore()
+    try {
+      local.addProject('/repo')
+      local.addThread({ id: 'one', projectPath: '/repo', provider: 'codex', title: 'One' })
+      vi.setSystemTime(new Date('2026-07-30T23:50:00'))
+      local.append('one', usage(100, undefined, true))
+      vi.setSystemTime(new Date('2026-07-31T00:10:00'))
+      for (let index = 1; index <= 20; index += 1)
+        local.append('one', usage(100 + index, undefined, true))
+      const since = new Date('2026-07-31T00:00:00').getTime()
+      const prepare = vi.spyOn(DatabaseSync.prototype, 'prepare')
+      const summary = local.usageSummary('one', since)
+      const seedQuery = prepare.mock.calls
+        .map(([sql]) => sql)
+        .find((sql) => sql.includes('at < ?'))!
+      prepare.mockRestore()
+      const plan = () =>
+        (
+          db.prepare(`EXPLAIN QUERY PLAN ${seedQuery}`).all('one', since) as Array<{
+            detail: string
+          }>
+        )
+          .map(({ detail }) => detail)
+          .join('; ')
+
+      expect(summary.today.totalTokens).toBe(20)
+      expect(plan()).toContain('USING INDEX usage_events_thread_seq')
+      // Its creation may fail at startup; the store carries on without it.
+      db.exec('DROP INDEX usage_events_thread_seq')
+      expect(plan()).toContain('USING INDEX usage_events_at')
+      expect(local.usageSummary('one', since)).toEqual(summary)
+    } finally {
+      local.close()
       vi.useRealTimers()
     }
   })
