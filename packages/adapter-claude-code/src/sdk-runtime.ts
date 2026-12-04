@@ -16,6 +16,29 @@ import { killTree, spawnCli } from '@harness/proc'
  */
 export type ClaudeSettingsReader = { getSettings?: () => Promise<unknown> }
 
+/**
+ * What `mcp_authenticate` answered (claude 2.1.336): a URL for the user to
+ * open, and whether Claude itself waits for the browser's redirect on its own
+ * localhost port (`callbackExpected`). A claude.ai connector is authorized on
+ * claude.ai and expects no redirect.
+ */
+export type ClaudeMcpAuthentication = {
+  authUrl?: string
+  requiresUserAction?: boolean
+  callbackExpected?: boolean
+}
+
+/**
+ * The control requests Claude Code's own `/mcp` uses to sign in to a server and
+ * to clear its stored sign-in. The SDK's runtime sends them (`mcpAuthenticate`,
+ * `mcpClearAuth`), but the `Query` type through 0.3.296 does not declare them,
+ * so they stay optional and a runtime without them degrades.
+ */
+export type ClaudeMcpAuthControls = {
+  mcpAuthenticate?: (serverName: string) => Promise<ClaudeMcpAuthentication | undefined>
+  mcpClearAuth?: (serverName: string) => Promise<unknown>
+}
+
 export type ClaudeQueryRuntime = Pick<
   Query,
   | 'close'
@@ -28,7 +51,9 @@ export type ClaudeQueryRuntime = Pick<
   | 'setMcpServers'
   | 'supportedCommands'
 > &
+  Partial<Pick<Query, 'reconnectMcpServer'>> &
   ClaudeSettingsReader &
+  ClaudeMcpAuthControls &
   AsyncIterable<SDKMessage>
 
 export type ClaudeQueryFactory = (input: {

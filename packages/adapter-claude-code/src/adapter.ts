@@ -35,6 +35,7 @@ import { createClaudeCliQuery } from './cli-runtime.js'
 import { mapClaudeCommands, mapClaudeMcpServers } from './inventory.js'
 import { ClaudeMcpRedactor, prepareClaudeMcpServers } from './mcp.js'
 import { activateClaudeMcpServers, createClaudeMcpBootstrap } from './mcp-bootstrap.js'
+import { startClaudeMcpSignIn, type ClaudeMcpOAuthResult } from './mcp-auth.js'
 import {
   ClaudeEventSchema,
   contextTokens,
@@ -524,12 +525,16 @@ export type ClaudeAdapterEvents = {
   disconnected: []
   /** The session's MCP servers finished starting; a new read shows their final state. */
   mcpChanged: []
+  /** A sign-in to an MCP server this session started ended. */
+  mcpOAuth: [ClaudeMcpOAuthResult]
   /** The session reported a new command list or what its skills are. */
   commandsChanged: []
   /** Whether work the session started still runs in the background changed. */
   backgroundWorkChanged: []
 }
 
+const CLAUDE_MCP_CONTROL_UNSUPPORTED =
+  'This Claude Code version cannot manage MCP servers from TasteCode. Update Claude Code.'
 /** Claude starts MCP servers in the background; this long is a server still worth waiting for. */
 const MCP_SETTLE_MS = 30_000
 const MCP_SETTLE_POLL_MS = 1_000
@@ -1281,6 +1286,58 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     } catch (error) {
       throw new Error(redactor.redact(error instanceof Error ? error.message : String(error)))
     }
+  }
+
+  /**
+   * Signs in to one of this session's MCP servers the way Claude's own `/mcp`
+   * does. This process waits for the browser's redirect, and `mcpOAuth`
+   * reports the end; the session then holds the new connection.
+   */
+  async startMcpOAuth(
+    serverId: string,
+    threadId: string,
+  ): Promise<{ loginId: string; authUrl: string }> {
+    const { query, redactor } = await this.#liveQuery(threadId)
+    const generation = this.#queryGeneration
+    const signIn = await startClaudeMcpSignIn(query, serverId, {
+      redact: (text) => redactor.redact(text),
+      isLive: () =>
+        !this.#disposed && this.#query === query && generation === this.#queryGeneration,
+      onComplete: (result) => {
+        this.emit('mcpOAuth', result)
+        this.emit('mcpChanged')
+      },
+    })
+    return { loginId: signIn.loginId, authUrl: signIn.authUrl }
+  }
+
+  /** Clears the server's stored sign-in; Claude drops this session's connection to it too. */
+  async signOutMcpServer(serverId: string, threadId: string): Promise<void> {
+    const { query, redactor } = await this.#liveQuery(threadId)
+    if (!query.mcpClearAuth) throw new Error(CLAUDE_MCP_CONTROL_UNSUPPORTED)
+    try {
+      await query.mcpClearAuth(serverId)
+    } catch (error) {
+      throw new Error(redactor.redact(error instanceof Error ? error.message : String(error)))
+    }
+    this.emit('mcpChanged')
+  }
+
+  /**
+   * Connects to the server again, with whatever sign-in is stored now. Claude
+   * refuses a server that waits for a sign-in ("Server status: needs-auth",
+   * claude 2.1.336) and its status list already says so, so that is no error.
+   */
+  async reconnectMcpServer(serverId: string, threadId: string): Promise<void> {
+    const { query, redactor } = await this.#liveQuery(threadId)
+    if (!query.reconnectMcpServer) throw new Error(CLAUDE_MCP_CONTROL_UNSUPPORTED)
+    try {
+      await query.reconnectMcpServer(serverId)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (!/^Server status: needs-auth\b/.test(message)) throw new Error(redactor.redact(message))
+    }
+    this.emit('mcpChanged')
   }
 
   /** Some servers were still starting at the last read, and `mcpChanged` follows. */
