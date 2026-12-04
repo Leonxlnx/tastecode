@@ -11,6 +11,8 @@ import {
   writeFileSync,
 } from 'node:fs'
 import os from 'node:os'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import path from 'node:path'
 import {
   afterAll,
@@ -547,6 +549,127 @@ function harness(
     resumeBarriers,
   }
 }
+
+describe('deleted chat path ownership', () => {
+  beforeEach(() => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'harness-chat-lifetime-'))
+    mcpConfigDirectories.push(directory)
+    vi.stubEnv('HARNESS_CONFIG_DIR', directory)
+    vi.stubEnv('HARNESS_DATA_DIR', directory)
+    onTestFinished(() => vi.unstubAllEnvs())
+  })
+
+  it.each([true, false])(
+    'keeps overlapping edit attribution with shared path = %s',
+    async (same) => {
+      const { orchestrator, sessions, store } = harness()
+      const base = mkdtempSync(path.join(os.tmpdir(), 'tc-overlap-'))
+      const take = vi
+        .spyOn(checkpoint, 'takeSnapshot')
+        .mockResolvedValue({ commit: 'start', clean: true })
+      const patch = vi.spyOn(checkpoint, 'patchSince').mockResolvedValue('test diff')
+      try {
+        const parent = await orchestrator.startThread('claude-code', base)
+        const add = store.addThread.bind(store)
+        vi.spyOn(store, 'addThread').mockImplementationOnce((row) =>
+          add({ ...row, ownerThreadId: parent.id, ephemeral: true }),
+        )
+        const child = await orchestrator.startThread('claude-code', base)
+        const parentTurn = await orchestrator.sendTurn(parent.id, 'Write a.txt')
+        const childTurn = await orchestrator.sendTurn(child.id, 'Update file')
+        const write = (session: FakeSession, turnId: string, file: string) =>
+          session.emit({
+            type: 'item.completed',
+            item: {
+              id: file,
+              turnId,
+              type: 'file_change',
+              status: 'completed',
+              path: file,
+              createdAt: 1,
+            },
+          })
+        write(sessions[0]!, parentTurn, 'a.txt')
+        write(sessions[1]!, childTurn, same ? 'a.txt' : 'b.txt')
+        sessions[1]!.emit({ type: 'turn.completed', turnId: childTurn, status: 'completed' })
+        sessions[0]!.emit({ type: 'turn.completed', turnId: parentTurn, status: 'completed' })
+        expect(patch.mock.calls.map((call) => call[2])).toEqual(same ? [] : [['b.txt'], ['a.txt']])
+      } finally {
+        await orchestrator.disposeAll()
+        take.mockRestore()
+        patch.mockRestore()
+        store.close()
+        rmSync(base, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it.each(['chat', 'completed child', 'unfinished child'] as const)(
+    'releases file paths on deletion of the %s',
+    async (kind) => {
+      const { orchestrator, sessions, store } = harness()
+      const paths: WeakRef<Set<unknown>>[] = []
+      try {
+        for (let i = 0; i < 5; i++) {
+          const { id } = await orchestrator.startThread('codex', '/repo')
+          if (kind !== 'chat') {
+            const childId = `owned-child-${i}`
+            store.addThread({
+              id: childId,
+              ownerThreadId: id,
+              projectPath: '/repo',
+              provider: 'codex',
+              title: 'Child',
+              ephemeral: true,
+            })
+            await orchestrator.setThreadApproval(childId, 'ask')
+          }
+          const session = sessions.at(-1)!
+          const turnId = session.id + '-turn'
+          const marker = `owned-${i}-0.txt`
+          const add = Set.prototype.add
+          try {
+            Set.prototype.add = function (value) {
+              if (value === marker) paths.push(new WeakRef(this))
+              return add.call(this, value)
+            }
+            for (let j = 0; j < 100; j++) {
+              const file = `owned-${i}-${j}.txt`
+              session.emit({
+                type: 'item.completed',
+                item: {
+                  id: file,
+                  turnId,
+                  type: 'file_change',
+                  status: 'completed',
+                  path: file,
+                  createdAt: 1,
+                },
+              })
+            }
+          } finally {
+            Set.prototype.add = add
+          }
+          if (kind !== 'unfinished child')
+            session.emit({ type: 'turn.completed', turnId, status: 'completed' })
+          await orchestrator.close(id)
+          store.beginThreadDelete(id)
+          orchestrator.forgetDeletedThread(id)
+        }
+        expect(paths).toHaveLength(5)
+        setFlagsFromString('--expose_gc')
+        const collect = runInNewContext('gc') as () => void
+        setFlagsFromString('--noexpose_gc')
+        await new Promise<void>((resolve) => setImmediate(resolve))
+        collect()
+        expect(paths.reduce((count, ref) => count + (ref.deref()?.size ?? 0), 0)).toBe(0)
+      } finally {
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    },
+  )
+})
 
 describe('queue steering capability lifecycle', () => {
   it.each(['new', 'persisted'] as const)(
