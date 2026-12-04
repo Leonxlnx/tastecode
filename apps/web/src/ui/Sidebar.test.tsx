@@ -82,9 +82,10 @@ function renderProjectCatalog(
   active?: string,
   usageStates?: AccountLimitsState[],
   projectsLoading?: boolean,
+  SidebarView = Sidebar,
 ) {
   const content = (active: string | undefined, loading = projectsLoading) => (
-    <Sidebar
+    <SidebarView
       projects={projects}
       projectsLoading={loading}
       activeProjectPath={active}
@@ -129,6 +130,45 @@ function controlledIdleCallbacks() {
 }
 
 describe('Sidebar chat actions', () => {
+  it.each(['focus', 'pointerEnter'] as const)(
+    'loads account limits on %s before the first open',
+    async (intent) => {
+      // Each intent starts with a fresh sidebar and a cold account panel.
+      vi.resetModules()
+      const accountLimitsLoaded = vi.fn()
+      vi.doMock('./AccountLimits.js', async (importOriginal) => {
+        accountLimitsLoaded()
+        return importOriginal()
+      })
+      onTestFinished(() => {
+        vi.doUnmock('./AccountLimits.js')
+      })
+      const { Sidebar: ColdSidebar } = await import('./Sidebar.js')
+      const idle = controlledIdleCallbacks()
+      const states: AccountLimitsState[] = [{ provider: 'codex', status: 'loading' }]
+      renderProjectCatalog([], undefined, states, false, ColdSidebar)
+      await vi.dynamicImportSettled()
+      await import('./usage/usage-sheets.js')
+      expect(accountLimitsLoaded).not.toHaveBeenCalled()
+
+      const trigger = screen.getByRole('button', { name: 'Account' })
+      fireEvent[intent](trigger)
+      await waitFor(() => expect(accountLimitsLoaded).toHaveBeenCalledOnce())
+      expect(idle).toHaveLength(0)
+      expect(trigger.getAttribute('aria-expanded')).toBe('false')
+
+      fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+      await screen.findByText('Checking…')
+      const limits = screen.getByRole('region', { name: 'Plan limits' })
+      await waitFor(() => expect(document.activeElement).toBe(limits))
+      fireEvent.keyDown(limits, { key: 'Escape' })
+      await waitFor(() => expect(document.activeElement).toBe(trigger))
+      fireEvent.click(trigger)
+      expect(screen.getByRole('region', { name: 'Plan limits' })).toBeTruthy()
+      expect(accountLimitsLoaded).toHaveBeenCalledOnce()
+    },
+  )
+
   it('opens a chat beside the active one from its menu or with Alt+click, and marks it', async () => {
     const onSelectSession = vi.fn()
     const onOpenSessionBeside = vi.fn()
