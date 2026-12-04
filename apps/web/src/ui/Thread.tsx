@@ -768,9 +768,11 @@ export const Thread = memo(function Thread(props: ThreadProps) {
   /**
    * A pointer or finger on the transcript means the user is selecting,
    * clicking or dragging the scrollbar; a glide would pull the content from
-   * under them. Following resumes when they let go. A release that never
-   * comes here (the window lost focus first, or the transcript went away)
-   * ends the hold too, without the catch-up only a release here asks for.
+   * under them. Following resumes when they let go. Losing focus to another
+   * window does not let go: the button may still be down, a selection still
+   * being dragged. A mouse release that happened outside the window shows on
+   * its return as a move with no button down, which counts as the release. A
+   * transcript that goes away ends its hold without following.
    */
   const hold = useCallback(
     (releaseOn: readonly string[]) => {
@@ -781,7 +783,7 @@ export const Thread = memo(function Thread(props: ThreadProps) {
       state.holding = true
       const end = () => {
         for (const type of releaseOn) window.removeEventListener(type, release, true)
-        window.removeEventListener('blur', end)
+        window.removeEventListener('pointermove', missedRelease, true)
         if (endHold.current === end) endHold.current = undefined
         state.holding = false
       }
@@ -790,8 +792,11 @@ export const Thread = memo(function Thread(props: ThreadProps) {
         const el = scroller.current
         if (el && modeRef.current === 'follow-end') catchUp(el)
       }
+      const missedRelease = (event: PointerEvent) => {
+        if (event.pointerType !== 'touch' && event.buttons === 0) release()
+      }
       for (const type of releaseOn) window.addEventListener(type, release, true)
-      window.addEventListener('blur', end)
+      if (releaseOn === POINTER_RELEASE) window.addEventListener('pointermove', missedRelease, true)
       endHold.current = end
     },
     [catchUp, glide, stopJump],

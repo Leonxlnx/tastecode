@@ -456,12 +456,24 @@ describe('Thread scroll position', () => {
       expect(scroller.scrollTop).toBe(1_040)
     })
 
-    describe('a hold whose release never comes', () => {
-      /** Counts the release listeners still added to the window, by event type and listener. */
-      function releaseListeners(): () => number {
+    describe('a hold whose release does not come here', () => {
+      /** Window listeners the transcript still holds, by type, listener and capture. */
+      function windowListeners(): () => string[] {
         const added = vi.spyOn(window, 'addEventListener')
         const removed = vi.spyOn(window, 'removeEventListener')
-        const released = ['pointerup', 'pointercancel', 'touchend', 'touchcancel']
+        const watched = [
+          'pointerup',
+          'pointercancel',
+          'pointermove',
+          'touchend',
+          'touchcancel',
+          'blur',
+          'focus',
+        ]
+        const capture = (options: unknown) =>
+          typeof options === 'boolean'
+            ? options
+            : Boolean((options as { capture?: boolean } | undefined)?.capture)
         return () => {
           const calls = [
             ...added.mock.calls.map((call, at) => ({
@@ -475,51 +487,94 @@ describe('Thread scroll position', () => {
               at: removed.mock.invocationCallOrder[at]!,
             })),
           ].sort((a, b) => a.at - b.at)
-          const live: Array<[string, unknown]> = []
+          const live: Array<{ type: string; listener: unknown; capture: boolean }> = []
           for (const {
-            call: [type, listener],
+            call: [type, listener, options],
             add,
           } of calls) {
-            if (!released.includes(type)) continue
-            if (add) live.push([type, listener])
+            if (!watched.includes(type)) continue
+            const entry = { type, listener, capture: capture(options) }
+            if (add) live.push(entry)
             else {
-              const at = live.findIndex((entry) => entry[0] === type && entry[1] === listener)
+              const at = live.findIndex(
+                (other) =>
+                  other.type === entry.type &&
+                  other.listener === entry.listener &&
+                  other.capture === entry.capture,
+              )
               if (at >= 0) live.splice(at, 1)
             }
           }
-          return live.length
+          return live.map(({ type, capture }) => `${type}${capture ? ':capture' : ''}`).sort()
         }
       }
+      const press = (scroller: HTMLElement) =>
+        fireEvent.pointerDown(scroller, { pointerType: 'mouse', buttons: 1 })
 
       it.each([
-        [
-          'pointer',
-          (scroller: HTMLElement) => fireEvent.pointerDown(scroller, { pointerType: 'mouse' }),
-        ],
+        ['pointer', press],
         ['touch', (scroller: HTMLElement) => fireEvent.touchStart(scroller)],
-      ])('gives its %s listeners back when the transcript unmounts', (_, press) => {
-        const outstanding = releaseListeners()
+      ])('gives its %s listeners back when the transcript unmounts', (_, down) => {
+        const outstanding = windowListeners()
         const { view, scroller } = streaming()
 
-        press(scroller)
-        expect(outstanding()).toBe(2)
+        down(scroller)
+        expect(outstanding().length).toBeGreaterThan(0)
         view.unmount()
 
-        expect(outstanding()).toBe(0)
+        expect(outstanding()).toEqual([])
       })
 
-      it('follows again after the window lost focus during the hold', () => {
-        const outstanding = releaseListeners()
+      it.each([
+        ['released', () => fireEvent.pointerUp(window)],
+        ['cancelled', () => fireEvent.pointerCancel(window)],
+      ])('gives every listener back when the press is %s', (_, letGo) => {
+        const outstanding = windowListeners()
+        const { scroller } = streaming()
+
+        press(scroller)
+        expect(outstanding()).toEqual([
+          'pointercancel:capture',
+          'pointermove:capture',
+          'pointerup:capture',
+        ])
+        letGo()
+
+        expect(outstanding()).toEqual([])
+      })
+
+      it('keeps holding a selection dragged on while another window has focus', () => {
         const { scroller, grow } = streaming()
 
-        fireEvent.pointerDown(scroller, { pointerType: 'mouse' })
+        press(scroller)
+        fireEvent.blur(window)
+        // The button is still down: the selection goes on growing.
+        fireEvent.pointerMove(window, { pointerType: 'mouse', buttons: 1 })
         grow(40)
         settle(scroller)
         expect(scroller.scrollTop).toBe(1_000)
 
-        // The release went to another window.
+        fireEvent.pointerUp(window)
+        settle(scroller)
+        expect(scroller.scrollTop).toBe(1_040)
+      })
+
+      it('lets go when the pointer comes back with the button up after a release outside', () => {
+        const outstanding = windowListeners()
+        const { scroller, grow } = streaming()
+
+        press(scroller)
+        grow(40)
+        settle(scroller)
+        expect(scroller.scrollTop).toBe(1_000)
+
+        // Released over another window; back here, the move shows no button down.
         fireEvent.blur(window)
-        expect(outstanding()).toBe(0)
+        fireEvent.focus(window)
+        fireEvent.pointerMove(window, { pointerType: 'mouse', buttons: 0 })
+        expect(outstanding()).toEqual([])
+        settle(scroller)
+        expect(scroller.scrollTop).toBe(1_040)
         grow(40)
         settle(scroller)
 
