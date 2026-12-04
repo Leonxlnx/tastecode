@@ -39,6 +39,7 @@ async function slotPerDraft(count: number, characters: number) {
     legacyKey: LEGACY_KEY,
   })
   const drafts = slots.read()
+  slots.claim()
   await new Promise<void>((resolve) => slots.whenReady(resolve))
   for (const [key, draft] of makeDrafts(count, characters)) drafts.set(key, draft)
   slots.save(drafts)
