@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -84,7 +85,8 @@ describe.runIf(process.platform === 'win32')('npm native shim target', () => {
       PATH: folder,
       USERPROFILE: folder,
       CODEX_MANAGED_BY_NPM: '1',
-      CODEX_MANAGED_PACKAGE_ROOT: await realpath(path.join(folder, pkg)),
+      // The npm launcher canonicalises with realpathSync, which keeps 8.3 short names on Windows.
+      CODEX_MANAGED_PACKAGE_ROOT: realpathSync(path.join(folder, pkg)),
     })
   })
 
