@@ -124,7 +124,9 @@ describe('opening a database without room for new indexes', () => {
       position: { offset: 10, head: 'head', tail: 'tail' },
     }
     const table = (db: DatabaseSync) =>
-      db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'usage_log_copies'").get() !== undefined
+      db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'usage_log_copies'")
+        .get() !== undefined
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
       let recorded: Promise<void> | undefined
