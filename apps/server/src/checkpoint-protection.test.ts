@@ -7,22 +7,28 @@ import { gitRepositoryTemplate, removeTestFolder } from './git-fixture.test-supp
 import { Orchestrator } from './orchestrator.js'
 import { Store } from './store.js'
 
-// Counts the git processes the server starts, while still running real git.
-const counted = vi.hoisted(() => ({ calls: [] as string[][] }))
+// Counts the git processes the server starts, while still running real git. `before` runs
+// just before a git process starts, so a test can change the repository or hold it there.
+const counted = vi.hoisted(() => ({
+  calls: [] as string[][],
+  before: undefined as ((args: string[]) => void | Promise<void>) | undefined,
+}))
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>()
   const { promisify } = await import('node:util')
   const record = (file: unknown, args: unknown) => {
-    if (file === 'git' && Array.isArray(args)) counted.calls.push(args.map(String))
+    if (file !== 'git' || !Array.isArray(args)) return undefined
+    counted.calls.push(args.map(String))
+    return counted.before?.(args.map(String))
   }
-  const promised = promisify(actual.execFile) as (...args: unknown[]) => unknown
+  const promised = promisify(actual.execFile) as (...args: unknown[]) => Promise<unknown>
   const execFile = (...args: unknown[]) => {
-    record(args[0], args[1])
+    void record(args[0], args[1])
     return (actual.execFile as (...args: unknown[]) => unknown)(...args)
   }
   Object.defineProperty(execFile, promisify.custom, {
-    value: (...args: unknown[]) => {
-      record(args[0], args[1])
+    value: async (...args: unknown[]) => {
+      await record(args[0], args[1])
       return promised(...args)
     },
   })
@@ -57,6 +63,7 @@ afterEach(async () => {
   store.close()
   logs.length = 0
   counted.calls.length = 0
+  counted.before = undefined
   removeTestFolder(repo)
 })
 
@@ -129,8 +136,9 @@ it('retries only the missing checkpoint when every other one is already protecte
 
   await orchestrator.protectStoredCheckpoints()
 
-  // One listing, the one rejected batch, and one attempt for the missing object alone.
-  expect(counted.calls.filter((args) => args[0] === 'for-each-ref')).toHaveLength(1)
+  // One listing, the one rejected batch, one attempt for the missing object alone, and
+  // one more listing to check that no earlier ref went missing meanwhile.
+  expect(counted.calls.filter((args) => args[0] === 'for-each-ref')).toHaveLength(2)
   expect(updateRefCalls()).toEqual([
     ['update-ref', '--stdin'],
     ['update-ref', `refs/harness/checkpoints/${store.checkpointNamespace}/${missing}`, missing],
@@ -156,4 +164,58 @@ it('keeps protecting later batches after one batch is rejected', async () => {
     expect.stringContaining(missing),
   ])
   expect(protectedRefs()).toEqual(refsFor(present))
+}, 60_000)
+
+it('restores a listed ref that another git writer removed during a rejected batch', async () => {
+  const present = commitObjects(20)
+  const missing = 'd'.repeat(40)
+  saveCheckpoints([...present, missing])
+  const ref = (commit: string) => `refs/harness/checkpoints/${store.checkpointNamespace}/${commit}`
+  // Listed as protected by this launch, then removed before the batch fails.
+  execFileSync('git', ['update-ref', '--stdin'], {
+    cwd: repo,
+    input: present.map((commit) => `update ${ref(commit)} ${commit}\n`).join(''),
+    windowsHide: true,
+  })
+  counted.before = (args) => {
+    if (args[0] === 'update-ref' && args[1] === '--stdin') git('update-ref', '-d', ref(present[3]!))
+  }
+
+  await orchestrator.protectStoredCheckpoints()
+
+  expect(protectedRefs()).toEqual(refsFor(present))
+  // Only the removed ref is written again, not the 19 that still match.
+  expect(updateRefCalls().filter((args) => args[1] !== '--stdin')).toEqual([
+    ['update-ref', ref(missing), missing],
+    ['update-ref', ref(present[3]!), present[3]!],
+  ])
+  expect(logs.filter((line) => line.startsWith('Could not protect a saved checkpoint'))).toEqual([
+    expect.stringContaining(missing),
+  ])
+}, 60_000)
+
+it('reports each refused checkpoint while later ones are still being tried', async () => {
+  const [present] = commitObjects(1)
+  const first = 'c'.repeat(40)
+  const second = 'b'.repeat(40)
+  saveCheckpoints([present!, first, second])
+  let release: () => void = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  let reached = false
+  counted.before = async (args) => {
+    if (args[0] === 'update-ref' && args[2] === second) {
+      reached = true
+      await held
+    }
+  }
+
+  const protecting = orchestrator.protectStoredCheckpoints()
+  await vi.waitFor(() => expect(reached).toBe(true))
+  const warnings = () => logs.filter((line) => line.startsWith('Could not protect'))
+  expect(warnings()).toEqual([expect.stringContaining(first)])
+  release()
+  await protecting
+
+  expect(warnings()).toEqual([expect.stringContaining(first), expect.stringContaining(second)])
+  expect(protectedRefs()).toEqual(refsFor([present!]))
 }, 60_000)

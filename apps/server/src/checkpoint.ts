@@ -683,29 +683,44 @@ export async function checkpointRepository(repoPath: string): Promise<string> {
 
 /**
  * Startup migration writes only missing refs, in bounded Git transactions.
- * Resolves with the commits Git refused; rejects only when the existing refs
- * cannot be listed.
+ * Reports each commit Git refuses as it happens; rejects only when the existing
+ * refs cannot be listed at the start.
  */
 export async function retainCheckpoints(
   repoPath: string,
   namespace: string,
   commits: ReadonlySet<string>,
-): Promise<Array<{ commit: string; error: unknown }>> {
+  onRefused: (commit: string, error: unknown) => void,
+): Promise<void> {
   if (!/^[a-zA-Z0-9-]+$/.test(namespace)) throw new Error('invalid checkpoint namespace')
   for (const commit of commits) assertCommit(commit)
   const prefix = `refs/harness/checkpoints/${namespace}/`
-  const { stdout } = await run(
-    'git',
-    ['for-each-ref', '--format=%(refname) %(objectname)', prefix],
-    { cwd: repoPath, windowsHide: true, timeout: 20_000, maxBuffer: 8 * 1024 * 1024 },
-  )
-  const protectedCommits = new Set(
-    stdout.split('\n').flatMap((line) => {
-      const [ref, commit] = line.split(' ')
-      return commit && ref === `${prefix}${commit}` ? [commit] : []
-    }),
-  )
-  const refused: Array<{ commit: string; error: unknown }> = []
+  const listProtected = async () => {
+    const { stdout } = await run(
+      'git',
+      ['for-each-ref', '--format=%(refname) %(objectname)', prefix],
+      { cwd: repoPath, windowsHide: true, timeout: 20_000, maxBuffer: 8 * 1024 * 1024 },
+    )
+    return new Set(
+      stdout.split('\n').flatMap((line) => {
+        const [ref, commit] = line.split(' ')
+        return commit && ref === `${prefix}${commit}` ? [commit] : []
+      }),
+    )
+  }
+  const protectedCommits = await listProtected()
+  const refused = new Set<string>()
+  const retainEach = async (pending: Iterable<string>) => {
+    for (const commit of pending) {
+      try {
+        await retainCheckpoint(repoPath, namespace, commit)
+      } catch (error) {
+        refused.add(commit)
+        onRefused(commit, error)
+      }
+    }
+  }
+  let rejected = false
   let batch: string[] = []
   const flush = async () => {
     if (!batch.length) return
@@ -725,13 +740,8 @@ export async function retainCheckpoints(
     } catch {
       // One transaction: a single already-missing legacy object rejects the whole
       // batch. Retry only this batch one ref at a time, then go on with the rest.
-      for (const commit of pending) {
-        try {
-          await retainCheckpoint(repoPath, namespace, commit)
-        } catch (error) {
-          refused.push({ commit, error })
-        }
-      }
+      rejected = true
+      await retainEach(pending)
     }
   }
   for (const commit of commits) {
@@ -740,7 +750,16 @@ export async function retainCheckpoints(
     if (batch.length >= 256) await flush()
   }
   await flush()
-  return refused
+  if (!rejected) return
+  // A rejected batch can also mean another Git writer was changing these refs.
+  // Check once that every ref listed or written earlier is still in place.
+  let current: Set<string>
+  try {
+    current = await listProtected()
+  } catch {
+    current = new Set()
+  }
+  await retainEach([...commits].filter((commit) => !refused.has(commit) && !current.has(commit)))
 }
 
 /** Explicit offline maintenance can discard diff caches after durable refs are protected. */

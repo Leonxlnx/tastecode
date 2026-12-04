@@ -1024,7 +1024,9 @@ it('keeps legacy checkpoint batches after cache removal and Git garbage collecti
   await retainCheckpoint(repo, 'legacy-data', first!)
   // Repair a stale ref as well as creating the missing refs in multiple batches.
   git('update-ref', `refs/harness/checkpoints/legacy-data/${second}`, first!)
-  await retainCheckpoints(repo, 'legacy-data', commits)
+  const refused: string[] = []
+  await retainCheckpoints(repo, 'legacy-data', commits, (commit) => refused.push(commit))
+  expect(refused).toEqual([])
   await clearSnapshotRefs(repo)
   git('gc', '--prune=now')
   const references = git(

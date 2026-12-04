@@ -4767,9 +4767,11 @@ export class Orchestrator {
     }
     for (const [repoPath, commits] of repositories) {
       try {
-        const refused = await retainCheckpoints(repoPath, this.#store.checkpointNamespace, commits)
-        for (const { error } of refused)
-          this.#onLog(`Could not protect a saved checkpoint in ${repoPath}: ${errorMessage(error)}`)
+        await retainCheckpoints(repoPath, this.#store.checkpointNamespace, commits, (_, error) =>
+          this.#onLog(
+            `Could not protect a saved checkpoint in ${repoPath}: ${errorMessage(error)}`,
+          ),
+        )
       } catch {
         // Without the existing refs (or with an unreadable stored value) nothing says
         // which checkpoints are missing, so protect each one on its own.
