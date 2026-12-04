@@ -765,19 +765,22 @@ export async function syncCheckpointRefs(
   }
 }
 
+const GIT_TIMEOUT_MS = 20_000
+// Path lists after an agent generated thousands of files outgrow Node's 1 MiB
+// default, and the failed call would make undo unavailable.
+const GIT_MAX_BUFFER = 256 * 1024 * 1024
+
 async function git(
   cwd: string,
   args: string[],
   { untrimmed = false }: { untrimmed?: boolean } = {},
 ): Promise<string | undefined> {
   try {
-    // Path lists after an agent generated thousands of files outgrow Node's
-    // 1 MiB default, and the failed call would make undo unavailable.
     const { stdout } = await run('git', args, {
       cwd,
       windowsHide: true,
-      timeout: 20000,
-      maxBuffer: 256 * 1024 * 1024,
+      timeout: GIT_TIMEOUT_MS,
+      maxBuffer: GIT_MAX_BUFFER,
     })
     return untrimmed || args.includes('-z') ? stdout : stdout.trim()
   } catch {
