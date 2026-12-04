@@ -47,6 +47,8 @@ const PARSE_CONCURRENCY = 8
 const CHECKPOINT_RETENTION_MS = 2 * 24 * 60 * 60 * 1000
 const AUTO_REFRESH_INTERVAL_MS = 60_000
 const HARNESS_USAGE_CACHE_MS = 5_000
+/** Range and account combinations kept warm on the current index. */
+const MAX_USAGE_FIGURES = 64
 /**
  * Local provider archives in scan order. Each adapter owns its CLI home and file layout.
  *
@@ -495,9 +497,12 @@ export class UsageHistoryService {
       this.#aggregateDate = endDate
     }
     let figures = this.#aggregates.get(memoKey)
-    if (!figures) {
-      figures = this.#figures(range, endDate, harness, account)
-      this.#aggregates.set(memoKey, figures)
+    if (figures) this.#aggregates.delete(memoKey)
+    else figures = this.#figures(range, endDate, harness, account)
+    this.#aggregates.set(memoKey, figures)
+    if (this.#aggregates.size > MAX_USAGE_FIGURES) {
+      const oldest = this.#aggregates.keys().next().value
+      if (oldest !== undefined) this.#aggregates.delete(oldest)
     }
     const warnings = [...this.#scanWarnings]
     if (figures.totals.unpricedTokens > 0) {

@@ -1035,16 +1035,55 @@ describe('local usage history', () => {
       now += 5_000
     }
 
-    setFlagsFromString('--expose_gc')
-    const collect = runInNewContext('gc') as () => void
-    setFlagsFromString('--noexpose_gc')
-    await new Promise<void>((resolve) => setImmediate(resolve))
-    collect()
+    await collectGarbage()
     expect({
       loadedIndex: Number(initial.deref() !== undefined),
       eventArrays: inputs.filter((ref) => ref.deref() !== undefined).length,
     }).toEqual({ loadedIndex: 0, eventArrays: 1 })
     expect((await service.history('all')).totals.processedTokens).toBe(0)
+  })
+
+  it('releases cold account figures within a single input generation', async () => {
+    const root = temporaryDirectory()
+    const at = Date.parse('2026-08-08T12:00:00Z')
+    const events: StoredUsageEvent[] = Array.from({ length: 96 }, (_, i) => ({
+      at,
+      threadId: `chat-${i}`,
+      provider: 'codex',
+      accountId: `work-${i}`,
+      usage: {
+        inputTokens: i + 1,
+        totalTokens: i + 1,
+        cachedInputTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+      },
+    }))
+    const service = new UsageHistoryService({
+      cacheFile: path.join(root, 'usage.json'),
+      sourceRoots: { codex: root, 'claude-code': root, grok: root, opencode: root },
+      now: () => new Date(at),
+      harnessUsage: () => events,
+      scanRunner: async () => ({ files: [], paths: [], sources: [], warnings: [] }),
+    })
+    await service.startBackgroundRefresh()
+    await service.waitForRefresh()
+    const read = (i: number) =>
+      service.history('7d', false, { provider: 'codex', accountId: `work-${i}` })
+    const frequent = (await read(0)).totals
+    const saved = structuredClone(await read(1))
+    const figures = [new WeakRef(frequent)]
+    for (let i = 1; i < events.length; i++) {
+      const current = await read(i)
+      expect(current.totals.processedTokens).toBe(i + 1)
+      figures.push(new WeakRef(current.totals))
+      if (i % 8 === 0) expect((await read(0)).totals).toBe(frequent)
+    }
+    await collectGarbage()
+    expect(figures.filter((ref) => ref.deref() !== undefined)).toHaveLength(64)
+    expect(figures[1]!.deref()).toBeUndefined()
+    expect(await read(1)).toEqual(saved)
+    service.dispose()
   })
 
   it('reuses computed figures until the index or the Harness events change', async () => {
@@ -2002,6 +2041,19 @@ async function settledHistory(
   await service.history(range, refresh)
   await service.waitForRefresh()
   return service.history(range)
+}
+
+async function collectGarbage(): Promise<void> {
+  // A WeakRef target remains alive through the turn that created or read it.
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  if (globalThis.gc) return globalThis.gc()
+  setFlagsFromString('--expose_gc')
+  try {
+    const collect = runInNewContext('gc') as () => void
+    collect()
+  } finally {
+    setFlagsFromString('--noexpose_gc')
+  }
 }
 
 function temporaryDirectory(): string {
