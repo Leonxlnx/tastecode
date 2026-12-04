@@ -2197,6 +2197,8 @@ function isCompactedActivity(
  * before its turn compacted) still mounts once to measure 0. Only a complete
  * turn qualifies: a running turn's rows mount as before, also while a Stop is
  * pending or after one was rejected, and so do an unfinished older turn's.
+ * A finished blank reasoning placeholder inside the disclosure is such a box
+ * too, unless the turn's end marker sits on it.
  */
 export function isHiddenWorkRow(
   item: Item,
@@ -2210,7 +2212,8 @@ export function isHiddenWorkRow(
     listedSize === 0 &&
     activityGroup !== undefined &&
     activityGroup.firstIndex !== index &&
-    isCompactedActivity(item, index, presentation, activityGroup)
+    (isCompactedActivity(item, index, presentation, activityGroup) ||
+      (isBlankReasoning(item) && item.status !== 'started' && presentation.endIndex !== index))
   )
 }
 

@@ -568,4 +568,21 @@ describe('blank reasoning rows inside a work group', () => {
     })
     expect(row(blankIndex(0))?.classList.contains('is-suppressed')).toBe(true)
   })
+
+  it('are left out once the turn finished, with no group subscription of their own', async () => {
+    const { store, row, liveRanges } = render100(blanks(true))
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    await act(async () => {
+      store.publish(blanks(false))
+      await Promise.resolve()
+    })
+
+    for (let at = 0; at < BLANKS; at += 1) expect(row(blankIndex(at))).toBeNull()
+    expect(row(1)?.querySelector('.activity__summary')).toBeTruthy()
+    expect(liveRanges()).toHaveLength(1)
+    expect(liveRanges()[0]?.first).toBe(1)
+  })
 })
