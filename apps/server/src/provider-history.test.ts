@@ -2557,3 +2557,35 @@ describe('adding a project folder', () => {
     }
   })
 })
+
+describe('an empty provider listing', () => {
+  it('settles its scan without reading native chats or moved sessions', async () => {
+    for (let n = 0; n < 3; n += 1)
+      store.addThread({
+        id: `local-${n}`,
+        projectPath: process.cwd(),
+        provider: 'codex',
+        title: 'Mine',
+      })
+    const sessions: ProviderHistorySession[] = []
+    const { history, hooks } = setup(sessions)
+    const native = vi.spyOn(store, 'nativeProviderThreads')
+    const left = vi.spyOn(store, 'leftProviderSessions')
+
+    await expect(history.refresh()).resolves.toBe(false)
+    await expect(history.scanned('codex')).resolves.toBeUndefined()
+    expect(history.listFailed('codex')).toBe(false)
+    expect(native).not.toHaveBeenCalled()
+    expect(left).not.toHaveBeenCalled()
+    expect(hooks.changed).not.toHaveBeenCalled()
+    expect(hooks.log).not.toHaveBeenCalled()
+
+    // The next listing that names a session still imports it.
+    sessions.push(metadata())
+    await expect(history.refresh()).resolves.toBe(true)
+    expect(native).toHaveBeenCalledOnce()
+    expect(left).toHaveBeenCalledOnce()
+    expect(hooks.changed).toHaveBeenCalledWith(['external:codex:native'])
+    expect(store.thread('external:codex:native')?.title).toBe('From the provider')
+  })
+})
