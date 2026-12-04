@@ -68,6 +68,7 @@ export function claudeSdkSpawner(
       ...(options.cwd ? { cwd: options.cwd } : {}),
       env: options.env,
       replaceEnv: true,
+      ...(spawn === spawnCli && options.command === 'claude' ? { nativeShim: 'exe' as const } : {}),
     })
     onSpawn?.(child)
 

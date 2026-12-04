@@ -801,6 +801,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     const rpc = new StdioJsonRpc(
       this.#spawn('codex', ['app-server', '--enable', 'default_mode_request_user_input'], {
         env: { ...this.#mcpEnvironment, ...this.#accountEnvironment },
+        ...(this.#spawn === spawnCli ? { nativeShim: 'codex' as const } : {}),
       }),
       'Codex',
       {

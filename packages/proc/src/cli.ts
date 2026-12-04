@@ -1,5 +1,5 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import { accessSync, constants, realpathSync, statSync } from 'node:fs'
+import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { applyDesktopPath, desktopPath } from './desktop-path.js'
@@ -38,9 +38,12 @@ export function spawnCli(
     env?: NodeJS.ProcessEnv
     replaceEnv?: boolean
     keepGroupAfterExit?: boolean
+    /** Start the executable behind an unmodified native npm shim on Windows. */
+    nativeShim?: 'exe' | 'codex'
   } = {},
 ): ChildProcessWithoutNullStreams {
-  command = commandOverride(command) ?? command
+  const override = commandOverride(command)
+  command = override ?? command
   const spawnOptions = {
     ...(!(options.cwd === undefined) ? { cwd: options.cwd } : {}),
     env: childEnvironment(options),
@@ -51,8 +54,21 @@ export function spawnCli(
 
   if (process.platform === 'win32') {
     if (/\.(?:exe|com)$/i.test(command)) return spawnOwned(command, args, spawnOptions)
+    if (!override && options.nativeShim === 'codex' && command === 'codex') {
+      const target = codexNativeTarget(spawnOptions.env ?? process.env)
+      if (target) return spawnOwned(target.executable, args, { ...spawnOptions, env: target.env })
+    }
     const resolved = resolveWindowsExecutable(command, spawnOptions.env, options.cwd)
-    const executable = resolved ?? command
+    let executable = resolved ?? command
+    if (!override && options.nativeShim === 'exe' && resolved && /\.cmd$/i.test(resolved)) {
+      // The Claude SDK requires a synchronous spawn callback.
+      try {
+        const target = nativeShimExecutable(resolved, readFileSync(resolved, 'utf8'))
+        if (target && isFile(target)) executable = target
+      } catch {
+        // Fall back to the same shim when it cannot be inspected.
+      }
+    }
     if (/\.(?:exe|com)$/i.test(executable)) return spawnOwned(executable, args, spawnOptions)
     const batch = /\.(?:cmd|bat)$/i.test(executable)
     const shellCommand = windowsCliCommand(executable, args, batch)
@@ -334,10 +350,65 @@ export async function nativeShimTarget(
   } catch {
     return undefined
   }
+  const executable = nativeShimExecutable(shim, text)
+  return executable && (await isFileAsync(executable)) ? executable : undefined
+}
+
+function nativeShimExecutable(shim: string, text: string): string | undefined {
   const target = NPM_NATIVE_SHIM.exec(text.replace(/\r\n/g, '\n').trim())?.[1]
-  if (!target) return undefined
-  const executable = path.win32.join(path.win32.dirname(shim), target)
-  return (await isFileAsync(executable)) ? executable : undefined
+  return target ? path.win32.join(path.win32.dirname(shim), target) : undefined
+}
+
+/** Resolve the app-server synchronously so disposal cannot race a pending spawn. */
+function codexNativeTarget(
+  environment: NodeJS.ProcessEnv,
+): { executable: string; env: NodeJS.ProcessEnv } | undefined {
+  const direct = resolveWindowsExecutable('codex.exe', environment)
+  if (direct) return { executable: direct, env: environment }
+  const arch = process.arch
+  if (arch !== 'x64' && arch !== 'arm64') return undefined
+  const shim = resolveWindowsExecutable('codex', environment)
+  if (!shim || !/\.cmd$/i.test(shim)) return undefined
+  const modules = path.join(path.dirname(shim), 'node_modules')
+  const root = path.join(modules, '@openai', 'codex')
+  let packageRoot: string
+  try {
+    const text = readFileSync(shim, 'utf8')
+    if (!text.trimEnd().endsWith('"%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*'))
+      return undefined
+    packageRoot = realpathSync(root)
+  } catch {
+    return undefined
+  }
+  // Linked packages and other managers have their own update environment.
+  // Leave their launcher in charge of choosing it.
+  if (
+    packageRoot.toLowerCase() !== root.toLowerCase() ||
+    /(?:^|[\\/])(?:\.bun|\.pnpm|packages)(?:[\\/]|$)/i.test(root) ||
+    /\bbun\//.test(environment['npm_config_user_agent'] ?? '') ||
+    environment['npm_execpath']?.includes('bun') ||
+    isFile(path.join(modules, '.modules.yaml'))
+  )
+    return undefined
+  const platformPackage = `codex-win32-${arch}`
+  const triple = arch === 'x64' ? 'x86_64-pc-windows-msvc' : 'aarch64-pc-windows-msvc'
+  for (const prefix of [
+    path.join(root, 'node_modules', '@openai', platformPackage),
+    path.join(modules, '@openai', platformPackage),
+    root,
+  ]) {
+    const executable = path.join(prefix, 'vendor', triple, 'bin', 'codex.exe')
+    if (!isFile(executable)) continue
+    const env = { ...environment }
+    for (const key of Object.keys(env)) {
+      if (/^CODEX_MANAGED_(?:BY_(?:NPM|BUN|PNPM|VITE_PLUS)|PACKAGE_ROOT)$/i.test(key))
+        delete env[key]
+    }
+    env['CODEX_MANAGED_BY_NPM'] = '1'
+    env['CODEX_MANAGED_PACKAGE_ROOT'] = packageRoot
+    return { executable, env }
+  }
+  return undefined
 }
 
 /**
