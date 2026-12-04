@@ -330,6 +330,8 @@ export class ProviderHistory {
               },
             })
           }
+          // Nothing listed, so nothing below can import, repair or claim a chat.
+          if (!sessions.length) return
           // Starting a provider and scanning its saved sessions can overlap. Resolve
           // ownership only after the scan, preferring native tasks over imported copies.
           const nativeThreads = new Map(
