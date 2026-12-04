@@ -10,7 +10,13 @@ const REFERENCE_DEFINITION = /^[ \t]{0,3}(?:>[ \t]*)*\[[^\]\r\n]+\]:/m
 const FOOTNOTE = /\[\^[\w-]{1,200}\]/
 const LINE_BREAK = /\r\n?/g
 const BLANK = /^\s*$/
-const ENDS_WITH_BLANK_LINE = /\n[ \t]*\n$/
+/**
+ * Blank space that ends a paragraph for marked. A line of spaces does; a line
+ * holding a tab does not, as the next line of text continues the paragraph
+ * through it, so such a block cannot tell where a growing text is final.
+ */
+const SEPARATOR = /^[ \n]*$/
+const ENDS_WITH_BLANK_LINE = /\n *\n$/
 const LIST_START = /^ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|\n|$)/
 /** A paragraph of nothing but images, one or several, on one line or on following lines. */
 const IMAGE = String.raw`!\[[^\]\n]*\]\([^)\n]*\)`
@@ -64,16 +70,16 @@ function joinImageRuns(blocks: string[]): string[] {
  */
 function firstOpenBlock(blocks: readonly string[]): number {
   let open = blocks.length - 1
-  while (open > 0 && BLANK.test(blocks[open]!)) open -= 1
+  while (open > 0 && SEPARATOR.test(blocks[open]!)) open -= 1
   for (;;) {
     while (
       open > 0 &&
-      !BLANK.test(blocks[open - 1]!) &&
+      !SEPARATOR.test(blocks[open - 1]!) &&
       !ENDS_WITH_BLANK_LINE.test(blocks[open - 1]!)
     )
       open -= 1
     let above = open - 1
-    while (above > 0 && BLANK.test(blocks[above]!)) above -= 1
+    while (above > 0 && SEPARATOR.test(blocks[above]!)) above -= 1
     if (above < 0) break
     const joins =
       LIST_START.test(blocks[above]!) ||

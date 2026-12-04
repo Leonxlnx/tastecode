@@ -7,6 +7,7 @@ import {
   type BlockSplitter,
 } from './markdown-blocks.js'
 import { STREAMED_ANSWER, streamedChunks } from './markdown-blocks.fixture.js'
+import { createFinishedBlockCache } from './finished-block-cache.js'
 
 /** Constructs where a later line can change an earlier one, or where marked merges tokens. */
 const TRICKY = [
@@ -34,6 +35,8 @@ const TRICKY = [
   '# H\n```\ncode\n```\nPara right after\n| a |\n| - |\n| 1 |\nPara after table\n- item\nPara after list',
   // Image paragraphs that join into one block, and lines that only start like an image.
   'Before:\n\n![a](/tmp/a.png)\n\n![b](</tmp/b c.png>)\n![c](/tmp/c.png)\n\n\n![d](/tmp/d.png)\n\nAfter.\n\n![e](/tmp/e.png)\n\n!important, not an image\n\n![f](/tmp/f.png) ![g](/tmp/g.png)\n- list\n\n![h](/tmp/h.png)\n![i](/tmp/i.png) and text',
+  // A line of only a tab continues a paragraph, where a line of spaces ends it.
+  '"\n\t\n-d\n\nPara\n\t\nmore\n \nNext',
 ]
 
 /** Feeds `chunks` one after another, as a stream does, and checks every step. */
@@ -121,6 +124,28 @@ describe('createBlockSplitter', () => {
     expect(split(footnote)).toEqual([footnote])
     expect(split(`${footnote}\nMore.`)).toEqual([`${footnote}\nMore.`])
   })
+})
+
+describe('the finished block cache', () => {
+  /** Streams `text` through one renderer's splitter, as a reply that grew there does. */
+  function streamed(text: string): BlockSplitter {
+    const split = createBlockSplitter()
+    for (let end = 1; end <= text.length; end += 1) split(text.slice(0, end))
+    return split
+  }
+
+  it.each(TRICKY.slice(-2))(
+    'holds the blocks a fresh split gives, whoever filled it: %j',
+    (text) => {
+      const warmFirst = createFinishedBlockCache()
+      expect(warmFirst(text, streamed(text))).toEqual(completedBlocks(text))
+      expect(warmFirst(text, createBlockSplitter())).toEqual(completedBlocks(text))
+
+      const coldFirst = createFinishedBlockCache()
+      expect(coldFirst(text, createBlockSplitter())).toEqual(completedBlocks(text))
+      expect(coldFirst(text, streamed(text))).toEqual(completedBlocks(text))
+    },
+  )
 })
 
 describe('completedBlocks', () => {
