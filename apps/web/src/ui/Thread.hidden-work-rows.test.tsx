@@ -167,6 +167,44 @@ function shownRows(container: HTMLElement): Map<string, string> {
 }
 
 describe('rows hidden inside a finished work disclosure', () => {
+  it.each([
+    { text: '', live: false },
+    { text: '   ', live: true },
+  ])('reveals failed work after blank commentary (live=$live)', ({ text, live }) => {
+    const [prompt, tool, answer] = turn('turn-1', 0, 1)
+    const items: Item[] = [
+      prompt!,
+      { ...answer!, id: 'commentary', phase: 'commentary', text },
+      { ...tool!, status: 'failed', exitCode: 1, text: 'Unable to inspect branch' },
+      { ...answer!, phase: 'final_answer' },
+    ]
+    const finished = { ...emptyThread, items }
+    const { store, view } = open(
+      live ? { ...finished, running: true, activeTurn: { id: 'turn-1', startedAt: 0 } } : finished,
+    )
+    if (live) act(() => store.publish(finished))
+    const summaries = view.container.querySelectorAll<HTMLButtonElement>('button.activity__summary')
+    expect(summaries).toHaveLength(1)
+    expect(view.getAllByText('Answer of turn-1')).toHaveLength(1)
+    act(() => summaries[0]!.click())
+    act(() => view.getByText('exit 1').closest('button')!.click())
+    expect(view.getByText(/Unable to inspect branch/).closest('[inert]')).toBeNull()
+  })
+
+  it('keeps the answer visible when blank commentary is the only work', () => {
+    const [prompt, answer] = turn('turn-1', 0, 0)
+    const { view } = open({
+      ...emptyThread,
+      items: [
+        prompt!,
+        { ...answer!, id: 'commentary', phase: 'commentary', text: ' ' },
+        { ...answer!, phase: 'final_answer' },
+      ],
+    })
+    expect(view.container.querySelector('button.activity__summary')).toBeNull()
+    expect(view.getAllByText('Answer of turn-1')).toHaveLength(1)
+  })
+
   it('are left out of the transcript, which shows the same rows as when every row mounted', async () => {
     mode.list = 'every'
     const before = open(history())

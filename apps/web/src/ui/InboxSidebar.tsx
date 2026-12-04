@@ -1189,6 +1189,7 @@ function ThreadMenu(props: {
             <div className="menu__rule" />
             <MenuItem
               title={multiple ? `Delete ${props.entries.length} threads` : 'Delete thread'}
+              disabled={props.entries.some(({ session }) => session.id.startsWith('pending:'))}
               icon={<Trash2 size={13} aria-hidden />}
               className="menu__item--danger"
               onClick={() =>

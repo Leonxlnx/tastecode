@@ -37,7 +37,7 @@ export function ThreadSearch(props: {
   olderStatus?: OlderHistoryStatus | undefined
   /** Start that read, or retry it after a failure. */
   onLoadOlder?: (() => void) | undefined
-  onJump: (index: number) => void
+  onJump: (index: number, term: string) => void
   onClose: () => void
 }) {
   const [query, setQuery] = useState('')
@@ -106,7 +106,7 @@ export function ThreadSearch(props: {
     setCursor(wrapped)
     const target = hits[wrapped]
     selected.current = target === undefined ? undefined : items[target]?.id
-    if (target !== undefined) props.onJump(target)
+    if (target !== undefined) props.onJump(target, term)
   }
 
   /** The first navigation lands on match one whichever control triggers it —

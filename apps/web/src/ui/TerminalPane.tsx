@@ -137,6 +137,14 @@ export const TerminalPane = memo(function TerminalPane(props: TerminalPaneProps)
     const lease = terminalKey
       ? acquireTerminalLease(props.transport, JSON.stringify([target.ownerKey, terminalKey]))
       : undefined
+    const workspaceAddress = terminalKey
+      ? 'workspace:' +
+        JSON.stringify([
+          'threadId' in target.request ? target.request.threadId : target.ownerKey,
+          terminalKey,
+        ])
+      : undefined
+    let closeTarget: Promise<string> | undefined
     let terminalId: string | undefined
     let opening = false
     let attached = false
@@ -243,6 +251,14 @@ export const TerminalPane = memo(function TerminalPane(props: TerminalPaneProps)
             ...(terminalKey ? { terminalKey } : {}),
             ...openedSize,
           })
+      if (!current && workspaceAddress) {
+        // A successful late reply identifies this exact shell. A lost reply can
+        // still be reconciled by the tab key without creating another shell.
+        closeTarget = opened.then(
+          ({ terminalId }) => terminalId,
+          () => workspaceAddress,
+        )
+      }
       void opened
         .then(async ({ terminalId: openedId }) => {
           if (disposed) {
@@ -381,9 +397,11 @@ export const TerminalPane = memo(function TerminalPane(props: TerminalPaneProps)
       disposed = true
       recoveryVersion += 1
       lease?.release()
-      if (terminalId) {
-        const closingId = terminalId
-        queueMicrotask(() => closeUnleasedTerminal(closingId))
+      if (workspaceAddress && !finished) {
+        // An inactive last holder may never have opened the shell itself.
+        void Promise.resolve(terminalId ?? closeTarget ?? workspaceAddress).then(
+          closeUnleasedTerminal,
+        )
       }
       resizeCleanup.current()
       if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame)

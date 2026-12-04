@@ -60,6 +60,7 @@ type Bridge = {
   installUpdate?: () => Promise<boolean>
   setUpdateWindow?: (state: AppUpdateWindowState | null) => void
   reportRunningAgents?: (count: number) => void
+  reportWorkingAgents?: (count: number) => void
   setMenuShortcuts?: (shortcuts: NativeMenuShortcuts) => void
   onMenuAction?: (
     listener: (action: NativeMenuAction, source: NativeMenuActionSource) => void,
@@ -639,6 +640,29 @@ export function reportRunningAgents(count: number): void {
   if (count === reportedRunningAgents) return
   reportedRunningAgents = count
   bridge?.reportRunningAgents?.(count)
+}
+
+/** How often a page with working chats repeats their count to the desktop shell. */
+export const WORKING_AGENTS_REPEAT_MS = 5 * 60_000
+
+let reportedWorkingAgents: number | undefined
+let workingAgentsRepeat: ReturnType<typeof setInterval> | undefined
+
+/**
+ * Chats whose agent is at work, for the desktop shell's sleep block. Sent when
+ * the count changes, and repeated while it is above zero: the shell releases a
+ * block that no report has renewed for a long time, which must only happen to
+ * a page that stopped reporting, not to one long turn.
+ */
+export function reportWorkingAgents(count: number): void {
+  if (count === reportedWorkingAgents) return
+  reportedWorkingAgents = count
+  const report = bridge?.reportWorkingAgents
+  if (!report) return
+  report(count)
+  clearInterval(workingAgentsRepeat)
+  workingAgentsRepeat =
+    count > 0 ? setInterval(() => report(count), WORKING_AGENTS_REPEAT_MS) : undefined
 }
 
 export function onAppUpdateState(listener: (state: AppUpdateState) => void): () => void {
