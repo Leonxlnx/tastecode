@@ -307,3 +307,49 @@ describe('durable history ownership', () => {
     ])
   })
 })
+
+describe('the activity timestamp repair', () => {
+  const repair = `UPDATE threads SET last_active_at = created_at WHERE last_active_at = 0`
+
+  it('does not scan a library whose threads all have timestamps', () => {
+    const { store, location } = setup()
+    store.close()
+    stores.splice(stores.indexOf(store), 1)
+    const raw = new DatabaseSync(location)
+    try {
+      const plan = raw.prepare(`EXPLAIN QUERY PLAN ${repair}`).all() as Array<{ detail: string }>
+      expect(plan.map((row) => row.detail).join('\n')).not.toMatch(/SCAN threads/)
+    } finally {
+      raw.close()
+    }
+  })
+
+  it('still repairs threads an older build left without one, on every open', () => {
+    const { store, root, location } = setup()
+    store.addThread({ id: 'second', projectPath: root, provider: 'codex', title: 'Second' })
+    const created = store.thread('thread')!.createdAt
+    store.close()
+    stores.splice(stores.indexOf(store), 1)
+    const zero = (id: string) => {
+      const raw = new DatabaseSync(location)
+      try {
+        raw
+          .prepare('UPDATE threads SET last_active_at = 0, created_at = ? WHERE id = ?')
+          .run(created, id)
+        raw.prepare('UPDATE threads SET last_active_at = 7 WHERE id <> ?').run(id)
+      } finally {
+        raw.close()
+      }
+    }
+    zero('thread')
+    let reopened = new Store(location)
+    expect(reopened.thread('thread')?.lastActiveAt).toBe(created)
+    expect(reopened.thread('second')?.lastActiveAt).toBe(7)
+    reopened.close()
+    zero('second')
+    reopened = new Store(location)
+    stores.push(reopened)
+    expect(reopened.thread('second')?.lastActiveAt).toBe(created)
+    expect(reopened.thread('thread')?.lastActiveAt).toBe(7)
+  })
+})

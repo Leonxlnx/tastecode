@@ -1601,6 +1601,13 @@ export class Store {
       this.#db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
       columns.add(column)
     }
+    // Empty once every thread has a timestamp, so a library that needs no repair
+    // is not scanned for it on every open. An index, not a done-marker: an older
+    // build can still insert threads that take the column's default of 0.
+    this.#db.exec(
+      `CREATE INDEX IF NOT EXISTS threads_missing_activity
+         ON threads (last_active_at) WHERE last_active_at = 0`,
+    )
     this.#db.exec(`UPDATE threads SET last_active_at = created_at WHERE last_active_at = 0`)
   }
 
