@@ -3912,6 +3912,7 @@ export class Orchestrator {
   }
 
   forgetDeletedThread(threadId: string): void {
+    this.#forgetDeletedTurnPaths(threadId)
     this.#latestUserPrompts.delete(threadId)
     this.#wrappedPrompts.delete(threadId)
     this.#stopRequests.delete(threadId)
@@ -3920,6 +3921,7 @@ export class Orchestrator {
     // The store deleted a chat's sub-agent chats with it.
     for (const [childId, parentId] of this.#subagentParents) {
       if (parentId !== threadId && childId !== threadId) continue
+      this.#forgetDeletedTurnPaths(childId)
       this.#subagentParents.delete(childId)
       this.#checkedChildIndexes.delete(childId)
     }
@@ -3928,6 +3930,14 @@ export class Orchestrator {
     this.#staleInboxProjectionThreads.delete(threadId)
     this.#simulatorAgent?.onThreadClosed(threadId)
     this.#heldQueues.delete(threadId)
+  }
+
+  #forgetDeletedTurnPaths(threadId: string): void {
+    // Deletion also retires the owned children. A surviving unrelated writer
+    // fails the ownership check before consulting the deleted chat's paths.
+    this.#turnStartSnapshots.delete(threadId)
+    this.#turnWrittenPaths.delete(threadId)
+    this.#lastTurnWrittenPaths.delete(threadId)
   }
 
   #addSidebarStatus(set: Set<string>, threadId: string): void {
