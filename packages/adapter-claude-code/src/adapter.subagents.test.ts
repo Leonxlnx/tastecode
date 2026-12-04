@@ -128,6 +128,7 @@ async function session() {
   return {
     adapter,
     events,
+    threadId: thread.id,
     turnId,
     replay,
     replaySlowly,
@@ -611,8 +612,13 @@ describe('Requests from a background agent', () => {
     await tick()
 
     expect(isSettled()).toBe(false)
-    expect(events.filter((event) => event.type === 'approval.resolved')).toEqual([])
-    // The chat drops a turn's requests when it ends, so the open one is shown again after.
+    // The chat drops a turn's requests when it ends, so the open one is shown again after:
+    // closed and asked again under the same id, which every client folds into one card.
+    const ended = events.findIndex((event) => event.type === 'turn.completed')
+    expect(events.slice(ended + 1)).toEqual([
+      { type: 'approval.resolved', id: request!.id },
+      { type: 'approval.requested', request },
+    ])
     expect(events.reduce(reduce, emptyThread).approvals).toEqual([request])
     adapter.respondToApproval(request!.id, 'deny')
     await expect(pending).resolves.toMatchObject({
@@ -669,6 +675,59 @@ describe('Requests from a background agent', () => {
       behavior: 'allow',
       updatedInput: { answers: { 'Which suite?': 'unit' } },
     })
+  })
+
+  /** A question as the SDK sends it from the sub-agent `agent-1`. */
+  const askQuestion = (canUseTool: CanUseTool) =>
+    canUseTool(
+      'AskUserQuestion',
+      { questions: [{ header: 'Suite', question: 'Which suite?' }] },
+      {
+        signal: new AbortController().signal,
+        toolUseID: 'background-ask',
+        requestId: 'request-background-ask',
+        agentID: 'agent-1',
+      },
+    )
+  const questions = (events: DomainEvent[]) =>
+    events.flatMap((event) => (event.type === 'user_input.requested' ? [event.request] : []))
+
+  it("shows a background agent's open question again after the turn failed", async () => {
+    const { adapter, events, replay, canUseTool } = await session()
+    const pending = askQuestion(canUseTool())
+    const isSettled = settled(pending)
+    const [request] = questions(events)
+    // The turn fails, and every client drops the chat's open requests with its error.
+    await replay([
+      {
+        ...endTurn(),
+        subtype: 'error_during_execution',
+        is_error: true,
+        errors: ['API error'],
+      } as SDKMessage,
+    ])
+    await tick()
+
+    expect(isSettled()).toBe(false)
+    const ended = events.findIndex((event) => event.type === 'turn.completed')
+    expect(events.slice(ended + 1)).toEqual([
+      { type: 'user_input.resolved', id: request!.id },
+      { type: 'user_input.requested', request },
+    ])
+    expect(events.reduce(reduce, emptyThread).userInputs).toEqual([request])
+    adapter.respondToUserInput(request!.id, { 'Which suite?': ['unit'] })
+    await expect(pending).resolves.toMatchObject({
+      behavior: 'allow',
+      updatedInput: { answers: { 'Which suite?': 'unit' } },
+    })
+  })
+
+  it("shows a background agent's open question once after the turn ended", async () => {
+    const { events, replay, canUseTool } = await session()
+    void askQuestion(canUseTool())
+    const [request] = questions(events)
+    await replay([endTurn()])
+    expect(events.reduce(reduce, emptyThread).userInputs).toEqual([request])
   })
 
   it("answers a background agent's open request when its process ends", async () => {

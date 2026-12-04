@@ -25,6 +25,7 @@ import type {
   SubagentState,
   Thread,
   UserInputQuestion,
+  UserInputRequest,
 } from '@harness/contracts'
 import { JsonRpcValueSchema, killTree, spawnCli } from '@harness/proc'
 import { z } from 'zod'
@@ -585,6 +586,7 @@ type PendingUserInput = {
   finish(result: PermissionResult): void
   input: ToolInput
   toolUseId: string
+  request: UserInputRequest
   agentId: string | undefined
 }
 
@@ -1654,7 +1656,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       this.#interruptRequested = false
       // A background agent runs on after the turn that started it, and so do its requests.
       this.#settlePending('Claude turn ended before the request was answered.', 'main')
-      if (!this.#activeTurnId) this.#reannounceAgentApprovals()
+      this.#reannounceAgentRequests()
       this.#clearStreamingState()
       return
     }
@@ -1749,7 +1751,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#clearStopDeadline()
     this.emit('event', { type: 'turn.completed', turnId, status })
     this.#activeTurnId = undefined
-    this.#reannounceAgentApprovals()
+    this.#reannounceAgentRequests()
   }
 
   #onStreamEvent(message: Extract<SDKMessage, { type: 'stream_event' }>): void {
@@ -1950,6 +1952,13 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       })
     }
     const id = crypto.randomUUID()
+    const request: UserInputRequest = {
+      id,
+      turnId,
+      questions,
+      autoResolutionMs: null,
+      createdAt: Date.now(),
+    }
     return new Promise<PermissionResult>((resolve) => {
       let finished = false
       const finish = (result: PermissionResult) => {
@@ -1971,19 +1980,11 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         finish,
         input,
         toolUseId: options.toolUseID,
+        request,
         agentId: options.agentID,
       })
       options.signal.addEventListener('abort', onAbort, { once: true })
-      this.emit('event', {
-        type: 'user_input.requested',
-        request: {
-          id,
-          turnId,
-          questions,
-          autoResolutionMs: null,
-          createdAt: Date.now(),
-        },
-      })
+      this.emit('event', { type: 'user_input.requested', request })
     })
   }
 
@@ -2010,13 +2011,20 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   }
 
   /**
-   * A chat drops the permission requests still open when a turn ends (they used to end with
-   * it). A sub-agent's request stays open, so it is sent again after `turn.completed`.
+   * Clients drop a chat's open requests when a turn ends (approvals) or fails (both), and a
+   * Stop settles them for the user; a sub-agent's request stays open, so it is closed and
+   * asked again under the same id. A pair, because a client appends a repeated request.
    */
-  #reannounceAgentApprovals(): void {
-    for (const pending of this.#pendingApprovals.values()) {
-      if (pending.agentId !== undefined)
-        this.emit('event', { type: 'approval.requested', request: pending.request })
+  #reannounceAgentRequests(): void {
+    for (const [id, pending] of this.#pendingApprovals) {
+      if (pending.agentId === undefined) continue
+      this.emit('event', { type: 'approval.resolved', id })
+      this.emit('event', { type: 'approval.requested', request: pending.request })
+    }
+    for (const [id, pending] of this.#pendingUserInputs) {
+      if (pending.agentId === undefined) continue
+      this.emit('event', { type: 'user_input.resolved', id })
+      this.emit('event', { type: 'user_input.requested', request: pending.request })
     }
   }
 
