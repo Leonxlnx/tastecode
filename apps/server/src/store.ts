@@ -3032,8 +3032,8 @@ export class Store {
       if (options.keepSessionOut && thread && !thread.ephemeral) {
         this.#leaveProviderSession(thread)
       }
+      this.#deleteSearchRows(ids)
       for (const threadId of ids) {
-        this.#db.prepare(`DELETE FROM session_search WHERE thread_id = ?`).run(threadId)
         this.#db.prepare(`DELETE FROM events WHERE thread_id = ?`).run(threadId)
         this.#db.prepare(`DELETE FROM checkpoints WHERE thread_id = ?`).run(threadId)
         this.#db.prepare(`DELETE FROM restore_undos WHERE thread_id = ?`).run(threadId)
@@ -3057,6 +3057,17 @@ export class Store {
       this.#db.exec('ROLLBACK')
       throw error
     }
+  }
+
+  /**
+   * The search rows of every chat in `ids`, in one scan of the search table:
+   * its chat column has no index, so each statement reads every row. Rows no
+   * event names any more go too.
+   */
+  #deleteSearchRows(ids: readonly string[]): void {
+    this.#db
+      .prepare(`DELETE FROM session_search WHERE thread_id IN (SELECT value FROM json_each(?))`)
+      .run(JSON.stringify(ids))
   }
 
   /** Keeps a deleted chat's saved session out of history imports. */
