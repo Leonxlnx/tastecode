@@ -913,6 +913,14 @@ const REPLAY_SNAPSHOT_WRITE_DELAY_MS = 250
 // of them fits; past either bound a replay is written at once, as before.
 const UNSAVED_REPLAY_SNAPSHOT_LIMIT = 16
 const UNSAVED_REPLAY_SNAPSHOT_CHARACTER_LIMIT = 2 * REPLAY_SNAPSHOT_CACHE_CHARACTER_LIMIT
+// Streams that interleave (reasoning and answer, parallel tools) name a few items at a time.
+// Forgetting one only writes its keys again.
+const HISTORY_DELTA_RUNS_PER_THREAD = 8
+
+/** One string per turn and item pair, whatever characters the two ids hold. */
+function historyDeltaRunKey(event: { turnId: string; itemId: string }): string {
+  return `${event.turnId.length}:${event.turnId}${event.itemId}`
+}
 
 const StoredEventRowsSchema = z.array(
   z.object({
@@ -1066,10 +1074,11 @@ export class Store {
   #threadDeleteRun: Promise<void> | undefined
   #closed = false
   /**
-   * The item and turn of each thread's last indexed delta. A run of deltas
-   * names the same keys, so the history index is written once per run.
+   * The turn and item pairs of each thread's recently indexed deltas, oldest
+   * first. A run of deltas names the same keys, so the history index is
+   * written once per run, also while two items stream in turns.
    */
-  #historyDeltaRuns = new Map<string, { itemId: string; turnId: string }>()
+  #historyDeltaRuns = new Map<string, Set<string>>()
 
   /** `:memory:` in tests; a file under the user's data directory in the app. */
   constructor(location: string) {
@@ -1781,6 +1790,8 @@ export class Store {
       stored.continuedFrom === undefined ? 0 : 1,
       stored.continuedChanges ?? null,
     )
+    // A delta of a deleted chat under this id may have landed after its delete.
+    this.#historyDeltaRuns.delete(stored.id)
     // A new thread's index covers every row it will ever have.
     if (!this.#threadHasEvents.get(stored.id)) {
       this.#markHistoryIndexed.run(stored.id, HISTORY_INDEX_COMPLETE_KEY)
@@ -3668,9 +3679,10 @@ export class Store {
       this.#db.exec('COMMIT')
       return result
     } catch (error) {
-      this.#db.exec('ROLLBACK')
       // A rolled-back delta took its index rows with it.
       this.#historyDeltaRuns.clear()
+      // SQLite may have rolled the transaction back itself (a full disk, an I/O error).
+      if (this.#db.isTransaction) this.#db.exec('ROLLBACK')
       throw error
     }
   }
@@ -3800,13 +3812,13 @@ export class Store {
       this.#db.exec('COMMIT')
       return recovered
     } catch (error) {
-      this.#db.exec('ROLLBACK')
       // The append/touch calls above also wrote to in-memory caches and the
       // search revision; a database rollback does not undo those.
+      this.#historyDeltaRuns.clear()
+      if (this.#db.isTransaction) this.#db.exec('ROLLBACK')
       this.#threadCache.clear()
       this.#invalidateSidebarThreads()
       this.#searchRevision += 1
-      this.#historyDeltaRuns.clear()
       throw error
     }
   }
@@ -3867,7 +3879,7 @@ export class Store {
         this.#indexHistory(seq, threadId, event)
         return seq
       })
-      this.#historyDeltaRuns.set(threadId, { itemId: event.itemId, turnId: event.turnId })
+      this.#rememberHistoryDeltaRun(threadId, event)
       return seq
     }
     const historyKeys = historyIndexKeys(event)
@@ -3975,7 +3987,7 @@ export class Store {
       // Callers hold a transaction; a rollback clears the remembered runs.
       if (!this.#continuesHistoryDeltaRun(threadId, event)) {
         this.#indexHistory(seq, threadId, event)
-        this.#historyDeltaRuns.set(threadId, { itemId: event.itemId, turnId: event.turnId })
+        this.#rememberHistoryDeltaRun(threadId, event)
       }
       return seq
     }
@@ -4510,13 +4522,25 @@ export class Store {
     }
   }
 
-  /** Whether the thread's last indexed delta named the same item and turn. */
+  /** Whether one of the thread's recently indexed deltas named the same item and turn. */
   #continuesHistoryDeltaRun(
     threadId: string,
     event: Extract<DomainEvent, { type: 'item.delta' }>,
   ): boolean {
-    const run = this.#historyDeltaRuns.get(threadId)
-    return run !== undefined && run.itemId === event.itemId && run.turnId === event.turnId
+    return this.#historyDeltaRuns.get(threadId)?.has(historyDeltaRunKey(event)) === true
+  }
+
+  #rememberHistoryDeltaRun(
+    threadId: string,
+    event: Extract<DomainEvent, { type: 'item.delta' }>,
+  ): void {
+    const runs = this.#historyDeltaRuns.get(threadId)
+    if (!runs) {
+      this.#historyDeltaRuns.set(threadId, new Set([historyDeltaRunKey(event)]))
+      return
+    }
+    runs.add(historyDeltaRunKey(event))
+    if (runs.size > HISTORY_DELTA_RUNS_PER_THREAD) runs.delete(runs.values().next().value!)
   }
 
   #indexHistory(seq: number, threadId: string, event: DomainEvent): void {
