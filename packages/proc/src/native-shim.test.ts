@@ -1,3 +1,4 @@
+import { openSync, readFileSync, readSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -6,6 +7,15 @@ import { invalidateCommandCache, nativeShimTarget, spawnCli } from './cli.js'
 import { spawnOwned } from './kill.js'
 import { cliPath } from './updates.js'
 
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>()
+  return {
+    ...fs,
+    openSync: vi.fn(fs.openSync),
+    readFileSync: vi.fn(fs.readFileSync),
+    readSync: vi.fn(fs.readSync),
+  }
+})
 vi.mock('./kill.js', () => ({ spawnOwned: vi.fn() }))
 
 // npm 10/11 cmd-shim output for a package whose bin is a Windows executable,
@@ -63,25 +73,71 @@ async function npmFolder(files: Record<string, string>) {
 }
 
 describe.runIf(process.platform === 'win32')('npm native shim target', () => {
-  it('starts the executable behind the Claude native shim', async () => {
-    const bin = 'node_modules/@anthropic-ai/claude-code/bin/claude.exe'
-    const { folder } = await npmFolder({
-      'claude.cmd': NATIVE_SHIM.replace(
-        'opencode-ai\\bin\\opencode.exe',
-        '@anthropic-ai\\claude-code\\bin\\claude.exe',
-      ),
-      [bin]: 'MZ',
-    })
+  const claudeBin = 'node_modules/@anthropic-ai/claude-code/bin/claude.exe'
+  const claudeShim = NATIVE_SHIM.replace(
+    'opencode-ai\\bin\\opencode.exe',
+    '@anthropic-ai\\claude-code\\bin\\claude.exe',
+  )
+  const startClaude = (folder: string) => {
     spawnCli('claude', ['--stdio'], { env: { PATH: folder }, replaceEnv: true, nativeShim: 'exe' })
-    expect(vi.mocked(spawnOwned).mock.lastCall?.[0]).toBe(path.join(folder, bin))
+    return vi.mocked(spawnOwned).mock.lastCall?.[0]
+  }
+
+  it('starts the executable behind the Claude native shim', async () => {
+    const { folder } = await npmFolder({ 'claude.cmd': claudeShim, [claudeBin]: 'MZ' })
+    expect(startClaude(folder)).toBe(path.join(folder, claudeBin))
   })
 
   it('leaves a Claude shim with additional commands on cmd', async () => {
+    const { folder } = await npmFolder({ 'claude.cmd': claudeShim, [claudeBin]: 'MZ' })
+    expect(startClaude(folder)).toBe(path.join(folder, claudeBin))
+    await writeFile(
+      path.join(folder, 'claude.cmd'),
+      claudeShim.replace('SETLOCAL', 'SETLOCAL\r\nSET CONFIG=custom'),
+    )
+    expect(startClaude(folder)).toBe('cmd.exe')
+  })
+
+  it('bounds synchronous reads of oversized npm shims', async () => {
     const { folder } = await npmFolder({
-      'claude.cmd': NATIVE_SHIM.replace('SETLOCAL', 'SETLOCAL\r\nSET CONFIG=custom'),
+      'claude.cmd': claudeShim + ' '.repeat(2 * 1024 * 1024),
+      [claudeBin]: 'MZ',
     })
-    spawnCli('claude', [], { env: { PATH: folder }, replaceEnv: true, nativeShim: 'exe' })
-    expect(vi.mocked(spawnOwned).mock.lastCall?.[0]).toBe('cmd.exe')
+    vi.mocked(readFileSync).mockClear()
+    vi.mocked(readSync).mockClear()
+    const command = startClaude(folder)
+    expect(readFileSync).not.toHaveBeenCalled()
+    for (const { value } of vi.mocked(readSync).mock.results)
+      expect(value).toBeLessThanOrEqual(4097)
+    expect(command).toBe('cmd.exe')
+  })
+
+  it('bounds a shim that grows between stat and open', async () => {
+    const { folder } = await npmFolder({ 'claude.cmd': claudeShim, [claudeBin]: 'MZ' })
+    const fs = await vi.importActual<typeof import('node:fs')>('node:fs')
+    vi.mocked(openSync).mockImplementationOnce((file, flags) => {
+      writeFileSync(file, claudeShim + ' '.repeat(2 * 1024 * 1024))
+      return fs.openSync(file, flags)
+    })
+    vi.mocked(readSync).mockClear()
+    try {
+      expect(startClaude(folder)).toBe('cmd.exe')
+      expect(vi.mocked(readSync).mock.results.map(({ value }) => value)).toEqual([
+        Buffer.byteLength(claudeShim) + 1,
+      ])
+    } finally {
+      vi.mocked(openSync).mockReset()
+    }
+  })
+
+  it('reuses the shim probe until its size or modification time changes', async () => {
+    const { folder } = await npmFolder({ 'claude.cmd': claudeShim, [claudeBin]: 'MZ' })
+    expect(startClaude(folder)).toBe(path.join(folder, claudeBin))
+    vi.mocked(readFileSync).mockClear()
+    vi.mocked(readSync).mockClear()
+    expect(startClaude(folder)).toBe(path.join(folder, claudeBin))
+    expect(readFileSync).not.toHaveBeenCalled()
+    expect(readSync).not.toHaveBeenCalled()
   })
 
   it('finds the executable a native npm shim forwards to', async () => {

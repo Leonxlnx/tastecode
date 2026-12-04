@@ -1,5 +1,13 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs'
+import {
+  accessSync,
+  closeSync,
+  constants,
+  openSync,
+  readSync,
+  realpathSync,
+  statSync,
+} from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { applyDesktopPath, desktopPath } from './desktop-path.js'
@@ -58,12 +66,8 @@ export function spawnCli(
     let executable = resolved ?? command
     if (!override && options.nativeShim === 'exe' && resolved && /\.cmd$/i.test(resolved)) {
       // The Claude SDK requires a synchronous spawn callback.
-      try {
-        const target = nativeShimExecutable(resolved, readFileSync(resolved, 'utf8'))
-        if (target && isFile(target)) executable = target
-      } catch {
-        // Fall back to the same shim when it cannot be inspected.
-      }
+      const target = nativeExeShim(resolved)
+      if (target && isFile(target)) executable = target
     }
     if (/\.(?:exe|com)$/i.test(executable)) return spawnOwned(executable, args, spawnOptions)
     const batch = /\.(?:cmd|bat)$/i.test(executable)
@@ -139,10 +143,12 @@ export function quoteCmdArgument(value: string, batch = false): string {
 const FOUND_COMMAND_TTL_MS = 5 * 60_000
 const MISSING_COMMAND_TTL_MS = 5_000
 const COMMAND_CACHE_LIMIT = 256
+let commandCacheGeneration = 0
 const commandCache = new Map<string, { path: string | undefined; expiresAt: number }>()
 
 /** Forget every command lookup, for example after an install or update finished. */
 export function invalidateCommandCache(): void {
+  commandCacheGeneration += 1
   commandCache.clear()
   folderListings.clear()
 }
@@ -317,6 +323,59 @@ export function locateCommandSync(
   applyDesktopPath(env)
   return resolveWindowsExecutable(command, env)
 }
+
+/** Bound a synchronous launcher check and reuse its result while the files match. */
+export function cachedLauncherProbe<T>(limit: number, inspect: (bytes: Buffer, file: string) => T) {
+  const cache = new Map<string, { stamp: string; value: T | undefined }>()
+  return (file: string, executable?: string): T | undefined => {
+    try {
+      const info = statSync(file)
+      if (!info.isFile() || info.size > limit) return undefined
+      const binary = executable ? statSync(executable) : undefined
+      if (binary && !binary.isFile()) return undefined
+      const stamp = [
+        commandCacheGeneration,
+        info.size,
+        info.mtimeMs,
+        info.ctimeMs,
+        executable,
+        binary?.size,
+        binary?.mtimeMs,
+      ].join('\0')
+      const cached = cache.get(file)
+      if (cached?.stamp === stamp) return cached.value
+
+      const bytes = readLauncherBytes(file, info.size)
+      if (!bytes) return undefined
+      let value: T | undefined
+      try {
+        value = inspect(bytes, file)
+      } catch {
+        // A malformed manifest stays unrecognized until it changes.
+      }
+      if (cache.size >= COMMAND_CACHE_LIMIT) cache.clear()
+      cache.set(file, { stamp, value })
+      return value
+    } catch {
+      return undefined
+    }
+  }
+}
+
+function readLauncherBytes(file: string, size: number): Buffer | undefined {
+  const fd = openSync(file, 'r')
+  try {
+    // The extra byte catches a file that grew since stat, within the same bound.
+    const bytes = Buffer.allocUnsafe(size + 1)
+    return readSync(fd, bytes, 0, bytes.length, 0) === size ? bytes.subarray(0, size) : undefined
+  } finally {
+    closeSync(fd)
+  }
+}
+
+const nativeExeShim = cachedLauncherProbe(4096, (bytes, shim) =>
+  nativeShimExecutable(shim, bytes.toString('utf8')),
+)
 
 /** npm's forwarding shim for a package whose bin is a native executable, LF line ends. */
 const NPM_NATIVE_SHIM =
