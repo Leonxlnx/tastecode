@@ -1339,6 +1339,55 @@ describe('idle thread runtime retention', () => {
     },
   )
 
+  it("keeps a background agent's question answerable after the user stops the turn", async () => {
+    vi.useFakeTimers()
+    const { orchestrator, sessions } = harness(undefined, new Store(':memory:'), 8, 1_000)
+    try {
+      const thread = await orchestrator.startThread('codex', process.cwd())
+      const session = sessions[0]!
+      const question: DomainEvent = {
+        type: 'user_input.requested',
+        request: {
+          id: 'late',
+          turnId: 'next',
+          questions: [
+            {
+              id: 'suite',
+              header: 'Suite',
+              question: 'Which suite?',
+              allowOther: true,
+              secret: false,
+              options: null,
+            },
+          ],
+          autoResolutionMs: null,
+          createdAt: 0,
+        },
+      }
+      await orchestrator.submitTurn(thread.id, 'next')
+      session.emit(turnStarted(thread.id, 'next'))
+      // A background agent asks while the user's next turn runs, and the user stops that turn.
+      session.emit(question)
+      await orchestrator.interrupt(thread.id)
+      expect(orchestrator.inboxStatus(thread.id)).not.toBe('input')
+
+      // The stopped run ends; the agent's question is still open, so it is asked again.
+      session.emit({ type: 'turn.completed', turnId: 'next', status: 'interrupted' })
+      session.emit({ type: 'user_input.resolved', id: 'late' })
+      session.emit(question)
+      expect(orchestrator.inboxStatus(thread.id)).toBe('input')
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(session.disposed).toBe(false)
+
+      session.emit({ type: 'user_input.resolved', id: 'late' })
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(session.disposed).toBe(true)
+    } finally {
+      await orchestrator.disposeAll()
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps a runtime with background work out of the warm-runtime limit', async () => {
     const { orchestrator, sessions } = harness(undefined, new Store(':memory:'), 1)
     const threads = await Promise.all(
