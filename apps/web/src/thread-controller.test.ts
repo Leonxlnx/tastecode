@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DomainEvent, ResultOf } from '@harness/contracts'
 import { NEWEST_HISTORY_TURNS, OLDER_HISTORY_TURNS, ThreadController } from './thread-controller.js'
 import { TestTransport } from './test-transport.js'
+import { ComposerDraftSlots } from './composer-draft-slots.js'
+import { FakeDraftLocks, FakeDraftStorage } from './test-draft-storage.js'
 import { emptyThread, reduce, threadItems } from './thread-store.js'
 import { MAX_INACTIVE_THREAD_CHARACTERS, MAX_INACTIVE_THREAD_STATES } from './thread-state-cache.js'
 
@@ -1230,5 +1232,150 @@ describe('paged history', () => {
     })
     expect(texts(controller)[0]).toBe('Answer 2')
     expect(controller.snapshot('thread')!.olderCursor).toBe('cursor')
+  })
+})
+
+describe('ThreadController drafts in slots', () => {
+  const LEGACY_KEY = 'harness.composerDrafts.v1'
+  const ROOT = 'harness.composerDrafts.v2/'
+  afterEach(() => vi.useRealTimers())
+  /** A window on a profile's storage, once it knows which slots it owns. */
+  async function open(storage = new FakeDraftStorage(), locks = new FakeDraftLocks()) {
+    const slots = new ComposerDraftSlots({
+      storage,
+      locks: locks.window(),
+      legacyKey: LEGACY_KEY,
+      newId: () => 'w1',
+    })
+    const controller = new ThreadController(new TestTransport(), slots)
+    await new Promise<void>((resolve) => slots.whenReady(resolve))
+    return { controller, storage, slots }
+  }
+
+  it('writes one slot for one edited draft among 50, after the usual delay', async () => {
+    const { controller, storage } = await open()
+    for (let index = 0; index < 50; index += 1)
+      controller.editDraft(`chat-${index}`, { text: 'x'.repeat(1_000) })
+    controller.flushDrafts()
+    expect(storage.writes).toHaveLength(50)
+    storage.writes.length = 0
+
+    vi.useFakeTimers()
+    controller.editDraft('chat-3', { text: 'typed' })
+    controller.editDraft('chat-3', { text: 'typed more' })
+    vi.advanceTimersByTime(299)
+    expect(storage.writes).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(storage.writes).toEqual([`${ROOT}w1/chat-3`])
+    expect(storage.slots()['w1/chat-3']).toBe('typed more')
+  })
+
+  it('restores the drafts of the last window and removes a sent one', async () => {
+    const storage = new FakeDraftStorage()
+    const locks = new FakeDraftLocks()
+    const first = locks.window()
+    const slots = new ComposerDraftSlots({
+      storage,
+      locks: first,
+      legacyKey: LEGACY_KEY,
+      newId: () => 'w0',
+    })
+    const before = new ThreadController(new TestTransport(), slots)
+    await new Promise<void>((resolve) => slots.whenReady(resolve))
+    before.editDraft('chat', { text: 'unsent' })
+    before.editDraft('pending:1', { text: 'never restored' })
+    before.flushDrafts()
+    first.close()
+
+    const { controller } = await open(storage, locks)
+    expect(controller.draft('chat').text).toBe('unsent')
+    expect(controller.draft('pending:1').text).toBe('')
+    controller.forgetDraft('chat')
+    controller.flushDrafts()
+    expect(storage.slots()).toEqual({})
+  })
+
+  it('imports the shared key as soon as it owns its slots, without an edit', async () => {
+    const storage = new FakeDraftStorage()
+    storage.values.set(
+      LEGACY_KEY,
+      JSON.stringify({ chat: { text: 'from before', attachments: [], resources: [] } }),
+    )
+    const { controller } = await open(storage)
+    expect(controller.draft('chat').text).toBe('from before')
+    expect(storage.slots()).toEqual({ 'w1/chat': 'from before' })
+    expect(storage.getItem(LEGACY_KEY)).toBeNull()
+  })
+
+  it('saves what was typed before it knew what it owns', async () => {
+    const storage = new FakeDraftStorage()
+    const slots = new ComposerDraftSlots({
+      storage,
+      locks: new FakeDraftLocks().window(),
+      legacyKey: LEGACY_KEY,
+      newId: () => 'w1',
+    })
+    const controller = new ThreadController(new TestTransport(), slots)
+    controller.editDraft('chat', { text: 'typed at once' })
+    // The window closes at once: nothing can be written yet, and nothing is lost later.
+    controller.flushDrafts()
+    expect(storage.writes).toEqual([])
+    await new Promise<void>((resolve) => slots.whenReady(resolve))
+    expect(storage.slots()).toEqual({ 'w1/chat': 'typed at once' })
+  })
+
+  it('saves a companion value and its drafts together or not at all', async () => {
+    const { controller, storage } = await open()
+    controller.editDraft('new-chat', { text: 'for project a' })
+    controller.editDraft('chat', { text: 'saved' })
+    controller.flushDrafts()
+    const saved = storage.slots()
+    storage.quota = storage.used + 60
+
+    let project = 'a'
+    let onDisk = 'a'
+    const companion = {
+      keeps: (key: string) => key.startsWith('new-chat'),
+      write: vi.fn(() => {
+        onDisk = project
+        return true
+      }),
+      undo: vi.fn(() => {
+        onDisk = 'a'
+      }),
+    }
+    project = 'b'
+    controller.editDraft('new-chat', { text: 'x'.repeat(1_000) })
+    controller.editDraft('chat', { text: 'changed' })
+    controller.saveDraftsWith(companion)
+    // The pair stays as it was on disk; the other draft is saved all the same.
+    expect(companion.undo).toHaveBeenCalledOnce()
+    expect(onDisk).toBe('a')
+    expect(storage.slots()).toEqual({ ...saved, 'w1/chat': 'changed' })
+
+    // The next save tries the pair again.
+    storage.quota = Infinity
+    controller.editDraft('chat', { text: 'changed again' })
+    controller.flushDrafts()
+    expect(onDisk).toBe('b')
+    expect(storage.slots()).toEqual({
+      'w1/new-chat': 'x'.repeat(1_000),
+      'w1/chat': 'changed again',
+    })
+    expect(companion.write).toHaveBeenCalledTimes(2)
+  })
+
+  it('leaves a companion’s drafts as stored while the companion itself cannot be saved', async () => {
+    const { controller, storage } = await open()
+    controller.editDraft('new-chat', { text: 'for project a' })
+    controller.flushDrafts()
+    controller.editDraft('new-chat', { text: 'for project b' })
+    controller.editDraft('chat', { text: 'other' })
+    controller.saveDraftsWith({
+      keeps: (key) => key === 'new-chat',
+      write: () => false,
+      undo: vi.fn(),
+    })
+    expect(storage.slots()).toEqual({ 'w1/new-chat': 'for project a', 'w1/chat': 'other' })
   })
 })
