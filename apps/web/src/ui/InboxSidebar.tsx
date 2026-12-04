@@ -1361,6 +1361,9 @@ export function createInboxEntryClassifier(): typeof classifyInboxEntries {
   let previousResult: InboxEntryGroups | undefined
   let entriesById = new Map<string, Entry>()
   let sourceOrder = new Map<string, number>()
+  // The list the ranks above were read from. A new search text or project filter
+  // regroups the same list, and every chat keeps its rank.
+  let sourceOrderProjects: Project[] | undefined
   // Keyed by a project's chat array: immutable updates replace it whenever one
   // of the project's chats changes, so a hit means the same chats in the same
   // order. A delete, an Undo or a new chat regroups everything, but only the
@@ -1405,10 +1408,13 @@ export function createInboxEntryClassifier(): typeof classifyInboxEntries {
     previousResult = result
     entriesById = new Map()
     for (const entry of result.ordered) entriesById.set(entry.session.id, entry)
-    sourceOrder = new Map()
-    let order = 0
-    for (const project of projects) {
-      for (const session of project.sessions) sourceOrder.set(session.id, order++)
+    if (sourceOrderProjects !== projects) {
+      sourceOrderProjects = projects
+      sourceOrder = new Map()
+      let order = 0
+      for (const project of projects) {
+        for (const session of project.sessions) sourceOrder.set(session.id, order++)
+      }
     }
     return result
   }
