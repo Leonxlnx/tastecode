@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   editionArgument,
   editionFromArguments,
   ownedServerEnvironment,
   packagedEdition,
+  packagedEditionReader,
   withDefaultSkills,
   withEdition,
   withFeedbackDetails,
@@ -124,5 +125,33 @@ describe('build edition', () => {
     expect(editionFromArguments(argv())).toBeUndefined()
     expect(editionFromArguments(argv('--tastecode-edition=nightly'))).toBeUndefined()
     expect(editionFromArguments(argv('--tastecode-edition='))).toBeUndefined()
+  })
+})
+
+describe('packagedEditionReader', () => {
+  it('reads and parses the packaged package.json once for every caller', () => {
+    const read = vi.fn(() => JSON.stringify({ tastecodeEdition: 'dev' }))
+    const edition = packagedEditionReader(read)
+    // Updater policy, server environment and the window's preload argument.
+    expect([edition(), edition(), edition()]).toEqual(['dev', 'dev', 'dev'])
+    expect(read).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the release answer for missing or malformed metadata, also read once', () => {
+    const reads = [
+      () => {
+        throw new Error('ENOENT: no such file')
+      },
+      () => '{not json',
+      () => 'null',
+      () => JSON.stringify({ tastecodeEdition: 'nightly' }),
+      () => JSON.stringify({}),
+    ]
+    for (const body of reads) {
+      const read = vi.fn(body)
+      const edition = packagedEditionReader(read)
+      expect([edition(), edition()]).toEqual(['release', 'release'])
+      expect(read).toHaveBeenCalledOnce()
+    }
   })
 })

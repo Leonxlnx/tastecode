@@ -78,11 +78,10 @@ import { savePastedFile } from './pasted-file.js'
 import {
   editionArgument,
   ownedServerEnvironment,
-  packagedEdition,
+  packagedEditionReader,
   withDefaultSkills,
   withEdition,
   withFeedbackDetails,
-  type BuildEdition,
 } from './owned-server-env.js'
 import { revealablePath } from './reveal-path.js'
 import { projectFilePath } from './project-file-path.js'
@@ -468,15 +467,9 @@ if (!ownsSingleInstance) {
  * Node-mode child remains available as a field fallback.
  */
 /** The packaged package.json inside app.asar; unreadable means a release build. */
-function readPackagedEdition(): BuildEdition {
-  try {
-    return packagedEdition(
-      JSON.parse(readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8')),
-    )
-  } catch {
-    return 'release'
-  }
-}
+const readPackagedEdition = packagedEditionReader(() =>
+  readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8'),
+)
 
 function startOwnedServer(): boolean {
   if (devServer || serverSupervisor) return true

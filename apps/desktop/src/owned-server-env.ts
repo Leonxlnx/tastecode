@@ -74,6 +74,24 @@ export function packagedEdition(packageJson: { tastecodeEdition?: unknown }): Bu
 }
 
 /**
+ * Reads the packaged build's edition once. The package.json inside app.asar cannot
+ * change while the app runs, and three startup steps ask for it before the first
+ * window, so later calls reuse the first answer, the release fallback included.
+ */
+export function packagedEditionReader(readPackageJson: () => string): () => BuildEdition {
+  let edition: BuildEdition | undefined
+  return () => {
+    if (edition) return edition
+    try {
+      edition = packagedEdition(JSON.parse(readPackageJson()))
+    } catch {
+      edition = 'release'
+    }
+    return edition
+  }
+}
+
+/**
  * Hands the build's edition to the server. Applied after the inherited
  * environment, unlike the feedback endpoint, so a variable set on the machine
  * cannot widen a release build. An unpackaged run passes nothing and keeps
