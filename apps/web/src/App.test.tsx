@@ -2125,20 +2125,122 @@ describe('web client', () => {
     await waitFor(() => expect(composerProps().projectPath).toBe('/work/other'))
     expect(composerProps().newSession).toBe(true)
     expect(screen.queryByTestId('thread')).toBeNull()
-    // Even a stale list must not resurrect a removed project.
-    serverProjects.push({
-      path: '/work/project',
-      name: 'project',
-      pinned: false,
-      createdAt: 0,
-      sessions: [],
-    })
     await act(async () => release({ threadId: 'late-thread' }))
     act(() => setConnectionState('open'))
     await act(async () => Promise.resolve())
     expect(sidebarProps().projects.map((project) => project.path)).toEqual(['/work/other'])
     expect(rpcCount('thread.sendTurn')).toBe(0)
     expect(transport.request).toHaveBeenCalledWith('thread.close', { threadId: 'late-thread' })
+  })
+
+  describe('a project removed here and added back by another window', () => {
+    const other = { path: '/work/other', name: 'Other', pinned: false, createdAt: 1, sessions: [] }
+    const removedProject = (): TestServerProject => ({
+      path: '/work/project',
+      name: 'project',
+      pinned: false,
+      createdAt: 0,
+      sessions: [{ id: 'restored-thread', title: 'Restored chat' }],
+    })
+    /** Lists held back by the test, each answered with what the server listed when it was asked. */
+    function serveRemovals() {
+      const request = transport.request.getMockImplementation()!
+      const held: Array<() => void> = []
+      const hold = { lists: false, removal: undefined as (() => void) | undefined }
+      transport.request.mockImplementation((method, params) => {
+        if (method === 'projects.remove') {
+          const { path } = methods['projects.remove'].params.parse(params)
+          const remove = () => {
+            serverProjects = serverProjects.filter((project) => project.path !== path)
+          }
+          if (!hold.removal) {
+            remove()
+            return Promise.resolve({})
+          }
+          return new Promise((resolve) => {
+            hold.removal = () => {
+              remove()
+              resolve({})
+            }
+          })
+        }
+        if (method === 'projects.list' && hold.lists) {
+          const listed = { projects: contractValidServerProjects() }
+          return new Promise((resolve) => held.push(() => resolve(listed)))
+        }
+        return request(method, params)
+      })
+      return { held, hold }
+    }
+    const projectNames = () => sidebarProps().projects.map((project) => project.name)
+    const chatIds = () =>
+      sidebarProps().projects.flatMap((project) => project.sessions.map(({ id }) => id))
+    const anotherClientChangedProjects = async () => {
+      const listed = rpcCount('projects.list')
+      act(() => transport.listeners.get('projects.changed')?.({}))
+      await waitFor(() => expect(rpcCount('projects.list')).toBe(listed + 1))
+    }
+
+    beforeEach(() => {
+      serverProjects = [removedProject(), other]
+    })
+
+    it('shows the project and its chats again', async () => {
+      serveRemovals()
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('Restored chat') })
+      act(() => sidebarProps().onRemoveProject('/work/project'))
+      await waitFor(() => expect(rpcCount('projects.list')).toBe(2))
+      await waitFor(() => expect(projectNames()).toEqual(['Other']))
+
+      // The other window adds the same folder back; the server announces it.
+      serverProjects = [removedProject(), other]
+      await anotherClientChangedProjects()
+
+      await waitFor(() => expect(projectNames()).toEqual(['project', 'Other']))
+      expect(chatIds()).toEqual(['restored-thread'])
+    })
+
+    it('ignores a list read before the removal, then shows the project again', async () => {
+      const { held, hold } = serveRemovals()
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('Restored chat') })
+      // A list is read while the project still exists and is delayed on its way here.
+      hold.lists = true
+      await anotherClientChangedProjects()
+      hold.lists = false
+      act(() => sidebarProps().onRemoveProject('/work/project'))
+      await waitFor(() => expect(rpcCount('projects.list')).toBe(3))
+      await waitFor(() => expect(projectNames()).toEqual(['Other']))
+
+      await act(async () => held[0]!())
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+      expect(projectNames()).toEqual(['Other'])
+      expect(chatIds()).toEqual([])
+
+      serverProjects = [removedProject(), other]
+      await anotherClientChangedProjects()
+      await waitFor(() => expect(projectNames()).toEqual(['project', 'Other']))
+      expect(chatIds()).toEqual(['restored-thread'])
+    })
+
+    it('keeps the project out while its removal is still on its way', async () => {
+      const { hold } = serveRemovals()
+      hold.removal = () => undefined
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('Restored chat') })
+      act(() => sidebarProps().onRemoveProject('/work/project'))
+      expect(projectNames()).toEqual(['Other'])
+
+      // The server still lists it: the removal has not been answered.
+      await anotherClientChangedProjects()
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+      expect(projectNames()).toEqual(['Other'])
+
+      await act(async () => hold.removal!())
+      await waitFor(() => expect(rpcCount('projects.list')).toBe(3))
+      expect(projectNames()).toEqual(['Other'])
+    })
   })
 
   it.each(['select', 'send'] as const)('cancels a pending deletion on %s', async (activity) => {
