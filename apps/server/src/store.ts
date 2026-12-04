@@ -4440,13 +4440,6 @@ export class Store {
 
     const types = [...eventTypes]
     const placeholders = types.map(() => '?').join(', ')
-    const batch = this.#db.prepare(
-      `SELECT seq, thread_id, at, payload FROM events
-       WHERE seq > ?
-         AND json_extract(CASE WHEN json_valid(payload) THEN payload END, '$.type') IN (${placeholders})
-         AND seq NOT IN (SELECT event_seq FROM provider_history_events WHERE active = 0)
-       ORDER BY seq LIMIT 5000`,
-    )
     const saveMigration = this.#db.prepare(
       `INSERT OR REPLACE INTO schema_migrations (name) VALUES (?)`,
     )
@@ -4462,6 +4455,19 @@ export class Store {
       if (rebuild.recovery) {
         this.#db.exec(`DELETE FROM recovery_lifecycles; DELETE FROM recovery_errors`)
       }
+      // Retired imported copies stay out of every index. Collected once: as a
+      // subquery of the batch below, provider_history_events was scanned again
+      // for every batch. Nothing in this transaction changes which are retired.
+      this.#db.exec(`CREATE TEMP TABLE rebuild_inactive_events (seq INTEGER PRIMARY KEY);
+        INSERT OR IGNORE INTO rebuild_inactive_events
+          SELECT event_seq FROM provider_history_events WHERE active = 0`)
+      const batch = this.#db.prepare(
+        `SELECT seq, thread_id, at, payload FROM events
+         WHERE seq > ?
+           AND json_extract(CASE WHEN json_valid(payload) THEN payload END, '$.type') IN (${placeholders})
+           AND seq NOT IN (SELECT seq FROM rebuild_inactive_events)
+         ORDER BY seq LIMIT 5000`,
+      )
 
       let cursor = 0
       for (;;) {
@@ -4512,6 +4518,8 @@ export class Store {
     } catch (error) {
       this.#db.exec('ROLLBACK')
       throw error
+    } finally {
+      this.#db.exec('DROP TABLE IF EXISTS temp.rebuild_inactive_events')
     }
   }
 

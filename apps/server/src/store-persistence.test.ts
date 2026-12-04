@@ -2,7 +2,7 @@ import type { DomainEvent } from '@harness/contracts'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
 
@@ -305,5 +305,51 @@ describe('durable history ownership', () => {
         commits: new Set(['a'.repeat(40), 'b'.repeat(40), 'c'.repeat(40)]),
       },
     ])
+  })
+})
+
+describe('rebuilding derived indexes', () => {
+  const retire = () => {
+    const { store, location } = setup()
+    store.mergeProviderHistory('thread', 'old', [{ key: 'old', event: message('retiredword') }])
+    store.mergeProviderHistory('thread', 'new', [{ key: 'new', event: message('visibleword') }])
+    store.append('thread', message('localword'))
+    store.close()
+    stores.splice(stores.indexOf(store), 1)
+    const raw = new DatabaseSync(location)
+    try {
+      raw.prepare(`DELETE FROM schema_migrations WHERE name = ?`).run('session_search_v2')
+    } finally {
+      raw.close()
+    }
+    return location
+  }
+
+  it('leaves retired imported copies out without rescanning them per batch', () => {
+    const location = retire()
+    const plans: string[] = []
+    const original = DatabaseSync.prototype.prepare
+    const prepare = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+      this: InstanceType<typeof DatabaseSync>,
+      sql: string,
+    ) {
+      if (/FROM events\s+WHERE seq > \?/.test(sql)) {
+        const plan = original.call(this, `EXPLAIN QUERY PLAN ${sql}`)
+        const rows = plan.all() as Array<{ detail: string }>
+        plans.push(rows.map((row) => row.detail).join('\n'))
+      }
+      return original.call(this, sql)
+    })
+    let rebuilt: Store
+    try {
+      rebuilt = new Store(location)
+    } finally {
+      prepare.mockRestore()
+    }
+    stores.push(rebuilt)
+    expect(plans).toHaveLength(1)
+    expect(plans[0]).not.toMatch(/provider_history_events/)
+    const found = (query: string) => rebuilt.searchSessions({ query }).results.length
+    expect([found('retiredword'), found('visibleword'), found('localword')]).toEqual([0, 1, 1])
   })
 })
