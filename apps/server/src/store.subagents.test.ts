@@ -276,12 +276,25 @@ describe('sub-agent settings', () => {
 })
 
 describe('taste profile switch', () => {
-  it('is on until the user turns it off, and keeps the answer', () => {
-    const store = new Store(':memory:')
-    expect(store.tasteProfileEnabled()).toBe(true)
-    store.setTasteProfileEnabled(false)
-    expect(store.tasteProfileEnabled()).toBe(false)
-    store.setTasteProfileEnabled(true)
-    expect(store.tasteProfileEnabled()).toBe(true)
+  it('is on until the user turns it off, and keeps the answer across a restart', () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'harness-taste-switch-'))
+    const location = path.join(directory, 'store.db')
+    try {
+      const store = new Store(location)
+      expect(store.tasteProfileEnabled()).toBe(true)
+      store.setTasteProfileEnabled(false)
+      expect(store.tasteProfileEnabled()).toBe(false)
+      store.close()
+      // Read from the file, not from what the first store held in memory.
+      const reopened = new Store(location)
+      expect(reopened.tasteProfileEnabled()).toBe(false)
+      reopened.setTasteProfileEnabled(true)
+      reopened.close()
+      const again = new Store(location)
+      expect(again.tasteProfileEnabled()).toBe(true)
+      again.close()
+    } finally {
+      rmSync(directory, { recursive: true, force: true, maxRetries: 3 })
+    }
   })
 })
