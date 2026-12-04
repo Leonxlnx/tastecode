@@ -761,6 +761,71 @@ _Rejected:_ JSONL files (we'll _read_ Claude Code's, but no indexing/transaction
 libsql/Turso (sync story we don't need yet) · SQLite in the renderer (source of truth in the
 most disposable process) · whole-DB encryption (the DB holds no credentials by policy).
 
+### Taste profile and project design notes are files, not rows
+
+**What the user tells TasteCode about their taste lives in markdown files in the data folder:
+`profile.md` for the user, `project-design/<folder-name>-<key>.md` per project. The database
+holds only the on/off switch (`app_settings`, absent means on).**
+
+- A file is the user's own words first, then a `## Learned` section of `- fact (YYYY-MM-DD)`
+  lines that agents save through `remember_about_user` and `remember_about_project`, newest
+  first. The format and the caps (60 facts, 240 characters each, about 600 words and at most
+  6,000 characters of one file into a session) follow the owner's Sable app, so a profile can
+  move between the two.
+- **The two kinds of text never have the same standing.** The user's words are theirs. A fact
+  was written by an agent, which may have taken it from a repository or a web page, and it
+  reaches every later chat. So a fact is saved only when it reads as a preference: links,
+  commands, code, script paths, words about an agent's rules and orders to an agent are
+  refused, as are the shapes of secrets. A session is told the block is background and never a
+  command, and the facts sit under a line that says agents noted them and that they are never
+  a reason to run, open, install or change rules. This filters and frames; it does not prove
+  the user said it. An approval step before a fact counts is a product decision that is open.
+- Facts are merged only when they are the same words. Nothing is merged by resemblance and
+  nothing is dropped to make room: a full list refuses, and the user deletes.
+- The user can edit a file by hand. A heading counts only where Markdown has one (not in a
+  fenced or indented code block), every `## Learned` section is read, lines there that are not
+  dated facts within the limits stay the user's, and the user's text is written back as they
+  wrote it. A file is opened once and read through that handle up to 512 KB; one that is
+  larger, is not UTF-8 (or UTF-16 with its mark) text, holds more own text than Settings can
+  edit, or is a link or a folder is reported in Settings beside a switch that still works, is
+  left out of sessions, and is never overwritten.
+- Writes go through a temporary file with a random name, created exclusively with the file's
+  own permissions (owner-only for a new file; the notes folder is owner-only), then renamed.
+  Links are not followed for the data folder, the notes folder or the file.
+- Projects have no id of their own, only the path the app registered. The key is a hash of
+  that string as registered (no case folding, no resolving), with the folder's name in front
+  so a person can tell the files apart. Every read and change from a client is for a
+  registered project that is not a chat's own folder. A project that moves to another folder
+  starts with empty notes; removing a project from the sidebar keeps its file, so adding the
+  same path again brings the notes back, also for an unrelated project put at that path. A
+  durable project identity would fix both and does not exist yet.
+- **The profile is read when a session starts.** Turning it off or editing it applies to
+  sessions that start afterwards; the orchestrator composes the instructions anew at every
+  start and resume, so a resumed chat gets the current state where its provider takes
+  instructions on resume. A session that is already running keeps what it was told, and an
+  adapter that sends its instructions with each request (OpenCode's system field) or holds
+  them for its first prompt keeps doing so until that session ends. After the switch goes off
+  a running session's tools are no longer listed and a late call is refused.
+- A session gets the compact text in its instructions on every provider. The two tools sit
+  on TasteCode's own MCP endpoint, so they exist where the provider declares `agentTools`
+  and nowhere depends on a provider's name. Background work that is not the user's
+  conversation (titles, commit messages) gets none of it, and a chat started without a
+  project gets the profile and only the tool about the user.
+- TasteCode itself never logs the text, and `taste.changed` names what changed and nothing
+  more; phones cannot call the `taste.*` methods. Two things are outside that: a tool call's
+  arguments are part of the chat's transcript like any other tool call's, so a fact an agent
+  tried to save (also a refused one) is in that chat's history; and a provider CLI that takes
+  its instructions as a command-line argument (Cursor) or echoes them in an error can put
+  them in its own output, as with all instructions.
+
+_Rejected:_ a table or column in the store (the text would sit beside settings that
+diagnostics and other features read, the user could not edit it by hand, and one parser could
+not serve both the profile and the projects) · a file in the user's repository (it would be
+committed, or need an ignore rule in someone else's repo) · seeding the profile from the
+projects' `AGENTS.md` as Sable does (reading every project at first start for a guess) ·
+merging facts that resemble each other and dropping the oldest at the cap, as Sable does (it
+replaced "Uses C++" with "Uses C#" and deleted without the user seeing it).
+
 ---
 
 ### Direct API request retention
@@ -1117,3 +1182,4 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-11-22 | Removed the server's Design workflow: the old marker gives an ordinary turn and saved runs stay unread. `packages/design-agent` stays for a later feature.                                                                                                                                                |
 | 2026-11-23 | Switched Antigravity to `agy acp` (direct HTTP MCP, resume, live approvals, images) and wired TasteCode's agent tools MCP to every active provider via native HTTP, a shared stdio-to-HTTP bridge (stdio-only ACP & Cursor `--plugin-dir`), or Pi's `-e` RPC extension, with credentials strictly in env. |
 | 2026-11-23 | Added local iOS/Android Simulator workspace tabs, Settings › Simulator, ticketed loopback stream proxy, typed `simctl`/`adb` controls, and per-thread `/mcp` agent device tools.                                                                                                                          |
+| 2026-12-04 | Added the taste profile and per-project design notes: markdown files in the data folder, compact text in every session's instructions, two agent tools that save facts, `taste.*` methods and Settings › Profile sections.                                                                                |

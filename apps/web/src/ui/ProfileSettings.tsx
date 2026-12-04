@@ -133,6 +133,8 @@ export function ProfileSettings(props: {
   onIdentityChange?: ((updates: Partial<ProfileIdentityPreferences>) => void) | undefined
   /** Shows the Usage tab, where the numbers behind the activity heatmap live. */
   onOpenUsage?: (() => void) | undefined
+  /** Further sections of the page, after the activity. */
+  children?: ReactNode
 }) {
   const [imageError, setImageError] = useState<string>()
   // The photo last turned away from, so turning over brings it back this
@@ -404,6 +406,7 @@ export function ProfileSettings(props: {
           onManage={props.onManageAccounts}
         />
         <ProfileActivity transport={props.transport} onOpenUsage={props.onOpenUsage} />
+        {props.children}
       </SettingsPage>
     </div>
   )

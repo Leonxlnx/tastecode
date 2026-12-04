@@ -193,6 +193,32 @@ describe('DemoTransport', () => {
     ).resolves.toEqual({})
   })
 
+  it('answers the taste methods as the server does: a bounded count and a push without the text', async () => {
+    const changes: Array<DataOf<'taste.changed'>> = []
+    const other: Array<DataOf<'taste.changed'>> = []
+    transport.on('taste.changed', (data) => changes.push(data))
+    transport.on('taste.changed', (data) => other.push(data))
+    const { projects } = await call(transport.request('projects.list', {}))
+    const projectPath = projects[0]!.path
+    const long = Array.from({ length: 2_000 }, (_, index) => `w${index}`).join(' ')
+
+    const profile = await call(transport.request('taste.updateProfile', { text: long }))
+    expect(profile.text).toBe(long)
+    // A chat gets about 600 words of it, not all 2,000.
+    expect(profile.promptWords).toBe(600)
+    const design = await call(
+      transport.request('taste.updateProject', { projectPath, text: 'Teal on sand.' }),
+    )
+    expect(design).toMatchObject({ projectPath, text: 'Teal on sand.', promptWords: 3 })
+    const [first] = profile.facts
+    expect(first).toBeDefined()
+    await call(transport.request('taste.forgetFact', { id: first!.id }))
+
+    expect(changes).toEqual([{}, { projectPath }, {}])
+    expect(other).toEqual(changes)
+    expect(JSON.stringify(changes)).not.toContain('Teal')
+  })
+
   it('fails requests still waiting when it closes, like the socket transport', async () => {
     const pending = transport.request('providers.list', {})
     transport.close()

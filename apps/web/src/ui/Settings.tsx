@@ -223,6 +223,7 @@ import { SkillsSettings } from './SkillsSettings.js'
 import { ProviderRow, ProviderRowSkeleton, type ProviderAction } from './ProviderRow.js'
 import { ProviderExecutablePath, useProviderExecutablePaths } from './ProviderExecutablePath.js'
 import { ProfileSettings } from './ProfileSettings.js'
+import { TasteProfileSettings, type TasteProject } from './TasteProfileSettings.js'
 import { GeneratedAvatarLab } from './GeneratedAvatarLab.js'
 import type { ProfileIdentityPreferences } from '../profile-preferences.js'
 import { SourceIdentity } from './SourceIdentity.js'
@@ -443,6 +444,8 @@ function SettingsComponent(props: {
   onConnectionsChanged: () => void
   projectCount: number
   projectsLoading?: boolean | undefined
+  /** The projects in the sidebar, for the settings kept per project. */
+  projects?: readonly TasteProject[] | undefined
   sidebarSettings: SidebarSettings
   onSidebarSettingsChange: (settings: Partial<SidebarSettings>) => void
   themePreference: ThemePreference
@@ -788,7 +791,13 @@ function SettingsComponent(props: {
                 onIdentityChange={props.onProfileIdentityChange}
                 onManageAccounts={() => setSection('providers')}
                 onOpenUsage={() => setSection('usage')}
-              />
+              >
+                <TasteProfileSettings
+                  transport={props.transport}
+                  projects={props.projects}
+                  projectPath={props.projectPath}
+                />
+              </ProfileSettings>
             ) : null}
             {section === 'providers' ? (
               <ProviderSettings

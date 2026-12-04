@@ -30,6 +30,7 @@ const files = [
   'PhoneSettings.tsx',
   'ProfileAccounts.tsx',
   'ProfileSettings.tsx',
+  'TasteProfileSettings.tsx',
 ]
 const source = (file: string) => readFileSync(resolve(process.cwd(), 'src/ui', file), 'utf8')
 
@@ -136,6 +137,7 @@ describe('settings search', () => {
       ['ModelVisibilityControls.tsx', ['name={name}']],
       ['ProfileAccounts.tsx', ['key={status.id}', 'providerMark(account.provider)']],
       ['PhoneSettings.tsx', ['name="Reachable at"']],
+      ['TasteProfileSettings.tsx', ['key={fact.id}']],
     ])
     for (const file of files) {
       const text = source(file)

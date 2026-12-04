@@ -8890,6 +8890,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
               onConnectionsChanged={refreshCatalog}
               projectCount={projects.length}
               projectsLoading={projectsStatus === 'loading'}
+              projects={projects}
               sidebarSettings={sidebarSettings}
               onSidebarSettingsChange={updateSidebarSettings}
               themePreference={themePreference}
