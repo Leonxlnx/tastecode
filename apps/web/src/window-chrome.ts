@@ -7,7 +7,7 @@ type Theme = WindowChrome['theme']
 /** Used only when the page cannot be read, e.g. before the stylesheet applies. */
 const FALLBACK = {
   light: { background: '#fdfdfd', caption: '#fcfcfc', symbol: '#27272a' },
-  dark: { background: '#0f0f0f', caption: '#131313', symbol: '#f4f4f5' },
+  dark: { background: '#151515', caption: '#151515', symbol: '#f4f4f5' },
 } satisfies Record<Theme, Omit<WindowChrome, 'theme'>>
 
 /**

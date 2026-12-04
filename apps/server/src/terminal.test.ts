@@ -21,6 +21,63 @@ import {
 } from './terminal.js'
 
 describe('TerminalManager', () => {
+  it.each(['owner', 'project:/workspace'])(
+    'closes the lost workspace open for %s without spawning or touching another owner',
+    async (owner) => {
+      const kill = vi.fn()
+      const shells: ReturnType<typeof controlledPty>[] = []
+      const manager = new TerminalManager(
+        { onOutput: () => {}, onExit: () => {} },
+        {
+          spawnPty: () => {
+            const shell = controlledPty({
+              kill: () => {
+                kill()
+                shell.emitExit(0)
+              },
+            })
+            shells.push(shell)
+            return shell
+          },
+          processes: { inspect: () => [], list: async () => [], signal: vi.fn() },
+        },
+      )
+      const address = 'workspace:' + JSON.stringify([owner, 'tab'])
+      const lost = manager.open(owner, process.cwd(), 80, 24, 'tab')
+      const otherOwner = manager.open('other', process.cwd(), 80, 24, 'tab')
+      const otherTab = manager.open(owner, process.cwd(), 80, 24, 'other')
+      try {
+        await manager.close(address)
+        await manager.close(address)
+        expect(kill).toHaveBeenCalledTimes(1)
+        expect(manager.status(lost).status).toBe('exited')
+        expect(manager.status(otherOwner).status).toBe('running')
+        expect(manager.status(otherTab).status).toBe('running')
+        expect(shells).toHaveLength(3)
+      } finally {
+        for (const shell of shells) shell.emitExit(0)
+      }
+    },
+  )
+
+  it('joins a workspace key close until the original PTY exits', async () => {
+    const kill = vi.fn()
+    const shell = controlledPty({ kill })
+    const manager = new TerminalManager(
+      { onOutput: () => {}, onExit: () => {} },
+      {
+        spawnPty: () => shell,
+        processes: { inspect: () => [], list: async () => [], signal: vi.fn() },
+      },
+    )
+    manager.open('owner', process.cwd(), 80, 24, 'tab')
+    const closing = manager.close('workspace:["owner","tab"]')
+    expect(manager.close('workspace:["owner","tab"]')).toBe(closing)
+    expect(kill).toHaveBeenCalledTimes(1)
+    shell.emitExit(0)
+    await closing
+  })
+
   it('retains bounded output and exit state for a reconnect without relaunching', () => {
     const pty = controlledPty()
     const spawn = vi.fn(() => pty)

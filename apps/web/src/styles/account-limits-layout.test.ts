@@ -2,15 +2,18 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 const css = readFileSync(new URL('./account-limits.css', import.meta.url), 'utf8')
+const cardCss = readFileSync(new URL('./account-card.css', import.meta.url), 'utf8')
 
-function rule(selector: string): string | undefined {
+function rule(selector: string, sheet = css): string | undefined {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return css.match(new RegExp(`(?:^|\\n)${escaped} \\{(?<body>[\\s\\S]*?)\\n\\}`))?.groups?.['body']
+  return sheet.match(new RegExp(`(?:^|\\n)${escaped} \\{(?<body>[\\s\\S]*?)\\n\\}`))?.groups?.[
+    'body'
+  ]
 }
 
 describe('account limits layout', () => {
   it('sets the limits in one soft scrolling well instead of ruled sections', () => {
-    const usage = rule('.account-menu__usage')
+    const usage = rule('.account-menu__usage', cardCss)
     expect(usage).toContain('gap: 14px')
     expect(usage).toContain('font-size: var(--t-xs)')
     expect(usage).toContain('border-radius: var(--r-lg)')
@@ -23,7 +26,9 @@ describe('account limits layout', () => {
     expect(usage).toContain('overflow-y: auto')
     expect(usage).toContain('overscroll-behavior: contain')
     expect(usage).toContain('min-height: 0')
-    expect(rule('.account-menu__usage:focus-visible')).toContain('outline: var(--focus-ring)')
+    expect(rule('.account-menu__usage:focus-visible', cardCss)).toContain(
+      'outline: var(--focus-ring)',
+    )
     // No hard rules between providers or under the list.
     expect(css).not.toMatch(/border-(?:top|bottom): 1px solid/)
     expect(css).not.toContain('.account-menu__source + .account-menu__source')

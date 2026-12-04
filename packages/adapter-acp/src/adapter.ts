@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
-import { mkdirSync, readFileSync, statSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -211,31 +212,36 @@ export type AcpPromptBlock = ContentBlock & { name?: string; size?: number }
  * which ACP requires every agent to accept ("Baseline agent functionality
  * requires support for ContentBlock::Text and ContentBlock::ResourceLink").
  */
-export function acpPromptContent(
+export async function acpPromptContent(
   text: string,
   attachments: string[] = [],
   images = false,
-): AcpPromptBlock[] {
-  return [
-    { type: 'text', text },
-    ...attachments.map((file): AcpPromptBlock => {
-      const mimeType = IMAGE_MIME_TYPES.get(path.extname(file).toLowerCase())
-      const uri = pathToFileURL(file).href
-      if (images && mimeType) {
-        return { type: 'image', data: readFileSync(file).toString('base64'), mimeType, uri }
-      }
-      // Stat it now so a vanished file fails before the turn opens, as an
-      // image read would.
-      const { size } = statSync(file)
-      return {
+  signal?: AbortSignal,
+): Promise<AcpPromptBlock[]> {
+  const blocks: AcpPromptBlock[] = [{ type: 'text', text }]
+  for (const file of attachments) {
+    signal?.throwIfAborted()
+    const mimeType = IMAGE_MIME_TYPES.get(path.extname(file).toLowerCase())
+    const uri = pathToFileURL(file).href
+    if (images && mimeType) {
+      blocks.push({
+        type: 'image',
+        data: await readFile(file, { encoding: 'base64', signal }),
+        mimeType,
+        uri,
+      })
+    } else {
+      const { size } = await stat(file)
+      blocks.push({
         type: 'resource_link',
         name: path.basename(file),
         uri,
         size,
         ...(mimeType ? { mimeType } : {}),
-      }
-    }),
-  ]
+      })
+    }
+  }
+  return blocks
 }
 
 export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
@@ -252,6 +258,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   readonly #argsFor: ((settings: AcpTurnSettings) => string[]) | undefined
   #settings: AcpTurnSettings
   #relaunching = false
+  #preparing: AbortController | undefined
   #rpc: AcpRpc | undefined
   #initialize: InitializeResult | undefined
   #sessionId: string | undefined
@@ -320,6 +327,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   }
 
   async startThread(workspacePath: string, options: AcpStartOptions = {}): Promise<Thread> {
+    this.#preparing?.abort()
     this.#setApproval(options.approval)
     this.#instructions = options.instructions
     this.#instructionsPending = Boolean(options.instructions)
@@ -369,6 +377,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     workspacePath: string,
     options: AcpStartOptions = {},
   ): Promise<Thread> {
+    this.#preparing?.abort()
     this.#setApproval(options.approval)
     this.#instructions = options.instructions
     this.#instructionsPending = false
@@ -406,7 +415,24 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     settings: AcpTurnSettings = {},
   ): Promise<string> {
     if (!this.#rpc || !this.#sessionId) throw new Error('session not started')
-    if (this.#activeTurn || this.#relaunching) throw new Error('ACP already has a running turn')
+    if (this.#activeTurn || this.#relaunching || this.#preparing)
+      throw new Error('ACP already has a running turn')
+    const reservation = new AbortController()
+    this.#preparing = reservation
+    try {
+      return await this.#sendPreparedTurn(threadId, text, attachments, settings, reservation)
+    } finally {
+      if (this.#preparing === reservation) this.#preparing = undefined
+    }
+  }
+
+  async #sendPreparedTurn(
+    threadId: string,
+    text: string,
+    attachments: string[],
+    settings: AcpTurnSettings,
+    reservation: AbortController,
+  ): Promise<string> {
     await this.#applySettings(settings)
     const rpc = this.#rpc
     if (!rpc || !this.#sessionId) throw new Error('session not started')
@@ -421,7 +447,20 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       : text
     // Read and validate attachments before opening the turn. A preparation
     // error must reject sendTurn without leaving a started turn orphaned.
-    const promptContent = acpPromptContent(prompt, attachments, this.#images)
+    const sessionId = this.#sessionId
+    const promptContent = await acpPromptContent(
+      prompt,
+      attachments,
+      this.#images,
+      reservation.signal,
+    )
+    if (
+      reservation.signal.aborted ||
+      this.#preparing !== reservation ||
+      rpc !== this.#rpc ||
+      sessionId !== this.#sessionId
+    )
+      throw new Error('ACP prompt preparation was interrupted')
 
     // The random suffix keeps turn ids from a resumed process distinct from
     // the persisted turns of the process it replaced — a bare counter reset
@@ -443,7 +482,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       .request(
         'session/prompt',
         {
-          sessionId: this.#sessionId,
+          sessionId,
           prompt: promptContent,
         },
         { result: PromptResultSchema },
@@ -464,6 +503,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   }
 
   async interrupt(): Promise<void> {
+    this.#preparing?.abort()
     if (!this.#rpc || !this.#sessionId) return
     // A notification, not a request: the agent acknowledges by resolving the
     // in-flight prompt with `cancelled`, not by replying to this.
@@ -579,6 +619,8 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   }
 
   dispose(): Promise<void> {
+    this.#preparing?.abort()
+    this.#preparing = undefined
     this.#clearTurn()
     const stopped = this.#rpc ? Promise.resolve(this.#rpc.dispose()) : this.#processStop
     this.#rpc = undefined

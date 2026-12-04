@@ -82,10 +82,8 @@ export function activityGroupAt(
 
 /**
  * Retains transcript-wide layout metadata while only the live answer's text
- * changes. The reducer replaces exactly one item per event and preserves every
- * other item identity, so an unchanged penultimate item proves the normal
- * streamed-tail path without walking the transcript. A history replacement or
- * an out-of-order update misses that proof and takes the full, safe rebuild.
+ * changes. Streamed frames keep the base items array by identity. A structural
+ * publication can materialize pending text and replace another row together.
  */
 export function createThreadProjector(): (
   items: Item[],
@@ -361,7 +359,7 @@ function presentTurnsRange(
         draft.latestAssistantOutputAt = item.createdAt
         if (draft.stopped ? Boolean(item.text?.trim()) : item.status === 'completed') {
           draft.answers.push({ item, index })
-          draft.workEntries.push({ item, index })
+          if (item.text?.trim()) draft.workEntries.push({ item, index })
         }
       }
     }
@@ -503,7 +501,6 @@ function isStartedAssistantTailTextUpdate(previous: Item[], next: Item[]): boole
   if (previous.length === 0 || previous.length !== next.length) return false
 
   const index = next.length - 1
-  if (index > 0 && previous[index - 1] !== next[index - 1]) return false
 
   const before = previous[index]
   const after = next[index]
@@ -525,7 +522,8 @@ function isStartedAssistantTailTextUpdate(previous: Item[], next: Item[]): boole
     after.path === before.path &&
     after.linesAdded === before.linesAdded &&
     after.linesRemoved === before.linesRemoved &&
-    after.text !== before.text
+    after.text !== before.text &&
+    previous.every((item, at) => at === index || item === next[at])
   )
 }
 

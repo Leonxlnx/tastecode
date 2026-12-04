@@ -1153,8 +1153,6 @@
 }
 
 .pr-metadata-menu {
-  --r-popup: var(--r-lg);
-
   width: min(310px, calc(100vw - 16px));
   min-width: min(310px, calc(100vw - 16px));
   max-height: min(390px, calc(100vh - 16px));

@@ -13,6 +13,7 @@ import {
   updateSessions,
   withoutDeletedSessions,
   withoutHiddenSessions,
+  withSessionEdits,
   withStoppingSessions,
 } from './project-store.js'
 
@@ -76,6 +77,48 @@ describe('deleted chats in a server list', () => {
     const snapshot = serverProjects(2, 2)
     expect(withoutDeletedSessions(snapshot, new Set())).toBe(snapshot)
     expect(withoutDeletedSessions(snapshot, new Set(['gone']))).toBe(snapshot)
+  })
+})
+
+describe('unsaved renames and pins in a server list', () => {
+  it('keeps the edited title and pin of a chat the list read before the edit', () => {
+    const snapshot = serverProjects(3, 3)
+    const edited = withSessionEdits(
+      snapshot,
+      new Map([
+        ['thread-1-0', { title: 'Renamed' }],
+        ['thread-1-2', { pinned: true }],
+        ['thread-2-1', { title: 'Both', pinned: true }],
+      ]),
+    )
+    expect(edited[0]).toBe(snapshot[0])
+    expect(edited[1]?.sessions.map(({ title, pinned }) => [title, pinned ?? false])).toEqual([
+      ['Renamed', false],
+      ['Thread 1-1', false],
+      ['Thread 1-2', true],
+    ])
+    expect(edited[1]?.sessions[1]).toBe(snapshot[1]?.sessions[1])
+    expect(edited[2]?.sessions[1]).toMatchObject({ title: 'Both', pinned: true })
+    // The reconciled sidebar shows the edits.
+    const reconciled = reconcileProjectList(projects(3, 3), edited, [], {})
+    expect(findSession(reconciled, 'thread-1-0')?.session.title).toBe('Renamed')
+    expect(findSession(reconciled, 'thread-1-2')?.session.pinned).toBe(true)
+  })
+
+  it('unpins a chat the list still has pinned', () => {
+    const snapshot = serverProjects(1, 2)
+    snapshot[0]!.sessions[0] = { ...snapshot[0]!.sessions[0]!, pinned: true }
+    const edited = withSessionEdits(snapshot, new Map([['thread-0-0', { pinned: false }]]))
+    expect(edited[0]?.sessions[0]?.pinned).toBe(false)
+  })
+
+  it('returns the same list when nothing is being saved or the list already agrees', () => {
+    const snapshot = serverProjects(2, 2)
+    expect(withSessionEdits(snapshot, new Map())).toBe(snapshot)
+    expect(withSessionEdits(snapshot, new Map([['gone', { title: 'Gone' }]]))).toBe(snapshot)
+    expect(
+      withSessionEdits(snapshot, new Map([['thread-0-1', { title: 'Thread 0-1', pinned: false }]])),
+    ).toBe(snapshot)
   })
 })
 
@@ -167,6 +210,60 @@ describe('chats waiting for Undo', () => {
     // A handful of id checks, not a new index of all 30,000 chats.
     expect(reads.count).toBeLessThanOrEqual(6)
   })
+
+  it.each([1, 64, 65, 256])(
+    'keeps the session index when %i chats of one project wait for Undo',
+    (hiddenCount) => {
+      // A project whose chats are deleted in bulk, next to a large one nobody touches.
+      const reads = { untouched: 0 }
+      const source = projects(1, 300)[0]!
+      const untouched: Project = {
+        path: '/untouched',
+        sessions: Array.from({ length: 2_000 }, (_, index) => {
+          const { id, ...rest } = session(`other-${index}`)
+          return Object.defineProperty(rest, 'id', {
+            enumerable: true,
+            get: () => {
+              reads.untouched += 1
+              return id
+            },
+          }) as Session
+        }),
+      }
+      const library = [source, untouched]
+      findSession(library, 'thread-0-0')
+
+      // The project menu queues its chats one after another: every prefix is shown once.
+      const hidden: string[] = []
+      let shown = library
+      for (let index = 0; index < hiddenCount; index += 1) {
+        hidden.push(`thread-0-${(index * 7) % 300}`)
+        shown = withoutHiddenSessions(library, hidden)
+      }
+      expect(shown[0]?.sessions).toHaveLength(300 - hiddenCount)
+      expect(shown[1]).toBe(untouched)
+
+      // The Inbox looks up the open chat, which is in the other project.
+      reads.untouched = 0
+      expect(findSession(shown, 'other-1500')?.session).toBe(untouched.sessions[1_500])
+      expect(reads.untouched).toBeLessThanOrEqual(2)
+
+      // The same after a status change in the other project.
+      const changed = updateSession(library, 'other-3', (entry) => ({ ...entry, unread: true }))
+      const next = withoutHiddenSessions(changed, hidden)
+      expect(next[0]).toBe(shown[0])
+      reads.untouched = 0
+      expect(findSession(next, 'other-1500')?.session).toBe(changed[1]!.sessions[1_500])
+      expect(reads.untouched).toBeLessThanOrEqual(2)
+
+      // Every answer is the one an index built from the shown list gives.
+      reads.untouched = Number.NEGATIVE_INFINITY
+      const rebuilt = [...next]
+      for (const id of [...source.sessions.map((entry) => entry.id), 'other-0', 'other-1999']) {
+        expect(findSession(next, id)?.session).toBe(findSession(rebuilt, id)?.session)
+      }
+    },
+  )
 
   it('answers every lookup as an index built from the shown list would', () => {
     /** A fresh array of the same projects has no index and builds one from scratch. */
