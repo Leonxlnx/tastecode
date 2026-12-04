@@ -3,23 +3,31 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   ACCENT_KEY,
   BACKDROP_KEY,
-  GLASS_KEY,
+  CODE_FONT_KEY,
+  DEFAULT_FONT_SIZE_PX,
+  FONT_SIZE_KEY,
+  MAX_FONT_SIZE_PX,
+  MIN_FONT_SIZE_PX,
   THEME_KEY,
   applyAccentPreference,
   applyBackdropPreference,
+  applyCodeFontPreference,
   applyFontPreference,
-  applyGlassPreference,
+  applyFontSizePreference,
   applyTheme,
+  codeFontFamilyStack,
   colorSchemeForTheme,
   fontFamilyFromPreference,
   fontPreferenceForFamily,
+  normalizeFontSizePx,
   readAccentPreference,
   readAppearancePreferences,
   appearanceKey,
   FONT_KEY,
   readBackdropPreference,
+  readCodeFontPreference,
   readFontPreference,
-  readGlassPreference,
+  readFontSizePreference,
   readThemePreference,
 } from './theme.js'
 
@@ -33,7 +41,11 @@ afterEach(() => {
   localStorage.clear()
   document.documentElement.removeAttribute('data-theme')
   document.documentElement.removeAttribute('data-font')
+  document.documentElement.removeAttribute('data-code-font')
+  document.documentElement.removeAttribute('data-font-size')
   document.documentElement.style.removeProperty('--font-ui')
+  document.documentElement.style.removeProperty('--font-mono')
+  document.documentElement.style.removeProperty('--font-size-scale')
   document.documentElement.classList.remove('dark')
   applyAccentPreference('neutral')
   applyBackdropPreference('default')
@@ -47,10 +59,9 @@ describe('preference readers', () => {
     localStorage.setItem(appearanceKey(FONT_KEY, 'light'), 'serif')
     localStorage.setItem(appearanceKey(ACCENT_KEY, 'dark'), '#abc')
     localStorage.setItem(appearanceKey(BACKDROP_KEY, 'light'), '#fff')
-    localStorage.setItem(appearanceKey(GLASS_KEY, 'dark'), '0')
     expect(readAppearancePreferences()).toEqual({
-      light: { font: 'serif', accent: 'ocean', backdrop: '#FFFFFF', glass: 35 },
-      dark: { font: 'inter', accent: '#AABBCC', backdrop: 'default', glass: 0 },
+      light: { font: 'serif', accent: 'ocean', backdrop: '#FFFFFF' },
+      dark: { font: 'inter', accent: '#AABBCC', backdrop: 'default' },
     })
   })
 
@@ -169,30 +180,64 @@ describe('font preference', () => {
   })
 })
 
-describe('glass preference', () => {
-  it('clamps to the readable 0-60 range and survives garbage', () => {
-    localStorage.setItem(GLASS_KEY, '95')
-    expect(readGlassPreference()).toBe(60)
-    localStorage.setItem(GLASS_KEY, '-10')
-    expect(readGlassPreference()).toBe(0)
-    localStorage.setItem(GLASS_KEY, 'opaque')
-    expect(readGlassPreference()).toBe(35)
-    localStorage.setItem(GLASS_KEY, '33.4')
-    expect(readGlassPreference()).toBe(33)
+describe('code font preference', () => {
+  it('defaults to geist-mono and rejects unknown or malformed stored values', () => {
+    expect(readCodeFontPreference()).toBe('geist-mono')
+    localStorage.setItem(CODE_FONT_KEY, 'unknown-mono')
+    expect(readCodeFontPreference()).toBe('geist-mono')
+    localStorage.setItem(CODE_FONT_KEY, 'local:Broken\nMono')
+    expect(readCodeFontPreference()).toBe('geist-mono')
   })
 
-  it('defaults to Medium when nothing is stored, and honors an explicit Off', () => {
-    localStorage.removeItem(GLASS_KEY)
-    expect(readGlassPreference()).toBe(35)
-    localStorage.setItem(GLASS_KEY, '0')
-    expect(readGlassPreference()).toBe(0)
+  it('reads built-in and local code fonts and applies or clears --font-mono', () => {
+    localStorage.setItem(CODE_FONT_KEY, 'system-mono')
+    expect(readCodeFontPreference()).toBe('system-mono')
+    expect(codeFontFamilyStack('system-mono')).toBe('var(--font-mono-system)')
+
+    localStorage.setItem(CODE_FONT_KEY, 'local:JetBrains Mono')
+    expect(readCodeFontPreference()).toBe('local:JetBrains Mono')
+
+    applyCodeFontPreference('local:JetBrains Mono')
+    expect(document.documentElement.dataset['codeFont']).toBe('local')
+    expect(document.documentElement.style.getPropertyValue('--font-mono')).toBe(
+      '"JetBrains Mono", ui-monospace, monospace',
+    )
+
+    applyCodeFontPreference('system-mono')
+    expect(document.documentElement.dataset['codeFont']).toBe('system-mono')
+    expect(document.documentElement.style.getPropertyValue('--font-mono')).toBe('')
+  })
+})
+
+describe('font size preference', () => {
+  it('defaults to 14.5px and rejects malformed stored values', () => {
+    expect(readFontSizePreference()).toBe(DEFAULT_FONT_SIZE_PX)
+    localStorage.setItem(FONT_SIZE_KEY, 'huge')
+    expect(readFontSizePreference()).toBe(DEFAULT_FONT_SIZE_PX)
+    localStorage.setItem(FONT_SIZE_KEY, '16px; color:red')
+    expect(readFontSizePreference()).toBe(DEFAULT_FONT_SIZE_PX)
   })
 
-  it('applies as a data flag plus a 0-1 custom property', () => {
-    applyGlassPreference(40)
-    expect(document.documentElement.dataset['glass']).toBe('on')
-    expect(document.documentElement.style.getPropertyValue('--rail-glass')).toBe('0.4')
-    applyGlassPreference(0)
-    expect(document.documentElement.dataset['glass']).toBe('off')
+  it('normalizes and clamps custom px values', () => {
+    expect(normalizeFontSizePx('16')).toBe(16)
+    expect(normalizeFontSizePx(' 13.5px ')).toBe(13.5)
+    expect(normalizeFontSizePx(4)).toBe(MIN_FONT_SIZE_PX)
+    expect(normalizeFontSizePx(99)).toBe(MAX_FONT_SIZE_PX)
+    expect(normalizeFontSizePx(15.26)).toBe(15.3)
+  })
+
+  it('applies a custom scale and clears it when returning to the default size', () => {
+    localStorage.setItem(FONT_SIZE_KEY, '16')
+    expect(readFontSizePreference()).toBe(16)
+
+    applyFontSizePreference(16)
+    expect(document.documentElement.dataset['fontSize']).toBe('custom')
+    expect(document.documentElement.style.getPropertyValue('--font-size-scale')).toBe(
+      String(16 / DEFAULT_FONT_SIZE_PX),
+    )
+
+    applyFontSizePreference(DEFAULT_FONT_SIZE_PX)
+    expect(document.documentElement.dataset['fontSize']).toBe('default')
+    expect(document.documentElement.style.getPropertyValue('--font-size-scale')).toBe('')
   })
 })

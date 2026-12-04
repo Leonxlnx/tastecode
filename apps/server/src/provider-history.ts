@@ -12,7 +12,7 @@ import type {
 } from '@harness/contracts'
 import { isBackgroundWorkspace } from './background-workspace.js'
 import { withoutCreatifyNote } from './creatify.js'
-import { Store, type ProviderHistoryListing } from './store.js'
+import { Store, type ProviderHistoryListing, type StoredThread } from './store.js'
 import { projectHistoryItems, withoutContinuationContext } from './side-chat.js'
 import {
   DESIGN_FOLLOW_UP_NOTICE,
@@ -25,6 +25,11 @@ type Source = {
   provider: ProviderId
   history: ProviderHistorySource
   forAccount?(accountHome: string): Promise<ProviderHistorySource>
+  /**
+   * False for a provider TasteCode cannot reopen a saved session of: a chat
+   * imported from it continues in a new session that is handed the conversation.
+   */
+  resumes?: boolean
 }
 type Imported = {
   provider: ProviderId
@@ -51,6 +56,16 @@ export class ProviderHistory {
   #listed = new Map<ProviderId, ProviderHistorySession[]>()
   /** Sources whose latest scan failed, so nobody waits on a listing that is not coming. */
   #listFailed = new Set<ProviderId>()
+  /**
+   * Chats with a turn running outside TasteCode (in the provider's CLI or app), with
+   * the fingerprint of the transcript last read for each, from the last `pollLive`.
+   */
+  #elsewhere = new Map<string, string>()
+  /** The turn still running in each such chat, as its local history names it. */
+  #openTurns = new Map<string, string>()
+  /** Live sessions no listing had, each of which asked for one refresh. */
+  #unlistedLive = new Set<string>()
+  #polling: Promise<string[]> | undefined
 
   constructor(
     private store: Store,
@@ -93,6 +108,84 @@ export class ProviderHistory {
     return this.#listFailed.has(provider) && !this.#listed.has(provider)
   }
 
+  /** Whether a turn of this chat runs outside TasteCode right now. */
+  runningElsewhere(threadId: string): boolean {
+    return this.#elsewhere.has(threadId) && !this.hooks.isBusy(threadId)
+  }
+
+  /**
+   * The turn of a chat that runs outside TasteCode. Its saved transcript has no end
+   * for it yet, so the reader ended it as interrupted; clients leave that end out.
+   */
+  openTurn(threadId: string): string | undefined {
+    return this.runningElsewhere(threadId) ? this.#openTurns.get(threadId) : undefined
+  }
+
+  /**
+   * Asks each source which of its sessions run outside TasteCode now, and reads
+   * the transcripts of those that started, grew or ended since the last poll.
+   * Resolves the chats whose running state or history changed.
+   */
+  pollLive(): Promise<string[]> {
+    if (this.#closed) return Promise.resolve([])
+    return (this.#polling ??= this.#pollLive().finally(() => {
+      this.#polling = undefined
+    }))
+  }
+
+  async #pollLive(): Promise<string[]> {
+    const next = new Map<string, string>()
+    let unlisted = false
+    await Promise.all(
+      this.sources.map(async ({ provider, history }) => {
+        if (!history.live) return
+        const sessions = await history.live().catch(() => [])
+        for (const { id, fingerprint } of sessions) {
+          const key = `${provider}:${history.resolveSessionId?.(id) ?? id}`
+          const entry = this.#entries.get(key)
+          if (!entry) {
+            // Started since the last listing: list again once to import it.
+            if (!this.#unlistedLive.has(key)) unlisted = true
+            this.#unlistedLive.add(key)
+            continue
+          }
+          if (entry.session.internal || !this.store.thread(entry.threadId)) continue
+          // TasteCode runs this turn itself; it is no outside run.
+          if (this.hooks.isBusy(entry.threadId)) continue
+          next.set(entry.threadId, fingerprint)
+        }
+      }),
+    )
+    if (this.#closed) return []
+    const changed = new Set<string>()
+    const reread = new Set<string>()
+    for (const [threadId, fingerprint] of next) {
+      const before = this.#elsewhere.get(threadId)
+      if (before === fingerprint) continue
+      if (before === undefined) changed.add(threadId)
+      reread.add(threadId)
+    }
+    for (const threadId of this.#elsewhere.keys()) {
+      if (next.has(threadId)) continue
+      // The turn ended: read its end, which the transcript now has.
+      changed.add(threadId)
+      reread.add(threadId)
+      this.#openTurns.delete(threadId)
+    }
+    this.#elsewhere = next
+    for (const threadId of reread) {
+      const entry = this.#byThread.get(threadId)
+      if (entry) entry.loadedRevision = null
+      try {
+        if (await this.load(threadId)) changed.add(threadId)
+      } catch {
+        // The next poll or read tries again.
+      }
+    }
+    if (unlisted) void this.refresh()
+    return [...changed]
+  }
+
   /** The providers that have a saved-session source. */
   providers(): ProviderId[] {
     return this.sources.map(({ provider }) => provider)
@@ -111,9 +204,9 @@ export class ProviderHistory {
     const source = this.sources.find((candidate) => candidate.provider === provider)
     const resolve = (id: string) => source?.history.resolveSessionId?.(id) ?? id
     const native = new Set(
-      this.store
-        .nativeProviderThreads(provider)
-        .map((thread) => resolve(thread.providerSessionId ?? thread.id)),
+      [...this.#sessionThreads(provider, resolve).entries()].flatMap(([id, thread]) =>
+        thread.id === `external:${provider}:${id}` ? [] : [id],
+      ),
     )
     const left = new Set(this.store.leftProviderSessions(provider).map(resolve))
     return listed.flatMap((session) => {
@@ -152,6 +245,8 @@ export class ProviderHistory {
         projectPath,
       )
       this.#internalWithoutCopy.delete(threadId)
+      if (this.sources.find((source) => source.provider === provider)?.resumes === false)
+        this.store.rearmThreadHandover(threadId)
     }
     if (session.approval && this.store.threadApproval(threadId) === undefined)
       this.store.setThreadApproval(threadId, session.approval)
@@ -236,6 +331,24 @@ export class ProviderHistory {
     if (this.#entries.get(key)?.threadId === threadId) this.#entries.delete(key)
   }
 
+  /**
+   * The chat each saved session belongs to: TasteCode's own chats by the session
+   * they run on, and imported chats that moved to a session of their own by it.
+   */
+  #sessionThreads(provider: ProviderId, resolve: (id: string) => string) {
+    const threads = new Map(
+      this.store.nativeProviderThreads(provider).map((thread) => {
+        const id = thread.providerSessionId ?? thread.id
+        return [resolve(id), thread] as const
+      }),
+    )
+    for (const thread of this.store.movedProviderThreads(provider)) {
+      const id = resolve(thread.providerSessionId!)
+      if (thread.id !== `external:${provider}:${id}` && !threads.has(id)) threads.set(id, thread)
+    }
+    return threads
+  }
+
   #remember(entry: Imported): void {
     const previous = this.#entries.get(`${entry.provider}:${entry.session.id}`)
     if (previous && previous.threadId !== entry.threadId) this.#byThread.delete(previous.threadId)
@@ -297,7 +410,7 @@ export class ProviderHistory {
   async #refresh(): Promise<boolean> {
     let anyChanged = false
     await Promise.all(
-      this.sources.map(async ({ provider, history }) => {
+      this.sources.map(async ({ provider, history, resumes }) => {
         try {
           const listing = this.#listing(provider)
           const sessions = await history.list(listing.options).then(
@@ -334,11 +447,9 @@ export class ProviderHistory {
           if (!sessions.length) return
           // Starting a provider and scanning its saved sessions can overlap. Resolve
           // ownership only after the scan, preferring native tasks over imported copies.
-          const nativeThreads = new Map(
-            this.store.nativeProviderThreads(provider).map((thread) => {
-              const id = thread.providerSessionId ?? thread.id
-              return [history.resolveSessionId?.(id) ?? id, thread]
-            }),
+          const nativeThreads = this.#sessionThreads(
+            provider,
+            (id) => history.resolveSessionId?.(id) ?? id,
           )
           // Sessions chats ran on before they moved to another provider.
           const left = new Set(
@@ -368,13 +479,32 @@ export class ProviderHistory {
               changed.push(threadId)
             }
           }
+          // TasteCode's own chats whose session the provider never reported to it: those
+          // of a provider it cannot reopen sessions of, whose adapters did not report one.
+          const listedIds = new Set(sessions.map((session) => session.id))
+          const unlinked = (
+            resumes === false ? this.store.nativeProviderThreads(provider) : []
+          ).filter(
+            (thread) =>
+              thread.providerSessionId === undefined &&
+              !listedIds.has(history.resolveSessionId?.(thread.id) ?? thread.id),
+          )
           this.store.batchLifecycleUpdates(() => {
             const folders = new ProjectFolders(this.store)
             for (const session of sessions) {
               if (session.internal || !session.id || left.has(session.id)) continue
               if (!path.isAbsolute(session.workspacePath) || !Number.isFinite(session.createdAt))
                 continue
-              const native = nativeThreads.get(session.id)
+              let native = nativeThreads.get(session.id)
+              if (!native && !this.#entries.has(`${provider}:${session.id}`)) {
+                native = unlinkedChat(unlinked, session, folders)
+                if (native) {
+                  // Linked from now on by the session, as a chat that reported it is.
+                  unlinked.splice(unlinked.indexOf(native), 1)
+                  this.store.setProviderSessionId(native.id, session.id)
+                  nativeThreads.set(session.id, native)
+                }
+              }
               // An isolated chat runs its provider in a private worktree, but
               // belongs to the project it was started from.
               const projectPath = folders.project(native?.projectPath ?? session.workspacePath)
@@ -422,6 +552,7 @@ export class ProviderHistory {
               if (!existing) {
                 this.store.addProviderThread(threadId, provider, session, projectPath)
                 this.#internalWithoutCopy.delete(threadId)
+                if (resumes === false) this.store.rearmThreadHandover(threadId)
               } else if (
                 (previous?.threadId === threadId &&
                   existing.title === previous.session.title &&
@@ -543,6 +674,11 @@ export class ProviderHistory {
           threadId,
           local,
         )
+        if (this.#elsewhere.has(threadId)) {
+          const open = lastOpenTurn(entries.map(({ event }) => event))
+          if (open) this.#openTurns.set(threadId, open)
+          else this.#openTurns.delete(threadId)
+        }
         const duplicate =
           duplicateId !== threadId &&
           this.store.thread(duplicateId) !== undefined &&
@@ -682,6 +818,55 @@ function folderIdentity(folder: string): string | undefined {
   } catch {
     return undefined
   }
+}
+
+/**
+ * The last turn, when its reader could only end it as interrupted: the saved
+ * transcript has no end for it, because it still runs elsewhere.
+ */
+function lastOpenTurn(events: DomainEvent[]): string | undefined {
+  let turn: string | undefined
+  let status: string | undefined
+  for (const event of events) {
+    if (event.type === 'turn.started') {
+      turn = event.turn.id
+      status = undefined
+    } else if (event.type === 'turn.completed' && event.turnId === turn) status = event.status
+  }
+  return turn !== undefined && (status === undefined || status === 'interrupted') ? turn : undefined
+}
+
+/** History without the end its reader gave a turn that still runs elsewhere. */
+export function withOpenTurn<T extends { event: DomainEvent }>(
+  events: T[],
+  turnId: string | undefined,
+): T[] {
+  if (turnId === undefined) return events
+  return events.filter(({ event }) => !(event.type === 'turn.completed' && event.turnId === turnId))
+}
+
+/** How close a chat's start and its saved session's first prompt are for one to be the other. */
+const UNLINKED_CHAT_MS = 2 * 60_000
+
+/**
+ * The chat TasteCode ran a saved session in, when the provider never told it the
+ * session's id (Antigravity before 2026-11-24): the chat of that provider in the
+ * same project that started closest to the session, within two minutes.
+ */
+function unlinkedChat(
+  chats: StoredThread[],
+  session: ProviderHistorySession,
+  folders: ProjectFolders,
+): StoredThread | undefined {
+  const project = folders.project(session.workspacePath)
+  let best: StoredThread | undefined
+  for (const chat of chats) {
+    if (project === undefined || chat.projectPath !== project) continue
+    const apart = Math.abs(chat.createdAt - session.createdAt)
+    if (apart > UNLINKED_CHAT_MS) continue
+    if (!best || apart < Math.abs(best.createdAt - session.createdAt)) best = chat
+  }
+  return best
 }
 
 function startedTurnIds(events: DomainEvent[]): Set<string> {
