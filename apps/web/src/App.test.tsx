@@ -14863,6 +14863,8 @@ describe('live sessions', () => {
         createdAt: 0,
       },
     })
+    // The started row is drawn with its own frame; the text below asks for the next one.
+    await drawnFrame()
     const frames: FrameRequestCallback[] = []
     const requestFrame = vi
       .spyOn(window, 'requestAnimationFrame')
@@ -15368,7 +15370,7 @@ describe('live sessions', () => {
     expect(document.activeElement).toBe(inboxSearch)
   })
 
-  it('flushes pending deltas before a completion event', async () => {
+  it('draws pending deltas and the completion behind them in one frame', async () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: /^New session,/ }))
     await screen.findByTestId('thread')
@@ -15388,7 +15390,12 @@ describe('live sessions', () => {
         createdAt: 0,
       },
     })
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
+    await drawnFrame()
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      frames.push(callback)
+      return frames.length
+    })
 
     emitThreadEvent('untouched-thread', {
       type: 'item.delta',
@@ -15408,7 +15415,58 @@ describe('live sessions', () => {
       },
     })
 
+    expect(frames).toHaveLength(1)
+    expect(screen.getByTestId('thread').textContent).not.toContain('Hello')
+    act(() => frames[0]?.(16))
     expect(screen.getByTestId('thread').textContent).toContain('Hello')
+  })
+
+  it('draws rows with the next frame, and at once with an event that changes the chat status', async () => {
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: /^New session,/ }))
+    await screen.findByTestId('thread')
+    emitThreadEvent('untouched-thread', {
+      type: 'turn.started',
+      turn: { id: 'turn-1', threadId: 'untouched-thread', status: 'running', createdAt: 0 },
+    })
+    await drawnFrame()
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      frames.push(callback)
+      return frames.length
+    })
+    const say = (id: string, text: string) =>
+      emitThreadEvent('untouched-thread', {
+        type: 'item.completed',
+        item: {
+          id,
+          turnId: 'turn-1',
+          type: 'message',
+          role: 'assistant',
+          status: 'completed',
+          text,
+          createdAt: 0,
+        },
+      })
+    const shown = () => screen.getByTestId('thread').textContent
+
+    say('item-1', 'Step one')
+    say('item-2', 'Step two')
+    expect(shown()).not.toContain('Step one')
+    expect(frames).toHaveLength(1)
+    act(() => frames[0]?.(16))
+    expect(shown()).toContain('Step one')
+    expect(shown()).toContain('Step two')
+
+    // The sidebar status and the transcript change in the same render.
+    say('item-3', 'Step three')
+    expect(shown()).not.toContain('Step three')
+    emitThreadEvent('untouched-thread', {
+      type: 'turn.completed',
+      turnId: 'turn-1',
+      status: 'completed',
+    })
+    expect(shown()).toContain('Step three')
   })
 
   it('does not replay a pending delta twice when history finishes loading', async () => {
@@ -15838,6 +15896,11 @@ function finishQueueAnimations() {
   )) {
     fireEvent.animationEnd(row)
   }
+}
+
+/** Lets the frame that draws the events sent so far run. */
+async function drawnFrame() {
+  await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
 }
 
 function emitThreadEvent(threadId: string, event: DomainEvent, seq?: number) {

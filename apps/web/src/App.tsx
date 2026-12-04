@@ -2664,6 +2664,13 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       const { threadId, event } = data
       const next = threadController.receive(data, isThreadCacheProtected)
       if (!next) return
+      // Tool steps wait for the frame. An event answered below with React state
+      // is drawn now, so one render shows both and never one without the other.
+      if (
+        affectsSessionStatus(event) ||
+        (event.type === 'item.completed' && event.item.notice?.kind === 'provider')
+      )
+        threadController.drawPending()
       // Every window that hears of a move shows the chat on its new provider.
       if (event.type === 'item.completed' && event.item.notice?.kind === 'provider') {
         const { provider, agent, accountId } = event.item.notice
@@ -6247,6 +6254,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   // Arrow Up in an empty composer takes the same path as the Edit action.
   const recallLastPrompt = useCallback(() => {
     if (!activeIdRef.current) return undefined
+    threadController.drawPending()
     const sent = lastSentPrompt(threadFrameStore.getStructureSnapshot())
     if (sent) editMessage(sent.text, sent.attachments)
     return sent?.text
@@ -8102,6 +8110,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const offerRequestId = switchOffered ? lastRequestId(thread.items) : undefined
   /** Sets the chat up to switch, with the request that failed back in the composer. */
   const switchAtLimit = (choice: ModelChoice) => {
+    threadController.drawPending()
     const shown = threadController.frames.getStructureSnapshot()
     // Checked before anything changes: a restore can drop the request and fail
     // another one under the same failure id, and a switch then would cancel
