@@ -722,11 +722,15 @@ describe('Requests from a background agent', () => {
     })
   })
 
-  it("shows a background agent's open question once after the turn ended", async () => {
+  it("leaves a background agent's open question alone when the turn completes", async () => {
     const { events, replay, canUseTool } = await session()
     void askQuestion(canUseTool())
     const [request] = questions(events)
     await replay([endTurn()])
+    // Clients keep questions through a completed turn. Asking again would rebuild the card
+    // and lose what the user already picked or typed in it.
+    expect(events.filter((event) => event.type === 'user_input.resolved')).toEqual([])
+    expect(questions(events)).toEqual([request])
     expect(events.reduce(reduce, emptyThread).userInputs).toEqual([request])
   })
 

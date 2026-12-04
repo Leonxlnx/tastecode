@@ -1658,7 +1658,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       this.#interruptRequested = false
       // A background agent runs on after the turn that started it, and so do its requests.
       this.#settlePending('Claude turn ended before the request was answered.', 'main')
-      this.#reannounceAgentRequests()
+      this.#reannounceAgentRequests(status)
       this.#clearStreamingState()
       return
     }
@@ -1753,7 +1753,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#clearStopDeadline()
     this.emit('event', { type: 'turn.completed', turnId, status })
     this.#activeTurnId = undefined
-    this.#reannounceAgentRequests()
+    this.#reannounceAgentRequests(status)
   }
 
   #onStreamEvent(message: Extract<SDKMessage, { type: 'stream_event' }>): void {
@@ -2016,13 +2016,17 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
    * Clients drop a chat's open requests when a turn ends (approvals) or fails (both), and a
    * Stop settles them for the user; a sub-agent's request stays open, so it is closed and
    * asked again under the same id. A pair, because a client appends a repeated request.
+   * Questions survive a completed turn in every client, and asking again would rebuild the
+   * card and lose what the user picked or typed, so they are sent again only after a failed
+   * or stopped one.
    */
-  #reannounceAgentRequests(): void {
+  #reannounceAgentRequests(status: 'completed' | 'failed' | 'interrupted'): void {
     for (const [id, pending] of this.#pendingApprovals) {
       if (pending.agentId === undefined) continue
       this.emit('event', { type: 'approval.resolved', id })
       this.emit('event', { type: 'approval.requested', request: pending.request })
     }
+    if (status === 'completed') return
     for (const [id, pending] of this.#pendingUserInputs) {
       if (pending.agentId === undefined) continue
       this.emit('event', { type: 'user_input.resolved', id })
