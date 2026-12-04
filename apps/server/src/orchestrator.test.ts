@@ -1345,11 +1345,12 @@ describe('idle thread runtime retention', () => {
     try {
       const thread = await orchestrator.startThread('codex', process.cwd())
       const session = sessions[0]!
+      const turnId = `${session.id}-turn`
       const question: DomainEvent = {
         type: 'user_input.requested',
         request: {
           id: 'late',
-          turnId: 'next',
+          turnId,
           questions: [
             {
               id: 'suite',
@@ -1365,14 +1366,14 @@ describe('idle thread runtime retention', () => {
         },
       }
       await orchestrator.submitTurn(thread.id, 'next')
-      session.emit(turnStarted(thread.id, 'next'))
+      session.emit(turnStarted(thread.id, turnId))
       // A background agent asks while the user's next turn runs, and the user stops that turn.
       session.emit(question)
       await orchestrator.interrupt(thread.id)
       expect(orchestrator.inboxStatus(thread.id)).not.toBe('input')
 
       // The stopped run ends; the agent's question is still open, so it is asked again.
-      session.emit({ type: 'turn.completed', turnId: 'next', status: 'interrupted' })
+      session.emit({ type: 'turn.completed', turnId, status: 'interrupted' })
       session.emit({ type: 'user_input.resolved', id: 'late' })
       session.emit(question)
       expect(orchestrator.inboxStatus(thread.id)).toBe('input')
