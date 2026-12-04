@@ -520,6 +520,21 @@ describe('TasteProfileStore', () => {
     expect(() => store.profile()).toThrow(/not a file/)
   })
 
+  it('says so and leaves no litter when the file cannot be replaced', () => {
+    const { store, directory } = open()
+    store.updateProject(projectA, 'Brand: teal.')
+    // A folder where the notes folder should be: nothing can be written under it.
+    rmSync(path.join(directory, PROJECT_DESIGN_DIRECTORY), { recursive: true })
+    writeFileSync(path.join(directory, PROJECT_DESIGN_DIRECTORY), 'in the way')
+    expect(() => store.updateProject(projectA, 'Brand: sand.')).toThrow(
+      /^Could not write shop-front-[0-9a-f]{16}\.md\. Close it in other programs and try again\.$/,
+    )
+    expect(store.rememberAboutProject(projectA, 'Uses Inter')).toEqual({
+      ok: false,
+      text: 'Could not save it. Continue without it.',
+    })
+  })
+
   it('clearing the text of a profile that never existed leaves no file behind', () => {
     const { store, directory } = open()
     store.updateProfile({ text: '' })

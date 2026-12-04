@@ -1,5 +1,13 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
@@ -533,10 +541,18 @@ export class TasteProfileStore {
     this.#cache.delete(file)
     // Nothing to keep and nothing on disk: an empty file would only be litter.
     if (!text && !existsSync(file)) return
-    mkdirSync(path.dirname(file), { recursive: true })
     const temporary = `${file}.${process.pid}.tmp`
-    writeFileSync(temporary, text, 'utf8')
-    renameSync(temporary, file)
+    try {
+      mkdirSync(path.dirname(file), { recursive: true })
+      writeFileSync(temporary, text, 'utf8')
+      renameSync(temporary, file)
+    } catch {
+      // On Windows a file another program holds open cannot be replaced.
+      rmSync(temporary, { force: true })
+      throw new Error(
+        `Could not write ${path.basename(file)}. Close it in other programs and try again.`,
+      )
+    }
   }
 
   #writeOwn(file: string, own: string): void {
