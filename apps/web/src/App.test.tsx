@@ -7484,6 +7484,40 @@ describe('new chats', () => {
     })
   })
 
+  it('keeps delete actions from queueing the provisional ID of a starting chat', async () => {
+    serverProjects[0]!.sessions = []
+    const request = transport.request.getMockImplementation()!
+    let release!: () => void
+    const start = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    transport.request.mockImplementation(async (method, params) => {
+      if (method === 'thread.start') await start
+      return request(method, params)
+    })
+    render(<App />)
+    await screen.findByPlaceholderText('Do anything')
+    submitTurn('Check the workspace')
+    await waitFor(() => expect(sidebarProps().activeSessionId).toMatch(/^pending:/))
+    const provisional = sidebarProps().activeSessionId!
+    fireEvent.contextMenu(treeChatRow('Check the workspace'))
+    const remove = await screen.findByRole('menuitem', { name: 'Delete chat' })
+    fireEvent.click(remove)
+    act(() => sidebarProps().onArchiveProject([provisional]))
+    expect(transport.request).not.toHaveBeenCalledWith('thread.unsavedWork', {
+      threadId: provisional,
+    })
+    expect((remove as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.keyDown(remove, { key: 'Escape' })
+    await act(async () => release())
+    await waitFor(() => expect(sidebarProps().activeSessionId).toBe('thread-1'))
+    act(() => sidebarProps().onDeleteSession('thread-1'))
+    const undo = await screen.findByRole('button', { name: 'Undo' })
+    expect(transport.request).toHaveBeenCalledWith('thread.unsavedWork', { threadId: 'thread-1' })
+    fireEvent.click(undo)
+    await waitFor(() => expect(sidebarProps().activeSessionId).toBe('thread-1'))
+  })
+
   it('keeps a title the user typed while the chat was starting', async () => {
     serverProjects = [
       { path: '/work/project', name: 'project', pinned: false, createdAt: 0, sessions: [] },
