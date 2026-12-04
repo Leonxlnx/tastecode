@@ -2,7 +2,7 @@ import type { DomainEvent } from '@harness/contracts'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
 
@@ -305,5 +305,27 @@ describe('durable history ownership', () => {
         commits: new Set(['a'.repeat(40), 'b'.repeat(40), 'c'.repeat(40)]),
       },
     ])
+  })
+
+  it('collects checkpoint references without reading saved undo event tails', () => {
+    const { store, root } = setup()
+    const seq = store.append('thread', message('first'))
+    store.addCheckpoint({ threadId: 'thread', seq, commit: 'a'.repeat(40), label: 'first' })
+    store.append('thread', message('x'.repeat(64 * 1024)))
+    store.saveRestoreUndo('thread', seq, 'c'.repeat(40))
+    const prepare = vi.spyOn(DatabaseSync.prototype, 'prepare')
+    try {
+      expect(store.checkpointReferences()).toEqual([
+        {
+          threadId: 'thread',
+          projectPath: root,
+          commits: new Set(['a'.repeat(40), 'c'.repeat(40)]),
+        },
+      ])
+      const queries = prepare.mock.calls.map(([sql]) => sql)
+      expect(queries.filter((sql) => /SELECT \*|events_json/.test(sql))).toEqual([])
+    } finally {
+      prepare.mockRestore()
+    }
   })
 })
