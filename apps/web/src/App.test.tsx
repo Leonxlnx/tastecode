@@ -2125,20 +2125,122 @@ describe('web client', () => {
     await waitFor(() => expect(composerProps().projectPath).toBe('/work/other'))
     expect(composerProps().newSession).toBe(true)
     expect(screen.queryByTestId('thread')).toBeNull()
-    // Even a stale list must not resurrect a removed project.
-    serverProjects.push({
-      path: '/work/project',
-      name: 'project',
-      pinned: false,
-      createdAt: 0,
-      sessions: [],
-    })
     await act(async () => release({ threadId: 'late-thread' }))
     act(() => setConnectionState('open'))
     await act(async () => Promise.resolve())
     expect(sidebarProps().projects.map((project) => project.path)).toEqual(['/work/other'])
     expect(rpcCount('thread.sendTurn')).toBe(0)
     expect(transport.request).toHaveBeenCalledWith('thread.close', { threadId: 'late-thread' })
+  })
+
+  describe('a project removed here and added back by another window', () => {
+    const other = { path: '/work/other', name: 'Other', pinned: false, createdAt: 1, sessions: [] }
+    const removedProject = (): TestServerProject => ({
+      path: '/work/project',
+      name: 'project',
+      pinned: false,
+      createdAt: 0,
+      sessions: [{ id: 'restored-thread', title: 'Restored chat' }],
+    })
+    /** Lists held back by the test, each answered with what the server listed when it was asked. */
+    function serveRemovals() {
+      const request = transport.request.getMockImplementation()!
+      const held: Array<() => void> = []
+      const hold = { lists: false, removal: undefined as (() => void) | undefined }
+      transport.request.mockImplementation((method, params) => {
+        if (method === 'projects.remove') {
+          const { path } = methods['projects.remove'].params.parse(params)
+          const remove = () => {
+            serverProjects = serverProjects.filter((project) => project.path !== path)
+          }
+          if (!hold.removal) {
+            remove()
+            return Promise.resolve({})
+          }
+          return new Promise((resolve) => {
+            hold.removal = () => {
+              remove()
+              resolve({})
+            }
+          })
+        }
+        if (method === 'projects.list' && hold.lists) {
+          const listed = { projects: contractValidServerProjects() }
+          return new Promise((resolve) => held.push(() => resolve(listed)))
+        }
+        return request(method, params)
+      })
+      return { held, hold }
+    }
+    const projectNames = () => sidebarProps().projects.map((project) => project.name)
+    const chatIds = () =>
+      sidebarProps().projects.flatMap((project) => project.sessions.map(({ id }) => id))
+    const anotherClientChangedProjects = async () => {
+      const listed = rpcCount('projects.list')
+      act(() => transport.listeners.get('projects.changed')?.({}))
+      await waitFor(() => expect(rpcCount('projects.list')).toBe(listed + 1))
+    }
+
+    beforeEach(() => {
+      serverProjects = [removedProject(), other]
+    })
+
+    it('shows the project and its chats again', async () => {
+      serveRemovals()
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('Restored chat') })
+      act(() => sidebarProps().onRemoveProject('/work/project'))
+      await waitFor(() => expect(rpcCount('projects.list')).toBe(2))
+      await waitFor(() => expect(projectNames()).toEqual(['Other']))
+
+      // The other window adds the same folder back; the server announces it.
+      serverProjects = [removedProject(), other]
+      await anotherClientChangedProjects()
+
+      await waitFor(() => expect(projectNames()).toEqual(['project', 'Other']))
+      expect(chatIds()).toEqual(['restored-thread'])
+    })
+
+    it('ignores a list read before the removal, then shows the project again', async () => {
+      const { held, hold } = serveRemovals()
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('Restored chat') })
+      // A list is read while the project still exists and is delayed on its way here.
+      hold.lists = true
+      await anotherClientChangedProjects()
+      hold.lists = false
+      act(() => sidebarProps().onRemoveProject('/work/project'))
+      await waitFor(() => expect(rpcCount('projects.list')).toBe(3))
+      await waitFor(() => expect(projectNames()).toEqual(['Other']))
+
+      await act(async () => held[0]!())
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+      expect(projectNames()).toEqual(['Other'])
+      expect(chatIds()).toEqual([])
+
+      serverProjects = [removedProject(), other]
+      await anotherClientChangedProjects()
+      await waitFor(() => expect(projectNames()).toEqual(['project', 'Other']))
+      expect(chatIds()).toEqual(['restored-thread'])
+    })
+
+    it('keeps the project out while its removal is still on its way', async () => {
+      const { hold } = serveRemovals()
+      hold.removal = () => undefined
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('Restored chat') })
+      act(() => sidebarProps().onRemoveProject('/work/project'))
+      expect(projectNames()).toEqual(['Other'])
+
+      // The server still lists it: the removal has not been answered.
+      await anotherClientChangedProjects()
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+      expect(projectNames()).toEqual(['Other'])
+
+      await act(async () => hold.removal!())
+      await waitFor(() => expect(rpcCount('projects.list')).toBe(3))
+      expect(projectNames()).toEqual(['Other'])
+    })
   })
 
   it.each(['select', 'send'] as const)('cancels a pending deletion on %s', async (activity) => {
@@ -7600,6 +7702,120 @@ describe('new chats', () => {
     expect(rpcCount('backgroundModel.generateTitle')).toBe(0)
   })
 
+  it.each(['first', 'second'] as const)(
+    'keeps the title and pin of a starting chat when another starts and the %s answers first',
+    async (answersFirst) => {
+      serverProjects = [
+        { path: '/work/project', name: 'project', pinned: false, createdAt: 0, sessions: [] },
+      ]
+      const request = transport.request.getMockImplementation()!
+      const starts: Array<() => void> = []
+      transport.request.mockImplementation(async (method: string, params: unknown) => {
+        if (method === 'thread.start') {
+          const id = `thread-${starts.length + 1}`
+          await new Promise<void>((resolve) => starts.push(resolve))
+          serverProjects[0]!.sessions.push({ id, title: 'New session', createdAt: 1 })
+          return { threadId: id }
+        }
+        if (method === 'thread.pin') {
+          const { threadId, pinned } = methods['thread.pin'].params.parse(params)
+          const session = serverProjects[0]!.sessions.find(({ id }) => id === threadId)
+          if (session) session.pinned = pinned
+          return {}
+        }
+        if (method === 'backgroundModel.generateTitle') return { title: '', applied: false }
+        return request(method, params)
+      })
+
+      render(<App />)
+      await screen.findByPlaceholderText('Do anything')
+      submitTurn('First prompt')
+      await waitFor(() => expect(sidebarProps().activeSessionId).toMatch(/^pending:/))
+      const first = sidebarProps().activeSessionId!
+      act(() => sidebarProps().onRenameSession(first, 'My notes'))
+      act(() => sidebarProps().onToggleSessionPin?.(first))
+
+      fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
+      submitTurn('Second prompt')
+      await waitFor(() => expect(starts).toHaveLength(2))
+      const second = sidebarProps().activeSessionId!
+      expect(second).not.toBe(first)
+
+      const order = answersFirst === 'first' ? [0, 1] : [1, 0]
+      for (const index of order) {
+        await act(async () => starts[index]!())
+        await waitFor(() => expect(rpcCount('thread.rename')).toBe(order.indexOf(index) + 1))
+      }
+
+      expect(transport.request).toHaveBeenCalledWith('thread.rename', {
+        threadId: 'thread-1',
+        title: 'My notes',
+      })
+      expect(transport.request).toHaveBeenCalledWith('thread.pin', {
+        threadId: 'thread-1',
+        pinned: true,
+      })
+      expect(transport.request).toHaveBeenCalledWith('thread.rename', {
+        threadId: 'thread-2',
+        title: 'Second prompt',
+      })
+      expect(rpcCount('thread.pin')).toBe(1)
+      // The authoritative list agrees with what the rows showed all along.
+      const listed = rpcCount('projects.list')
+      act(() => transport.listeners.get('providerHistory.changed')?.({ threadIds: [] }))
+      await waitFor(() => expect(rpcCount('projects.list')).toBeGreaterThan(listed))
+      await waitFor(() =>
+        expect(
+          sidebarProps()
+            .projects.flatMap((project) => project.sessions)
+            .map(({ id, title, pinned }) => ({ id, title, pinned: Boolean(pinned) }))
+            .sort((a, b) => a.id.localeCompare(b.id)),
+        ).toEqual([
+          { id: 'thread-1', title: 'My notes', pinned: true },
+          { id: 'thread-2', title: 'Second prompt', pinned: false },
+        ]),
+      )
+    },
+  )
+
+  it('renames and pins a chat that has its id while a later one is still starting', async () => {
+    serverProjects = [
+      { path: '/work/project', name: 'project', pinned: false, createdAt: 0, sessions: [] },
+    ]
+    const request = transport.request.getMockImplementation()!
+    const starts: Array<() => void> = []
+    transport.request.mockImplementation(async (method: string, params: unknown) => {
+      if (method !== 'thread.start') return request(method, params)
+      const id = `thread-${starts.length + 1}`
+      await new Promise<void>((resolve) => starts.push(resolve))
+      serverProjects[0]!.sessions.push({ id, title: 'New session', createdAt: 1 })
+      return { threadId: id }
+    })
+
+    render(<App />)
+    await screen.findByPlaceholderText('Do anything')
+    submitTurn('First prompt')
+    await waitFor(() => expect(starts).toHaveLength(1))
+    await act(async () => starts[0]!())
+    await waitFor(() => expect(sidebarProps().activeSessionId).toBe('thread-1'))
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
+    submitTurn('Second prompt')
+    await waitFor(() => expect(starts).toHaveLength(2))
+
+    act(() => sidebarProps().onRenameSession('thread-1', 'Settled name'))
+    act(() => sidebarProps().onToggleSessionPin?.('thread-1'))
+    await waitFor(() =>
+      expect(transport.request).toHaveBeenCalledWith('thread.rename', {
+        threadId: 'thread-1',
+        title: 'Settled name',
+      }),
+    )
+    expect(transport.request).toHaveBeenCalledWith('thread.pin', {
+      threadId: 'thread-1',
+      pinned: true,
+    })
+  })
+
   it('keeps a starting chat in the header across a project-list refresh', async () => {
     serverProjects = [
       { path: '/work/project', name: 'project', pinned: false, createdAt: 0, sessions: [] },
@@ -7640,6 +7856,88 @@ describe('new chats', () => {
     await act(async () => releaseStart?.())
     await waitFor(() => expect(header().sessionId).toBe('thread-1'))
     expect(sidebarProps().projects[0]?.sessions.map(({ id }) => id)).toEqual(['thread-1'])
+  })
+
+  it('lists a starting chat once while a permission change made during the start is saved', async () => {
+    serverProjects = [
+      { path: '/work/project', name: 'project', pinned: false, createdAt: 0, sessions: [] },
+    ]
+    const request = transport.request.getMockImplementation()!
+    let releaseStart!: () => void
+    let releaseApproval!: () => void
+    const startGate = new Promise<void>((resolve) => (releaseStart = resolve))
+    const approvalGate = new Promise<void>((resolve) => (releaseApproval = resolve))
+    transport.request.mockImplementation(async (method: string, params: unknown) => {
+      // The server records the chat at once; its reply is what the test holds.
+      const result = request(method, params)
+      if (method === 'thread.start') await startGate
+      if (method === 'thread.setApproval') await approvalGate
+      return result
+    })
+    const listedIds = () =>
+      sidebarProps().projects.flatMap((project) => project.sessions.map(({ id }) => id))
+    const refresh = async () => {
+      const listed = rpcCount('projects.list')
+      act(() => transport.listeners.get('providerHistory.changed')?.({ threadIds: [] }))
+      await waitFor(() => expect(rpcCount('projects.list')).toBe(listed + 1))
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+    }
+
+    render(<App />)
+    await screen.findByPlaceholderText('Do anything')
+    submitTurn('Investigate flaky checkout cleanup')
+    await waitFor(() => expect(sidebarProps().activeSessionId).toMatch(/^pending:/))
+    const provisional = sidebarProps().activeSessionId!
+    act(() =>
+      composerProps().onApprovalChange(composerProps().approval === 'full' ? 'ask' : 'full'),
+    )
+    await act(async () => releaseStart())
+    await waitFor(() => expect(rpcCount('thread.setApproval')).toBe(1))
+
+    // The start has answered, the permission is on its way, and another client's chat arrives.
+    serverProjects[0]!.sessions.push({ id: 'other-chat', title: 'Another chat', createdAt: 2 })
+    await refresh()
+    expect(listedIds()).toEqual([provisional, 'other-chat'])
+    expect(sessionTitles()).toEqual(['Investigate flaky checkout cleanup', 'Another chat'])
+
+    await act(async () => releaseApproval())
+    await waitFor(() => expect(sidebarProps().activeSessionId).toBe('thread-1'))
+    await refresh()
+    expect(listedIds()).toEqual(['thread-1', 'other-chat'])
+  })
+
+  it('lists a chat once after a permission change made during its start is refused', async () => {
+    serverProjects = [
+      { path: '/work/project', name: 'project', pinned: false, createdAt: 0, sessions: [] },
+    ]
+    const request = transport.request.getMockImplementation()!
+    let releaseStart!: () => void
+    const startGate = new Promise<void>((resolve) => (releaseStart = resolve))
+    transport.request.mockImplementation(async (method: string, params: unknown) => {
+      if (method === 'thread.setApproval') throw new Error('access refused')
+      const result = request(method, params)
+      if (method === 'thread.start') await startGate
+      return result
+    })
+
+    render(<App />)
+    await screen.findByPlaceholderText('Do anything')
+    submitTurn('Investigate flaky checkout cleanup')
+    await waitFor(() => expect(sidebarProps().activeSessionId).toMatch(/^pending:/))
+    act(() =>
+      composerProps().onApprovalChange(composerProps().approval === 'full' ? 'ask' : 'full'),
+    )
+    await act(async () => releaseStart())
+    await waitFor(() => expect(sidebarProps().activeSessionId).toBe('thread-1'))
+    expect(rpcCount('thread.setApproval')).toBe(1)
+
+    const listed = rpcCount('projects.list')
+    act(() => transport.listeners.get('providerHistory.changed')?.({ threadIds: [] }))
+    await waitFor(() => expect(rpcCount('projects.list')).toBeGreaterThan(listed))
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(
+      sidebarProps().projects.flatMap((project) => project.sessions.map(({ id }) => id)),
+    ).toEqual(['thread-1'])
   })
 
   it('does not load server history when a chat that is still starting is selected', async () => {
@@ -10615,6 +10913,103 @@ describe('new chats', () => {
     })
   })
 
+  describe('Undo during a project-wide delete', () => {
+    /** Unsaved-work checks answered by the test, by chat. */
+    function holdChecks(...held: string[]) {
+      const request = transport.request.getMockImplementation()!
+      const answer = new Map<string, () => void>()
+      transport.request.mockImplementation((method, params) => {
+        if (method !== 'thread.unsavedWork') return request(method, params)
+        const { threadId } = methods[method].params.parse(params)
+        if (!held.includes(threadId)) return request(method, params)
+        return new Promise((resolve) =>
+          answer.set(threadId, () => resolve({ isolated: false, uncommitted: false })),
+        )
+      })
+      return answer
+    }
+    /** Runs the ten-second Undo window in one. */
+    function shortUndoWindow() {
+      const nativeTimeout = globalThis.setTimeout
+      vi.spyOn(globalThis, 'setTimeout').mockImplementation(
+        (...args: Parameters<typeof setTimeout>) => {
+          if (args[1] === 10_000) args[1] = 1_000
+          return nativeTimeout(...args)
+        },
+      )
+      return () => act(async () => new Promise((resolve) => nativeTimeout(resolve, 1_050)))
+    }
+    const chat = (id: string, title: string) => ({ id, title, running: false })
+    const deleted = () =>
+      transport.request.mock.calls
+        .filter(([method]) => method === 'thread.delete')
+        .map(([, params]) => (params as { threadId: string }).threadId)
+
+    beforeEach(() => {
+      serverProjects = [
+        serverProject('/work/project', 'project', [
+          chat('x', 'X chat'),
+          chat('y', 'Y chat'),
+          chat('z', 'Z chat'),
+        ]),
+      ]
+    })
+
+    it('keeps the chats that were still being checked', async () => {
+      const afterUndoWindow = shortUndoWindow()
+      const answer = holdChecks('y')
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('X chat') })
+
+      act(() => sidebarProps().onArchiveProject(['x', 'y', 'z']))
+      fireEvent.click(await screen.findByRole('button', { name: 'Undo' }))
+      expect(await screen.findByRole('button', { name: chatRowName('X chat') })).toBeTruthy()
+      await act(async () => answer.get('y')!())
+      await afterUndoWindow()
+
+      expect(screen.queryByText('Chat deleted')).toBeNull()
+      expect(sessionTitles()).toEqual(['X chat', 'Y chat', 'Z chat'])
+      expect(deleted()).toEqual([])
+      expect(rpcCount('thread.unsavedWork')).toBe(2)
+    })
+
+    it('deletes every chat when Undo is not pressed', async () => {
+      const afterUndoWindow = shortUndoWindow()
+      const answer = holdChecks('y')
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('X chat') })
+
+      act(() => sidebarProps().onArchiveProject(['x', 'y', 'z']))
+      await screen.findByRole('button', { name: 'Undo' })
+      await act(async () => answer.get('y')!())
+      await waitFor(() => expect(sessionTitles()).toEqual([]))
+      await afterUndoWindow()
+
+      await waitFor(() => expect(deleted().sort()).toEqual(['x', 'y', 'z']))
+    })
+
+    it('leaves a later, separate delete alone', async () => {
+      const afterUndoWindow = shortUndoWindow()
+      const answer = holdChecks('y', 'z')
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('X chat') })
+
+      // A project-wide delete of one chat is undone; the chat deleted on its own meanwhile
+      // was not part of it and still goes.
+      act(() => sidebarProps().onArchiveProject(['x', 'y']))
+      await screen.findByRole('button', { name: 'Undo' })
+      act(() => sidebarProps().onDeleteSession('z'))
+      fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+      await act(async () => answer.get('z')!())
+      await act(async () => answer.get('y')!())
+      await waitFor(() => expect(sessionTitles()).toEqual(['X chat', 'Y chat']))
+      await afterUndoWindow()
+
+      await waitFor(() => expect(deleted()).toEqual(['z']))
+      expect(sessionTitles()).toEqual(['X chat', 'Y chat'])
+    })
+  })
+
   it('persists chat pinning from the sidebar menu', async () => {
     serverProjects = [
       {
@@ -10711,6 +11106,123 @@ describe('new chats', () => {
       }
     },
   )
+
+  describe('a chat list read before a rename or pin', () => {
+    /** Lists and saves the test answers itself. A list answers with what the server had when asked. */
+    function holdReplies() {
+      const request = transport.request.getMockImplementation()!
+      const hold = { lists: false }
+      const lists: Array<() => void> = []
+      const saves: Array<{ method: string; answer: () => void; refuse: () => void }> = []
+      transport.request.mockImplementation((method, params) => {
+        if (method === 'projects.list' && hold.lists) {
+          const listed = { projects: contractValidServerProjects() }
+          return new Promise((resolve) => lists.push(() => resolve(listed)))
+        }
+        if (method === 'thread.rename' || method === 'thread.pin') {
+          return new Promise((resolve, reject) =>
+            saves.push({
+              method,
+              answer: () => {
+                const edit = params as { threadId: string; title?: string; pinned?: boolean }
+                for (const session of serverProjects[0]!.sessions) {
+                  if (session.id !== edit.threadId) continue
+                  if (edit.title !== undefined) session.title = edit.title
+                  if (edit.pinned !== undefined) session.pinned = edit.pinned
+                }
+                resolve({})
+              },
+              refuse: () => reject(new Error('Save was refused')),
+            }),
+          )
+        }
+        return request(method, params)
+      })
+      return { hold, lists, saves }
+    }
+    const rows = () =>
+      sidebarProps()
+        .projects.flatMap((project) => project.sessions)
+        .map(({ id, title, pinned }) => `${id}: ${title}${pinned ? ' (pinned)' : ''}`)
+    const askForList = async () => {
+      const listed = rpcCount('projects.list')
+      act(() => transport.listeners.get('providerHistory.changed')?.({ threadIds: [] }))
+      await waitFor(() => expect(rpcCount('projects.list')).toBe(listed + 1))
+    }
+    const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+
+    beforeEach(() => {
+      serverProjects = [
+        serverProject('/work/project', 'project', [
+          { id: 'x', title: 'Old title' },
+          { id: 'y', title: 'Other chat' },
+        ]),
+      ]
+    })
+
+    it('keeps the new title and pin when it arrives while they are being saved', async () => {
+      const { hold, lists, saves } = holdReplies()
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('Old title') })
+      hold.lists = true
+      await askForList()
+      hold.lists = false
+
+      act(() => sidebarProps().onRenameSession('x', 'New title'))
+      act(() => sidebarProps().onToggleSessionPin?.('y'))
+      expect(rows()).toEqual(['x: New title', 'y: Other chat (pinned)'])
+      await act(async () => lists[0]!())
+      await settle()
+      expect(rows()).toEqual(['x: New title', 'y: Other chat (pinned)'])
+
+      // Saved: the server's own list says the same from here on.
+      await act(async () => saves.forEach((save) => save.answer()))
+      await askForList()
+      await settle()
+      expect(rows()).toEqual(['x: New title', 'y: Other chat (pinned)'])
+      // With nothing being saved any more, a change made elsewhere shows.
+      serverProjects[0]!.sessions[0]!.title = 'Renamed elsewhere'
+      serverProjects[0]!.sessions[1]!.pinned = false
+      await askForList()
+      await waitFor(() => expect(rows()).toEqual(['x: Renamed elsewhere', 'y: Other chat']))
+    })
+
+    it('goes back to the saved title and pin only when the save is refused', async () => {
+      const { hold, lists, saves } = holdReplies()
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('Old title') })
+      hold.lists = true
+      await askForList()
+      hold.lists = false
+
+      act(() => sidebarProps().onRenameSession('x', 'New title'))
+      act(() => sidebarProps().onToggleSessionPin?.('y'))
+      await act(async () => lists[0]!())
+      await settle()
+      expect(rows()).toEqual(['x: New title', 'y: Other chat (pinned)'])
+
+      await act(async () => saves.forEach((save) => save.refuse()))
+      await waitFor(() => expect(rows()).toEqual(['x: Old title', 'y: Other chat']))
+      expect(await screen.findAllByText('Save was refused')).not.toHaveLength(0)
+    })
+
+    it('does not replace a newer list that arrived first', async () => {
+      const { hold, lists } = holdReplies()
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('Old title') })
+      hold.lists = true
+      await askForList()
+      hold.lists = false
+      // Another client renames the chat; the list asked for afterwards arrives first.
+      serverProjects[0]!.sessions[0]!.title = 'Renamed elsewhere'
+      await askForList()
+      await waitFor(() => expect(rows()).toEqual(['x: Renamed elsewhere', 'y: Other chat']))
+
+      await act(async () => lists[0]!())
+      await settle()
+      expect(rows()).toEqual(['x: Renamed elsewhere', 'y: Other chat'])
+    })
+  })
 
   it('shows changed files before restoring and offers undo afterwards', async () => {
     serverProjects = [
@@ -13231,6 +13743,62 @@ describe('sidebar chat ordering', () => {
     })
   })
 
+  it('keeps the chat order a second window saved for another project', async () => {
+    serverProjects = [
+      serverProject('/work/p', 'P', [
+        { id: 'p1', title: 'P one' },
+        { id: 'p2', title: 'P two' },
+      ]),
+      serverProject('/work/q', 'Q', [
+        { id: 'q1', title: 'Q one' },
+        { id: 'q2', title: 'Q two' },
+      ]),
+    ]
+    const saved = () =>
+      SessionOrderSchema.parse(
+        JSON.parse(localStorage.getItem('harness.sessionOrder.dragged') ?? '{}'),
+      )
+    const drop = async (view: HTMLElement, project: string, source: string, target: string) => {
+      // Only the project in front starts unfolded.
+      await within(view).findByRole('button', { name: chatRowName('P one') })
+      if (!within(view).queryByRole('button', { name: chatRowName(source) }))
+        fireEvent.click(within(view).getByRole('button', { name: project }))
+      const row = async (title: string) =>
+        (await within(view).findByRole('button', { name: chatRowName(title) })).closest('li')!
+      dragRow(await row(source), await row(target), 'before')
+    }
+    const listed = () =>
+      sidebarProps().projects.map((project) => project.sessions.map(({ id }) => id))
+
+    // Two windows of one app share the saved order and nothing else.
+    const first = render(<App />)
+    const second = render(<App />)
+    await drop(first.container, 'P', 'P two', 'P one')
+    await waitFor(() => expect(saved()).toEqual({ '/work/p': ['p2', 'p1'] }))
+    await drop(second.container, 'Q', 'Q two', 'Q one')
+
+    await waitFor(() =>
+      expect(saved()).toEqual({ '/work/p': ['p2', 'p1'], '/work/q': ['q2', 'q1'] }),
+    )
+    // A status change keeps the order and writes nothing.
+    emitThreadEvent('q1', {
+      type: 'turn.started',
+      turn: { id: 'turn-q', threadId: 'q1', status: 'running', createdAt: 1 },
+    })
+    expect(saved()).toEqual({ '/work/p': ['p2', 'p1'], '/work/q': ['q2', 'q1'] })
+
+    // A window opened later lists both projects as they were arranged.
+    cleanup()
+    shellRenders.sidebar.mockClear()
+    const later = render(<App />)
+    await within(later.container).findByRole('button', { name: chatRowName('P two') })
+    expect(listed()).toEqual([
+      ['p2', 'p1'],
+      ['q2', 'q1'],
+    ])
+    expect(saved()).toEqual({ '/work/p': ['p2', 'p1'], '/work/q': ['q2', 'q1'] })
+  })
+
   it('drops a chat exactly where it was dropped beside a done chat', async () => {
     serverProjects = [
       serverProject('/work/project', 'project', [
@@ -13323,6 +13891,41 @@ describe('sidebar chat ordering', () => {
     await step('ArrowDown', 'oldest')
     await step('ArrowDown', 'settled')
     await step('ArrowUp', 'oldest')
+  })
+
+  it('moves to the next chat in the order the rail shows while a Stop is on its way', async () => {
+    serverProjects = [
+      serverProject('/work/one', 'One', [
+        { id: 'x', title: 'X chat' },
+        { id: 'y', title: 'Y chat' },
+        { id: 'z', title: 'Z chat' },
+      ]),
+    ]
+    const request = transport.request.getMockImplementation()!
+    transport.request.mockImplementation((method: string, params: unknown) =>
+      method === 'thread.interrupt' ? new Promise(() => {}) : request(method, params),
+    )
+    const step = async (key: 'ArrowDown' | 'ArrowUp', expected: string) => {
+      fireEvent.keyDown(window, { key, metaKey: true, altKey: true })
+      await waitFor(() => expect(sidebarProps().activeSessionId).toBe(expected))
+    }
+
+    render(<App />)
+
+    fireEvent.click(await waitFor(() => treeChatRow('X chat')))
+    await waitFor(() => expect(sidebarProps().activeSessionId).toBe('x'))
+    startTurn('x', 'turn-x')
+    startTurn('y', 'turn-y')
+    expect(sessionTitles()).toEqual(['X chat', 'Y chat', 'Z chat'])
+
+    // The stopped chat joins the idle chats at once, below the one still working.
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(rpcCount('thread.interrupt')).toBe(1)
+    expect(sessionTitles()).toEqual(['Y chat', 'X chat', 'Z chat'])
+
+    await step('ArrowDown', 'z')
+    await step('ArrowUp', 'x')
+    await step('ArrowUp', 'y')
   })
 
   it('keeps chats imported later from another provider in date order', async () => {

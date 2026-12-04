@@ -15,17 +15,25 @@ type CachedProjectOrder = {
  * Project state uses structural copies, so an ordinary status change replaces
  * one session array. Rechecking only that array avoids rebuilding and
  * serializing every chat id in a large workspace for an order that is stable.
+ *
+ * The saved record is shared by every window of the app, and each window passes
+ * only the projects it reordered. `saved` reads what is stored at the moment of
+ * the write: a project this window did not just change keeps the order stored
+ * for it, so two windows ordering different projects keep both. Only a project
+ * that left this window's list is dropped.
  */
 export function createSessionOrderSerializer(): (
   projects: ReadonlyArray<SessionOrderProject>,
+  saved?: () => Readonly<Record<string, readonly string[]>>,
 ) => string | undefined {
   const cache = new Map<string, CachedProjectOrder>()
   let generation = 0
   let initialized = false
 
-  return (projects) => {
+  return (projects, saved) => {
     generation += 1
     let changed = !initialized
+    const written = new Set<string>()
 
     for (const project of projects) {
       const current = cache.get(project.path)
@@ -43,20 +51,32 @@ export function createSessionOrderSerializer(): (
         ids: project.sessions.map((session) => session.id),
         seen: generation,
       })
+      written.add(project.path)
       changed = true
     }
 
+    const dropped = new Set<string>()
     for (const [path, project] of cache) {
       if (project.seen === generation) continue
       cache.delete(path)
+      dropped.add(path)
       changed = true
     }
 
     if (!changed) return undefined
     initialized = true
-    return JSON.stringify(
-      Object.fromEntries(projects.map((project) => [project.path, cache.get(project.path)!.ids])),
-    )
+    const order = new Map<string, readonly string[]>()
+    if (saved) {
+      for (const [path, ids] of Object.entries(saved())) {
+        if (!dropped.has(path)) order.set(path, ids)
+      }
+    }
+    for (const project of projects) {
+      if (written.has(project.path) || !order.has(project.path)) {
+        order.set(project.path, cache.get(project.path)!.ids)
+      }
+    }
+    return JSON.stringify(Object.fromEntries(order))
   }
 }
 

@@ -10,6 +10,9 @@ import { InvalidHistoryCursorError } from './history-page.js'
 import { PHONE_ACCESS_UNAVAILABLE } from './phone-access.js'
 import { generateNoiseKeyPair, NoiseInitiator, type NoiseSession } from './phone-noise.js'
 import { startServer } from './server.js'
+import type { Store } from './store.js'
+
+type ThreadRunFlag = Parameters<Store['markThreadThisRun']>[1]
 
 const state = vi.hoisted(() => ({
   servers: [] as WebSocketServer[],
@@ -83,6 +86,8 @@ vi.mock('./credentials.js', () => ({
 vi.mock('@harness/proc/desktop-path', () => ({ applyDesktopPath: () => undefined }))
 vi.mock('./store.js', () => ({
   Store: class {
+    #runFlags = new Map<string, Partial<Record<ThreadRunFlag, true>>>()
+
     providerExecutablePaths() {
       return {}
     }
@@ -92,6 +97,12 @@ vi.mock('./store.js', () => ({
     }
     thread(id: string) {
       return state.threads.get(id)
+    }
+    markThreadThisRun(id: string, flag: ThreadRunFlag) {
+      if (this.thread(id)) this.#runFlags.set(id, { ...this.#runFlags.get(id), [flag]: true })
+    }
+    threadMarkedThisRun(id: string, flag: ThreadRunFlag) {
+      return this.#runFlags.get(id)?.[flag] === true
     }
     usageSummary() {
       const none = {
@@ -169,13 +180,17 @@ vi.mock('./store.js', () => ({
       state.renamed.push(threadId)
     }
     beginThreadDelete(threadId: string, options?: { keepSessionOut?: boolean }) {
+      state.threads.delete(threadId)
+      this.#runFlags.delete(threadId)
       state.handled.push(`store.beginThreadDelete(${threadId}, ${JSON.stringify(options)})`)
     }
     async finishThreadDeletes() {
       state.deletesFinished.push([...state.handled])
       if (state.finishDeletesError) throw state.finishDeletesError
     }
-    close() {}
+    close() {
+      this.#runFlags.clear()
+    }
   },
 }))
 vi.mock('./orchestrator.js', () => ({
@@ -1463,6 +1478,7 @@ describe('unavailable provider history', () => {
   const sent = { id: 'request', result: { queued: false, turnId: 'turn' } }
 
   it('keeps every other chat working when one provider source cannot load', async () => {
+    state.threads.set('local', { projectPath: '/work', provider: 'codex' })
     state.failGrokHistory = true
     state.historyPage.mockResolvedValue(opened.result)
     const { port } = await listen()
@@ -1487,6 +1503,7 @@ describe('unavailable provider history', () => {
   })
 
   it('opens a local chat before the startup history scan finishes', async () => {
+    state.threads.set('local', { projectPath: '/work', provider: 'codex' })
     let finishScan!: () => void
     state.historyRefresh = new Promise((resolve) => (finishScan = resolve))
     state.historyChanged.add('local')
@@ -1525,6 +1542,7 @@ describe('unavailable provider history', () => {
     }
   })
   it('fails only imported chats when the history service cannot start', async () => {
+    state.threads.set('local', { projectPath: '/work', provider: 'codex' })
     state.failHistoryService = true
     state.historyPage.mockResolvedValue(opened.result)
     const { port } = await listen()
@@ -1550,6 +1568,7 @@ describe('chat history during the first provider scan', () => {
   const opened = { events: [], page: { olderCursor: null, snapshotSeq: 0 } }
 
   it('answers a native chat before the scan ends and imports it right after', async () => {
+    state.threads.set('local', { projectPath: '/work', provider: 'codex' })
     let finishScan!: () => void
     state.historyRefresh = new Promise<void>((resolve) => {
       finishScan = resolve
@@ -1723,6 +1742,7 @@ describe('chat history during the first provider scan', () => {
   })
 
   it('imports before reading once the scan is done, as before', async () => {
+    state.threads.set('local', { projectPath: '/work', provider: 'codex' })
     state.historyPage.mockResolvedValue(opened)
     const { port } = await listen()
     await askForProjects(port)
