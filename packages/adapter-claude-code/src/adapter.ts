@@ -124,6 +124,67 @@ const TaskUpdateResultSchema = z.object({
     .optional(),
 })
 
+/** A wake-up the agent scheduled holds its process when due within this, never longer. */
+const WAKE_HOLD_MS = 60 * 60_000
+/** A wake-up past its time is waited for this long, then taken as gone. */
+const WAKE_GRACE_MS = 2 * 60_000
+const DAY_MS = 24 * 60 * 60_000
+const WAKE_TOOLS = new Set(['ScheduleWakeup', 'CronCreate', 'CronDelete'])
+const ScheduleWakeupResultSchema = z.object({
+  scheduledFor: z.number().optional(),
+  stopped: z.boolean().optional(),
+})
+const CronCreateResultSchema = z.object({
+  id: z.string().min(1),
+  nextFireAt: z.number().optional(),
+})
+const CronDeleteResultSchema = z.object({
+  id: z.string().optional(),
+  endedLoopWakeup: z.boolean().optional(),
+})
+const CronDeleteInputSchema = z.object({ id: z.string() })
+
+/**
+ * What a call did to the session's wake-ups, read from its structured result, never guessed
+ * from its input: `ScheduleWakeup` sets the dynamic loop's next one (`scheduledFor`) or ends
+ * the loop (`stopped`); `CronCreate` adds a scheduled task's next fire (`nextFireAt`, which
+ * newer CLIs report: SDK 0.3.325 types it, 0.3.296 does not); `CronDelete` drops one, and
+ * the loop's with it when it says so. A time of `undefined` is a wake-up gone.
+ */
+function claudeWakeChanges(
+  name: string,
+  input: unknown,
+  result: unknown,
+): Array<[string, number | undefined]> {
+  const time = (value: number | undefined) =>
+    value !== undefined && Number.isFinite(value) && value > 0 ? value : undefined
+  if (name === 'ScheduleWakeup') {
+    const parsed = ScheduleWakeupResultSchema.safeParse(result)
+    if (!parsed.success) return []
+    if (parsed.data.stopped === true) return [['loop', undefined]]
+    const at = time(parsed.data.scheduledFor)
+    return at === undefined ? [] : [['loop', at]]
+  }
+  if (name === 'CronCreate') {
+    const parsed = CronCreateResultSchema.safeParse(result)
+    return parsed.success ? [[`cron:${parsed.data.id}`, time(parsed.data.nextFireAt)]] : []
+  }
+  if (name === 'CronDelete') {
+    const parsed = CronDeleteResultSchema.safeParse(result)
+    const id =
+      (parsed.success ? parsed.data.id : undefined) ||
+      CronDeleteInputSchema.safeParse(input).data?.id
+    if (!id) return []
+    return parsed.success && parsed.data.endedLoopWakeup === true
+      ? [
+          [`cron:${id}`, undefined],
+          ['loop', undefined],
+        ]
+      : [[`cron:${id}`, undefined]]
+  }
+  return []
+}
+
 type ClaudeTask = {
   id: string
   subject: string
@@ -668,6 +729,16 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   readonly #subagents = new ClaudeSubagents((event) => this.emit('event', event))
   /** The process still runs background work that reports by starting a turn of its own. */
   #backgroundWork = false
+  /**
+   * Wake-ups the agent scheduled in this process (`loop`, `cron:<id>`), by epoch ms. Claude
+   * Code keeps them in the process: an in-memory cron "dies when this Claude session ends".
+   */
+  readonly #wakes = new Map<string, number>()
+  /** A wake-up is due within the hour, so the process holds work. */
+  #wakeHeld = false
+  #wakeTimer: ReturnType<typeof setTimeout> | undefined
+  /** ScheduleWakeup, CronCreate and CronDelete calls awaiting their result, by tool_use id. */
+  readonly #pendingWakeTools = new Map<string, { name: string; input: unknown }>()
   #tasks: ClaudeTask[] = []
   readonly #pendingTaskTools = new Map<string, PendingTaskTool>()
 
@@ -952,7 +1023,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       this.#log(`Could not close Claude: ${error instanceof Error ? error.message : String(error)}`)
     }
     this.#subagents.endSession()
-    this.#setBackgroundWork(false)
+    this.#endBackgroundWork()
     this.#settlePending('Claude turn was stopped.')
     this.emit('disconnected')
   }
@@ -1138,13 +1209,78 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
    * now would lose both; `backgroundWorkChanged` follows each change.
    */
   hasBackgroundWork(): boolean {
-    return this.#backgroundWork
+    return this.#backgroundWork || this.#wakeHeld
   }
 
   #setBackgroundWork(running: boolean): void {
-    if (this.#backgroundWork === running) return
-    this.#backgroundWork = running
-    this.emit('backgroundWorkChanged')
+    this.#changeBackgroundWork(() => {
+      this.#backgroundWork = running
+    })
+  }
+
+  /** The process ended, and with it its background work and the wake-ups it scheduled. */
+  #endBackgroundWork(): void {
+    this.#changeBackgroundWork(() => {
+      this.#backgroundWork = false
+      this.#wakes.clear()
+      clearTimeout(this.#wakeTimer)
+      this.#wakeTimer = undefined
+      this.#wakeHeld = false
+    })
+  }
+
+  #changeBackgroundWork(change: () => void): void {
+    const before = this.hasBackgroundWork()
+    change()
+    if (this.hasBackgroundWork() !== before) this.emit('backgroundWorkChanged')
+  }
+
+  /**
+   * A wake-up due within the hour holds the process, as Sable does: ending it would end the
+   * loop without a word. One timer moves the hold: it starts once the next wake-up is that
+   * near and ends WAKE_GRACE_MS past its time, unless the run it started scheduled another.
+   */
+  #holdForWakes(): void {
+    clearTimeout(this.#wakeTimer)
+    this.#wakeTimer = undefined
+    const now = Date.now()
+    let next: number | undefined
+    for (const [key, at] of this.#wakes) {
+      if (at + WAKE_GRACE_MS <= now) this.#wakes.delete(key)
+      else next = Math.min(next ?? at, at)
+    }
+    const held = next !== undefined && next - now <= WAKE_HOLD_MS
+    if (next !== undefined) {
+      const changeAt = held ? next + WAKE_GRACE_MS : next - WAKE_HOLD_MS
+      // A one-shot task can be months away, past what a timer can wait: look again daily.
+      this.#wakeTimer = setTimeout(() => this.#holdForWakes(), Math.min(changeAt - now, DAY_MS))
+      this.#wakeTimer.unref?.()
+    }
+    this.#changeBackgroundWork(() => {
+      this.#wakeHeld = held
+    })
+  }
+
+  #applyWakeResult(event: ClaudeEvent): void {
+    if (this.#pendingWakeTools.size === 0) return
+    const results = (event.message?.content ?? []).filter((block) => block.type === 'tool_result')
+    const block = results.length === 1 ? results[0] : undefined
+    const call = block?.tool_use_id ? this.#pendingWakeTools.get(block.tool_use_id) : undefined
+    if (!block?.tool_use_id || !call) return
+    this.#pendingWakeTools.delete(block.tool_use_id)
+    if (block.is_error) return
+    const changes = claudeWakeChanges(call.name, call.input, event.tool_use_result)
+    if (changes.length === 0) return
+    for (const [key, at] of changes) {
+      this.#wakes.delete(key)
+      if (at !== undefined) this.#wakes.set(key, at)
+    }
+    // A chat that schedules many keeps the newest few.
+    for (const key of this.#wakes.keys()) {
+      if (this.#wakes.size <= 32) break
+      this.#wakes.delete(key)
+    }
+    this.#holdForWakes()
   }
 
   /** Commands and skills this session runs when a message starts with `/name`. */
@@ -1201,7 +1337,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#query = undefined
     this.#completeStreamingItems('failed', 'interrupted')
     this.#subagents.endSession()
-    this.#setBackgroundWork(false)
+    this.#endBackgroundWork()
     this.#activeTurnId = undefined
     this.#clearStreamingState()
     this.#options = {}
@@ -1457,9 +1593,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#promptQueue = undefined
     this.#query = undefined
     this.#clearStreamingState()
-    // Background agents run inside the closed process.
+    // Background agents and scheduled wake-ups run inside the closed process.
     this.#subagents.endSession()
-    this.#setBackgroundWork(false)
+    this.#endBackgroundWork()
     try {
       // An unused session has no transcript yet, so it must keep --session-id.
       await this.#startQuery(this.#resumeOnRestart ? this.#sessionId : undefined, options)
@@ -1503,7 +1639,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         this.#promptQueue?.close()
         this.#promptQueue = undefined
         this.#subagents.endSession()
-        this.#setBackgroundWork(false)
+        this.#endBackgroundWork()
         this.#settlePending('Claude session disconnected.')
         if (!this.#disposed) this.emit('disconnected')
       }
@@ -1562,6 +1698,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
           : event
       this.#emitDomainEvents(toDomainEvents(filtered, turnId, this.#toolCalls))
       noteClaudeTaskTools(this.#pendingTaskTools, event)
+      for (const block of event.message?.content ?? []) {
+        if (block.type === 'tool_use' && block.id && block.name && WAKE_TOOLS.has(block.name))
+          this.#pendingWakeTools.set(block.id, { name: block.name, input: block.input })
+      }
       this.#emitTodoPlan(event)
       return
     }
@@ -1579,6 +1719,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       }
       this.#emitDomainEvents(toDomainEvents(parsed.data, this.#activeTurnId, this.#toolCalls))
       this.#applyTaskResult(parsed.data)
+      this.#applyWakeResult(parsed.data)
       return
     }
 
@@ -2021,6 +2162,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#toolCalls.clear()
     this.#streamedMessageIds.clear()
     this.#pendingTaskTools.clear()
+    this.#pendingWakeTools.clear()
   }
 
   #completeStreamingItems(status: 'completed' | 'failed', ended: SubagentState = status): void {
