@@ -275,7 +275,7 @@ describe('sidebar theme CSS', () => {
       /\.proj__sessions:not\(\.proj__sessions--virtual\) > \.sessrow\.is-active \{[^}]*height:/s,
     )
     expect(appCss).toMatch(
-      /\.sessrow\.is-active \{[^}]*--sess-bg: color-mix\(in srgb, var\(--surface-2\) 75%, var\(--bg-rail-tint\)\);[^}]*box-shadow: none;/s,
+      /\.sessrow\.is-active \{[^}]*--sess-bg: color-mix\(in srgb, var\(--surface-3\) 80%, var\(--bg-rail-tint\)\);[^}]*box-shadow: none;/s,
     )
   })
 

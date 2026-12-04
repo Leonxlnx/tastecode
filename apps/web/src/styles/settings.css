@@ -29,7 +29,7 @@
   --set-raised-shadow: none;
   /* The rail's own tokens (app.css), so its rows read as the sidebar's. */
   --rail-text: #e8e8e8;
-  --rail-raised: color-mix(in srgb, var(--surface-2) 75%, var(--bg-rail-tint));
+  --rail-raised: color-mix(in srgb, var(--surface-3) 80%, var(--bg-rail-tint));
 
   position: fixed;
   inset: 0;
