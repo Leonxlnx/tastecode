@@ -16,6 +16,7 @@ import {
   DESIGN_PHASE_NOTICE,
   designPhaseLanguageReminder,
   designPhaseNotice,
+  lostTasksNotice,
   DESIGN_FOLLOW_UP_NOTICE,
   RESTORE_CONTEXT_NOTICE,
 } from './provider-session.js'
@@ -2335,6 +2336,16 @@ describe('a chat that ran in TasteCode before it was imported', () => {
       ['user', words],
       ['assistant', 'pineapple'],
     ])
+  })
+
+  it('hides the lost background tasks notice on import and matches the local echo', () => {
+    const note = lostTasksNotice(['Read "notes"\n\nagain'])
+    const prompt = RESTORE_CONTEXT_NOTICE + note + unreadResults + words
+    expect(imported(prompt)[0]).toEqual(['user', words])
+    expect(shown('local-thread', turn('native', prompt, 'Done'), typed(words))).toEqual([])
+    const ownWords =
+      lostTasksNotice(['my build']).replace('"my build"', 'my build') + 'Please check it.'
+    expect(imported(ownWords)[0]).toEqual(['user', ownWords])
   })
 
   it('takes off a restore notice and unread sub-agent results in front', () => {

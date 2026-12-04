@@ -1,6 +1,22 @@
 import type { DomainEvent, Thread } from '@harness/contracts'
 import type { AgentSession } from './adapters.js'
 
+const LOST_TASKS_START = 'The previous agent process ended while running '
+const LOST_TASKS_END =
+  ' in the background. No completion report will arrive. Check their status and restart any that still need to run.'
+
+export function lostTasksNotice(tasks: readonly string[]): string {
+  const labels = tasks.map((task) => JSON.stringify(task)).join(', ')
+  return `${LOST_TASKS_START}${labels}${LOST_TASKS_END}\n\n`
+}
+
+/** Native history holds the agent-facing prompt. Only unwrap the complete generated paragraph. */
+export function withoutLostTasksNotice(text: string): string {
+  if (!text.startsWith(LOST_TASKS_START + '"')) return text
+  const end = text.indexOf('\n\n')
+  return end >= 0 && text.endsWith('"' + LOST_TASKS_END, end) ? text.slice(end + 2) : text
+}
+
 export const RESTORE_CONTEXT_NOTICE =
   'TasteCode restored the conversation and workspace to a saved checkpoint (or undid a restore). Your provider memory may still include turns that are no longer part of this conversation. Treat those later turns as superseded, inspect the current files, and follow the request below rather than continuing removed work.\n\n'
 
