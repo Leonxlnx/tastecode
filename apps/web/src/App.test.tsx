@@ -7510,6 +7510,120 @@ describe('new chats', () => {
     expect(rpcCount('backgroundModel.generateTitle')).toBe(0)
   })
 
+  it.each(['first', 'second'] as const)(
+    'keeps the title and pin of a starting chat when another starts and the %s answers first',
+    async (answersFirst) => {
+      serverProjects = [
+        { path: '/work/project', name: 'project', pinned: false, createdAt: 0, sessions: [] },
+      ]
+      const request = transport.request.getMockImplementation()!
+      const starts: Array<() => void> = []
+      transport.request.mockImplementation(async (method: string, params: unknown) => {
+        if (method === 'thread.start') {
+          const id = `thread-${starts.length + 1}`
+          await new Promise<void>((resolve) => starts.push(resolve))
+          serverProjects[0]!.sessions.push({ id, title: 'New session', createdAt: 1 })
+          return { threadId: id }
+        }
+        if (method === 'thread.pin') {
+          const { threadId, pinned } = methods['thread.pin'].params.parse(params)
+          const session = serverProjects[0]!.sessions.find(({ id }) => id === threadId)
+          if (session) session.pinned = pinned
+          return {}
+        }
+        if (method === 'backgroundModel.generateTitle') return { title: '', applied: false }
+        return request(method, params)
+      })
+
+      render(<App />)
+      await screen.findByPlaceholderText('Do anything')
+      submitTurn('First prompt')
+      await waitFor(() => expect(sidebarProps().activeSessionId).toMatch(/^pending:/))
+      const first = sidebarProps().activeSessionId!
+      act(() => sidebarProps().onRenameSession(first, 'My notes'))
+      act(() => sidebarProps().onToggleSessionPin?.(first))
+
+      fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
+      submitTurn('Second prompt')
+      await waitFor(() => expect(starts).toHaveLength(2))
+      const second = sidebarProps().activeSessionId!
+      expect(second).not.toBe(first)
+
+      const order = answersFirst === 'first' ? [0, 1] : [1, 0]
+      for (const index of order) {
+        await act(async () => starts[index]!())
+        await waitFor(() => expect(rpcCount('thread.rename')).toBe(order.indexOf(index) + 1))
+      }
+
+      expect(transport.request).toHaveBeenCalledWith('thread.rename', {
+        threadId: 'thread-1',
+        title: 'My notes',
+      })
+      expect(transport.request).toHaveBeenCalledWith('thread.pin', {
+        threadId: 'thread-1',
+        pinned: true,
+      })
+      expect(transport.request).toHaveBeenCalledWith('thread.rename', {
+        threadId: 'thread-2',
+        title: 'Second prompt',
+      })
+      expect(rpcCount('thread.pin')).toBe(1)
+      // The authoritative list agrees with what the rows showed all along.
+      const listed = rpcCount('projects.list')
+      act(() => transport.listeners.get('providerHistory.changed')?.({ threadIds: [] }))
+      await waitFor(() => expect(rpcCount('projects.list')).toBeGreaterThan(listed))
+      await waitFor(() =>
+        expect(
+          sidebarProps()
+            .projects.flatMap((project) => project.sessions)
+            .map(({ id, title, pinned }) => ({ id, title, pinned: Boolean(pinned) }))
+            .sort((a, b) => a.id.localeCompare(b.id)),
+        ).toEqual([
+          { id: 'thread-1', title: 'My notes', pinned: true },
+          { id: 'thread-2', title: 'Second prompt', pinned: false },
+        ]),
+      )
+    },
+  )
+
+  it('renames and pins a chat that has its id while a later one is still starting', async () => {
+    serverProjects = [
+      { path: '/work/project', name: 'project', pinned: false, createdAt: 0, sessions: [] },
+    ]
+    const request = transport.request.getMockImplementation()!
+    const starts: Array<() => void> = []
+    transport.request.mockImplementation(async (method: string, params: unknown) => {
+      if (method !== 'thread.start') return request(method, params)
+      const id = `thread-${starts.length + 1}`
+      await new Promise<void>((resolve) => starts.push(resolve))
+      serverProjects[0]!.sessions.push({ id, title: 'New session', createdAt: 1 })
+      return { threadId: id }
+    })
+
+    render(<App />)
+    await screen.findByPlaceholderText('Do anything')
+    submitTurn('First prompt')
+    await waitFor(() => expect(starts).toHaveLength(1))
+    await act(async () => starts[0]!())
+    await waitFor(() => expect(sidebarProps().activeSessionId).toBe('thread-1'))
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
+    submitTurn('Second prompt')
+    await waitFor(() => expect(starts).toHaveLength(2))
+
+    act(() => sidebarProps().onRenameSession('thread-1', 'Settled name'))
+    act(() => sidebarProps().onToggleSessionPin?.('thread-1'))
+    await waitFor(() =>
+      expect(transport.request).toHaveBeenCalledWith('thread.rename', {
+        threadId: 'thread-1',
+        title: 'Settled name',
+      }),
+    )
+    expect(transport.request).toHaveBeenCalledWith('thread.pin', {
+      threadId: 'thread-1',
+      pinned: true,
+    })
+  })
+
   it('keeps a starting chat in the header across a project-list refresh', async () => {
     serverProjects = [
       { path: '/work/project', name: 'project', pinned: false, createdAt: 0, sessions: [] },
