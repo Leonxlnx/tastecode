@@ -19,16 +19,20 @@ describe('startup CSS budget', () => {
   it('keeps thread and design styles out of the startup entry point', () => {
     const main = readSource('../main.tsx')
     const markdown = readSource('../ui/Markdown.tsx')
-    const completedMarkdown = readSource('../ui/CompletedMarkdown.tsx')
+    const richMarkdown = readSource('../ui/RichMarkdown.tsx')
+    const math = readSource('../ui/CompletedMarkdown.tsx')
     const designBeam = readSource('../ui/DesignBeam.tsx')
 
     expect(main).not.toContain('streamdown/styles.css')
     expect(main).not.toContain('design-beam.css')
     expect(markdown).toContain("import('./CompletedMarkdown.js')")
+    expect(markdown).toContain("import('./RichMarkdown.js')")
+    expect(richMarkdown).not.toContain('katex.min.css')
+    expect(math).toContain("import 'katex/dist/katex.min.css'")
     expect(markdown).not.toContain('streamdown/styles.css')
     expect(markdown).not.toContain("from 'streamdown'")
-    expect(completedMarkdown).toContain("import 'streamdown/styles.css'")
-    expect(completedMarkdown).toContain("from 'streamdown'")
+    expect(richMarkdown).toContain("import 'streamdown/styles.css'")
+    expect(richMarkdown).toContain("from 'streamdown'")
     expect(designBeam).toContain("import('../styles/design-beam.css')")
   })
 
@@ -135,14 +139,33 @@ describe('startup CSS budget', () => {
     }
   })
 
-  it('warms account limits at startup without adding them to the main bundle', () => {
+  it('ships the cold account menu well, note and fade with the sidebar', () => {
+    const card = readSource('./account-card.css')
+    const limits = readSource('./account-limits.css')
+    expect(readSource('../ui/Sidebar.tsx')).toContain("import '../styles/account-card.css'")
+    for (const rule of [
+      '.account-menu__usage {',
+      '.account-menu__usage:focus-visible {',
+      '.account-menu__usage-note {',
+      '@property --usage-fade {',
+      '@keyframes account-usage-fade {',
+    ]) {
+      expect(card).toContain(rule)
+      expect(limits).not.toContain(rule)
+    }
+  })
+
+  it('keeps account limits behind the account trigger', () => {
     const sidebar = readSource('../ui/Sidebar.tsx')
     const limits = readSource('../ui/AccountLimits.tsx')
 
     expect(sidebar).toMatch(/accountLimitsPromise \?\?= import\('\.\/AccountLimits\.js'\)/)
     expect(sidebar).toContain('resolvedAccountLimits = module.AccountLimits')
     expect(sidebar).toContain('resolvedAccountLimits ?? AccountLimits')
-    expect(sidebar).toContain('void loadAccountLimits()')
+    expect(sidebar).toContain(
+      'onTriggerIntent={props.usageStates ? prepareAccountLimits : undefined}',
+    )
+    expect(readSource('../ui/usage/usage-sheets.ts')).not.toContain('AccountLimits.js')
     expect(sidebar).not.toContain('import { AccountLimits')
     expect(limits).toContain("import '../styles/account-limits.css'")
   })

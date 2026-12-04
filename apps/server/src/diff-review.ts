@@ -92,7 +92,8 @@ async function parseDiff(
   store?: DecisionReader,
 ): Promise<ParsedDiff> {
   const root = canonicalCheckoutRoot(repoPath)
-  const scope = path.relative(root, realpathSync(repoPath)) || '.'
+  // Git's top-level literal pathspecs use '/' even on Windows.
+  const scope = path.relative(root, realpathSync(repoPath)).split(path.sep).join('/') || '.'
   // Before the first commit, changes are shown against the empty tree.
   const snapshotFrom = await snapshotBase(root)
   const base = snapshotFrom.head ?? snapshotFrom.tree

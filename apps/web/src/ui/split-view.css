@@ -77,7 +77,7 @@
 
 /* The chat open beside the active one: the active row's fill, no active bar. */
 .sessrow.is-beside {
-  --sess-bg: color-mix(in srgb, var(--surface-2) 75%, var(--bg-rail-tint));
+  --sess-bg: color-mix(in srgb, var(--surface-3) 80%, var(--bg-rail-tint));
 }
 
 :root[data-theme='light'] .sessrow.is-beside {
