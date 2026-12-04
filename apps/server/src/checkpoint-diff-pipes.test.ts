@@ -1,11 +1,17 @@
 import childProcess, { type ChildProcess } from 'node:child_process'
 import { EventEmitter } from 'node:events'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
+import os from 'node:os'
+import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import v8 from 'node:v8'
 import vm from 'node:vm'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { spawnOwned } from '@harness/proc/kill'
 import { gitOutputWithin } from './checkpoint.js'
+
+vi.mock('@harness/proc/kill', { spy: true })
 
 function runningGit() {
   const child = Object.assign(new EventEmitter(), {
@@ -114,4 +120,70 @@ it('keeps no more than the limit of a longer output while Git still writes', asy
   expect(await read).toEqual({ length: 96 * 1024 * 1024 })
   // 96 MiB went through; keeping it to measure it afterwards would hold all of it.
   expect(held).toBeLessThan(16 * 1024 * 1024)
+})
+
+it('keeps the processes Git started until its output closes', async () => {
+  const child = runningGit()
+  const read = gitOutputWithin(process.cwd(), ['diff'], 100, 25)
+  exit(child, 0)
+  child.stdout.end()
+  child.stderr.end()
+  child.emit('close', 0, null)
+  await read
+  // Stopping the group when Git exits would cut off output a helper still writes.
+  expect(spawnOwned).toHaveBeenCalledWith(
+    'git',
+    ['diff'],
+    expect.objectContaining({ keepGroupAfterExit: true }),
+  )
+})
+
+const FIRST_HUNK = 'diff --git a/one b/one\n'
+const SECOND_HUNK = 'diff --git a/two b/two\nGIT binary patch\n\n'
+
+describe.skipIf(process.platform === 'win32')('a Git whose helper writes after it exits', () => {
+  const directories: string[] = []
+  const savedPath = process.env.PATH
+  afterEach(() => {
+    process.env.PATH = savedPath
+    delete process.env.HARNESS_TEST_HELPER_DELAY
+    for (const directory of directories.splice(0))
+      rmSync(directory, { recursive: true, force: true })
+  })
+
+  /** A `git` on PATH that writes one hunk, leaves a helper in its group to write the next, and exits 0. */
+  function gitWithHelper(delayMs: number) {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'harness-git-helper-'))
+    directories.push(directory)
+    const helper = `setTimeout(() => process.stdout.write(${JSON.stringify(SECOND_HUNK)}), Number(process.env.HARNESS_TEST_HELPER_DELAY))`
+    const git = path.join(directory, 'git')
+    writeFileSync(
+      git,
+      [
+        '#!/usr/bin/env node',
+        "const { spawn } = require('node:child_process')",
+        `spawn(process.execPath, ['-e', ${JSON.stringify(helper)}], { stdio: ['ignore', 'inherit', 'inherit'] }).unref()`,
+        // Exits 0 once its own hunk is written; it does not wait for the helper.
+        `process.stdout.write(${JSON.stringify(FIRST_HUNK)})`,
+      ].join('\n'),
+    )
+    chmodSync(git, 0o755)
+    process.env.PATH = [directory, path.dirname(process.execPath), savedPath].join(path.delimiter)
+    process.env.HARNESS_TEST_HELPER_DELAY = String(delayMs)
+  }
+
+  it('reads what the helper writes after Git exited', async () => {
+    const whole = FIRST_HUNK + SECOND_HUNK
+    gitWithHelper(200)
+    expect(await gitOutputWithin(process.cwd(), ['diff'], 1_000, 10_000)).toBe(whole)
+    gitWithHelper(200)
+    expect(await gitOutputWithin(process.cwd(), ['diff'], 10, 10_000)).toEqual({
+      length: whole.length,
+    })
+  })
+
+  it('fails when the helper still holds the output at the deadline', async () => {
+    gitWithHelper(5_000)
+    expect(await gitOutputWithin(process.cwd(), ['diff'], 1_000, 500)).toBeUndefined()
+  })
 })

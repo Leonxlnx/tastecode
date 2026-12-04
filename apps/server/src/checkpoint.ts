@@ -805,7 +805,9 @@ export function gitOutputWithin(
 ): Promise<string | OversizedPatch | undefined> {
   let child: ChildProcessWithoutNullStreams
   try {
-    child = spawnOwned('git', args, { cwd, windowsHide: true })
+    // A process Git started can still write after Git exits. Its group stays
+    // owned, and alive, until the output closes or the read fails.
+    child = spawnOwned('git', args, { cwd, windowsHide: true, keepGroupAfterExit: true })
   } catch {
     return Promise.resolve(undefined)
   }
