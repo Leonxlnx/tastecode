@@ -22,6 +22,7 @@ const modelSelectorMenuCss = readFileSync(
 )
 const designBeamCss = readFileSync(new URL('./design-beam.css', import.meta.url), 'utf8')
 const tokensCss = readFileSync(new URL('./tokens.css', import.meta.url), 'utf8')
+const shelfMenuCss = readFileSync(new URL('./shelf-menu.css', import.meta.url), 'utf8')
 const designInputCss = readFileSync(
   new URL('../design-agent/user-input.css', import.meta.url),
   'utf8',
@@ -51,7 +52,7 @@ const componentSources = collectFiles(sourceDirectory, '.tsx')
   .join('\n')
 
 describe('radius system', () => {
-  it('tunes every corner by eye against the prompt bar and its 32px controls', () => {
+  it('tunes every corner by eye against the prompt bar and its 24px controls', () => {
     expect(tokensCss).toContain('--r-xs: 2px;')
     expect(tokensCss).toContain('--r-sm: 5px;')
     expect(tokensCss).toContain('--r-md: 8px;')
@@ -79,14 +80,22 @@ describe('radius system', () => {
     expect(tokensCss).toContain('--r-composer: var(--r-2xl);')
     expect(appCss).toMatch(/\.composer__box \{[^}]*border-radius: var\(--r-composer\)/s)
     expect(appCss).toMatch(/\.composer__prompt \{[^}]*border-radius: var\(--r-composer\)/s)
+    // Attach is a small filled disc; the labelled chips keep the 10px corner.
     expect(appCss).toMatch(
-      /\.tools \.composer__add \{[^}]*height: 32px;[^}]*border-radius: var\(--r-xl\)/s,
+      /\.tools \.composer__add \{[^}]*height: 24px;[^}]*border-radius: var\(--r-circle\)/s,
+    )
+    expect(appCss).toMatch(
+      /\.tools :is\(\.composer__permission, \.composer__design\) \{[^}]*min-height: 24px;[^}]*border-radius: var\(--r-md\)/s,
     )
     expect(appCss).toMatch(/\.icon-btn\.titlebar__toggle \{[^}]*border-radius: var\(--r-md\);/s)
     expect(appCss).toMatch(/\.stage \{[^}]*border-top-left-radius: var\(--r-lg\)/s)
     expect(appCss).toMatch(/\.rail__resize::before \{[^}]*border-top-left-radius: var\(--r-lg\)/s)
     expect(designBeamCss).toMatch(
       /\.composer__design-beam \{[^}]*--design-beam-radius: var\(--r-composer\);[^}]*--design-beam-inner-radius: calc\(var\(--r-composer\) - 1px\);/s,
+    )
+    expect(appCss).toMatch(/\.composer__design-button-beam \{[^}]*border-radius: var\(--r-md\)/s)
+    expect(designBeamCss).toMatch(
+      /\.composer__design-button-beam \{[^}]*--design-beam-radius: var\(--r-md\);[^}]*--design-beam-inner-radius: var\(--r-md\);/s,
     )
   })
 
@@ -155,8 +164,11 @@ describe('radius system', () => {
     expect(appCss).toMatch(
       /\.menu__item:not\(:disabled\):focus-visible \{[^}]*outline: var\(--focus-ring\);[^}]*outline-offset: var\(--focus-ring-inset\);/s,
     )
-    expect(appCss).toMatch(
-      /\.menu--project-picker \.menu__label > span \{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/s,
+    expect(shelfMenuCss).toMatch(
+      /\.menu--shelf \.menu__item \{[^}]*border-radius: var\(--r-popup-item\);/s,
+    )
+    expect(shelfMenuCss).toMatch(
+      /\.menu--shelf \.menu__label > span \{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/s,
     )
   })
 

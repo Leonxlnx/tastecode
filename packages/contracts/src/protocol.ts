@@ -1078,6 +1078,23 @@ export const ThreadSubagentSchema = z.object({
 })
 export type ThreadSubagent = z.infer<typeof ThreadSubagentSchema>
 
+/**
+ * The desktop's latest new-chat model and permission selection, mirrored to
+ * the server so paired phones seed New Chat with the same source, model,
+ * reasoning effort, service tier and access level.
+ */
+export const ComposerDefaultsSchema = z.object({
+  provider: ProviderIdSchema,
+  agent: z.string().min(1).max(200).optional(),
+  connectionId: z.string().min(1).max(200).optional(),
+  accountId: AccountIdSchema.optional(),
+  model: z.string().min(1).max(200).optional(),
+  effort: z.string().min(1).max(80).optional(),
+  serviceTier: z.string().min(1).max(80).optional(),
+  approval: ApprovalModeSchema,
+})
+export type ComposerDefaults = z.infer<typeof ComposerDefaultsSchema>
+
 export const methods = {
   'client.capabilities': {
     params: z.object({
@@ -1815,6 +1832,18 @@ export const methods = {
     params: z.object({ keys: z.array(z.string().min(1).max(200)).max(1_000) }),
     result: z.object({}),
   },
+  /**
+   * The desktop's latest new-chat model and permission selection. `null` until
+   * a desktop saved one; paired phones seed New Chat from it.
+   */
+  'composer.defaults': {
+    params: z.object({}),
+    result: z.object({ defaults: ComposerDefaultsSchema.nullable() }),
+  },
+  'composer.setDefaults': {
+    params: z.object({ defaults: ComposerDefaultsSchema }),
+    result: z.object({}),
+  },
   /** Model policy for short product-owned writing tasks. */
   'backgroundModel.settings': {
     params: z.object({}),
@@ -1955,6 +1984,11 @@ export const methods = {
               createdAt: z.number(),
               /** True while the agent is actively working on a turn. */
               running: z.boolean(),
+              /**
+               * A turn of this chat is running outside TasteCode, in the provider's
+               * CLI or its own app. TasteCode shows it but cannot stop or steer it.
+               */
+              runningElsewhere: z.boolean().optional(),
               /** Pinned chats appear in the rail's shared Pinned section. */
               pinned: z.boolean().optional(),
               /** Richer server-derived state for the inbox sidebar. */
@@ -2154,6 +2188,8 @@ export const methods = {
     result: z.object({
       events: z.array(z.object({ seq: z.number(), event: DomainEventSchema })),
       running: z.boolean(),
+      /** The chat's last turn is running outside TasteCode (see the sidebar's `runningElsewhere`). */
+      runningElsewhere: z.boolean().optional(),
       /** Older provider turns were found; replace the partial client history. */
       reset: z.boolean().optional(),
       /** Effective access mode used when this task resumes. */
@@ -2852,6 +2888,8 @@ export const channels = {
   'models.hidden': z.object({ keys: z.array(z.string()) }),
   /** The desktop added or removed a provider. */
   'providers.roster': z.object({ keys: z.array(z.string()) }),
+  /** The desktop's latest new-chat model or permission changed. */
+  'composer.defaults': z.object({ defaults: ComposerDefaultsSchema }),
   /** A chat's setup changed on some client, or a turn or provider change moved it. */
   'thread.settings': z.object({ threadId: z.string(), settings: ThreadSettingsSchema }),
   'thread.lifecycle': z.object({

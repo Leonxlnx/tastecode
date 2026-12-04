@@ -20,10 +20,15 @@ describe('composer height motion', () => {
   it('keeps the main composer autosize limits but removes CSS height motion', () => {
     const composer = rule(appCss, '.composer textarea')
 
-    expect(composer).toContain('min-height: 48px')
+    // One 20px line with 10px above and below: the docked bar's single row.
+    expect(composer).toContain('min-height: 40px')
+    expect(composer).toContain('line-height: 20px')
     expect(composer).toContain('max-height: 242px')
-    expect(composer).toContain('padding: 12px calc(var(--chat-text-inset) - 1px) 6px')
-    expect(composerSource).toContain('const COMPOSER_MIN_HEIGHT = 48')
+    expect(composer).toMatch(
+      /padding: 10px var\(--composer-text-end, [^;]+\) 10px\s+var\(--composer-text-start,/,
+    )
+    expect(composerSource).toContain('const COMPOSER_MIN_HEIGHT = 40')
+    expect(composerSource).toContain('const COMPOSER_NEW_CHAT_MIN_HEIGHT = 66')
     expect(composerSource).toContain('rows={1}')
     expect(composer).not.toContain('transition:')
     expect(composer).not.toContain('animation:')

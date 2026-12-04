@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useState, type CSSProperties } from 'react'
-import { dimFactor, type AppBackground } from '../app-background.js'
+import { dimFactor, isWindowTranslucent, type AppBackground } from '../app-background.js'
 import {
   backgroundDisplayImage,
   indexedDbBackgroundImages,
@@ -22,7 +22,7 @@ export const BLUR_SETTLE_MS = 220
 /**
  * The window background itself: root attributes that turn the sidebar and
  * chat into panes (see app-background.css), and the layer behind them. Lazy,
- * so its stylesheet is fetched only once a background is chosen.
+ * so its stylesheet is fetched only while translucency or a background is on.
  */
 export function AppBackgroundLayer(props: {
   background: AppBackground
@@ -34,42 +34,47 @@ export function AppBackgroundLayer(props: {
   covered?: boolean | undefined
 }) {
   const { mode, effect, image, dim, blur } = props.background
+  const effectiveMode = isWindowTranslucent(props.background) ? 'transparent' : mode
   const images = props.images ?? indexedDbBackgroundImages
 
   useLayoutEffect(() => {
     const root = document.documentElement
-    root.dataset['appBg'] = mode
-    if (mode === 'effect') root.dataset['appBgEffect'] = effect
+    root.dataset['appBg'] = effectiveMode
+    if (effectiveMode === 'effect') root.dataset['appBgEffect'] = effect
     else delete root.dataset['appBgEffect']
     return () => {
       delete root.dataset['appBg']
       delete root.dataset['appBgEffect']
     }
-  }, [mode, effect])
+  }, [effectiveMode, effect])
 
   const settledBlur = useSettled(blur, BLUR_SETTLE_MS)
-  const imageUrl = useBackgroundImageUrl(mode === 'image' ? image : undefined, settledBlur, images)
+  const imageUrl = useBackgroundImageUrl(
+    effectiveMode === 'image' ? image : undefined,
+    settledBlur,
+    images,
+  )
   const [moving, setMoving] = useState(false)
 
-  // Transparent paints nothing: the OS backdrop is the background.
-  if (mode === 'transparent' || mode === 'none') return null
+  // Translucent paints nothing: the OS backdrop is the background.
+  if (effectiveMode === 'transparent' || effectiveMode === 'none') return null
   const style: LayerStyle = {
     '--app-bg-dim': dimFactor(dim),
     // The still tile stays ready underneath, for wherever the canvas cannot draw.
-    ...(mode === 'effect' ? effectPatternStyle(effect) : {}),
+    ...(effectiveMode === 'effect' ? effectPatternStyle(effect) : {}),
   }
   if (imageUrl) style['--app-bg-image'] = `url("${imageUrl}")`
   return (
     <div
       className="app-bg"
-      data-mode={mode}
-      data-effect={mode === 'effect' ? effect : undefined}
-      data-motion={mode === 'effect' && moving ? '' : undefined}
+      data-mode={effectiveMode}
+      data-effect={effectiveMode === 'effect' ? effect : undefined}
+      data-motion={effectiveMode === 'effect' && moving ? '' : undefined}
       data-ready={imageUrl ? '' : undefined}
       style={style}
       aria-hidden
     >
-      {mode === 'effect' && !props.covered ? (
+      {effectiveMode === 'effect' && !props.covered ? (
         <AppBackgroundMotion effect={effect} onDrawing={setMoving} />
       ) : null}
     </div>

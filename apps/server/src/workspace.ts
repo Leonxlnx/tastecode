@@ -66,6 +66,15 @@ export async function listWorkspaceBranches(path: string): Promise<string[]> {
     : branches
 }
 
+const SWITCH_ERROR_LENGTH = 240
+const OVERWRITTEN_LOCAL =
+  /^error:\s*Your local changes to the following files would be overwritten by (?:checkout|switch|merge):/i
+const OVERWRITTEN_UNTRACKED =
+  /^error:\s*The following untracked working tree files would be (?:overwritten|removed) by (?:checkout|switch|merge):/i
+const UNRESOLVED_INDEX = /^error:\s*you need to resolve your current index first/i
+const USED_BY_WORKTREE =
+  /^(?:fatal|error):\s*'[^']+' is already (?:used by worktree|checked out) at '([^']+)'/i
+
 /** Switch the project checkout without allowing an arbitrary git revision. */
 export async function switchWorkspaceBranch(path: string, branch: string): Promise<WorkspaceInfo> {
   const branches = await listWorkspaceBranches(path)
@@ -74,16 +83,111 @@ export async function switchWorkspaceBranch(path: string, branch: string): Promi
   try {
     await run('git', ['switch', '--quiet', '--end-of-options', branch], {
       cwd: path,
+      env: { ...process.env, LC_ALL: 'C' },
       windowsHide: true,
       timeout: 10_000,
     })
   } catch (error) {
     const parsed = z.object({ stderr: z.string() }).safeParse(error)
     const stderr = parsed.success ? parsed.data.stderr.trim() : ''
-    throw new Error(stderr || `could not switch to ${branch}`)
+    throw new Error(formatSwitchBranchError(branch, stderr))
   }
 
   return readWorkspace(path)
+}
+
+/**
+ * Turn `git switch` stderr into a concise one-sentence error.
+ *
+ * When local edits or untracked files would be overwritten, git lists every
+ * conflicting path in full; summarizing the count keeps the composer banner
+ * readable even when dozens of files are dirty.
+ */
+export function formatSwitchBranchError(branch: string, stderr: string): string {
+  const lines = stderr.split(/\r?\n/)
+  let hasLocal = false
+  let hasUntracked = false
+  const localFiles: string[] = []
+  const untrackedFiles: string[] = []
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const trimmed = lines[index]!.trim()
+    if (OVERWRITTEN_LOCAL.test(trimmed)) {
+      hasLocal = true
+      localFiles.push(...collectIndentedPaths(lines, index + 1))
+    } else if (OVERWRITTEN_UNTRACKED.test(trimmed)) {
+      hasUntracked = true
+      untrackedFiles.push(...collectIndentedPaths(lines, index + 1))
+    }
+  }
+
+  if (hasLocal && hasUntracked) {
+    if (localFiles.length > 0 && untrackedFiles.length > 0) {
+      return `Cannot switch to ${branch}: local changes to ${fileCount(localFiles.length)} and ${untrackedFiles.length} untracked ${fileNoun(untrackedFiles.length)} would be overwritten. Commit, stash, or move them first.`
+    }
+    return `Cannot switch to ${branch}: local changes and untracked files would be overwritten. Commit, stash, or move them first.`
+  }
+
+  if (hasLocal) {
+    if (localFiles.length === 1) {
+      return `Cannot switch to ${branch}: local changes to ${localFiles[0]} would be overwritten. Commit or stash them first.`
+    }
+    if (localFiles.length > 1) {
+      return `Cannot switch to ${branch}: local changes to ${localFiles.length} files would be overwritten. Commit or stash them first.`
+    }
+    return `Cannot switch to ${branch}: local changes would be overwritten. Commit or stash them first.`
+  }
+
+  if (hasUntracked) {
+    if (untrackedFiles.length === 1) {
+      return `Cannot switch to ${branch}: untracked file ${untrackedFiles[0]} would be overwritten. Move or remove it first.`
+    }
+    if (untrackedFiles.length > 1) {
+      return `Cannot switch to ${branch}: ${untrackedFiles.length} untracked files would be overwritten. Move or remove them first.`
+    }
+    return `Cannot switch to ${branch}: untracked files would be overwritten. Move or remove them first.`
+  }
+
+  if (lines.some((line) => UNRESOLVED_INDEX.test(line.trim()))) {
+    return `Cannot switch to ${branch}: resolve the merge conflicts first.`
+  }
+
+  for (const line of lines) {
+    const match = USED_BY_WORKTREE.exec(line.trim())
+    if (match?.[1]) {
+      return `Cannot switch to ${branch}: already checked out at ${match[1]}.`
+    }
+  }
+
+  const summary = lines
+    .map((line) => line.trim())
+    .filter((line) => line && !/^hint:/i.test(line) && !/^aborting$/i.test(line))
+    .map((line) => line.replace(/^(?:fatal|error):\s*/i, ''))
+    .slice(0, 2)
+    .join(' ')
+
+  if (!summary) return `Could not switch to ${branch}.`
+  if (summary.length <= SWITCH_ERROR_LENGTH) return summary
+  return `${summary.slice(0, SWITCH_ERROR_LENGTH - 1).trimEnd()}…`
+}
+
+function collectIndentedPaths(lines: readonly string[], startIndex: number): string[] {
+  const files: string[] = []
+  for (let index = startIndex; index < lines.length; index += 1) {
+    const line = lines[index]!
+    if (!/^\s+\S/.test(line)) break
+    const file = line.trim()
+    if (file && file !== '...') files.push(file)
+  }
+  return files
+}
+
+function fileNoun(count: number): string {
+  return count === 1 ? 'file' : 'files'
+}
+
+function fileCount(count: number): string {
+  return `${count} ${fileNoun(count)}`
 }
 
 const HEADS = 'refs/heads/'
