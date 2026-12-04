@@ -33,7 +33,12 @@ export function DesignBeam(props: {
       data-fading={phase === 'fading' ? '' : undefined}
       style={style}
       onAnimationEnd={(event) => {
-        if (event.animationName === 'composer-design-beam-fade-out') setPhase('idle')
+        if (
+          event.target === event.currentTarget &&
+          event.animationName === 'composer-design-beam-fade-out'
+        ) {
+          setPhase('idle')
+        }
       }}
     >
       {props.children}

@@ -20,6 +20,7 @@ import type {
   AccountId,
   ApprovalDecision,
   ApprovalMode,
+  ComposerDefaults,
   DomainEvent,
   Model,
   ProviderId,
@@ -33,6 +34,7 @@ import type {
 } from '@harness/contracts'
 import { DEFAULT_ACCOUNT_ID } from '@harness/contracts/ids'
 import {
+  appUpdateState,
   isDesktop,
   isMacOS,
   onNativeMenuAction,
@@ -41,6 +43,7 @@ import {
   pickFolder,
   registerBrowserPathPrompt,
   reportStartupMilestone,
+  setAppUpdateWindow,
   setDesktopTheme,
   syncNativeMenuShortcuts,
   type BrowserPathPromptRequest,
@@ -66,7 +69,12 @@ import {
 import { sliceCodeUnits } from './slice-code-units.js'
 import { readTerminalPlacement, subscribeTerminalPlacement } from './terminal-placement.js'
 import { useChatNotifications } from './use-chat-notifications.js'
-import { useAppUpdateInstallGate } from './app-update-install.js'
+import {
+  appUpdateInstallState,
+  chatCount,
+  subscribeAppUpdateInstall,
+  useAppUpdateInstallGate,
+} from './app-update-install.js'
 import { ProviderUpdateNotice } from './ui/ProviderUpdates.js'
 import { AppUpdateToast } from './ui/AppUpdateToast.js'
 import { NoticeBody } from './ui/Notice.js'
@@ -283,7 +291,6 @@ import type {
 import type { BrowserNavigationRequest } from './ui/workspace/WorkspaceBrowser.js'
 import type { AnnotationDraft } from './ui/workspace/browser-annotations.js'
 import type { SimulatorOpenRequest, WorkspaceTool } from './ui/workspace/WorkspacePanel.js'
-import { useCheckoutPullRequest } from './ui/pull-requests/useCheckoutPullRequest.js'
 import {
   DEFAULT_BOTTOM_PANEL_HEIGHT,
   restoreWorkspacePanelWidth,
@@ -310,17 +317,23 @@ import {
   ACCENT_KEY,
   applyAccentPreference,
   applyBackdropPreference,
+  applyCodeFontPreference,
   applyFontPreference,
-  applyGlassPreference,
+  applyFontSizePreference,
   applyTheme,
   BACKDROP_KEY,
+  CODE_FONT_KEY,
   colorSchemeForTheme,
   DARK_THEME_QUERY,
   FONT_KEY,
-  GLASS_KEY,
+  FONT_SIZE_KEY,
   appearanceKey,
   readAppearancePreferences,
+  readCodeFontPreference,
+  readFontSizePreference,
   type AppearancePreference,
+  type CodeFontPreference,
+  type FontSizePreference,
   readSystemTheme,
   readThemePreference,
   THEME_KEY,
@@ -955,6 +968,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   // chat shown then, long after that chat was closed (19 MB of one closed chat
   // in a measured session). Closures read the store or this flag instead.
   const threadRunning = thread.running
+  const threadElsewhere = thread.elsewhere === true
   /** Draw into the focused column, whatever it shows. */
   const setThread = useCallback(
     (next: ThreadState) => threadController.frames.publish(next),
@@ -1412,13 +1426,16 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const macOS = isMacOS()
   const [themePreference, setThemePreference] = useState<ThemePreference>(readThemePreference)
   const [appearancePreferences, setAppearancePreferences] = useState(readAppearancePreferences)
+  const [codeFontPreference, setCodeFontPreference] =
+    useState<CodeFontPreference>(readCodeFontPreference)
+  const [fontSizePreference, setFontSizePreference] =
+    useState<FontSizePreference>(readFontSizePreference)
   const [systemTheme, setSystemTheme] = useState<Theme>(readSystemTheme)
   const appearanceMode = themePreference === 'system' ? systemTheme : themePreference
   const {
     font: fontPreference,
     accent: accentPreference,
     backdrop: backdropPreference,
-    glass: sidebarGlass,
   } = appearancePreferences[appearanceMode]
   const updateAppearancePreference = useCallback(
     (mode: Theme, updates: Partial<AppearancePreference>) => {
@@ -2057,6 +2074,54 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const askFirstBlockRef = useRef(askFirstBlock)
   askFirstBlockRef.current = askFirstBlock
 
+  // Mirror the desktop's latest model and permission to the server so paired
+  // phones seed New Chat with the same setup instead of Ask first.
+  const sharedComposerDefaultsJson = useMemo(() => {
+    if (!modelsLoaded || modelChoicePending || approvalLoading || !selectedModelChoice) {
+      return undefined
+    }
+    if (!selectedModelChoice.model.id && selectedModelChoice.provider === 'api') return undefined
+    const rawAccount =
+      selectedModelChoice.accountId ??
+      (activeSession && activeSession.provider === selectedModelChoice.provider
+        ? (activeSession.accountId as AccountId | undefined)
+        : newChatAccount)
+    const accountId = rawAccount && rawAccount !== DEFAULT_ACCOUNT_ID ? rawAccount : undefined
+    const defaults: ComposerDefaults = {
+      provider: selectedModelChoice.provider,
+      ...(selectedModelChoice.agent?.id ? { agent: selectedModelChoice.agent.id } : {}),
+      ...(selectedModelChoice.connectionId
+        ? { connectionId: selectedModelChoice.connectionId }
+        : {}),
+      ...(accountId ? { accountId } : {}),
+      ...(selectedModelChoice.model.id ? { model: selectedModelChoice.model.id } : {}),
+      ...(selectedEffort ? { effort: selectedEffort } : {}),
+      ...(selectedServiceTier ? { serviceTier: selectedServiceTier } : {}),
+      approval: displayedApproval,
+    }
+    return JSON.stringify(defaults)
+  }, [
+    modelsLoaded,
+    modelChoicePending,
+    approvalLoading,
+    selectedModelChoice,
+    activeSession,
+    newChatAccount,
+    selectedEffort,
+    selectedServiceTier,
+    displayedApproval,
+  ])
+  useEffect(() => {
+    if (!sharedComposerDefaultsJson) return
+    const defaults = JSON.parse(sharedComposerDefaultsJson) as ComposerDefaults
+    const share = () =>
+      void transport.request('composer.setDefaults', { defaults }).catch(() => undefined)
+    if (transport.state === 'open') share()
+    return transport.onState((state) => {
+      if (state === 'open') share()
+    })
+  }, [sharedComposerDefaultsJson, transport])
+
   useEffect(() => {
     const checkConnection = () => void transport.ensureHealthy()
     const checkVisibleConnection = () => {
@@ -2086,6 +2151,16 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   usePersistedSettingChange(appearanceKey(FONT_KEY, 'dark'), appearancePreferences.dark.font)
 
   useLayoutEffect(() => {
+    applyCodeFontPreference(codeFontPreference)
+  }, [codeFontPreference])
+  usePersistedSettingChange(CODE_FONT_KEY, codeFontPreference)
+
+  useLayoutEffect(() => {
+    applyFontSizePreference(fontSizePreference)
+  }, [fontSizePreference])
+  usePersistedSettingChange(FONT_SIZE_KEY, String(fontSizePreference))
+
+  useLayoutEffect(() => {
     applyAccentPreference(accentPreference)
   }, [accentPreference])
   usePersistedSettingChange(appearanceKey(ACCENT_KEY, 'light'), appearancePreferences.light.accent)
@@ -2103,21 +2178,10 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     appearancePreferences.dark.backdrop,
   )
 
-  useLayoutEffect(() => {
-    applyGlassPreference(sidebarGlass)
-  }, [sidebarGlass])
-  usePersistedSettingChange(
-    appearanceKey(GLASS_KEY, 'light'),
-    String(appearancePreferences.light.glass),
-  )
-  usePersistedSettingChange(
-    appearanceKey(GLASS_KEY, 'dark'),
-    String(appearancePreferences.dark.glass),
-  )
-  // After the theme, backdrop and glass above have reached the document.
+  // After the theme and backdrop above have reached the document.
   useWindowChrome(
     theme,
-    `${backdropPreference}|${sidebarGlass}|${settingsOpen}|${onboardingMounted}|${providerLoginTerminal !== undefined}`,
+    `${backdropPreference}|${settingsOpen}|${onboardingMounted}|${providerLoginTerminal !== undefined}`,
   )
 
   useEffect(() => {
@@ -5704,6 +5768,8 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   // sessions does too: the badge belongs to the thread, not to the composer.
   const stopping = stoppingThreadId !== undefined && stoppingThreadId === activeId && thread.running
   const visibleRunning = thread.running && !stopping
+  /** The running turn is the provider's own, in its CLI or app; only it can stop it. */
+  const runningElsewhere = threadRunning && threadElsewhere
   useEffect(() => {
     if (stoppingThreadId && !threadRunning && stoppingThreadId === activeId) {
       setStoppingThreadId(undefined)
@@ -6525,6 +6591,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
 
   const archiveSession = useCallback(
     async (id: string): Promise<'queued' | 'confirming' | 'skipped' | 'failed'> => {
+      if (id.startsWith('pending:')) return 'skipped'
       const found = findSession(projectsRef.current, id)
       if (!found) return 'skipped'
       const check = {}
@@ -7003,6 +7070,50 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   useChatNotifications(projects, projectsStatus === 'ready', openNotifiedChat)
   // An app update waits for running chats instead of cutting them off.
   useAppUpdateInstallGate(transport, projects, projectsStatus === 'ready')
+  useEffect(() => {
+    if (!isDesktop) return
+    let active = false
+    let version: string | undefined
+    const sync = () => {
+      const install = appUpdateInstallState()
+      if (install.phase === 'stopping' || install.phase === 'installing') {
+        active = true
+        const show = (ver?: string) =>
+          setAppUpdateWindow({
+            ...(ver ? { version: ver } : {}),
+            status:
+              install.phase === 'stopping'
+                ? `Stopping ${chatCount(install.running)}…`
+                : 'Restarting TasteCode…',
+            progress: install.phase === 'stopping' ? 76 : 82,
+          })
+        show(version)
+        if (!version) {
+          void appUpdateState()
+            .then((next) => {
+              version = next.version
+              const current = appUpdateInstallState()
+              if (current.phase === 'stopping' || current.phase === 'installing') {
+                setAppUpdateWindow({
+                  ...(version ? { version } : {}),
+                  status:
+                    current.phase === 'stopping'
+                      ? `Stopping ${chatCount(current.running)}…`
+                      : 'Restarting TasteCode…',
+                  progress: current.phase === 'stopping' ? 76 : 82,
+                })
+              }
+            })
+            .catch(() => {})
+        }
+      } else if (active) {
+        active = false
+        version = undefined
+        setAppUpdateWindow(null)
+      }
+    }
+    return subscribeAppUpdateInstall(sync)
+  }, [])
   // The pull request the header chip asked the surface to open with.
   const [pullRequestFocus, setPullRequestFocus] = useState<PullRequestTarget>()
   const openPullRequests = useCallback(() => {
@@ -7017,13 +7128,6 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     setPaletteScope(null)
     setSurface('pull-requests')
   }, [])
-  const checkoutPullRequest = useCheckoutPullRequest(
-    transport,
-    activePath,
-    activeId,
-    thread.running,
-    surface === 'chat',
-  )
   const openPullRequestChat = useCallback(
     (pullRequest: PullRequestListItem) => {
       if (!pullRequest.localProjectPath) return
@@ -7541,7 +7645,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         setComposerFocusRequest((request) => request + 1)
       },
       interrupt: () => {
-        if (threadRunning) interrupt()
+        if (threadRunning && !threadElsewhere) interrupt()
       },
       previousChat: () => cycleChat(-1),
       nextChat: () => cycleChat(1),
@@ -7586,6 +7690,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       openSettings,
       startNewChat,
       threadRunning,
+      threadElsewhere,
       toggleFastMode,
       toggleRail,
       toggleSidebarSessionPin,
@@ -8323,7 +8428,11 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     voiceAvailable: isDesktop && provider === 'codex' && voiceAvailable,
     voiceLoading: isDesktop && provider === 'codex' && voiceStatusLoading,
     disabled: stopping,
-    placeholder: stopping ? 'Stopping…' : undefined,
+    placeholder: stopping
+      ? 'Stopping…'
+      : runningElsewhere
+        ? `Running in ${providerName(provider, sourceAgentName)}. Send when it finishes.`
+        : undefined,
     sendAvailability: sendAvailability,
     errors: composerErrors,
     errorsVisible: !settingsOpen && surface === 'chat',
@@ -8333,7 +8442,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     providerSignInRequired: providerStatuses.some(
       (status) => status.id === provider && status.installed,
     ),
-    running: visibleRunning,
+    running: visibleRunning && !runningElsewhere,
     newSession: !activeId,
     isolate: active?.session.worktreeBranch ? true : isolateSession && !newChatUnbranched,
     ...(newChatUnbranched ? { isolateUnavailable: 'Isolated needs a Git repository' } : {}),
@@ -8395,8 +8504,6 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       projectPath={activePath}
       checkpointCount={threadRunning ? 0 : checkpoints.length}
       worktreeBranch={active?.session.worktreeBranch}
-      pullRequest={checkoutPullRequest}
-      onOpenPullRequest={openCheckoutPullRequest}
       keybindings={keybindings}
       menuActions={keybindingActions}
       onOpenRollback={openRollback}
@@ -8837,6 +8944,10 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
               onThemePreferenceChange={setThemePreference}
               appearancePreferences={appearancePreferences}
               onAppearancePreferenceChange={updateAppearancePreference}
+              codeFontPreference={codeFontPreference}
+              onCodeFontPreferenceChange={setCodeFontPreference}
+              fontSizePreference={fontSizePreference}
+              onFontSizePreferenceChange={setFontSizePreference}
               showMacOSFontSmoothing={macOS}
               macOSFontSmoothing={macOSFontSmoothing}
               onMacOSFontSmoothingChange={setMacOSFontSmoothing}
