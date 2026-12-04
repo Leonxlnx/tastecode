@@ -189,6 +189,7 @@ import { LazyThread } from './ui/LazyThread.js'
 import { ModelNameContext, type ModelName } from './model-name.js'
 import { TitleBar } from './ui/TitleBar.js'
 import { ZoomHud } from './ui/ZoomHud.js'
+import { holdChatDeleteOwner, recoverChatDelete } from './chat-delete-owner.js'
 import { useDeferredArchiveQueue } from './ui/useDeferredArchiveQueue.js'
 import { serverBaseUrl } from './server-url.js'
 import { withCreatify } from './creatify.js'
@@ -1312,6 +1313,22 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     undo: undoQueuedArchives,
     cancel: cancelQueuedArchive,
   } = useDeferredArchiveQueue(10_000)
+  const ownedDeletes = useRef(new Map<string, { job: PendingChatDelete; release: () => void }>())
+  useEffect(() => {
+    const owners = ownedDeletes.current
+    return () => {
+      for (const owner of owners.values()) owner.release()
+    }
+  }, [])
+  const cancelSavedDeletes = useCallback((id: string) => {
+    const owner = ownedDeletes.current.get(id)
+    if (owner) {
+      forgetPendingChatDelete(owner.job)
+      owner.release()
+      ownedDeletes.current.delete(id)
+    }
+    void forgetUnclaimedChatDeletes(id)
+  }, [])
   const [interruptedDeletes, setInterruptedDeletes] = useState(readPendingChatDeletes)
   const archivingIds = useMemo(
     () => [...queuedArchiveIds, ...interruptedDeletes.map((pending) => pending.threadId)],
@@ -1320,10 +1337,10 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const cancelArchive = useCallback(
     (id: string) => {
       if (!cancelQueuedArchive(id)) return false
-      forgetPendingChatDeletes([id])
+      cancelSavedDeletes(id)
       return true
     },
-    [cancelQueuedArchive],
+    [cancelQueuedArchive, cancelSavedDeletes],
   )
   const archiveProjects = useMemo(
     () => withoutHiddenSessions(projects, archivingIds),
@@ -6482,7 +6499,8 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   )
 
   const commitChatDelete = useCallback(
-    async ({ threadId, checkout }: PendingChatDelete) => {
+    async (pending: PendingChatDelete) => {
+      const { threadId, checkout } = pending
       try {
         if (checkout !== 'keep') {
           await transport.request('thread.close', { threadId })
@@ -6492,7 +6510,8 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
           )
         }
         await deleteSession(threadId)
-        forgetPendingChatDeletes([threadId])
+        forgetPendingChatDelete(pending)
+        await forgetUnclaimedChatDeletes(threadId)
       } catch (error) {
         reportError(error instanceof Error ? error.message : String(error))
         await refreshProjects().catch(() => undefined)
@@ -6505,8 +6524,27 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     (pending: PendingChatDelete) => {
       const id = pending.threadId
       setArchiveToastDismissed(false)
-      savePendingChatDelete(pending)
-      enqueueArchive(id, () => commitChatDelete(pending))
+      if (ownedDeletes.current.has(id)) return
+      const jobId = deleteJobId()
+      const job = { ...pending, owner: `tastecode:delete-owner:${jobId}`, jobId }
+      let saved = false
+      const release = holdChatDeleteOwner(job.owner, () => {
+        saved = savePendingChatDelete(job)
+      })
+      ownedDeletes.current.set(id, { job, release })
+      enqueueArchive(id, async () => {
+        try {
+          if (saved && !hasPendingChatDelete(job)) return
+          // The Undo period is over. Even a host without Web Locks can now
+          // retry this request after the renderer quits mid-commit.
+          const entry = saved ? job : { ...job, owner: undefined }
+          if (entry !== job) savePendingChatDelete(entry)
+          await commitChatDelete(entry)
+        } finally {
+          release()
+          ownedDeletes.current.delete(id)
+        }
+      })
       // A deleted chat stops now, not when the Undo window closes: until then its agent
       // would go on working in the folder for a chat the user has thrown away. Undo brings
       // the chat back stopped. Should this Stop fail, the delete still ends the agent.
@@ -6533,10 +6571,10 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
 
   const undoArchive = useCallback(() => {
     const ids = undoQueuedArchives()
-    forgetPendingChatDeletes(ids)
+    ids.forEach(cancelSavedDeletes)
     const id = ids.at(-1)
     if (id) void selectSession(id)
-  }, [selectSession, undoQueuedArchives])
+  }, [selectSession, undoQueuedArchives, cancelSavedDeletes])
 
   const interruptedDeletesRun = useRef(false)
   useEffect(() => {
@@ -6544,12 +6582,20 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     interruptedDeletesRun.current = true
     void (async () => {
       for (const pending of interruptedDeletes) {
-        if (findSession(projectsRef.current, pending.threadId)) await commitChatDelete(pending)
-        forgetPendingChatDeletes([pending.threadId])
-        setInterruptedDeletes((current) => current.filter((entry) => entry !== pending))
+        try {
+          await recoverChatDelete(pending.owner, async () => {
+            if (!hasPendingChatDelete(pending)) return
+            if (findSession(projectsRef.current, pending.threadId)) await commitChatDelete(pending)
+            forgetPendingChatDelete(pending)
+          })
+        } catch (error) {
+          reportError(error instanceof Error ? error.message : String(error))
+        } finally {
+          setInterruptedDeletes((current) => current.filter((entry) => entry !== pending))
+        }
       }
     })()
-  }, [projectsStatus, interruptedDeletes, commitChatDelete])
+  }, [projectsStatus, interruptedDeletes, commitChatDelete, reportError])
 
   const archiveSession = useCallback(
     async (id: string): Promise<'queued' | 'confirming' | 'skipped' | 'failed'> => {
@@ -9419,18 +9465,24 @@ function saveStartupProjectName(project: Project | undefined): void {
 }
 
 type PendingChatDelete = {
+  owner?: string | undefined
+  jobId?: string | undefined
   threadId: string
   checkout: 'keep' | 'discard' | 'force-discard'
 }
 
-function readPendingChatDeletes(): PendingChatDelete[] {
+function readDeleteRecords(key: string): PendingChatDelete[] {
   try {
-    const stored: unknown = JSON.parse(readSetting(PENDING_CHAT_DELETES_KEY) ?? '[]')
+    const stored: unknown = JSON.parse(readSetting(key) ?? '[]')
     if (!Array.isArray(stored)) return []
     return stored.filter(
       (entry): entry is PendingChatDelete =>
         isRecord(entry) &&
         typeof entry['threadId'] === 'string' &&
+        (entry['owner'] === undefined ||
+          (typeof entry['owner'] === 'string' &&
+            entry['owner'].startsWith('tastecode:delete-owner:'))) &&
+        (entry['jobId'] === undefined || typeof entry['jobId'] === 'string') &&
         (entry['checkout'] === 'keep' ||
           entry['checkout'] === 'discard' ||
           entry['checkout'] === 'force-discard'),
@@ -9440,17 +9492,59 @@ function readPendingChatDeletes(): PendingChatDelete[] {
   }
 }
 
-function savePendingChatDelete(pending: PendingChatDelete): void {
-  const others = readPendingChatDeletes().filter((entry) => entry.threadId !== pending.threadId)
-  writeSetting(PENDING_CHAT_DELETES_KEY, JSON.stringify([...others, pending]))
+function readPendingChatDeletes(): PendingChatDelete[] {
+  const entries = readDeleteRecords(PENDING_CHAT_DELETES_KEY)
+  try {
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index)
+      if (key?.startsWith(`${PENDING_CHAT_DELETES_KEY}:`)) entries.push(...readDeleteRecords(key))
+    }
+  } catch {
+    // Storage can be unavailable in private windows.
+  }
+  return entries
 }
 
-function forgetPendingChatDeletes(threadIds: readonly string[]): void {
-  const stored = readPendingChatDeletes()
-  const remaining = stored.filter((entry) => !threadIds.includes(entry.threadId))
+function deleteJobId(): string {
+  return crypto.getRandomValues(new Uint32Array(4)).join('-')
+}
+
+function deleteRecordKey(job: PendingChatDelete): string {
+  return job.jobId ? `${PENDING_CHAT_DELETES_KEY}:${job.jobId}` : PENDING_CHAT_DELETES_KEY
+}
+
+function savePendingChatDelete(job: PendingChatDelete): boolean {
+  return writeSetting(deleteRecordKey(job), JSON.stringify([job]))
+}
+
+function samePendingChatDelete(left: PendingChatDelete, right: PendingChatDelete): boolean {
+  return (
+    left.threadId === right.threadId &&
+    left.jobId === right.jobId &&
+    left.checkout === right.checkout
+  )
+}
+
+function hasPendingChatDelete(pending: PendingChatDelete): boolean {
+  return readDeleteRecords(deleteRecordKey(pending)).some((entry) =>
+    samePendingChatDelete(entry, pending),
+  )
+}
+
+async function forgetUnclaimedChatDeletes(threadId: string): Promise<void> {
+  for (const job of readPendingChatDeletes()) {
+    if (job.threadId === threadId)
+      await recoverChatDelete(job.owner, async () => forgetPendingChatDelete(job))
+  }
+}
+
+function forgetPendingChatDelete(pending: PendingChatDelete): void {
+  const key = deleteRecordKey(pending)
+  const stored = readDeleteRecords(key)
+  const remaining = stored.filter((entry) => !samePendingChatDelete(entry, pending))
   if (remaining.length === stored.length) return
-  if (remaining.length) writeSetting(PENDING_CHAT_DELETES_KEY, JSON.stringify(remaining))
-  else removeSetting(PENDING_CHAT_DELETES_KEY)
+  if (remaining.length) writeSetting(key, JSON.stringify(remaining))
+  else removeSetting(key)
 }
 
 type SourceSelection = {
