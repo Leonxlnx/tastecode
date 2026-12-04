@@ -400,3 +400,172 @@ describe('rows hidden inside a finished work disclosure', () => {
     expect(row(8 + 2)).toBeNull()
   })
 })
+
+describe('blank reasoning rows inside a work group', () => {
+  const BLANKS = 100
+  const FRAMES = 250
+  const turnId = 'turn-1'
+
+  /** A prompt, then a tool call and a blank reasoning row 100 times, then a streaming tool. */
+  function blanks(running: boolean): ThreadState {
+    const items: Item[] = [
+      {
+        id: 'prompt',
+        turnId,
+        type: 'message',
+        role: 'user',
+        status: 'completed',
+        text: 'Check the repo',
+        createdAt: 0,
+      },
+    ]
+    for (let index = 0; index < BLANKS; index += 1) {
+      items.push(
+        {
+          id: `call-${index}`,
+          turnId,
+          type: 'tool_call',
+          status: 'completed',
+          text: 'Read {"file_path":"README.md"}',
+          createdAt: 1 + 2 * index,
+        },
+        {
+          id: `think-${index}`,
+          turnId,
+          type: 'reasoning',
+          // One placeholder is still open while the turn runs.
+          status: running && index === 50 ? 'started' : 'completed',
+          createdAt: 2 + 2 * index,
+        },
+      )
+    }
+    items.push({
+      id: 'last',
+      turnId,
+      type: 'tool_call',
+      status: running ? 'started' : 'completed',
+      text: 'Read {"file_path":"src/a.ts"}',
+      createdAt: 1_000,
+    })
+    if (!running) {
+      items.push({
+        id: 'answer',
+        turnId,
+        type: 'message',
+        role: 'assistant',
+        status: 'completed',
+        phase: 'final_answer',
+        text: 'All good',
+        createdAt: 1_001,
+      })
+    }
+    return {
+      ...emptyThread,
+      items,
+      turnTiming: { [turnId]: running ? { startedAt: 0 } : { startedAt: 0, completedAt: 2 } },
+      ...(running ? { running: true, activeTurn: { id: turnId, startedAt: 0 } } : {}),
+    } as ThreadState
+  }
+  const blankIndex = (at: number) => 2 + 2 * at
+
+  /** Counts every listener call a row's subscription gets, and which subscriptions are live. */
+  function counted(store: ThreadFrameStore) {
+    const ranges: Array<{ first: number; last: number; active: boolean }> = []
+    let calls = 0
+    const subscribeItems = store.subscribeItems.bind(store)
+    const subscribeItemRange = store.subscribeItemRange.bind(store)
+    store.subscribeItems = (indices, listener) =>
+      subscribeItems(indices, () => {
+        calls += 1
+        listener()
+      })
+    store.subscribeItemRange = (first, last, listener) => {
+      const range = { first, last, active: true }
+      ranges.push(range)
+      const unsubscribe = subscribeItemRange(first, last, () => {
+        calls += 1
+        listener()
+      })
+      return () => {
+        range.active = false
+        unsubscribe()
+      }
+    }
+    return { calls: () => calls, liveRanges: () => ranges.filter(({ active }) => active) }
+  }
+
+  function render100(state: ThreadState, stopping = false) {
+    const store = new ThreadFrameStore(state)
+    const count = counted(store)
+    const thread = (stop: boolean) => (
+      <Thread
+        frameStore={store}
+        stopping={stop}
+        onDecide={() => undefined}
+        onAnswerUserInput={() => undefined}
+      />
+    )
+    const view = render(thread(stopping))
+    const row = (index: number) =>
+      view.container.querySelector<HTMLElement>(`.thread__row[data-index="${index}"]`)
+    return { store, view, row, thread, ...count }
+  }
+
+  it('wake only the summary and the streamed tool while the group streams', async () => {
+    const { store, row, calls } = render100(blanks(true))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(row(blankIndex(0))?.classList.contains('is-suppressed')).toBe(true)
+    const before = calls()
+
+    for (let frame = 0; frame < FRAMES; frame += 1) {
+      act(() =>
+        store.publish(
+          reduceDeltas(store.getSnapshot(), [
+            { type: 'item.delta', turnId, itemId: 'last', textDelta: ' x' },
+          ]),
+        ),
+      )
+    }
+
+    // The work summary and the streamed tool: two useful wakes a frame.
+    expect(calls() - before).toBeLessThanOrEqual(2 * FRAMES)
+  })
+
+  it('still show a thought when its first words arrive', async () => {
+    const { store, row } = render100(blanks(true))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    const index = blankIndex(50)
+    expect(row(index)?.classList.contains('is-suppressed')).toBe(true)
+    await act(async () => {
+      store.publish(
+        reduceDeltas(store.getSnapshot(), [
+          { type: 'item.delta', turnId, itemId: 'think-50', textDelta: 'Checking the config' },
+        ]),
+      )
+      await Promise.resolve()
+    })
+    expect(row(index)?.classList.contains('is-suppressed')).toBe(false)
+    expect(row(index)?.textContent).toContain('Thinking')
+  })
+
+  it('stay mounted through a pending and a rejected Stop', async () => {
+    const { view, row, thread } = render100(blanks(true))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    view.rerender(thread(true))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(row(blankIndex(0))?.classList.contains('is-suppressed')).toBe(true)
+    view.rerender(thread(false))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(row(blankIndex(0))?.classList.contains('is-suppressed')).toBe(true)
+  })
+})
