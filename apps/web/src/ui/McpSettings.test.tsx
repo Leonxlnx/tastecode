@@ -19,6 +19,12 @@ function client(request: (method: string, params: unknown) => Promise<unknown>):
   } as unknown as Transport
 }
 
+/** Opens a row's actions menu and picks one of its actions. */
+function chooseAction(server: string, action: string): void {
+  fireEvent.click(screen.getByRole('button', { name: `${server} actions` }))
+  fireEvent.click(screen.getByRole('menuitem', { name: action }))
+}
+
 describe('MCP settings', () => {
   it('offers project setup without inherited controls when live inventory is unavailable', async () => {
     const transport = client(async () => ({
@@ -54,7 +60,8 @@ describe('MCP settings', () => {
     )
     expect(await screen.findByRole('button', { name: 'Add server' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Edit' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Remove' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'docs actions' }))
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Remove'])
     expect(screen.queryByRole('button', { name: 'Hide server by ID' })).toBeNull()
     expect(screen.queryByRole('switch')).toBeNull()
     expect(screen.getByText('Changes apply when you start or resume a session.')).toBeTruthy()
@@ -1116,7 +1123,7 @@ describe('MCP settings', () => {
     )
 
     expect(await screen.findByText('alpha')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    chooseAction('alpha', 'Remove')
     view.rerender(
       <McpSettings
         transport={transport}
@@ -1189,15 +1196,17 @@ describe('MCP settings', () => {
     )
 
     expect(await screen.findByText('beta')).toBeTruthy()
-    const [alphaRemove, betaRemove] = screen.getAllByRole('button', { name: 'Remove' })
-    fireEvent.click(alphaRemove!)
-    fireEvent.click(betaRemove!)
-    expect((alphaRemove as HTMLButtonElement).disabled).toBe(true)
+    const alphaActions = screen.getByRole('button', { name: 'alpha actions' }) as HTMLButtonElement
+    const betaActions = screen.getByRole('button', { name: 'beta actions' }) as HTMLButtonElement
+    chooseAction('alpha', 'Remove')
+    chooseAction('beta', 'Remove')
+    expect(alphaActions.disabled).toBe(true)
     act(() => finishRemove.get('alpha')?.())
 
-    await waitFor(() => expect((alphaRemove as HTMLButtonElement).disabled).toBe(false))
-    expect((betaRemove as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.click(betaRemove!)
+    await waitFor(() => expect(alphaActions.disabled).toBe(false))
+    expect(betaActions.disabled).toBe(true)
+    fireEvent.click(betaActions)
+    expect(screen.queryByRole('menuitem', { name: 'Remove' })).toBeNull()
     expect(
       vi
         .mocked(transport.request)
@@ -1267,7 +1276,7 @@ describe('MCP settings', () => {
       })
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    chooseAction('github', 'Remove')
     await waitFor(() => {
       expect(transport.request).toHaveBeenCalledWith('mcp.remove', {
         provider: 'codex',
@@ -1387,5 +1396,209 @@ describe('opening the page again', () => {
     expect(
       cachedInventory(transport, 'mcp', { provider: 'codex', projectPath: '/work/project' }),
     ).toEqual(docs)
+  })
+})
+
+describe('MCP server actions', () => {
+  const claudeCapabilities = {
+    inventory: true,
+    add: true,
+    update: true,
+    remove: true,
+    reload: false,
+    startOAuth: true,
+    cancelOAuth: false,
+    hideInherited: false,
+    signOut: true,
+    reconnect: true,
+    removeInherited: true,
+  }
+  const inherited = (id: string, extra: Record<string, unknown>) => ({
+    id,
+    scope: 'global',
+    enabled: true,
+    auth: { status: 'not_required' },
+    startup: { state: 'ready' },
+    tools: [],
+    resources: [],
+    resourceTemplates: [],
+    ...extra,
+  })
+  const claudeServers = [
+    inherited('linear', { oauth: true, removable: true }),
+    inherited('notion', {
+      oauth: true,
+      removable: true,
+      auth: { status: 'sign_in_required', method: 'oauth' },
+      startup: { state: 'stopped' },
+    }),
+    inherited('claude.ai Gmail', {
+      displayName: 'Gmail',
+      oauth: false,
+      removable: false,
+      auth: { status: 'sign_in_required', method: 'oauth' },
+      startup: { state: 'stopped' },
+    }),
+    inherited('plugin:acme:docs', { displayName: 'docs', removable: false }),
+  ]
+  const menu = (server: string) => {
+    fireEvent.click(screen.getByRole('button', { name: `${server} actions` }))
+    const items = screen.getAllByRole('menuitem').map((item) => item.textContent)
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    return items
+  }
+
+  it('offers what the provider can do with each inherited server', async () => {
+    const transport = client(async (method) => {
+      if (method === 'mcp.list') return { capabilities: claudeCapabilities, servers: claudeServers }
+      throw new Error(`unexpected ${method}`)
+    })
+    render(
+      <McpSettings
+        transport={transport}
+        provider="claude-code"
+        providerName="Claude Code"
+        projectPath="/work/project"
+        projectName="Project"
+      />,
+    )
+
+    expect(await screen.findByText('linear')).toBeTruthy()
+    expect(menu('linear')).toEqual(['Sign in again', 'Reconnect', 'Sign out', 'Remove'])
+    // Waiting for a sign-in: the row's own button signs in; nothing else applies yet.
+    expect(screen.getAllByRole('button', { name: 'Sign in' })).toHaveLength(1)
+    expect(menu('notion')).toEqual(['Remove'])
+    // A connector signs in where it comes from, and is not Claude's to remove.
+    expect(screen.queryByRole('button', { name: 'Gmail actions' })).toBeNull()
+    expect(screen.getByText(/Sign in through Claude Code itself/)).toBeTruthy()
+    // A plugin's server can only reconnect.
+    expect(menu('docs')).toEqual(['Reconnect'])
+  })
+
+  it('signs out, reconnects and removes an inherited server', async () => {
+    const confirm = vi.fn(() => true)
+    Object.defineProperty(window, 'confirm', { configurable: true, value: confirm })
+    const transport = client(async (method) => {
+      if (method === 'mcp.list') return { capabilities: claudeCapabilities, servers: claudeServers }
+      if (method === 'mcp.signOut' || method === 'mcp.reconnect') return {}
+      if (method === 'mcp.removeInherited') return {}
+      throw new Error(`unexpected ${method}`)
+    })
+    render(
+      <McpSettings
+        transport={transport}
+        provider="claude-code"
+        providerName="Claude Code"
+        projectPath="/work/project"
+        projectName="Project"
+      />,
+    )
+    const place = { provider: 'claude-code', projectPath: '/work/project', serverId: 'linear' }
+
+    expect(await screen.findByText('linear')).toBeTruthy()
+    chooseAction('linear', 'Sign out')
+    expect(await screen.findByText('Signed out of linear.')).toBeTruthy()
+    expect(transport.request).toHaveBeenCalledWith('mcp.signOut', place)
+
+    chooseAction('linear', 'Reconnect')
+    expect(await screen.findByText('Reconnected linear.')).toBeTruthy()
+    expect(transport.request).toHaveBeenCalledWith('mcp.reconnect', place)
+
+    chooseAction('linear', 'Remove')
+    expect(confirm).toHaveBeenCalledWith(
+      'Remove linear from Claude Code’s settings? It goes for every project, and for Claude Code outside TasteCode too.',
+    )
+    expect(
+      await screen.findByText('Removed linear. Open chats keep it until they start again.'),
+    ).toBeTruthy()
+    expect(transport.request).toHaveBeenCalledWith('mcp.removeInherited', place)
+    // Nothing asked the provider to reload: these actions apply themselves.
+    expect(
+      vi.mocked(transport.request).mock.calls.filter(([method]) => method === 'mcp.reload'),
+    ).toEqual([])
+  })
+
+  it('keeps an inherited server when removal is not confirmed, and shows a refusal', async () => {
+    Object.defineProperty(window, 'confirm', { configurable: true, value: () => false })
+    const transport = client(async (method) => {
+      if (method === 'mcp.list') return { capabilities: claudeCapabilities, servers: claudeServers }
+      if (method === 'mcp.signOut') throw new Error('No MCP server named "linear".')
+      throw new Error(`unexpected ${method}`)
+    })
+    render(
+      <McpSettings
+        transport={transport}
+        provider="claude-code"
+        providerName="Claude Code"
+        projectPath="/work/project"
+        projectName="Project"
+      />,
+    )
+
+    expect(await screen.findByText('linear')).toBeTruthy()
+    chooseAction('linear', 'Remove')
+    expect(
+      vi.mocked(transport.request).mock.calls.some(([method]) => method === 'mcp.removeInherited'),
+    ).toBe(false)
+
+    chooseAction('linear', 'Sign out')
+    expect(await screen.findByText('No MCP server named "linear".')).toBeTruthy()
+    const actions = screen.getByRole('button', { name: 'linear actions' }) as HTMLButtonElement
+    expect(actions.disabled).toBe(false)
+  })
+
+  it('signs in again to a server Codex holds a sign-in for, and signs out of only OAuth ones', async () => {
+    const transport = client(async (method) => {
+      if (method === 'mcp.list') {
+        return {
+          capabilities: {
+            inventory: true,
+            add: true,
+            update: true,
+            remove: true,
+            reload: true,
+            startOAuth: true,
+            cancelOAuth: false,
+            signOut: true,
+            removeInherited: true,
+          },
+          servers: [
+            inherited('github', { auth: { status: 'authenticated', method: 'oauth' } }),
+            inherited('search', { auth: { status: 'authenticated', method: 'bearer' } }),
+          ],
+        }
+      }
+      if (method === 'mcp.startOAuth') {
+        return { loginId: 'login-1', authUrl: 'https://auth.example.test/' }
+      }
+      throw new Error(`unexpected ${method}`)
+    })
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    render(
+      <McpSettings
+        transport={transport}
+        provider="codex"
+        providerName="Codex"
+        projectPath="/work/project"
+        projectName="Project"
+      />,
+    )
+
+    expect(await screen.findByText('github')).toBeTruthy()
+    expect(menu('github')).toEqual(['Sign in again', 'Sign out', 'Remove'])
+    expect(menu('search')).toEqual(['Remove'])
+    chooseAction('github', 'Sign in again')
+    await waitFor(() =>
+      expect(open).toHaveBeenCalledWith(
+        'https://auth.example.test/',
+        '_blank',
+        'noopener,noreferrer',
+      ),
+    )
+    expect(transport.request).toHaveBeenCalledWith('mcp.startOAuth', {
+      provider: 'codex',
+      projectPath: '/work/project',
+      serverId: 'github',
+    })
   })
 })
