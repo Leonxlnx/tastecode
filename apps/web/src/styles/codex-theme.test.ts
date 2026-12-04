@@ -12,9 +12,9 @@ describe('removed Codex theme', () => {
     expect(settingsCss).not.toContain('.theme-preview--codex')
   })
 
-  it('preserves the original card size for the three remaining theme options', () => {
+  it('gives the three remaining theme options a third of the card each', () => {
     expect(settingsCss).toMatch(
-      /\.theme-picker \{[^}]*grid-template-columns: repeat\(3, minmax\(0, calc\(\(100% - 48px\) \/ 4\)\)\);/s,
+      /\.theme-picker \{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);[^}]*gap: 14px;/s,
     )
   })
 })

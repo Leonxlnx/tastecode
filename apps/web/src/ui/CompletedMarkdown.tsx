@@ -225,6 +225,7 @@ type ImageTreeNode = {
   properties?: Record<string, unknown>
   value?: string
   children?: ImageTreeNode[]
+  position?: { start: unknown; end: unknown }
 }
 
 function normalizeImageSources(normalize: (source: string) => string) {
@@ -328,6 +329,78 @@ function dropFormattingLineEndings() {
       }
       node.children = kept
     }
+  }
+}
+
+function isImageSpacing(node: ImageTreeNode): boolean {
+  return (
+    node.tagName === 'br' || (node.type === 'text' && COLLAPSIBLE_WHITESPACE.test(node.value ?? ''))
+  )
+}
+
+/**
+ * The images a paragraph ends with, and the paragraph's text before them, if
+ * any: "Screenshots:" with the pictures on the lines below it.
+ */
+function trailingImages(
+  node: ImageTreeNode,
+): { images: ImageTreeNode[]; lead?: ImageTreeNode } | undefined {
+  if (node.tagName !== 'p' || !node.children) return undefined
+  let from = node.children.length
+  while (from > 0) {
+    const child = node.children[from - 1]!
+    if (child.tagName !== 'img' && !isImageSpacing(child)) break
+    from -= 1
+  }
+  const images = node.children.slice(from).filter((child) => child.tagName === 'img')
+  if (!images.length) return undefined
+  const lead = node.children.slice(0, from)
+  while (lead.length && isImageSpacing(lead.at(-1)!)) lead.pop()
+  return lead.length ? { images, lead: { ...node, children: lead } } : { images }
+}
+
+/**
+ * Two or more images in a row, in one paragraph or in paragraphs of their own
+ * (one block, see joinImageRuns), become one paragraph of images laid out as a
+ * grid; the text a paragraph had before its images stays above them. A lone
+ * image stays as it is.
+ */
+function groupImageParagraphs() {
+  return (tree: ImageTreeNode) => {
+    if (!tree.children) return
+    const grouped: ImageTreeNode[] = []
+    let run: ImageTreeNode[] = []
+    let images: ImageTreeNode[] = []
+    const flush = () => {
+      if (images.length > 1) {
+        grouped.push({
+          type: 'element',
+          tagName: 'p',
+          properties: { className: ['md-image-grid'] },
+          children: images,
+          // Streamdown re-renders a paragraph only when its source span changes.
+          position: { start: images[0]!.position?.start, end: run.at(-1)!.position?.end },
+        })
+      } else grouped.push(...run)
+      run = []
+      images = []
+    }
+    for (const child of tree.children) {
+      const found = trailingImages(child)
+      if (found?.lead && found.images.length > 1) {
+        flush()
+        grouped.push(found.lead)
+      } else if (!found || found.lead) {
+        if (images.length && isImageSpacing(child)) continue
+        flush()
+        grouped.push(child)
+        continue
+      }
+      images.push(...found.images)
+      run.push(child)
+    }
+    flush()
+    tree.children = grouped
   }
 }
 
@@ -455,7 +528,8 @@ export const CompletedMarkdown = memo(function CompletedMarkdown({
     if (imageSource) plugins.unshift([normalizeImageSources, imageSource.normalize])
     // Literal HTML leaves no raw HTML for rehype-raw to parse.
     if (!literalHtml) plugins.unshift(RAW_HTML_REHYPE_PLUGIN!)
-    plugins.push(dropFormattingLineEndings)
+    // After the sanitizer, which would drop the grid's class.
+    plugins.push(groupImageParagraphs, dropFormattingLineEndings)
     return plugins
   }, [imageSource, literalHtml])
 

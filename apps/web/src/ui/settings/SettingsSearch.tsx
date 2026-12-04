@@ -1,4 +1,5 @@
 import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { IconSearch as Search } from '@tabler/icons-react'
 import { readAppBackground, subscribeAppBackground } from '../../app-background.js'
 import { canNotifyChats, isDesktop } from '../../bridge.js'
 import type { Transport } from '../../transport.js'
@@ -115,45 +116,49 @@ export function SettingsSearch(props: {
   }
   return (
     <>
-      <input
-        className="set-input settings-search__input"
-        aria-label="Search settings"
-        placeholder="Search settings…"
-        role="combobox"
-        aria-expanded={query.trim().length > 0}
-        aria-controls={listId}
-        aria-autocomplete="list"
-        aria-activedescendant={results[selected] ? `${listId}-${selected}` : undefined}
-        value={query}
-        onChange={(event) => {
-          setQuery(event.currentTarget.value)
-          setActive(0)
-        }}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return
-          if (event.key === 'Escape' && query) {
-            event.preventDefault()
-            event.stopPropagation()
-            setQuery('')
+      {/* A row of the rail, as its categories are: the glyph, then the field. */}
+      <label className="settings-search">
+        <Search size={13} aria-hidden />
+        <input
+          className="settings-search__input"
+          aria-label="Search settings"
+          placeholder="Search settings"
+          role="combobox"
+          aria-expanded={query.trim().length > 0}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-activedescendant={results[selected] ? `${listId}-${selected}` : undefined}
+          value={query}
+          onChange={(event) => {
+            setQuery(event.currentTarget.value)
             setActive(0)
-          } else if (event.key === 'ArrowDown' && results.length) {
-            event.preventDefault()
-            setActive((selected + 1) % results.length)
-            document
-              .getElementById(`${listId}-${(selected + 1) % results.length}`)
-              ?.scrollIntoView?.({ block: 'nearest' })
-          } else if (event.key === 'ArrowUp' && results.length) {
-            event.preventDefault()
-            setActive((selected - 1 + results.length) % results.length)
-            document
-              .getElementById(`${listId}-${(selected - 1 + results.length) % results.length}`)
-              ?.scrollIntoView?.({ block: 'nearest' })
-          } else if (event.key === 'Enter' && results[selected]) {
-            event.preventDefault()
-            choose(results[selected])
-          }
-        }}
-      />
+          }}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return
+            if (event.key === 'Escape' && query) {
+              event.preventDefault()
+              event.stopPropagation()
+              setQuery('')
+              setActive(0)
+            } else if (event.key === 'ArrowDown' && results.length) {
+              event.preventDefault()
+              setActive((selected + 1) % results.length)
+              document
+                .getElementById(`${listId}-${(selected + 1) % results.length}`)
+                ?.scrollIntoView?.({ block: 'nearest' })
+            } else if (event.key === 'ArrowUp' && results.length) {
+              event.preventDefault()
+              setActive((selected - 1 + results.length) % results.length)
+              document
+                .getElementById(`${listId}-${(selected - 1 + results.length) % results.length}`)
+                ?.scrollIntoView?.({ block: 'nearest' })
+            } else if (event.key === 'Enter' && results[selected]) {
+              event.preventDefault()
+              choose(results[selected])
+            }
+          }}
+        />
+      </label>
       {query.trim() ? (
         <>
           <div className="settings-search__count" role="status">

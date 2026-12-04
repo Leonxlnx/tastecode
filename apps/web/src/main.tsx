@@ -12,11 +12,15 @@ import {
 import {
   applyAccentPreference,
   applyBackdropPreference,
+  applyCodeFontPreference,
   applyFontPreference,
+  applyFontSizePreference,
   applyTheme,
   readAccentPreference,
   readBackdropPreference,
+  readCodeFontPreference,
   readFontPreference,
+  readFontSizePreference,
   readThemePreference,
   resolveTheme,
 } from './theme.js'
@@ -32,6 +36,8 @@ const backdrop = readBackdropPreference(appearanceMode)
 applyTheme(backdropColorScheme(backdrop) ?? appearanceMode)
 applyBackdropPreference(backdrop)
 applyFontPreference(readFontPreference(appearanceMode))
+applyCodeFontPreference(readCodeFontPreference())
+applyFontSizePreference(readFontSizePreference())
 applyAccentPreference(readAccentPreference(appearanceMode))
 
 // The stylesheet needs to know whether it is running inside the desktop shell.

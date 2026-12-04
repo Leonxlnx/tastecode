@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 const css = readFileSync(new URL('./app.css', import.meta.url), 'utf8')
 const tokensCss = readFileSync(new URL('./tokens.css', import.meta.url), 'utf8')
+const shelfMenuCss = readFileSync(new URL('./shelf-menu.css', import.meta.url), 'utf8')
 const workspacePanelCss = readFileSync(
   new URL('../ui/workspace-panel.css', import.meta.url),
   'utf8',
@@ -64,11 +65,11 @@ describe('top-bar tool spacing', () => {
     expect(rule(css, '.stagehead__title')).toContain('text-overflow: ellipsis;')
   })
 
-  it('sizes the workspace mode menu to its two labels', () => {
-    const menu = rule(css, '.menu.menu--mode')
-
-    expect(menu).toContain('min-width: max-content;')
-    expect(menu).toContain('width: max-content;')
+  it('gives the workspace mode menu the shared shelf width', () => {
+    expect(rule(css, '.menu.menu--mode')).toBe('')
+    expect(rule(shelfMenuCss, '.menu.menu--shelf')).toContain(
+      'width: min(248px, calc(100vw - 16px));',
+    )
   })
 
   it('keeps the top-bar options menu dense without visible scrollbar chrome', () => {

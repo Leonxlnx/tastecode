@@ -85,6 +85,18 @@ export const STATIC_SETTINGS: SettingsSearchEntry[] = [
   },
   { id: 'theme', section: 'appearance', title: 'Theme', keywords: 'dark mode light system' },
   {
+    id: 'code-font',
+    section: 'appearance',
+    title: 'Code font',
+    keywords: 'monospace mono font typography editor',
+  },
+  {
+    id: 'font-size',
+    section: 'appearance',
+    title: 'Font size',
+    keywords: 'text size px pixels scale typography small large',
+  },
+  {
     id: 'font-smoothing',
     section: 'appearance',
     title: 'Font smoothing',

@@ -263,8 +263,8 @@
 
 .composer-skeleton-slot {
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
 }
 
 .composer-skeleton-attachment > .skeleton {

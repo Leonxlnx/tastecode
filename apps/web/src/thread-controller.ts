@@ -572,20 +572,29 @@ export class ThreadController {
     this.#histories.set(id, buffers)
     this.#historyOwners.set(id, buffer)
     try {
-      const { events, running, approval, reset, page } = await this.transport.request(
-        'thread.history',
-        afterSeq === undefined
-          ? { threadId: id, page: { turnLimit: NEWEST_HISTORY_TURNS } }
-          : { threadId: id, afterSeq },
-      )
+      const { events, running, runningElsewhere, approval, reset, page } =
+        await this.transport.request(
+          'thread.history',
+          afterSeq === undefined
+            ? { threadId: id, page: { turnLimit: NEWEST_HISTORY_TURNS } }
+            : { threadId: id, afterSeq },
+        )
       if (this.#historyOwners.get(id) !== buffer) return
       if (reset) afterSeq = undefined
       const restored = reduceEventLog(reset ? emptyThread : base.state, events, afterSeq)
       // A server without paging answers with the whole history and no page.
       const paged = page?.olderCursor ? { ...restored, olderCursor: page.olderCursor } : restored
       const lastSeq = page?.snapshotSeq ?? events.at(-1)?.seq ?? afterSeq ?? 0
+      // A turn running in the provider's CLI or app shows as running, but is not this app's.
+      const elsewhere = !running && runningElsewhere === true
+      const { elsewhere: _wasElsewhere, ...history } = paged
       const replayed = reduceEventLog(
-        { ...paged, running, activeTurn: running ? paged.activeTurn : undefined },
+        {
+          ...history,
+          running: running || elsewhere,
+          activeTurn: running || elsewhere ? paged.activeTurn : undefined,
+          ...(elsewhere ? { elsewhere: true as const } : {}),
+        },
         buffer,
         lastSeq,
       )

@@ -28,6 +28,27 @@ afterEach(() => {
 })
 
 describe('ThreadController lifecycle owner', () => {
+  it("shows a turn running in the provider's CLI as running there, and not once it ended", async () => {
+    let elsewhere = true
+    const turn: DomainEvent = {
+      type: 'turn.started',
+      turn: { id: 'turn', threadId: 'thread', status: 'running', createdAt: 5 },
+    }
+    const transport = new TestTransport(() => ({
+      events: [{ seq: 1, event: turn }],
+      running: false,
+      ...(elsewhere ? { runningElsewhere: true } : {}),
+      reset: true,
+    }))
+    const controller = new ThreadController(transport)
+    const running = await controller.loadHistory('thread')
+    expect(running!.visible).toMatchObject({ running: true, elsewhere: true })
+    expect(running!.visible.activeTurn?.id).toBe('turn')
+    elsewhere = false
+    const ended = await controller.loadHistory('thread')
+    expect(ended!.visible.running).toBe(false)
+    expect(ended!.visible.elsewhere).toBeUndefined()
+  })
   it('replaces a partial replay when older provider turns are discovered', async () => {
     const transport = new TestTransport(() => ({ ...history('replaced'), reset: true }))
     const controller = new ThreadController(transport)

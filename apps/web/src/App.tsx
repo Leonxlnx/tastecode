@@ -20,6 +20,7 @@ import type {
   AccountId,
   ApprovalDecision,
   ApprovalMode,
+  ComposerDefaults,
   DomainEvent,
   Model,
   ProviderId,
@@ -268,7 +269,6 @@ import type {
 import type { BrowserNavigationRequest } from './ui/workspace/WorkspaceBrowser.js'
 import type { AnnotationDraft } from './ui/workspace/browser-annotations.js'
 import type { WorkspaceTool } from './ui/workspace/WorkspacePanel.js'
-import { useCheckoutPullRequest } from './ui/pull-requests/useCheckoutPullRequest.js'
 import {
   DEFAULT_BOTTOM_PANEL_HEIGHT,
   restoreWorkspacePanelWidth,
@@ -295,15 +295,23 @@ import {
   ACCENT_KEY,
   applyAccentPreference,
   applyBackdropPreference,
+  applyCodeFontPreference,
   applyFontPreference,
+  applyFontSizePreference,
   applyTheme,
   BACKDROP_KEY,
+  CODE_FONT_KEY,
   colorSchemeForTheme,
   DARK_THEME_QUERY,
   FONT_KEY,
+  FONT_SIZE_KEY,
   appearanceKey,
   readAppearancePreferences,
+  readCodeFontPreference,
+  readFontSizePreference,
   type AppearancePreference,
+  type CodeFontPreference,
+  type FontSizePreference,
   readSystemTheme,
   readThemePreference,
   THEME_KEY,
@@ -1347,6 +1355,10 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const macOS = isMacOS()
   const [themePreference, setThemePreference] = useState<ThemePreference>(readThemePreference)
   const [appearancePreferences, setAppearancePreferences] = useState(readAppearancePreferences)
+  const [codeFontPreference, setCodeFontPreference] =
+    useState<CodeFontPreference>(readCodeFontPreference)
+  const [fontSizePreference, setFontSizePreference] =
+    useState<FontSizePreference>(readFontSizePreference)
   const [systemTheme, setSystemTheme] = useState<Theme>(readSystemTheme)
   const appearanceMode = themePreference === 'system' ? systemTheme : themePreference
   const {
@@ -1905,6 +1917,54 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const askFirstBlockRef = useRef(askFirstBlock)
   askFirstBlockRef.current = askFirstBlock
 
+  // Mirror the desktop's latest model and permission to the server so paired
+  // phones seed New Chat with the same setup instead of Ask first.
+  const sharedComposerDefaultsJson = useMemo(() => {
+    if (!modelsLoaded || modelChoicePending || approvalLoading || !selectedModelChoice) {
+      return undefined
+    }
+    if (!selectedModelChoice.model.id && selectedModelChoice.provider === 'api') return undefined
+    const rawAccount =
+      selectedModelChoice.accountId ??
+      (activeSession && activeSession.provider === selectedModelChoice.provider
+        ? (activeSession.accountId as AccountId | undefined)
+        : newChatAccount)
+    const accountId = rawAccount && rawAccount !== DEFAULT_ACCOUNT_ID ? rawAccount : undefined
+    const defaults: ComposerDefaults = {
+      provider: selectedModelChoice.provider,
+      ...(selectedModelChoice.agent?.id ? { agent: selectedModelChoice.agent.id } : {}),
+      ...(selectedModelChoice.connectionId
+        ? { connectionId: selectedModelChoice.connectionId }
+        : {}),
+      ...(accountId ? { accountId } : {}),
+      ...(selectedModelChoice.model.id ? { model: selectedModelChoice.model.id } : {}),
+      ...(selectedEffort ? { effort: selectedEffort } : {}),
+      ...(selectedServiceTier ? { serviceTier: selectedServiceTier } : {}),
+      approval: displayedApproval,
+    }
+    return JSON.stringify(defaults)
+  }, [
+    modelsLoaded,
+    modelChoicePending,
+    approvalLoading,
+    selectedModelChoice,
+    activeSession,
+    newChatAccount,
+    selectedEffort,
+    selectedServiceTier,
+    displayedApproval,
+  ])
+  useEffect(() => {
+    if (!sharedComposerDefaultsJson) return
+    const defaults = JSON.parse(sharedComposerDefaultsJson) as ComposerDefaults
+    const share = () =>
+      void transport.request('composer.setDefaults', { defaults }).catch(() => undefined)
+    if (transport.state === 'open') share()
+    return transport.onState((state) => {
+      if (state === 'open') share()
+    })
+  }, [sharedComposerDefaultsJson, transport])
+
   useEffect(() => {
     const checkConnection = () => void transport.ensureHealthy()
     const checkVisibleConnection = () => {
@@ -1932,6 +1992,16 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   }, [fontPreference])
   usePersistedSettingChange(appearanceKey(FONT_KEY, 'light'), appearancePreferences.light.font)
   usePersistedSettingChange(appearanceKey(FONT_KEY, 'dark'), appearancePreferences.dark.font)
+
+  useLayoutEffect(() => {
+    applyCodeFontPreference(codeFontPreference)
+  }, [codeFontPreference])
+  usePersistedSettingChange(CODE_FONT_KEY, codeFontPreference)
+
+  useLayoutEffect(() => {
+    applyFontSizePreference(fontSizePreference)
+  }, [fontSizePreference])
+  usePersistedSettingChange(FONT_SIZE_KEY, String(fontSizePreference))
 
   useLayoutEffect(() => {
     applyAccentPreference(accentPreference)
@@ -5414,6 +5484,8 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   // sessions does too: the badge belongs to the thread, not to the composer.
   const stopping = stoppingThreadId !== undefined && stoppingThreadId === activeId && thread.running
   const visibleRunning = thread.running && !stopping
+  /** The running turn is the provider's own, in its CLI or app; only it can stop it. */
+  const runningElsewhere = thread.running && thread.elsewhere === true
   useEffect(() => {
     if (stoppingThreadId && !thread.running && stoppingThreadId === activeId) {
       setStoppingThreadId(undefined)
@@ -6684,13 +6756,6 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     setPaletteScope(null)
     setSurface('pull-requests')
   }, [])
-  const checkoutPullRequest = useCheckoutPullRequest(
-    transport,
-    activePath,
-    activeId,
-    thread.running,
-    surface === 'chat',
-  )
   const openPullRequestChat = useCallback(
     (pullRequest: PullRequestListItem) => {
       if (!pullRequest.localProjectPath) return
@@ -7199,7 +7264,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         setComposerFocusRequest((request) => request + 1)
       },
       interrupt: () => {
-        if (thread.running) interrupt()
+        if (thread.running && !thread.elsewhere) interrupt()
       },
       previousChat: () => cycleChat(-1),
       nextChat: () => cycleChat(1),
@@ -7941,7 +8006,11 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     voiceAvailable: isDesktop && provider === 'codex' && voiceAvailable,
     voiceLoading: isDesktop && provider === 'codex' && voiceStatusLoading,
     disabled: stopping,
-    placeholder: stopping ? 'Stopping…' : undefined,
+    placeholder: stopping
+      ? 'Stopping…'
+      : runningElsewhere
+        ? `Running in ${providerName(provider, sourceAgentName)}. Send when it finishes.`
+        : undefined,
     sendAvailability: sendAvailability,
     errors: composerErrors,
     errorsVisible: !settingsOpen && surface === 'chat',
@@ -7951,7 +8020,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     providerSignInRequired: providerStatuses.some(
       (status) => status.id === provider && status.installed,
     ),
-    running: visibleRunning,
+    running: visibleRunning && !runningElsewhere,
     newSession: !activeId,
     isolate: active?.session.worktreeBranch ? true : isolateSession && !newChatUnbranched,
     ...(newChatUnbranched ? { isolateUnavailable: 'Isolated needs a Git repository' } : {}),
@@ -8012,8 +8081,6 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       projectPath={activePath}
       checkpointCount={thread.running ? 0 : checkpoints.length}
       worktreeBranch={active?.session.worktreeBranch}
-      pullRequest={checkoutPullRequest}
-      onOpenPullRequest={openCheckoutPullRequest}
       keybindings={keybindings}
       menuActions={keybindingActions}
       onOpenRollback={openRollback}
@@ -8449,6 +8516,10 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
               onThemePreferenceChange={setThemePreference}
               appearancePreferences={appearancePreferences}
               onAppearancePreferenceChange={updateAppearancePreference}
+              codeFontPreference={codeFontPreference}
+              onCodeFontPreferenceChange={setCodeFontPreference}
+              fontSizePreference={fontSizePreference}
+              onFontSizePreferenceChange={setFontSizePreference}
               showMacOSFontSmoothing={macOS}
               macOSFontSmoothing={macOSFontSmoothing}
               onMacOSFontSmoothingChange={setMacOSFontSmoothing}

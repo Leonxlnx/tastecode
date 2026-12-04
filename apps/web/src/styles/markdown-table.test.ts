@@ -5,37 +5,39 @@ const markdownCss = readFileSync(new URL('./markdown.css', import.meta.url), 'ut
 
 const CONTROLS = String.raw`\.md \[data-streamdown='table-wrapper'\] > div:first-child:not\(:last-child\)`
 
-/** The body of the first rule whose selector is exactly `selector` (a regex source). */
+/** The combined bodies of every rule whose selector ends on its own line with `selector`. */
 function rule(selector: string): string {
-  return new RegExp(`(?:^|\\n)${selector} \\{([\\s\\S]*?)\\n\\}`).exec(markdownCss)?.[1] ?? ''
+  return [...markdownCss.matchAll(new RegExp(`(?:^|\\n)${selector} \\{([\\s\\S]*?)\\n\\}`, 'g'))]
+    .map((match) => match[1] ?? '')
+    .join('\n')
 }
 
 describe('markdown tables', () => {
-  it('open with a code-block-style "table" label row instead of an empty toolbar row', () => {
-    // The label is the wrapper's own first line, so the live table, whose
-    // controls row is empty while it streams, has the same 32px row.
-    const label = rule(String.raw`\.md \[data-streamdown='table-wrapper'\]::before`)
-    expect(label).toContain("content: 'table';")
-    expect(label).toContain('display: block;')
-    expect(label).toContain('height: 32px;')
-    expect(label).toContain('line-height: 32px;')
-    expect(label).toContain('font-family: var(--font-mono);')
-    expect(label).toContain('color: var(--text-3);')
+  it('render directly as a card without a redundant "table" label row', () => {
+    expect(markdownCss).not.toContain("[data-streamdown='table-wrapper']::before")
+    expect(markdownCss).not.toContain("content: 'table';")
     expect(markdownCss).not.toContain('min-height: 26px')
+    expect(rule(String.raw`\.md \[data-streamdown='table-wrapper'\]`)).toContain(
+      'margin: 10px 0 14px;',
+    )
   })
 
-  it('lifts the actions onto the label row and fades them in as a whole', () => {
+  it('floats the actions in the card corner on hover or focus and hides them while empty', () => {
     const controls = rule(CONTROLS)
-    expect(controls).toMatch(/^\s*position: absolute;\s*top: 2px;\s*right: -6\.5px;/)
+    expect(controls).toMatch(/^\s*position: absolute;\s*top: 4px;\s*right: 4px;/)
     expect(controls).toContain('opacity: 0;')
+    expect(controls).toContain('pointer-events: none;')
     expect(controls).toContain('transition: opacity var(--dur-hover) var(--ease-out);')
+    expect(controls).toMatch(/&:empty \{\s*display: none;\s*\}/)
     expect(markdownCss).toMatch(
       new RegExp(
-        String.raw`\[data-streamdown='table-wrapper'\]:is\(:hover, :focus-within\)\s*> div:first-child:not\(:last-child\) \{\s*opacity: 1;`,
+        String.raw`\[data-streamdown='table-wrapper'\]:is\(:hover, :focus-within\)\s*> div:first-child:not\(:last-child\) \{\s*opacity: 1;\s*pointer-events: auto;`,
       ),
     )
     expect(markdownCss).toMatch(
-      new RegExp(String.raw`@media \(hover: none\) \{\s*${CONTROLS} \{\s*opacity: 1;`),
+      new RegExp(
+        String.raw`@media \(hover: none\) \{\s*${CONTROLS} \{[\s\S]*?position: static;[\s\S]*?opacity: 1;\s*pointer-events: auto;`,
+      ),
     )
   })
 
@@ -47,7 +49,7 @@ describe('markdown tables', () => {
     expect(button).toContain('border: 0;')
     expect(button).not.toContain('opacity')
     expect(button).toMatch(
-      /&:hover,\s*&:focus-visible \{\s*background: var\(--surface\);\s*color: var\(--text-2\);/,
+      /&:hover,\s*&:focus-visible \{\s*background: var\(--menu-hover\);\s*color: var\(--text-2\);/,
     )
     expect(controls).toMatch(/svg \{\s*width: 15px;\s*height: 15px;\s*stroke-width: 1\.7;/)
   })

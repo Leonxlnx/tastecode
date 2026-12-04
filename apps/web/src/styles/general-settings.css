@@ -1,62 +1,64 @@
-/* General is chosen by picture, as Appearance chooses a theme. Each setting is
-   a name and a line on what it decides, set in the Settings rows' own type,
-   and its two choices drawn as the window they make. Nothing is a card: the
-   pictures are the only painted surfaces, and the chosen one is ringed a step
-   outside its edge. Settings sit the section step apart. */
+/* General is chosen by picture, as Appearance chooses a theme. Its settings
+   share one card, a hairline between two of them: each is a name and a line on
+   what it decides, set in the Settings rows' own type, beside its two choices
+   drawn as the window they make. The chosen picture is ringed a step outside
+   its edge. */
 
 .general {
   display: flex;
   flex-direction: column;
-  gap: 36px;
+  /* A setting that search lights up keeps inside the card's corners. */
+  overflow: clip;
+  background: var(--set-card);
+  border-radius: var(--set-radius);
 }
 
 .general-setting {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 344px);
-  column-gap: 32px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 272px);
+  column-gap: 24px;
   align-items: start;
+  padding: 16px var(--set-inset) 14px;
+}
+
+/* The settings rows' inset rule. */
+.general-setting + .general-setting {
+  background: linear-gradient(var(--set-rule), var(--set-rule)) var(--set-inset) 0 /
+    calc(100% - 2 * var(--set-inset)) 1px no-repeat;
 }
 
 @container settings-content (max-width: 600px) {
   .general-setting {
     grid-template-columns: minmax(0, 1fr);
-    row-gap: 16px;
+    row-gap: 14px;
   }
 }
 
 .general-setting__copy {
   min-width: 0;
-  padding-top: 2px;
 }
 
-/* The row name and note (settings-system.css): the name takes full ink while
-   its setting is pointed at or focused. The note keeps its narrow measure, so
-   each sentence holds its own line beside the pictures. */
+/* The row name and note (settings-system.css). The note keeps a narrow
+   measure, so each sentence holds its own line beside the pictures. */
 .general-setting__name {
   margin: 0;
-  color: var(--text-2);
-  font-size: var(--t-md);
-  font-weight: 500;
-  line-height: 1.35;
-  transition: color var(--dur-fast) var(--ease-out);
-}
-
-.general-setting:is(:hover, :focus-within) .general-setting__name {
   color: var(--text);
+  font-size: var(--set-type);
+  line-height: 1.4;
 }
 
 .general-setting__note {
   max-width: 34ch;
   margin: 2px 0 0;
   color: var(--text-3);
-  font-size: var(--t-sm);
+  font-size: var(--set-fine);
   line-height: 1.45;
 }
 
 .general-setting__options {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: 12px;
   /* A label that runs to two lines must not push its neighbours' pictures down. */
   align-items: start;
   min-width: 0;
@@ -86,16 +88,16 @@
   display: block;
   border-radius: var(--r-md);
   outline: 1.5px solid transparent;
-  outline-offset: 3px;
+  outline-offset: 2px;
   transition: outline-color var(--dur-fast) var(--ease-out);
 }
 
 .general-option:not([aria-checked='true']):hover .general-option__picture {
-  outline-color: color-mix(in srgb, var(--text) 24%, transparent);
+  outline-color: color-mix(in srgb, var(--text) 22%, transparent);
 }
 
 .general-option[aria-checked='true'] .general-option__picture {
-  outline-color: var(--text);
+  outline-color: color-mix(in srgb, var(--text) 82%, transparent);
 }
 
 .general-option:focus-visible .general-option__picture {
@@ -104,9 +106,8 @@
 
 .general-option__label {
   display: block;
-  margin-top: 10px;
-  font-size: var(--t-sm);
-  font-weight: 500;
+  margin-top: 8px;
+  font-size: var(--set-fine);
   line-height: 1.4;
   transition: color var(--dur-fast) var(--ease-out);
 }
@@ -146,7 +147,7 @@
 
 /* Spacing lives inside the fold, so the closed fold takes no room at all. */
 .general-settle__head {
-  margin-top: 22px;
+  margin-top: 18px;
 }
 
 .general-settle__head {
@@ -160,17 +161,16 @@
 .general-settle__name,
 .general-settle__value {
   margin: 0;
-  font-size: var(--t-md);
-  line-height: 1.35;
+  font-size: var(--set-type);
+  line-height: 1.4;
 }
 
 .general-settle__name {
-  color: var(--text-2);
-  font-weight: 500;
+  color: var(--text);
 }
 
 .general-settle__value {
-  color: var(--text);
+  color: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
 
@@ -182,7 +182,7 @@
   --run: calc(100% - var(--tail));
   position: relative;
   height: 34px;
-  margin: 10px 0 14px;
+  margin: 10px 0 2px;
   border-radius: var(--r-md);
   cursor: pointer;
   outline: none;

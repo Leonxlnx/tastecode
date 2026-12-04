@@ -35,8 +35,8 @@ describe('composer controls in a narrow chat column', () => {
     // narrow one, 34px wide beside the then 32px Add button.
     expect(
       rule(appCss, '.tools .composer__permission,\n.tools .composer__design-button-beam'),
-    ).toContain('width: var(--composer-control, 28px);')
-    expect(rule(appCss, '.tools .composer__add')).toContain('width: 28px;')
+    ).toContain('width: var(--composer-control, 24px);')
+    expect(rule(appCss, '.tools .composer__add')).toContain('width: 24px;')
     expect(
       rule(
         appCss,

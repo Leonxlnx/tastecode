@@ -7,6 +7,8 @@ const threadCss = read('./thread.css')
 const skeletonCss = read('./skeleton.css')
 const appCss = read('./app.css')
 const voiceCss = read('./composer-voice-control.css')
+const morphCss = read('./composer-morph.css')
+const composerSource = read('../ui/Composer.tsx')
 
 /** The body of the first top-level rule whose whole selector is `selector`. */
 function rule(css: string, selector: string): string {
@@ -39,8 +41,8 @@ describe('chat column', () => {
   it('defines one gutter and one text inset next to the chat width', () => {
     expect(tokensCss).toContain('--chat-w: 808px;')
     expect(tokensCss).toContain('--chat-gutter: 24px;')
-    // 1px prompt border + the textarea's 14px padding.
-    expect(tokensCss).toContain('--chat-text-inset: 15px;')
+    // 1px prompt border + the textarea's 13px padding.
+    expect(tokensCss).toContain('--chat-text-inset: 14px;')
   })
 
   it('sizes the transcript and its skeleton as the prompt bar text box', () => {
@@ -63,32 +65,55 @@ describe('chat column', () => {
 
   it('places the prompt bar and its text from the same variables', () => {
     expect(rule(appCss, '.composer')).toContain('padding: 4px var(--chat-gutter) 8px;')
-    expect(rule(appCss, '.composer__box')).toContain('max-width: var(--chat-w);')
-    expect(rule(appCss, '.composer textarea')).toContain(
-      'padding: 12px calc(var(--chat-text-inset) - 1px) 6px;',
+    // Docked, the bar is the transcript column: its edges meet the text above.
+    expect(rule(appCss, '.composer:not(.is-new-session)')).toContain(
+      'padding: 12px calc(var(--chat-gutter) + var(--chat-text-inset));',
     )
+    expect(rule(appCss, '.composer__box')).toContain(
+      'max-width: calc(var(--chat-w) - 2 * var(--chat-text-inset));',
+    )
+    // The inset is the default on both sides; the one-row bar overrides it.
+    const textarea = rule(appCss, '.composer textarea')
+    expect(textarea).toContain('var(--composer-text-start, calc(var(--chat-text-inset) - 1px))')
+    expect(textarea).toContain('var(--composer-text-end, calc(var(--chat-text-inset) - 1px))')
     expect(rule(appCss, '.composer__prompt')).toContain(
       'border: 1px solid var(--composer-hairline);',
     )
     expect(rule(voiceCss, '.composer__voice-error')).toContain('padding: 0 var(--chat-text-inset);')
   })
 
-  it('draws the new-chat shelf and prompt as one surface with one edge', () => {
-    const shelf = rule(appCss, '.composer__shelf--project')
-    const prompt = rule(appCss, '.is-shelved .composer__prompt')
+  it('keeps the new-chat labels off the card: no fused shelf, no shadow around both', () => {
+    // The labels float above the card now. The old fused shelf left its rules
+    // behind, and their box shadow drew a dark panel around labels and card.
+    expect(appCss).not.toContain('composer__shelf--project')
+    expect(appCss).not.toContain('.is-shelved')
+    expect(appCss).not.toMatch(/\.is-new-session \.composer__box \{[^}]*box-shadow/)
+    const darkTokens = tokensCss.slice(0, tokensCss.indexOf(":root[data-theme='light']"))
+    expect(darkTokens).toContain('--composer-shadow: none;')
+  })
 
-    expect(shelf).toContain('background: var(--composer-surface);')
-    expect(shelf).toContain('border: 1px solid var(--composer-hairline);')
-    expect(shelf).toContain('border-bottom: 0;')
-    expect(rule(appCss, '.composer__shelf--project::after')).toContain('content: none;')
-    expect(prompt).toContain('border-top: 0;')
-    expect(prompt).toContain('box-shadow: none;')
-    expect(rule(appCss, '.is-new-session .composer__box')).toContain(
-      'box-shadow: var(--composer-shadow);',
+  it('draws a new chat as a compact card that widens to the chat column as it docks', () => {
+    expect(tokensCss).toContain('--composer-new-w: 608px;')
+    expect(rule(appCss, '.composer.is-new-session .composer__box')).toContain(
+      'max-width: var(--composer-new-w);',
     )
-    expect(
-      rule(appCss, '.composer__box:has(.composer__prompt:focus-within) .composer__shelf--project'),
-    ).toContain('border-color: var(--composer-hairline-focus);')
+    // The dock morph in Composer.tsx draws the widening; a max-width transition
+    // re-laid the box out every frame and fought the morph's plate.
+    expect(rule(appCss, '.composer__box')).not.toContain('transition:')
+  })
+
+  it('hides the card behind the morph plate only while it morphs', () => {
+    expect(rule(morphCss, '.composer__plate')).toContain('display: none;')
+    expect(rule(morphCss, '.composer__box[data-morphing] .composer__prompt')).toContain(
+      'visibility: hidden;',
+    )
+    expect(rule(morphCss, '.composer__box[data-morphing] .composer__plate')).toContain(
+      'display: block;',
+    )
+    expect(rule(morphCss, '.stage__conversation[data-composer-morph] > :not(.composer)')).toContain(
+      'animation: composer-morph-content-in',
+    )
+    expect(composerSource).toContain("import '../styles/composer-morph.css'")
   })
 
   it('narrows only the gutter in a narrow pane or window', () => {

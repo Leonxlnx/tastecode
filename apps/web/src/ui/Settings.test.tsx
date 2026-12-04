@@ -180,6 +180,28 @@ describe('settings viewport layout', () => {
     expect(main.scrollTop).toBe(0)
   })
 
+  it('fills the strip over a page in as the page scrolls under it, and empties it for the next page', () => {
+    const { container } = renderSettings({ initialSection: 'keybinds' })
+    const main = container.querySelector<HTMLElement>('.settings__main')!
+    const head = container.querySelector<HTMLElement>('.settings__head')!
+    expect(head.hasAttribute('data-scrolled')).toBe(false)
+
+    // Its rule first, then the title's copy once the page's own title is gone.
+    main.scrollTop = 20
+    fireEvent.scroll(main)
+    expect(head.hasAttribute('data-scrolled')).toBe(true)
+    expect(head.hasAttribute('data-titled')).toBe(false)
+    main.scrollTop = 80
+    fireEvent.scroll(main)
+    expect(head.hasAttribute('data-titled')).toBe(true)
+
+    // Another tab opens at its top with the strip empty, before any scroll event.
+    const categories = screen.getByRole('navigation', { name: 'Settings categories' })
+    fireEvent.click(within(categories).getByRole('button', { name: 'Appearance' }))
+    expect(head.hasAttribute('data-scrolled')).toBe(false)
+    expect(head.hasAttribute('data-titled')).toBe(false)
+  })
+
   it('leaves the scroller of a freshly opened page alone, so opening forces no layout', () => {
     let owner: object | null = HTMLElement.prototype
     while (owner && !Object.getOwnPropertyDescriptor(owner, 'scrollTop')) {
@@ -273,6 +295,55 @@ describe('settings viewport layout', () => {
     })
   })
 
+  it('lets the user enter or step a custom pixel font size in Appearance', () => {
+    const onFontSizePreferenceChange = vi.fn()
+    const { rerenderSettings } = renderSettings({
+      overrides: {
+        fontSizePreference: 14.5,
+        onFontSizePreferenceChange,
+      },
+    })
+
+    const input = screen.getByRole('textbox', { name: 'Font size in pixels' }) as HTMLInputElement
+    expect(input.value).toBe('14.5')
+    expect(screen.queryByRole('button', { name: 'Reset size' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Increase font size' }))
+    expect(onFontSizePreferenceChange).toHaveBeenLastCalledWith(15)
+
+    // Typing an intermediate digit below the minimum does not snap before the full number is typed.
+    fireEvent.change(input, { target: { value: '1' } })
+    expect(input.value).toBe('1')
+    expect(onFontSizePreferenceChange).toHaveBeenCalledTimes(1)
+
+    fireEvent.change(input, { target: { value: '18' } })
+    expect(onFontSizePreferenceChange).toHaveBeenLastCalledWith(18)
+
+    rerenderSettings({ fontSizePreference: 18, onFontSizePreferenceChange })
+    fireEvent.click(screen.getByRole('button', { name: 'Reset size' }))
+    expect(onFontSizePreferenceChange).toHaveBeenLastCalledWith(14.5)
+  })
+
+  it('lets the user choose a code font in Appearance', () => {
+    const onCodeFontPreferenceChange = vi.fn()
+    renderSettings({
+      overrides: {
+        codeFontPreference: 'geist-mono',
+        onCodeFontPreferenceChange,
+      },
+    })
+
+    const selector = screen.getByRole('combobox', { name: 'Code font' })
+    expect(selector.textContent).toContain('Geist Mono')
+    fireEvent.click(selector)
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Geist Mono',
+      'System monospace',
+    ])
+    fireEvent.click(screen.getByRole('option', { name: 'System monospace' }))
+    expect(onCodeFontPreferenceChange).toHaveBeenCalledWith('system-mono')
+  })
+
   it('lets the terminal shortcut target the bottom panel', () => {
     renderSettings({ initialSection: 'workflows' })
 
@@ -303,6 +374,11 @@ describe('settings panel names', () => {
 
     const heading = screen.getByRole('heading', { level: 1, name: title })
     expect(screen.getByRole('region', { name: title }).contains(heading)).toBe(true)
+    // The strip over the page carries a copy for once the title has scrolled
+    // away; it is hidden from assistive technology, which has the heading.
+    const copy = document.querySelector('.settings__head > .set-page__bar-title')!
+    expect(copy.textContent).toBe(title)
+    expect(copy.getAttribute('aria-hidden')).toBe('true')
     // The category that opened the panel carries the same name.
     const categories = screen.getByRole('navigation', { name: 'Settings categories' })
     const current = within(categories).getByRole('button', { current: 'page' })
@@ -3023,9 +3099,9 @@ describe('provider roster', () => {
       },
     })
     expect(screen.getByRole('heading', { name: 'Add providers' })).toBeTruthy()
-    // Its way back sits in the content's top-left corner.
+    // Its way back sits in the strip over the page, in the content's top-left corner.
     const back = screen.getByRole('button', { name: 'Back to Providers' })
-    expect(back.closest('.settings__back-slot')).toBeTruthy()
+    expect(back.parentElement?.className).toBe('settings__head')
     fireEvent.click(back)
     expect(screen.getByRole('heading', { name: 'Providers' })).toBeTruthy()
 

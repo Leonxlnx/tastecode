@@ -65,11 +65,13 @@ import {
   IconFileImport as FileImport,
   IconDeviceMobile as Smartphone,
   IconInfoCircle as Info,
+  IconMinus as Minus,
   IconPackages as Boxes,
   IconKeyboard as Keyboard,
   IconNetwork as Network,
   IconPalette as Palette,
   IconLayoutSidebar as PanelLeft,
+  IconPlus as Plus,
   IconRefresh as Refresh,
   IconRotate as RotateCcw,
   IconUser as UserRound,
@@ -165,14 +167,21 @@ import {
 } from '../provider-account-reads.js'
 import { lastSignIn } from '../remembered-sign-in.js'
 import {
+  DEFAULT_FONT_SIZE_PX,
+  MAX_FONT_SIZE_PX,
+  MIN_FONT_SIZE_PX,
+  codeFontFamilyStack,
   fontFamilyFromPreference,
   fontFamilyStack,
   fontPreferenceForFamily,
+  normalizeFontSizePx,
   type AccentPreference,
   type AppearancePreference,
   type AppearancePreferences,
   type BackdropPreference,
+  type CodeFontPreference,
   type FontPreference,
+  type FontSizePreference,
   type ThemePreference,
   type ThemeColorScheme,
 } from '../theme.js'
@@ -219,8 +228,9 @@ import { SettingsMeta, StateLabel } from './SettingsStatus.js'
 import { UsageSettings } from './UsageSettings.js'
 import type { PlanLimitsSource } from './usage/usage-sheets.js'
 import {
-  SettingsBackSlot,
   SettingsEmpty,
+  SettingsHeadSlot,
+  markSettingsHead,
   SettingsNotice,
   SettingsPage,
   SettingsSection,
@@ -281,6 +291,30 @@ const FONT_OPTIONS = [
   { value: 'inter', label: 'Inter' },
   { value: 'system', label: 'System default' },
 ] as const satisfies ReadonlyArray<{ value: FontPreference; label: string }>
+
+const CODE_FONT_OPTIONS = [
+  { value: 'geist-mono', label: 'Geist Mono' },
+  { value: 'system-mono', label: 'System monospace' },
+] as const satisfies ReadonlyArray<{ value: CodeFontPreference; label: string }>
+
+function stepFontSizePx(current: number, direction: -1 | 1, fine = false): number {
+  const next = fine
+    ? current + direction * 0.5
+    : direction > 0
+      ? Math.floor(current) + 1
+      : Math.ceil(current) - 1
+  return normalizeFontSizePx(next) ?? DEFAULT_FONT_SIZE_PX
+}
+
+function parseExactFontSizePx(draft: string): number | undefined {
+  const match = draft.trim().match(/^(\d+(?:\.\d+)?)\s*(?:px)?$/i)
+  if (!match) return undefined
+  const value = Number(match[1])
+  if (!Number.isFinite(value) || value < MIN_FONT_SIZE_PX || value > MAX_FONT_SIZE_PX) {
+    return undefined
+  }
+  return Math.round(value * 10) / 10
+}
 
 const FONT_SEARCH = {
   label: 'Search fonts',
@@ -408,6 +442,10 @@ function SettingsComponent(props: {
     mode: ThemeColorScheme,
     updates: Partial<AppearancePreference>,
   ) => void
+  codeFontPreference?: CodeFontPreference | undefined
+  onCodeFontPreferenceChange?: ((codeFont: CodeFontPreference) => void) | undefined
+  fontSizePreference?: FontSizePreference | undefined
+  onFontSizePreferenceChange?: ((fontSize: FontSizePreference) => void) | undefined
   showMacOSFontSmoothing: boolean
   macOSFontSmoothing: boolean
   onMacOSFontSmoothingChange: (enabled: boolean) => void
@@ -460,8 +498,8 @@ function SettingsComponent(props: {
   useEffect(() => {
     if (section !== 'providers') setProvidersView(undefined)
   }, [section])
-  // Where a page opened from inside a tab puts its back button.
-  const [backSlot, setBackSlot] = useState<HTMLElement | null>(null)
+  // The stage's header bar: the open page puts its title, way back and actions there.
+  const [headSlot, setHeadSlot] = useState<HTMLElement | null>(null)
 
   // Every tab shares one scroller; a tab opens at its top, not at the offset
   // the previous tab was left at. A freshly mounted scroller is already at its
@@ -473,7 +511,21 @@ function SettingsComponent(props: {
     if (scrolledSection.current === section) return
     scrolledSection.current = section
     if (main.current) main.current.scrollTop = 0
-  }, [section])
+    // The scroll event for that comes a frame later; until then the strip
+    // would show the new page's title as if it had scrolled away.
+    if (headSlot) markSettingsHead(headSlot, 0)
+  }, [section, headSlot])
+
+  // The strip over the page shows a rule, and then the page's title, once the
+  // page has scrolled under it. A freshly opened page is at its top, so
+  // nothing is read until it moves.
+  useEffect(() => {
+    const scroller = main.current
+    if (!scroller || !headSlot) return
+    const sync = () => markSettingsHead(headSlot, scroller.scrollTop)
+    scroller.addEventListener('scroll', sync, { passive: true })
+    return () => scroller.removeEventListener('scroll', sync)
+  }, [headSlot])
 
   const [jump, setJump] = useState<{ id: string; section: SettingsSection; serial: number }>()
   const chooseSearchResult = (entry: SettingsSearchEntry) => {
@@ -588,15 +640,13 @@ function SettingsComponent(props: {
       tabIndex={-1}
     >
       <div className="settings__titlebar" aria-hidden />
-      <div className="settings__back-slot" ref={setBackSlot} />
 
       <aside className="settings__sidebar">
         <button className="settings__back" type="button" onClick={props.onClose}>
-          <ArrowLeft size={14} aria-hidden />
+          <ArrowLeft size={13} aria-hidden />
           <span>Back to app</span>
         </button>
 
-        <p className="settings__nav-label">Settings</p>
         <SettingsSearch
           transport={props.transport}
           providers={(props.providerRoster ?? PROVIDER_ROSTER).flatMap((key) =>
@@ -611,92 +661,93 @@ function SettingsComponent(props: {
           fontSmoothing={props.showMacOSFontSmoothing}
           onChoose={chooseSearchResult}
         >
+          <p className="settings__nav-label">Settings</p>
           <nav className="settings__nav" aria-label="Settings categories">
             <SettingsNavItem
               active={section === 'workflows'}
-              icon={<PanelLeft size={15} aria-hidden />}
+              icon={<PanelLeft size={13} aria-hidden />}
               label="General"
               onClick={() => setSection('workflows')}
             />
             <SettingsNavItem
               active={section === 'profile'}
-              icon={<CircleUserRound size={15} aria-hidden />}
+              icon={<CircleUserRound size={13} aria-hidden />}
               label="Profile"
               onClick={() => setSection('profile')}
             />
             <SettingsNavItem
               active={section === 'appearance'}
-              icon={<Palette size={15} aria-hidden />}
+              icon={<Palette size={13} aria-hidden />}
               label="Appearance"
               onClick={() => setSection('appearance')}
             />
             <SettingsNavItem
               active={section === 'keybinds'}
-              icon={<Keyboard size={15} aria-hidden />}
+              icon={<Keyboard size={13} aria-hidden />}
               label="Keybinds"
               onClick={() => setSection('keybinds')}
             />
             <SettingsNavItem
               active={section === 'providers'}
-              icon={<UserRound size={15} aria-hidden />}
+              icon={<UserRound size={13} aria-hidden />}
               label="Providers"
               onClick={() => setSection('providers')}
             />
             <SettingsNavItem
               active={section === 'models'}
-              icon={<Boxes size={15} aria-hidden />}
+              icon={<Boxes size={13} aria-hidden />}
               label="Models"
               onClick={() => setSection('models')}
             />
             <SettingsNavItem
               active={section === 'mcp'}
-              icon={<Network size={15} aria-hidden />}
+              icon={<Network size={13} aria-hidden />}
               label="MCP servers"
               onClick={() => setSection('mcp')}
             />
             <SettingsNavItem
               active={section === 'skills'}
-              icon={<Blocks size={15} aria-hidden />}
+              icon={<Blocks size={13} aria-hidden />}
               label="Skills"
               onClick={() => setSection('skills')}
             />
             <SettingsNavItem
               active={section === 'usage'}
-              icon={<BarChart3 size={15} aria-hidden />}
+              icon={<BarChart3 size={13} aria-hidden />}
               label="Usage"
               onClick={() => setSection('usage')}
             />
             {phoneAvailable ? (
               <SettingsNavItem
                 active={section === 'phone'}
-                icon={<Smartphone size={15} aria-hidden />}
+                icon={<Smartphone size={13} aria-hidden />}
                 label="Phone"
                 onClick={() => setSection('phone')}
               />
             ) : null}
             <SettingsNavItem
               active={section === 'import'}
-              icon={<FileImport size={15} aria-hidden />}
+              icon={<FileImport size={13} aria-hidden />}
               label="Import chats"
               onClick={() => setSection('import')}
             />
             <SettingsNavItem
               active={section === 'data'}
-              icon={<Database size={15} aria-hidden />}
+              icon={<Database size={13} aria-hidden />}
               label="Data & privacy"
               onClick={() => setSection('data')}
             />
             {props.showDebug ? (
               <SettingsNavItem
                 active={section === 'debug'}
-                icon={<Bug size={15} aria-hidden />}
+                icon={<Bug size={13} aria-hidden />}
                 label="Debug"
                 onClick={() => setSection('debug')}
               />
             ) : null}
             <SettingsNavItem
               active={section === 'about'}
-              icon={<Info size={15} aria-hidden />}
+              icon={<Info size={13} aria-hidden />}
               label="About"
               onClick={() => setSection('about')}
             />
@@ -704,8 +755,9 @@ function SettingsComponent(props: {
         </SettingsSearch>
       </aside>
 
+      <div className="settings__head" ref={setHeadSlot} />
       <main className="settings__main" ref={main}>
-        <SettingsBackSlot.Provider value={backSlot}>
+        <SettingsHeadSlot.Provider value={headSlot}>
           <div className="settings__content">
             {section === 'profile' ? (
               <ProfileSettings
@@ -794,7 +846,7 @@ function SettingsComponent(props: {
             ) : null}
             {section === 'about' ? <AboutSettings transport={props.transport} /> : null}
           </div>
-        </SettingsBackSlot.Provider>
+        </SettingsHeadSlot.Provider>
       </main>
     </div>
   )
@@ -2371,11 +2423,18 @@ function AppearanceSettings(props: {
     mode: ThemeColorScheme,
     updates: Partial<AppearancePreference>,
   ) => void
+  codeFontPreference?: CodeFontPreference | undefined
+  onCodeFontPreferenceChange?: ((codeFont: CodeFontPreference) => void) | undefined
+  fontSizePreference?: FontSizePreference | undefined
+  onFontSizePreferenceChange?: ((fontSize: FontSizePreference) => void) | undefined
   showMacOSFontSmoothing: boolean
   macOSFontSmoothing: boolean
   onMacOSFontSmoothingChange: (enabled: boolean) => void
   showMacOSHaptics?: boolean | undefined
 }) {
+  const fontSize = props.fontSizePreference ?? DEFAULT_FONT_SIZE_PX
+  const defaultFontSize = fontSize === DEFAULT_FONT_SIZE_PX
+
   return (
     <SettingsPage title="Appearance">
       <SettingsSection title="Theme" searchId="theme">
@@ -2393,27 +2452,187 @@ function AppearanceSettings(props: {
           onChange={(updates) => props.onAppearancePreferenceChange(mode, updates)}
         />
       ))}
+      <SettingsSection
+        title="Text"
+        action={
+          defaultFontSize ? undefined : (
+            <button
+              className="set-button set-button--quiet"
+              type="button"
+              onClick={() => props.onFontSizePreferenceChange?.(DEFAULT_FONT_SIZE_PX)}
+            >
+              Reset size
+            </button>
+          )
+        }
+      >
+        <SettingsRow searchId="code-font" name="Code font">
+          <CodeFontSelect
+            value={props.codeFontPreference ?? 'geist-mono'}
+            onChange={(next) => props.onCodeFontPreferenceChange?.(next)}
+          />
+        </SettingsRow>
+        <SettingsRow searchId="font-size" name="Font size">
+          <FontSizePicker
+            value={fontSize}
+            onChange={(next) => props.onFontSizePreferenceChange?.(next)}
+          />
+        </SettingsRow>
+        {props.showMacOSFontSmoothing ? (
+          <SettingsRow searchId="font-smoothing" name="Font smoothing">
+            <button
+              className={`switch${props.macOSFontSmoothing ? ' is-on' : ''}`}
+              type="button"
+              role="switch"
+              aria-label="Font smoothing"
+              aria-checked={props.macOSFontSmoothing}
+              onClick={() => props.onMacOSFontSmoothingChange(!props.macOSFontSmoothing)}
+            >
+              <span className="switch__thumb" />
+            </button>
+          </SettingsRow>
+        ) : null}
+      </SettingsSection>
       <AppBackgroundSettings />
-      {props.showMacOSHaptics || props.showMacOSFontSmoothing ? (
+      {props.showMacOSHaptics ? (
         <SettingsSection label="Shared appearance controls">
-          {props.showMacOSHaptics ? <SidebarHapticsSetting /> : null}
-          {props.showMacOSFontSmoothing ? (
-            <SettingsRow searchId="font-smoothing" name="Font smoothing">
-              <button
-                className={`switch${props.macOSFontSmoothing ? ' is-on' : ''}`}
-                type="button"
-                role="switch"
-                aria-label="Font smoothing"
-                aria-checked={props.macOSFontSmoothing}
-                onClick={() => props.onMacOSFontSmoothingChange(!props.macOSFontSmoothing)}
-              >
-                <span className="switch__thumb" />
-              </button>
-            </SettingsRow>
-          ) : null}
+          <SidebarHapticsSetting />
         </SettingsSection>
       ) : null}
     </SettingsPage>
+  )
+}
+
+function CodeFontSelect(props: {
+  value: CodeFontPreference
+  onChange: (value: CodeFontPreference) => void
+}) {
+  const [installedFontFamilies, setInstalledFontFamilies] = useState(readInstalledFontFamilies)
+  const requestInstalledFontFamilies = useCallback(() => {
+    void listInstalledFontFamilies().then(setInstalledFontFamilies)
+  }, [])
+
+  const codeFontOptions = useMemo(() => {
+    const builtIn: AppSelectOption<CodeFontPreference>[] = CODE_FONT_OPTIONS.map((option) => ({
+      ...option,
+    }))
+    const taken = new Set(builtIn.map((option) => fontOptionKey(option.label)))
+    const installed = new Map<string, AppSelectOption<CodeFontPreference>>()
+    for (const family of installedFontFamilies ?? []) {
+      const value = fontPreferenceForFamily(family)
+      const key = fontOptionKey(family)
+      if (value && !taken.has(key)) installed.set(key, { value, label: family })
+    }
+    const selectedFamily = fontFamilyFromPreference(props.value)
+    if (selectedFamily && !installed.has(fontOptionKey(selectedFamily))) {
+      installed.set(fontOptionKey(selectedFamily), {
+        value: props.value,
+        label: selectedFamily,
+      })
+    }
+    const grouped = installed.size > 0
+    return [
+      ...builtIn.map((option) => ({ ...option, group: grouped ? 'Built in' : undefined })),
+      ...[...installed.values()]
+        .sort(compareFontOptions)
+        .map((option) => ({ ...option, group: 'Installed' })),
+    ].map((option) => ({ ...option, sampleFont: codeFontFamilyStack(option.value) }))
+  }, [installedFontFamilies, props.value])
+
+  return (
+    <AppSelect
+      className="set-select--inline"
+      ariaLabel="Code font"
+      align="right"
+      value={props.value}
+      options={codeFontOptions}
+      onOpen={requestInstalledFontFamilies}
+      loadingMessage={installedFontFamilies === undefined ? 'Loading fonts…' : undefined}
+      search={FONT_SEARCH}
+      onChange={props.onChange}
+    />
+  )
+}
+
+function FontSizePicker(props: { value: number; onChange: (value: number) => void }) {
+  const [draft, setDraft] = useState(() => String(props.value))
+  const draftRef = useRef(draft)
+  draftRef.current = draft
+
+  useEffect(() => {
+    if (parseExactFontSizePx(draftRef.current) !== props.value) setDraft(String(props.value))
+  }, [props.value])
+
+  const commit = (raw: string) => {
+    const normalized = normalizeFontSizePx(raw)
+    if (normalized === undefined) {
+      setDraft(String(props.value))
+      return
+    }
+    setDraft(String(normalized))
+    if (normalized !== props.value) props.onChange(normalized)
+  }
+
+  const step = (direction: -1 | 1, fine = false) => {
+    const next = stepFontSizePx(props.value, direction, fine)
+    setDraft(String(next))
+    if (next !== props.value) props.onChange(next)
+  }
+
+  return (
+    <div className="font-size-picker">
+      <button
+        className="set-button set-button--icon"
+        type="button"
+        aria-label="Decrease font size"
+        disabled={props.value <= MIN_FONT_SIZE_PX}
+        onClick={() => step(-1)}
+      >
+        <Minus size={13} stroke={1.9} aria-hidden />
+      </button>
+      <label className="font-size-picker__field">
+        <input
+          className="font-size-picker__input"
+          type="text"
+          inputMode="decimal"
+          aria-label="Font size in pixels"
+          value={draft}
+          onChange={(event) => {
+            const next = event.currentTarget.value
+            setDraft(next)
+            const exact = parseExactFontSizePx(next)
+            if (exact !== undefined && exact !== props.value) props.onChange(exact)
+          }}
+          onBlur={() => commit(draft)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              commit(draft)
+              event.currentTarget.blur()
+            } else if (event.key === 'Escape') {
+              event.preventDefault()
+              setDraft(String(props.value))
+              event.currentTarget.blur()
+            } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+              event.preventDefault()
+              step(event.key === 'ArrowUp' ? 1 : -1, event.shiftKey)
+            }
+          }}
+        />
+        <span className="font-size-picker__unit" aria-hidden>
+          px
+        </span>
+      </label>
+      <button
+        className="set-button set-button--icon"
+        type="button"
+        aria-label="Increase font size"
+        disabled={props.value >= MAX_FONT_SIZE_PX}
+        onClick={() => step(1)}
+      >
+        <Plus size={13} stroke={1.9} aria-hidden />
+      </button>
+    </div>
   )
 }
 

@@ -62,9 +62,47 @@ describe('new-chat context row', () => {
     expect(row.match(/className="shelf-control__chevron"/g)).toHaveLength(3)
   })
 
-  it('rests a new chat taller than the docked bar without touching the autosize floor', () => {
-    expect(rule(contextCss, '.composer.is-new-session textarea')).toContain('min-height: 80px;')
-    expect(rule(appCss, '.composer textarea')).toContain('min-height: 48px;')
+  it('rests a new chat about three lines tall and the docked bar on one line', () => {
+    expect(rule(contextCss, '.composer.is-new-session textarea')).toContain('min-height: 66px;')
+    expect(rule(appCss, '.composer textarea')).toContain('min-height: 40px;')
+    expect(composerSource).toContain('const COMPOSER_NEW_CHAT_MIN_HEIGHT = 66')
+  })
+
+  it('puts a docked bar on one row: Attach, the text, then the controls', () => {
+    const inline = (
+      appCss.match(/@container chat-stage \(min-width: 621px\) \{[\s\S]*?\n\}/)?.[0] ?? ''
+    ).replaceAll('\n  ', '\n')
+
+    const row = rule(inline, '.composer__prompt.is-inline:not([data-wraps])')
+    expect(row).toContain('grid-template-columns: minmax(0, 1fr) auto;')
+    expect(row).toContain('align-items: end;')
+    // Attach leaves the tool row for the left edge; the text starts after it.
+    expect(inline).toMatch(
+      /> :is\(\.composer__add, \.composer-skeleton-attachment\) \{\s*position: absolute;\s*bottom: 8px;\s*left: 8px;/,
+    )
+    expect(rule(inline, '.composer__prompt.is-inline.has-add:not([data-wraps])')).toContain(
+      '--composer-text-start: 40px;',
+    )
+    // New chats, dictation and a wrapping draft stay on two rows.
+    expect(composerSource).toContain(
+      "props.newSession || voiceState !== 'idle' ? '' : ' is-inline'",
+    )
+    expect(composerSource).toContain("box.toggleAttribute('data-wraps', wraps)")
+  })
+
+  it('keeps Permission and Design with the model on the right of the tool row', () => {
+    const tools = composerSource.slice(composerSource.indexOf('<div className="tools">'))
+    const add = tools.indexOf('composer__add')
+    const spacer = tools.indexOf('tools__spacer')
+    const model = tools.indexOf('<ModelSelector')
+    const options = tools.indexOf('composer__dictation-options')
+    const send = tools.indexOf('composer__send-beam')
+
+    expect(add).toBeGreaterThan(-1)
+    expect(spacer).toBeGreaterThan(add)
+    expect(model).toBeGreaterThan(spacer)
+    expect(options).toBeGreaterThan(model)
+    expect(send).toBeGreaterThan(options)
   })
 
   it('draws Attach as the one filled disc in the tool row', () => {

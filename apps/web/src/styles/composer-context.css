@@ -73,10 +73,10 @@
   transform: rotate(180deg);
 }
 
-/* A new chat rests about three lines tall; the docked bar stays compact. CSS
-   alone holds the floor: the autosize height is never below the docked one. */
+/* A new chat rests about three lines tall; the docked bar is one line. The
+   autosize in Composer.tsx holds the same floor (COMPOSER_NEW_CHAT_MIN_HEIGHT). */
 .composer.is-new-session textarea {
-  min-height: 80px;
+  min-height: 66px;
 }
 
 @media (prefers-reduced-motion: reduce) {
