@@ -38,6 +38,8 @@ export type AntigravityHistorySource = ProviderHistorySource & {
   live(now?: number): Promise<ProviderLiveSession[]>
 }
 
+const ACP_THREAD_PREFIX = 'acp-antigravity-'
+
 export function createAntigravityHistorySource(
   options: { roots?: string[] } = {},
 ): AntigravityHistorySource {
@@ -50,8 +52,9 @@ export function createAntigravityHistorySource(
   /** Each conversation's first prompt and time, kept while its summary stays the same. */
   const opened = new Map<string, { key: string; first: { words: string; at: number } | null }>()
   return {
-    // TasteCode keeps the conversation id agy reports as the chat's session.
-    resolveSessionId: (threadId) => threadId,
+    // agy acp's session id is the conversation's id; TasteCode prefixes it.
+    resolveSessionId: (threadId) =>
+      threadId.startsWith(ACP_THREAD_PREFIX) ? threadId.slice(ACP_THREAD_PREFIX.length) : threadId,
     async list() {
       const found: ProviderHistorySession[] = []
       const present = new Set<string>()

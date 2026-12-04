@@ -217,4 +217,10 @@ describe('Antigravity history', () => {
     const live = await createAntigravityHistorySource({ roots: [root] }).live(now)
     expect(live.map((entry) => entry.id)).toEqual([ID])
   })
+
+  it('resolves a chat TasteCode ran through agy acp to its conversation', () => {
+    expect(
+      createAntigravityHistorySource({ roots: [root] }).resolveSessionId?.(`acp-antigravity-${ID}`),
+    ).toBe(ID)
+  })
 })
