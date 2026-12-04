@@ -834,6 +834,9 @@ function appWindows(): BrowserWindow[] {
 }
 
 function showMainWindow(): void {
+  // Quit hides the window first; a Dock, tray or second-launch click while
+  // the server stops must not bring it back for its last seconds.
+  if (appIsQuitting) return
   const window = mainWindow
   if (!window || window.isDestroyed()) {
     createWindow()

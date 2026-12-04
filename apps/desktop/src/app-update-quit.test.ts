@@ -225,3 +225,38 @@ describe('quit during an app update', () => {
     expect(events[2]!.preventDefault).not.toHaveBeenCalled()
   })
 })
+
+describe('while the app quits', () => {
+  it('does not bring the hidden window back', () => {
+    const source = main.slice(
+      main.indexOf('function showMainWindow(): void {'),
+      main.indexOf('\nfunction createBackgroundTray'),
+    )
+    const window = {
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      restore: vi.fn(),
+      show: vi.fn(),
+      focus: vi.fn(),
+    }
+    const context = {
+      appIsQuitting: true,
+      mainWindow: window as typeof window | undefined,
+      createWindow: vi.fn(),
+      restoreMainWindowPresence: vi.fn(),
+      process,
+      app: {},
+    }
+    // Drop the one return type annotation so the slice runs as JavaScript.
+    vm.runInNewContext(`${source.replace('(): void', '()')}\nshowMainWindow()`, context)
+    expect(window.show).not.toHaveBeenCalled()
+    expect(context.createWindow).not.toHaveBeenCalled()
+
+    context.appIsQuitting = false
+    vm.runInNewContext('showMainWindow()', context)
+    expect(window.show).toHaveBeenCalledOnce()
+    context.mainWindow = undefined
+    vm.runInNewContext('showMainWindow()', context)
+    expect(context.createWindow).toHaveBeenCalledOnce()
+  })
+})
