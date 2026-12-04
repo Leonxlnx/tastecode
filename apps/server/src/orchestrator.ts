@@ -55,7 +55,7 @@ import { runtimeForLaunch, validateRuntime } from './provider-runtimes.js'
 import { currentBranch, switchWorkspaceBranch, workspaceChanges } from './workspace.js'
 import { compactHistoryReplay } from './history-replay.js'
 import { decodeHistoryCursor, readHistoryPage, type HistoryPage } from './history-page.js'
-import { readIndexedNewestHistoryPage, readIndexedTurnRows } from './history-tail.js'
+import { readIndexedNewestHistoryPage, readTurnRows } from './history-tail.js'
 import {
   isProviderSessionMissing,
   mapProviderSession,
@@ -507,6 +507,8 @@ export class Orchestrator {
   #lastTurnWrittenPaths = new Map<string, Set<string>>()
   /** Turn diffs being built from a checkpoint, per chat. */
   #turnDiffBuilds = new Map<string, Promise<void>>()
+  /** Sub-agent chats whose history index this process checked against their rows. */
+  #checkedChildIndexes = new Set<string>()
   /** Chats resuming their provider session for a prompt the user just sent. */
   #resumingForPrompt = new Set<string>()
   /** When a prompt that had to wait for its chat's resume was sent, until its turn starts. */
@@ -2853,11 +2855,23 @@ export class Orchestrator {
     }
   }
 
+  /**
+   * The rows a child's finished turn is read from. A child prompted again keeps
+   * its earlier turns, and the history index says where this one starts. The
+   * index is trusted once this process has read the whole chat and put right
+   * any key a failed write left naming a later row than its first.
+   */
+  #subagentTurnRows(threadId: string, turnId: string): Array<{ seq: number; event: DomainEvent }> {
+    if (this.#checkedChildIndexes.has(threadId)) return readTurnRows(this.#store, threadId, turnId)
+    const history = this.#store.history(threadId)
+    this.#store.repairHistoryIndex(threadId, history)
+    this.#checkedChildIndexes.add(threadId)
+    return history
+  }
+
   /** What a sub-agent's turn left, read once when it ends, never per delta. */
   #subagentOutcome(threadId: string, turnId: string): SubagentOutcome {
-    // A child prompted again keeps its earlier turns; the index says where this one starts.
-    const history =
-      readIndexedTurnRows(this.#store, threadId, turnId) ?? this.#store.history(threadId)
+    const history = this.#subagentTurnRows(threadId, turnId)
     const items = projectHistoryItems(history).filter((item) => item.turnId === turnId)
     const answer = items.findLast(
       (item) => item.type === 'message' && item.role === 'assistant' && item.text?.trim(),
@@ -3905,8 +3919,11 @@ export class Orchestrator {
     this.#subagents.forget(threadId)
     // The store deleted a chat's sub-agent chats with it.
     for (const [childId, parentId] of this.#subagentParents) {
-      if (parentId === threadId || childId === threadId) this.#subagentParents.delete(childId)
+      if (parentId !== threadId && childId !== threadId) continue
+      this.#subagentParents.delete(childId)
+      this.#checkedChildIndexes.delete(childId)
     }
+    this.#checkedChildIndexes.delete(threadId)
     this.#inboxProjections.delete(threadId)
     this.#staleInboxProjectionThreads.delete(threadId)
     this.#simulatorAgent?.onThreadClosed(threadId)

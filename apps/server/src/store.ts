@@ -4134,6 +4134,31 @@ export class Store {
     })
   }
 
+  /**
+   * Move each key of an indexed thread back to the first of `entries` naming
+   * it, and add the keys it lacks. `entries` must be the thread's whole history,
+   * read in the same synchronous step. A failed write could leave a key naming
+   * a later row than its first one, which bounded reads must not trust.
+   */
+  repairHistoryIndex(threadId: string, entries: readonly ReplayEntry[]): void {
+    if (!this.historyIndexed(threadId) || this.#deleting(threadId)) return
+    const firstSeqs = new Map<string, number>()
+    for (const { seq, event } of entries) {
+      for (const key of historyIndexKeys(event)) {
+        if (!firstSeqs.has(key)) firstSeqs.set(key, seq)
+      }
+    }
+    const indexed = this.historyKeyFirstSeqs(threadId, [...firstSeqs.keys()])
+    const late = [...firstSeqs].filter(([key, seq]) => {
+      const stored = indexed.get(key)
+      return stored === undefined || stored > seq
+    })
+    if (late.length === 0) return
+    this.#transaction(() => {
+      for (const [key, seq] of late) this.#insertHistoryKey.run(threadId, key, seq)
+    })
+  }
+
   /** Whether the thread's current replay is already parsed in memory. */
   hasTailReplaySnapshotInMemory(threadId: string): boolean {
     return this.#replaySnapshotCache.get(threadId)?.tail === true

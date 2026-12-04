@@ -56,39 +56,50 @@ export type HistoryTailSource = {
   historyCarryBefore(threadId: string, seq: number): HistoryCarry
 }
 
+/** What reading one turn's rows needs of the store. */
+export type TurnRowsSource = Pick<
+  HistoryTailSource,
+  'historyIndexed' | 'historyRowsBefore' | 'historyKeyFirstSeqs'
+> & {
+  /** Readable active rows after `afterSeq`, oldest first. */
+  history(threadId: string, afterSeq?: number): HistoryEntry[]
+}
+
 /**
- * The rows from the first one naming `turnId` on, when projecting them alone
- * gives that turn's items as projecting the whole log would: no item in them
- * occurs in an older row. Undefined when the index cannot vouch for that; the
- * caller then reads the whole log.
+ * The rows a projection of `turnId`'s items needs, reading each row once.
+ * That is the rows from the first one naming the turn on, when no item in them
+ * occurs in an older row by the index: projecting them alone gives the turn's
+ * items as projecting the whole log does. Otherwise it is the whole log.
  */
-export function readIndexedTurnRows(
-  source: Pick<HistoryTailSource, 'historyIndexed' | 'historyRowsBefore' | 'historyKeyFirstSeqs'>,
+export function readTurnRows(
+  source: TurnRowsSource,
   threadId: string,
   turnId: string,
-): HistoryEntry[] | undefined {
-  if (!turnId || !source.historyIndexed(threadId)) return undefined
+): HistoryEntry[] {
+  if (!turnId || !source.historyIndexed(threadId)) return source.history(threadId)
   const turnKey = `t:${turnId}`
   const first = source.historyKeyFirstSeqs(threadId, [turnKey]).get(turnKey)
-  if (first === undefined) return undefined
-  const { entries } = source.historyRowsBefore(threadId, Number.MAX_SAFE_INTEGER, {
-    fromSeq: first,
-  })
+  if (first === undefined) return source.history(threadId)
+  const rows = source.history(threadId, first - 1)
   const keys = new Set<string>()
-  for (const { event } of entries) {
+  let alone = true
+  for (const { event } of rows) {
     const item = historyItemId(event)
     if (item === undefined) continue
     // Thread errors project as `thread-error:<n>` items, numbered across the whole log.
-    if (item.startsWith('thread-error:')) return undefined
+    if (item.startsWith('thread-error:')) alone = false
     keys.add(`i:${item}`)
   }
-  const firstSeqs = source.historyKeyFirstSeqs(threadId, [...keys])
-  for (const key of keys) {
-    const seq = firstSeqs.get(key)
+  if (alone) {
+    const firstSeqs = source.historyKeyFirstSeqs(threadId, [...keys])
     // An item that began in an older turn keeps its place and state from there.
-    if (seq === undefined || seq < first) return undefined
+    for (const key of keys) {
+      const seq = firstSeqs.get(key)
+      if (seq === undefined || seq < first) alone = false
+    }
   }
-  return entries
+  if (alone) return rows
+  return source.historyRowsBefore(threadId, first, { fromSeq: 0 }).entries.concat(rows)
 }
 
 const FIRST_READ_ROWS = 512

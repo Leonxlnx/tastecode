@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DomainEvent, Item } from '@harness/contracts'
 import { readHistoryPage } from './history-page.js'
 import { compactHistoryReplay } from './history-replay.js'
-import { readIndexedNewestHistoryPage, readIndexedTurnRows } from './history-tail.js'
+import { readIndexedNewestHistoryPage, readTurnRows } from './history-tail.js'
 import { removeTestFolder } from './git-fixture.test-support.js'
 import { projectHistoryItems } from './side-chat.js'
 import { DatabaseSync } from './sqlite.js'
@@ -23,6 +23,17 @@ function newStore(location = ':memory:'): Store {
   store.addProject('/repo')
   store.addThread({ id: THREAD, projectPath: '/repo', provider: 'codex', title: 'Long' })
   return store
+}
+
+/** A store and its own connection, for writes only a test makes. */
+function storeWithHandle(location: string) {
+  const exec = vi.spyOn(DatabaseSync.prototype, 'exec')
+  try {
+    const store = newStore(location)
+    return { store, db: exec.mock.contexts[0] as DatabaseSync }
+  } finally {
+    exec.mockRestore()
+  }
 }
 
 function fileLocation(): string {
@@ -578,12 +589,28 @@ describe('the history index', () => {
   })
 })
 
-describe('the indexed rows of one turn', () => {
+describe('the rows of one turn', () => {
   const turnItems = (history: ReadonlyArray<{ event: DomainEvent }>, turnId: string) =>
     projectHistoryItems(history).filter((item) => item.turnId === turnId)
+  /** Rows the reader parsed, over every read it made. */
+  const counted = (store: Store) => {
+    const full = vi.spyOn(store, 'history')
+    const range = vi.spyOn(store, 'historyRowsBefore')
+    return () => {
+      const rows =
+        full.mock.results.reduce((total, { value }) => total + (value as unknown[]).length, 0) +
+        range.mock.results.reduce(
+          (total, { value }) => total + (value as { entries: unknown[] }).entries.length,
+          0,
+        )
+      full.mockRestore()
+      range.mockRestore()
+      return rows
+    }
+  }
 
-  it("project to the turn's items as the whole log does", () => {
-    let answered = 0
+  it("project to the turn's items as the whole log does, reading each row once", () => {
+    let bounded = 0
     let asked = 0
     for (let seed = 1; seed <= 40; seed += 1) {
       const store = newStore()
@@ -594,15 +621,17 @@ describe('the indexed rows of one turn', () => {
       )
       for (const turnId of turnIds) {
         asked += 1
-        const rows = readIndexedTurnRows(store, THREAD, turnId)
-        if (!rows) continue
-        answered += 1
+        const read = counted(store)
+        const rows = readTurnRows(store, THREAD, turnId)
+        expect(read()).toBe(rows.length)
+        if (rows.length < whole.length) bounded += 1
+        else expect(rows).toEqual(whole)
         expect(turnItems(rows, turnId), `seed ${seed}, ${turnId}`).toEqual(turnItems(whole, turnId))
       }
       store.close()
     }
-    // The equivalence must come from bounded reads, not from falling back.
-    expect(answered).toBeGreaterThan(asked / 2)
+    // The equivalence must come from bounded reads, not from reading everything.
+    expect(bounded).toBeGreaterThan(asked / 2)
   })
 
   it('start at the first row naming the turn', () => {
@@ -617,14 +646,30 @@ describe('the indexed rows of one turn', () => {
       ({ event }) => event.type === 'item.completed' && event.item.turnId === 'turn-2',
     )
 
-    expect(readIndexedTurnRows(store, THREAD, 'turn-2')).toEqual(whole.slice(first))
-    expect(readIndexedTurnRows(store, THREAD, 'missing')).toBeUndefined()
-    expect(readIndexedTurnRows(store, THREAD, '')).toBeUndefined()
+    expect(readTurnRows(store, THREAD, 'turn-2')).toEqual(whole.slice(first))
+    expect(readTurnRows(store, THREAD, 'missing')).toEqual(whole)
+    expect(readTurnRows(store, THREAD, '')).toEqual(whole)
     store.close()
   })
 
-  it('are not vouched for when an item of the turn began in an older one', () => {
-    const store = newStore()
+  it('include a row at the largest exact sequence', () => {
+    const { store, db } = storeWithHandle(':memory:')
+    // Sequences continue after the largest one used.
+    db.prepare('INSERT INTO events (seq, thread_id, at, payload) VALUES (?, ?, 0, ?)').run(
+      Number.MAX_SAFE_INTEGER - 2,
+      THREAD,
+      JSON.stringify(prompt('prompt', 'turn-0')),
+    )
+    store.append(THREAD, started('turn-1'))
+    const last = store.append(THREAD, reply('answer', 'turn-1'))
+    expect(last).toBe(Number.MAX_SAFE_INTEGER)
+
+    expect(readTurnRows(store, THREAD, 'turn-1')).toEqual(store.history(THREAD).slice(1))
+    store.close()
+  })
+
+  it('are the whole log, each row read once, when an item of the turn began in an older one', () => {
+    const { store, db } = storeWithHandle(':memory:')
     const item: Item = {
       id: 'tool',
       turnId: 'turn-0',
@@ -632,26 +677,47 @@ describe('the indexed rows of one turn', () => {
       status: 'started',
       createdAt: 0,
     }
+    for (const event of [...plainTurn(0, [{ type: 'item.started', item }]), started('turn-1')])
+      store.append(THREAD, event)
+    // Longer than a history page, with one row nothing can read.
+    for (let index = 0; index < 600; index += 1)
+      store.append(THREAD, reply(`step-${index}`, 'turn-1'))
+    db.prepare('INSERT INTO events (thread_id, at, payload) VALUES (?, 0, ?)').run(
+      THREAD,
+      '{"type":',
+    )
     for (const event of [
-      ...plainTurn(0, [{ type: 'item.started', item }]),
-      started('turn-1'),
       { type: 'item.completed', item: { ...item, turnId: 'turn-1', status: 'completed' } },
       reply('answer', 'turn-1'),
       completed('turn-1'),
     ] satisfies DomainEvent[])
       store.append(THREAD, event)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const read = counted(store)
+    const rows = readTurnRows(store, THREAD, 'turn-1')
+    const parsed = read()
+    const warnings = warn.mock.calls.length
+    warn.mockRestore()
 
-    expect(readIndexedTurnRows(store, THREAD, 'turn-1')).toBeUndefined()
+    const whole = store.history(THREAD)
+    expect(rows).toEqual(whole)
+    expect(parsed).toBe(whole.length)
+    expect(warnings).toBe(1)
+    expect(
+      turnItems(rows, 'turn-1')
+        .map((entry) => entry.id)
+        .slice(0, 2),
+    ).toEqual(['tool', 'step-0'])
     store.close()
   })
 
-  it('are not vouched for when a real item is named like a thread error', () => {
+  it('are the whole log when a real item is named like a thread error', () => {
     const store = newStore()
     for (const event of plainTurn(0)) store.append(THREAD, event)
     store.append(THREAD, started('turn-1'))
     store.append(THREAD, reply('thread-error:1', 'turn-1'))
 
-    expect(readIndexedTurnRows(store, THREAD, 'turn-1')).toBeUndefined()
+    expect(readTurnRows(store, THREAD, 'turn-1')).toEqual(store.history(THREAD))
     store.close()
   })
 })

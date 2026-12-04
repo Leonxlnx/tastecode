@@ -11,6 +11,7 @@ import type { AgentSession, ProviderRuntime, StartOptions } from './adapters.js'
 import { AGENT_TOOLS_SERVER_ID } from './agent-tools-mcp.js'
 import { McpConfigStore } from './mcp-config.js'
 import { Orchestrator } from './orchestrator.js'
+import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
 import { SUBAGENT_INSTRUCTIONS, withoutUnreadSubagentResults } from './subagent-broker.js'
 
@@ -542,6 +543,133 @@ describe('prompting a sub-agent from its own chat', { timeout: 30_000 }, () => {
     await until(() => lastRow()?.state === 'running')
     childSession.emit({ type: 'turn.completed', turnId: childSession.turnId, status: 'completed' })
     await until(() => lastRow()?.state === 'completed')
+  })
+
+  it("reads a child's whole chat the first time, whatever its history index says", async () => {
+    const exec = vi.spyOn(DatabaseSync.prototype, 'exec')
+    const h = harness()
+    const db = exec.mock.contexts[0] as DatabaseSync
+    exec.mockRestore()
+    const { parent, parentOptions, childSession, childId } = await runningChild(h)
+    const lastRow = () => subagentRows(h.parentEvents, parent.id).at(-1)?.subagent
+    const turnId = childSession.turnId
+    // Streamed text whose completion carries none: the answer is the streamed text.
+    childSession.emit({ type: 'item.delta', turnId, itemId: 'draft', textDelta: 'Draft answer.' })
+    childSession.emit({
+      type: 'item.completed',
+      item: {
+        id: 'draft',
+        turnId,
+        type: 'message',
+        role: 'assistant',
+        status: 'completed',
+        text: '',
+        createdAt: 0,
+      },
+    })
+    const keys = [`t:${turnId}`, 'i:draft']
+    const indexed = h.store.historyKeyFirstSeqs(childId, keys)
+    // What a failed write of an earlier run can leave: both keys name the completion.
+    const completion = h.store.history(childId).at(-1)!.seq
+    db.prepare('UPDATE history_keys SET first_seq = ? WHERE thread_id = ? AND key IN (?, ?)').run(
+      completion,
+      childId,
+      ...keys,
+    )
+    childSession.emit({ type: 'turn.completed', turnId, status: 'completed' })
+    await until(() => lastRow()?.state === 'completed')
+
+    await expect(
+      callTool(parentOptions, 'wait_for_agents', { timeout_seconds: 5 }),
+    ).resolves.toMatchObject({ agents: [{ status: 'completed', result: 'Draft answer.' }] })
+    // That read put the index right for the turns after it.
+    expect(h.store.historyKeyFirstSeqs(childId, keys)).toEqual(indexed)
+  })
+
+  it('reads each row once when a turn ends a tool an earlier turn started', async () => {
+    const h = harness()
+    const { parent, parentOptions, childSession, childId } = await runningChild(h)
+    const lastRow = () => subagentRows(h.parentEvents, parent.id).at(-1)?.subagent
+    const firstTurn = childSession.turnId
+    const tool: Item = {
+      id: 'tool',
+      turnId: firstTurn,
+      type: 'command',
+      command: 'pnpm test',
+      status: 'started',
+      createdAt: 0,
+    }
+    childSession.emit({ type: 'item.started', item: tool })
+    for (let index = 0; index < 30; index += 1) {
+      childSession.emit({
+        type: 'item.completed',
+        item: {
+          id: `step-${index}`,
+          turnId: firstTurn,
+          type: 'message',
+          role: 'assistant',
+          status: 'completed',
+          text: `Step ${index}.`,
+          createdAt: 0,
+        },
+      })
+    }
+    childSession.emit({ type: 'turn.completed', turnId: firstTurn, status: 'completed' })
+    await until(() => lastRow()?.state === 'completed')
+
+    const secondTurn = `${firstTurn}-again`
+    const sendTurn = childSession.sendTurn.bind(childSession)
+    childSession.sendTurn = async (threadId, text) => {
+      await sendTurn(threadId, text)
+      return secondTurn
+    }
+    await h.orchestrator.submitTurn(childId, 'Wait for the tests.')
+    await until(() => childSession.sent.length === 2)
+    childSession.emit({
+      type: 'turn.started',
+      turn: { id: secondTurn, threadId: childId, status: 'running', createdAt: Date.now() },
+    })
+    await until(() => lastRow()?.state === 'running')
+    // The tool started in the first turn ends in this one.
+    childSession.emit({
+      type: 'item.completed',
+      item: { ...tool, turnId: secondTurn, status: 'completed', exitCode: 0 },
+    })
+    childSession.emit({
+      type: 'item.completed',
+      item: {
+        id: 'reply',
+        turnId: secondTurn,
+        type: 'message',
+        role: 'assistant',
+        status: 'completed',
+        text: 'Tests pass.',
+        createdAt: 0,
+      },
+    })
+    const fullReads = vi.spyOn(h.store, 'history')
+    const rangeReads = vi.spyOn(h.store, 'historyRowsBefore')
+    childSession.emit({ type: 'turn.completed', turnId: secondTurn, status: 'completed' })
+    await until(() => lastRow()?.state === 'completed')
+    const rowsRead = <T>(
+      spy: { mock: { calls: unknown[][]; results: Array<{ value: T }> } },
+      size: (value: T) => number,
+    ) =>
+      spy.mock.calls.reduce<number>(
+        (total, call, index) =>
+          call[0] === childId ? total + size(spy.mock.results[index]!.value) : total,
+        0,
+      )
+    const childRows =
+      rowsRead(fullReads, (value) => value.length) +
+      rowsRead(rangeReads, (value) => value.entries.length)
+    fullReads.mockRestore()
+    rangeReads.mockRestore()
+
+    expect(childRows).toBe(h.store.history(childId).length)
+    await expect(
+      callTool(parentOptions, 'wait_for_agents', { timeout_seconds: 5 }),
+    ).resolves.toMatchObject({ agents: [{ status: 'completed', result: 'Tests pass.' }] })
   })
 
   it("reads only the finished turn's rows for the answer of a child prompted again", async () => {
