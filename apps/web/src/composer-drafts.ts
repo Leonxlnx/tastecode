@@ -87,29 +87,27 @@ export function joinComposerDraft(
   )
 }
 
-const SavedComposerDraftsSchema = z.record(
-  z.string(),
-  z.object({
-    text: z.string(),
-    attachments: z.array(z.string()),
-    resources: z.array(
-      z.object({
-        key: z.string(),
-        // A command is typed into the text as `/name`, never kept as a chip.
-        kind: z.enum({ skill: 'skill', mcp: 'mcp' } satisfies {
-          [Kind in Exclude<ComposerResource['kind'], 'command'>]: Kind
-        }),
-        id: z.string(),
-        name: z.string(),
-        description: z.string(),
-        scope: z.string(),
-        token: z.string(),
-        available: z.boolean(),
-        unavailableReason: z.string().optional(),
+const SavedComposerDraftSchema = z.object({
+  text: z.string(),
+  attachments: z.array(z.string()),
+  resources: z.array(
+    z.object({
+      key: z.string(),
+      // A command is typed into the text as `/name`, never kept as a chip.
+      kind: z.enum({ skill: 'skill', mcp: 'mcp' } satisfies {
+        [Kind in Exclude<ComposerResource['kind'], 'command'>]: Kind
       }),
-    ),
-  }),
-)
+      id: z.string(),
+      name: z.string(),
+      description: z.string(),
+      scope: z.string(),
+      token: z.string(),
+      available: z.boolean(),
+      unavailableReason: z.string().optional(),
+    }),
+  ),
+})
+const SavedComposerDraftsSchema = z.record(z.string(), SavedComposerDraftSchema)
 
 export function parseComposerDrafts(saved: string | null): Map<string, ComposerDraft> {
   if (!saved) return new Map()
