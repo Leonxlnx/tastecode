@@ -730,6 +730,25 @@ describe('Requests from a background agent', () => {
     expect(events.reduce(reduce, emptyThread).userInputs).toEqual([request])
   })
 
+  it("answers a background agent's open request when an effort change restarts its process", async () => {
+    const { adapter, events, threadId, replay, canUseTool } = await session()
+    await replay([endTurn()])
+    const pending = askToRun(canUseTool(), 'background-bash', 'agent-1')
+    const [request] = approvals(events)
+    await adapter.sendTurn(threadId, 'Go on', [], { effort: 'high' })
+
+    await expect(pending).resolves.toMatchObject({
+      behavior: 'deny',
+      message: 'Claude session disconnected.',
+    })
+    const resolved = events.findIndex(
+      (event) => event.type === 'approval.resolved' && event.id === request!.id,
+    )
+    const started = events.findLastIndex((event) => event.type === 'turn.started')
+    expect(resolved).toBeGreaterThan(-1)
+    expect(resolved).toBeLessThan(started)
+  })
+
   it("answers a background agent's open request when its process ends", async () => {
     const { events, query, replay, canUseTool } = await session()
     await replay([endTurn()])

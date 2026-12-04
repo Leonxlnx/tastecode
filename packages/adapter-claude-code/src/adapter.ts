@@ -1467,9 +1467,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#promptQueue = undefined
     this.#query = undefined
     this.#clearStreamingState()
-    // Background agents run inside the closed process.
+    // Background agents run inside the closed process, and their open requests end with it.
     this.#subagents.endSession()
     this.#setBackgroundWork(false)
+    this.#settlePending('Claude session disconnected.')
     try {
       // An unused session has no transcript yet, so it must keep --session-id.
       await this.#startQuery(this.#resumeOnRestart ? this.#sessionId : undefined, options)
