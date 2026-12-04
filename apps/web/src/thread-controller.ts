@@ -136,10 +136,10 @@ export class ThreadController {
       // The slots learn a moment after the read which of them this window owns. What was
       // edited meanwhile, or read from the old shared key, is saved then.
       draftStorage.whenReady(() => this.#writeDrafts())
-      return
+    } else {
+      this.#drafts = parseComposerDrafts(draftStorage?.read() ?? null)
+      this.#storedDrafts = new Map(this.#drafts)
     }
-    this.#drafts = parseComposerDrafts(draftStorage?.read() ?? null)
-    this.#storedDrafts = new Map(this.#drafts)
     // An answer sent after an event must find that event drawn, as it did when
     // every structural event was published on arrival.
     transport.beforeAnswer?.(() => this.drawPending())

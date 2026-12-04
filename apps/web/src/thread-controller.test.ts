@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DomainEvent, ResultOf } from '@harness/contracts'
 import { NEWEST_HISTORY_TURNS, OLDER_HISTORY_TURNS, ThreadController } from './thread-controller.js'
 import { TestTransport } from './test-transport.js'
-import { ComposerDraftSlots } from './composer-draft-slots.js'
+import { ComposerDraftSlots, openComposerDraftSlots } from './composer-draft-slots.js'
 import { FakeDraftLocks, FakeDraftStorage } from './test-draft-storage.js'
 import { emptyThread, reduce, threadItems } from './thread-store.js'
 import { MAX_INACTIVE_THREAD_CHARACTERS, MAX_INACTIVE_THREAD_STATES } from './thread-state-cache.js'
@@ -1532,6 +1532,27 @@ describe('ThreadController structural events', () => {
     expect(controller.frames.getStructureSnapshot().items).toHaveLength(1)
     expect(controller.frames.getStructureSnapshot().approvals).toHaveLength(1)
     expect(structure).toHaveBeenCalledOnce()
+    expect(frames.waiting).toBe(0)
+    controller.suspend()
+  })
+
+  it('draws pending events before an RPC answer when Web Locks provide draft slots', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('navigator', { locks: new FakeDraftLocks().window() })
+    vi.stubGlobal('localStorage', new FakeDraftStorage())
+    const slots = openComposerDraftSlots('harness.composerDrafts.v1')
+    expect(slots).toBeInstanceOf(ComposerDraftSlots)
+    const frames = fakeFrames()
+    const transport = new TestTransport(() => ({ items: [], canSteer: false }))
+    const controller = new ThreadController(transport, slots)
+    controller.show(0, 'thread')
+    const answer = transport.request('thread.queue', { threadId: 'thread' })
+    controller.receive({ threadId: 'thread', event: step(0, 'started') }, unprotected)
+    expect(controller.columns[0].getStructureSnapshot().items).toHaveLength(0)
+    await answer
+    expect(controller.columns[0].getStructureSnapshot().items.map((item) => item.id)).toEqual([
+      'tool-0',
+    ])
     expect(frames.waiting).toBe(0)
     controller.suspend()
   })
