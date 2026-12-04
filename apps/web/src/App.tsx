@@ -3904,9 +3904,16 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   // Once per window: chats set up before the server kept setups share theirs.
   const savedSetupsShared = useRef(false)
   // Chats this window deleted; a list read before the delete must not bring one back.
+  // Each stays until no such list can still arrive: `confirmedDeletes` has the number of
+  // the last list request sent before the server answered the delete, and the chat is
+  // forgotten once every request up to that one has been answered.
   const deletedThreadIds = useRef(new Set<string>())
+  const confirmedDeletes = useRef(new Map<string, number>())
+  const projectListsInFlight = useRef(new Set<number>())
   // The same chats for an open chat search: its results can predate the delete, and
   // once the Undo window commits, the chat leaves the queued ids that hid it there.
+  // A search opened later asks a server that no longer has them, so they are kept
+  // only for the search that was open when they were deleted.
   const [deletedChatIds, setDeletedChatIds] = useState<readonly string[]>([])
   const searchHiddenThreadIds = useMemo(
     () => (deletedChatIds.length ? [...archivingIds, ...deletedChatIds] : archivingIds),
@@ -3921,7 +3928,18 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       reportStartupMilestone('projects-requested')
     }
     const listRequest = ++projectListRequests.current
-    const result = await transport.request('projects.list', {})
+    projectListsInFlight.current.add(listRequest)
+    const settleListRequest = () => projectListsInFlight.current.delete(listRequest)
+    const result = await transport.request('projects.list', {}).catch((error: unknown) => {
+      settleListRequest()
+      retireDeletedThreads(
+        deletedThreadIds.current,
+        confirmedDeletes.current,
+        projectListsInFlight.current,
+      )
+      throw error
+    })
+    settleListRequest()
     if (listRequest === projectListRequests.current) {
       // The chat kept for switching back is held whatever its size. Once the
       // server stops listing it (deleted in another window, or its project
@@ -3944,6 +3962,12 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     }
     const list = withoutDeletedSessions(result.projects, deletedThreadIds.current).filter(
       (project) => !removedProjectPaths.current.has(project.path),
+    )
+    // This answer has been cleared of them; a later one was read after the deletes.
+    retireDeletedThreads(
+      deletedThreadIds.current,
+      confirmedDeletes.current,
+      projectListsInFlight.current,
     )
     if (!savedSetupsShared.current) {
       savedSetupsShared.current = true
@@ -6477,7 +6501,22 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         deletedThreadIds.current.delete(id)
         throw error
       }
-      setDeletedChatIds((current) => (current.includes(id) ? current : [...current, id]))
+      confirmedDeletes.current.set(id, projectListRequests.current)
+      retireDeletedThreads(
+        deletedThreadIds.current,
+        confirmedDeletes.current,
+        projectListsInFlight.current,
+      )
+      const searchOpen = sessionSearch.current?.isOpen() ?? false
+      setDeletedChatIds((current) =>
+        !searchOpen
+          ? current.length > 0
+            ? []
+            : current
+          : current.includes(id)
+            ? current
+            : [...current, id],
+      )
       const projectPath = clearWorkspaceThread(id)
       threadController.discardSnapshot(id)
       threadController.invalidateHistory(id)
@@ -9417,6 +9456,25 @@ function renameSession(projects: Project[], threadId: string, title: string): Pr
   return updateSession(projects, threadId, (session) =>
     session.title === title ? session : { ...session, title },
   )
+}
+
+/**
+ * Forgets each deleted chat that no list request still on its way can predate:
+ * `confirmed` maps it to the last request sent before its delete was answered.
+ */
+function retireDeletedThreads(
+  deleted: Set<string>,
+  confirmed: Map<string, number>,
+  listsInFlight: ReadonlySet<number>,
+): void {
+  if (confirmed.size === 0) return
+  let oldest = Number.POSITIVE_INFINITY
+  for (const request of listsInFlight) oldest = Math.min(oldest, request)
+  for (const [id, confirmedBy] of confirmed) {
+    if (oldest <= confirmedBy) continue
+    confirmed.delete(id)
+    deleted.delete(id)
+  }
 }
 
 function loadProjectOrder(): string[] {

@@ -287,7 +287,7 @@ vi.mock('./ui/SessionSearch.js', async (importOriginal) => {
   return {
     ...original,
     SessionSearch: memo((props: ComponentProps<typeof original.SessionSearch>) => {
-      utilityRenders.sessionSearch()
+      utilityRenders.sessionSearch(props)
       return <original.SessionSearch {...props} />
     }),
   }
@@ -2233,6 +2233,96 @@ describe('web client', () => {
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)))
     expect(screen.getByRole('option', { name: /^New session, project,/ })).toBeTruthy()
     expect(screen.queryAllByRole('option', { name: /^Doomed chat,/ })).toHaveLength(0)
+  })
+
+  describe('chats deleted from a window that stays open', () => {
+    const chats = ['first', 'second', 'third', 'fourth'].map((name) => ({
+      id: `${name}-thread`,
+      title: `${name} chat`,
+      createdAt: 5,
+    }))
+    /** Deletes a chat and lets its Undo window end at once. */
+    const deleteNow = async (id: string) => {
+      const deleted = rpcCount('thread.delete')
+      act(() => sidebarProps().onDeleteSession(id))
+      await screen.findByText('Chat deleted')
+      await act(async () => window.dispatchEvent(new Event('pagehide')))
+      await waitFor(() => expect(rpcCount('thread.delete')).toBe(deleted + 1))
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)))
+    }
+    const openSearch = async () => {
+      fireEvent.keyDown(window, { key: 'f', metaKey: true, shiftKey: true })
+      await screen.findByRole('combobox', { name: 'Search every chat' })
+    }
+    const hiddenInSearch = () =>
+      (
+        utilityRenders.sessionSearch.mock.lastCall![0] as ComponentProps<
+          typeof import('./ui/SessionSearch.js').SessionSearch
+        >
+      ).hiddenThreadIds
+    const listedIds = () =>
+      sidebarProps().projects.flatMap((project) => project.sessions.map(({ id }) => id))
+    const refresh = async () => {
+      const listed = rpcCount('projects.list')
+      act(() => transport.listeners.get('providerHistory.changed')?.({ threadIds: [] }))
+      await waitFor(() => expect(rpcCount('projects.list')).toBe(listed + 1))
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+    }
+
+    beforeEach(() => {
+      serverProjects[0]!.sessions.push(...chats.map((chat) => ({ ...chat })))
+    })
+
+    it('hides in chat search only the chats deleted while that search was open', async () => {
+      await openNewSession()
+      await deleteNow('first-thread')
+      await deleteNow('second-thread')
+
+      // Nothing of a search that opens now can predate those deletes.
+      await openSearch()
+      expect(hiddenInSearch()).toEqual([])
+      await deleteNow('third-thread')
+      expect(hiddenInSearch()).toEqual(['third-thread'])
+
+      fireEvent.keyDown(screen.getByRole('combobox', { name: 'Search every chat' }), {
+        key: 'Escape',
+      })
+      await deleteNow('fourth-thread')
+      await openSearch()
+      expect(hiddenInSearch()).toEqual([])
+    })
+
+    it('keeps a deleted chat out of a list read before the delete, and no longer than that', async () => {
+      const request = transport.request.getMockImplementation()!
+      const hold = { lists: false }
+      const held: Array<() => void> = []
+      transport.request.mockImplementation((method, params) => {
+        if (method !== 'projects.list' || !hold.lists) return request(method, params)
+        const listed = { projects: contractValidServerProjects() }
+        return new Promise((resolve) => held.push(() => resolve(listed)))
+      })
+      await openNewSession()
+      // A list is read while the chat still exists and is delayed on its way here.
+      hold.lists = true
+      const listed = rpcCount('projects.list')
+      act(() => transport.listeners.get('providerHistory.changed')?.({ threadIds: [] }))
+      await waitFor(() => expect(rpcCount('projects.list')).toBe(listed + 1))
+      hold.lists = false
+
+      await deleteNow('first-thread')
+      await refresh()
+      expect(listedIds()).not.toContain('first-thread')
+      await act(async () => held[0]!())
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+      expect(listedIds()).not.toContain('first-thread')
+
+      // Every list that could predate the delete has arrived, so the id is no longer
+      // remembered. Ids are never reused; listing it once more only shows that here.
+      await refresh()
+      serverProjects[0]!.sessions.push({ ...chats[0]! })
+      await refresh()
+      expect(listedIds()).toContain('first-thread')
+    })
   })
 
   it('does not open a chat queued for deletion after settling the active chat', async () => {
