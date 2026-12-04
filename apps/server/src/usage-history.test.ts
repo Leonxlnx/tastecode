@@ -6,10 +6,13 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  truncateSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
 import os from 'node:os'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import path from 'node:path'
 import { readClaudeUsageHistory } from '@harness/adapter-claude-code'
 import {
@@ -1000,6 +1003,48 @@ describe('local usage history', () => {
     })
     expect(raw.daily.map((day) => day.sessionCount)).toEqual([1, 0, 0, 0, 0, 0, 0, 5])
     expect(raw.totals.providerReportedTokens).toBe(60)
+  })
+
+  it('releases obsolete usage inputs while other range filters stay unopened', async () => {
+    const cacheFile = path.join(temporaryDirectory(), 'usage.json')
+    writeFileSync(cacheFile, '')
+    truncateSync(cacheFile, 5 * 1024 * 1024)
+    let initial!: WeakRef<UsageCache>
+    const inputs: WeakRef<StoredUsageEvent[]>[] = []
+    let now = Date.parse('2026-08-08T12:00:00Z')
+    const service = new UsageHistoryService({
+      cacheFile,
+      now: () => new Date(now),
+      largeCacheLoader: async () => {
+        const cache = cacheFixture(8, [])
+        initial = new WeakRef(cache)
+        return { cache, current: true }
+      },
+      scanRunner: async () => ({ files: [], paths: [], sources: [], warnings: ['changed'] }),
+      harnessUsage: () => {
+        const events: StoredUsageEvent[] = []
+        inputs.push(new WeakRef(events))
+        return events
+      },
+    })
+    for (const range of ['7d', '30d', 'all'] as const) {
+      await service.history(range)
+      await service.waitForRefresh()
+      const current = await service.history(range)
+      expect(await service.history(range)).toEqual(current)
+      now += 5_000
+    }
+
+    setFlagsFromString('--expose_gc')
+    const collect = runInNewContext('gc') as () => void
+    setFlagsFromString('--noexpose_gc')
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    collect()
+    expect({
+      loadedIndex: Number(initial.deref() !== undefined),
+      eventArrays: inputs.filter((ref) => ref.deref() !== undefined).length,
+    }).toEqual({ loadedIndex: 0, eventArrays: 1 })
+    expect((await service.history('all')).totals.processedTokens).toBe(0)
   })
 
   it('reuses computed figures until the index or the Harness events change', async () => {
