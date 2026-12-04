@@ -39,6 +39,7 @@ function fixture(
     previewCaptures: { cancelAll: vi.fn() },
     mainWindowStatePersistence: { saveAndStop: vi.fn() },
     mainWindow,
+    console: { warn: vi.fn() },
     Promise,
   }
   vm.runInNewContext(main.slice(start, end), context)
@@ -176,6 +177,40 @@ describe('quit during an app update', () => {
     await flush()
     expect(none.events).toHaveLength(2)
   })
+
+  it.each(['save', 'hide'])(
+    'still stops the server and quits when the %s fails',
+    async (failing) => {
+      const stop = vi.fn(async () => {})
+      const window = {
+        isDestroyed: () => false,
+        hide: vi.fn(() => {
+          if (failing === 'hide') throw new Error('hide failed')
+        }),
+      }
+      const { app, events, context, mainWindowStatePersistence } = fixture(
+        () => {},
+        'idle',
+        { stop },
+        0,
+        window,
+      )
+      if (failing === 'save') {
+        mainWindowStatePersistence.saveAndStop.mockImplementation(() => {
+          throw new Error('save failed')
+        })
+      }
+      expect(() => app.quit()).not.toThrow()
+      expect(context.console.warn).toHaveBeenCalledOnce()
+      await flush()
+      expect(stop).toHaveBeenCalledOnce()
+      expect(events).toHaveLength(2)
+      expect(events[1]!.preventDefault).not.toHaveBeenCalled()
+      expect(context.waitingForServerShutdown).toBe(false)
+      // A save that keeps failing is tried once more by the final quit, which still goes through.
+      expect(context.console.warn).toHaveBeenCalledTimes(failing === 'save' ? 2 : 1)
+    },
+  )
 
   it('tells the updater whether agents ran before the server stops them', async () => {
     const calls: string[] = []
