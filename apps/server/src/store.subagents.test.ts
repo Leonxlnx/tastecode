@@ -169,6 +169,54 @@ describe('sub-agent chats in the store', () => {
     store.close()
   })
 
+  it('finds unfinished runs at restart without reading the finished ones', () => {
+    const store = new Store(file)
+    store.close()
+    const raw = new DatabaseSync(file)
+    try {
+      const plan = raw
+        .prepare(
+          `EXPLAIN QUERY PLAN SELECT * FROM subagent_runs
+           WHERE state IN ('waiting_for_approval', 'running') ORDER BY created_at`,
+        )
+        .all() as Array<{ detail: string }>
+      const details = plan.map((row) => row.detail).join('\n')
+      expect(details).toMatch(/USING INDEX subagent_runs_unfinished/)
+      expect(details).not.toMatch(/TEMP B-TREE/)
+    } finally {
+      raw.close()
+    }
+  })
+
+  it('settles unfinished runs oldest first, in insertion order on equal times', () => {
+    const store = new Store(':memory:')
+    seed(store)
+    const add = (shortId: string, createdAt: number, state: StoredSubagentRun['state']) =>
+      store.subagents.add(
+        run({
+          itemId: `subagent-${shortId}`,
+          shortId,
+          threadId: undefined,
+          state,
+          createdAt,
+          snapshot: { id: shortId, state: 'running' },
+        }),
+      )
+    add('late', 20, 'running')
+    add('tie-b', 10, 'waiting_for_approval')
+    add('done', 1, 'completed')
+    add('tie-a', 10, 'running')
+    add('early', 5, 'running')
+    expect(store.subagents.interruptUnfinished(99).map((entry) => entry.shortId)).toEqual([
+      'early',
+      'tie-b',
+      'tie-a',
+      'late',
+    ])
+    expect(store.subagents.get('subagent-done')?.state).toBe('completed')
+    store.close()
+  })
+
   it('shows unfinished runs as interrupted on their parent after a restart', () => {
     const store = new Store(':memory:')
     seed(store)
