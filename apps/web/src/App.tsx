@@ -985,16 +985,20 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   >()
   const composerDraftKeyRef = useRef(NEW_CHAT_DRAFT_KEY)
   const injectedDraftTransition = useRef(false)
-  const pendingSession = useRef<
-    | {
+  // Every chat whose thread.start is still out, by its provisional id. Several can start at
+  // once (send, New chat, send again), and each keeps its own title and pin until it settles.
+  const pendingSessions = useRef(
+    new Map<
+      string,
+      {
         id: string
         promise: Promise<string | undefined>
         threadId?: string | undefined
         title: string
         pinned?: boolean | undefined
       }
-    | undefined
-  >(undefined)
+    >(),
+  )
   const pendingInterruptThreadIds = useRef(new Set<string>())
   // Chats stopped while a prompt sent from this window was still on its way to
   // a turn. The server then rejects that prompt, which is the Stop, not an error.
@@ -5001,8 +5005,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         const pendingStart = workspaceIdleProbe.current.pendingStarts.get(provisionalId)
         // prettier-ignore
         if (pendingStart) { workspaceIdleProbe.current.pendingStarts.delete(provisionalId); workspaceIdleProbe.current.pendingStarts.set(threadId, pendingStart) }
-        const pending =
-          pendingSession.current?.id === provisionalId ? pendingSession.current : undefined
+        const pending = pendingSessions.current.get(provisionalId)
         if (pending) pending.threadId = threadId
         const canonicalTitle = pending?.title ?? title
         setProjects((current) =>
@@ -5411,12 +5414,16 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
           titlePrompt,
           startPath !== activePath,
         )
-        pendingSession.current = { id: provisionalId, promise, title: titleFrom(titlePrompt) }
+        pendingSessions.current.set(provisionalId, {
+          id: provisionalId,
+          promise,
+          title: titleFrom(titlePrompt),
+        })
         threadId = await promise
         interruptRequested = pendingInterruptThreadIds.current.delete(provisionalId)
         // The row has its real id now, or is gone. A Stop goes on below under that id.
         setStoppingRows((rows) => withoutStoppingRow(rows, provisionalId))
-        if (pendingSession.current?.id === provisionalId) pendingSession.current = undefined
+        pendingSessions.current.delete(provisionalId)
         if (!threadId) {
           setStoppingThreadId((current) => (current === provisionalId ? undefined : current))
           const current = threadController.snapshot(provisionalId)
@@ -5437,8 +5444,8 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         if (interruptRequested) setStoppingThreadId(threadId)
         optimisticAdded = true
         titledOnCreate = true
-      } else if (pendingSession.current?.id === threadId) {
-        const pending = pendingSession.current
+      } else if (pendingSessions.current.has(threadId)) {
+        const pending = pendingSessions.current.get(threadId)!
         const targetId = pending.threadId ?? pending.id
         const provisional = appendUserMessage(
           threadController.snapshot(targetId) ?? emptyThread,
@@ -7260,8 +7267,8 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const renameSidebarSession = useCallback(
     (id: string, title: string) => {
       setProjects((current) => renameSession(current, id, title))
-      const pending = pendingSession.current
-      if (pending?.id === id) {
+      const pending = pendingSessions.current.get(id)
+      if (pending) {
         pending.title = title
         if (!pending.threadId) return
         id = pending.threadId
@@ -7280,8 +7287,8 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     (id: string) => {
       const pinned = !findSession(projectsRef.current, id)?.session.pinned
       setProjects((current) => updateSession(current, id, (session) => ({ ...session, pinned })))
-      const pending = pendingSession.current
-      if (pending?.id === id) {
+      const pending = pendingSessions.current.get(id)
+      if (pending) {
         pending.pinned = pinned
         if (!pending.threadId) return
         id = pending.threadId
