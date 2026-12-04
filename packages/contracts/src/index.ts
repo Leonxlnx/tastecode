@@ -8,5 +8,6 @@ export * from './usage-history.js'
 export type {
   ProviderHistoryListOptions,
   ProviderHistorySession,
+  ProviderLiveSession,
   ProviderHistorySource,
 } from './provider-history.js'
