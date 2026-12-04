@@ -3482,9 +3482,13 @@
                   compaction no later than 90%, Claude Code 200K or 1M and no later than 93% or Off,
                   Grok 256K); model, effort, and access apply to New chat, context settings apply
                   when a session starts or resumes, and neither changes a running session; Claude
-                  Code's Runtime row picks the Agent SDK or claude -p for every account; the
-                  defaults are settings sub-rows under the provider, with inline selects and a
-                  segmented context window picker</span
+                  Code's Runtime row picks the Agent SDK or claude -p for every account; Model and
+                  Effort each start on Last used and can pin one value independently: a pinned
+                  effort works with a last used model, lists the pinned model's own levels or else
+                  every level the provider's models offer, and lands on the nearest level a model
+                  offers; without a pinned effort the current effort carries over; the Effort row is
+                  absent where no model offers levels; the defaults are settings sub-rows under the
+                  provider, with inline selects and a segmented context window picker</span
                 ></span
               ></label
             >
