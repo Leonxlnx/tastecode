@@ -17,6 +17,7 @@ import {
   nativeTheme,
   Notification,
   powerMonitor,
+  powerSaveBlocker,
   protocol,
   screen,
   session,
@@ -59,6 +60,7 @@ import {
   setAgentDrivenGuest,
 } from './embedded-browser.js'
 import { configureImageContextMenu } from './image-context-menu.js'
+import { createKeepAwake } from './keep-awake.js'
 import { isMacHapticPattern, MacOSHaptics } from './macos-haptics.js'
 import { localDiagnosticsDirectory, LocalDiagnostics } from './local-diagnostics.js'
 import {
@@ -349,6 +351,8 @@ function hideUpdateWindow(): void {
 }
 /** Chats with a running turn, as the main window's page last reported them. */
 let runningAgents = 0
+/** Holds off system sleep while the page reports chats whose agent works. */
+const keepAwake = createKeepAwake(powerSaveBlocker)
 let waitingForUpdateCleanup = false
 let waitingForServerShutdown = false
 let mainWindowStatePersistence: MainWindowStatePersistence | undefined
@@ -710,6 +714,9 @@ function createWindow(): void {
     window.webContents.setZoomFactor(DEFAULT_ZOOM_FACTOR),
   )
   window.webContents.on('render-process-gone', () => nativeMenuDispatch.reset(window.webContents))
+  // A page that is gone cannot report its chats ending, so it stops holding off sleep.
+  window.webContents.on('render-process-gone', () => keepAwake.pageGone())
+  window.on('closed', () => keepAwake.pageGone())
   configureEmbeddedBrowser(window.webContents)
   configureImageContextMenu(window.webContents, window)
   window.webContents.on('did-attach-webview', (_event, guest) => {
@@ -766,6 +773,7 @@ function createWindow(): void {
     cancelCaptures: () => previewCaptures.cancelAll(),
     onPageReplaced: () => {
       nativeMenuDispatch.reset(window.webContents)
+      keepAwake.pageGone()
       chatNotifier.pageReplaced()
       // A reload during shortcut recording must not leave accelerators off.
       window.webContents.setIgnoreMenuShortcuts(false)
@@ -1079,6 +1087,14 @@ ipcMain.on('harness:runningAgents', (event, value: unknown) => {
   if (!isOwnRenderer(event.sender) || event.sender !== mainWindow?.webContents) return
   const count = parseRunningAgents(value)
   if (count !== undefined) runningAgents = count
+})
+
+// Chats whose agent works (not those waiting on the user), after every change
+// and repeated every few minutes while above zero.
+ipcMain.on('harness:workingAgents', (event, value: unknown) => {
+  if (!isOwnRenderer(event.sender) || event.sender !== mainWindow?.webContents) return
+  const count = parseRunningAgents(value)
+  if (count !== undefined) keepAwake.update(count)
 })
 
 ipcMain.handle('harness:setTheme', (event, preference: unknown) => {
@@ -1421,6 +1437,7 @@ if (ownsSingleInstance) {
     updateProgressWindow?.dispose()
     updateProgressWindow = undefined
     macOSHaptics.stop()
+    keepAwake.dispose()
     void serverSupervisor?.stop()
     serverSupervisor = undefined
     tray?.destroy()
