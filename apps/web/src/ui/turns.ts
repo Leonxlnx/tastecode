@@ -361,7 +361,7 @@ function presentTurnsRange(
         draft.latestAssistantOutputAt = item.createdAt
         if (draft.stopped ? Boolean(item.text?.trim()) : item.status === 'completed') {
           draft.answers.push({ item, index })
-          draft.workEntries.push({ item, index })
+          if (item.text?.trim()) draft.workEntries.push({ item, index })
         }
       }
     }
