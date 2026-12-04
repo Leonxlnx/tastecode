@@ -614,7 +614,7 @@ export async function patchSince(
   const root = canonicalCheckoutRoot(repoPath)
   const scope = path.relative(root, realpathSync(repoPath))
   const posix = (value: string) => value.split(path.sep).join('/')
-  const out = await gitWithin(
+  const out = await gitOutputWithin(
     root,
     [
       'diff',
@@ -793,10 +793,12 @@ const GIT_MAX_BUFFER = 256 * 1024 * 1024
  * only counted while git runs. Fails where `git` would: on a nonzero exit, the
  * timeout, or output past the same buffer limit, counted the same way.
  */
-function gitWithin(
+export function gitOutputWithin(
   cwd: string,
   args: string[],
   maxChars: number,
+  timeout = GIT_TIMEOUT_MS,
+  maxBuffer = GIT_MAX_BUFFER,
 ): Promise<string | OversizedPatch | undefined> {
   return new Promise((resolve) => {
     let child: ChildProcess
@@ -814,7 +816,7 @@ function gitWithin(
       failed = true
       child.kill()
     }
-    const timer = setTimeout(fail, GIT_TIMEOUT_MS)
+    const timer = setTimeout(fail, timeout)
     const keep = (part: string) => {
       length += part.length
       text = length <= maxChars ? text + part : ''
@@ -823,14 +825,14 @@ function gitWithin(
     child.stdout!.on('data', (chunk: Buffer) => {
       const part = decoder.write(chunk)
       stdoutBytes += Buffer.byteLength(part)
-      if (stdoutBytes > GIT_MAX_BUFFER) fail()
+      if (stdoutBytes > maxBuffer) fail()
       else if (!failed) keep(part)
     })
     let stderrBytes = 0
     child.stderr!.setEncoding('utf8')
     child.stderr!.on('data', (part: string) => {
       stderrBytes += Buffer.byteLength(part)
-      if (stderrBytes > GIT_MAX_BUFFER) fail()
+      if (stderrBytes > maxBuffer) fail()
     })
     child.on('error', () => {
       fail()
@@ -841,7 +843,7 @@ function gitWithin(
       clearTimeout(timer)
       const rest = decoder.end()
       stdoutBytes += Buffer.byteLength(rest)
-      if (failed || code !== 0 || stdoutBytes > GIT_MAX_BUFFER) {
+      if (failed || code !== 0 || stdoutBytes > maxBuffer) {
         resolve(undefined)
         return
       }
