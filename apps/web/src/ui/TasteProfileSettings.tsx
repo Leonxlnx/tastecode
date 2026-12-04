@@ -324,8 +324,7 @@ function ProjectDesignSettings(props: {
             Project design
           </h2>
           <p className="profile-section__note">
-            A project’s brand, palette, type, components and things to avoid. Only chats in that
-            project read it, when they start.
+            Brand, palette, type and things to avoid. Only that project’s chats read it.
           </p>
         </div>
       </div>
