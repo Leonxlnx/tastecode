@@ -765,7 +765,7 @@ export class ThreadController {
       if (!this.isVisible(id)) this.prune(isProtected)
       return
     }
-    const current = this.flush(id)
+    const current = this.flush(id, () => isProtected(id))
     // Flushing can compact a background thread, which drops its rows and cursor.
     if (current.olderCursor !== cursor) return
     const olderCursor = page?.olderCursor ?? null
