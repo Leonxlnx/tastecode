@@ -10,9 +10,9 @@ CREATE TABLE IF NOT EXISTS thread_deletions (
 `
 
 /**
- * What one transaction may remove, in cost units (see `STEPS`). One turn of
- * 1,000 events took 20-75 ms on a 500 MB library; deleting a 100,000-event
- * chat in one transaction held the event loop for 3-10 s.
+ * What one transaction may remove, in cost units (each step's `cost` per
+ * row). One turn of 1,000 events took 20-75 ms on a 500 MB library; deleting
+ * a 100,000-event chat in one transaction held the event loop for 3-10 s.
  */
 export const THREAD_DELETE_TURN_BUDGET = 4_000
 /** Search rows one turn reads while looking for rows no event of the chat names. */
@@ -26,6 +26,7 @@ type Job = {
   ids: string[]
   /** The chat whose rows `step` deletes; `ids.length` once only the search pass is left. */
   index: number
+  /** The next step for that chat; -1 once the search pass is done too. */
   step: number
   /** The search pass over the whole set, once every chat's own rows are gone. */
   search?: { after: number; end: number }
@@ -46,7 +47,6 @@ export class ThreadDeletes {
   #steps: Step[]
   #mark: StatementSync
   #unmark: StatementSync
-  #searchContent: boolean
   #searchEnd: StatementSync | undefined
   #searchLeftovers: StatementSync | undefined
   #deleteSearchRows: StatementSync
@@ -117,11 +117,11 @@ export class ThreadDeletes {
     // text and cannot start at a rowid. Its content table holds the same rows
     // under the same ids, with the chat id first, and reads in ranges. Only
     // read here; deletes go through the search table, which keeps its index.
-    this.#searchContent =
+    const searchContent =
       db
         .prepare(`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?`)
         .get('session_search_content') !== undefined
-    if (this.#searchContent) {
+    if (searchContent) {
       this.#searchEnd = db.prepare(`SELECT MAX(id) AS id FROM session_search_content`)
       this.#searchLeftovers = db.prepare(
         `SELECT id FROM session_search_content
