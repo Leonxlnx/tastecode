@@ -504,10 +504,13 @@ export function reduceDeltas(state: ThreadState, deltas: ItemDeltaEvent[]): Thre
   let liveStart = state.liveStart
   let changed = false
   for (const { chunks, itemId, turnId } of chunksByItem.values()) {
-    const index = liveItemIndex(items, liveItems, liveStart, itemId)
+    let index = liveItemIndex(items, liveItems, liveStart, itemId)
     const textDelta = chunks.length === 1 ? chunks[0]! : chunks.join('')
     if (index < 0) {
       if (state.activeTurn && turnId !== state.activeTurn.id) continue
+      if (liveStart > 0) index = itemIndex(items, itemId)
+    }
+    if (index < 0) {
       if (liveItemUpdates) {
         liveItems = applyLiveItemUpdates(liveItems, liveItemUpdates)
         liveItemUpdates = undefined
@@ -575,10 +578,13 @@ function reduceSingleItemDeltas(
   turnId: string,
   textDelta: string,
 ): ThreadState {
-  const index = liveItemIndex(state.items, state.liveItems, state.liveStart, itemId)
+  let index = liveItemIndex(state.items, state.liveItems, state.liveStart, itemId)
 
   if (index < 0) {
     if (state.activeTurn && turnId !== state.activeTurn.id) return state
+    if (state.liveStart > 0) index = itemIndex(state.items, itemId)
+  }
+  if (index < 0) {
     const items = copyMaterializedItems(state)
     const liveStart = state.running ? state.liveStart : items.length
     const item: Item = {

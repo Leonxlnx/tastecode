@@ -4946,9 +4946,19 @@ export class Store {
       }
       entry.commits.add(commit)
     }
-    for (const row of sqliteRows<CheckpointRow>(this.#db.prepare('SELECT * FROM checkpoints')))
+    // Saved order, spelled out: an index covering the narrow columns would reorder them.
+    for (const row of sqliteRows<Pick<CheckpointRow, 'thread_id' | 'commit_sha'>>(
+      this.#db.prepare('SELECT thread_id, commit_sha FROM checkpoints ORDER BY id'),
+    ))
       add(row.thread_id, row.commit_sha)
-    for (const row of sqliteRows<RestoreUndoRow>(this.#db.prepare('SELECT * FROM restore_undos'))) {
+    // events_json holds the whole saved tail; reading it here would copy it for nothing.
+    for (const row of sqliteRows<
+      Pick<RestoreUndoRow, 'thread_id' | 'snapshot_commit' | 'checkpoints_json'>
+    >(
+      this.#db.prepare(
+        'SELECT thread_id, snapshot_commit, checkpoints_json FROM restore_undos ORDER BY rowid',
+      ),
+    )) {
       add(row.thread_id, row.snapshot_commit)
       for (const checkpoint of StoredCheckpointRowsSchema.parse(JSON.parse(row.checkpoints_json)))
         add(row.thread_id, checkpoint.commit_sha)
