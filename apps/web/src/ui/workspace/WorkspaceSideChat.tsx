@@ -250,47 +250,64 @@ export function WorkspaceSideChat(props: {
 
       const generation = generationRef.current
       if (!existing) setStarting(true)
-      setError(undefined)
       if (existing) {
         flushDeltasRef.current?.()
         loadingHistoryRef.current = true
       }
       const lease = (leaseRef.current ??= acquireSideChat(props.transport, parentThreadId))
-      const pending: Promise<string> = props.transport
-        .request('sideChat.start', { parentThreadId, ...props.startOptions }, lease.id)
-        .then(async ({ threadId }) => {
-          if (generationRef.current !== generation || sideParentRef.current !== parentThreadId) {
-            throw new Error('Side chat was closed before it finished starting.')
+      const start = async (): Promise<string> => {
+        const afterSeq = lastSeqRef.current
+        // The server purges temporary chats on restart. Only reclaim a known
+        // child after its history confirms that it survived the disconnect.
+        const tail = existing
+          ? await props.transport
+              .request('thread.history', { threadId: existing, afterSeq })
+              .catch(() => undefined)
+          : undefined
+        if (existing) {
+          if (generationRef.current !== generation) return existing
+          if (startPromiseRef.current !== pending) return startPromiseRef.current ?? existing
+          if (!tail || props.transport.state !== 'open') {
+            finishHistory(threadRef.current)
+            return existing
           }
-          if (startPromiseRef.current !== pending)
-            return startPromiseRef.current ?? sideThreadIdRef.current ?? threadId
-          lease.setResourceId(threadId)
-          const sameChild = threadId === existing
-          if (!sameChild) {
-            historyBufferRef.current = []
-            lastSeqRef.current = 0
-          }
-          sideThreadIdRef.current = threadId
-          setSideThreadId(threadId)
-          loadingHistoryRef.current = true
-          const afterSeq = lastSeqRef.current
-          const history = await props.transport.request('thread.history', {
-            threadId,
-            ...(sameChild ? { afterSeq } : {}),
-          })
-          if (startPromiseRef.current !== pending || generationRef.current !== generation)
-            return threadId
-          let next = reduceEventLog(
-            sameChild ? threadRef.current : emptyThread,
-            history.events,
-            afterSeq,
-          )
-          for (const entry of history.events)
-            lastSeqRef.current = Math.max(lastSeqRef.current, entry.seq)
-          if (!history.running) next = { ...next, running: false, activeTurn: undefined }
-          finishHistory(next)
+        }
+        setError(undefined)
+        const { threadId } = await props.transport.request(
+          'sideChat.start',
+          { parentThreadId, ...props.startOptions },
+          lease.id,
+        )
+        if (generationRef.current !== generation || sideParentRef.current !== parentThreadId) {
+          throw new Error('Side chat was closed before it finished starting.')
+        }
+        if (startPromiseRef.current !== pending)
+          return startPromiseRef.current ?? sideThreadIdRef.current ?? threadId
+        lease.setResourceId(threadId)
+        const sameChild = threadId === existing
+        if (!sameChild) {
+          historyBufferRef.current = []
+          lastSeqRef.current = 0
+        }
+        sideThreadIdRef.current = threadId
+        setSideThreadId(threadId)
+        loadingHistoryRef.current = true
+        const history =
+          sameChild && tail ? tail : await props.transport.request('thread.history', { threadId })
+        if (startPromiseRef.current !== pending || generationRef.current !== generation)
           return threadId
-        })
+        let next = reduceEventLog(
+          sameChild ? threadRef.current : emptyThread,
+          history.events,
+          sameChild ? afterSeq : 0,
+        )
+        for (const entry of history.events)
+          lastSeqRef.current = Math.max(lastSeqRef.current, entry.seq)
+        if (!history.running) next = { ...next, running: false, activeTurn: undefined }
+        finishHistory(next)
+        return threadId
+      }
+      const pending: Promise<string> = start()
         .catch((reason: unknown) => {
           if (generationRef.current === generation && startPromiseRef.current === pending) {
             finishHistory(threadRef.current)
