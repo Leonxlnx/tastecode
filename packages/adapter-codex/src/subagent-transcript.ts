@@ -73,16 +73,22 @@ export async function readCodexSubagentTranscript(home: string, threadId: string
   // A checkpoint is mutable. Consume it once, so overlapping polls cannot advance the same graph.
   const prior = same && size > same.size ? same.checkpoint : undefined
   if (same) delete same.checkpoint
-  const read = await readTranscript(file, threadId, size, prior, same?.size ?? 0)
+  // The range ends at the original size. A later append belongs to the next poll,
+  // which verifies this prefix before it reuses the parser.
+  let stamp = before
+  let read = await readTranscript(file, threadId, size, prior, same?.size ?? 0)
   const after = await fileStamp(file)
   if (!after) return []
-  if (after.identity !== identity || after.revision !== revision || after.size !== size) {
-    // A rename or rewrite raced the ranged reads. Take a fresh snapshot and leave it uncached.
-    return (await readTranscript(file, threadId, after.size, undefined, 0)).items
+  if (after.identity !== identity) {
+    stamp = after
+    read = await readTranscript(file, threadId, stamp.size, undefined, 0)
+    const latest = await fileStamp(file)
+    if (!latest) return []
+    if (latest.identity !== stamp.identity) return read.items
   }
   parsed.delete(key)
   if (parsed.size >= PARSED_LIMIT) parsed.delete(parsed.keys().next().value!)
-  parsed.set(key, { file, size, identity, revision, ...read })
+  parsed.set(key, { file, ...stamp, ...read })
   return [...read.items]
 }
 

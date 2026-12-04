@@ -371,6 +371,77 @@ describe('a Codex subagent’s own transcript', () => {
     expect(await source()).toEqual([])
   })
 
+  it('keeps the ranged snapshot when a child appends during the suffix read', async () => {
+    const inherited = line(1, 'event_msg', { type: 'agent_message', message: 'parent-marker' })
+    const { root, file } = await home([
+      line(0, 'session_meta', { id: child, subagent_history_start_ordinal: 300 }),
+      ...Array.from({ length: 256 }, () => inherited),
+    ])
+    const message = (ordinal: number) =>
+      JSON.stringify(
+        line(ordinal, 'event_msg', { type: 'agent_message', message: String(ordinal) }),
+      ) + '\n'
+    await transcript(root)
+    const fs = await vi.importActual<typeof import('node:fs')>('node:fs')
+    const decoded: number[] = []
+    const parse = vi.spyOn(JSON, 'parse')
+    try {
+      for (let poll = 0; poll < 4; poll++) {
+        const ordinal = 300 + 2 * poll
+        await appendFile(file, message(ordinal))
+        parse.mockClear()
+        let raced = false
+        await vi.mocked(createReadStream).withImplementation(
+          (name, options) => {
+            if (poll === 1 && !raced && typeof options === 'object' && options.start) {
+              fs.appendFileSync(file, message(ordinal + 1))
+              raced = true
+            }
+            return fs.createReadStream(name, options)
+          },
+          async () => {
+            await transcript(root)
+          },
+        )
+        expect(raced).toBe(poll === 1)
+        decoded.push(parse.mock.calls.filter(([text]) => text.includes('parent-marker')).length)
+      }
+    } finally {
+      parse.mockRestore()
+    }
+    const cold = await home([])
+    await writeFile(cold.file, await readFile(file))
+    expect(await transcript(root)).toEqual(await transcript(cold.root))
+    expect(decoded).toEqual([0, 0, 0, 0])
+  })
+
+  it('caches the fresh snapshot when the rollout is replaced during a suffix read', async () => {
+    const { root, file } = await home(rollout())
+    const replacement = await home(rollout({ type: 'input_text', text: 'new task' }))
+    const expected = await transcript(replacement.root)
+    await transcript(root)
+    await appendFile(file, '{}\n')
+    const fs = await vi.importActual<typeof import('node:fs')>('node:fs')
+    const streams = vi.mocked(createReadStream)
+    let replaced = false
+    await streams.withImplementation(
+      (name, options) => {
+        if (!replaced && typeof options === 'object' && options.start) {
+          fs.renameSync(replacement.file, file)
+          replaced = true
+        }
+        return fs.createReadStream(name, options)
+      },
+      async () => {
+        expect(await transcript(root)).toEqual(expected)
+      },
+    )
+    expect(replaced).toBe(true)
+    streams.mockClear()
+    expect(await transcript(root)).toEqual(expected)
+    expect(streams).not.toHaveBeenCalled()
+  })
+
   it('detects a same-size replacement with the same modification time', async () => {
     const first = await home(rollout({ type: 'input_text', text: 'first!' }))
     const second = await home(rollout({ type: 'input_text', text: 'second' }))
