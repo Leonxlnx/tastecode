@@ -3,6 +3,7 @@ import { parseComposerDraft, parseComposerDrafts, type ComposerDraft } from './c
 /** Every slot is `SLOT_ROOT<owner>/<draft key>`. An owner id holds no `/`; a draft key may. */
 const SLOT_ROOT = 'harness.composerDrafts.v2/'
 const MIGRATION_LOCK = 'harness.composerDrafts.migration'
+const LOCK_TIMEOUT_MS = 2_000
 /** How often a save looks again whether a window that was open at the start has gone. */
 const ADOPTION_RETRY_MS = 5_000
 
@@ -315,31 +316,43 @@ export class ComposerDraftSlots {
   }
 
   /**
-   * Asks for a lock without waiting for it. True: this window holds it until it goes
-   * away. False: another window does. Undefined: the lock manager did not answer.
+   * A granted lock stays held until the returned function is called or the window closes.
+   * False means another window holds it. Undefined means the lock service failed to answer.
    */
-  #hold(name: string): Promise<boolean | undefined> {
+  #hold(name: string): Promise<(() => void) | false | undefined> {
     return new Promise((resolve) => {
+      let abandoned = false
+      const unavailable = () => {
+        abandoned = true
+        clearTimeout(timeout)
+        resolve(undefined)
+      }
+      const timeout = setTimeout(unavailable, LOCK_TIMEOUT_MS)
       try {
         this.#locks
-          .request(SLOT_ROOT + name, { ifAvailable: true }, (lock) => {
-            resolve(Boolean(lock))
-            // Never settles: the browser releases the lock with the window.
-            if (lock) return new Promise<void>(() => undefined)
+          .request(name, { ifAvailable: true }, (lock) => {
+            // Returning immediately releases a grant that arrived after the timeout.
+            if (abandoned) return
+            clearTimeout(timeout)
+            if (!lock) {
+              resolve(false)
+              return
+            }
+            return new Promise<void>((release) => resolve(release))
           })
-          .catch(() => resolve(undefined))
+          .catch(unavailable)
       } catch {
-        resolve(undefined)
+        unavailable()
       }
     })
   }
 
   async #claim(): Promise<void> {
     try {
-      let held = await this.#hold(this.#owner)
+      let held = await this.#hold(SLOT_ROOT + this.#owner)
       while (held === false) {
         this.#owner = this.#newId()
-        held = await this.#hold(this.#owner)
+        held = await this.#hold(SLOT_ROOT + this.#owner)
       }
       // Without a working lock manager every window owns every slot, as each wrote the
       // whole shared value before: the window still has to save, and a draft it sent
@@ -366,7 +379,7 @@ export class ComposerDraftSlots {
     const owners = new Set([...this.#slots.values()].map((slot) => slot.owner))
     for (const owner of owners) {
       if (this.#held.has(owner)) continue
-      if (this.#lockless || (await this.#hold(owner)) === true) this.#held.add(owner)
+      if (this.#lockless || (await this.#hold(SLOT_ROOT + owner))) this.#held.add(owner)
       else open = true
     }
     for (const [storageKey, slot] of this.#slots) {
@@ -412,45 +425,25 @@ export class ComposerDraftSlots {
    * The old shared key becomes this window's drafts, under a lock so two windows starting
    * together do not both import it. The saves that follow move its drafts into slots.
    */
-  #import(): Promise<void> {
+  async #import(): Promise<void> {
     const legacy = this.#legacy
-    if (!legacy) return Promise.resolve()
-    return new Promise((resolve) => {
-      const start = (lock: unknown) => {
-        let current: string | null = null
-        try {
-          current = this.#storage.getItem(this.#legacyKey)
-        } catch {
-          // Unreadable now: the next start tries again.
-        }
-        if (!lock || current !== legacy.raw) {
-          // Another window imports it, or already has: here its drafts stay copies.
-          this.#legacy = undefined
-          resolve()
-          return
-        }
-        // No longer a copy of what another window saved: these are written as its own.
-        for (const key of legacy.drafts.keys()) this.#stored.delete(key)
-        const done = new Promise<void>((release) => {
-          this.#finishImport = release
-        })
-        resolve()
-        return done
-      }
-      if (this.#lockless) {
-        void start(true)
-        return
-      }
-      try {
-        this.#locks.request(MIGRATION_LOCK, { ifAvailable: true }, start).catch(() => {
-          this.#legacy = undefined
-          resolve()
-        })
-      } catch {
-        this.#legacy = undefined
-        resolve()
-      }
-    })
+    if (!legacy) return
+    const release = this.#lockless ? undefined : await this.#hold(MIGRATION_LOCK)
+    let current: string | null = null
+    try {
+      current = this.#storage.getItem(this.#legacyKey)
+    } catch {
+      // Unreadable now: the next start tries again.
+    }
+    if (release === false || current !== legacy.raw) {
+      // Another window imports it, or already has: here its drafts stay copies.
+      if (release) release()
+      this.#legacy = undefined
+      return
+    }
+    for (const key of legacy.drafts.keys()) this.#stored.delete(key)
+    // A lockless import still finishes once all its drafts have reached storage.
+    this.#finishImport = release ?? (() => undefined)
   }
 
   /**

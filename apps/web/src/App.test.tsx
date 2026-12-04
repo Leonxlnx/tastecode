@@ -1634,6 +1634,36 @@ describe('web client', () => {
     }
   })
 
+  it('flushes the latest draft on pagehide after the owner lock times out', async () => {
+    const key = 'harness.composerDrafts.v2/previous/new-chat'
+    localStorage.setItem(
+      key,
+      JSON.stringify({ savedAt: 1, draft: { text: 'saved', attachments: [], resources: [] } }),
+    )
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: { request: () => new Promise(() => undefined) },
+    })
+    vi.useFakeTimers()
+    try {
+      render(<App />)
+      const composer = screen.getByPlaceholderText('Do anything')
+      fireEvent.change(composer, { target: { value: 'typed while waiting' } })
+      const savedText = () =>
+        (JSON.parse(localStorage.getItem(key)!) as { draft: { text: string } }).draft.text
+      await act(() => vi.advanceTimersByTimeAsync(2_000))
+      expect(savedText()).toBe('typed while waiting')
+
+      fireEvent.change(composer, { target: { value: 'typed before closing' } })
+      expect(savedText()).toBe('typed while waiting')
+      window.dispatchEvent(new Event('pagehide'))
+      expect(savedText()).toBe('typed before closing')
+    } finally {
+      vi.useRealTimers()
+      Reflect.deleteProperty(navigator, 'locks')
+    }
+  })
+
   it('saves a draft typed while the chat starts under the real chat only', async () => {
     const request = transport.request.getMockImplementation()!
     let release!: () => void

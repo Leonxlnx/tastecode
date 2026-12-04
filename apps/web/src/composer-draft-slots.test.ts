@@ -469,6 +469,74 @@ describe('composer draft slots', () => {
     expect(storage.getItem(LEGACY_KEY)).toBeNull()
   })
 
+  it.each(['owner', 'migration'] as const)(
+    'saves the edited legacy draft when the %s lock never answers',
+    async (stalled) => {
+      vi.useFakeTimers()
+      try {
+        const { storage, locks } = profile()
+        storage.setItem(LEGACY_KEY, JSON.stringify({ chat: draft('old') }))
+        const working = locks.window()
+        const slots = new ComposerDraftSlots({
+          storage,
+          locks: {
+            request: (name, options, callback) =>
+              stalled === 'owner' || name === 'harness.composerDrafts.migration'
+                ? new Promise(() => undefined)
+                : working.request(name, options, callback),
+          },
+          legacyKey: LEGACY_KEY,
+          newId: () => 'w1',
+        })
+        const drafts = slots.read()
+        slots.claim()
+        upsertComposerDraft(drafts, 'chat', { text: 'edited' })
+        expect(slots.save(drafts)).toBe(false)
+        await vi.advanceTimersByTimeAsync(2_000)
+        slots.save(drafts)
+        expect(storage.slots()).toEqual({ 'w1/chat': 'edited' })
+        expect(storage.getItem(LEGACY_KEY)).toBeNull()
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it('leaves another owner’s slot alone when its lock answers after the timeout', async () => {
+    vi.useFakeTimers()
+    try {
+      const { storage, locks } = profile()
+      storage.setItem(`${ROOT}other/chat`, JSON.stringify({ savedAt: 1, draft: draft('original') }))
+      const working = locks.window()
+      let answer!: () => void
+      const late = new Promise<void>((resolve) => {
+        answer = resolve
+      })
+      const slots = new ComposerDraftSlots({
+        storage,
+        locks: {
+          request: async (name, options, callback) => {
+            if (name === `${ROOT}other`) await late
+            return working.request(name, options, callback)
+          },
+        },
+        legacyKey: LEGACY_KEY,
+        newId: () => 'w1',
+      })
+      const drafts = slots.read()
+      slots.claim()
+      await vi.advanceTimersByTimeAsync(2_000)
+      upsertComposerDraft(drafts, 'chat', { text: 'mine' })
+      slots.save(drafts)
+      expect(storage.slots()).toEqual({ 'other/chat': 'original', 'w1/chat': 'mine' })
+      answer()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(locks.held).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('ignores a slot it cannot read', async () => {
     const { storage, open } = profile()
     storage.values.set(`${ROOT}gone/chat`, '{not json')
