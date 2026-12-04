@@ -822,6 +822,43 @@ describe('thread reducer', () => {
     expect(idReads).toBeLessThanOrEqual(readBudget)
   })
 
+  describe('started rows before the live tail', () => {
+    const delta = (itemId: string, textDelta: string): ItemDeltaEvent => ({
+      type: 'item.delta',
+      turnId: 't1',
+      itemId,
+      textDelta,
+    })
+    const start: DomainEvent = {
+      type: 'turn.started',
+      turn: { id: 't1', threadId: 'thread', status: 'running', createdAt: 1 },
+    }
+    const cases: [string, DomainEvent[], ItemDeltaEvent][] = [
+      ['output before turn start', [delta('p', 'Hello'), start], delta('p', ' world')],
+      ['interleaved idle rows', [delta('p1', 'a'), delta('p2', 'b')], delta('p1', 'c')],
+      [
+        'output after interruption',
+        [
+          start,
+          { type: 'item.started', item: item({ id: 'm', text: 'Part' }) },
+          { type: 'turn.completed', turnId: 't1', status: 'interrupted' },
+        ],
+        delta('m', ' more'),
+      ],
+    ]
+    it.each(cases)('matches replay for %s', (_name, history, late) => {
+      for (const frame of [[late], [late, delta('other', '!')]]) {
+        const live = reduceDeltas(apply(history), frame)
+        const replay = reduceEventLog(
+          emptyThread,
+          [...history, ...frame].map((event) => ({ event })),
+        )
+        const rows = (state: ThreadState) => threadItems(state).map(({ id, text }) => [id, text])
+        expect(rows(live)).toEqual(rows(replay))
+      }
+    })
+  })
+
   it.each([false, true])('keeps post-turn row IDs identical to replay (batched=%s)', (batched) => {
     const events: DomainEvent[] = [
       { type: 'item.completed', item: item({ id: 'm', status: 'completed', text: 'Final' }) },
