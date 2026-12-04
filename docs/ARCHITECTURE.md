@@ -782,7 +782,8 @@ holds only the on/off switch (`app_settings`, absent means on).**
 - A session gets the compact text in its instructions on every provider. The two tools sit
   on TasteCode's own MCP endpoint, so they exist where the provider declares `agentTools`
   and nowhere depends on a provider's name. Background work that is not the user's
-  conversation (titles, commit messages) gets none of it.
+  conversation (titles, commit messages) gets none of it, and a chat started without a
+  project gets the profile but no design notes.
 - The text never reaches a log, a push (`taste.changed` names what changed, nothing more) or
   a feedback report, and phones cannot call the `taste.*` methods.
 
