@@ -193,6 +193,11 @@ describe('taste profile settings', () => {
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'))
     expect(server.sent('taste.updateProfile')).toEqual([{ enabled: false }])
     expect(within(taste()).getByText(/Agents get none of it and cannot add to it/)).toBeTruthy()
+    // What a chat gets is no longer a word count: it is nothing.
+    expect(
+      within(taste()).getByText('Chats get none of this while the taste profile is off.'),
+    ).toBeTruthy()
+    expect(within(taste()).queryByText(/Each chat gets about/)).toBeNull()
     expect((await aboutYou()).value).toBe('Dark, quiet, flat controls.')
     fireEvent.click(toggle)
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'))
@@ -284,6 +289,22 @@ describe('project design settings', () => {
     expect(server.sent('taste.forgetProjectFact')).toEqual([{ projectPath: SHOP, id: 'r' }])
     expect(server.state.designs.get(ADMIN)).toBeUndefined()
     expect(server.state.text).toBe('')
+  })
+
+  it('says a project’s chats get nothing while the profile is off', async () => {
+    const server = tasteServer({
+      profile: { enabled: false },
+      designs: { [SHOP]: { text: 'Teal on sand.' } },
+    })
+    render(
+      <TasteProfileSettings transport={server.transport} projects={PROJECTS} projectPath={SHOP} />,
+    )
+    expect((await designNotes()).value).toBe('Teal on sand.')
+    await aboutYou()
+    expect(
+      within(projectDesign()).getByText('Chats get none of this while the taste profile is off.'),
+    ).toBeTruthy()
+    expect(within(projectDesign()).queryByText(/Each chat in this project/)).toBeNull()
   })
 
   it('reloads only for the project on screen when an agent saves a fact', async () => {

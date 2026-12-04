@@ -129,9 +129,11 @@ export function TasteProfileSettings(props: {
               placeholder="How you like interfaces to look, fonts and colours you like or avoid, how you want answers, the tools you use."
               saved={profile.text}
               hint={
-                profile.promptWords > 0
-                  ? `Each chat gets about ${profile.promptWords} ${profile.promptWords === 1 ? 'word' : 'words'} of this, saved facts included.`
-                  : 'Nothing goes to chats yet.'
+                !profile.enabled
+                  ? OFF_HINT
+                  : profile.promptWords > 0
+                    ? `Each chat gets about ${profile.promptWords} ${profile.promptWords === 1 ? 'word' : 'words'} of this, saved facts included.`
+                    : 'Nothing goes to chats yet.'
               }
               onSave={(text) => change(() => transport.request('taste.updateProfile', { text }))}
             />
@@ -153,6 +155,7 @@ export function TasteProfileSettings(props: {
         transport={transport}
         projects={props.projects}
         projectPath={props.projectPath}
+        enabled={profile?.enabled}
       />
     </>
   )
@@ -162,6 +165,8 @@ function ProjectDesignSettings(props: {
   transport: Transport
   projects?: readonly TasteProject[] | undefined
   projectPath?: string | undefined
+  /** The profile's switch, which covers these notes too; undefined until it is known. */
+  enabled: boolean | undefined
 }) {
   const { transport } = props
   const projects = (props.projects ?? []).filter((project) => !project.chat)
@@ -256,9 +261,11 @@ function ProjectDesignSettings(props: {
                 placeholder="The project’s brand, palette, type and components, and what to avoid."
                 saved={current.text}
                 hint={
-                  current.promptWords > 0
-                    ? `Each chat in this project gets about ${current.promptWords} ${current.promptWords === 1 ? 'word' : 'words'} of this, saved facts included.`
-                    : 'Nothing goes to this project’s chats yet.'
+                  props.enabled === false
+                    ? OFF_HINT
+                    : current.promptWords > 0
+                      ? `Each chat in this project gets about ${current.promptWords} ${current.promptWords === 1 ? 'word' : 'words'} of this, saved facts included.`
+                      : 'Nothing goes to this project’s chats yet.'
                 }
                 onSave={(text) =>
                   change(() =>
@@ -289,6 +296,8 @@ function ProjectDesignSettings(props: {
     </section>
   )
 }
+
+const OFF_HINT = 'Chats get none of this while the taste profile is off.'
 
 /**
  * The user's own text and its Save button. What the server kept replaces the
