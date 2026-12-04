@@ -294,6 +294,7 @@ it('hides a deleted chat from every reader from the first transaction on', () =>
       indexed: store.historyIndexed(id),
       keys: store.historyKeyFirstSeqs(id, [`i:${id}-turn-0-user`, `t:${id}-turn-0`]),
       local: store.localHistory(id),
+      hasLocal: store.hasLocalHistory(id),
       lastSeq: store.lastSeq(id),
       replay: store.replaySnapshotBase(id),
       tail: store.tailReplaySnapshotForResponse(id),

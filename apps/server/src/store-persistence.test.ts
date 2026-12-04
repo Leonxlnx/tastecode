@@ -415,23 +415,40 @@ describe('whether a chat has local history', () => {
     }
   })
 
-  it('stops at the first readable local event, after unreadable ones', () => {
-    const { store, location } = setup()
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    try {
-      insertRaw(location, ['{not json'])
-      for (let n = 0; n < 50; n += 1) store.append('thread', message(`local ${n}`))
-      expect(store.localHistory('thread')).toHaveLength(50)
-      const parse = vi.spyOn(JSON, 'parse')
-      try {
-        expect(store.hasLocalHistory('thread')).toBe(true)
-        // The unreadable row, then the first readable event.
-        expect(parse).toHaveBeenCalledTimes(2)
-      } finally {
-        parse.mockRestore()
-      }
-    } finally {
-      warn.mockRestore()
+  it('reports unreadable local rows exactly as localHistory does', () => {
+    const unreadable = ['{not json', JSON.stringify({ type: 'from.a.newer.build' })]
+    const logs = {
+      'readable first': [JSON.stringify(message('first')), ...unreadable],
+      'unreadable first': [...unreadable, JSON.stringify(message('later'))],
+      'only unreadable': unreadable,
     }
+    for (const [name, payloads] of Object.entries(logs)) {
+      const { store, location } = setup()
+      insertRaw(location, payloads)
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        const full = store.localHistory('thread').length > 0
+        const fullWarnings = warn.mock.calls.map((call) => String(call[0]))
+        warn.mockClear()
+        expect([name, store.hasLocalHistory('thread')]).toEqual([name, full])
+        expect(warn.mock.calls.map((call) => String(call[0]))).toEqual(fullWarnings)
+        expect(fullWarnings).toHaveLength(2)
+      } finally {
+        warn.mockRestore()
+      }
+    }
+  })
+
+  it('has none for a chat that is being deleted, and a reused id starts afresh', async () => {
+    const { store, root } = setup()
+    store.append('thread', message('reply'))
+    store.beginThreadDelete('thread')
+    expect(store.localHistory('thread')).toEqual([])
+    expect(store.hasLocalHistory('thread')).toBe(false)
+    await store.finishThreadDeletes()
+    store.addThread({ id: 'thread', projectPath: root, provider: 'codex', title: 'Again' })
+    expect(store.hasLocalHistory('thread')).toBe(false)
+    store.append('thread', message('new reply'))
+    expect(store.hasLocalHistory('thread')).toBe(true)
   })
 })

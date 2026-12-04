@@ -2244,8 +2244,9 @@ export class Store {
     })
   }
 
-  /** Whether `localHistory` is non-empty, reading only up to its first readable event. */
+  /** Whether `localHistory` is non-empty, without building the list of its events. */
   hasLocalHistory(threadId: string): boolean {
+    if (this.#deleting(threadId)) return false
     const rows = this.#db
       .prepare(
         `SELECT e.seq, e.payload FROM events e
@@ -2253,10 +2254,12 @@ export class Store {
       WHERE e.thread_id = ? AND p.event_seq IS NULL ORDER BY e.seq`,
       )
       .iterate(threadId) as Iterable<HistoryRow>
+    let found = false
+    // Every row is still read, so unreadable ones are reported as localHistory reports them.
     for (const row of rows) {
-      if (parseDomainEvent(row.payload, `local history for thread ${threadId}`)) return true
+      if (parseDomainEvent(row.payload, `local history for thread ${threadId}`)) found = true
     }
-    return false
+    return found
   }
 
   /** Keep stable log positions so imported updates cannot invalidate local checkpoints. */
