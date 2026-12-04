@@ -1,5 +1,5 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import path from 'node:path'
+import { readFileSync } from 'node:fs'
+import { saveSettingsFile } from './settings-file.js'
 
 /** Matches --titlebar-h; Windows sizes the caption buttons from it. */
 const TITLE_BAR_HEIGHT = 34
@@ -104,7 +104,7 @@ export function loadWindowChrome(filePath: string): WindowChrome | undefined {
   }
 }
 
+/** Saved off the main loop; see `saveSettingsFile`. */
 export function saveWindowChrome(filePath: string, chrome: WindowChrome): void {
-  mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 })
-  writeFileSync(filePath, `${JSON.stringify(chrome)}\n`, { encoding: 'utf8', mode: 0o600 })
+  saveSettingsFile(filePath, `${JSON.stringify(chrome)}\n`)
 }

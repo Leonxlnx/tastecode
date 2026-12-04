@@ -1,5 +1,5 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import path from 'node:path'
+import { readFileSync } from 'node:fs'
+import { saveSettingsFile } from './settings-file.js'
 import type { Rectangle } from 'electron'
 
 export type MainWindowState = {
@@ -85,9 +85,13 @@ export function loadMainWindowState(filePath: string): MainWindowState | undefin
   }
 }
 
-export function saveMainWindowState(filePath: string, state: MainWindowState): void {
-  mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 })
-  writeFileSync(filePath, `${JSON.stringify(state)}\n`, { encoding: 'utf8', mode: 0o600 })
+/** Saved off the main loop; see `saveSettingsFile`. */
+export function saveMainWindowState(
+  filePath: string,
+  state: MainWindowState,
+  onError?: (error: unknown) => void,
+): void {
+  saveSettingsFile(filePath, `${JSON.stringify(state)}\n`, onError)
 }
 
 export function restoreMainWindowState(

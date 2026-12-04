@@ -100,6 +100,7 @@ import {
   saveMainWindowState,
   type MainWindowStatePersistence,
 } from './window-state.js'
+import { flushSettingsFiles, settingsFilesPending } from './settings-file.js'
 import {
   loadWindowChrome,
   parseWindowChrome,
@@ -318,6 +319,9 @@ let appUpdater: AppUpdateController | undefined
 let runningAgents = 0
 let waitingForUpdateCleanup = false
 let waitingForServerShutdown = false
+let waitingForSettingsFiles = false
+const warnWindowStateNotSaved = (error: unknown) =>
+  console.warn('[desktop] failed to save main window state', error)
 let mainWindowStatePersistence: MainWindowStatePersistence | undefined
 
 /** OS notifications and the badge for chats that need the user while the window is away. */
@@ -688,8 +692,8 @@ function createWindow(): void {
   const windowStatePersistence = persistMainWindowState(
     window,
     restoredWindowState,
-    (state) => saveMainWindowState(mainWindowStatePath, state),
-    (error) => console.warn('[desktop] failed to save main window state', error),
+    (state) => saveMainWindowState(mainWindowStatePath, state, warnWindowStateNotSaved),
+    warnWindowStateNotSaved,
   )
   mainWindowStatePersistence = windowStatePersistence
   const stopWatchdog = startVisibilityWatchdog(window, (line) => console.warn('[desktop]', line))
@@ -1318,7 +1322,7 @@ ipcMain.handle('harness:savePastedFile', async (event, payload: unknown) => {
 if (ownsSingleInstance) {
   app.on('second-instance', showMainWindow)
   app.on('before-quit', (event) => {
-    if (waitingForUpdateCleanup || waitingForServerShutdown) {
+    if (waitingForUpdateCleanup || waitingForServerShutdown || waitingForSettingsFiles) {
       event.preventDefault()
       return
     }
@@ -1363,6 +1367,16 @@ if (ownsSingleInstance) {
     appIsQuitting = true
     previewCaptures.cancelAll()
     mainWindowStatePersistence?.saveAndStop()
+    // Chrome, material and geometry are written off the main loop; the newest
+    // of each still reaches disk before the process ends.
+    if (settingsFilesPending()) {
+      event.preventDefault()
+      waitingForSettingsFiles = true
+      void flushSettingsFiles().finally(() => {
+        waitingForSettingsFiles = false
+        app.quit()
+      })
+    }
   })
   app.on('will-quit', () => {
     // A notification left in the notification centre would reopen a chat of a closed app.

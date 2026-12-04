@@ -12,6 +12,7 @@ import {
   windowMaterialSupport,
   type WindowMaterialSupport,
 } from './window-material.js'
+import { flushSettingsFiles } from './settings-file.js'
 
 describe('windowMaterialSupport', () => {
   it.each([
@@ -91,12 +92,13 @@ describe('window material', () => {
     }
   })
 
-  it('keeps the last material for the next launch and ignores a damaged file', () => {
+  it('keeps the last material for the next launch and ignores a damaged file', async () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), 'window-material-'))
     try {
       const file = path.join(directory, 'nested', 'window-material.json')
       expect(loadWindowMaterial(file)).toBeUndefined()
       saveWindowMaterial(file, 'mica')
+      await flushSettingsFiles()
       expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ material: 'mica' })
       expect(loadWindowMaterial(file)).toBe('mica')
       writeFileSync(file, '{"material":"tabbed"}')

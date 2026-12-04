@@ -1,5 +1,5 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import path from 'node:path'
+import { readFileSync } from 'node:fs'
+import { saveSettingsFile } from './settings-file.js'
 
 /**
  * The system backdrop Windows draws behind the window. Acrylic blurs whatever
@@ -97,7 +97,7 @@ export function loadWindowMaterial(filePath: string): WindowMaterial | undefined
   }
 }
 
+/** Saved off the main loop; see `saveSettingsFile`. */
 export function saveWindowMaterial(filePath: string, material: WindowMaterial): void {
-  mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 })
-  writeFileSync(filePath, `${JSON.stringify({ material })}\n`, { encoding: 'utf8', mode: 0o600 })
+  saveSettingsFile(filePath, `${JSON.stringify({ material })}\n`)
 }

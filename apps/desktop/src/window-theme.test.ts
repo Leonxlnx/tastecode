@@ -10,6 +10,7 @@ import {
   windowThemeOptions,
   windowThemeSource,
 } from './window-theme.js'
+import { flushSettingsFiles } from './settings-file.js'
 
 describe('windowThemeOptions', () => {
   it('matches native chrome to the selected app theme', () => {
@@ -83,16 +84,18 @@ describe('window chrome', () => {
     expect(() => parseWindowChrome(value)).toThrow('Invalid window chrome')
   })
 
-  it('keeps the last chrome for the next launch and ignores a damaged file', () => {
+  it('keeps the last chrome for the next launch and ignores a damaged file', async () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), 'window-chrome-'))
     try {
       const file = path.join(directory, 'nested', 'window-chrome.json')
       expect(loadWindowChrome(file)).toBeUndefined()
       saveWindowChrome(file, parseWindowChrome(slate))
+      await flushSettingsFiles()
       expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(slate)
       expect(loadWindowChrome(file)).toEqual(slate)
       // A window that showed the desktop through it reopens that way.
       saveWindowChrome(file, parseWindowChrome({ ...slate, seeThrough: true }))
+      await flushSettingsFiles()
       expect(loadWindowChrome(file)).toEqual({ ...slate, seeThrough: true })
       writeFileSync(file, '{"theme":"light","caption":"javascript:alert(1)"}')
       expect(loadWindowChrome(file)).toBeUndefined()
