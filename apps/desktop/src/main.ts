@@ -49,7 +49,7 @@ import {
 import type { UpdateProgressWindowController, UpdateWindowState } from './update-window.js'
 import { createApplicationMenuTemplate } from './app-menu.js'
 import { badgeBitmap, badgeDescription } from './attention-badge.js'
-import { ChatNotifier, type ShownNotification } from './chat-notifier.js'
+import { ChatNotifier, requestWindowAttention, type ShownNotification } from './chat-notifier.js'
 import { clipboardText } from './clipboard-text.js'
 import { droppedFolderPaths, MAX_DROPPED_PROJECT_PATHS } from './dropped-folder-paths.js'
 import { forwardBrowserShortcuts } from './browser-shortcuts.js'
@@ -369,6 +369,7 @@ const chatNotifier = new ChatNotifier({
       !window.isFocused()
     )
   },
+  requestAttention: () => requestWindowAttention(process.platform, mainWindow, app.dock),
   show: showChatNotification,
   setBadge: setAttentionBadge,
   openChat: (chatId) => {
