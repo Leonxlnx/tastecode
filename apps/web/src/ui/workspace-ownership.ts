@@ -1,10 +1,12 @@
 import type { ConnectionState, Transport } from '../transport.js'
 
-type CloseResource = (transport: Transport, id: string) => Promise<unknown>
+type CloseResource = (transport: Transport, id: string, resourceId?: string) => Promise<unknown>
+type WorkspaceLease = { views: number; id?: string | undefined; resourceId?: string }
 const RETRY_DELAYS = [250, 1_000, 4_000] as const
 
 type PendingClose = {
   key: string
+  lease?: WorkspaceLease | undefined
   attempted: boolean
   inFlight: boolean
   retries: number
@@ -13,7 +15,7 @@ type PendingClose = {
 
 /** Keep close intent outside the pane without queueing expiring offline requests. */
 class WorkspaceOwnership {
-  readonly leases = new Map<string, { views: number; id?: string | undefined }>()
+  readonly leases = new Map<string, WorkspaceLease>()
   readonly pending = new Map<string, PendingClose>()
   offState: (() => void) | undefined
 
@@ -26,25 +28,27 @@ class WorkspaceOwnership {
   acquire(key: string) {
     let lease = this.leases.get(key)
     if (!lease) {
-      let id: string | undefined
       for (const [pendingId, close] of this.pending) {
         if (close.key !== key) continue
         // A transmitted release belongs to the previous view generation, even
         // if its acknowledgement was lost. A new claim can share its provider.
         if (this.createId && close.attempted) continue
-        id = pendingId
+        lease = close.lease
         this.forget(pendingId, close)
       }
-      lease = { views: 0, id: this.createId ? (id ?? this.createId()) : undefined }
+      lease ??= { views: 0, id: this.createId?.() }
       this.leases.set(key, lease)
     }
     lease.views += 1
     return {
       id: lease.id,
+      setResourceId: (id: string) => {
+        lease.resourceId = id
+      },
       release: () => {
         if (--lease.views > 0) return
         this.leases.delete(key)
-        if (lease.id) this.close(key, lease.id)
+        if (lease.id) this.close(key, lease.id, lease)
       },
       closeWhenUnleased: (id: string) => this.close(key, id),
     }
@@ -55,10 +59,11 @@ class WorkspaceOwnership {
     return lease !== undefined && (lease.id === undefined || lease.id === id)
   }
 
-  close(key: string, id: string): void {
+  close(key: string, id: string, lease?: WorkspaceLease): void {
     if (this.held(key, id) || this.pending.has(id) || this.transport.state === 'closed') return
     const close: PendingClose = {
       key,
+      lease,
       attempted: false,
       inFlight: false,
       retries: 0,
@@ -90,7 +95,7 @@ class WorkspaceOwnership {
     if (this.transport.state !== 'open') return
     close.attempted = true
     close.inFlight = true
-    void this.closeResource(this.transport, id).then(
+    void this.closeResource(this.transport, id, close.lease?.resourceId).then(
       () => this.forget(id, close),
       (error: unknown) => {
         close.inFlight = false

@@ -116,9 +116,11 @@ describe('WorkspaceSideChat', () => {
 
     view.unmount()
     await waitFor(() =>
-      expect(request).toHaveBeenCalledWith('sideChat.close', {
-        threadId: expect.stringMatching(/^side-view:/),
-      }),
+      expect(request).toHaveBeenCalledWith(
+        'sideChat.close',
+        { threadId: 'side-1' },
+        expect.stringMatching(/^side-view:/),
+      ),
     )
   })
 
@@ -154,9 +156,11 @@ describe('WorkspaceSideChat', () => {
     // Another main chat under the open tab: no provider until it is used there.
     rendered.rerender(view('main-2'))
     await waitFor(() =>
-      expect(request).toHaveBeenCalledWith('sideChat.close', {
-        threadId: expect.stringMatching(/^side-view:/),
-      }),
+      expect(request).toHaveBeenCalledWith(
+        'sideChat.close',
+        { threadId: 'side-1' },
+        expect.stringMatching(/^side-view:/),
+      ),
     )
     await act(async () => {
       await new Promise((resolve) => requestAnimationFrame(resolve))

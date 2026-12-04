@@ -2228,6 +2228,84 @@ describe('default skills', () => {
 })
 
 describe('provider-neutral Side chat', () => {
+  it('releases the claim of a reloaded window after its reconnect grace period', async () => {
+    const { orchestrator, sessions, store } = harness()
+    try {
+      const parent = await orchestrator.startThread('codex', process.cwd())
+      store.append(parent.id, userMessage('parent-user', 'Hello', 'main-turn'))
+      const oldSocket = {}
+      const child = await orchestrator.startSideThread(parent.id, {}, 'side-view:first', oldSocket)
+      vi.useFakeTimers()
+      orchestrator.disconnectSideChatViews(oldSocket)
+      const next = await orchestrator.startSideThread(parent.id, {}, 'side-view:reloaded', {})
+      expect(next.id).toBe(child.id)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(sessions[1]?.disposed).toBe(false)
+      await orchestrator.closeSideThread('side-view:reloaded')
+      expect(sessions[1]?.disposed).toBe(true)
+      expect(store.thread(child.id)).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('keeps a claim reclaimed on another socket and expires it on final disconnect', async () => {
+    const { orchestrator, sessions, store } = harness()
+    try {
+      const parent = await orchestrator.startThread('codex', process.cwd())
+      store.append(parent.id, userMessage('parent-user', 'Hello', 'main-turn'))
+      const a = {}
+      const b = {}
+      const view = 'side-view:held'
+      const child = await orchestrator.startSideThread(parent.id, {}, view, a)
+      vi.useFakeTimers()
+      orchestrator.disconnectSideChatViews(a)
+      expect((await orchestrator.startSideThread(parent.id, {}, view, b)).id).toBe(child.id)
+      orchestrator.disconnectSideChatViews(a)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(sessions[1]?.disposed).toBe(false)
+      orchestrator.disconnectSideChatViews(b)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(sessions[1]?.disposed).toBe(true)
+    } finally {
+      vi.useRealTimers()
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it.each([false, true])(
+    'closes a resumed child by ID after restart (another view=%s)',
+    async (shared) => {
+      const first = harness()
+      const { store } = first
+      const parent = await first.orchestrator.startThread('codex', process.cwd())
+      store.append(parent.id, userMessage('parent-user', 'Hello', 'main-turn'))
+      const oldView = 'side-view:before-restart'
+      const child = await first.orchestrator.startSideThread(parent.id, {}, oldView, {})
+      await first.orchestrator.disposeAll()
+      const { orchestrator, sessions } = harness(undefined, store)
+      try {
+        await orchestrator.submitTurn(child.id, 'Continue.', [], {}, 'continued')
+        const newView = 'side-view:after-restart'
+        if (shared)
+          expect((await orchestrator.startSideThread(parent.id, {}, newView, {})).id).toBe(child.id)
+        await orchestrator.closeSideThread(child.id, oldView)
+        if (shared) {
+          expect(sessions[0]?.disposed).toBe(false)
+          await orchestrator.closeSideThread(child.id, newView)
+        }
+        expect(sessions[0]?.disposed).toBe(true)
+        expect(store.thread(child.id)).toBeUndefined()
+      } finally {
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    },
+  )
+
   it('releases the matching Side chat view while its start reply is outstanding', async () => {
     const { orchestrator, sessions, startBarriers, startedIn, store } = harness()
     try {

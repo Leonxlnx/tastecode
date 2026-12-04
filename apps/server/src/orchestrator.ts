@@ -206,7 +206,11 @@ export type SimulatorAgentBridge = {
   onThreadClosed(threadId: string): void
 }
 
+const SIDE_CHAT_RECONNECT_GRACE_MS = 15_000
+
 type SideChatView = {
+  connection?: object | undefined
+  expiry?: ReturnType<typeof setTimeout>
   parent: string
   start: Promise<Thread>
   threadId?: string
@@ -2586,10 +2590,12 @@ export class Orchestrator {
     parentThreadId: string,
     options: Pick<StartOptions, 'model' | 'serviceTier' | 'effort' | 'approval'> = {},
     viewId?: string,
+    connection?: object,
   ): Promise<Thread> {
     const start = this.#ensureSideThread(parentThreadId, options)
     if (!viewId) return start
-    const view: SideChatView = { parent: parentThreadId, start, released: false }
+    clearTimeout(this.#sideViews.get(viewId)?.expiry)
+    const view: SideChatView = { parent: parentThreadId, start, released: false, connection }
     this.#sideViews.set(viewId, view)
     try {
       const thread = await start
@@ -5290,28 +5296,38 @@ export class Orchestrator {
     ])
   }
 
-  async closeSideThread(threadId: string): Promise<void> {
-    const view = this.#sideViews.get(threadId)
+  disconnectSideChatViews(connection: object): void {
+    for (const [viewId, view] of this.#sideViews) {
+      if (view.connection !== connection) continue
+      view.connection = undefined
+      view.expiry = setTimeout(() => {
+        if (this.#sideViews.get(viewId) !== view) return
+        void this.closeSideThread(viewId).catch((error: unknown) =>
+          this.#onLog(`[side chat] could not close disconnected view: ${errorMessage(error)}`),
+        )
+      }, SIDE_CHAT_RECONNECT_GRACE_MS)
+      view.expiry.unref?.()
+    }
+  }
+
+  async closeSideThread(threadId: string, scope?: string): Promise<void> {
+    const viewId = scope ?? threadId
+    const view = this.#sideViews.get(viewId)
     if (view) {
+      clearTimeout(view.expiry)
       view.released = true
       const child = await view.start.catch(() => undefined)
-      if (!child || this.#sideViews.get(threadId) !== view) return
-      const shared =
-        this.#sideThreads.get(view.parent) === child.id &&
-        [...this.#sideViews.values()].some(
-          (other) =>
-            other.parent === view.parent &&
-            !other.released &&
-            (other.threadId === undefined || other.threadId === child.id),
-        )
-      if (!shared) await this.closeSideThread(child.id)
-      if (this.#sideViews.get(threadId) === view) this.#sideViews.delete(threadId)
+      if (!child || this.#sideViews.get(viewId) !== view) return
+      if (!this.#hasSideChatView(child.id, view.parent)) await this.closeSideThread(child.id)
+      if (this.#sideViews.get(viewId) === view) this.#sideViews.delete(viewId)
       return
     }
     const stored = this.#store.thread(threadId)
     // A retry after a failed stop finds the row gone but the agent still owned.
     if (!stored) return this.#stopThreadProvider(threadId)
     if (!stored.ephemeral) throw new Error('thread is not a Side chat')
+    // After a restart only the child ID may survive. Another window can already own it.
+    if (scope && this.#hasSideChatView(threadId, stored.parentThreadId)) return
     this.#saveSideHistoryTombstone(
       {
         id: stored.id,
@@ -5334,8 +5350,20 @@ export class Orchestrator {
     this.forgetDeletedThread(threadId)
     await runtimeDisposed
     for (const [id, view] of this.#sideViews) {
-      if (view.threadId === threadId) this.#sideViews.delete(id)
+      if (view.threadId === threadId) {
+        clearTimeout(view.expiry)
+        this.#sideViews.delete(id)
+      }
     }
+  }
+
+  #hasSideChatView(threadId: string, parent: string | undefined): boolean {
+    for (const view of this.#sideViews.values()) {
+      if (view.released || view.parent !== parent) continue
+      if (view.threadId === threadId) return true
+      if (!view.threadId && this.#sideThreads.get(view.parent) === threadId) return true
+    }
+    return false
   }
 
   #saveSideHistoryTombstone(thread: Thread, providerSessionId = thread.id): void {
@@ -5560,6 +5588,7 @@ export class Orchestrator {
     this.#mcpOAuthThreads.clear()
     this.#sideThreads.clear()
     this.#sideParents.clear()
+    for (const view of this.#sideViews.values()) clearTimeout(view.expiry)
     this.#sideViews.clear()
     this.#subagentParents.clear()
     this.#startingSideThreads.clear()

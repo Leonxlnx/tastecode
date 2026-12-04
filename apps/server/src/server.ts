@@ -133,6 +133,10 @@ const LIST_CHANGES: ReadonlySet<MethodName> = new Set<MethodName>([
 ])
 /** A connection the server answers: a renderer's WebSocket or a paired phone's link. */
 type ClientSocket = PushSocket
+
+function sideViewScope(requestId: string): string | undefined {
+  return /^(side-view:[\w-]+)\/\d+$/.exec(requestId)?.[1]
+}
 export { DEFAULT_PORT } from './server-config.js'
 
 const startupStartedAt = Number(process.env['HARNESS_STARTUP_STARTED_AT'])
@@ -835,6 +839,7 @@ export function startServer(
     const removeSocket = () => {
       previewCapture.remove(socket)
       browserCommands.remove(socket)
+      orchestrator.disconnectSideChatViews(socket)
       push.remove(socket)
     }
     listen(
@@ -1771,7 +1776,6 @@ export function startServer(
       case 'sideChat.start': {
         const p = parseParams(method, params)
         // A renderer can release its start claim even when the thread ID reply was lost.
-        const viewId = /^(side-view:[\w-]+)\/\d+$/.exec(requestId)?.[1]
         const thread = await orchestrator.startSideThread(
           p.parentThreadId,
           {
@@ -1780,7 +1784,8 @@ export function startServer(
             effort: p.effort,
             approval: p.approval,
           },
-          viewId,
+          sideViewScope(requestId),
+          socket,
         )
         startedThisRun.add(thread.id)
         return { threadId: thread.id }
@@ -1788,7 +1793,7 @@ export function startServer(
 
       case 'sideChat.close': {
         const p = parseParams(method, params)
-        await orchestrator.closeSideThread(p.threadId)
+        await orchestrator.closeSideThread(p.threadId, sideViewScope(requestId))
         return {}
       }
 

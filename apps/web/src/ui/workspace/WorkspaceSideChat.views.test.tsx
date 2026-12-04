@@ -50,8 +50,9 @@ function sideChatServer(startGate?: () => Promise<void> | undefined) {
     }
     if (method === 'sideChat.close') {
       const handle = values['threadId']!
-      const threadId = (await claims.get(handle)) ?? handle
-      claims.delete(handle)
+      const viewId = scope ?? handle
+      const threadId = (await claims.get(viewId)) ?? handle
+      claims.delete(viewId)
       live.delete(threadId)
       for (const [parent, child] of sideThreads) {
         if (child === threadId) sideThreads.delete(parent)
@@ -96,6 +97,37 @@ function send(composer: HTMLElement, text: string) {
 }
 
 describe('Temporary chat views', () => {
+  it('reclaims the mounted view on reconnect and closes by its known child ID', async () => {
+    const { transport, live } = sideChatServer()
+    const request = vi.spyOn(transport, 'request')
+    const view = render(
+      <WorkspaceSideChat
+        active
+        parentThreadId="main-1"
+        parentStatus="idle"
+        transport={transport}
+        startOptions={{}}
+      />,
+    )
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith('thread.history', { threadId: 'side-1' }),
+    )
+    const scope = request.mock.calls.find(([method]) => method === 'sideChat.start')?.[2]
+    expect(scope).toMatch(/^side-view:/)
+    act(() => transport.emitState('reconnecting'))
+    request.mockClear()
+    await act(async () => transport.emitState('open'))
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith('sideChat.start', { parentThreadId: 'main-1' }, scope),
+    )
+    expect([...live]).toEqual(['side-1'])
+    view.unmount()
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith('sideChat.close', { threadId: 'side-1' }, scope),
+    )
+    expect(live.size).toBe(0)
+  })
+
   it.each(['start reply', 'close request'])(
     'disposes the provider after a lost %s',
     async (lost) => {
@@ -178,9 +210,7 @@ describe('Temporary chat views', () => {
     await waitFor(() => expect(calls('thread.sendTurn')).toHaveLength(1))
 
     fireEvent.click(screen.getByRole('button', { name: 'Close Temporary chat' }))
-    await waitFor(() =>
-      expect(calls('sideChat.close')).toEqual([{ threadId: expect.stringMatching(/^side-view:/) }]),
-    )
+    await waitFor(() => expect(calls('sideChat.close')).toEqual([{ threadId: 'side-1' }]))
     fireEvent.click(await screen.findByRole('button', { name: 'Temporary chat' }))
     await waitFor(() => expect(calls('thread.history')).toHaveLength(2))
     await settle()
@@ -248,9 +278,7 @@ describe('Temporary chat views', () => {
     expect(screen.queryByText(/no such thread/)).toBeNull()
 
     fireEvent.click(right.getByRole('button', { name: 'Close Temporary chat' }))
-    await waitFor(() =>
-      expect(calls('sideChat.close')).toEqual([{ threadId: expect.stringMatching(/^side-view:/) }]),
-    )
+    await waitFor(() => expect(calls('sideChat.close')).toEqual([{ threadId: 'side-1' }]))
   })
 
   it('keeps the side thread for a view that is still starting it', async () => {
@@ -281,9 +309,7 @@ describe('Temporary chat views', () => {
     expect(screen.queryByText(/no such thread/)).toBeNull()
 
     second.unmount()
-    await waitFor(() =>
-      expect(calls('sideChat.close')).toEqual([{ threadId: expect.stringMatching(/^side-view:/) }]),
-    )
+    await waitFor(() => expect(calls('sideChat.close')).toEqual([{ threadId: 'side-1' }]))
   })
 
   it('closes a side thread that finishes starting after its only view is gone', async () => {
