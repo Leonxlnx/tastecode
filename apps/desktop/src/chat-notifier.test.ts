@@ -1,10 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
-import { ChatNotifier, type ChatNotifierHost } from './chat-notifier.js'
+import { ChatNotifier, requestWindowAttention, type ChatNotifierHost } from './chat-notifier.js'
 
-function setup(options: { away?: boolean } = {}) {
+function setup(options: { away?: boolean; platform?: NodeJS.Platform } = {}) {
   let away = options.away ?? true
   const shown: Array<{ title: string; body: string; click: () => void; close: () => void }> = []
+  const window = { isDestroyed: () => false, flashFrame: vi.fn() }
+  const dock = { bounce: vi.fn(() => 1) }
   const host = {
+    requestAttention: () => requestWindowAttention(options.platform ?? 'win32', window, dock),
     isAway: () => away,
     show: vi.fn((title: string, body: string, onClick: () => void) => {
       const notification = { title, body, click: onClick, close: vi.fn() }
@@ -18,6 +21,8 @@ function setup(options: { away?: boolean } = {}) {
   return {
     host,
     notifier,
+    window,
+    dock,
     shown,
     setAway: (value: boolean) => {
       away = value
@@ -33,6 +38,51 @@ const waiting = (id: string, state: 'approval' | 'input' | 'failed', title = `Ch
 })
 
 describe('ChatNotifier', () => {
+  it.each(['win32', 'linux'] as const)('flashes on %s until focus', (platform) => {
+    const { notifier, window, setAway } = setup({ platform })
+    const report = (chats: ReturnType<typeof working>[]) =>
+      notifier.report({ mode: 'needs-you', chats })
+    report([waiting('a', 'input')]) // Baseline
+    report([waiting('a', 'approval')])
+    expect(window.flashFrame).not.toHaveBeenCalled()
+    report([waiting('b', 'approval')]) // Same count, different chat
+    report([waiting('b', 'approval'), waiting('c', 'input')])
+    report([])
+    expect(window.flashFrame.mock.calls).toEqual([[true]])
+    setAway(false)
+    notifier.windowFocused()
+    report([waiting('a', 'input')])
+    setAway(true)
+    report([waiting('a', 'input')])
+    expect(window.flashFrame.mock.calls).toEqual([[true], [false]])
+  })
+
+  it('bounces the Dock once when a chat starts waiting', () => {
+    const { notifier, dock, window } = setup({ platform: 'darwin' })
+    const report = (chats: ReturnType<typeof working>[]) =>
+      notifier.report({ mode: 'needs-you-or-finished', chats })
+    report([working('a')])
+    report([waiting('a', 'failed')])
+    report([])
+    expect(dock.bounce).not.toHaveBeenCalled()
+    report([waiting('a', 'input')])
+    report([waiting('a', 'approval')])
+    report([waiting('a', 'approval', 'New title')])
+    expect(dock.bounce.mock.calls).toEqual([['informational']])
+    report([waiting('b', 'input')])
+    expect(dock.bounce).toHaveBeenCalledTimes(2)
+    expect(window.flashFrame).not.toHaveBeenCalled()
+  })
+
+  it('stops flashing when notifications are disabled and consumes muted transitions', () => {
+    const { notifier, window } = setup()
+    notifier.report({ mode: 'needs-you', chats: [] })
+    notifier.report({ mode: 'needs-you', chats: [waiting('a', 'approval')] })
+    notifier.report({ mode: 'off', chats: [waiting('b', 'input')] })
+    notifier.report({ mode: 'needs-you', chats: [waiting('b', 'input')] })
+    expect(window.flashFrame.mock.calls).toEqual([[true], [false]])
+  })
+
   it('shows the chat title and what it needs, and badges it', () => {
     const { host, notifier, shown } = setup()
     notifier.report({ mode: 'needs-you', chats: [working('a', 'Fix login')] })

@@ -8,10 +8,28 @@ import {
 /** A notification the OS is showing or keeps in its notification centre. */
 export type ShownNotification = { close: () => void }
 
+/** macOS bounces once and stops on activation. Windows and Linux flash until focus. */
+export function requestWindowAttention(
+  platform: NodeJS.Platform,
+  window: { isDestroyed(): boolean; flashFrame(on: boolean): void } | undefined,
+  dock: { bounce(type: 'informational'): number } | undefined,
+): (() => void) | undefined {
+  if (!window || window.isDestroyed()) return
+  if (platform === 'darwin') {
+    dock?.bounce('informational')
+    return
+  }
+  window.flashFrame(true)
+  return () => {
+    if (!window.isDestroyed()) window.flashFrame(false)
+  }
+}
+
 /** What the notifier needs from Electron, so the rules can be tested without it. */
 export type ChatNotifierHost = {
   /** True while the main window is not in front: unfocused, minimized or hidden. */
   isAway: () => boolean
+  requestAttention: () => (() => void) | undefined
   /** Shows one OS notification; `onClick` runs when the user clicks it. */
   show: (title: string, body: string, onClick: () => void) => ShownNotification | undefined
   /** Puts the count on the taskbar button or the Dock icon; zero removes it. */
@@ -30,6 +48,7 @@ export class ChatNotifier {
   readonly #attention = new ChatAttention()
   readonly #shown = new Map<string, ShownNotification>()
   #badge = 0
+  #stopFlash: (() => void) | undefined
 
   readonly #host: ChatNotifierHost
 
@@ -43,7 +62,11 @@ export class ChatNotifier {
     if (!report) return
     const change = this.#attention.report(report, this.#host.isAway())
     for (const chatId of change.stale) this.#close(chatId)
-    if (report.mode === 'off') this.#closeAll()
+    if (report.mode === 'off') {
+      this.#closeAll()
+      this.#stopFlashing()
+    }
+    if (change.requestAttention) this.#stopFlash ??= this.#host.requestAttention()
     for (const notification of change.notify) this.#show(notification)
     this.#setBadge(change.badge)
   }
@@ -52,6 +75,7 @@ export class ChatNotifier {
   windowFocused(): void {
     this.#attention.seen()
     this.#closeAll()
+    this.#stopFlashing()
     this.#setBadge(0)
   }
 
@@ -62,7 +86,13 @@ export class ChatNotifier {
 
   dispose(): void {
     this.#closeAll()
+    this.#stopFlashing()
     this.#setBadge(0)
+  }
+
+  #stopFlashing(): void {
+    this.#stopFlash?.()
+    this.#stopFlash = undefined
   }
 
   #show(notification: ChatNotification): void {
