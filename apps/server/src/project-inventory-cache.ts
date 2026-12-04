@@ -160,12 +160,22 @@ export class ProjectInventoryCache {
   /**
    * TasteCode changed the provider's own servers (signed in or out, removed
    * one), so the held list is known to be wrong rather than merely old: reads
-   * still answer it, marked as loading, until a probe replaces it.
+   * still answer it, marked as loading, until a probe replaces it. When a
+   * server was just removed, drop it from the held list right away so it does
+   * not linger until the probe finishes.
    */
-  outdateServers(projectPath: string): void {
+  outdateServers(projectPath: string, removedServerId?: string): void {
     if (!this.invalidate(projectPath)) return
     const entry = this.#entries.get(projectPath)!
-    if (entry.servers) entry.outdated = true
+    if (entry.servers) {
+      if (removedServerId !== undefined) {
+        entry.servers = {
+          ...entry.servers,
+          value: entry.servers.value.filter((server) => server.id !== removedServerId),
+        }
+      }
+      entry.outdated = true
+    }
   }
 
   /** A live chat answers first; without one, the cache or a probe does. */

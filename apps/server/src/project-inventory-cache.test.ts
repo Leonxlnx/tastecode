@@ -422,6 +422,14 @@ describe('project inventory cache', () => {
       capabilities,
       servers: full.servers,
     })
+
+    // Removing a server drops it from the held list right away while the probe confirms.
+    cache.outdateServers('/repo', 'docs')
+    await expect(cache.listMcpServers('/repo')).resolves.toEqual({
+      capabilities,
+      servers: [],
+      loading: true,
+    })
   })
 
   it('refreshes again when the configuration changed during a probe', async () => {

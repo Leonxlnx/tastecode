@@ -739,10 +739,14 @@ export class ProviderControls {
    * its configuration and tokens when it started, so the next read starts a
    * fresh one.
    */
-  providerMcpChanged(provider: ProviderId, projectPath: string): void {
+  providerMcpChanged(
+    provider: ProviderId,
+    projectPath: string,
+    options?: { removedServerId?: string },
+  ): void {
     const inventory = this.#projectInventories.get(provider)
     inventory?.forgetLiveServers(projectPath)
-    inventory?.outdateServers(projectPath)
+    inventory?.outdateServers(projectPath, options?.removedServerId)
     if (provider !== 'codex' || !this.#shared) return
     const shared = this.#shared
     this.#shared = undefined

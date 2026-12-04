@@ -1867,7 +1867,7 @@ export class Orchestrator {
       throw new Error(`provider "${provider}" cannot remove an MCP server from its own settings`)
     }
     await control.removeInheritedMcpServer(projectPath, serverId)
-    this.#controls.providerMcpChanged(provider, projectPath)
+    this.#controls.providerMcpChanged(provider, projectPath, { removedServerId: serverId })
     if (PROVIDER_CAPABILITIES[provider].inheritedMcp) {
       await this.reloadMcpServers(provider, projectPath).catch((error: unknown) =>
         this.#onLog(`MCP reload after removing ${serverId} failed: ${errorMessage(error)}`),
