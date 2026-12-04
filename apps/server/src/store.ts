@@ -4872,13 +4872,36 @@ export class Store {
       // diff, not the whole session so far. A context reading can follow the
       // total, so it must not be the seed. The LIKE prefilter matches the
       // serialized flag; the parse below still decides. Only a thread with a
-      // running total in the window looks its seed up, by its thread index, or
-      // by time where that optional index is missing.
-      const seedBefore = this.#db.prepare(
-        `SELECT payload FROM usage_events
-         WHERE thread_id = ? AND at < ? AND payload LIKE '%"cumulative":true%'
-         ORDER BY at DESC, event_seq DESC LIMIT 1`,
-      )
+      // running total in the window looks its seed up, through the thread index.
+      // Without that optional index each lookup would walk the older rows again,
+      // so the first one reads every thread's seed in one pass instead.
+      const byThread = this.#db
+        .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?`)
+        .get('usage_events_thread_seq')
+      const seedBefore = byThread
+        ? this.#db.prepare(
+            `SELECT payload FROM usage_events
+             WHERE thread_id = ? AND at < ? AND payload LIKE '%"cumulative":true%'
+             ORDER BY at DESC, event_seq DESC LIMIT 1`,
+          )
+        : undefined
+      let seeds: Map<string, string> | undefined
+      const seedPayload = (threadId: string): string | undefined => {
+        if (seedBefore) return sqliteRow<PayloadRow>(seedBefore, threadId, since)?.payload
+        seeds ??= new Map(
+          sqliteRows<ThreadPayloadRow>(
+            this.#db.prepare(
+              `SELECT thread_id, payload FROM (
+                 SELECT thread_id, payload,
+                   ROW_NUMBER() OVER (PARTITION BY thread_id ORDER BY at DESC, event_seq DESC) AS position
+                 FROM usage_events WHERE at < ? AND payload LIKE '%"cumulative":true%'
+               ) WHERE position = 1`,
+            ),
+            since,
+          ).map((seed) => [seed.thread_id, seed.payload]),
+        )
+        return seeds.get(threadId)
+      }
       // Rows come grouped by thread, so only the current thread's total is kept.
       let thread: string | undefined
       let seeded = false
@@ -4895,8 +4918,8 @@ export class Store {
         }
         if (sample.cumulative && !seeded) {
           seeded = true
-          const seed = sqliteRow<PayloadRow>(seedBefore, row.thread_id, since)
-          const usage = seed && parseUsage(seed.payload, row.thread_id)
+          const seed = seedPayload(row.thread_id)
+          const usage = seed === undefined ? undefined : parseUsage(seed, row.thread_id)
           if (usage?.cumulative) previous = usage.total
         }
         const current = sample.total

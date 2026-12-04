@@ -3270,6 +3270,63 @@ describe('usage totals', () => {
     }
   })
 
+  it.each([['the thread index'], ['both usage indexes']])(
+    'reads older running totals at most once for many new chats without %s',
+    (missing) => {
+      vi.useFakeTimers()
+      const exec = vi.spyOn(DatabaseSync.prototype, 'exec')
+      const local = new Store(':memory:')
+      const db = exec.mock.contexts[0] as DatabaseSync
+      exec.mockRestore()
+      const statement = Object.getPrototypeOf(db.prepare('SELECT 1')) as {
+        all: () => unknown[]
+        get: () => unknown
+      }
+      const all = vi.spyOn(statement, 'all')
+      const get = vi.spyOn(statement, 'get')
+      try {
+        local.addProject('/repo')
+        local.addThread({ id: 'idle', projectPath: '/repo', provider: 'codex', title: 'Idle' })
+        vi.setSystemTime(new Date('2026-07-30T22:00:00'))
+        for (let index = 1; index <= 200; index += 1)
+          local.append('idle', usage(index, undefined, true))
+        local.addThread({ id: 'seeded', projectPath: '/repo', provider: 'codex', title: 'S' })
+        local.append('seeded', usage(1_000, undefined, true))
+        vi.setSystemTime(new Date('2026-07-31T00:10:00'))
+        local.append('seeded', usage(1_040, undefined, true))
+        for (let index = 0; index < 40; index += 1) {
+          local.addThread({
+            id: `new-${index}`,
+            projectPath: '/repo',
+            provider: 'codex',
+            title: 'N',
+          })
+          local.append(`new-${index}`, usage(10, undefined, true))
+        }
+        db.exec('DROP INDEX usage_events_thread_seq')
+        if (missing === 'both usage indexes') db.exec('DROP INDEX usage_events_at')
+        all.mockClear()
+        get.mockClear()
+
+        const summary = local.usageSummary('seeded', new Date('2026-07-31T00:00:00').getTime())
+        expect(summary.session.totalTokens).toBe(1_040)
+        expect(summary.today.totalTokens).toBe(40 + 40 * 10)
+        const historical = [all, get].flatMap((spy) =>
+          spy.mock.contexts.filter((context) =>
+            (context as { sourceSQL: string }).sourceSQL.includes('at < ?'),
+          ),
+        )
+        // One pass over the older rows, not one per chat with a running total today.
+        expect(historical.length).toBeLessThanOrEqual(1)
+      } finally {
+        all.mockRestore()
+        get.mockRestore()
+        local.close()
+        vi.useRealTimers()
+      }
+    },
+  )
+
   it('adds per-turn Claude usage and provider-reported cost', () => {
     store.addProject('/repo')
     store.addThread({ id: 'one', projectPath: '/repo', provider: 'claude-code', title: 'One' })
