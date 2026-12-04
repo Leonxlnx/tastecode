@@ -606,12 +606,6 @@ export function startServer(
   let providerHistory: Promise<ProviderHistory> | undefined
   /** The same service once it exists, for checks that must not wait for it. */
   let providerHistoryReady: ProviderHistory | undefined
-  /**
-   * Chats this server run started. Their provider sessions began after the
-   * launch, so until a scan links one to its saved session there are no turns
-   * taken outside TasteCode to merge, and a turn need not wait for the scan.
-   */
-  const startedThisRun = new Set<string>()
   const historySchedule = new HistoryRefreshSchedule(async () => {
     if (historyClosing || !providerHistory) return false
     // A timed refresh can read an index for hundreds of milliseconds; not mid-stream.
@@ -729,6 +723,10 @@ export function startServer(
     // are gone. Clearing that up at startup means the next session on that path
     // starts instead of failing with a message about our own leftovers.
     void orchestrator.recoverWorktrees().catch(() => undefined)
+    // Chats deleted before a quit or crash are already hidden; their rows go now.
+    void store.finishThreadDeletes().catch((error: unknown) => {
+      if (!historyClosing) console.error(`[server] deleting chats failed: ${messageOf(error)}`)
+    })
   }
 
   /** Import outside changes before a history read, without holding a native chat on the first scan. */
@@ -746,7 +744,12 @@ export function startServer(
     historySchedule.activity()
     // A first scan of a large history took minutes, and a new chat's first
     // message waited for it although it had nothing to merge.
-    if (startedThisRun.has(threadId) && !providerHistoryReady?.hasCopy(threadId)) return
+    if (
+      !providerHistoryReady?.hasCopy(threadId) &&
+      (store.threadMarkedThisRun(threadId, 'started') ||
+        (!threadId.startsWith('external:') && !store.thread(threadId)))
+    )
+      return
     let history: ProviderHistory
     try {
       if (!providerHistory) throw new Error('Provider history is closed')
@@ -1731,9 +1734,17 @@ export function startServer(
         // Closing ends a running turn, so nothing the provider still writes can
         // land in the chat; its saved session is kept out of history imports.
         await orchestrator.close(p.threadId)
-        store.deleteThread(p.threadId, { keepSessionOut: true })
+        store.beginThreadDelete(p.threadId, { keepSessionOut: true })
         orchestrator.forgetDeletedThread(p.threadId)
         lifecycleScheduler.changed()
+        // The chat is gone for every reader, so every client hears it now, not
+        // after a long chat's rows. Those go in small transactions, with other
+        // requests answered between them. A failure leaves them under a durable
+        // mark for the next delete or start; the user has no chat left to retry.
+        announceListChange()
+        await store.finishThreadDeletes().catch((error: unknown) => {
+          console.error(`[server] removing a deleted chat's rows failed: ${messageOf(error)}`)
+        })
         return {}
       }
 
@@ -1889,7 +1900,7 @@ export function startServer(
           effort: p.effort,
           approval: p.approval,
         })
-        startedThisRun.add(thread.id)
+        store.markThreadThisRun(thread.id, 'started')
         return { threadId: thread.id }
       }
 
@@ -1912,7 +1923,7 @@ export function startServer(
           continueFrom: p.continueFrom,
           isolate: p.isolate,
         })
-        startedThisRun.add(thread.id)
+        store.markThreadThisRun(thread.id, 'started')
         store.setThreadSettings(thread.id, p)
         const earlierChanges = orchestrator.earlierChanges(thread.id)
         return { threadId: thread.id, ...(earlierChanges ? { earlierChanges } : {}) }
@@ -1934,7 +1945,7 @@ export function startServer(
         // not run now: it reads every saved session, and the first turn on
         // the new provider is about to start.
         providerHistoryReady?.forget(p.threadId)
-        startedThisRun.add(p.threadId)
+        store.markThreadThisRun(p.threadId, 'started')
         historySchedule.activity()
         store.setThreadSettings(p.threadId, p)
         announceSettings(p.threadId)

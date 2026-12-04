@@ -13,7 +13,7 @@ import type { AccountLabel } from '../../provider-accounts-state.js'
 import { providerDisplayName, type ProviderMark } from '../../provider-presentation.js'
 import { limitKey, limitTargetOf, USAGE_LOW_PERCENT } from '../../usage-limits-state.js'
 import type { UsageSummaryState } from '../../usage-summary-state.js'
-import { limitSource, remaining, sourceStatus } from '../AccountLimits.js'
+import { limitSource, remaining, sourceStatus } from './limit-status.js'
 import { dateFromKey, formatMoney, resetText } from './usage-format.js'
 
 type History = ResultOf<'usage.history'>

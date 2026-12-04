@@ -116,6 +116,11 @@ export function mapClaudeCommands(
 const PLUGIN_SERVER = /^plugin:([^:]+):(.+)$/
 const CLAUDE_AI_SERVER = 'claude.ai '
 
+/** Whether Claude named this server as a plugin-bundled MCP server (`plugin:<plugin>:<name>`). */
+export function isClaudePluginMcpServer(name: string): boolean {
+  return PLUGIN_SERVER.test(name)
+}
+
 /** Where Claude loaded a server from, in the words Settings shows under its name. */
 function sourceLabel(scope: string | undefined, plugin: string | undefined): string | undefined {
   switch (scope) {
@@ -140,20 +145,30 @@ function sourceLabel(scope: string | undefined, plugin: string | undefined): str
 
 /**
  * The scopes `claude mcp remove` edits: the user's settings, the project's
- * `.mcp.json` and the local project settings. Plugins, claude.ai connectors,
- * managed servers and the ones TasteCode passes in are not Claude's to remove.
+ * `.mcp.json` and the local project settings.
  */
 const REMOVABLE_SCOPES = new Set(['user', 'project', 'local'])
 
 /**
+ * Plugin MCP servers live inside the plugin's own `.mcp.json`, so `claude mcp
+ * remove` cannot touch them; TasteCode suppresses them via `deniedMcpServers`
+ * in Claude Code's `settings.json` instead. Managed/enterprise servers and
+ * claude.ai connectors are still not Claude's local settings to remove.
+ */
+const PLUGIN_REMOVABLE_SCOPES = new Set(['dynamic', 'plugin', 'user', 'project', 'local'])
+
+/**
  * `mcp_authenticate` signs in to HTTP and SSE servers and waits for the
- * browser's redirect. A claude.ai connector is connected on claude.ai and
+ * browser's redirect. Unconfigured placeholders with no URL (common in bundled
+ * plugins) cannot sign in. A claude.ai connector is connected on claude.ai and
  * loads only in sessions that start after it, so there is nothing to wait for.
  */
 function oauthHint(status: McpServerStatus) {
-  const type = status.config?.type
-  if (type === 'http' || type === 'sse') return { oauth: true }
-  if (type === 'claudeai-proxy') return { oauth: false }
+  const config = status.config
+  if (config?.type === 'http' || config?.type === 'sse') {
+    return config.url.trim() ? { oauth: true } : {}
+  }
+  if (config?.type === 'claudeai-proxy') return { oauth: false }
   return {}
 }
 
@@ -204,7 +219,9 @@ export function mapClaudeMcpServer(
     startup: startup(status, redact),
     // The status list says only whether a sign-in is missing, not whether one is stored.
     ...oauthHint(status),
-    removable: !plugin && REMOVABLE_SCOPES.has(status.scope ?? ''),
+    removable: plugin
+      ? PLUGIN_REMOVABLE_SCOPES.has(status.scope ?? '')
+      : REMOVABLE_SCOPES.has(status.scope ?? ''),
     // The status list carries no input schemas.
     tools: (status.tools ?? []).flatMap((tool) =>
       typeof tool.name === 'string' && tool.name

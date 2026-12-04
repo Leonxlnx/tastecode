@@ -197,3 +197,43 @@ it('adds the event-reference indexes to a database written without them', () => 
   )
   db.close()
 })
+
+it('deletes the search rows of a chat and its sub-agent chats in one scan', () => {
+  const root = folder()
+  const location = path.join(root, 'scan.db')
+  seed(location, root)
+  const raw = new DatabaseSync(location)
+  // A search row whose event is gone still belongs to the chat.
+  raw.exec(
+    `INSERT INTO session_search (rowid, thread_id, event_seq, turn_id, created_at, text)
+     VALUES (10000000, 'gone', 10000000, 'gone-turn-0', 1, 'searchable orphan')`,
+  )
+  const statement = Object.getPrototypeOf(raw.prepare('SELECT 1')) as {
+    run: (...args: unknown[]) => unknown
+  }
+  raw.close()
+  const searchRows = (db: string) => {
+    const reader = new DatabaseSync(db)
+    const rows = reader
+      .prepare(`SELECT thread_id, count(*) AS n FROM session_search GROUP BY thread_id`)
+      .all() as Array<{ thread_id: string; n: number }>
+    reader.close()
+    return Object.fromEntries(rows.map((row) => [row.thread_id, Number(row.n)]))
+  }
+  const before = searchRows(location)
+  expect(before['gone']).toBeGreaterThan(1)
+  expect(before['gone-agent']).toBeGreaterThan(0)
+
+  const store = new Store(location)
+  const run = vi.spyOn(statement, 'run')
+  store.deleteThread('gone', { keepSessionOut: true })
+  const scans = run.mock.contexts.filter((context) =>
+    /FROM session_search WHERE thread_id/.test((context as { sourceSQL: string }).sourceSQL),
+  )
+  run.mockRestore()
+  store.close()
+
+  expect(scans).toHaveLength(1)
+  const after = searchRows(location)
+  expect(after).toEqual({ keep: before['keep'], imported: before['imported'] })
+})

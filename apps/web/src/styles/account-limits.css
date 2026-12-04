@@ -1,68 +1,7 @@
-/* Plan limits sit in one soft well above the account actions, grouped by
-   provider and separated by space instead of rules. Neither the well nor the
-   popup (.menu--settings) has a fixed height: the limits grow with the
-   accounts they list, and a pixel cap made them scroll with room still above.
-   The window alone bounds the popup; the well takes what it leaves beside
-   the actions and scrolls only then, so Edit profile and Settings stay
-   pinned beside the card. */
 /* With accounts listed, the popup grows past the card it opens from, so every account keeps
    its whole name beside the two bars. */
 .menu.menu--settings:has(.account-menu__account) {
   width: min(max(var(--menu-trigger-w, 224px), 312px), calc(100vw - 16px));
-}
-
-.account-menu__usage {
-  flex: 0 1 auto;
-  min-height: 0;
-  /* However many accounts there are, the limits never take more than half
-     the window; a longer list scrolls inside and fades at its bottom edge
-     while rows wait below, the way the model list does. A list that fits has
-     no scroll range and never fades. */
-  max-height: 50vh;
-  --usage-fade-size: 22px;
-  mask-image: linear-gradient(to bottom, black calc(100% - var(--usage-fade)), transparent);
-  animation: account-usage-fade linear both;
-  animation-timeline: scroll(self);
-  animation-range: calc(100% - var(--usage-fade-size)) 100%;
-  display: grid;
-  align-content: start;
-  gap: 14px;
-  margin-bottom: 4px;
-  padding: 10px 10px 12px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  border-radius: var(--r-lg);
-  background: color-mix(in srgb, var(--text) 4%, var(--menu-bg));
-  color: var(--text-2);
-  font-size: var(--t-xs);
-  line-height: 1.3;
-}
-
-@property --usage-fade {
-  syntax: '<length>';
-  inherits: false;
-  initial-value: 0px;
-}
-
-@keyframes account-usage-fade {
-  from {
-    --usage-fade: var(--usage-fade-size);
-  }
-
-  to {
-    --usage-fade: 0px;
-  }
-}
-
-.account-menu__usage:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-ring-inset);
-}
-
-.account-menu__usage-note {
-  margin: 0;
-  color: var(--text-3);
 }
 
 .account-menu__source {

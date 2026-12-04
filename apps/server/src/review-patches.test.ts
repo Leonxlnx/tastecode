@@ -42,6 +42,26 @@ afterEach(() => {
   removeTestFolder(repo)
 })
 
+it('reviews two changed siblings in a project two levels below the Git root', async () => {
+  const project = path.join(repo, 'apps', 'server')
+  mkdirSync(project, { recursive: true })
+  const files = ['apps/server/first.txt', 'apps/server/second.txt']
+  for (const file of files) write(file, 'before\n')
+  git(['add', '.'])
+  git(['commit', '-qm', 'nested project'])
+  for (const file of files) write(file, `changed ${file}\n`)
+  write('original.txt', 'outside the project\n')
+
+  const individual = vi.spyOn(patches, 'readFilePatch')
+  const combined = await readWorkspaceDiff(project)
+  expect(combined.files.map((file) => file.path)).toEqual(files)
+  expect(individual).not.toHaveBeenCalled()
+
+  vi.spyOn(patches, 'readReviewPatches').mockResolvedValueOnce(new Map())
+  expect(await readWorkspaceDiff(project)).toEqual(combined)
+  expect(individual).toHaveBeenCalledTimes(2)
+})
+
 it.each(['true', 'false'])('matches individual patches with core.quotePath=%s', async (quote) => {
   git(['config', 'core.quotePath', quote])
   const renameBody = original.replaceAll('line', 'rename fixture line')

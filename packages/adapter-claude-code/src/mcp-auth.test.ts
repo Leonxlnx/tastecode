@@ -1,3 +1,6 @@
+import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import type { McpServerStatus } from '@anthropic-ai/claude-agent-sdk'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -193,5 +196,89 @@ describe('Claude MCP commands', () => {
     await expect(removeClaudeMcpServer('/repo', 'nope', { run })).rejects.toThrow(
       'Claude Code could not remove nope.',
     )
+  })
+
+  it('denies plugin MCP servers in settings.json without touching other settings', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'claude-mcp-deny-'))
+    const run = vi.fn()
+    try {
+      const settingsPath = path.join(dir, 'settings.json')
+      await writeFile(
+        settingsPath,
+        JSON.stringify({
+          model: 'opus',
+          deniedMcpServers: [{ serverUrl: 'https://mcp.slack.com/*' }],
+        }),
+        'utf8',
+      )
+
+      await Promise.all([
+        removeClaudeMcpServer('/repo', 'plugin:finance:snowflake', { accountHome: dir, run }),
+        removeClaudeMcpServer('/repo', 'plugin:finance:google calendar', { accountHome: dir, run }),
+        removeClaudeMcpServer('/repo', 'plugin:finance:snowflake', { accountHome: dir, run }),
+      ])
+
+      expect(run).not.toHaveBeenCalled()
+      const written = JSON.parse(await readFile(settingsPath, 'utf8')) as {
+        model: string
+        deniedMcpServers: Array<Record<string, string>>
+      }
+      expect(written.model).toBe('opus')
+      expect(written.deniedMcpServers).toEqual([
+        { serverUrl: 'https://mcp.slack.com/*' },
+        { serverName: 'plugin:finance:snowflake' },
+        { serverName: 'plugin:finance:google calendar' },
+      ])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('creates settings.json via CLAUDE_CONFIG_DIR when absent and preserves symlinks', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'claude-mcp-deny-create-'))
+    try {
+      const configDir = path.join(dir, 'claude-config')
+      await removeClaudeMcpServer('/repo', 'plugin:finance:gmail', {
+        environment: { CLAUDE_CONFIG_DIR: configDir },
+      })
+      const created = JSON.parse(await readFile(path.join(configDir, 'settings.json'), 'utf8'))
+      expect(created).toEqual({
+        deniedMcpServers: [{ serverName: 'plugin:finance:gmail' }],
+      })
+
+      const linkDir = path.join(dir, 'linked-config')
+      const realSettings = path.join(dir, 'real-settings.json')
+      await writeFile(realSettings, '{}\n', 'utf8')
+      await mkdir(linkDir, { recursive: true })
+      const linkPath = path.join(linkDir, 'settings.json')
+      await symlink(realSettings, linkPath)
+
+      await removeClaudeMcpServer('/repo', 'plugin:finance:databricks', { accountHome: linkDir })
+      expect((await lstat(linkPath)).isSymbolicLink()).toBe(true)
+      expect(JSON.parse(await readFile(realSettings, 'utf8'))).toEqual({
+        deniedMcpServers: [{ serverName: 'plugin:finance:databricks' }],
+      })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses to overwrite invalid settings.json or non-array deniedMcpServers', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'claude-mcp-deny-invalid-'))
+    try {
+      const settingsPath = path.join(dir, 'settings.json')
+      await writeFile(settingsPath, '{not valid json', 'utf8')
+      await expect(
+        removeClaudeMcpServer('/repo', 'plugin:finance:snowflake', { accountHome: dir }),
+      ).rejects.toThrow('not valid JSON')
+      expect(await readFile(settingsPath, 'utf8')).toBe('{not valid json')
+
+      await writeFile(settingsPath, JSON.stringify({ deniedMcpServers: 'snowflake' }), 'utf8')
+      await expect(
+        removeClaudeMcpServer('/repo', 'plugin:finance:snowflake', { accountHome: dir }),
+      ).rejects.toThrow('invalid deniedMcpServers')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

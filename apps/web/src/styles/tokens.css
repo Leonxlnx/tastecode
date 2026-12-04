@@ -17,24 +17,26 @@
 :root {
   color-scheme: dark;
 
-  --bg: #0f0f0f;
-  --bg-rail: #131313;
+  --bg: #151515;
+  --bg-rail: #151515;
   /* Always a solid colour. The glass tint mixes this with transparent, and
      color-mix() rejects a gradient — light mode's gradient rail made the whole
      declaration invalid, so the frosted rail turned fully transparent there. */
   --bg-rail-tint: var(--bg-rail);
-  --bg-prompt: #1a1a1a;
-  --bg-shelf: #222222;
-  --bg-queue: #222222;
-  --surface: #1a1a1a;
+  --bg-prompt: #232323;
+  --bg-shelf: #1f1f1f;
+  --bg-queue: #1f1f1f;
+  --surface: #1d1d1d;
   --surface-2: #222222;
   --surface-3: #2b2b2b;
   --control-hover: #222222;
   --control-pressed: color-mix(in srgb, var(--text) 8%, var(--surface-2));
   --control-open-overlay: color-mix(in srgb, currentColor 12%, transparent);
-  --menu-bg: var(--surface);
+  /* Menus share the prompt bar's surface and hairline, so a menu opened over
+     the bar reads as the same material, not a grey card on a white one. */
+  --menu-bg: var(--composer-surface);
   --menu-hover: var(--surface-3);
-  --menu-line: var(--chrome-border);
+  --menu-line: var(--composer-hairline);
 
   --line: #2b2b2b;
   --line-strong: #3b3b3b;
@@ -44,15 +46,15 @@
   --skeleton: var(--surface-2);
   --skeleton-shine: color-mix(in srgb, var(--text-3) 18%, var(--surface-2));
 
-  --text: #ededed;
+  --text: #f5f5f5;
   --response-text: color-mix(in srgb, var(--text) 90%, var(--text-2));
-  --text-2: #adadad;
+  --text-2: #b4b4b4;
   /* Muted copy (section labels, meta, timestamps) still has to be read: this
      grey clears 4.5:1 on every dark surface up to --surface-2 and stays a
      clear step below --text-2. */
-  --text-3: #8a8a8a;
-  --queue-text: #ededed;
-  --queue-action: #8a8a8a;
+  --text-3: #8f8f8f;
+  --queue-text: #f5f5f5;
+  --queue-action: #8f8f8f;
   --queue-hover: #2b2b2b;
   --composer-placeholder: #a0a0a0;
   --composer-review: #65b8ff;
@@ -63,13 +65,13 @@
      top corners cannot bleed through as a horizontal seam, edged by a hairline
      instead of a grey line. */
   --composer-surface: color-mix(in srgb, var(--bg-prompt) 92%, var(--bg));
-  --composer-hairline: color-mix(in srgb, var(--text) 10%, transparent);
+  --composer-hairline: color-mix(in srgb, var(--text) 4%, transparent);
   /* A new chat is focused from the start, so this is the edge people see: a
      small step up, not a bright ring. */
-  --composer-hairline-focus: color-mix(in srgb, var(--text) 15%, transparent);
+  --composer-hairline-focus: color-mix(in srgb, var(--text) 6%, transparent);
   /* One quiet grey for every label and glyph in and above the bar. */
   --composer-ink: color-mix(in srgb, var(--text) 35%, var(--text-2));
-  /* Attach is the one control in the bar with a resting fill: a small disc. */
+  /* A soft fill for small controls: Attach's hover, Settings' segmented tracks. */
   --composer-add-bg: color-mix(in srgb, var(--text) 8%, transparent);
   --composer-add-bg-hover: color-mix(in srgb, var(--text) 14%, transparent);
   /* Chips in the bar are ghosts: no fill until hover or while their menu is open. */
@@ -120,7 +122,7 @@
   --chrome-recessed: #101010;
   /* Chevron for restyled native selects. A data URI cannot read currentColor,
      so each theme carries its own text-3-coloured copy. */
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8a8a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6%209l6%206l6%20-6'/%3E%3C/svg%3E");
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238f8f8f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6%209l6%206l6%20-6'/%3E%3C/svg%3E");
   --chrome-border: #303030;
   --chrome-highlight: transparent;
   --chrome-shadow: none;
@@ -130,7 +132,7 @@
 
   /* Interactive emphasis is a light surface, not a hue. */
   --on-light: #101010;
-  --light: #ededed;
+  --light: #f5f5f5;
   --on-danger: #fefefe;
 
   /* Which provider, where a page tells them apart (the Usage sheets), keyed
@@ -143,7 +145,7 @@
   /* Meaning only. */
   --running: #d4d4d4;
   --attention: #4c9dff;
-  --file-reference: #515aad;
+  --file-reference: #7facf8;
   --effort: #ef706e;
   --warning: #f2c94c;
   --error: #e5687a;
@@ -195,7 +197,7 @@
      more slowly and stop at 20px. The names are roles, not an ordered ramp:
      xs marks and bars; sm swatches, buttons up to 20px and segments inside an
      md track; md 22-30px rows and controls; xl 32-40px controls like the
-     prompt bar's own; lg popups, blocks and cards, concentric around md rows
+     prompt bar's own; lg blocks and cards, concentric around md rows
      with 3px of padding; card and panel large cards and floating panels;
      dialog and 2xl modal dialogs and the prompt bar. */
   --r-xs: 2px;
@@ -210,9 +212,13 @@
   /* The prompt bar and everything docked to it share one outer corner. Its
      round 28px controls sit 8px inside it, so 20px keeps the curves concentric. */
   --r-composer: var(--r-2xl);
-  /* Popup rows use 8px corners; the popup around them uses 12px. */
+  /* Corners scale with size the way the prompt bar's do: its 24px chips sit at
+     8px, about a third of their height, and the bar itself stops at 20px. A
+     popup is as large as the bar, so it takes the bar's 20px; a fixed 12px
+     made a menu opened over the bar look tighter than the bar behind it. Its
+     22-30px rows keep md, the same third of their height as the bar's chips. */
+  --r-popup: var(--r-2xl);
   --r-popup-item: var(--r-md);
-  --r-popup: var(--r-lg);
   --r-pill: 999px;
   --r-circle: 50%;
 
@@ -411,9 +417,9 @@
   --surface-2: #f5f5f6;
   --surface-3: #ececef;
   --control-hover: var(--surface-2);
-  --menu-bg: var(--surface);
+  --menu-bg: var(--composer-surface);
   --menu-hover: var(--surface-3);
-  --menu-line: var(--chrome-border);
+  --menu-line: var(--composer-hairline);
 
   --line: #e5e5e8;
   --line-strong: #d5d5da;
@@ -435,6 +441,8 @@
   --composer-review: #2d72dc;
   --composer-danger: #ef4d05;
   --composer-shadow: 0 1px 2px rgb(24 24 27 / 6%), 0 14px 34px -20px rgb(24 24 27 / 20%);
+  --composer-hairline: color-mix(in srgb, var(--text) 10%, transparent);
+  --composer-hairline-focus: color-mix(in srgb, var(--text) 15%, transparent);
   --composer-orb-shadow: 0 1px 2px rgb(24 24 27 / 22%), inset 0 0 0 1px rgb(255 255 255 / 10%);
   --composer-orb: #18181b;
   --composer-on-orb: #ffffff;
@@ -471,7 +479,8 @@
   --model-picker-fast-shadow: none;
   --model-picker-fast-on-bg: var(--chrome-recessed);
   --model-picker-fast-on-border: var(--line-strong);
-  --shadow-flyout: 0 1px 2px rgb(24 24 27 / 5%), 0 10px 28px -18px rgb(24 24 27 / 18%);
+  /* The prompt bar's own shadow: a floating menu sits at the same height. */
+  --shadow-flyout: var(--composer-shadow);
   --shadow-modal: 0 2px 6px rgb(24 24 27 / 7%), 0 24px 56px -30px rgb(24 24 27 / 24%);
   --shadow-rail: 12px 0 28px -20px rgb(24 24 27 / 16%);
   --shadow-raised: 0 1px 2px rgb(24 24 27 / 6%), 0 2px 8px -4px rgb(24 24 27 / 8%);
