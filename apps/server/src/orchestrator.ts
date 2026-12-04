@@ -58,6 +58,7 @@ import { decodeHistoryCursor, readHistoryPage, type HistoryPage } from './histor
 import { readIndexedNewestHistoryPage } from './history-tail.js'
 import {
   isProviderSessionMissing,
+  lostTasksNotice,
   mapProviderSession,
   DESIGN_FOLLOW_UP_NOTICE,
   RESTORE_CONTEXT_NOTICE,
@@ -447,6 +448,8 @@ export class Orchestrator {
    * turn of its own when it ends. Releasing one would end that work and lose the turn.
    */
   #backgroundWorkThreads = new Set<string>()
+  /** Work whose completion the next prompt can no longer expect, across runtime replacements. */
+  #lostBackgroundTasks = new Map<string, readonly string[]>()
   /**
    * Requests an agent's runtime waits on the user for, by thread. A background agent can ask
    * after its turn ended; releasing the runtime would leave a card nothing can answer.
@@ -2940,6 +2943,8 @@ export class Orchestrator {
       release: () => releaseTurnStart(),
     }
     this.#turnStartBarriers.set(threadId, turnStartBarrier)
+    const disposeGeneration = this.#disposeGeneration
+    let lostTasks: readonly string[] | undefined
     try {
       this.#checkoutAccess.beginTurn(this.#repoPath(threadId), threadId)
       // Before the agent writes, not after. A checkpoint taken afterwards would
@@ -2951,6 +2956,14 @@ export class Orchestrator {
       if (this.#threads.get(threadId) !== entry) {
         throw new Error('turn cancelled because the provider session changed')
       }
+      // Changing a turn setting can replace the process. Its lost work belongs on this prompt.
+      const preparation = entry.session.prepareTurn?.(threadId, options)
+      if (preparation) {
+        await preparation
+        if (this.#threads.get(threadId) !== entry || panicGeneration !== this.#panicGeneration) {
+          throw new Error('turn cancelled during provider configuration')
+        }
+      }
       const brief = existsSync(path.join(this.#repoPath(threadId), '.taste', 'brief.json'))
       // A provider runs its own slash command only when the prompt starts with
       // it, so a command goes as typed and whatever would go in front of it waits
@@ -2959,13 +2972,25 @@ export class Orchestrator {
         (brief ||
           handover ||
           continuation ||
+          this.#lostBackgroundTasks.has(threadId) ||
           unreadSubagents !== undefined ||
           creatify !== '' ||
           this.#store.threadNeedsRestoreContext(threadId)) &&
         (await this.#isProviderCommand(threadId, entry, text))
       const words = `${text}${creatify}`
       const ownPrompt = brief ? `${DESIGN_FOLLOW_UP_NOTICE}${words}` : words
-      const prompt = unreadSubagents ? `${unreadSubagents.text}${ownPrompt}` : ownPrompt
+      let prompt = unreadSubagents ? `${unreadSubagents.text}${ownPrompt}` : ownPrompt
+      if (!command) lostTasks = this.#lostBackgroundTasks.get(threadId)
+      if (lostTasks) {
+        this.#lostBackgroundTasks.delete(threadId)
+        prompt = lostTasksNotice(lostTasks) + prompt
+        pendingStart.submission ??= {
+          id: crypto.randomUUID(),
+          text,
+          attachments,
+          createdAt: Date.now(),
+        }
+      }
       const sent = command
         ? text
         : handover
@@ -2982,6 +3007,8 @@ export class Orchestrator {
             )
       this.#notePromptWrapping(threadId, sent !== text)
       const turnId = await entry.session.sendTurn(threadId, sent, attachments, options)
+      // Once the provider accepts the prompt, a later disconnect must not repeat its note.
+      lostTasks = undefined
       if (panicGeneration !== this.#panicGeneration) {
         await entry.session.interrupt(threadId)
         throw new Error('turn cancelled by panic stop')
@@ -3007,6 +3034,16 @@ export class Orchestrator {
       }
       return turnId
     } catch (error) {
+      if (
+        lostTasks &&
+        this.#disposeGeneration === disposeGeneration &&
+        this.#store.thread(threadId)
+      ) {
+        this.#lostBackgroundTasks.set(threadId, [
+          ...lostTasks,
+          ...(this.#lostBackgroundTasks.get(threadId) ?? []),
+        ])
+      }
       if (this.#threads.get(threadId) === entry) this.#markIdleRuntimeEligible(threadId)
       this.#forgetPendingTurnStart(threadId, pendingStart)
       throw error
@@ -3898,6 +3935,7 @@ export class Orchestrator {
 
   forgetDeletedThread(threadId: string): void {
     this.#forgetDeletedTurnPaths(threadId)
+    this.#lostBackgroundTasks.delete(threadId)
     this.#latestUserPrompts.delete(threadId)
     this.#wrappedPrompts.delete(threadId)
     this.#stopRequests.delete(threadId)
@@ -3908,6 +3946,7 @@ export class Orchestrator {
       if (parentId === threadId || childId === threadId) {
         this.#forgetDeletedTurnPaths(childId)
         this.#subagentParents.delete(childId)
+        this.#lostBackgroundTasks.delete(childId)
       }
     }
     this.#inboxProjections.delete(threadId)
@@ -5527,6 +5566,7 @@ export class Orchestrator {
     this.#idleRuntimeEligible.clear()
     this.#mcpStaleRuntimes.clear()
     this.#backgroundWorkThreads.clear()
+    this.#lostBackgroundTasks.clear()
     this.#openRequests.clear()
     this.#runtimeOperationCounts.clear()
     this.#mcpOAuthThreads.clear()
@@ -6279,6 +6319,20 @@ export class Orchestrator {
     // A replaced session's background work and requests ended with its process.
     this.#backgroundWorkThreads.delete(thread.id)
     this.#openRequests.delete(thread.id)
+    // A final loss report also counts during dispose, after the runtime has been detached.
+    const disposeGeneration = this.#disposeGeneration
+    session.onBackgroundTasksLost?.((tasks) => {
+      if (
+        !tasks.length ||
+        this.#disposeGeneration !== disposeGeneration ||
+        !this.#store.thread(thread.id)
+      )
+        return
+      this.#lostBackgroundTasks.set(thread.id, [
+        ...(this.#lostBackgroundTasks.get(thread.id) ?? []),
+        ...tasks,
+      ])
+    })
     session.onBackgroundWorkChanged?.(() => {
       if (this.#threads.get(thread.id)?.session !== session) return
       if (session.hasBackgroundWork?.() === true) {

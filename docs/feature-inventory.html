@@ -540,7 +540,10 @@
                   background still runs (Claude Code's live task list, housekeeping tasks left out),
                   the idle release and the warm-runtime limit leave its process alone; when the work
                   ends, the turn Claude starts to report it shows once, without a prompt, and Stop
-                  ends it like any other turn; the idle window starts again when the work ends</span
+                  ends it like any other turn. The idle window starts again when the work ends. If
+                  the process ends first, the chat’s next ordinary prompt in this server session
+                  tells the agent which tasks lost their completion reports. The note lists up to
+                  ten task names and stays out of the chat history</span
                 ></span
               ></label
             >
