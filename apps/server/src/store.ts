@@ -1333,8 +1333,6 @@ export class Store {
       `DELETE FROM queued_turns WHERE thread_id = ?`,
     )
     this.#migrate()
-    this.#hasImportedChat = this.#db.prepare(`SELECT 1 FROM threads WHERE id = ? AND
-      (restored_at IS NOT NULL OR EXISTS (SELECT 1 FROM events WHERE thread_id = threads.id))`)
     this.#db.exec(LIFECYCLE_INDEXES)
     this.#db.exec(OWNED_THREAD_INDEX)
     this.subagents = new SubagentRunTable(this.#db)
@@ -1410,6 +1408,8 @@ export class Store {
        `,
     )
     this.#findThread = this.#db.prepare(`SELECT * FROM threads WHERE id = ?`)
+    this.#hasImportedChat = this.#db.prepare(`SELECT 1 FROM threads WHERE id = ? AND
+      (restored_at IS NOT NULL OR EXISTS (SELECT 1 FROM events WHERE thread_id = threads.id))`)
     this.#threadHistory = this.#db.prepare(
       `SELECT e.seq, e.payload FROM events e
        LEFT JOIN provider_history_events p ON p.event_seq = e.seq
