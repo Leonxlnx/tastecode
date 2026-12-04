@@ -1306,6 +1306,9 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   }, [])
   const [archiveToastDismissed, setArchiveToastDismissed] = useState(false)
   const pendingDeletionChecks = useRef(new Map<string, object>())
+  // Each "Delete chats" of a project still at work: its chats are checked and queued one
+  // after another, so Undo can arrive while the later ones are still being checked.
+  const bulkDeletes = useRef(new Set<BulkChatDelete>())
   const {
     hiddenIds: queuedArchiveIds,
     pendingIds: pendingArchives,
@@ -6572,6 +6575,11 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const undoArchive = useCallback(() => {
     const ids = undoQueuedArchives()
     ids.forEach(cancelSavedDeletes)
+    // Undo takes back the whole action a restored chat came from: its chats that are still
+    // being checked are not deleted after all.
+    for (const action of bulkDeletes.current) {
+      if (ids.some((id) => action.queued.has(id))) action.undone = true
+    }
     const id = ids.at(-1)
     if (id) void selectSession(id)
   }, [selectSession, undoQueuedArchives, cancelSavedDeletes])
@@ -6598,7 +6606,10 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   }, [projectsStatus, interruptedDeletes, commitChatDelete, reportError])
 
   const archiveSession = useCallback(
-    async (id: string): Promise<'queued' | 'confirming' | 'skipped' | 'failed'> => {
+    async (
+      id: string,
+      action?: BulkChatDelete,
+    ): Promise<'queued' | 'confirming' | 'skipped' | 'failed'> => {
       if (id.startsWith('pending:')) return 'skipped'
       const found = findSession(projectsRef.current, id)
       if (!found) return 'skipped'
@@ -6607,6 +6618,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       try {
         const work = await transport.request('thread.unsavedWork', { threadId: id })
         if (pendingDeletionChecks.current.get(id) !== check) return 'skipped'
+        if (action?.undone) return 'skipped'
         if (work.isolated && work.uncommitted) {
           const confirmation = {
             id,
@@ -6619,6 +6631,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
           return 'confirming'
         }
         queueArchive({ threadId: id, checkout: work.isolated ? 'discard' : 'keep' })
+        action?.queued.add(id)
         return 'queued'
       } catch (error) {
         reportError(error instanceof Error ? error.message : String(error))
@@ -7311,8 +7324,14 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const archiveSidebarProject = useCallback(
     (sessionIds: string[]) => {
       void (async () => {
-        for (const id of sessionIds) {
-          if ((await archiveSession(id)) === 'failed') break
+        const action: BulkChatDelete = { queued: new Set(), undone: false }
+        bulkDeletes.current.add(action)
+        try {
+          for (const id of sessionIds) {
+            if (action.undone || (await archiveSession(id, action)) === 'failed') break
+          }
+        } finally {
+          bulkDeletes.current.delete(action)
         }
       })()
     },
@@ -9463,6 +9482,9 @@ function saveStartupProjectName(project: Project | undefined): void {
   if (name) writeSetting(STARTUP_PROJECT_NAME_KEY, name)
   else removeSetting(STARTUP_PROJECT_NAME_KEY)
 }
+
+/** One confirmed "Delete chats": the chats it has queued so far, and whether Undo took it back. */
+type BulkChatDelete = { queued: Set<string>; undone: boolean }
 
 type PendingChatDelete = {
   owner?: string | undefined
