@@ -761,6 +761,37 @@ _Rejected:_ JSONL files (we'll _read_ Claude Code's, but no indexing/transaction
 libsql/Turso (sync story we don't need yet) · SQLite in the renderer (source of truth in the
 most disposable process) · whole-DB encryption (the DB holds no credentials by policy).
 
+### Taste profile and project design notes are files, not rows
+
+**What the user tells TasteCode about their taste lives in markdown files in the data folder:
+`profile.md` for the user, `project-design/<folder-name>-<key>.md` per project. The database
+holds only the on/off switch (`app_settings`, absent means on).**
+
+- A file is the user's own words first, then a `## Learned` section of `- fact (YYYY-MM-DD)`
+  lines that agents save through `remember_about_user` and `remember_about_project`, newest
+  first. The format, the caps (60 facts, 240 characters each, about 600 words into a session)
+  and the merge rules are the ones the owner's Sable app uses, so a profile can move between
+  the two.
+- The user can edit a file by hand. The reader takes every `## Learned` section, leaves lines
+  there that are not dated facts with the user's part, and never rewrites a file it cannot
+  read or that grew past 512 KB.
+- Projects have no id of their own, only their path. The key is a hash of the resolved path
+  (lowercased on Windows), with the folder's name in front so a person can tell the files
+  apart. A project that moves to another folder starts with empty notes; removing a project
+  from the sidebar keeps its file, so adding it again brings the notes back.
+- A session gets the compact text in its instructions on every provider. The two tools sit
+  on TasteCode's own MCP endpoint, so they exist where the provider declares `agentTools`
+  and nowhere depends on a provider's name. Background work that is not the user's
+  conversation (titles, commit messages) gets none of it.
+- The text never reaches a log, a push (`taste.changed` names what changed, nothing more) or
+  a feedback report, and phones cannot call the `taste.*` methods.
+
+_Rejected:_ a table or column in the store (the text would sit beside settings that
+diagnostics and other features read, the user could not edit it by hand, and one parser could
+not serve both the profile and the projects) · a file in the user's repository (it would be
+committed, or need an ignore rule in someone else's repo) · seeding the profile from the
+projects' `AGENTS.md` as Sable does (reading every project at first start for a guess).
+
 ---
 
 ### Direct API request retention
@@ -1117,3 +1148,4 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-11-22 | Removed the server's Design workflow: the old marker gives an ordinary turn and saved runs stay unread. `packages/design-agent` stays for a later feature.                                                                                                                                                |
 | 2026-11-23 | Switched Antigravity to `agy acp` (direct HTTP MCP, resume, live approvals, images) and wired TasteCode's agent tools MCP to every active provider via native HTTP, a shared stdio-to-HTTP bridge (stdio-only ACP & Cursor `--plugin-dir`), or Pi's `-e` RPC extension, with credentials strictly in env. |
 | 2026-11-23 | Added local iOS/Android Simulator workspace tabs, Settings › Simulator, ticketed loopback stream proxy, typed `simctl`/`adb` controls, and per-thread `/mcp` agent device tools.                                                                                                                          |
+| 2026-12-04 | Added the taste profile and per-project design notes: markdown files in the data folder, compact text in every session's instructions, two agent tools that save facts, `taste.*` methods and Settings › Profile sections.                                                                                |

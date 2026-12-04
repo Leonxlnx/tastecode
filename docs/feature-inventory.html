@@ -3429,6 +3429,24 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Taste profile and project design notes
+                <span class="d"
+                  >Profile › Taste holds what the user wrote about themselves and their taste and
+                  the short dated facts agents saved, newest first, each deletable; Project design
+                  holds the same per project, with a project chooser that opens on the project in
+                  use. Every chat, side chat and sub-agent starts with a compact form of the profile
+                  (about 600 words) and of its own project's notes; on providers with agent tools
+                  the agent can call remember_about_user and remember_about_project, which dedupe,
+                  cap at 60 facts of 240 characters and refuse anything shaped like a secret with a
+                  reason. One switch turns all of it off: nothing is injected and the tools are not
+                  offered. The files live in the data folder, never in the repository</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Settings v1 layout: open leader rows on every tab, cards only for the Usage and
                 Profile dashboards and for forms
                 <span class="d"
