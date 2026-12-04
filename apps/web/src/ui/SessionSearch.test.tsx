@@ -49,10 +49,148 @@ const PROJECTS = [
 ]
 
 describe('cross-session search', () => {
+  it('invalidates an open message page when another renderer deletes the chat', async () => {
+    const chat = { ...RESULT, threadId: 'title-thread', threadTitle: 'Regression planning' }
+    let finishPage!: (page: { results: SessionSearchResult[]; nextCursor: null }) => void
+    let finishRefresh!: (page: { results: SessionSearchResult[]; nextCursor: null }) => void
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({ results: [chat], nextCursor: 'old-page' })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishPage = resolve
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishRefresh = resolve
+          }),
+      )
+    const props = { transport: new TestTransport(request), onSelect: vi.fn(), onClose: vi.fn() }
+    const view = render(<SessionSearch {...props} projects={PROJECTS} />)
+    const input = screen.getByLabelText('Search every chat')
+    fireEvent.change(input, { target: { value: 'regression' } })
+    await waitFor(() =>
+      expect(screen.getAllByRole('option', { name: /Regression planning/i })).toHaveLength(2),
+    )
+    expect(screen.getByText('2+ shown')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /more/i }))
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+    const project = PROJECTS[0]!
+    view.rerender(
+      <SessionSearch
+        {...props}
+        projects={[
+          {
+            ...project,
+            sessions: project.sessions.filter((session) => session.id !== chat.threadId),
+          },
+        ]}
+      />,
+    )
+    expect(screen.queryAllByRole('option', { name: /Regression planning/i })).toHaveLength(0)
+    expect(screen.queryByText('2+ shown')).toBeNull()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(props.onSelect).not.toHaveBeenCalled()
+    await act(async () => finishPage({ results: [chat], nextCursor: null }))
+    expect(screen.queryAllByRole('option', { name: /Regression planning/i })).toHaveLength(0)
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(3))
+    await act(async () => finishRefresh({ results: [RESULT], nextCursor: null }))
+    fireEvent.click(await screen.findByRole('option', { name: /Fix regression/ }))
+    expect(props.onSelect).toHaveBeenCalledWith(RESULT.threadId, RESULT.turnId)
+  })
+
   afterEach(() => {
     cleanup()
     vi.useRealTimers()
     vi.restoreAllMocks()
+  })
+
+  it('updates a renamed chat label and rechecks message hits without repeating searches for status changes', async () => {
+    const chat = { ...RESULT, threadId: 'title-thread', threadTitle: 'Regression planning' }
+    let finish!: (page: { results: SessionSearchResult[]; nextCursor: null }) => void
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({ results: [chat], nextCursor: null })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve
+          }),
+      )
+    const props = { transport: new TestTransport(request), onSelect: vi.fn(), onClose: vi.fn() }
+    const view = render(<SessionSearch {...props} projects={PROJECTS} />)
+    const input = screen.getByLabelText('Search every chat')
+    fireEvent.change(input, { target: { value: 'regression' } })
+    await waitFor(() =>
+      expect(screen.getAllByRole('option', { name: /Regression planning/i })).toHaveLength(2),
+    )
+    const project = PROJECTS[0]!
+    const updated = {
+      ...project,
+      sessions: project.sessions.map((session) => ({ ...session, status: 'working' })),
+    }
+    view.rerender(<SessionSearch {...props} projects={[updated]} />)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 120))
+    })
+    expect(request).toHaveBeenCalledTimes(1)
+    view.rerender(
+      <SessionSearch
+        {...props}
+        projects={[
+          {
+            ...updated,
+            sessions: updated.sessions.map((session) =>
+              session.id === chat.threadId ? { ...session, title: 'Release notes' } : session,
+            ),
+          },
+        ]}
+      />,
+    )
+    expect(screen.queryAllByRole('option', { name: /Regression planning/i })).toHaveLength(0)
+    const renamed = screen.getByRole('option', { name: /Release notes/ })
+    fireEvent.click(renamed)
+    expect(props.onSelect).not.toHaveBeenCalled()
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+    await act(async () =>
+      finish({ results: [{ ...chat, threadTitle: 'Release notes' }, RESULT], nextCursor: null }),
+    )
+    expect(screen.getByRole('option', { name: /Release notes/ })).toBeTruthy()
+    fireEvent.click(screen.getByRole('option', { name: /Fix regression/ }))
+    expect(props.onSelect).toHaveBeenCalledWith(RESULT.threadId, RESULT.turnId)
+  })
+
+  it('ignores a first page that finishes after the library has changed', async () => {
+    let finishOld!: (page: { results: SessionSearchResult[]; nextCursor: null }) => void
+    const request = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishOld = resolve
+          }),
+      )
+      .mockResolvedValueOnce({ results: [RESULT], nextCursor: null })
+    const props = { transport: new TestTransport(request), onSelect: vi.fn(), onClose: vi.fn() }
+    const view = render(<SessionSearch {...props} projects={PROJECTS} />)
+    fireEvent.change(screen.getByLabelText('Search every chat'), {
+      target: { value: 'regression' },
+    })
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1))
+    view.rerender(<SessionSearch {...props} projects={[{ ...PROJECTS[0]!, sessions: [] }]} />)
+    const retained = await screen.findByRole('option', { name: /Fix regression/ })
+    await act(async () =>
+      finishOld({
+        results: [{ ...RESULT, threadId: 'title-thread', threadTitle: 'Regression planning' }],
+        nextCursor: null,
+      }),
+    )
+    expect(screen.queryAllByRole('option', { name: /Regression planning/i })).toHaveLength(0)
+    fireEvent.click(retained)
+    expect(props.onSelect).toHaveBeenCalledWith(RESULT.threadId, RESULT.turnId)
   })
 
   it('keeps the project choices while typing and refreshes them when the library changes', () => {
