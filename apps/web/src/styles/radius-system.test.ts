@@ -64,7 +64,7 @@ describe('radius system', () => {
     expect(tokensCss).toContain('--r-dialog: 20px;')
     expect(tokensCss).toContain('--r-2xl: 20px;')
     expect(tokensCss).toContain('--r-popup: var(--r-2xl);')
-    expect(tokensCss).toContain('--r-popup-item: calc(var(--r-popup) - 4px);')
+    expect(tokensCss).toContain('--r-popup-item: var(--r-md);')
 
     expect(appCss).toMatch(/\.rail__search \{[^}]*height: 26px;[^}]*border-radius: var\(--r-md\)/s)
     expect(appCss).toMatch(/\.navitem \{[^}]*border-radius: var\(--r-md\);[^}]*min-height: 26px;/s)
@@ -172,8 +172,8 @@ describe('radius system', () => {
   it('gives every popup the prompt bar corner and no popup a tighter one of its own', () => {
     expect(componentCss).not.toMatch(/--r-popup:/)
     expect(accountCardCss).toMatch(/\.menu\.menu--account \{[^}]*border-radius: var\(--r-popup\);/s)
-    expect(appCss).toMatch(/\.shelf-control \{[^}]*border-radius: var\(--r-pill\);/s)
-    expect(appCss).toMatch(/\.menutrigger\.shelf-control \{[^}]*border-radius: var\(--r-pill\);/s)
+    expect(appCss).toMatch(/\.shelf-control \{[^}]*border-radius: var\(--r-md\);/s)
+    expect(appCss).toMatch(/\.menutrigger\.shelf-control \{[^}]*border-radius: var\(--r-md\);/s)
   })
 
   it('reserves state borders so selection does not change row geometry', () => {
