@@ -133,7 +133,7 @@ function SettingsProvidersSkeleton() {
   ))
 }
 
-/** Settings' two columns: the category rail and the page it opens on. */
+/** Settings' two columns: the category rail, and the stage with the page it opens on. */
 export function SettingsSkeleton(props: { section?: string | undefined }) {
   return (
     <div className="settings-skeleton">
@@ -154,6 +154,7 @@ export function SettingsSkeleton(props: { section?: string | undefined }) {
         </SkeletonGroup>
       </aside>
       <main className="settings-skeleton__main">
+        <div className="settings-skeleton__head" />
         <SkeletonStatus label="Loading settings…" className="settings-skeleton__content">
           <Skeleton className="settings-skeleton__title" />
           {props.section === 'providers' ? (
