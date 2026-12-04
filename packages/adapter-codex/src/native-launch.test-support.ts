@@ -19,3 +19,24 @@ export const NPM_CODEX_SHIM = [
   'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*',
   '',
 ].join('\r\n')
+
+/**
+ * A vendor folder as Codex 0.166 publishes it under `prefix`, relative to the
+ * npm folder: the platform package's manifest (none when the binaries ship in
+ * @openai/codex itself), the layout description and the executable.
+ */
+export function codexVendorFiles(
+  prefix: string,
+  layout: object = { layoutVersion: 1, entrypoint: 'bin/codex.exe' },
+  executable = true,
+) {
+  const triple = process.arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc'
+  const vendor = `${prefix}/vendor/${triple}`
+  return {
+    ...(prefix === 'node_modules/@openai/codex'
+      ? {}
+      : { [`${prefix}/package.json`]: '{"name":"@openai/codex"}' }),
+    [`${vendor}/codex-package.json`]: JSON.stringify(layout),
+    ...(executable ? { [`${vendor}/bin/codex.exe`]: 'MZ' } : {}),
+  }
+}

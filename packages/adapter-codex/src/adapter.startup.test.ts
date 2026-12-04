@@ -5,7 +5,7 @@ import { invalidateCommandCache, spawnCli } from '@harness/proc'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CodexAdapter } from './adapter.js'
 import { FakeCodexRpc } from './fake-rpc.test-support.js'
-import { NPM_CODEX_SHIM } from './native-launch.test-support.js'
+import { codexVendorFiles, NPM_CODEX_SHIM } from './native-launch.test-support.js'
 
 const peers = vi.hoisted(() => ({
   queued: [] as FakeCodexRpc[],
@@ -162,17 +162,21 @@ describe.runIf(process.platform === 'win32')('Codex launch on Windows', () => {
   it('starts the executable behind an npm install of Codex directly', async () => {
     const folder = await mkdtemp(path.join(os.tmpdir(), 'harness-codex-'))
     try {
-      const triple = process.arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc'
-      const vendor = path.join(folder, 'node_modules', '@openai', 'codex', 'vendor', triple, 'bin')
-      await mkdir(vendor, { recursive: true })
-      await writeFile(path.join(vendor, 'codex.exe'), 'MZ')
-      await writeFile(path.join(folder, 'codex.cmd'), NPM_CODEX_SHIM)
+      const files = {
+        'codex.cmd': NPM_CODEX_SHIM,
+        ...codexVendorFiles('node_modules/@openai/codex'),
+      }
+      for (const [name, content] of Object.entries(files)) {
+        await mkdir(path.dirname(path.join(folder, name)), { recursive: true })
+        await writeFile(path.join(folder, name), content)
+      }
       vi.stubEnv('PATH', folder)
       peers.queued.push(new FakeCodexRpc())
       const adapter = new CodexAdapter()
       await adapter.start()
+      const executable = Object.keys(files).find((name) => name.endsWith('codex.exe'))!
       expect(vi.mocked(spawnCli).mock.lastCall).toEqual([
-        path.join(vendor, 'codex.exe'),
+        path.join(folder, executable),
         ['app-server', '--enable', 'default_mode_request_user_input'],
         {
           env: expect.objectContaining({ CODEX_MANAGED_BY_NPM: '1' }) as unknown,
