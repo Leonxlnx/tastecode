@@ -66,6 +66,8 @@ export type DraftCompanion = {
   undo(): void
 }
 const DRAFT_SAVE_DELAY_MS = 300
+/** A hidden window draws no frames; a structural change held for one is drawn after this. */
+const HIDDEN_DRAW_DELAY_MS = 50
 const BACKGROUND_COMPACTION_CHECK_CHARACTERS = 64 * 1024
 /** Whole turns in the first page of a cold open; older turns load on demand. */
 export const NEWEST_HISTORY_TURNS = 10
@@ -115,6 +117,11 @@ export class ThreadController {
   /** The chat the focused column showed before its current one; kept for switching back. */
   #previousId: string | undefined
   #frame: number | undefined
+  #hiddenDraw: ReturnType<typeof setTimeout> | undefined
+  /** Per column: the chat whose reduced events the next frame still has to draw. */
+  #owed: [string | undefined, string | undefined] = [undefined, undefined]
+  /** Per column: its publish count when the chat was owed; anything drawn since already shows it. */
+  #owedSince: [number, number] = [0, 0]
   #recoveryRevision = 0
   #partialThreadIds = { has: (id: string) => !this.#sequences.has(id) }
   draftOwner = NEW_CHAT_DRAFT_KEY
@@ -133,6 +140,9 @@ export class ThreadController {
     }
     this.#drafts = parseComposerDrafts(draftStorage?.read() ?? null)
     this.#storedDrafts = new Map(this.#drafts)
+    // An answer sent after an event must find that event drawn, as it did when
+    // every structural event was published on arrival.
+    transport.beforeAnswer?.(() => this.drawPending())
   }
 
   /** The focused column's frame store. */
@@ -144,6 +154,7 @@ export class ThreadController {
   }
   /** Show `id` in the focused column. */
   activate(id: string | undefined): void {
+    this.drawPending()
     const left = this.#shown[this.#focused]
     if (left !== undefined && left !== id) this.#previousId = left
     this.#shown[this.#focused] = id
@@ -159,6 +170,7 @@ export class ThreadController {
    * nobody left anything, so the chat kept for switching back stays kept.
    */
   replaceId(from: string, to: string): void {
+    this.drawPending()
     if (this.#shown[0] === from) this.#shown[0] = to
     if (this.#shown[1] === from) this.#shown[1] = to
     if (this.#previousId === from) this.#previousId = to
@@ -175,6 +187,7 @@ export class ThreadController {
   }
   /** Show `id` in a column and publish what is cached for it there. */
   show(slot: PaneSlot, id: string | undefined): void {
+    this.drawPending()
     this.#shown[slot] = id
     this.#syncVisible()
     if (id === undefined) {
@@ -518,6 +531,7 @@ export class ThreadController {
       this.#historyBases.set(id, { state: emptyThread, sequence: undefined })
   }
   forget(id: string): void {
+    this.drawPending()
     if (this.#previousId === id) this.#previousId = undefined
     this.#states.delete(id)
     this.#sequences.delete(id)
@@ -578,7 +592,7 @@ export class ThreadController {
         ? appendThreadDelta(pending, event, cursor)
         : appendBackgroundThreadDelta(pending, event, cursor)
       this.#deltas.set(id, next)
-      if (visible) this.#frame ??= requestAnimationFrame(this.#drawColumns)
+      if (visible) this.#frame ??= requestAnimationFrame(this.#drawFrame)
       else if (shouldDrainBackgroundDeltas(next)) this.flush(id, () => isProtected(id))
       return
     }
@@ -597,15 +611,15 @@ export class ThreadController {
       event.item.role === 'user'
     )
       this.forgetSubmission(id, event.item.id)
-    const store = this.storeFor(id)
-    if (store) {
-      // The frame may still owe the other column its streamed text.
-      const other = id === this.#activeId ? this.#besideId : this.#activeId
-      if (this.#frame !== undefined && (other === undefined || !this.#deltas.has(other))) {
-        cancelAnimationFrame(this.#frame)
-        this.#frame = undefined
-      }
-      store.publish(next)
+    const slot = id === this.#shown[0] ? 0 : id === this.#shown[1] ? 1 : undefined
+    if (slot !== undefined) {
+      // A burst of tool steps is two structural events a step. Drawing each on
+      // arrival rendered App and the transcript once per event; the state above
+      // is current at once, and the columns draw it with the next frame.
+      this.#owed[slot] = id
+      this.#owedSince[slot] = this.columns[slot].publishes
+      this.#frame ??= requestAnimationFrame(this.#drawFrame)
+      this.#hiddenDraw ??= setTimeout(this.#drawHidden, HIDDEN_DRAW_DELAY_MS)
     } else if (event.type === 'item.started' || event.type === 'item.completed') {
       // Completed tool payloads can be large even when all their deltas were
       // dropped from a partial background transcript. Bound those stores too.
@@ -613,15 +627,62 @@ export class ThreadController {
     }
     return next
   }
-  /** One animation frame draws every visible column that has streamed text waiting. */
-  #drawColumns = (): void => {
+  /**
+   * Draw the structural changes the next frame still owes, now. For whoever
+   * reads a column store, or sets state that must agree with it, in the same
+   * task as an event. Streamed text keeps waiting for its frame.
+   */
+  drawPending(): void {
+    if (this.#owed[0] === undefined && this.#owed[1] === undefined) return
+    this.#drawOwed(0)
+    this.#drawOwed(1)
+    clearTimeout(this.#hiddenDraw)
+    this.#hiddenDraw = undefined
+    if (this.#frame === undefined) return
+    for (const id of this.#shown) if (id !== undefined && this.#deltas.has(id)) return
+    cancelAnimationFrame(this.#frame)
     this.#frame = undefined
+  }
+  #drawOwed(slot: PaneSlot): void {
+    const id = this.#owed[slot]
+    if (id === undefined) return
+    this.#owed[slot] = undefined
+    const store = this.columns[slot]
+    // A publish since then drew a state that already held the events, or blanked
+    // the column on purpose; a chat forgotten since has nothing left to draw.
+    if (store.publishes !== this.#owedSince[slot] || !this.#states.has(id)) return
+    store.publish(this.flush(id))
+  }
+  #drawFrame = (): void => {
+    this.#frame = undefined
+    this.#drawColumns()
+  }
+  #drawHidden = (): void => {
+    this.#hiddenDraw = undefined
+    this.#drawColumns()
+  }
+  /** One animation frame draws every visible column that has events or streamed text waiting. */
+  #drawColumns(): void {
+    // Whichever of the frame and the hidden-window timer comes first draws; the other is dropped.
+    if (this.#frame !== undefined) cancelAnimationFrame(this.#frame)
+    clearTimeout(this.#hiddenDraw)
+    this.#frame = undefined
+    this.#hiddenDraw = undefined
+    // A listener that throws in one column must not leave the other owed with no frame asked for.
+    let failure: { error: unknown } | undefined
     for (const slot of [0, 1] as const) {
-      const id = this.#shown[slot]
-      if (id !== undefined && this.#deltas.has(id)) this.columns[slot].publish(this.flush(id))
+      try {
+        this.#drawOwed(slot)
+        const id = this.#shown[slot]
+        if (id !== undefined && this.#deltas.has(id)) this.columns[slot].publish(this.flush(id))
+      } catch (error) {
+        failure ??= { error }
+      }
     }
+    if (failure) throw failure.error
   }
   suspend(): void {
+    this.drawPending()
     if (this.#frame !== undefined) cancelAnimationFrame(this.#frame)
     this.#frame = undefined
     for (const id of this.#deltas.keys()) this.flush(id)
