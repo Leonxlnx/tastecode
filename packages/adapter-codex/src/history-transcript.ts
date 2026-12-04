@@ -270,13 +270,16 @@ function turnItems(turn: SavedTurn, root: string): HistoryItem[] {
     const occurrences = new Map<string, number>()
     for (const result of mapped.filter((entry) => entry.kind === kind)) {
       const { item } = result
-      const dedup = item.type === 'message' || item.type === 'reasoning'
+      if (item.type !== 'message' && item.type !== 'reasoning') {
+        accepted.push(result)
+        continue
+      }
       const key = `${item.type}:${item.role ?? ''}:${item.text ?? ''}`
       // A reasoning item also counts once for each part, so its part events match it.
       const keys = [key, ...(result.parts ?? []).map((part) => `${item.type}::${part}`)]
       const occurrence = (occurrences.get(key) ?? 0) + 1
       for (const each of keys) occurrences.set(each, (occurrences.get(each) ?? 0) + 1)
-      if (dedup && occurrence <= (counts.get(key) ?? 0)) {
+      if (occurrence <= (counts.get(key) ?? 0)) {
         const original = acceptedByContent.get(key)?.[occurrence - 1]
         if (original) original.index = Math.min(original.index, result.index)
         continue

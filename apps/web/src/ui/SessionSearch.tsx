@@ -1,5 +1,10 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import type { ProviderId, SearchSnippetPart, SessionSearchResult } from '@harness/contracts'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type {
+  ProviderId,
+  ResultOf,
+  SearchSnippetPart,
+  SessionSearchResult,
+} from '@harness/contracts'
 import { IconLoader2 as LoaderCircle, IconSearch as Search, IconX as X } from '@tabler/icons-react'
 import '../styles/command-palette.css'
 import '../styles/session-search.css'
@@ -18,6 +23,7 @@ import {
   createSessionTitleIndexer,
   createSessionTitleSearcher,
   type SessionSearchProject,
+  type SessionTitleIndexEntry,
 } from '../session-title-index.js'
 
 const SEARCH_DEBOUNCE_MS = 80
@@ -50,6 +56,26 @@ type DisplaySearchResult = {
   turnId: string | undefined
   titleParts: SearchSnippetPart[]
   snippet: SearchSnippetPart[] | undefined
+}
+
+/** Only a listed hit disappearing or crossing an active filter invalidates a message page. */
+function withdrewHit(
+  id: string,
+  before: ReadonlyMap<string, SessionTitleIndexEntry>,
+  after: ReadonlyMap<string, SessionTitleIndexEntry>,
+  projectPath: string,
+  provider: string,
+): boolean {
+  if (before === after) return false
+  const previous = before.get(id)
+  const current = after.get(id)
+  if (!current) return previous !== undefined
+  return Boolean(
+    (projectPath &&
+      current.projectPath !== projectPath &&
+      (!previous || previous.projectPath === projectPath)) ||
+    (provider && current.provider !== provider && (!previous || previous.provider === provider)),
+  )
 }
 
 const SKELETON_RESULT_TITLES = ['58%', '42%', '66%']
@@ -88,12 +114,8 @@ function SessionSearchComponent(props: {
   const [projectPath, setProjectPath] = useState(props.initialProjectPath ?? '')
   const [provider, setProvider] = useState<ProviderId | ''>('')
   const [results, setResults] = useState<SessionSearchResult[]>([])
-  const [resultScope, setResultScope] = useState<{
-    term: string
-    projectPath: string
-    provider: string
-  }>()
-  const [nextCursor, setNextCursor] = useState<string | null>(null)
+  const [resultScope, setResultScope] = useState<string>()
+  const [pageCursor, setNextCursor] = useState<string | null>(null)
   const [searching, setSearching] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string>()
@@ -107,6 +129,13 @@ function SessionSearchComponent(props: {
   const searchable = terms.length > 0
   const indexTitles = useMemo(createSessionTitleIndexer, [])
   const titleIndex = useMemo(() => indexTitles(props.projects), [indexTitles, props.projects])
+  const library = useMemo(
+    () => new Map(titleIndex.map((entry) => [entry.threadId, entry])),
+    [titleIndex],
+  )
+  const scope = JSON.stringify([term, projectPath, provider])
+  const currentPage = resultScope === scope
+  const nextCursor = currentPage ? pageCursor : null
   // Typing one more character searches only the previous matches.
   const searchTitles = useMemo(createSessionTitleSearcher, [])
 
@@ -171,32 +200,61 @@ function SessionSearchComponent(props: {
   const displayResults = useMemo<DisplaySearchResult[]>(() => {
     const legacyOccurrences = new Map<string, number>()
     const hidden = new Set(hiddenThreadIds)
-    // Opening a chat cancels its pending deletion, so search must not offer one.
-    const visibleResults = hidden.size
-      ? results.filter((result) => !hidden.has(result.threadId))
-      : results
-    return [
-      ...titleResults,
-      ...visibleResults.map((result) => ({
+    const content: DisplaySearchResult[] = []
+    for (const result of results) {
+      if (hidden.has(result.threadId)) continue
+      const entry = library.get(result.threadId)
+      if (
+        entry &&
+        ((provider && provider !== entry.provider) ||
+          (projectPath && projectPath !== entry.projectPath))
+      )
+        continue
+      const title = entry?.threadTitle ?? result.threadTitle
+      content.push({
         key: contentResultKey(result, legacyOccurrences),
-        kind: 'content' as const,
-        projectName: result.projectName,
+        kind: 'content',
+        projectName: entry?.projectName ?? result.projectName,
         threadId: result.threadId,
-        threadTitle: result.threadTitle,
-        provider: result.provider,
-        source: sources.get(`${result.projectPath}\0${result.threadId}`),
+        threadTitle: title,
+        provider: entry?.provider ?? result.provider,
+        source: sources.get(`${entry?.projectPath ?? result.projectPath}\0${result.threadId}`),
         createdAt: result.createdAt,
         turnId: result.turnId,
-        titleParts: [{ text: result.threadTitle, highlighted: false }],
+        titleParts: [{ text: title, highlighted: false }],
         snippet: result.snippet,
-      })),
-    ]
-  }, [hiddenThreadIds, results, sources, titleResults])
+      })
+    }
+    return [...titleResults, ...content]
+  }, [hiddenThreadIds, results, sources, titleResults, library, provider, projectPath])
   const selected = useMemo(() => {
     if (displayResults.length === 0) return -1
     const index = displayResults.findIndex((result) => result.key === selectedKey)
     return index >= 0 ? index : 0
   }, [displayResults, selectedKey])
+
+  const pageSize = useRef(20)
+  const lastView = useRef({ library, titleResults, scope })
+  useLayoutEffect(() => {
+    const previous = lastView.current
+    lastView.current = { library, titleResults, scope }
+    if (previous.scope !== scope || previous.library === library) return
+    const withdrawn = ({ threadId }: { threadId: string }) =>
+      withdrewHit(threadId, previous.library, library, projectPath, provider)
+    const retained = currentPage ? results.filter((hit) => !withdrawn(hit)) : results
+    if (retained.length === results.length && !previous.titleResults.some(withdrawn)) return
+    revision.current += 1
+    if (currentPage) {
+      pageSize.current = Math.max(pageSize.current, results.length)
+      if (retained.length !== results.length) setResults(retained)
+    }
+    setRetry((value) => value + 1)
+  }, [scope, library, titleResults, projectPath, provider, currentPage, results])
+
+  useEffect(() => {
+    pageSize.current = 20
+    setSelectedKey(undefined)
+  }, [scope])
 
   useEffect(() => input.current?.focus(), [])
 
@@ -206,47 +264,70 @@ function SessionSearchComponent(props: {
 
   useEffect(() => {
     const current = ++revision.current
-    setNextCursor(null)
     setError(undefined)
     setLoadingMore(false)
     if (!term || !searchable) {
+      setResultScope(undefined)
       setResults([])
       setSearching(false)
       return
     }
 
     setSearching(true)
-    const timer = window.setTimeout(() => {
-      void props.transport
-        .request('search.sessions', {
-          query: term,
-          limit: 20,
-          ...(projectPath ? { projectPath } : {}),
-          ...(provider || undefined ? { provider: provider || undefined } : {}),
-        })
-        .then((page) => {
+    const timer = window.setTimeout(async () => {
+      const libraryAtRequest = lastView.current.library
+      const hits: SessionSearchResult[] = []
+      let cursor: string | null = null
+      try {
+        // Refresh as much as the reader loaded, within the server's 100-row request limit.
+        for (let remaining = pageSize.current; remaining > 0; remaining -= 100) {
+          const page: ResultOf<'search.sessions'> = await props.transport.request(
+            'search.sessions',
+            {
+              query: term,
+              limit: Math.min(remaining, 100),
+              ...(cursor ? { cursor } : {}),
+              ...(projectPath ? { projectPath } : {}),
+              ...(provider ? { provider } : {}),
+            },
+          )
           if (revision.current !== current) return
-          setResultScope({ term, projectPath, provider })
-          setResults(page.results)
-          setNextCursor(page.nextCursor)
-        })
-        .catch((cause) => {
-          if (revision.current === current) {
-            setResults([])
-            setError(cause instanceof Error ? cause.message : String(cause))
-          }
-        })
-        .finally(() => {
-          if (revision.current === current) setSearching(false)
-        })
+          hits.push(...page.results)
+          cursor = page.nextCursor
+          if (!cursor) break
+        }
+        if (
+          hits.some(({ threadId }) =>
+            withdrewHit(
+              threadId,
+              libraryAtRequest,
+              lastView.current.library,
+              projectPath,
+              provider,
+            ),
+          )
+        ) {
+          setRetry((value) => value + 1)
+          return
+        }
+        setResultScope(scope)
+        setResults(hits)
+        setNextCursor(cursor)
+      } catch (cause) {
+        if (revision.current === current) {
+          setResultScope(undefined)
+          setResults([])
+          setError(cause instanceof Error ? cause.message : String(cause))
+        }
+      } finally {
+        if (revision.current === current) setSearching(false)
+      }
     }, SEARCH_DEBOUNCE_MS)
     return () => {
       window.clearTimeout(timer)
       if (revision.current === current) revision.current += 1
     }
-  }, [props.transport, term, searchable, projectPath, provider, retry])
-
-  useEffect(() => setSelectedKey(undefined), [term, projectPath, provider])
+  }, [props.transport, term, searchable, projectPath, provider, retry, scope])
 
   useEffect(() => {
     if (selectedKey && !displayResults.some((result) => result.key === selectedKey)) {
@@ -261,7 +342,8 @@ function SessionSearchComponent(props: {
   }, [displayResults.length, selected])
 
   const loadMore = async () => {
-    if (!nextCursor || loadingMore) return
+    if (!nextCursor || loadingMore || searching) return
+    const libraryAtRequest = library
     const current = revision.current
     setLoadingMore(true)
     setError(undefined)
@@ -274,6 +356,15 @@ function SessionSearchComponent(props: {
         ...(provider || undefined ? { provider: provider || undefined } : {}),
       })
       if (revision.current !== current) return
+      if (
+        page.results.some(({ threadId }) =>
+          withdrewHit(threadId, libraryAtRequest, lastView.current.library, projectPath, provider),
+        )
+      ) {
+        pageSize.current = Math.max(20, results.length + page.results.length)
+        setRetry((value) => value + 1)
+        return
+      }
       setResults((existing) => [...existing, ...page.results])
       setNextCursor(page.nextCursor)
     } catch (cause) {
@@ -286,13 +377,7 @@ function SessionSearchComponent(props: {
 
   const choose = (result: DisplaySearchResult | undefined) => {
     if (!result) return
-    if (
-      result.kind === 'content' &&
-      (resultScope?.term !== term ||
-        resultScope.projectPath !== projectPath ||
-        resultScope.provider !== provider)
-    )
-      return
+    if (result.kind === 'content' && !currentPage) return
     props.onSelect(result.threadId, result.turnId)
   }
 
@@ -476,7 +561,7 @@ function SessionSearchComponent(props: {
               {nextCursor ? (
                 <button
                   className="ghost session-search__more"
-                  disabled={loadingMore}
+                  disabled={loadingMore || searching}
                   onClick={() => void loadMore()}
                 >
                   {loadingMore ? 'Loading…' : 'Load more results'}
