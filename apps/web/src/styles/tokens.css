@@ -17,16 +17,16 @@
 :root {
   color-scheme: dark;
 
-  --bg: #0f0f0f;
-  --bg-rail: #131313;
+  --bg: #151515;
+  --bg-rail: #151515;
   /* Always a solid colour. The glass tint mixes this with transparent, and
      color-mix() rejects a gradient — light mode's gradient rail made the whole
      declaration invalid, so the frosted rail turned fully transparent there. */
   --bg-rail-tint: var(--bg-rail);
-  --bg-prompt: #1a1a1a;
-  --bg-shelf: #222222;
-  --bg-queue: #222222;
-  --surface: #1a1a1a;
+  --bg-prompt: #232323;
+  --bg-shelf: #1f1f1f;
+  --bg-queue: #1f1f1f;
+  --surface: #1d1d1d;
   --surface-2: #222222;
   --surface-3: #2b2b2b;
   --control-hover: #222222;
@@ -44,15 +44,15 @@
   --skeleton: var(--surface-2);
   --skeleton-shine: color-mix(in srgb, var(--text-3) 18%, var(--surface-2));
 
-  --text: #ededed;
+  --text: #f5f5f5;
   --response-text: color-mix(in srgb, var(--text) 90%, var(--text-2));
-  --text-2: #adadad;
+  --text-2: #b4b4b4;
   /* Muted copy (section labels, meta, timestamps) still has to be read: this
      grey clears 4.5:1 on every dark surface up to --surface-2 and stays a
      clear step below --text-2. */
-  --text-3: #8a8a8a;
-  --queue-text: #ededed;
-  --queue-action: #8a8a8a;
+  --text-3: #8f8f8f;
+  --queue-text: #f5f5f5;
+  --queue-action: #8f8f8f;
   --queue-hover: #2b2b2b;
   --composer-placeholder: #a0a0a0;
   --composer-review: #65b8ff;
@@ -120,7 +120,7 @@
   --chrome-recessed: #101010;
   /* Chevron for restyled native selects. A data URI cannot read currentColor,
      so each theme carries its own text-3-coloured copy. */
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8a8a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6%209l6%206l6%20-6'/%3E%3C/svg%3E");
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238f8f8f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6%209l6%206l6%20-6'/%3E%3C/svg%3E");
   --chrome-border: #303030;
   --chrome-highlight: transparent;
   --chrome-shadow: none;
@@ -130,7 +130,7 @@
 
   /* Interactive emphasis is a light surface, not a hue. */
   --on-light: #101010;
-  --light: #ededed;
+  --light: #f5f5f5;
   --on-danger: #fefefe;
 
   /* Which provider, where a page tells them apart (the Usage sheets), keyed
@@ -143,7 +143,7 @@
   /* Meaning only. */
   --running: #d4d4d4;
   --attention: #4c9dff;
-  --file-reference: #515aad;
+  --file-reference: #7facf8;
   --effort: #ef706e;
   --warning: #f2c94c;
   --error: #e5687a;

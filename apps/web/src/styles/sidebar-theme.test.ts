@@ -21,7 +21,7 @@ describe('sidebar theme CSS', () => {
   })
 
   it('uses the reference foreground for primary dark sidebar text', () => {
-    expect(appCss).toMatch(/\.rail \{[^}]*--rail-text: #dcdcda;/s)
+    expect(appCss).toMatch(/\.rail \{[^}]*--rail-text: #e8e8e8;/s)
     expect(appCss).toMatch(/:root\[data-theme='light'\] \.rail \{[^}]*--rail-text: var\(--text\);/s)
     expect(appCss).toMatch(/\.navitem \{[^}]*color: var\(--rail-text\);/s)
     expect(appCss).toMatch(/\.proj__toggle \{[^}]*color: var\(--rail-text\);/s)
