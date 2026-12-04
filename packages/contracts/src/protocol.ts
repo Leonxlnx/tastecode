@@ -29,7 +29,9 @@ import {
   SubagentSchema,
   SubagentSettingsSchema,
   TASTE_TEXT_MAX_CHARACTERS,
+  TasteFactIdSchema,
   TasteProfileSchema,
+  TasteProjectPathSchema,
   UsageSchema,
 } from './domain.js'
 import { PhoneAccessStatusSchema, PhonePairingSchema, ProjectBrowseResultSchema } from './phone.js'
@@ -2567,41 +2569,46 @@ export const methods = {
   },
   /** The user's taste profile: their own text and the facts agents saved. */
   'taste.profile': {
-    params: z.object({}),
+    params: z.strictObject({}),
     result: TasteProfileSchema,
   },
   /**
-   * Replace the user's own text, turn the whole profile on or off, or both.
-   * Saved facts stay. Off also covers every project's design notes.
+   * Replace the user's own text, turn the whole profile on or off, or both; at
+   * least one of the two, and nothing else (a misspelt field is refused, not
+   * ignored). Saved facts stay. Off also covers every project's design notes.
    */
   'taste.updateProfile': {
-    params: z.object({
-      text: z.string().max(TASTE_TEXT_MAX_CHARACTERS).optional(),
-      enabled: z.boolean().optional(),
-    }),
+    params: z
+      .strictObject({
+        text: z.string().max(TASTE_TEXT_MAX_CHARACTERS).optional(),
+        enabled: z.boolean().optional(),
+      })
+      .refine((update) => update.text !== undefined || update.enabled !== undefined, {
+        message: 'expected text, enabled or both',
+      }),
     result: TasteProfileSchema,
   },
   /** Delete one saved fact about the user. An unknown id changes nothing. */
   'taste.forgetFact': {
-    params: z.object({ id: z.string().min(1) }),
+    params: z.strictObject({ id: TasteFactIdSchema }),
     result: TasteProfileSchema,
   },
   /** One project's design notes; empty for a project that has none yet. */
   'taste.project': {
-    params: z.object({ projectPath: z.string().min(1) }),
+    params: z.strictObject({ projectPath: TasteProjectPathSchema }),
     result: ProjectDesignSchema,
   },
   /** Replace the user's own design notes of one project. Saved facts stay. */
   'taste.updateProject': {
-    params: z.object({
-      projectPath: z.string().min(1),
+    params: z.strictObject({
+      projectPath: TasteProjectPathSchema,
       text: z.string().max(TASTE_TEXT_MAX_CHARACTERS),
     }),
     result: ProjectDesignSchema,
   },
   /** Delete one saved fact about a project. An unknown id changes nothing. */
   'taste.forgetProjectFact': {
-    params: z.object({ projectPath: z.string().min(1), id: z.string().min(1) }),
+    params: z.strictObject({ projectPath: TasteProjectPathSchema, id: TasteFactIdSchema }),
     result: ProjectDesignSchema,
   },
   /** Current local simulator hub status, platform availability, devices and open sessions. */
@@ -2864,7 +2871,7 @@ export const channels = {
    * notes did: an agent saved a fact, or another client edited it. It names
    * what changed and never carries the text; clients read it again.
    */
-  'taste.changed': z.object({ projectPath: z.string().min(1).optional() }),
+  'taste.changed': z.object({ projectPath: TasteProjectPathSchema.optional() }),
   /** Phone access changed: turned on or off, a phone paired, connected or left. */
   'phone.changed': PhoneAccessStatusSchema,
   'terminal.output': z.object({
