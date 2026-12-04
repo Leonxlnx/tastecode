@@ -5,7 +5,8 @@ import { parseMarkdownIntoBlocks } from 'streamdown'
  * in another block. Like Streamdown's own footnote handling, such a text stays one
  * block; everything else keeps per-block rendering and the large-fence fast path.
  */
-const REFERENCE_DEFINITION = /^[ \t]{0,3}(?:>[ \t]*)*\[[^\]\r\n]+\]:/m
+// A label may also hold an escaped bracket, as in `[a\]b]:`.
+const REFERENCE_DEFINITION = /^[ \t]{0,3}(?:>[ \t]*)*\[(?:[^\]\r\n]+|(?:\\.|[^\\\]\r\n])+)\]:/m
 /** Streamdown keeps a text that has footnote references or definitions as one block. */
 const FOOTNOTE = /\[\^[\w-]{1,200}\]/
 const LINE_BREAK = /\r\n?/g

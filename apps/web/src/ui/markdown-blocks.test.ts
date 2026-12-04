@@ -37,6 +37,8 @@ const TRICKY = [
   'Before:\n\n![a](/tmp/a.png)\n\n![b](</tmp/b c.png>)\n![c](/tmp/c.png)\n\n\n![d](/tmp/d.png)\n\nAfter.\n\n![e](/tmp/e.png)\n\n!important, not an image\n\n![f](/tmp/f.png) ![g](/tmp/g.png)\n- list\n\n![h](/tmp/h.png)\n![i](/tmp/i.png) and text',
   // A line of only a tab continues a paragraph, where a line of spaces ends it.
   '"\n\t\n-d\n\nPara\n\t\nmore\n \nNext',
+  // Reference definitions whose label holds an escaped bracket.
+  '---\n[a\\]b]:x\n\n[a\\]b]:x',
 ]
 
 /** Feeds `chunks` one after another, as a stream does, and checks every step. */
@@ -123,6 +125,10 @@ describe('createBlockSplitter', () => {
     const footnote = 'A claim[^1].\n\n[^1]: The source.\n'
     expect(split(footnote)).toEqual([footnote])
     expect(split(`${footnote}\nMore.`)).toEqual([`${footnote}\nMore.`])
+    // A label may hold an escaped bracket; the link still needs its definition.
+    const escaped = 'See [the guide][a\\]b].\n\n[a\\]b]: /docs\n'
+    expect(split(escaped)).toEqual([escaped])
+    expect(completedBlocks(escaped)).toEqual([escaped])
   })
 })
 
