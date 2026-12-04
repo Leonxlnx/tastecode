@@ -777,8 +777,8 @@ function sameDevice(
     (candidate) => candidate.platform === device.platform && (!bootedByName || !candidate.physical),
   )
   const exact = onPlatform.find((candidate) => candidate.id === (bootId ?? device.id))
-  // iOS UDIDs stay stable across boot, even when the refreshed list lags behind.
-  if (device.platform === 'ios') return exact
+  // A stable iOS UDID or a reported Android serial can be missing from a stale list.
+  if (device.platform === 'ios' || (bootId !== undefined && !bootedByName)) return exact
   if (exact && (!bootedByName || exact.booted)) return exact
   const named = onPlatform.filter((candidate) => candidate.name === device.name)
   const booted = named.filter((candidate) => candidate.booted)

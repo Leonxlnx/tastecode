@@ -105,6 +105,15 @@ describe('opening a simulator', () => {
     expect(opened.session.deviceId).toBe(requested.id)
   })
 
+  it('keeps the reported Android serial when the refreshed list omits it', async () => {
+    const serial = 'emulator-5556'
+    const opened = await androidBoot([avd, running], { ok: true, serial })
+
+    expect(opened.session.deviceId).toBe(serial)
+    expect(opened.device).toEqual({ ...avd, id: serial, booted: true })
+    expect(service.cachedState?.sessions).toEqual([opened.session])
+  })
+
   it('keeps the AVD id when two running instances share its name and boot omits the serial', async () => {
     const other = { ...running, id: 'emulator-5556' }
     const opened = await androidBoot([running, other, avd], { ok: true })
