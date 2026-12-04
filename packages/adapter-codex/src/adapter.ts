@@ -55,6 +55,7 @@ import {
   mcpShellEnvironmentConfig,
   prepareMcpConfig,
 } from './mcp.js'
+import { codexNpmLaunch } from './native-launch.js'
 import { copyCodexThread } from './session-copy.js'
 import { mapSkillList } from './skills.js'
 import { CodexSubagents } from './subagents.js'
@@ -798,11 +799,14 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     // Structured questions are gated in Codex's default collaboration mode.
     // Enable the native tool at process startup so every advertised user-input
     // capability is real rather than a request the model can never make.
+    const args = ['app-server', '--enable', 'default_mode_request_user_input']
+    const env = { ...this.#mcpEnvironment, ...this.#accountEnvironment }
+    // A custom spawn decides for itself what `codex` is.
+    const native = this.#spawn === spawnCli ? codexNpmLaunch(env) : undefined
     const rpc = new StdioJsonRpc(
-      this.#spawn('codex', ['app-server', '--enable', 'default_mode_request_user_input'], {
-        env: { ...this.#mcpEnvironment, ...this.#accountEnvironment },
-        ...(this.#spawn === spawnCli ? { nativeShim: 'codex' as const } : {}),
-      }),
+      native
+        ? this.#spawn(native.executable, args, { env: native.env, replaceEnv: true })
+        : this.#spawn('codex', args, { env }),
       'Codex',
       {
         // Resume replies include full history; a captured Design chat exceeded

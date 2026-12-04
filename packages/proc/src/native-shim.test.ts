@@ -1,4 +1,3 @@
-import { realpathSync } from 'node:fs'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -24,7 +23,8 @@ const NATIVE_SHIM = [
   '',
 ].join('\r\n')
 
-// The same generator's Node shim from an npm install of @openai/codex.
+// The same generator's shim for a node script (codex.cmd from @openai/codex), which must
+// keep going through cmd.
 const NODE_SHIM = [
   '@ECHO off',
   'GOTO start',
@@ -63,33 +63,6 @@ async function npmFolder(files: Record<string, string>) {
 }
 
 describe.runIf(process.platform === 'win32')('npm native shim target', () => {
-  const pkg = 'node_modules/@openai/codex'
-  const platformPackage = `node_modules/@openai/codex-win32-${process.arch}`
-  it.each([
-    ['nested', `${pkg}/${platformPackage}`],
-    ['hoisted', platformPackage],
-    ['bundled', pkg],
-  ])('resolves a %s Codex npm binary with its launcher environment', async (_layout, prefix) => {
-    const triple = process.arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc'
-    const vendor = `${prefix}/vendor/${triple}/bin/codex.exe`
-    const { folder } = await npmFolder({
-      'codex.cmd': NODE_SHIM,
-      [`${pkg}/bin/codex.js`]: '',
-      [vendor]: 'MZ',
-    })
-    const env = { PATH: folder, USERPROFILE: folder, CODEX_MANAGED_BY_BUN: '1' }
-    spawnCli('codex', ['app-server'], { env, replaceEnv: true, nativeShim: 'codex' })
-    const call = vi.mocked(spawnOwned).mock.lastCall
-    expect(call?.[0]).toBe(path.join(folder, vendor))
-    expect(call?.[2]?.env).toEqual({
-      PATH: folder,
-      USERPROFILE: folder,
-      CODEX_MANAGED_BY_NPM: '1',
-      // The npm launcher canonicalises with realpathSync, which keeps 8.3 short names on Windows.
-      CODEX_MANAGED_PACKAGE_ROOT: realpathSync(path.join(folder, pkg)),
-    })
-  })
-
   it('starts the executable behind the Claude native shim', async () => {
     const bin = 'node_modules/@anthropic-ai/claude-code/bin/claude.exe'
     const { folder } = await npmFolder({
@@ -101,59 +74,6 @@ describe.runIf(process.platform === 'win32')('npm native shim target', () => {
     })
     spawnCli('claude', ['--stdio'], { env: { PATH: folder }, replaceEnv: true, nativeShim: 'exe' })
     expect(vi.mocked(spawnOwned).mock.lastCall?.[0]).toBe(path.join(folder, bin))
-  })
-
-  it('keeps an edited Codex shim in charge of its own environment', async () => {
-    const triple = process.arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc'
-    const vendor = `node_modules/@openai/codex/vendor/${triple}/bin/codex.exe`
-    const { folder } = await npmFolder({
-      'codex.cmd': NODE_SHIM.replace('GOTO start', 'SET CUSTOM_CONFIG=work\r\nGOTO start'),
-      [vendor]: 'MZ',
-    })
-    spawnCli('codex', [], { env: { PATH: folder }, replaceEnv: true, nativeShim: 'codex' })
-    expect(vi.mocked(spawnOwned).mock.lastCall?.[0]).toBe('cmd.exe')
-  })
-
-  it('keeps a Codex shim when its vendor executable is missing', async () => {
-    const { folder } = await npmFolder({
-      'codex.cmd': NODE_SHIM,
-      'node_modules/@openai/codex/bin/codex.js': '',
-    })
-    const env = { PATH: folder }
-    spawnCli('codex', ['app-server'], { env, replaceEnv: true, nativeShim: 'codex' })
-    expect(vi.mocked(spawnOwned).mock.lastCall).toEqual([
-      'cmd.exe',
-      expect.anything(),
-      expect.objectContaining({ env, windowsVerbatimArguments: true }),
-    ])
-  })
-
-  it('starts the Codex that comes first on PATH, as a terminal would', async () => {
-    const triple = process.arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc'
-    const vendor = `node_modules/@openai/codex/vendor/${triple}/bin/codex.exe`
-    const { folder } = await npmFolder({
-      'codex.cmd': NODE_SHIM,
-      'node_modules/@openai/codex/bin/codex.js': '',
-      [vendor]: 'MZ',
-      'standalone/codex.exe': 'MZ',
-    })
-    const dir = path.join(folder, 'standalone')
-
-    spawnCli('codex', [], {
-      env: { Path: [folder, dir].join(path.delimiter) },
-      replaceEnv: true,
-      nativeShim: 'codex',
-    })
-    expect(vi.mocked(spawnOwned).mock.lastCall?.[0]).toBe(path.join(folder, vendor))
-
-    invalidateCommandCache()
-    const env = { Path: [dir, folder].join(path.delimiter) }
-    spawnCli('codex', [], { env, replaceEnv: true, nativeShim: 'codex' })
-    expect(vi.mocked(spawnOwned).mock.lastCall).toEqual([
-      path.join(dir, 'codex.EXE'),
-      [],
-      expect.objectContaining({ env }),
-    ])
   })
 
   it('leaves a Claude shim with additional commands on cmd', async () => {
