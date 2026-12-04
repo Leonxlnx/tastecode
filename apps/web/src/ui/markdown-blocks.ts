@@ -82,11 +82,15 @@ function firstOpenBlock(blocks: readonly string[]): number {
     let above = open - 1
     while (above > 0 && SEPARATOR.test(blocks[above]!)) above -= 1
     if (above < 0) break
-    const joins =
-      LIST_START.test(blocks[above]!) ||
-      (IMAGE_START.test(blocks[open]!) && IMAGE_PARAGRAPH.test(blocks[above]!))
-    if (above === open - 1 || !joins) break
-    open = above
+    // The image grouper joins across any block it takes as blank (joinImageRuns).
+    let image = open - 1
+    while (image > 0 && BLANK.test(blocks[image]!)) image -= 1
+    let next = open
+    if (above < open - 1 && LIST_START.test(blocks[above]!)) next = above
+    if (image < open - 1 && IMAGE_START.test(blocks[open]!) && IMAGE_PARAGRAPH.test(blocks[image]!))
+      next = Math.min(next, image)
+    if (next === open) break
+    open = next
   }
   return Math.max(open, 0)
 }

@@ -39,6 +39,8 @@ const TRICKY = [
   '"\n\t\n-d\n\nPara\n\t\nmore\n \nNext',
   // Reference definitions whose label holds an escaped bracket.
   '---\n[a\\]b]:x\n\n[a\\]b]:x',
+  // Images the grouper joins across a line marked reads as text (a no-break space).
+  '![a](/a.png)\n\n \n\n![b](/b.png)\n\nAfter\n\n![c](/c.png)\n \n![d](/d.png)',
 ]
 
 /** Feeds `chunks` one after another, as a stream does, and checks every step. */
