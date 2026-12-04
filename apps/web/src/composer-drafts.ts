@@ -109,6 +109,12 @@ const SavedComposerDraftSchema = z.object({
 })
 const SavedComposerDraftsSchema = z.record(z.string(), SavedComposerDraftSchema)
 
+/** One draft as storage held it, or undefined when it is not one. */
+export function parseComposerDraft(saved: unknown): ComposerDraft | undefined {
+  const parsed = SavedComposerDraftSchema.safeParse(saved)
+  return parsed.success ? parsed.data : undefined
+}
+
 export function parseComposerDrafts(saved: string | null): Map<string, ComposerDraft> {
   if (!saved) return new Map()
   try {
