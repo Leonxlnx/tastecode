@@ -39,6 +39,8 @@ const state = vi.hoisted(() => ({
   historyCopies: new Set<string>(),
   idleCheckouts: [] as string[],
   handled: [] as string[],
+  /** What had been handled each time the store was asked to finish deletes. */
+  deletesFinished: [] as string[][],
   accountCalls: [] as unknown[][],
   accountList: [] as unknown[],
   usageHistory: undefined as { accountHomes?: () => unknown } | undefined,
@@ -159,7 +161,7 @@ vi.mock('./store.js', () => ({
       state.handled.push(`store.beginThreadDelete(${threadId}, ${JSON.stringify(options)})`)
     }
     async finishThreadDeletes() {
-      state.handled.push('store.finishThreadDeletes()')
+      state.deletesFinished.push([...state.handled])
     }
     close() {}
   },
@@ -447,6 +449,7 @@ afterEach(async () => {
   state.historyCopies.clear()
   state.idleCheckouts.length = 0
   state.handled.length = 0
+  state.deletesFinished.length = 0
   state.accountCalls.length = 0
   state.accountList = []
   state.usageHistory = undefined
@@ -1922,13 +1925,17 @@ describe('chat deletes', () => {
       result: {},
     })
     const calls = state.handled.filter((entry) => /^(orchestrator|store)\./.test(entry))
-    // Background startup work also finishes deletes a quit left; it may come first.
-    expect(calls.slice(calls.indexOf('orchestrator.close(t)'))).toEqual([
+    expect(calls).toEqual([
       'orchestrator.close(t)',
       'store.beginThreadDelete(t, {"keepSessionOut":true})',
       'orchestrator.forgetDeletedThread(t)',
-      'store.finishThreadDeletes()',
     ])
+    // The reply comes after the store was asked to finish removing the chat's rows.
+    expect(
+      state.deletesFinished.some((handled) =>
+        handled.includes('orchestrator.forgetDeletedThread(t)'),
+      ),
+    ).toBe(true)
   })
 })
 
