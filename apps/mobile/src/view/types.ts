@@ -20,6 +20,8 @@ export type LinkView = {
   phase: LinkPhase
   host: string | null
   error: string | null
+  /** When the next attempt starts on its own (epoch ms), while waiting. */
+  retryAt: number | null
   /** Groups of four characters, for comparing keys aloud. */
   computerKey: string | null
   phoneKey: string
@@ -197,6 +199,11 @@ export type ThreadMetaView = {
   status: 'loading' | 'ready' | 'error'
   error: string | null
   running: boolean
+  /**
+   * The app the running turn runs in, outside TasteCode (the provider's CLI or own
+   * app); only it can stop the turn. Null when TasteCode runs it, or nothing runs.
+   */
+  elsewhere: string | null
   /** The agent works but nothing streams yet: show that it is busy. */
   waiting: boolean
   hasOlder: boolean

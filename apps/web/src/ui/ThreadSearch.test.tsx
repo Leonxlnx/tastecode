@@ -39,7 +39,7 @@ describe('thread search navigation', () => {
     fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
     expect(onJump).not.toHaveBeenCalled()
     fireEvent.keyDown(input, { key: 'Enter' })
-    expect(onJump).toHaveBeenCalledWith(0)
+    expect(onJump).toHaveBeenCalledWith(0, 'match')
   })
 
   it('searches only the streamed tail instead of rescanning the transcript per delta', () => {
@@ -94,14 +94,14 @@ describe('thread search navigation', () => {
     expect(screen.getByText('2/2')).toBeTruthy()
     fireEvent.click(next)
     expect(screen.getByText('1/2')).toBeTruthy()
-    expect(onJump).toHaveBeenLastCalledWith(0)
+    expect(onJump).toHaveBeenLastCalledWith(0, 'match')
 
     view.rerender(<ThreadSearch {...props} items={[]} />)
     expect(screen.getByText('None')).toBeTruthy()
     view.rerender(<ThreadSearch {...props} items={items} />)
     fireEvent.click(next)
     expect(screen.getByText('1/5')).toBeTruthy()
-    expect(onJump).toHaveBeenLastCalledWith(0)
+    expect(onJump).toHaveBeenLastCalledWith(0, 'match')
   })
 
   it('asks for unloaded turns once and keeps the shown match as they arrive above', () => {

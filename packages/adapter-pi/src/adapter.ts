@@ -25,7 +25,7 @@ import { preparePiMcpExtension } from './mcp-extension.js'
 export { PI_CAPABILITIES } from './capabilities.js'
 
 type Spawn = typeof spawnCli
-type Events = { event: [DomainEvent]; log: [string] }
+type Events = { event: [DomainEvent]; log: [string]; providerSessionId: [string] }
 
 export type PiAdapterOptions = {
   command: string
@@ -124,6 +124,7 @@ type OpenItem = { item: Item; text: string }
  * but this adapter deliberately consumes only the stable common subset.
  */
 export class PiAdapter extends EventEmitter<Events> {
+  #sessionId: string | undefined
   #processStop: Promise<void> = Promise.resolve()
   readonly #command: string
   readonly #args: string[]
@@ -175,6 +176,16 @@ export class PiAdapter extends EventEmitter<Events> {
     return PI_CAPABILITIES
   }
 
+  /**
+   * Pi's own session id, so the server knows the session Pi saves as this chat's.
+   * It is known once the session starts, before a listener may exist, so a late
+   * listener hears it at once.
+   */
+  onProviderSessionId(listener: (sessionId: string) => void): void {
+    this.on('providerSessionId', listener)
+    if (this.#sessionId) listener(this.#sessionId)
+  }
+
   async startThread(workspacePath: string, options: PiStartOptions = {}): Promise<Thread> {
     if (options.approval === 'auto-review') {
       throw new Error('Pi RPC does not support automatic approval review')
@@ -191,6 +202,10 @@ export class PiAdapter extends EventEmitter<Events> {
     await this.#applyModelOptions()
     const sessionId = state.sessionId || crypto.randomUUID()
     this.#threadId = `pi-${sessionId}`
+    if (state.sessionId) {
+      this.#sessionId = state.sessionId
+      this.emit('providerSessionId', state.sessionId)
+    }
     return {
       id: this.#threadId,
       provider: 'pi',

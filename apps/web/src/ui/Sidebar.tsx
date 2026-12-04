@@ -1547,6 +1547,9 @@ const ProjectRow = memo(function ProjectRow(props: {
                   />
                   <MenuItem
                     title="Delete chats"
+                    disabled={props.project.sessions.some((session) =>
+                      session.id.startsWith('pending:'),
+                    )}
                     icon={<Trash size={14} aria-hidden />}
                     onClick={() => {
                       setConfirming('archive')
@@ -2042,6 +2045,7 @@ function SessionRow(props: {
             ) : null}
             <MenuItem
               title="Delete chat"
+              disabled={props.session.id.startsWith('pending:')}
               icon={<Trash size={14} aria-hidden />}
               className="menu__item--danger"
               onClick={() => {
@@ -2208,6 +2212,7 @@ const ArchivedRow = memo(function ArchivedRow(props: {
             ) : null}
             <MenuItem
               title="Delete chat"
+              disabled={session.id.startsWith('pending:')}
               icon={<Trash size={14} aria-hidden />}
               className="menu__item--danger"
               onClick={() => {

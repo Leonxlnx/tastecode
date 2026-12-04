@@ -38,6 +38,84 @@ const message = (text: string, createdAt = 1): DomainEvent => ({
   },
 })
 
+describe('opening a database without room for new indexes', () => {
+  function missingIndexes(indexes: string[]) {
+    const { store, location } = setup()
+    store.append('thread', message('saved reply'))
+    store.close()
+    stores.splice(stores.indexOf(store), 1)
+    const raw = new DatabaseSync(location)
+    try {
+      for (const index of indexes) raw.exec(`DROP INDEX ${index}`)
+      raw.exec('VACUUM')
+    } finally {
+      raw.close()
+    }
+    return location
+  }
+
+  function withPageLimit(location: string, check: (opened: Store, db: DatabaseSync) => void) {
+    // max_page_count belongs to a connection. Set it before the Store's first startup SQL.
+    const exec = DatabaseSync.prototype.exec
+    const limit = vi.spyOn(DatabaseSync.prototype, 'exec')
+    limit.mockImplementation(function (this: DatabaseSync, sql: string) {
+      if (limit.mock.calls.length === 1) {
+        const pages = this.prepare('PRAGMA page_count').get()!.page_count
+        exec.call(this, `PRAGMA max_page_count = ${pages}`)
+      }
+      return exec.call(this, sql)
+    })
+    let opened: Store | undefined
+    try {
+      opened = new Store(location)
+      check(opened, limit.mock.contexts[0] as DatabaseSync)
+    } finally {
+      const db = limit.mock.contexts[0] as DatabaseSync | undefined
+      limit.mockRestore()
+      if (opened) opened.close()
+      else db?.close()
+    }
+  }
+
+  it('opens saved chats without optional indexes and retries them on the next start', () => {
+    const missing = [
+      'recovery_lifecycles_started_seq',
+      'threads_due_snooze',
+      'subagent_runs_by_thread',
+    ]
+    const location = missingIndexes(missing)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const exists = (db: DatabaseSync, name: string) =>
+      db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = ?").get(name) !==
+      undefined
+    try {
+      withPageLimit(location, (opened, db) => {
+        expect(opened.history('thread').map(({ event }) => event)).toEqual([message('saved reply')])
+        for (const name of missing) expect(exists(db, name)).toBe(false)
+        expect(warn).toHaveBeenCalledTimes(1)
+      })
+      const reopened = new Store(location)
+      stores.push(reopened)
+      const inspect = new DatabaseSync(location)
+      try {
+        for (const name of missing) expect(exists(inspect, name)).toBe(true)
+        expect(warn).toHaveBeenCalledTimes(1)
+      } finally {
+        inspect.close()
+      }
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('requires the unique queued submission index even when the database cannot grow', () => {
+    const location = missingIndexes(['queued_turn_submission_id'])
+    expect(() => withPageLimit(location, () => {})).toThrow(
+      expect.objectContaining({ errcode: 13 }),
+    )
+  })
+})
+
 describe('durable history ownership', () => {
   it('retains distinct direct API connection identities after reopening and sidebar projection', () => {
     const { store, root, location } = setup()
