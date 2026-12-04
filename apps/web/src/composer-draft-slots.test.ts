@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { ComposerDraftSlots } from './composer-draft-slots.js'
 import { upsertComposerDraft, type ComposerDraft } from './composer-drafts.js'
 import { FakeDraftLocks, FakeDraftStorage } from './test-draft-storage.js'
@@ -13,25 +13,22 @@ function profile() {
   let ids = 0
   let clock = 0
   /** Opens a window and waits until it knows what it owns. */
-  const open = async (session = new Map<string, string>()) => {
+  const open = async () => {
     const lock = locks.window()
     const slots = new ComposerDraftSlots({
       storage,
-      session: {
-        getItem: (key) => session.get(key) ?? null,
-        setItem: (key, value) => void session.set(key, value),
-      },
       locks: lock,
       legacyKey: LEGACY_KEY,
       now: () => (clock += 1),
       newId: () => `w${(ids += 1)}`,
+      retryAdoptionMs: 0,
     })
     const drafts = slots.read()
+    slots.claim()
     await new Promise<void>((resolve) => slots.whenReady(resolve))
     return {
       slots,
       drafts,
-      session,
       edit: (key: string, text: string) => upsertComposerDraft(drafts, key, { text }),
       save: () => slots.save(drafts),
       close: () => lock.close(),
@@ -169,7 +166,7 @@ describe('composer draft slots', () => {
     expect(storage.slots()).toEqual({ 'w2/chat': 'newer' })
   })
 
-  it('keeps its own slots over a reload, and gives a duplicated tab an id of its own', async () => {
+  it('shows the draft saved last, whichever window saved it, as the shared value did', async () => {
     const { storage, open } = profile()
     const first = await open()
     const other = await open()
@@ -178,22 +175,80 @@ describe('composer draft slots', () => {
     other.edit('chat', 'theirs, saved later')
     other.save()
 
-    // A reload: the same session storage, the old page's locks gone.
+    // The first window reloads while the other stays open: it shows a copy of the later
+    // save and leaves that slot alone; its own older slot is dropped.
     first.close()
-    const reloaded = await open(first.session)
-    expect(reloaded.texts()).toEqual({ chat: 'mine' })
+    const reloaded = await open()
+    expect(reloaded.texts()).toEqual({ chat: 'theirs, saved later' })
+    expect(storage.slots()).toEqual({ 'w2/chat': 'theirs, saved later' })
     reloaded.edit('chat', 'mine, continued')
     reloaded.save()
     expect(storage.slots()).toEqual({
-      'w1/chat': 'mine, continued',
       'w2/chat': 'theirs, saved later',
+      'w3/chat': 'mine, continued',
     })
+  })
 
-    // A duplicated tab copies the session storage while the original lives.
-    const duplicate = await open(new Map(reloaded.session))
-    duplicate.edit('new', 'from the duplicate')
-    duplicate.save()
-    expect(Object.keys(storage.slots()).sort()).toEqual(['w1/chat', 'w2/chat', 'w3/new'])
+  it('takes the slots of a window that closed later, at a save, and clears what was sent', async () => {
+    const { storage, open } = profile()
+    const first = await open()
+    first.edit('sent', 'sent in the second window')
+    first.edit('kept', 'kept')
+    first.edit('edited', 'old')
+    first.save()
+    const second = await open()
+    second.edit('sent', '')
+    second.edit('edited', 'new')
+    second.save()
+    expect(Object.keys(storage.slots()).sort()).toEqual([
+      'w1/edited',
+      'w1/kept',
+      'w1/sent',
+      'w2/edited',
+    ])
+
+    // The first window goes; the second one's next save notices and owns what it left.
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    first.close()
+    second.save()
+    await vi.waitFor(() =>
+      expect(storage.slots()).toEqual({ 'w1/kept': 'kept', 'w2/edited': 'new' }),
+    )
+    second.edit('kept', 'kept, continued')
+    second.save()
+    expect(storage.slots()).toEqual({ 'w1/kept': 'kept, continued', 'w2/edited': 'new' })
+  })
+
+  it('leaves a slot its closed owner saved after this window read it', async () => {
+    const { storage, open } = profile()
+    const first = await open()
+    first.edit('chat', 'read by the second window')
+    first.save()
+    const second = await open()
+    first.edit('chat', 'typed on after that')
+    first.save()
+    second.edit('chat', '')
+    first.close()
+    second.save()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    second.save()
+    expect(storage.slots()).toEqual({ 'w1/chat': 'typed on after that' })
+  })
+
+  it('takes no lock and writes nothing until it is claimed', async () => {
+    const { storage, locks } = profile()
+    storage.values.set(LEGACY_KEY, JSON.stringify({ a: draft('one') }))
+    const slots = new ComposerDraftSlots({ storage, locks: locks.window(), legacyKey: LEGACY_KEY })
+    const drafts = slots.read()
+    expect([...drafts.keys()]).toEqual(['a'])
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(locks.held).toBe(0)
+    expect(slots.ready).toBe(false)
+    expect(storage.writes).toEqual([])
+    // A save is the mounted app speaking: it starts the claim that an effect would have.
+    expect(slots.save(drafts)).toBe(false)
+    await new Promise<void>((resolve) => slots.whenReady(resolve))
+    expect(locks.held).toBeGreaterThan(0)
   })
 
   it('imports the shared key once and removes it only after its drafts are in slots', async () => {
@@ -214,23 +269,55 @@ describe('composer draft slots', () => {
     expect(storage.removals).toEqual([LEGACY_KEY])
   })
 
-  it('keeps the shared key when a draft of it did not fit, and imports again next time', async () => {
+  it('keeps a draft that did not fit in the shared key, and only that one', async () => {
     const { storage, open } = profile()
-    const legacy = JSON.stringify({ a: draft('one'), big: draft('x'.repeat(500)) })
-    storage.values.set(LEGACY_KEY, legacy)
-    storage.quota = storage.used + 200
+    storage.values.set(
+      LEGACY_KEY,
+      JSON.stringify({ a: draft('one'), big: draft('x'.repeat(500)), gone: draft('cleared') }),
+    )
+    storage.quota = storage.used + 150
     const window = await open()
+    window.edit('gone', '')
     window.save()
+    // The imported draft left the key, so no draft is stored twice and none is lost.
     expect(storage.slots()).toEqual({ 'w1/a': 'one' })
-    expect(storage.getItem(LEGACY_KEY)).toBe(legacy)
+    expect(JSON.parse(storage.getItem(LEGACY_KEY)!)).toEqual({ big: draft('x'.repeat(500)) })
+
+    // Later saves in the same window go on: newer slots are never set back at a start.
+    window.edit('a', 'one, edited')
+    window.save()
+    window.close()
+    const next = await open()
+    expect(next.texts()).toEqual({ a: 'one, edited', big: 'x'.repeat(500) })
     window.close()
 
     storage.quota = Infinity
-    const next = await open()
-    expect(next.texts()).toEqual({ a: 'one', big: 'x'.repeat(500) })
     next.save()
     expect(storage.getItem(LEGACY_KEY)).toBeNull()
-    expect(Object.keys(storage.slots()).sort()).toEqual(['w2/a', 'w2/big'])
+    expect(storage.slots()).toEqual({ 'w1/a': 'one, edited', 'w2/big': 'x'.repeat(500) })
+  })
+
+  it('finishes the import at a later save of the same window', async () => {
+    const { storage, open } = profile()
+    storage.values.set(LEGACY_KEY, JSON.stringify({ big: draft('x'.repeat(500)) }))
+    storage.quota = storage.used + 100
+    const window = await open()
+    window.save()
+    expect(storage.slots()).toEqual({})
+    storage.quota = Infinity
+    window.edit('other', 'typed')
+    window.save()
+    expect(storage.getItem(LEGACY_KEY)).toBeNull()
+    expect(storage.slots()).toEqual({ 'w1/big': 'x'.repeat(500), 'w1/other': 'typed' })
+  })
+
+  it('removes a shared key that holds no draft it can read', async () => {
+    const { storage, open } = profile()
+    storage.values.set(LEGACY_KEY, '{not json')
+    const window = await open()
+    expect(window.texts()).toEqual({})
+    window.save()
+    expect(storage.getItem(LEGACY_KEY)).toBeNull()
   })
 
   it('lets only one of two windows starting together import the shared key', async () => {
@@ -345,6 +432,7 @@ describe('composer draft slots', () => {
       newId: () => 'w1',
     })
     const drafts = slots.read()
+    slots.claim()
     upsertComposerDraft(drafts, 'chat', { text: 'typed at once' })
     expect(slots.ready).toBe(false)
     expect(slots.save(drafts)).toBe(false)
@@ -354,19 +442,31 @@ describe('composer draft slots', () => {
     expect(storage.slots()).toEqual({ 'w1/chat': 'typed at once' })
   })
 
-  it('still saves where the lock manager fails', async () => {
-    const storage = new FakeDraftStorage()
+  it('owns every slot where the lock manager fails, as each window owned the shared value', async () => {
+    const { storage, open } = profile()
+    const before = await open()
+    before.edit('sent', 'left by an earlier window')
+    before.save()
+    storage.values.set(LEGACY_KEY, JSON.stringify({ old: draft('from the shared key') }))
+
     const slots = new ComposerDraftSlots({
       storage,
       locks: { request: () => Promise.reject(new Error('SecurityError')) },
       legacyKey: LEGACY_KEY,
-      newId: () => 'w1',
+      newId: () => 'broken',
     })
     const drafts = slots.read()
+    slots.claim()
     await new Promise<void>((resolve) => slots.whenReady(resolve))
     upsertComposerDraft(drafts, 'chat', { text: 'kept' })
+    // A draft sent here leaves storage, and the shared key is still imported.
+    upsertComposerDraft(drafts, 'sent', { text: '' })
     slots.save(drafts)
-    expect(storage.slots()).toEqual({ 'w1/chat': 'kept' })
+    expect(storage.slots()).toEqual({
+      'broken/chat': 'kept',
+      'broken/old': 'from the shared key',
+    })
+    expect(storage.getItem(LEGACY_KEY)).toBeNull()
   })
 
   it('ignores a slot it cannot read', async () => {

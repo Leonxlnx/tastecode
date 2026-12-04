@@ -306,6 +306,13 @@ export class ThreadController {
     joinComposerDraft(this.#drafts, from, to)
     this.#saveDraftsSoon()
   }
+  /**
+   * Lets the draft slots take ownership. For the mounted app only: a controller React
+   * built and discarded in a doubled render must not hold a window's locks.
+   */
+  claimDrafts(): void {
+    if (this.draftStorage instanceof ComposerDraftSlots) this.draftStorage.claim()
+  }
   flushDrafts(): void {
     if (this.#draftSave === undefined) return
     clearTimeout(this.#draftSave)
@@ -353,7 +360,10 @@ export class ThreadController {
   }
   #writeDraftSlots(slots: ComposerDraftSlots): void {
     // Until the slots know what this window owns, nothing can be written; they call back.
-    if (!slots.ready) return
+    if (!slots.ready) {
+      slots.claim()
+      return
+    }
     const companion = this.#draftCompanion
     if (!companion) {
       slots.save(this.#drafts)

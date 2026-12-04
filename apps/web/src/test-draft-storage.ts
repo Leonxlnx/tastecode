@@ -49,12 +49,18 @@ export class FakeDraftStorage {
 /** Web Locks shared by the windows of one profile. A window's locks go when it closes. */
 export class FakeDraftLocks {
   readonly #held = new Map<string, object>()
+  /** How many locks are held, whoever holds them. */
+  get held(): number {
+    return this.#held.size
+  }
   window(): DraftSlotLocks & { close(): void } {
     const self = {}
+    let closed = false
     return {
       request: async (name, _options, callback) => {
-        // The real API never answers in the caller's task.
+        // The real API never answers in the caller's task, and never answers a page that is gone.
         await Promise.resolve()
+        if (closed) return new Promise(() => undefined)
         if (this.#held.has(name)) return callback(null)
         this.#held.set(name, self)
         try {
@@ -64,6 +70,7 @@ export class FakeDraftLocks {
         }
       },
       close: () => {
+        closed = true
         for (const [name, holder] of this.#held) if (holder === self) this.#held.delete(name)
       },
     }

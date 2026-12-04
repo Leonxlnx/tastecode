@@ -1631,7 +1631,6 @@ describe('web client', () => {
       expect(composer().value).toBe('Half')
     } finally {
       Reflect.deleteProperty(navigator, 'locks')
-      sessionStorage.removeItem('harness.composerDrafts.owner')
     }
   })
 

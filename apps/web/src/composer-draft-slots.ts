@@ -2,11 +2,9 @@ import { parseComposerDraft, parseComposerDrafts, type ComposerDraft } from './c
 
 /** Every slot is `SLOT_ROOT<owner>/<draft key>`. An owner id holds no `/`; a draft key may. */
 const SLOT_ROOT = 'harness.composerDrafts.v2/'
-/** In sessionStorage, so a reload keeps the window's id and with it its slots. */
-const OWNER_KEY = 'harness.composerDrafts.owner'
 const MIGRATION_LOCK = 'harness.composerDrafts.migration'
-/** A reloading window's locks may be released a moment after its next page asks for them. */
-const ADOPTION_RETRY_MS = 1_000
+/** How often a save looks again whether a window that was open at the start has gone. */
+const ADOPTION_RETRY_MS = 5_000
 
 export type DraftSlotStorage = Pick<
   Storage,
@@ -22,13 +20,12 @@ export type DraftSlotLocks = {
 }
 export type DraftSlotOptions = {
   storage: DraftSlotStorage
-  /** Remembers the window's id across a reload. */
-  session?: Pick<Storage, 'getItem' | 'setItem'> | undefined
   locks: DraftSlotLocks
   /** The one key every window used to share; imported once, then removed. */
   legacyKey: string
   now?: (() => number) | undefined
   newId?: (() => string) | undefined
+  retryAdoptionMs?: number | undefined
 }
 
 type Slot = {
@@ -41,65 +38,72 @@ type Slot = {
 }
 type Change = { key: string; draft: ComposerDraft; raw: string; growth: number }
 
+const restorable = (key: string) => !key.startsWith('pending:')
 const slotValue = (savedAt: number, json: string) => `{"savedAt":${savedAt},"draft":${json}}`
 /** Whether a slot's value holds this draft, whenever it was saved. */
 const holds = (raw: string, json: string) =>
   raw.length > json.length && raw.endsWith(`,"draft":${json}}`)
 
-const restorable = (key: string) => !key.startsWith('pending:')
-
 /**
  * Composer drafts in localStorage, one slot per draft under the window that owns it.
  *
  * The drafts used to be one JSON value under one key. Every save serialized all of them
- * (18 ms with many or large drafts, 300 ms after each pause in typing), and two windows
- * each wrote their whole copy over the other's. Here a save writes only the slots whose
- * draft changed, and a window writes and removes only slots it owns.
+ * (14 to 18 ms with many or large drafts, 300 ms after each pause in typing), and two
+ * windows each wrote their whole copy over the other's. Here a save writes only the slots
+ * whose draft changed, and a window writes and removes only slots it owns.
  *
  * Ownership is a Web Lock named after the owner id, held until the window goes away;
- * the browser releases it then, also after a crash. At start a window takes the locks
- * that are free (windows that were closed) and owns their slots in place from then on.
- * The slots of a window that is still open stay that window's: this one shows a copy,
- * as it showed the shared value before, and never writes or removes them. A draft it
- * changes gets a slot of its own.
+ * the browser releases it then, also after a crash. A window takes the locks that are
+ * free (windows that were closed) and owns their slots in place from then on. The slots
+ * of a window that is still open stay that window's: this one shows a copy, as it showed
+ * the shared value before, and never writes or removes them. A draft it changes gets a
+ * slot of its own. Of two slots for one draft the one saved last counts, as the last
+ * write of the shared value did.
  *
  * Reading is synchronous, because the composer needs its draft for the first render.
- * Locks are not, so ownership settles a moment later and saving waits for it.
+ * Locks are not, so ownership settles a moment after `claim` and saving waits for it.
  */
 export class ComposerDraftSlots {
   readonly #storage: DraftSlotStorage
-  readonly #session: DraftSlotOptions['session']
   readonly #locks: DraftSlotLocks
   readonly #legacyKey: string
   readonly #now: () => number
   readonly #newId: () => string
+  readonly #retryAdoptionMs: number
   #owner: string
   /** Owner ids whose lock this window holds: its own and those of closed windows. */
   readonly #held = new Set<string>()
+  /** The lock manager refuses to work, so no window can show that it is open. */
+  #lockless = false
   /** The slots in storage as this window last read or wrote them, by storage key. */
   readonly #slots = new Map<string, Slot>()
   /** Per draft, the object storage holds for it: unchanged while memory holds the same one. */
   readonly #stored = new Map<string, ComposerDraft>()
   /** Per draft, the storage key of the slot this window owns for it. */
   readonly #own = new Map<string, string>()
-  /** The shared key's value and drafts as read at start, until the import is settled. */
-  #legacy: { raw: string; keys: string[] } | undefined
-  /** Releases the migration lock once the imported drafts are in slots, or could not be. */
+  /** The shared key's value and drafts, while some of them are not in a slot yet. */
+  #legacy: { raw: string; drafts: Map<string, ComposerDraft> } | undefined
+  /** Set while this window imports the shared key; releases the migration lock. */
   #finishImport: (() => void) | undefined
+  #claimed = false
   #ready = false
   #whenReady: Array<() => void> = []
+  /** Some slot read at the start belongs to a window that was still open when last asked. */
+  #othersOpen = false
+  #adopting = false
+  #adoptedAt = 0
 
   constructor(options: DraftSlotOptions) {
     this.#storage = options.storage
-    this.#session = options.session
     this.#locks = options.locks
     this.#legacyKey = options.legacyKey
     this.#now = options.now ?? Date.now
     this.#newId = options.newId ?? (() => crypto.randomUUID())
-    this.#owner = this.#sessionOwner() ?? this.#newId()
+    this.#retryAdoptionMs = options.retryAdoptionMs ?? ADOPTION_RETRY_MS
+    this.#owner = this.#newId()
   }
 
-  /** True once this window knows which slots it owns. `save` does nothing before. */
+  /** True once this window knows which slots it owns. `save` writes nothing before. */
   get ready(): boolean {
     return this.#ready
   }
@@ -111,8 +115,9 @@ export class ComposerDraftSlots {
   }
 
   /**
-   * The drafts to start with: this window's own (a reload), else the last saved of any
-   * window, and whatever the old shared key still holds. Call once.
+   * The drafts to start with: the last saved of any window, and whatever the old shared
+   * key still holds. Takes nothing and writes nothing, so a caller React discards after
+   * a doubled render leaves no trace.
    */
   read(): Map<string, ComposerDraft> {
     const drafts = new Map<string, ComposerDraft>()
@@ -121,21 +126,30 @@ export class ComposerDraftSlots {
       const shown = new Map<string, Slot>()
       for (const slot of this.#slots.values()) {
         const current = shown.get(slot.draftKey)
-        if (!current || this.#outranks(slot, current)) shown.set(slot.draftKey, slot)
+        if (!current || slot.savedAt > current.savedAt) shown.set(slot.draftKey, slot)
       }
       for (const [key, slot] of shown) drafts.set(key, slot.draft)
-      // An older build wrote the shared key after the slots existed, or the import was cut
-      // short before removing it: either way it is what was saved last.
+      // What the shared key still holds is not in a slot yet: the import moves a draft
+      // out of it once its slot is written. An older build may also have written it since.
       const raw = this.#storage.getItem(this.#legacyKey)
       const legacy = parseComposerDrafts(raw)
       for (const [key, draft] of legacy) drafts.set(key, draft)
-      if (raw) this.#legacy = { raw, keys: [...legacy.keys()] }
+      if (raw) this.#legacy = { raw, drafts: legacy }
     } catch {
       // With site data blocked every access throws; the window then starts without drafts.
     }
     for (const [key, draft] of drafts) this.#stored.set(key, draft)
-    void this.#claim()
     return drafts
+  }
+
+  /**
+   * Starts taking ownership: this window's id, the slots of closed windows, the shared
+   * key. Call it from the mounted app, after `read`; calling it again does nothing.
+   */
+  claim(): void {
+    if (this.#claimed) return
+    this.#claimed = true
+    void this.#claim()
   }
 
   /**
@@ -157,7 +171,11 @@ export class ComposerDraftSlots {
     together: (key: string) => boolean = () => false,
     skip: (key: string) => boolean = () => false,
   ): boolean {
-    if (!this.#ready) return false
+    if (!this.#ready) {
+      // Whoever saves is the mounted app; `whenReady` brings it back.
+      this.claim()
+      return false
+    }
     const gone: string[] = []
     for (const key of this.#stored.keys()) {
       if (!skip(key) && !(restorable(key) && drafts.has(key))) gone.push(key)
@@ -190,7 +208,8 @@ export class ComposerDraftSlots {
     for (const change of changed) {
       if (!together(change.key) && change.growth > 0) this.#write(change, savedAt)
     }
-    this.#settleImport(drafts)
+    this.#continueImport(drafts)
+    this.#adoptAgain()
     return saved
   }
 
@@ -208,36 +227,31 @@ export class ComposerDraftSlots {
           : { storageKey, raw: this.#slots.get(storageKey)?.raw ?? null },
       )
     }
-    try {
+    const all = (): boolean => {
       for (const key of gone) {
         keep(key)
-        if (!this.#remove(key)) throw new Error('storage kept the slot')
+        if (!this.#remove(key)) return false
       }
       for (const change of changed) {
         keep(change.key)
-        if (!this.#write(change, savedAt)) throw new Error('storage refused the slot')
+        if (!this.#write(change, savedAt)) return false
       }
       return true
-    } catch {
-      // Back to the pair that matched: the last one touched first.
-      for (const { storageKey, raw } of before.reverse()) {
-        try {
-          if (raw === null) this.#storage.removeItem(storageKey)
-          else this.#storage.setItem(storageKey, raw)
-        } catch {
-          // The saved version fitted a moment ago; nothing more can be done here.
-        }
-      }
-      for (const [map, copy] of [
-        [this.#slots, records],
-        [this.#own, own],
-        [this.#stored, stored],
-      ] as Array<[Map<string, unknown>, Map<string, unknown>]>) {
-        map.clear()
-        for (const [key, value] of copy) map.set(key, value)
-      }
-      return false
     }
+    if (all()) return true
+    // Back to the pair that matched: the last one touched first.
+    for (const { storageKey, raw } of before.reverse()) {
+      try {
+        if (raw === null) this.#storage.removeItem(storageKey)
+        else this.#storage.setItem(storageKey, raw)
+      } catch {
+        // The saved version fitted a moment ago; nothing more can be done here.
+      }
+    }
+    restore(this.#slots, records)
+    restore(this.#own, own)
+    restore(this.#stored, stored)
+    return false
   }
 
   #slotKey(draftKey: string): string {
@@ -279,14 +293,6 @@ export class ComposerDraftSlots {
     return true
   }
 
-  #sessionOwner(): string | undefined {
-    try {
-      return this.#session?.getItem(OWNER_KEY) || undefined
-    } catch {
-      return undefined
-    }
-  }
-
   #readSlots(): void {
     const keys: string[] = []
     for (let index = 0; index < this.#storage.length; index += 1) {
@@ -297,26 +303,22 @@ export class ComposerDraftSlots {
       const split = storageKey.indexOf('/', SLOT_ROOT.length)
       const raw = this.#storage.getItem(storageKey)
       const parsed = split > SLOT_ROOT.length && raw ? parseSlot(raw) : undefined
-      if (!parsed) continue
+      if (!raw || !parsed) continue
       this.#slots.set(storageKey, {
         owner: storageKey.slice(SLOT_ROOT.length, split),
         draftKey: storageKey.slice(split + 1),
         savedAt: parsed.savedAt,
-        raw: raw!,
+        raw,
         draft: parsed.draft,
       })
     }
   }
 
-  /** Of two slots for one draft: this window's own, else the one saved last. */
-  #outranks(slot: Slot, other: Slot): boolean {
-    if ((slot.owner === this.#owner) !== (other.owner === this.#owner))
-      return slot.owner === this.#owner
-    return slot.savedAt > other.savedAt
-  }
-
-  /** Resolves true when this window now holds the lock, until it goes away. */
-  #hold(name: string, whenUnknown: boolean): Promise<boolean> {
+  /**
+   * Asks for a lock without waiting for it. True: this window holds it until it goes
+   * away. False: another window does. Undefined: the lock manager did not answer.
+   */
+  #hold(name: string): Promise<boolean | undefined> {
     return new Promise((resolve) => {
       try {
         this.#locks
@@ -325,25 +327,27 @@ export class ComposerDraftSlots {
             // Never settles: the browser releases the lock with the window.
             if (lock) return new Promise<void>(() => undefined)
           })
-          .catch(() => resolve(whenUnknown))
+          .catch(() => resolve(undefined))
       } catch {
-        resolve(whenUnknown)
+        resolve(undefined)
       }
     })
   }
 
   async #claim(): Promise<void> {
     try {
-      // A reload keeps its id. A duplicated tab copied it, finds the lock taken by the
-      // original, and takes a new one. Without working locks the window still has to save.
-      while (!(await this.#hold(this.#owner, true))) this.#owner = this.#newId()
-      this.#held.add(this.#owner)
-      try {
-        this.#session?.setItem(OWNER_KEY, this.#owner)
-      } catch {
-        // The id then lasts until the reload, and the next start adopts its slots.
+      let held = await this.#hold(this.#owner)
+      while (held === false) {
+        this.#owner = this.#newId()
+        held = await this.#hold(this.#owner)
       }
-      if (await this.#adopt()) setTimeout(() => void this.#adopt(true), ADOPTION_RETRY_MS)
+      // Without a working lock manager every window owns every slot, as each wrote the
+      // whole shared value before: the window still has to save, and a draft it sent
+      // must not come back from a slot nobody may remove.
+      this.#lockless = held === undefined
+      this.#held.add(this.#owner)
+      this.#othersOpen = await this.#adopt(false)
+      this.#adoptedAt = Date.now()
       await this.#import()
     } finally {
       this.#ready = true
@@ -353,22 +357,22 @@ export class ComposerDraftSlots {
 
   /**
    * Takes the slots of every window that is gone. Returns whether some owner still
-   * holds its lock, which a window that is open does for as long as it lives. `late`
-   * is the second look: an owner that went since the start may have saved after this
+   * holds its lock, which a window that is open does for as long as it lives. `again`
+   * is a later look: an owner that went since the start may have saved after this
    * window read its slots, and such a slot is left for the next start.
    */
-  async #adopt(late = false): Promise<boolean> {
-    let live = false
+  async #adopt(again: boolean): Promise<boolean> {
+    let open = false
     const owners = new Set([...this.#slots.values()].map((slot) => slot.owner))
     for (const owner of owners) {
       if (this.#held.has(owner)) continue
-      if (await this.#hold(owner, false)) this.#held.add(owner)
-      else live = true
+      if (this.#lockless || (await this.#hold(owner)) === true) this.#held.add(owner)
+      else open = true
     }
     for (const [storageKey, slot] of this.#slots) {
       if (!this.#held.has(slot.owner) || this.#own.get(slot.draftKey) === storageKey) continue
       try {
-        if (late && this.#storage.getItem(storageKey) !== slot.raw) continue
+        if (again && this.#storage.getItem(storageKey) !== slot.raw) continue
         // The slot whose draft this window started with is the one it keeps writing. Any
         // other one it owns lost to a newer save, or its draft was changed or cleared here
         // since; left in storage it would come back on a later start.
@@ -382,13 +386,31 @@ export class ComposerDraftSlots {
         // It stays for the next start to settle.
       }
     }
-    return live
+    return open
   }
 
   /**
-   * The old shared key becomes this window's drafts, once, under a lock so two windows
-   * starting together do not both import it. The key is removed only after the save that
-   * follows has every one of its drafts in a slot.
+   * A window that was open at the start may have closed, and a reloaded window's old
+   * locks may have been released a moment after its new page asked for them. Their slots
+   * are taken at a later save, so a draft sent here does not come back from one of them.
+   */
+  #adoptAgain(): void {
+    if (!this.#othersOpen || this.#adopting) return
+    if (Date.now() - this.#adoptedAt < this.#retryAdoptionMs) return
+    this.#adopting = true
+    void this.#adopt(true)
+      .then((open) => {
+        this.#othersOpen = open
+      })
+      .finally(() => {
+        this.#adopting = false
+        this.#adoptedAt = Date.now()
+      })
+  }
+
+  /**
+   * The old shared key becomes this window's drafts, under a lock so two windows starting
+   * together do not both import it. The saves that follow move its drafts into slots.
    */
   #import(): Promise<void> {
     const legacy = this.#legacy
@@ -402,20 +424,28 @@ export class ComposerDraftSlots {
           // Unreadable now: the next start tries again.
         }
         if (!lock || current !== legacy.raw) {
+          // Another window imports it, or already has: here its drafts stay copies.
           this.#legacy = undefined
           resolve()
           return
         }
         // No longer a copy of what another window saved: these are written as its own.
-        for (const key of legacy.keys) this.#stored.delete(key)
+        for (const key of legacy.drafts.keys()) this.#stored.delete(key)
         const done = new Promise<void>((release) => {
           this.#finishImport = release
         })
         resolve()
         return done
       }
+      if (this.#lockless) {
+        void start(true)
+        return
+      }
       try {
-        this.#locks.request(MIGRATION_LOCK, { ifAvailable: true }, start).catch(() => resolve())
+        this.#locks.request(MIGRATION_LOCK, { ifAvailable: true }, start).catch(() => {
+          this.#legacy = undefined
+          resolve()
+        })
       } catch {
         this.#legacy = undefined
         resolve()
@@ -423,26 +453,47 @@ export class ComposerDraftSlots {
     })
   }
 
-  #settleImport(drafts: ReadonlyMap<string, ComposerDraft>): void {
+  /**
+   * After a save: a draft of the shared key that is in a slot now, or that the user
+   * cleared, leaves the key; the key goes with its last draft. A draft storage refused
+   * stays in the key with its saved version until a later save gets it into a slot.
+   * Leaving the whole key until all fitted would keep two copies of every draft, and at
+   * the next start the key's old versions would count over newer slots.
+   */
+  #continueImport(drafts: ReadonlyMap<string, ComposerDraft>): void {
     const legacy = this.#legacy
-    const finish = this.#finishImport
-    if (!legacy || !finish) return
-    this.#legacy = undefined
-    this.#finishImport = undefined
-    try {
-      // A draft the user cleared since needs no slot; one storage refused keeps the key,
-      // so the next start imports it again.
-      const kept = legacy.keys.every(
-        (key) => !drafts.has(key) || !restorable(key) || this.#stored.get(key) === drafts.get(key),
-      )
-      if (kept && this.#storage.getItem(this.#legacyKey) === legacy.raw)
-        this.#storage.removeItem(this.#legacyKey)
-    } catch {
-      // The key stays, and with it the next start's import.
-    } finally {
-      finish()
+    if (!legacy || !this.#finishImport) return
+    const left = new Map<string, ComposerDraft>()
+    for (const [key, saved] of legacy.drafts) {
+      // Adoption removed any older slot of these drafts, so a slot means: written since.
+      if (restorable(key) && drafts.has(key) && !this.#own.has(key)) left.set(key, saved)
     }
+    if (left.size > 0 && left.size === legacy.drafts.size) return
+    try {
+      if (this.#storage.getItem(this.#legacyKey) !== legacy.raw) {
+        // An older build wrote it meanwhile; the next start reads what it holds then.
+        left.clear()
+      } else if (left.size === 0) {
+        this.#storage.removeItem(this.#legacyKey)
+      } else {
+        const raw = JSON.stringify(Object.fromEntries(left))
+        this.#storage.setItem(this.#legacyKey, raw)
+        this.#legacy = { raw, drafts: left }
+      }
+    } catch {
+      // The key stays as it is; the next save or start settles it.
+      return
+    }
+    if (left.size > 0) return
+    this.#legacy = undefined
+    this.#finishImport()
+    this.#finishImport = undefined
   }
+}
+
+function restore<Key, Value>(map: Map<Key, Value>, from: ReadonlyMap<Key, Value>): void {
+  map.clear()
+  for (const [key, value] of from) map.set(key, value)
 }
 
 function parseSlot(raw: string): { savedAt: number; draft: ComposerDraft } | undefined {
@@ -466,12 +517,7 @@ export function openComposerDraftSlots(legacyKey: string): ComposerDraftSlots | 
   try {
     const locks = globalThis.navigator?.locks
     if (!locks) return undefined
-    return new ComposerDraftSlots({
-      storage: globalThis.localStorage,
-      session: globalThis.sessionStorage,
-      locks,
-      legacyKey,
-    })
+    return new ComposerDraftSlots({ storage: globalThis.localStorage, locks, legacyKey })
   } catch {
     return undefined
   }

@@ -2191,6 +2191,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const activePathRef = useRef(activePath)
   activePathRef.current = activePath
   useEffect(() => {
+    threadController.claimDrafts()
     const flushDrafts = () => threadController.flushDrafts()
     window.addEventListener('pagehide', flushDrafts)
     return () => {

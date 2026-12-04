@@ -1248,6 +1248,7 @@ describe('ThreadController drafts in slots', () => {
       newId: () => 'w1',
     })
     const controller = new ThreadController(new TestTransport(), slots)
+    controller.claimDrafts()
     await new Promise<void>((resolve) => slots.whenReady(resolve))
     return { controller, storage, slots }
   }
@@ -1281,6 +1282,7 @@ describe('ThreadController drafts in slots', () => {
       newId: () => 'w0',
     })
     const before = new ThreadController(new TestTransport(), slots)
+    before.claimDrafts()
     await new Promise<void>((resolve) => slots.whenReady(resolve))
     before.editDraft('chat', { text: 'unsent' })
     before.editDraft('pending:1', { text: 'never restored' })
@@ -1317,11 +1319,34 @@ describe('ThreadController drafts in slots', () => {
     })
     const controller = new ThreadController(new TestTransport(), slots)
     controller.editDraft('chat', { text: 'typed at once' })
-    // The window closes at once: nothing can be written yet, and nothing is lost later.
+    // The save that could not write asks for ownership itself.
     controller.flushDrafts()
     expect(storage.writes).toEqual([])
     await new Promise<void>((resolve) => slots.whenReady(resolve))
     expect(storage.slots()).toEqual({ 'w1/chat': 'typed at once' })
+  })
+
+  it('takes no lock and writes nothing for a controller that is built and discarded', async () => {
+    const storage = new FakeDraftStorage()
+    const locks = new FakeDraftLocks()
+    storage.values.set(
+      LEGACY_KEY,
+      JSON.stringify({ chat: { text: 'from before', attachments: [], resources: [] } }),
+    )
+    const make = () =>
+      new ThreadController(
+        new TestTransport(),
+        new ComposerDraftSlots({ storage, locks: locks.window(), legacyKey: LEGACY_KEY }),
+      )
+    // React StrictMode runs the state initializer twice and keeps one result.
+    const discarded = make()
+    const kept = make()
+    kept.claimDrafts()
+    await vi.waitFor(() => expect(storage.getItem(LEGACY_KEY)).toBeNull())
+    expect(discarded.draft('chat').text).toBe('from before')
+    // Its own id, and the migration lock given back.
+    await vi.waitFor(() => expect(locks.held).toBe(1))
+    expect(Object.values(storage.slots())).toEqual(['from before'])
   })
 
   it('saves a companion value and its drafts together or not at all', async () => {
