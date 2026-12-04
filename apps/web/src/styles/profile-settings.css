@@ -10,14 +10,18 @@
   initial-value: 96px;
 }
 
+/* The coin and the name share a card, as the prompt bar holds what you type. */
 .profile__stage {
-  --seal: 96px;
+  --seal: 84px;
   /* The rim with its beads, in step with the face so a smaller coin keeps
      its proportions. */
   --rim: calc(var(--seal) / 16);
   display: flex;
   align-items: center;
-  gap: 24px;
+  gap: 20px;
+  padding: 18px 20px;
+  background: var(--set-card);
+  border-radius: var(--set-radius);
   transition: --seal var(--dur-slow) var(--ease-out);
 }
 
@@ -52,10 +56,10 @@
   color: var(--text);
   caret-color: var(--text);
   font-family: inherit;
-  font-size: var(--t-xl);
-  font-weight: 500;
-  letter-spacing: -0.018em;
-  line-height: 1.25;
+  font-size: var(--t-lg);
+  font-weight: 550;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
   outline: none;
 }
 
@@ -68,14 +72,14 @@
 .profile__actions {
   display: flex;
   margin: 0;
-  font-size: var(--t-sm);
+  font-size: var(--set-fine);
   line-height: 1.4;
 }
 
 .profile__facts {
   align-items: baseline;
   gap: 6px;
-  margin-top: 4px;
+  margin-top: 1px;
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
@@ -87,8 +91,8 @@
 .profile__actions {
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  margin-top: 12px;
+  gap: 2px;
+  margin-top: 10px;
 }
 
 /* A quiet button's label sits flush with the name above it. */
@@ -211,7 +215,7 @@
 }
 
 .profile-coin__face {
-  background: var(--bg);
+  background: var(--set-card, var(--bg));
   border: 1px solid var(--line-strong);
   backface-visibility: hidden;
   transform: translateZ(calc(var(--thickness) / 2));
@@ -438,7 +442,8 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px 24px;
   max-width: 560px;
-  margin-top: 24px;
+  margin-top: 20px;
+  padding: 0 var(--set-inset);
 }
 
 .seal-note {
@@ -576,76 +581,104 @@ p.seal-note {
 }
 
 /* ---------- sections ----------
-   What follows the identity: open sections with the Usage page's 15 px
-   title, a note under it and quiet actions on the title's line. */
+   What follows the identity: sections with the settings heading over a card,
+   a note beside the heading and quiet actions on its line. */
 
 .profile-section {
   min-width: 0;
-  margin-top: 40px;
+  margin-top: 28px;
 }
 
 .profile-section__head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
-  margin: 0 0 14px;
+  min-height: 20px;
+  margin: 0 0 8px;
+  padding: 0 var(--set-inset);
 }
 
 .profile-section__heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 10px;
   min-width: 0;
 }
 
 .profile-section__title {
   margin: 0;
-  color: var(--text);
-  font-size: var(--t-lg);
-  font-weight: 550;
-  line-height: 1.3;
+  color: var(--text-3);
+  font-size: var(--t-xs);
+  font-weight: 500;
+  line-height: 20px;
 }
 
 .profile-section__note {
-  margin: 2px 0 0;
+  margin: 0;
   color: var(--text-3);
-  font-size: var(--t-sm);
+  font-size: var(--set-fine);
   font-variant-numeric: tabular-nums;
-  line-height: 1.45;
+  line-height: 20px;
 }
 
-/* Centred on the title's line, so the 28px buttons do not push the note down. */
+.profile-section__title + .profile-section__note::before {
+  margin-right: 10px;
+  content: '·';
+}
+
+/* Centred on the heading's line, so the 26px buttons do not grow it. */
 .profile-section__actions {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 4px;
-  margin-block: -4px;
+  gap: 2px;
+  margin-block: -3px;
 }
 
-/* The last quiet action ends flush with the rows' right edge: a label by its
-   padding, an icon by the inset of its square. */
+/* The last quiet action ends on the card's text edge: a label by its padding,
+   an icon by the inset of its square. */
 .profile-section__actions > .set-button--quiet:last-child {
   margin-inline-end: -10px;
 }
 
 .profile-section__actions > .set-button--quiet.set-button--icon:last-child {
-  margin-inline-end: -7px;
+  margin-inline-end: -6px;
+}
+
+.profile-section__actions > .set-button {
+  font-size: var(--set-fine);
 }
 
 .profile-activity.is-refreshing .profile-activity__refresh svg {
   animation: spin 0.9s linear infinite;
 }
 
-/* Accounts: leader rows, the provider's mark beside its name and the plan at
-   the far edge, as the Usage page lists providers. */
+/* Accounts: one card of rows, the provider's mark beside its name and the
+   plan at the far edge, as the Usage page lists providers. */
 .profile-accounts__provider {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
 }
 
 .profile-accounts__provider svg {
   flex: none;
   color: var(--text-2);
+}
+
+.settings .profile-accounts .set-row {
+  min-height: 36px;
+  padding-block: 5px;
+  background-image: none;
+}
+
+/* Local activity: the year on one card. */
+.settings .profile-activity__plot {
+  padding: 14px var(--set-inset) 8px;
+  background: var(--set-card);
+  border-radius: var(--set-radius);
 }
 
 .profile-accounts__state {

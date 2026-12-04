@@ -15,6 +15,7 @@ import {
   AccountRuntimeSettingSchema,
   ApprovalModeSchema,
   BackgroundModelPreferenceSchema,
+  ComposerDefaultsSchema,
   DEFAULT_ACCOUNT_ID,
   DiffDecisionSchema,
   DomainEventSchema,
@@ -29,6 +30,7 @@ import type {
   AccountRuntimeSetting,
   ApprovalMode,
   BackgroundModelPreference,
+  ComposerDefaults,
   DiffDecision,
   DomainEvent,
   Item,
@@ -78,6 +80,7 @@ const SIMULATOR_SETTINGS_SETTING = 'simulator-settings'
 /** The model picker's hidden choice keys, as the desktop resolves them. */
 const HIDDEN_MODELS_SETTING = 'hidden-models'
 const PROVIDER_ROSTER_SETTING = 'provider-roster'
+const COMPOSER_DEFAULTS_SETTING = 'composer-defaults'
 const SUBAGENT_OTHER_PROVIDERS_SETTING = 'subagent-other-providers'
 /** Written only once the user turns the taste profile off or back on; absent counts as on. */
 const TASTE_PROFILE_SETTING = 'taste-profile'
@@ -2036,6 +2039,23 @@ export class Store {
    * An imported chat that moved to another provider runs a session of its own
    * since, so it counts as native too.
    */
+  /**
+   * Imported chats of this provider that now run on a session of their own: a
+   * provider that cannot reopen a saved session continued the chat in a new one.
+   */
+  movedProviderThreads(provider: ProviderId): StoredThread[] {
+    return sqliteRows<ThreadRow>(
+      this.#db.prepare(
+        `SELECT * FROM threads WHERE provider = ? AND id LIKE 'external:%'
+           AND provider_session_id IS NOT NULL`,
+      ),
+      provider,
+    ).flatMap((row) => {
+      const thread = toThread(row)
+      return thread ? [thread] : []
+    })
+  }
+
   nativeProviderThreads(provider: ProviderId): StoredThread[] {
     return sqliteRows<ThreadRow>(
       this.#db.prepare(
@@ -2768,6 +2788,21 @@ export class Store {
 
   setProviderRoster(keys: readonly string[]): void {
     this.#writeAppSetting.run(PROVIDER_ROSTER_SETTING, JSON.stringify(keys))
+  }
+
+  /** The desktop's latest new-chat model and permission; null until a desktop saved one. */
+  composerDefaults(): ComposerDefaults | null {
+    const value = sqliteRow<StringValueRow>(this.#readAppSetting, COMPOSER_DEFAULTS_SETTING)?.value
+    if (value === undefined) return null
+    try {
+      return ComposerDefaultsSchema.nullable().catch(null).parse(JSON.parse(value))
+    } catch {
+      return null
+    }
+  }
+
+  setComposerDefaults(defaults: ComposerDefaults): void {
+    this.#writeAppSetting.run(COMPOSER_DEFAULTS_SETTING, JSON.stringify(defaults))
   }
 
   /** The last good model list per source, as `ModelListCache` serialized it. */

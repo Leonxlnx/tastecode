@@ -166,7 +166,7 @@
    as a quieter heading over its own limits, at the space between rows. */
 .account-menu__provider {
   display: grid;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -549,7 +549,9 @@
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 5px;
+  /* The chevron (12px) and this gap put account names on the provider name's
+     edge, past its 13px mark and 6px gap. */
+  gap: 7px;
   min-width: 0;
   /* The hover wash reaches past the text without moving it. */
   margin: -3px -5px;
@@ -587,11 +589,45 @@ button.account-menu__account-line:focus-visible {
   width: 12px;
   height: 12px;
   color: var(--text-3);
-  transition: rotate var(--dur-fast) var(--ease-out);
+  /* At rest the names and bars carry the list; the chevron shows where the
+     pointer or focus is, and stays on a line that is open. */
+  opacity: 0;
+  transition:
+    rotate var(--dur-fast) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out);
+}
+
+.account-menu__account-line:is(:hover, :focus-visible, [aria-expanded='true'])
+  > .account-menu__chevron {
+  opacity: 1;
 }
 
 .account-menu__account-line[aria-expanded='true'] > .account-menu__chevron {
   rotate: 90deg;
+}
+
+/* A provider with one account is its own line: mark and name lead, the chevron
+   follows the name, and nothing hangs in the mark's column. */
+.account-menu__account-line.is-provider {
+  padding-left: 5px;
+}
+
+.account-menu__account-line.is-provider > .account-menu__provider-name {
+  flex: 0 1 auto;
+}
+
+.account-menu__account-line.is-provider > .account-menu__chevron {
+  margin-left: -4px;
+}
+
+.account-menu__provider-account {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .account-menu__account-name {
@@ -624,18 +660,20 @@ button.account-menu__account-line:focus-visible {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 6px;
+  /* Wider than a bar's gap to its number, so each number stays with its bar. */
+  gap: 10px;
   margin-left: auto;
 }
 
 .account-menu__glance-item {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
 }
 
+/* Wide enough for "100%", so every bar starts on the same column. */
 .account-menu__account-value {
-  min-width: 2.4em;
+  min-width: 2.9em;
   color: var(--text);
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -644,7 +682,7 @@ button.account-menu__account-line:focus-visible {
 
 /* A count or balance has no gauge; its text takes the gauge's room too. */
 .account-menu__account-value.is-text {
-  min-width: calc(2.4em + 40px);
+  min-width: calc(2.9em + 38px);
 }
 
 .account-menu__account-gauge {
@@ -689,17 +727,16 @@ button.account-menu__account-line:focus-visible {
   background: var(--text-2);
 }
 
-/* A provider's accounts summed into one pool: one line on a slightly raised
-   wash above them, so it reads as their summary rather than one more account. */
+/* A provider's accounts summed into one pool: the first line under the
+   provider, on the accounts' edge, in full ink so it reads as their total.
+   No wash: inside the well a second wash looked like a selected row. */
 .account-menu__pool {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  margin: 0 -5px;
-  padding: 4px 5px;
-  border-radius: var(--r-sm);
-  background: color-mix(in srgb, var(--text) 4%, transparent);
+  min-height: 18px;
+  padding-left: 19px;
 }
 
 .account-menu__pool-name {

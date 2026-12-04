@@ -3,6 +3,7 @@ import {
   type ApprovalMode,
   type BackgroundModelPreference,
   type ChannelName,
+  type ComposerDefaults,
   type DataOf,
   type DomainEvent,
   type Item,
@@ -158,6 +159,7 @@ export class DemoServer {
   #designs = new Map<string, DemoTasteNotes>()
   #hiddenModels: string[] = []
   #roster: string[] | null = null
+  #composerDefaults: ComposerDefaults | null = null
   #contextSettings: ProviderContextSettingsMap = {}
   #backgroundModel: BackgroundModelPreference = { mode: 'automatic' }
   #skillOverrides = new Map<string, boolean>()
@@ -861,6 +863,12 @@ export class DemoServer {
       'providers.setRoster': ({ keys }) => {
         this.#roster = [...keys]
         this.#push('providers.roster', { keys })
+        return {}
+      },
+      'composer.defaults': () => ({ defaults: this.#composerDefaults }),
+      'composer.setDefaults': ({ defaults }) => {
+        this.#composerDefaults = defaults
+        this.#push('composer.defaults', { defaults })
         return {}
       },
       'providers.watch': () => ({ expiresInMs: 60_000 }),

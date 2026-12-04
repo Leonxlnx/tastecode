@@ -30,18 +30,29 @@ describe('composer controls in a narrow chat column', () => {
     ).toContain('flex-shrink: 0;')
   })
 
-  it('draws icon-only chips as squares the size of Add, one gap apart', () => {
-    // The chips were 34px wide beside the 32px Add button, and their own
-    // wrapper kept an 8px gap while the row around them used 4px.
+  it('draws the option chips as icon squares the size of Add at every width', () => {
+    // They used to carry labels in a wide pane and collapse to icons only in a
+    // narrow one, 34px wide beside the then 32px Add button.
+    expect(
+      rule(appCss, '.tools .composer__permission,\n.tools .composer__design-button-beam'),
+    ).toContain('width: var(--composer-control, 24px);')
+    expect(rule(appCss, '.tools .composer__add')).toContain('width: 24px;')
+    expect(
+      rule(
+        appCss,
+        '.composer__permission .tool > span:not(.icon-morph),\n.composer__design > span',
+      ),
+    ).toContain('display: none;')
+    expect(rule(appCss, '.composer__dictation-options-content')).toContain('gap: 2px;')
+    expect(appCss).toMatch(/\.tools \{\s*--composer-control: 34px;/)
+  })
+
+  it('only tightens the row in a narrow pane', () => {
     const compact = (
       appCss.match(/@container chat-stage \(max-width: 620px\) \{[\s\S]*?\n\}/)?.[0] ?? ''
     ).replaceAll('\n  ', '\n')
-    expect(rule(compact, '.tools,\n.composer__dictation-options-content')).toContain('gap: 6px;')
-    expect(
-      rule(compact, '.tools .composer__permission,\n.tools .composer__design-button-beam'),
-    ).toContain('width: var(--composer-control, 32px);')
-    expect(rule(appCss, '.tools .composer__add')).toContain('width: 32px;')
-    expect(appCss).toMatch(/\.tools \{\s*--composer-control: 34px;/)
+    expect(rule(compact, '.tools')).toContain('gap: 6px;')
+    expect(compact).not.toContain('composer__permission')
   })
 
   it('keeps the model trigger inside its shrinking wrapper', () => {

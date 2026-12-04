@@ -57,6 +57,8 @@ type Dependencies = {
   history(): Promise<ProviderHistory>
   /** Names of the providers whose saved sessions provider history reads. */
   providerNames: ReadonlyMap<ProviderId, string>
+  /** Providers whose saved sessions TasteCode cannot reopen: their chats go on as copies. */
+  copiedProviders?: ReadonlySet<ProviderId>
   readers: readonly ChatImportReader[]
   changed(threadIds: string[]): void
   progress(job: ChatImportJob): void
@@ -122,7 +124,7 @@ export class ChatImportService {
             provider,
             createdAt: session.createdAt,
             updatedAt: session.updatedAt,
-            continuation: 'session',
+            continuation: this.deps.copiedProviders?.has(provider) ? 'copy' : 'session',
             imported,
             ...(session.archived ? { archived: true } : {}),
           },

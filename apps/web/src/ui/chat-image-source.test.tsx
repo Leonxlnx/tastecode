@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Transport } from '../transport.js'
 import { CompletedMarkdown } from './CompletedMarkdown.js'
@@ -43,6 +43,35 @@ describe('images in chat replies', () => {
       path: '/tmp/turn rail/light.png',
     })
     expect(container.textContent).not.toContain('Image not available')
+  })
+
+  it('lays images in a row out together and leaves a lone one alone', async () => {
+    const { container } = chat(
+      'Before:\n\n![A](/tmp/a.png)\n\n![B](/tmp/b.png)\n\nText\n\n![C](/tmp/c.png)\n\nScreenshots:\n![D](/tmp/d.png)\n![E](/tmp/e.png)',
+    )
+    await waitFor(() => expect(screen.getByAltText('E').getAttribute('src')).toBe(dataUrl))
+    const grids = [...container.querySelectorAll('.md-image-grid')]
+    expect(
+      grids.map((grid) => [...grid.querySelectorAll('img')].map((image) => image.alt)),
+    ).toEqual([
+      ['A', 'B'],
+      ['D', 'E'],
+    ])
+    expect(screen.getByAltText('C').closest('.md-image-grid')).toBeNull()
+    expect(screen.getByText('Screenshots:').tagName).toBe('P')
+  })
+
+  it('opens a picture in the media viewer', async () => {
+    chat('![Rail, dark](/tmp/rail-dark.png)')
+    fireEvent.click(await screen.findByRole('button', { name: 'Open preview of Rail, dark' }))
+    expect(await screen.findByRole('dialog', { name: 'Preview Rail, dark' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Show in folder' })).toBeTruthy()
+  })
+
+  it('leaves a linked picture to its link', async () => {
+    chat('[![Badge](https://raw.githubusercontent.com/o/r/main/b.png)](https://example.com/ci)')
+    await waitFor(() => expect(screen.getByAltText('Badge').closest('a')).not.toBeNull())
+    expect(screen.queryByRole('button', { name: /Open preview/ })).toBeNull()
   })
 
   it('shows a web image as it is, without asking the server', async () => {

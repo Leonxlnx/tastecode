@@ -45,6 +45,7 @@ import {
   type AppUpdateController,
   type AppUpdateState,
 } from './app-updater.js'
+import type { UpdateProgressWindowController, UpdateWindowState } from './update-window.js'
 import { createApplicationMenuTemplate } from './app-menu.js'
 import { badgeBitmap, badgeDescription } from './attention-badge.js'
 import { ChatNotifier, type ShownNotification } from './chat-notifier.js'
@@ -109,14 +110,9 @@ import {
   windowThemeSource,
 } from './window-theme.js'
 import {
-  DEFAULT_WINDOW_MATERIAL,
-  loadWindowMaterial,
-  parseWindowMaterial,
-  saveWindowMaterial,
   windowBackdropOptions,
   windowBackgroundColor,
   windowMaterialSupport,
-  type WindowMaterial,
 } from './window-material.js'
 import {
   DEFAULT_ZOOM_FACTOR,
@@ -151,9 +147,6 @@ const mainWindowStatePath = path.join(productDataPath, 'window-state.json')
 const windowChromePath = path.join(productDataPath, 'window-chrome.json')
 /** What window-chrome.json holds, so an unchanged report does not rewrite it. */
 let savedWindowChrome: string | undefined
-const windowMaterialPath = path.join(productDataPath, 'window-material.json')
-/** The backdrop the window draws now; the renderer changes it for Transparent. */
-let windowMaterial: WindowMaterial | undefined
 /** The colour each window was last given, so an unchanged report repaints nothing. */
 const windowBackgrounds = new WeakMap<BrowserWindow, string>()
 const defaultMainWindowSize = { width: 1180, height: 820 }
@@ -314,6 +307,46 @@ function showServerFailureNotice(): void {
 }
 let diagnostics: LocalDiagnostics | undefined
 let appUpdater: AppUpdateController | undefined
+let updateProgressWindow: UpdateProgressWindowController | undefined
+let loadingUpdateWindow: Promise<typeof import('./update-window.js')> | undefined
+/** Pending state while the update window module loads lazily. */
+let pendingUpdateWindowState: UpdateWindowState | null | undefined
+let userTriggeredUpdate = false
+let installingUpdate = false
+let updateWindowDismissed = false
+
+function loadUpdateWindowModule(): Promise<typeof import('./update-window.js')> {
+  loadingUpdateWindow ??= import('./update-window.js')
+  return loadingUpdateWindow
+}
+
+function showUpdateWindow(state: UpdateWindowState): void {
+  pendingUpdateWindowState = state
+  if (updateProgressWindow) {
+    updateProgressWindow.show(state)
+    return
+  }
+  void loadUpdateWindowModule()
+    .then((mod) => {
+      if (pendingUpdateWindowState === null || appIsQuitting) return
+      updateProgressWindow ??= mod.createUpdateProgressWindow({
+        iconPath: productIconPath,
+        anchorWindow: () => mainWindow,
+        onUserClose: () => {
+          if (!installingUpdate) updateWindowDismissed = true
+        },
+      })
+      if (pendingUpdateWindowState) updateProgressWindow.show(pendingUpdateWindowState)
+    })
+    .catch((error) => {
+      console.warn('[desktop] failed to open update window:', error)
+    })
+}
+
+function hideUpdateWindow(): void {
+  pendingUpdateWindowState = null
+  updateProgressWindow?.hide()
+}
 /** Chats with a running turn, as the main window's page last reported them. */
 let runningAgents = 0
 let waitingForUpdateCleanup = false
@@ -607,13 +640,12 @@ function createWindow(): void {
   const lastChrome = loadWindowChrome(windowChromePath)
   savedWindowChrome = lastChrome ? JSON.stringify(lastChrome) : undefined
   const initialTheme = lastChrome ? windowChromeOptions(lastChrome) : windowThemeOptions('dark')
-  windowMaterial ??= loadWindowMaterial(windowMaterialPath) ?? DEFAULT_WINDOW_MATERIAL
   const materialSupport = windowMaterialSupport(process.platform, process.getSystemVersion())
-  // A window that showed the desktop through it last time opens that way, so
-  // it does not start as a solid block and clear a moment later.
+  // Translucent window is on by default, so a fresh install opens see-through
+  // right away instead of flashing opaque before the page reports its chrome.
   const initialBackground = windowBackgroundColor(
     initialTheme.backgroundColor,
-    lastChrome?.seeThrough === true,
+    lastChrome ? lastChrome.seeThrough === true : true,
     materialSupport,
   )
   const savedWindowState = loadMainWindowState(mainWindowStatePath)
@@ -636,13 +668,13 @@ function createWindow(): void {
     // Opaque unless the page shows what is behind the window: Electron makes
     // this the page's base colour too, and an opaque one hides the material.
     backgroundColor: initialBackground,
-    // Real glass, the way Codex does it: the OS draws its blur material
-    // behind the window (Windows 11 acrylic/Mica, macOS vibrancy) and shows
-    // it wherever the page and the window colour above are transparent. CSS
-    // backdrop-filter cannot do this — inside the page there is nothing
-    // behind it to blur. Never a transparent window (Electron's `transparent` option);
-    // see windowBackdropOptions.
-    ...windowBackdropOptions(process.platform, materialSupport, windowMaterial),
+    // Real glass: the OS draws its blur material behind the window (macOS
+    // under-window vibrancy, Windows 11 acrylic) and shows it wherever the
+    // page and the window colour above are transparent. CSS backdrop-filter
+    // cannot do this — inside the page there is nothing behind it to blur.
+    // Never a transparent window (Electron's `transparent` option); see
+    // windowBackdropOptions.
+    ...windowBackdropOptions(process.platform, materialSupport),
     // Draw our own top bar, but keep native window controls on Windows.
     titleBarStyle: 'hidden',
     // Height and colour must match --titlebar-h and --titlebar-bg in the renderer's
@@ -737,6 +769,7 @@ function createWindow(): void {
       chatNotifier.pageReplaced()
       // A reload during shortcut recording must not leave accelerators off.
       window.webContents.setIgnoreMenuShortcuts(false)
+      if (!installingUpdate) hideUpdateWindow()
     },
     isQuitting: () => appIsQuitting,
     onRepeatedCrash: () => {
@@ -830,7 +863,10 @@ function rendererIndexPath(): string {
 }
 
 function appWindows(): BrowserWindow[] {
-  return BrowserWindow.getAllWindows().filter((window) => !captureWindows.has(window))
+  const updaterWin = updateProgressWindow?.window()
+  return BrowserWindow.getAllWindows().filter(
+    (window) => !captureWindows.has(window) && window !== updaterWin,
+  )
 }
 
 function showMainWindow(): void {
@@ -997,12 +1033,44 @@ ipcMain.handle('harness:getUpdateState', (event): AppUpdateState => {
 
 ipcMain.handle('harness:checkForUpdates', (event) => {
   requireOwnRenderer(event.sender)
+  userTriggeredUpdate = true
+  updateWindowDismissed = false
   return appUpdater?.check()
 })
 
 ipcMain.handle('harness:installUpdate', (event) => {
   requireOwnRenderer(event.sender)
-  return appUpdater?.install() ?? false
+  const current = appUpdater?.state()
+  installingUpdate = true
+  updateWindowDismissed = false
+  showUpdateWindow({
+    ...(current?.version ? { version: current.version } : {}),
+    status: 'Restarting TasteCode…',
+    progress: 82,
+  })
+  const started = appUpdater?.install() ?? false
+  if (!started) {
+    installingUpdate = false
+    hideUpdateWindow()
+  }
+  return started
+})
+
+ipcMain.on('harness:setUpdateWindow', (event, value: unknown) => {
+  if (!isOwnRenderer(event.sender) || installingUpdate) return
+  if (value === null) {
+    hideUpdateWindow()
+    return
+  }
+  void loadUpdateWindowModule()
+    .then((mod) => {
+      if (installingUpdate) return
+      const parsed = mod.parseUpdateWindowState(value)
+      if (parsed === undefined) return
+      if (parsed === null) hideUpdateWindow()
+      else showUpdateWindow(parsed)
+    })
+    .catch(() => {})
 })
 
 // Sent after every sidebar status change. Only the main window's page reports;
@@ -1054,31 +1122,12 @@ ipcMain.handle('harness:setWindowChrome', (event, value: unknown) => {
   }
 })
 
-// Window background › Transparent: the renderer asks what the OS can draw
-// behind the window (and says so in Settings when it cannot), then picks the
-// Windows 11 backdrop. The look is unchanged where nothing can be drawn.
+// Translucent window: the renderer asks what the OS can draw behind the
+// window (and says so in Settings when it cannot). The look stays solid
+// where nothing can be drawn.
 ipcMain.handle('harness:getWindowMaterialSupport', (event) => {
   requireOwnRenderer(event.sender)
   return windowMaterialSupport(process.platform, process.getSystemVersion())
-})
-
-ipcMain.handle('harness:setWindowMaterial', (event, value: unknown) => {
-  requireOwnRenderer(event.sender)
-  const material = parseWindowMaterial(value)
-  if (material === windowMaterial) return
-  windowMaterial = material
-  const window = BrowserWindow.fromWebContents(event.sender)
-  if (
-    window &&
-    windowMaterialSupport(process.platform, process.getSystemVersion()) === 'material'
-  ) {
-    window.setBackgroundMaterial(material)
-  }
-  try {
-    saveWindowMaterial(windowMaterialPath, material)
-  } catch {
-    // Only the next launch's first frames depend on it.
-  }
 })
 
 ipcMain.on('harness:hapticsPrepare', (event) => {
@@ -1369,6 +1418,8 @@ if (ownsSingleInstance) {
     chatNotifier.dispose()
     appUpdater?.dispose()
     appUpdater = undefined
+    updateProgressWindow?.dispose()
+    updateProgressWindow = undefined
     macOSHaptics.stop()
     void serverSupervisor?.stop()
     serverSupervisor = undefined
@@ -1403,6 +1454,26 @@ if (ownsSingleInstance) {
     appUpdater.subscribe((state) => {
       const window = mainWindow
       if (window && !window.isDestroyed()) window.webContents.send('harness:updateState', state)
+      if (installingUpdate) return
+      if (state.status === 'downloading' || state.status === 'preparing') {
+        if (!userTriggeredUpdate || updateWindowDismissed) return
+        void loadUpdateWindowModule()
+          .then((mod) => {
+            if (installingUpdate || !userTriggeredUpdate || updateWindowDismissed) return
+            const next = mod.updateWindowStateFromAppUpdate(state)
+            if (next) showUpdateWindow(next)
+          })
+          .catch(() => {})
+      } else if (
+        state.status === 'ready' ||
+        state.status === 'current' ||
+        state.status === 'error' ||
+        state.status === 'idle'
+      ) {
+        userTriggeredUpdate = false
+        updateWindowDismissed = false
+        hideUpdateWindow()
+      }
     })
     appUpdater.start()
     powerMonitor.on('resume', () => appUpdater?.resume())
