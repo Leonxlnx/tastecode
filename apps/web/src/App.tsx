@@ -1989,6 +1989,9 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
           nextModel: selectedModelChoice.model,
         })
     : undefined
+  // What a provider default reads when it carries the current effort over.
+  const selectedSetupRef = useRef({ choice: selectedModelChoice, effort: selectedEffort })
+  selectedSetupRef.current = { choice: selectedModelChoice, effort: selectedEffort }
   const attachmentsSupported = useMemo(
     () =>
       sourceSupportsAttachments(
@@ -4663,16 +4666,32 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
    * A pinned model replaces whatever the last chat on its provider used. A
    * pin the picker no longer offers is skipped, so the chat keeps the last
    * model instead of starting on one the user hid or the provider dropped.
+   * A pinned effort is set on whichever model the chat starts on, at the
+   * nearest level that model offers; without one the current effort carries
+   * over, as it does when the model is picked by hand.
    */
   const applyProviderDefault = useCallback(
     (target: ProviderId, pin: ProviderDefault | undefined) => {
       const choice = pinnedModelChoice(visibleModelsRef.current, target, pin)
-      if (!choice) return
+      if (!choice) {
+        // The model shown now is resolved onto this effort when it renders.
+        if (pin?.effort !== undefined) setEffort(pin.effort)
+        return
+      }
+      const current = selectedSetupRef.current
+      const effort =
+        pin?.effort !== undefined
+          ? resolveReasoningEffort({ currentEffort: pin.effort, nextModel: choice.model })
+          : resolveReasoningEffort({
+              currentEffort: current.effort,
+              currentModel: current.choice?.model,
+              nextModel: choice.model,
+            })
       const remembered = readSourceSelections()[sourceKey({ provider: target })]
       const serviceTier = remembered?.modelKey === choice.key ? remembered.serviceTier : undefined
       commitModelChoiceRef.current(choice, {
         modelKey: choice.key,
-        ...(pin?.effort ? { effort: pin.effort } : {}),
+        ...(effort ? { effort } : {}),
         ...(serviceTier ? { serviceTier } : {}),
       })
     },
