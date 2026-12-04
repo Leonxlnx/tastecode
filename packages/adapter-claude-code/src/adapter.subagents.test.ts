@@ -448,16 +448,12 @@ describe('Claude background work', () => {
   const ownRun = () => captured.slice(firstResult() + 1)
   /** The live task list as claude 2.1.296 sends it, here for a background shell. */
   const backgroundTasks = (
-    ...tasks: Array<{ task_id: string; description?: string; ambient?: boolean }>
+    ...tasks: Array<{ task_id?: unknown; description?: unknown; ambient?: boolean }>
   ) =>
     ({
       type: 'system',
       subtype: 'background_tasks_changed',
-      tasks: tasks.map((task) => ({
-        task_type: 'local_bash',
-        description: 'Consistency check',
-        ...task,
-      })),
+      tasks: tasks.map((task) => ({ task_type: 'local_bash', ...task })),
       uuid: crypto.randomUUID(),
       session_id: 'session',
     }) as SDKMessage
@@ -529,7 +525,7 @@ describe('Claude background work', () => {
         backgroundTasks({ task_id: 'done' }),
         backgroundTasks(
           { task_id: 'read', description: 'Read notes' },
-          { task_id: 'check' },
+          { task_id: 'check', description: '  ' },
           { task_id: 'watcher', ambient: true },
         ),
         captured[firstResult()]!,
@@ -547,9 +543,35 @@ describe('Claude background work', () => {
       }
       await tick()
       await adapter.dispose()
-      expect(lost.mock.calls).toEqual([[['Read notes', 'Consistency check']]])
+      expect(lost.mock.calls).toEqual([[['Read notes', 'check']]])
     },
   )
+
+  it('uses the task ID for a malformed description and a fixed label for blank strings', async () => {
+    const { adapter, events, replay } = await session()
+    const lost = vi.fn()
+    adapter.on('backgroundTasksLost', lost)
+    await replay([
+      backgroundTasks({}, { description: 42, task_id: 'check' }, { description: ' ', task_id: '' }),
+      captured[firstResult()]!,
+    ])
+    expect(events.filter((event) => event.type === 'thread.error')).toEqual([])
+    expect(adapter.hasBackgroundWork()).toBe(true)
+    await adapter.dispose()
+    expect(lost.mock.calls).toEqual([[['check', 'a background task']]])
+  })
+
+  it('keeps an unnamed task alive and skips it when reporting losses', async () => {
+    const { adapter, events, replay } = await session()
+    const lost = vi.fn()
+    adapter.on('backgroundTasksLost', lost)
+    await replay([backgroundTasks({})])
+    expect(adapter.hasBackgroundWork()).toBe(true)
+    await replay([captured[firstResult()]!])
+    expect(events.filter((event) => event.type === 'thread.error')).toEqual([])
+    await adapter.dispose()
+    expect(lost).not.toHaveBeenCalled()
+  })
 
   it('reports no loss when background tasks finished before the process ended', async () => {
     const { adapter, replay } = await session()

@@ -785,7 +785,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #mcpPending = false
   readonly #subagents = new ClaudeSubagents((event) => this.emit('event', event))
   /** The process still runs background work that reports by starting a turn of its own. */
-  #backgroundTasks: string[] = []
+  #backgroundTasks: Array<string | undefined> = []
   /**
    * Wake-ups the agent scheduled in this process (`loop`, `cron:<id>`), by epoch ms. Claude
    * Code keeps them in the process: an in-memory cron "dies when this Claude session ends".
@@ -1310,7 +1310,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
 
   /** The process ended, and with it its background work and the wake-ups it scheduled. */
   #endBackgroundWork(): void {
-    const lost = this.#backgroundTasks
+    const lost = this.#backgroundTasks.filter((label) => label !== undefined)
     this.#changeBackgroundWork(() => {
       this.#backgroundTasks = []
       this.#wakes.clear()
@@ -1949,8 +1949,17 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       this.#changeBackgroundWork(() => {
         this.#backgroundTasks = Array.isArray(message.tasks)
           ? message.tasks
-              .filter((task) => task.ambient !== true)
-              .map((task) => this.#redactor.redact(task.description?.trim() || task.task_id))
+              .filter((task) => task && typeof task === 'object' && task.ambient !== true)
+              .map((task) => {
+                const description =
+                  typeof task.description === 'string' ? task.description : undefined
+                const id = typeof task.task_id === 'string' ? task.task_id : undefined
+                // An unnamed task still holds the runtime, but gives the next agent no label.
+                if (description === undefined && id === undefined) return undefined
+                return this.#redactor.redact(
+                  description?.trim() || id?.trim() || 'a background task',
+                )
+              })
           : []
       })
       return
