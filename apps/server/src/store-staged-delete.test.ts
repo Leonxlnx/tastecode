@@ -384,6 +384,43 @@ it('finishes once when a chat is deleted again while its rows go', async () => {
   expect(contents(location)).toEqual(deletedAtOnce(seeded, root))
 })
 
+it.each(['deleteThread', 'beginThreadDelete'] as const)(
+  'releases chat flags for the parent and its children on %s',
+  (remove) => {
+    const store = new Store(':memory:')
+    try {
+      const projectPath = '/repo'
+      store.addProject(projectPath)
+      for (const id of ['parent', 'child', 'neighbour']) {
+        store.addThread({
+          id,
+          projectPath,
+          provider: 'codex',
+          title: id,
+          ...(id === 'child' ? { ownerThreadId: 'parent' } : {}),
+        })
+        store.markThreadThisRun(id, 'started')
+        store.markThreadThisRun(id, 'fallbackTitled')
+      }
+      store.closeThread('parent')
+      expect(store.threadMarkedThisRun('parent', 'started')).toBe(true)
+      store[remove]('parent')
+      // A late start reply cannot mark the missing row.
+      store.markThreadThisRun('parent', 'started')
+      for (const flag of ['started', 'fallbackTitled'] as const) {
+        expect(
+          ['parent', 'child', 'neighbour'].filter((id) => store.threadMarkedThisRun(id, flag)),
+        ).toEqual(['neighbour'])
+      }
+      store.addThread({ id: 'parent', projectPath, provider: 'codex', title: 'Again' })
+      expect(store.threadMarkedThisRun('parent', 'started')).toBe(false)
+    } finally {
+      store.close()
+    }
+    expect(store.threadMarkedThisRun('neighbour', 'started')).toBe(false)
+  },
+)
+
 it('keeps the rows of a new chat that takes a deleted chat id', async () => {
   const { location, root } = prepare()
   smallTurns(40)
