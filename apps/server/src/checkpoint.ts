@@ -681,12 +681,16 @@ export async function checkpointRepository(repoPath: string): Promise<string> {
   return realpathSync.native(path.resolve(repoPath, common))
 }
 
-/** Startup migration writes only missing refs, in bounded Git transactions. */
+/**
+ * Startup migration writes only missing refs, in bounded Git transactions.
+ * Resolves with the commits Git refused; rejects only when the existing refs
+ * cannot be listed.
+ */
 export async function retainCheckpoints(
   repoPath: string,
   namespace: string,
   commits: ReadonlySet<string>,
-): Promise<void> {
+): Promise<Array<{ commit: string; error: unknown }>> {
   if (!/^[a-zA-Z0-9-]+$/.test(namespace)) throw new Error('invalid checkpoint namespace')
   for (const commit of commits) assertCommit(commit)
   const prefix = `refs/harness/checkpoints/${namespace}/`
@@ -701,28 +705,42 @@ export async function retainCheckpoints(
       return commit && ref === `${prefix}${commit}` ? [commit] : []
     }),
   )
-  let commands: string[] = []
+  const refused: Array<{ commit: string; error: unknown }> = []
+  let batch: string[] = []
   const flush = async () => {
-    if (!commands.length) return
-    const input = commands.join('\n') + '\n'
-    commands = []
-    await new Promise<void>((resolve, reject) => {
-      const child = execFile(
-        'git',
-        ['update-ref', '--stdin'],
-        { cwd: repoPath, windowsHide: true, timeout: 20_000 },
-        (error) => (error ? reject(error) : resolve()),
-      )
-      child.stdin?.on('error', reject)
-      child.stdin?.end(input)
-    })
+    if (!batch.length) return
+    const pending = batch
+    batch = []
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const child = execFile(
+          'git',
+          ['update-ref', '--stdin'],
+          { cwd: repoPath, windowsHide: true, timeout: 20_000 },
+          (error) => (error ? reject(error) : resolve()),
+        )
+        child.stdin?.on('error', reject)
+        child.stdin?.end(pending.map((commit) => `update ${prefix}${commit} ${commit}\n`).join(''))
+      })
+    } catch {
+      // One transaction: a single already-missing legacy object rejects the whole
+      // batch. Retry only this batch one ref at a time, then go on with the rest.
+      for (const commit of pending) {
+        try {
+          await retainCheckpoint(repoPath, namespace, commit)
+        } catch (error) {
+          refused.push({ commit, error })
+        }
+      }
+    }
   }
   for (const commit of commits) {
     if (protectedCommits.has(commit)) continue
-    commands.push(`update ${prefix}${commit} ${commit}`)
-    if (commands.length >= 256) await flush()
+    batch.push(commit)
+    if (batch.length >= 256) await flush()
   }
   await flush()
+  return refused
 }
 
 /** Explicit offline maintenance can discard diff caches after durable refs are protected. */

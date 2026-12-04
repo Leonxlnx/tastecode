@@ -4762,10 +4762,12 @@ export class Orchestrator {
     }
     for (const [repoPath, commits] of repositories) {
       try {
-        await retainCheckpoints(repoPath, this.#store.checkpointNamespace, commits)
+        const refused = await retainCheckpoints(repoPath, this.#store.checkpointNamespace, commits)
+        for (const { error } of refused)
+          this.#onLog(`Could not protect a saved checkpoint in ${repoPath}: ${errorMessage(error)}`)
       } catch {
-        // One already-missing legacy object must not leave every other saved
-        // checkpoint unprotected. This slower path runs only on migration failure.
+        // Without the existing refs (or with an unreadable stored value) nothing says
+        // which checkpoints are missing, so protect each one on its own.
         for (const commit of commits) {
           try {
             await retainCheckpoint(repoPath, this.#store.checkpointNamespace, commit)
