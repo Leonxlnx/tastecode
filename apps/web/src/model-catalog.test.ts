@@ -13,6 +13,7 @@ import {
   modelVisibilityDefaults,
   providerDisplayName,
   readModelLineage,
+  reasoningEffortLadder,
   resolveReasoningEffort,
   type ModelChoice,
 } from './model-catalog.js'
@@ -747,5 +748,25 @@ describe('model catalog', () => {
 
     expect(resolveReasoningEffort({ currentEffort: 'ultracode', nextModel: codex })).toBe('ultra')
     expect(resolveReasoningEffort({ currentEffort: 'ultracode', nextModel: luna })).toBe('max')
+  })
+})
+
+describe('reasoningEffortLadder', () => {
+  it('orders every level the models offer from low to high, each once', () => {
+    expect(
+      reasoningEffortLadder([
+        reasoningModel(['low', 'medium', 'high']),
+        reasoningModel(['minimal', 'low', 'medium', 'high', 'extra-high']),
+        reasoningModel([]),
+        reasoningModel(['medium', 'xhigh', 'max']),
+      ]),
+    ).toEqual(['minimal', 'low', 'medium', 'high', 'extra-high', 'max'])
+  })
+
+  it('keeps levels without a known rank after the ranked ones, in catalog order', () => {
+    expect(
+      reasoningEffortLadder([reasoningModel(['turbo', 'low', 'deep', 'high', 'turbo'])]),
+    ).toEqual(['low', 'high', 'turbo', 'deep'])
+    expect(reasoningEffortLadder([])).toEqual([])
   })
 })

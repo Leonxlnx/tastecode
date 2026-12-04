@@ -117,6 +117,8 @@ const api = {
     ipcRenderer.send('harness:setUpdateWindow', state),
   /** Chats with a running turn; a quit that begins while any runs installs no update. */
   reportRunningAgents: (count: number): void => ipcRenderer.send('harness:runningAgents', count),
+  /** Chats whose agent works, repeated while above zero; the computer stays awake meanwhile. */
+  reportWorkingAgents: (count: number): void => ipcRenderer.send('harness:workingAgents', count),
   setMenuShortcuts: (shortcuts: unknown): void =>
     ipcRenderer.send('harness:setMenuShortcuts', shortcuts),
   onMenuAction: (

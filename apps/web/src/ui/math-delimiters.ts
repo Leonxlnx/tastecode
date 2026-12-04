@@ -110,3 +110,14 @@ const DOLLAR_MATH = new RegExp(`\\$\\$|${SINGLE_DOLLAR.source}`)
 export function mayHaveDollarMath(text: string): boolean {
   return text.includes('$') && DOLLAR_MATH.test(text)
 }
+
+// Dollar syntax (including normalized TeX delimiters), math code fences and
+// raw HTML with a KaTeX class can all reach the math plugins. Fence info can
+// contain character references. Ambiguous source keeps the full pipeline.
+export function mayRenderMath(text: string): boolean {
+  return (
+    MAY_HAVE_MATH.test(text) ||
+    text.includes('<') ||
+    ((text.includes('```') || text.includes('~~~')) && /math|&/i.test(text))
+  )
+}

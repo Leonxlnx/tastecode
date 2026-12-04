@@ -174,17 +174,25 @@ export function sidebarRail(projects: Project[], heldSessionId?: string): Sideba
  * leaves their projects as they were, and then their sort is not redone, nor
  * are their entries listed again. `held` is the held chat only when it is one
  * of them, so opening a chat in a project does not regroup them either.
+ *
+ * Kept by the first of those projects, weakly: a second rail or the keyboard
+ * order over other chats does not push this one out, and when a library is
+ * dropped its grouping goes with it instead of staying behind in this module.
  */
 type GroupedChats = { sources: Project[]; held: string | undefined; grouped: PinnedSession[] }
-let lastChats: GroupedChats = { sources: [], held: undefined, grouped: [] }
+const lastChats = new WeakMap<Project, GroupedChats>()
+const NO_CHATS: PinnedSession[] = []
 
 function groupedChats(
   sources: Project[],
   heldSessionId: string | undefined,
   held: string | undefined,
 ): PinnedSession[] {
-  const last = lastChats
+  const first = sources[0]
+  if (!first) return NO_CHATS
+  const last = lastChats.get(first)
   if (
+    last &&
     last.held === held &&
     last.sources.length === sources.length &&
     last.sources.every((source, index) => source === sources[index])
@@ -200,7 +208,7 @@ function groupedChats(
     }
   }
   const grouped = groupChats(chats, held)
-  lastChats = { sources, held, grouped }
+  lastChats.set(first, { sources, held, grouped })
   return grouped
 }
 

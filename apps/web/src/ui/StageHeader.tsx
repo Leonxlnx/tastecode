@@ -332,6 +332,7 @@ function StageHeaderComponent(props: {
                   />
                   <MenuItem
                     title="Delete chat"
+                    disabled={props.sessionId.startsWith('pending:')}
                     shortcutAria={shortcutAria(keybindings.archiveSession)}
                     icon={<Trash size={14} aria-hidden />}
                     onClick={() => {

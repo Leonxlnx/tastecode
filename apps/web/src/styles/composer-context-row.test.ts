@@ -18,6 +18,14 @@ function rule(css: string, selector: string): string {
  * the prompt card. They used to be a grey band fused to the card's top edge.
  */
 describe('new-chat context row', () => {
+  it('opens the project picker flush with the prompt card edge', () => {
+    // The shelf is inset by --chat-text-inset less the label's 6px padding.
+    expect(contextCss).toContain('padding: 0 calc(var(--chat-text-inset) - 6px);')
+    expect(rule(contextCss, '.menu.menu--project-picker')).toContain(
+      'margin-left: calc(6px - var(--chat-text-inset));',
+    )
+  })
+
   it('floats above the card with no band of its own', () => {
     const row = rule(contextCss, '.composer__shelf.composer__shelf--context')
 
@@ -76,6 +84,10 @@ describe('new-chat context row', () => {
     const row = rule(inline, '.composer__prompt.is-inline:not([data-wraps])')
     expect(row).toContain('grid-template-columns: minmax(0, 1fr) auto;')
     expect(row).toContain('align-items: end;')
+    // The controls centre on the text line whatever their height.
+    const tools = rule(inline, '.composer__prompt.is-inline:not([data-wraps]) > .tools')
+    expect(tools).toContain('min-height: 40px;')
+    expect(tools).toContain('padding-block: 0;')
     // Attach leaves the tool row for the left edge; the text starts after it.
     expect(inline).toMatch(
       /> :is\(\.composer__add, \.composer-skeleton-attachment\) \{\s*position: absolute;\s*bottom: 8px;\s*left: 8px;/,
@@ -105,11 +117,12 @@ describe('new-chat context row', () => {
     expect(send).toBeGreaterThan(options)
   })
 
-  it('draws Attach as the one filled disc in the tool row', () => {
+  it('draws Attach as a bare paperclip that fills a disc only on hover', () => {
     const add = rule(appCss, '.tools .composer__add')
 
-    expect(add).toContain('background: var(--composer-add-bg);')
+    expect(add).not.toContain('background:')
     expect(add).toContain('border-radius: var(--r-circle);')
+    expect(composerSource).toContain('<Paperclip size={16} aria-hidden />')
     expect(tokensCss).toContain(
       '--composer-add-bg: color-mix(in srgb, var(--text) 8%, transparent);',
     )
