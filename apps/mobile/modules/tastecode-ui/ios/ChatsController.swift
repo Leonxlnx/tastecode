@@ -67,6 +67,12 @@ final class ChatsController: UIViewController, UICollectionViewDelegate, UISearc
 
   /// What the list was last built from.
   private var applied: (chats: ChatsView, link: LinkView?, seen: [String: Double])?
+  /// Held rows stay where they are: a context menu lifts the row's own cell out of
+  /// the list and puts it back when it closes. Moved or redrawn before then, the
+  /// cell came back still dressed as the lifted preview.
+  private var menuShown = false
+  private var reloadAfterMenu = false
+  private var redrawAfterMenu = false
 
   /// UIKit runs this again whenever what it reads from the model changes, and
   /// also on its own passes: the list is rebuilt only when the model changed.
@@ -136,6 +142,10 @@ final class ChatsController: UIViewController, UICollectionViewDelegate, UISearc
 
   /// Rebuilds the sections from the model and the filters, and moves the rows.
   private func reload(animated: Bool) {
+    if menuShown {
+      reloadAfterMenu = true
+      return
+    }
     let all = model.chats.chats
     let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
     let matching = all.filter { chat in
@@ -177,6 +187,10 @@ final class ChatsController: UIViewController, UICollectionViewDelegate, UISearc
   }
 
   private func reconfigureAll() {
+    if menuShown {
+      redrawAfterMenu = true
+      return
+    }
     var snapshot = dataSource.snapshot()
     snapshot.reconfigureItems(snapshot.itemIdentifiers)
     dataSource.apply(snapshot, animatingDifferences: false)
@@ -275,6 +289,33 @@ final class ChatsController: UIViewController, UICollectionViewDelegate, UISearc
     parameters.visiblePath = UIBezierPath(roundedRect: cell.bounds.insetBy(dx: 10, dy: 0), cornerRadius: 16)
     parameters.backgroundColor = .secondarySystemBackground
     return UITargetedPreview(view: cell, parameters: parameters)
+  }
+
+  func collectionView(
+    _ collectionView: UICollectionView, willDisplayContextMenu configuration: UIContextMenuConfiguration,
+    animator: (any UIContextMenuInteractionAnimating)?
+  ) {
+    menuShown = true
+  }
+
+  /// The list catches up once the lifted cell is back in it.
+  func collectionView(
+    _ collectionView: UICollectionView, willEndContextMenuInteraction configuration: UIContextMenuConfiguration,
+    animator: (any UIContextMenuInteractionAnimating)?
+  ) {
+    let settle = { [weak self] in
+      guard let self else { return }
+      self.menuShown = false
+      if self.reloadAfterMenu {
+        self.reloadAfterMenu = false
+        self.reload(animated: self.view.window != nil)
+      }
+      if self.redrawAfterMenu {
+        self.redrawAfterMenu = false
+        self.reconfigureAll()
+      }
+    }
+    if let animator { animator.addCompletion(settle) } else { settle() }
   }
 
   /// Closing, the lifted row fades where it is rather than sliding back on its platter.
@@ -558,7 +599,7 @@ final class GroupHeaderView: UICollectionReusableView {
     name.font = .app(.headline, traits: traits)
     count.text = "\(value)"
     count.font = .app(.subheadline, traits: traits).monospacedDigits
-    chevron.isHidden = !foldable
+    chevron.setHiddenIfChanged(!foldable)
     turnChevron(folded, animated: self.folded != folded && window != nil)
     self.folded = folded
     accessibilityLabel = "\(title), \(value) chats"
@@ -668,16 +709,16 @@ final class ChatCell: UICollectionViewListCell {
     let line = Self.detail(chat, showsProject: showsProject, traits: traits)
     detail.attributedText = line.main
     state.attributedText = line.state
-    state.isHidden = line.state == nil
-    pin.isHidden = !chat.pinned || chat.state.isWorking
+    state.setHiddenIfChanged(line.state == nil)
+    pin.setHiddenIfChanged(!chat.pinned || chat.state.isWorking)
     if chat.state.isWorking {
-      spinner.startAnimating()
-      time.isHidden = true
+      spinner.setAnimating(true)
+      time.setHiddenIfChanged(true)
       clock?.invalidate()
       clock = nil
     } else {
-      spinner.stopAnimating()
-      time.isHidden = false
+      spinner.setAnimating(false)
+      time.setHiddenIfChanged(false)
       time.font = .app(.footnote, traits: traits).monospacedDigits
       time.textColor = chat.unread ? .label : .tertiaryLabel
       updateTime()

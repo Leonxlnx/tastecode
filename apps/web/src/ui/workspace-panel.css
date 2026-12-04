@@ -75,6 +75,7 @@
   width: 8px;
   cursor: ew-resize;
   touch-action: none;
+  -webkit-app-region: no-drag;
 }
 
 .workspace-panel.is-expanded .workspace-panel__resize {
@@ -1914,6 +1915,20 @@ textarea.workspace-review__field {
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
+}
+
+/* On macOS the right workspace panel reaches the window's top edge, so empty
+   space in its tab strip drags the window while tabs and controls stay interactive. */
+.shell.is-macos .workspace-panel:not(.workspace-panel--bottom) > .workspace-tabs,
+.shell.is-macos .workspace-panel:not(.workspace-panel--bottom) .workspace-panel__loading-bar {
+  -webkit-app-region: drag;
+}
+
+.shell.is-macos
+  .workspace-panel:not(.workspace-panel--bottom)
+  > .workspace-tabs
+  :is(.workspace-tabs__tab, .workspace-tabs__add, button, input) {
+  -webkit-app-region: no-drag;
 }
 /* Tabs keep their full labels while they fit. A crowded strip shrinks them,
    but never past their content minimum: the icon, the close button and a
