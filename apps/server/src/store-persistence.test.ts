@@ -384,4 +384,71 @@ describe('durable history ownership', () => {
       },
     ])
   })
+
+  it('collects checkpoint references without reading saved undo event tails', () => {
+    const { store, root } = setup()
+    const seq = store.append('thread', message('first'))
+    store.addCheckpoint({ threadId: 'thread', seq, commit: 'a'.repeat(40), label: 'first' })
+    store.append('thread', message('x'.repeat(64 * 1024)))
+    store.saveRestoreUndo('thread', seq, 'c'.repeat(40))
+    const prepare = vi.spyOn(DatabaseSync.prototype, 'prepare')
+    try {
+      expect(store.checkpointReferences()).toEqual([
+        {
+          threadId: 'thread',
+          projectPath: root,
+          commits: new Set(['a'.repeat(40), 'c'.repeat(40)]),
+        },
+      ])
+      const queries = prepare.mock.calls.map(([sql]) => sql)
+      expect(queries.filter((sql) => /SELECT \*|events_json/.test(sql))).toEqual([])
+    } finally {
+      prepare.mockRestore()
+    }
+  })
+})
+
+describe('checkpoint reference order', () => {
+  it('keeps saved order even when an index could cover the narrow columns', () => {
+    const { store, root, location } = setup()
+    const sha = (digit: string) => digit.repeat(40)
+    for (const id of ['z', 'a', 'undo-z', 'undo-a'])
+      store.addThread({ id, projectPath: root, provider: 'codex', title: id })
+    store.addCheckpoint({ threadId: 'z', seq: 1, commit: sha('9'), label: 'z1' })
+    store.addCheckpoint({ threadId: 'a', seq: 1, commit: sha('8'), label: 'a1' })
+    store.addCheckpoint({ threadId: 'z', seq: 2, commit: sha('1'), label: 'z2' })
+    store.addCheckpoint({ threadId: 'a', seq: 2, commit: sha('2'), label: 'a2' })
+    // Undo-only references, saved z first.
+    for (const [id, commit] of [
+      ['undo-z', sha('7')],
+      ['undo-a', sha('6')],
+    ] as const) {
+      const kept = store.append(id, message(`${id} kept`))
+      store.append(id, message(`${id} undone`))
+      store.saveRestoreUndo(id, kept, commit)
+    }
+    const expected = store
+      .checkpointReferences()
+      .map((entry) => [entry.threadId, [...entry.commits]])
+    expect(expected).toEqual([
+      ['z', [sha('9'), sha('1')]],
+      ['a', [sha('8'), sha('2')]],
+      ['undo-z', [sha('7')]],
+      ['undo-a', [sha('6')]],
+    ])
+    store.close()
+    stores.splice(stores.indexOf(store), 1)
+    const raw = new DatabaseSync(location)
+    try {
+      raw.exec(`CREATE INDEX covering_checkpoints ON checkpoints (thread_id, commit_sha);
+        CREATE INDEX covering_undos ON restore_undos (thread_id, snapshot_commit, checkpoints_json)`)
+    } finally {
+      raw.close()
+    }
+    const reopened = new Store(location)
+    stores.push(reopened)
+    expect(
+      reopened.checkpointReferences().map((entry) => [entry.threadId, [...entry.commits]]),
+    ).toEqual(expected)
+  })
 })
