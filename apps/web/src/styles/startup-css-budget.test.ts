@@ -135,6 +135,22 @@ describe('startup CSS budget', () => {
     }
   })
 
+  it('ships the cold account menu well, note and fade with the sidebar', () => {
+    const card = readSource('./account-card.css')
+    const limits = readSource('./account-limits.css')
+    expect(readSource('../ui/Sidebar.tsx')).toContain("import '../styles/account-card.css'")
+    for (const rule of [
+      '.account-menu__usage {',
+      '.account-menu__usage:focus-visible {',
+      '.account-menu__usage-note {',
+      '@property --usage-fade {',
+      '@keyframes account-usage-fade {',
+    ]) {
+      expect(card).toContain(rule)
+      expect(limits).not.toContain(rule)
+    }
+  })
+
   it('keeps account limits behind the account trigger', () => {
     const sidebar = readSource('../ui/Sidebar.tsx')
     const limits = readSource('../ui/AccountLimits.tsx')

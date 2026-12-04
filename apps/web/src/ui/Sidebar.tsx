@@ -28,7 +28,6 @@ import type {
   ThreadLifecycle,
 } from '@harness/contracts'
 import type { ProviderPool } from '../account-pool.js'
-import { preloadWhenIdle } from '../idle-preload.js'
 import type { AccountLabel } from '../provider-accounts-state.js'
 import {
   IconArchive as Archive,
@@ -121,7 +120,7 @@ const loadAccountLimits = (): Promise<LazyAccountLimitsModule> =>
     },
   ))
 const prepareAccountLimits = () => {
-  if (!accountLimitsPromise) preloadWhenIdle(loadAccountLimits)
+  if (!accountLimitsPromise) void loadAccountLimits().catch(() => undefined)
 }
 const AccountLimits = lazy(loadAccountLimits)
 
