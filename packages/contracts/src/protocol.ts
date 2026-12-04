@@ -424,8 +424,10 @@ export const McpServerSchema = z.object({
   /** Older live provider adapters may not report startup state yet. */
   startup: McpStartupStatusSchema.optional(),
   /**
-   * The provider signs in to this server with OAuth, so signing in again or
-   * out applies even when `auth` cannot say whether a sign-in is stored.
+   * True: the provider signs in to this server with OAuth, so signing in again
+   * or out applies even when `auth` cannot say whether a sign-in is stored.
+   * False: the sign-in happens somewhere `mcp.startOAuth` cannot start, such
+   * as a claude.ai connector, which is connected on claude.ai.
    */
   oauth: z.boolean().optional(),
   /**
