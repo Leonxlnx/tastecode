@@ -242,6 +242,7 @@ import {
   parkedNewChatDraftKey,
   type ComposerDraft,
 } from './composer-drafts.js'
+import { openComposerDraftSlots } from './composer-draft-slots.js'
 import type { ComposerResource } from './ui/ComposerResourcePicker.js'
 import {
   clearInstall,
@@ -892,13 +893,18 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   useEffect(() => transport.onMissingServer?.(setMissingServer), [transport])
   const [threadController] = useState(
     () =>
-      new ThreadController(transport, {
-        read: () => readSetting(COMPOSER_DRAFTS_KEY),
-        write: (drafts) =>
-          drafts === undefined
-            ? removeSetting(COMPOSER_DRAFTS_KEY)
-            : writeSetting(COMPOSER_DRAFTS_KEY, drafts),
-      }),
+      new ThreadController(
+        transport,
+        // One slot per draft and window. Without Web Locks (tests, old environments)
+        // the drafts stay under the one key every window shares.
+        openComposerDraftSlots(COMPOSER_DRAFTS_KEY) ?? {
+          read: () => readSetting(COMPOSER_DRAFTS_KEY),
+          write: (drafts) =>
+            drafts === undefined
+              ? removeSetting(COMPOSER_DRAFTS_KEY)
+              : writeSetting(COMPOSER_DRAFTS_KEY, drafts),
+        },
+      ),
   )
   const [activeId, setActiveIdState] = useState<string | undefined>()
   const setActiveId = useCallback(

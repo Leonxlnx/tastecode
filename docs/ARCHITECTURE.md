@@ -757,6 +757,22 @@ source per task was rejected: it started six vendor processes per new chat.
 `ThreadController` owns web transcript, replay, queue, submission
 and draft state, while the frame store still batches streamed deltas for React.
 
+Composer drafts are saved in the renderer's localStorage, one slot per draft under the window
+that owns it (`harness.composerDrafts.v2/<owner>/<draft key>`). A window's ownership is a Web
+Lock named after its id, held until the window goes; the browser releases it then, also after
+a crash. At start a window takes the locks that are free, owns the slots of those closed
+windows in place, and shows a copy of the slots of windows still open without ever writing or
+removing them; of two slots for one draft the one saved last is shown. A save serializes and
+writes only the drafts that changed, and a slot storage refuses keeps its saved version. The
+old shared key is imported once and removed only after its drafts are in slots; an older build
+no longer finds drafts there. Without Web Locks the shared key stays in use.
+
+_Rejected:_ one shared value (every save serialized all drafts, 14 to 18 ms with many or large
+ones, and two windows each wrote their whole copy over the other's) · writing only the changed
+keys without owners (nobody can remove what a closed window left, and two windows still write
+the same key) · a heartbeat timestamp instead of a lock (a hidden window with throttled timers
+looks closed) · IndexedDB (no synchronous save while the page is being hidden).
+
 _Rejected:_ JSONL files (we'll _read_ Claude Code's, but no indexing/transactions/search) ·
 libsql/Turso (sync story we don't need yet) · SQLite in the renderer (source of truth in the
 most disposable process) · whole-DB encryption (the DB holds no credentials by policy).
@@ -1051,6 +1067,7 @@ registry entry, which is deliberately a good first outside contribution.
 
 | Date       | Change                                                                                                                                                                                                                                                                                                    |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-04 | Saved composer drafts one localStorage slot per draft and window, owned through Web Locks, instead of one shared value every save rewrote.                                                                                                                                                                |
 | 2026-10-20 | Removed direct API connections; a user's own key runs through OpenCode's sign-in.                                                                                                                                                                                                                         |
 | 2026-10-16 | Sent user-initiated feedback to the team's Trecko inbox through the local server; the inbox key stays in the server process and out of git.                                                                                                                                                               |
 | 2026-10-16 | Parked dashboard references behind `DASHBOARD_REFERENCES_ENABLED`; dashboard requests build as websites and the 42 MB dashboard set left the package.                                                                                                                                                     |
