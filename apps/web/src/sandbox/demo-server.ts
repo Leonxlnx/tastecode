@@ -14,7 +14,10 @@ import {
   type ResultOf,
   type SessionSearchResult,
   type SidebarSettings,
+  type ProjectDesign,
   type SubagentSettings,
+  type TasteFact,
+  type TasteProfile,
   type ThreadLifecycle,
   type ThreadSettings,
   type UsageHistoryRange,
@@ -65,6 +68,10 @@ export type DemoServerOptions = {
   /** Opt-in usage-limit scenario for exercising the real recovery UI. */
   usageResetMs?: number
 }
+
+type DemoTasteNotes = { text: string; facts: TasteFact[] }
+const tasteWords = (notes: DemoTasteNotes): number =>
+  [notes.text, ...notes.facts.map((fact) => fact.text)].join(' ').match(/\S+/g)?.length ?? 0
 
 type Handler<M extends MethodName> = (params: ParamsOf<M>) => ResultOf<M> | Promise<ResultOf<M>>
 type Handlers = { [M in MethodName]?: Handler<M> }
@@ -136,6 +143,15 @@ export class DemoServer {
   #timers = new Set<ReturnType<typeof setTimeout>>()
   #sidebar: SidebarSettings = { mode: 'classic', autoSettleDays: 3 }
   #subagents: SubagentSettings = {}
+  #taste: { enabled: boolean } & DemoTasteNotes = {
+    enabled: true,
+    text: 'Dark, quiet interfaces with flat controls. No gradients, no drop shadows.\nShort answers, the result first.',
+    facts: [
+      { id: 'demo-pnpm', text: 'Uses pnpm, never npm', date: '2026-12-02' },
+      { id: 'demo-inter', text: 'Prefers Inter for interface text', date: '2026-11-28' },
+    ],
+  }
+  #designs = new Map<string, DemoTasteNotes>()
   #hiddenModels: string[] = []
   #roster: string[] | null = null
   #contextSettings: ProviderContextSettingsMap = {}
@@ -326,6 +342,25 @@ export class DemoServer {
     }, delay)
     this.#timers.add(timer)
     return timer
+  }
+
+  #tasteProfile(): TasteProfile {
+    const { enabled, ...notes } = this.#taste
+    return { enabled, ...notes, promptWords: tasteWords(notes) }
+  }
+
+  #designNotes(projectPath: string): DemoTasteNotes {
+    let notes = this.#designs.get(projectPath)
+    if (!notes) {
+      notes = { text: '', facts: [] }
+      this.#designs.set(projectPath, notes)
+    }
+    return notes
+  }
+
+  #projectDesign(projectPath: string): ProjectDesign {
+    const notes = this.#designs.get(projectPath) ?? { text: '', facts: [] }
+    return { projectPath, ...notes, promptWords: tasteWords(notes) }
   }
 
   #pushQueue(thread: DemoThread): void {
@@ -957,6 +992,26 @@ export class DemoServer {
       'subagents.updateSettings': ({ otherProviders }) => {
         this.#subagents = { otherProviders }
         return this.#subagents
+      },
+      'taste.profile': () => this.#tasteProfile(),
+      'taste.updateProfile': ({ text, enabled }) => {
+        if (text !== undefined) this.#taste.text = text.trim()
+        if (enabled !== undefined) this.#taste.enabled = enabled
+        return this.#tasteProfile()
+      },
+      'taste.forgetFact': ({ id }) => {
+        this.#taste.facts = this.#taste.facts.filter((fact) => fact.id !== id)
+        return this.#tasteProfile()
+      },
+      'taste.project': ({ projectPath }) => this.#projectDesign(projectPath),
+      'taste.updateProject': ({ projectPath, text }) => {
+        this.#designNotes(projectPath).text = text.trim()
+        return this.#projectDesign(projectPath)
+      },
+      'taste.forgetProjectFact': ({ projectPath, id }) => {
+        const notes = this.#designNotes(projectPath)
+        notes.facts = notes.facts.filter((fact) => fact.id !== id)
+        return this.#projectDesign(projectPath)
       },
       'phone.status': () => ({
         available: false,
