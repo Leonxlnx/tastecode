@@ -510,6 +510,102 @@ describe('the history index', () => {
     },
   )
 
+  it.each(['one at a time', 'in batches'])(
+    'writes the keys of two items streaming in turns once each when rows arrive %s',
+    (mode) => {
+      const store = newStore()
+      const turn = store.append(THREAD, started('turn'))
+      const delta = (index: number): DomainEvent => ({
+        type: 'item.delta',
+        turnId: 'turn',
+        itemId: index % 2 === 0 ? 'reasoning' : 'answer',
+        textDelta: `${index}.`,
+      })
+      const statement = Object.getPrototypeOf(new DatabaseSync(':memory:').prepare('SELECT 1'))
+      const exec = vi.spyOn(DatabaseSync.prototype, 'exec')
+      const prepare = vi.spyOn(DatabaseSync.prototype, 'prepare')
+      const run = vi.spyOn(statement as { run: () => unknown }, 'run')
+      let seqs: number[]
+      try {
+        seqs = Array.from({ length: 200 }, (_, index) =>
+          mode === 'one at a time'
+            ? store.append(THREAD, delta(index))
+            : store.appendBatchWithSerializedEvents([{ threadId: THREAD, event: delta(index) }])[0]!
+                .seq,
+        )
+        const transactions = exec.mock.calls.filter(([sql]) => sql === 'BEGIN IMMEDIATE')
+        expect(transactions).toHaveLength(mode === 'one at a time' ? 2 : 200)
+        expect(prepare).not.toHaveBeenCalled()
+        // 200 rows, and each item's turn and item keys once.
+        expect(run).toHaveBeenCalledTimes(204)
+      } finally {
+        exec.mockRestore()
+        prepare.mockRestore()
+        run.mockRestore()
+      }
+
+      expect(store.historyKeyFirstSeqs(THREAD, ['t:turn', 'i:reasoning', 'i:answer'])).toEqual(
+        new Map([
+          ['t:turn', turn],
+          ['i:reasoning', seqs[0]],
+          ['i:answer', seqs[1]],
+        ]),
+      )
+      expect(store.history(THREAD).slice(1)).toEqual(
+        seqs.map((seq, index) => ({ seq, event: delta(index) })),
+      )
+      store.close()
+    },
+  )
+
+  it('indexes interleaved items again after a restore removed their rows', () => {
+    const store = newStore()
+    const turn = store.append(THREAD, started('turn'))
+    const delta = (itemId: string): DomainEvent => ({
+      type: 'item.delta',
+      turnId: 'turn',
+      itemId,
+      textDelta: itemId,
+    })
+    for (const itemId of ['a', 'b', 'a', 'b']) store.append(THREAD, delta(itemId))
+    store.saveRestoreUndo(THREAD, turn, 'c'.repeat(40))
+    const b = store.append(THREAD, delta('b'))
+    const a = store.append(THREAD, delta('a'))
+
+    expect(store.historyKeyFirstSeqs(THREAD, ['t:turn', 'i:a', 'i:b'])).toEqual(
+      new Map([
+        ['t:turn', turn],
+        ['i:a', a],
+        ['i:b', b],
+      ]),
+    )
+    store.close()
+  })
+
+  it('indexes the next deltas of interleaved items after a rolled back window', () => {
+    const store = newStore()
+    store.append(THREAD, started('turn'))
+    store.append(THREAD, { type: 'item.delta', turnId: 'turn', itemId: 'a', textDelta: 'x' })
+    expect(() =>
+      store.appendBatchWithSerializedEvents([
+        {
+          threadId: THREAD,
+          event: { type: 'item.delta', turnId: 'turn', itemId: 'b', textDelta: 'x' },
+        },
+        { threadId: 'missing-thread', event: usage(1) },
+      ]),
+    ).toThrow()
+    const b = store.append(THREAD, {
+      type: 'item.delta',
+      turnId: 'turn',
+      itemId: 'b',
+      textDelta: 'y',
+    })
+
+    expect(store.historyKeyFirstSeqs(THREAD, ['i:b'])).toEqual(new Map([['i:b', b]]))
+    store.close()
+  })
+
   it('indexes the next delta of a run whose first delta was rolled back', () => {
     const store = newStore()
     store.append(THREAD, started('turn'))
