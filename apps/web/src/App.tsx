@@ -850,11 +850,19 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   // A cache of what the server says, not a source of truth. Every change goes
   // to the server and comes back through here.
   const [projects, setProjects] = useState<Project[]>([])
-  const removedProjectPaths = useRef(new Set<string>())
+  // Projects this window removed. A list read before the removal can arrive after it and
+  // must not bring the project back, so each path stays here with the number of the last
+  // list request sent before the server confirmed the removal (none while it is still out).
+  // A list asked for after that is the server's word: it shows the project again when
+  // another window added it back. The path is dropped once no earlier list is on its way.
+  const removedProjectPaths = useRef(new Map<string, number | undefined>())
+  const projectListsInFlight = useRef(new Set<number>())
   const projectStartRevisions = useRef(new Map<string, number>())
   // Other projects follow the server's newest-first order, so chats imported
   // later from another provider land by date instead of below a saved snapshot.
   const [draggedSessionOrder] = useState(() => new Set(Object.keys(loadSessionOrder())))
+  // Per window, like the set above: what this window last wrote of its own projects.
+  const [serializeSessionOrder] = useState(createSessionOrderSerializer)
   const projectChoiceProjector = useMemo(createProjectChoiceProjector, [])
   const projectChoices = useMemo(
     () => projectChoiceProjector(projects),
@@ -987,16 +995,20 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   >()
   const composerDraftKeyRef = useRef(NEW_CHAT_DRAFT_KEY)
   const injectedDraftTransition = useRef(false)
-  const pendingSession = useRef<
-    | {
+  // Every chat whose thread.start is still out, by its provisional id. Several can start at
+  // once (send, New chat, send again), and each keeps its own title and pin until it settles.
+  const pendingSessions = useRef(
+    new Map<
+      string,
+      {
         id: string
         promise: Promise<string | undefined>
         threadId?: string | undefined
         title: string
         pinned?: boolean | undefined
       }
-    | undefined
-  >(undefined)
+    >(),
+  )
   const pendingInterruptThreadIds = useRef(new Set<string>())
   // Chats stopped while a prompt sent from this window was still on its way to
   // a turn. The server then rejects that prompt, which is the Stop, not an error.
@@ -1144,6 +1156,10 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       threadApprovals.current.set(activeId, activeThreadApproval)
   }, [activeId, activeThreadApproval])
   const pendingThreadApprovals = useRef(new Map<string, ApprovalMode>())
+  // Chats the server has started whose row still has its provisional id, because a
+  // permission change made during the start is saved first: provisional id to real id.
+  // A list read meanwhile has the chat under its real id; it is shown once, as that row.
+  const startedProvisionalThreads = useRef(new Map<string, string>())
   const approvalChanges = useRef(new Map<string, Promise<void>>())
   const [collapsed, setCollapsed] = useState(
     () => globalThis.matchMedia?.('(max-width: 700px)').matches ?? false,
@@ -1308,6 +1324,9 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   }, [])
   const [archiveToastDismissed, setArchiveToastDismissed] = useState(false)
   const pendingDeletionChecks = useRef(new Map<string, object>())
+  // Each "Delete chats" of a project still at work: its chats are checked and queued one
+  // after another, so Undo can arrive while the later ones are still being checked.
+  const bulkDeletes = useRef(new Set<BulkChatDelete>())
   const {
     hiddenIds: queuedArchiveIds,
     pendingIds: pendingArchives,
@@ -2501,6 +2520,10 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   // selects, and thereby silently cancels, a chat queued for deletion.
   const visibleProjectsRef = useRef(archiveProjects)
   visibleProjectsRef.current = archiveProjects
+  // The rows as the rail draws them, a chat whose Stop is on its way already
+  // idle. Previous and next chat step through this order.
+  const sidebarProjectsRef = useRef(sidebarProjects)
+  sidebarProjectsRef.current = sidebarProjects
   const workspaceIdleProbe = useRef<WorkspaceIdleProbe>({
     inFlight: undefined,
     pendingPath: undefined,
@@ -3925,7 +3948,10 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       reportStartupMilestone('projects-requested')
     }
     const listRequest = ++projectListRequests.current
-    const result = await transport.request('projects.list', {})
+    projectListsInFlight.current.add(listRequest)
+    const result = await transport
+      .request('projects.list', {})
+      .finally(() => projectListsInFlight.current.delete(listRequest))
     if (listRequest === projectListRequests.current) {
       // The chat kept for switching back is held whatever its size. Once the
       // server stops listing it (deleted in another window, or its project
@@ -3946,10 +3972,22 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         threadController.forget(kept)
       listedThreadIds.current = listed
     }
+    const started = startedProvisionalThreads.current
+    const removed = removedProjectPaths.current
     const list = withSessionEdits(
-      withoutDeletedSessions(result.projects, deletedThreadIds.current),
+      withoutDeletedSessions(
+        started.size > 0
+          ? withoutDeletedSessions(result.projects, new Set(started.values()))
+          : result.projects,
+        deletedThreadIds.current,
+      ),
       sessionEdits.current,
-    ).filter((project) => !removedProjectPaths.current.has(project.path))
+    ).filter((project) => {
+      if (!removed.has(project.path)) return true
+      const confirmedBy = removed.get(project.path)
+      return confirmedBy !== undefined && listRequest > confirmedBy
+    })
+    retireRemovedProjects(removed, projectListsInFlight.current)
     if (!savedSetupsShared.current) {
       savedSetupsShared.current = true
       void shareSavedSetups(
@@ -4424,9 +4462,9 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   useEffect(() => {
     if (projects.length > 0) {
       saveProjectOrder(projects)
-      saveSessionOrder(projects, draggedSessionOrder)
+      saveSessionOrder(projects, draggedSessionOrder, serializeSessionOrder)
     }
-  }, [projects, draggedSessionOrder])
+  }, [projects, draggedSessionOrder, serializeSessionOrder])
 
   usePersistedSettingChange(MODEL_KEY, modelId || undefined)
 
@@ -4978,6 +5016,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
           ...(selectedEffort ? { effort: selectedEffort } : {}),
           ...(isolate ? { isolate: true } : {}),
         })
+        startedProvisionalThreads.current.set(provisionalId, threadId)
         let pendingApproval = pendingThreadApprovals.current.get(provisionalId)
         while (pendingApproval && pendingApproval !== sessionApproval && !projectRemoved()) {
           try {
@@ -4994,6 +5033,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
           throw new Error('The project was removed before the chat could start.')
         }
         pendingThreadApprovals.current.delete(provisionalId)
+        startedProvisionalThreads.current.delete(provisionalId)
         const savedSelection = readThreadModelSelection(provisionalId)
         if (savedSelection) writeThreadModelSelection(threadId, savedSelection)
         removeSetting(`${MODEL_BY_THREAD_PREFIX}${provisionalId}`)
@@ -5006,8 +5046,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         const pendingStart = workspaceIdleProbe.current.pendingStarts.get(provisionalId)
         // prettier-ignore
         if (pendingStart) { workspaceIdleProbe.current.pendingStarts.delete(provisionalId); workspaceIdleProbe.current.pendingStarts.set(threadId, pendingStart) }
-        const pending =
-          pendingSession.current?.id === provisionalId ? pendingSession.current : undefined
+        const pending = pendingSessions.current.get(provisionalId)
         if (pending) pending.threadId = threadId
         const canonicalTitle = pending?.title ?? title
         setProjects((current) =>
@@ -5090,6 +5129,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         return threadId
       } catch (error) {
         pendingThreadApprovals.current.delete(provisionalId)
+        startedProvisionalThreads.current.delete(provisionalId)
         const path = releaseWorkspaceStart(provisionalId)
         removeSetting(`${MODEL_BY_THREAD_PREFIX}${provisionalId}`)
         if (path) refreshWorkspaceAfterCompletion(path)
@@ -5416,12 +5456,16 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
           titlePrompt,
           startPath !== activePath,
         )
-        pendingSession.current = { id: provisionalId, promise, title: titleFrom(titlePrompt) }
+        pendingSessions.current.set(provisionalId, {
+          id: provisionalId,
+          promise,
+          title: titleFrom(titlePrompt),
+        })
         threadId = await promise
         interruptRequested = pendingInterruptThreadIds.current.delete(provisionalId)
         // The row has its real id now, or is gone. A Stop goes on below under that id.
         setStoppingRows((rows) => withoutStoppingRow(rows, provisionalId))
-        if (pendingSession.current?.id === provisionalId) pendingSession.current = undefined
+        pendingSessions.current.delete(provisionalId)
         if (!threadId) {
           setStoppingThreadId((current) => (current === provisionalId ? undefined : current))
           const current = threadController.snapshot(provisionalId)
@@ -5442,8 +5486,8 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         if (interruptRequested) setStoppingThreadId(threadId)
         optimisticAdded = true
         titledOnCreate = true
-      } else if (pendingSession.current?.id === threadId) {
-        const pending = pendingSession.current
+      } else if (pendingSessions.current.has(threadId)) {
+        const pending = pendingSessions.current.get(threadId)!
         const targetId = pending.threadId ?? pending.id
         const provisional = appendUserMessage(
           threadController.snapshot(targetId) ?? emptyThread,
@@ -6581,6 +6625,11 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const undoArchive = useCallback(() => {
     const ids = undoQueuedArchives()
     ids.forEach(cancelSavedDeletes)
+    // Undo takes back the whole action a restored chat came from: its chats that are still
+    // being checked are not deleted after all.
+    for (const action of bulkDeletes.current) {
+      if (ids.some((id) => action.queued.has(id))) action.undone = true
+    }
     const id = ids.at(-1)
     if (id) void selectSession(id)
   }, [selectSession, undoQueuedArchives, cancelSavedDeletes])
@@ -6607,7 +6656,10 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   }, [projectsStatus, interruptedDeletes, commitChatDelete, reportError])
 
   const archiveSession = useCallback(
-    async (id: string): Promise<'queued' | 'confirming' | 'skipped' | 'failed'> => {
+    async (
+      id: string,
+      action?: BulkChatDelete,
+    ): Promise<'queued' | 'confirming' | 'skipped' | 'failed'> => {
       if (id.startsWith('pending:')) return 'skipped'
       const found = findSession(projectsRef.current, id)
       if (!found) return 'skipped'
@@ -6616,6 +6668,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       try {
         const work = await transport.request('thread.unsavedWork', { threadId: id })
         if (pendingDeletionChecks.current.get(id) !== check) return 'skipped'
+        if (action?.undone) return 'skipped'
         if (work.isolated && work.uncommitted) {
           const confirmation = {
             id,
@@ -6628,6 +6681,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
           return 'confirming'
         }
         queueArchive({ threadId: id, checkout: work.isolated ? 'discard' : 'keep' })
+        action?.queued.add(id)
         return 'queued'
       } catch (error) {
         reportError(error instanceof Error ? error.message : String(error))
@@ -7233,7 +7287,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const removeSidebarProject = useCallback(
     (path: string) => {
       const previousActivePath = activePathRef.current
-      removedProjectPaths.current.add(path)
+      removedProjectPaths.current.set(path, undefined)
       projectStartRevisions.current.set(path, (projectStartRevisions.current.get(path) ?? 0) + 1)
       setProjects((current) => current.filter((project) => project.path !== path))
       if (!splitRemovals.current.project(path) && previousActivePath === path) {
@@ -7249,6 +7303,11 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       void transport
         .request('projects.remove', { path })
         .then(() => {
+          // Unless this window added it back meanwhile, lists asked for from here on count.
+          if (removedProjectPaths.current.has(path)) {
+            removedProjectPaths.current.set(path, projectListRequests.current)
+            retireRemovedProjects(removedProjectPaths.current, projectListsInFlight.current)
+          }
           // A removed project's waiting New chat draft has nowhere to show any more.
           threadController.forgetDraft(parkedNewChatDraftKey(path))
           // Its live one goes to the project shown next.
@@ -7288,8 +7347,8 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const renameSidebarSession = useCallback(
     (id: string, title: string) => {
       setProjects((current) => renameSession(current, id, title))
-      const pending = pendingSession.current
-      if (pending?.id === id) {
+      const pending = pendingSessions.current.get(id)
+      if (pending) {
         pending.title = title
         if (!pending.threadId) return
         id = pending.threadId
@@ -7313,8 +7372,8 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     (id: string) => {
       const pinned = !findSession(projectsRef.current, id)?.session.pinned
       setProjects((current) => updateSession(current, id, (session) => ({ ...session, pinned })))
-      const pending = pendingSession.current
-      if (pending?.id === id) {
+      const pending = pendingSessions.current.get(id)
+      if (pending) {
         pending.pinned = pinned
         if (!pending.threadId) return
         id = pending.threadId
@@ -7353,8 +7412,14 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const archiveSidebarProject = useCallback(
     (sessionIds: string[]) => {
       void (async () => {
-        for (const id of sessionIds) {
-          if ((await archiveSession(id)) === 'failed') break
+        const action: BulkChatDelete = { queued: new Set(), undone: false }
+        bulkDeletes.current.add(action)
+        try {
+          for (const id of sessionIds) {
+            if (action.undone || (await archiveSession(id, action)) === 'failed') break
+          }
+        } finally {
+          bulkDeletes.current.delete(action)
         }
       })()
     },
@@ -7399,7 +7464,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const cycleChat = useCallback(
     (direction: -1 | 1) => {
       const sessions = sidebarSessions(
-        visibleProjectsRef.current,
+        sidebarProjectsRef.current,
         sidebarSettingsRef.current.mode,
         heldSessionIdRef.current,
       )
@@ -9461,6 +9526,19 @@ function renameSession(projects: Project[], threadId: string, title: string): Pr
   )
 }
 
+/** Forgets each confirmed removal that no list request still on its way can predate. */
+function retireRemovedProjects(
+  removed: Map<string, number | undefined>,
+  listsInFlight: ReadonlySet<number>,
+): void {
+  if (removed.size === 0) return
+  let oldest = Number.POSITIVE_INFINITY
+  for (const request of listsInFlight) oldest = Math.min(oldest, request)
+  for (const [path, confirmedBy] of removed) {
+    if (confirmedBy !== undefined && oldest > confirmedBy) removed.delete(path)
+  }
+}
+
 function loadProjectOrder(): string[] {
   return parseStoredProjectOrder(readSetting(PROJECT_ORDER_KEY))
 }
@@ -9487,10 +9565,19 @@ function loadSessionOrder() {
   return parseStoredSessionOrder(readSetting(SESSION_ORDER_KEY))
 }
 
-const serializeSessionOrder = createSessionOrderSerializer()
-
-function saveSessionOrder(projects: Project[], dragged: ReadonlySet<string>): void {
-  const serialized = serializeSessionOrder(projects.filter((project) => dragged.has(project.path)))
+/**
+ * Every window of the app saves under one key. The order stored for a project this
+ * window did not reorder is another window's and is kept as read at the write.
+ */
+function saveSessionOrder(
+  projects: Project[],
+  dragged: ReadonlySet<string>,
+  serialize: ReturnType<typeof createSessionOrderSerializer>,
+): void {
+  const serialized = serialize(
+    projects.filter((project) => dragged.has(project.path)),
+    loadSessionOrder,
+  )
   if (serialized === undefined) return
   writeSetting(SESSION_ORDER_KEY, serialized)
 }
@@ -9505,6 +9592,9 @@ function saveStartupProjectName(project: Project | undefined): void {
   if (name) writeSetting(STARTUP_PROJECT_NAME_KEY, name)
   else removeSetting(STARTUP_PROJECT_NAME_KEY)
 }
+
+/** One confirmed "Delete chats": the chats it has queued so far, and whether Undo took it back. */
+type BulkChatDelete = { queued: Set<string>; undone: boolean }
 
 type PendingChatDelete = {
   owner?: string | undefined
