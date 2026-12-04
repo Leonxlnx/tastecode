@@ -4,6 +4,7 @@ import {
   useDeferredValue,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
@@ -15,7 +16,7 @@ import {
 } from './live-markdown.js'
 import { applyCodeWrap } from '../code-wrap.js'
 import { isInlineFileReference } from './file-reference.js'
-import { mayHaveDollarMath } from './math-delimiters.js'
+import { mayHaveDollarMath, mayRenderMath } from './math-delimiters.js'
 import { REVEAL_PENDING_ATTRIBUTE, revealClock, type RevealCursor } from './reveal-clock.js'
 import '../styles/markdown.css'
 
@@ -23,7 +24,7 @@ import '../styles/markdown.css'
 // first block, streaming or completed, renders.
 applyCodeWrap()
 
-type CompletedMarkdownModule = typeof import('./CompletedMarkdown.js')
+type CompletedMarkdownModule = typeof import('./RichMarkdown.js')
 
 // The rich renderer is a separate chunk. Once it has loaded, a completing
 // reply renders it in the same commit. A lazy() boundary would suspend once
@@ -32,7 +33,7 @@ type CompletedMarkdownModule = typeof import('./CompletedMarkdown.js')
 let completedMarkdownModule: CompletedMarkdownModule | undefined
 let completedMarkdownLoad: Promise<CompletedMarkdownModule> | undefined
 const loadCompletedMarkdown = (): Promise<CompletedMarkdownModule> =>
-  (completedMarkdownLoad ??= import('./CompletedMarkdown.js').then(
+  (completedMarkdownLoad ??= import('./RichMarkdown.js').then(
     (module) => (completedMarkdownModule = module),
     (cause: unknown) => {
       completedMarkdownLoad = undefined
@@ -40,25 +41,38 @@ const loadCompletedMarkdown = (): Promise<CompletedMarkdownModule> =>
     },
   ))
 
-/** The rich renderer when it has loaded; until then, starts loading it. */
-function useCompletedMarkdown(needed: boolean) {
-  const [, setLoaded] = useState(false)
-  const component = completedMarkdownModule?.CompletedMarkdown
+type MathPlugins = (typeof import('./CompletedMarkdown.js'))['mathPlugins']
+let mathPlugins: MathPlugins | undefined
+let mathLoad: Promise<MathPlugins> | undefined
+function loadMathPlugins() {
+  return (mathLoad ??= import('./CompletedMarkdown.js').then(
+    (module) => (mathPlugins = module.mathPlugins),
+    (cause: unknown) => {
+      mathLoad = undefined
+      throw cause
+    },
+  ))
+}
+
+/** Keep the live DOM until the finished renderer and any required math are ready. */
+function useCompletedMarkdown(needed: boolean, math: boolean) {
+  const [, setLoaded] = useState(0)
+  const component = !math || mathPlugins ? completedMarkdownModule?.RichMarkdown : undefined
   useEffect(() => {
     if (!needed || component) return
     let current = true
-    loadCompletedMarkdown().then(
+    Promise.all([loadCompletedMarkdown(), math && loadMathPlugins()]).then(
       () => {
         // Mounting a long reply's finished renderer takes well over a frame:
         // in a transition it renders in slices beside the live DOM.
-        if (current) startTransition(() => setLoaded(true))
+        if (current) startTransition(() => setLoaded((version) => version + 1))
       },
       () => undefined,
     )
     return () => {
       current = false
     }
-  }, [needed, component])
+  }, [needed, component, math])
   return needed ? component : undefined
 }
 
@@ -487,11 +501,14 @@ const StreamingMarkdown = memo(function StreamingMarkdown({
   const completedRendererRequested = useRef(false)
 
   useEffect(() => {
-    if (completedRendererRequested.current) return
+    if (completedRendererRequested.current && (!liveUpdate || mathLoad)) return
     const candidate = liveUpdate?.text ?? text
-    if (!needsRichMarkdown(candidate)) return
-    completedRendererRequested.current = true
-    void loadCompletedMarkdown()
+    if (!completedRendererRequested.current) {
+      if (!needsRichMarkdown(candidate)) return
+      completedRendererRequested.current = true
+      void loadCompletedMarkdown().catch(() => undefined)
+    }
+    if (!mathLoad && mayRenderMath(candidate)) void loadMathPlugins().catch(() => undefined)
   }, [liveUpdate, text, updateVersion])
 
   useLayoutEffect(
@@ -619,7 +636,9 @@ export const Markdown = memo(function Markdown({
   const aheadGrowing = useDeferredValue(streaming)
   const aheadWanted = ahead !== undefined && (!finished || richText)
   const rich = finished ? richText : aheadWanted
-  const RichMarkdown = useCompletedMarkdown(rich)
+  const richSource = aheadGrowing ? (ahead ?? text) : text
+  const math = useMemo(() => rich && mayRenderMath(richSource), [rich, richSource])
+  const RichMarkdown = useCompletedMarkdown(rich, math)
   const [aheadShown, setAheadShown] = useState<string | undefined>(undefined)
   const aheadRendered = useRef((shown: string) => startTransition(() => setAheadShown(shown)))
   // Once it has taken over, a later change of the text stays on it. History
@@ -653,7 +672,8 @@ export const Markdown = memo(function Markdown({
       {RichMarkdown && rich ? (
         <RichMarkdown
           key="rich"
-          text={aheadGrowing ? (ahead ?? text) : text}
+          text={richSource}
+          plugins={math ? mathPlugins : undefined}
           projectPath={projectPath}
           hidden={!settled}
           growing={aheadGrowing}
