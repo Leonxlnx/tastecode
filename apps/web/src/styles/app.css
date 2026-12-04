@@ -121,7 +121,7 @@
   --rail-font-weight: 400;
   --rail-letter-spacing: -0.01em;
   /* One raised surface for the rail: the account card and the active chat. */
-  --rail-raised: color-mix(in srgb, var(--surface-2) 75%, var(--bg-rail-tint));
+  --rail-raised: color-mix(in srgb, var(--surface-3) 80%, var(--bg-rail-tint));
   --rail-raised-ring: color-mix(in srgb, var(--text) 6%, transparent);
 
   position: absolute;
@@ -442,7 +442,7 @@
 }
 
 .sessrow.is-active {
-  --sess-bg: color-mix(in srgb, var(--surface-2) 75%, var(--bg-rail-tint));
+  --sess-bg: color-mix(in srgb, var(--surface-3) 80%, var(--bg-rail-tint));
   box-shadow: none;
 }
 
