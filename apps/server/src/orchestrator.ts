@@ -55,7 +55,7 @@ import { runtimeForLaunch, validateRuntime } from './provider-runtimes.js'
 import { currentBranch, switchWorkspaceBranch, workspaceChanges } from './workspace.js'
 import { compactHistoryReplay } from './history-replay.js'
 import { decodeHistoryCursor, readHistoryPage, type HistoryPage } from './history-page.js'
-import { readIndexedNewestHistoryPage, readTurnRows } from './history-tail.js'
+import { readChildTurnRows, readIndexedNewestHistoryPage } from './history-tail.js'
 import {
   isProviderSessionMissing,
   mapProviderSession,
@@ -2855,23 +2855,10 @@ export class Orchestrator {
     }
   }
 
-  /**
-   * The rows a child's finished turn is read from. A child prompted again keeps
-   * its earlier turns, and the history index says where this one starts. The
-   * index is trusted once this process has read the whole chat and put right
-   * any key a failed write left naming a later row than its first.
-   */
-  #subagentTurnRows(threadId: string, turnId: string): Array<{ seq: number; event: DomainEvent }> {
-    if (this.#checkedChildIndexes.has(threadId)) return readTurnRows(this.#store, threadId, turnId)
-    const history = this.#store.history(threadId)
-    this.#store.repairHistoryIndex(threadId, history)
-    this.#checkedChildIndexes.add(threadId)
-    return history
-  }
-
   /** What a sub-agent's turn left, read once when it ends, never per delta. */
   #subagentOutcome(threadId: string, turnId: string): SubagentOutcome {
-    const history = this.#subagentTurnRows(threadId, turnId)
+    // A child prompted again keeps its earlier turns; the index says where this one starts.
+    const history = readChildTurnRows(this.#store, this.#checkedChildIndexes, threadId, turnId)
     const items = projectHistoryItems(history).filter((item) => item.turnId === turnId)
     const answer = items.findLast(
       (item) => item.type === 'message' && item.role === 'assistant' && item.text?.trim(),

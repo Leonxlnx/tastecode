@@ -545,7 +545,7 @@ describe('prompting a sub-agent from its own chat', { timeout: 30_000 }, () => {
     await until(() => lastRow()?.state === 'completed')
   })
 
-  it("reads a child's whole chat the first time, whatever its history index says", async () => {
+  it("answers from a child's whole chat the first time, whatever its history index says", async () => {
     const exec = vi.spyOn(DatabaseSync.prototype, 'exec')
     const h = harness()
     const db = exec.mock.contexts[0] as DatabaseSync
@@ -568,7 +568,6 @@ describe('prompting a sub-agent from its own chat', { timeout: 30_000 }, () => {
       },
     })
     const keys = [`t:${turnId}`, 'i:draft']
-    const indexed = h.store.historyKeyFirstSeqs(childId, keys)
     // What a failed write of an earlier run can leave: both keys name the completion.
     const completion = h.store.history(childId).at(-1)!.seq
     db.prepare('UPDATE history_keys SET first_seq = ? WHERE thread_id = ? AND key IN (?, ?)').run(
@@ -576,14 +575,65 @@ describe('prompting a sub-agent from its own chat', { timeout: 30_000 }, () => {
       childId,
       ...keys,
     )
+    // And the index cannot be written to now.
+    db.exec(
+      `CREATE TEMP TRIGGER fail_index BEFORE UPDATE ON main.history_keys
+       BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`,
+    )
     childSession.emit({ type: 'turn.completed', turnId, status: 'completed' })
     await until(() => lastRow()?.state === 'completed')
+    db.exec('DROP TRIGGER fail_index')
 
     await expect(
       callTool(parentOptions, 'wait_for_agents', { timeout_seconds: 5 }),
     ).resolves.toMatchObject({ agents: [{ status: 'completed', result: 'Draft answer.' }] })
-    // That read put the index right for the turns after it.
-    expect(h.store.historyKeyFirstSeqs(childId, keys)).toEqual(indexed)
+  })
+
+  it("looks up no index key for a new child's first answer", async () => {
+    const h = harness()
+    const { parent, parentOptions, childSession, childId } = await runningChild(h)
+    const lastRow = () => subagentRows(h.parentEvents, parent.id).at(-1)?.subagent
+    const turnId = childSession.turnId
+    for (let index = 0; index < 300; index += 1) {
+      childSession.emit({
+        type: 'item.completed',
+        item: {
+          id: `tool-${index}`,
+          turnId,
+          type: 'command',
+          command: `check ${index}`,
+          status: 'completed',
+          createdAt: 0,
+        },
+      })
+    }
+    childSession.emit({
+      type: 'item.completed',
+      item: {
+        id: 'reply',
+        turnId,
+        type: 'message',
+        role: 'assistant',
+        status: 'completed',
+        text: 'Checked them all.',
+        createdAt: 0,
+      },
+    })
+    const keys = vi.spyOn(h.store, 'historyKeyFirstSeqs')
+    const repair = vi.spyOn(h.store, 'repairHistoryIndex')
+    childSession.emit({ type: 'turn.completed', turnId, status: 'completed' })
+    await until(() => lastRow()?.state === 'completed')
+    const lookups = keys.mock.calls.filter(([threadId]) => threadId === childId)
+    const repairs = repair.mock.calls.length
+    keys.mockRestore()
+    repair.mockRestore()
+
+    // The store created this chat and wrote all of its index.
+    expect(lookups).toEqual([])
+    expect(repairs).toBe(0)
+    await expect(
+      callTool(parentOptions, 'wait_for_agents', { timeout_seconds: 5 }),
+    ).resolves.toMatchObject({ agents: [{ status: 'completed', result: 'Checked them all.' }] })
   })
 
   it('reads each row once when a turn ends a tool an earlier turn started', async () => {

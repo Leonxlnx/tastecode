@@ -1078,6 +1078,8 @@ export class Store {
    * written once per run, also while two items stream in turns.
    */
   #historyDeltaRuns = new Map<string, Set<string>>()
+  /** Threads this store created empty: it wrote every row and history key they have. */
+  #historyIndexedFromStart = new Set<string>()
 
   /** `:memory:` in tests; a file under the user's data directory in the app. */
   constructor(location: string) {
@@ -1792,6 +1794,7 @@ export class Store {
     // A new thread's index covers every row it will ever have.
     if (!this.#threadHasEvents.get(stored.id)) {
       this.#markHistoryIndexed.run(stored.id, HISTORY_INDEX_COMPLETE_KEY)
+      this.#historyIndexedFromStart.add(stored.id)
     }
     if (ephemeral) this.#ephemeralThreads.add(stored.id)
     this.#invalidateSidebarThreads()
@@ -3149,6 +3152,7 @@ export class Store {
       this.#searchRevision += 1
       for (const threadId of ids) {
         this.#historyDeltaRuns.delete(threadId)
+        this.#historyIndexedFromStart.delete(threadId)
         this.#ephemeralThreads.delete(threadId)
         this.#forgetReplaySnapshot(threadId)
         this.#cacheThread(threadId, undefined)
@@ -3232,6 +3236,7 @@ export class Store {
     this.#searchRevision += 1
     for (const threadId of ids) {
       this.#historyDeltaRuns.delete(threadId)
+      this.#historyIndexedFromStart.delete(threadId)
       this.#ephemeralThreads.delete(threadId)
       this.#forgetReplaySnapshot(threadId)
       this.#cacheThread(threadId, undefined)
@@ -3334,6 +3339,7 @@ export class Store {
     for (const id of ids) {
       this.#ephemeralThreads.delete(id)
       this.#historyDeltaRuns.delete(id)
+      this.#historyIndexedFromStart.delete(id)
       this.#forgetReplaySnapshot(id)
       this.#cacheThread(id, undefined)
     }
@@ -4143,6 +4149,11 @@ export class Store {
       for (const [key, seq] of firstSeqs) this.#insertHistoryKey.run(threadId, key, seq)
       this.#markHistoryIndexed.run(threadId, HISTORY_INDEX_COMPLETE_KEY)
     })
+  }
+
+  /** Whether this store created the thread empty, and so wrote all of its history index. */
+  historyIndexWrittenHere(threadId: string): boolean {
+    return this.#historyIndexedFromStart.has(threadId)
   }
 
   /**

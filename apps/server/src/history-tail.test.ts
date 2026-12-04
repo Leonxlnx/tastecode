@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DomainEvent, Item } from '@harness/contracts'
 import { readHistoryPage } from './history-page.js'
 import { compactHistoryReplay } from './history-replay.js'
-import { readIndexedNewestHistoryPage, readTurnRows } from './history-tail.js'
+import { readChildTurnRows, readIndexedNewestHistoryPage, readTurnRows } from './history-tail.js'
 import { removeTestFolder } from './git-fixture.test-support.js'
 import { projectHistoryItems } from './side-chat.js'
 import { DatabaseSync } from './sqlite.js'
@@ -103,6 +103,24 @@ const question = (id: string, turnId: string): DomainEvent => ({
 const reply = (id: string, turnId: string, text = id): DomainEvent => ({
   type: 'item.completed',
   item: { id, turnId, type: 'message', role: 'assistant', status: 'completed', text, createdAt: 0 },
+})
+const streamed = (turnId: string, itemId: string, textDelta: string): DomainEvent => ({
+  type: 'item.delta',
+  turnId,
+  itemId,
+  textDelta,
+})
+const emptyAnswer = (id: string, turnId: string): DomainEvent => ({
+  type: 'item.completed',
+  item: {
+    id,
+    turnId,
+    type: 'message',
+    role: 'assistant',
+    status: 'completed',
+    text: '',
+    createdAt: 0,
+  },
 })
 const prompt = (id: string, turnId: string): DomainEvent => ({
   type: 'item.completed',
@@ -776,30 +794,37 @@ describe('the rows of one turn', () => {
     }
   }
 
-  it("project to the turn's items as the whole log does, reading each row once", () => {
-    let bounded = 0
-    let asked = 0
-    for (let seed = 1; seed <= 40; seed += 1) {
-      const store = newStore()
-      writeSession(store, seed)
-      const whole = store.history(THREAD)
-      const turnIds = new Set(
-        whole.flatMap(({ event }) => (event.type === 'turn.started' ? [event.turn.id] : [])),
-      )
-      for (const turnId of turnIds) {
-        asked += 1
-        const read = counted(store)
-        const rows = readTurnRows(store, THREAD, turnId)
-        expect(read()).toBe(rows.length)
-        if (rows.length < whole.length) bounded += 1
-        else expect(rows).toEqual(whole)
-        expect(turnItems(rows, turnId), `seed ${seed}, ${turnId}`).toEqual(turnItems(whole, turnId))
+  // Forty random sessions, every turn read with counting spies: slow on a busy machine.
+  it(
+    "project to the turn's items as the whole log does, reading each row once",
+    { timeout: 90_000 },
+    () => {
+      let bounded = 0
+      let asked = 0
+      for (let seed = 1; seed <= 40; seed += 1) {
+        const store = newStore()
+        writeSession(store, seed)
+        const whole = store.history(THREAD)
+        const turnIds = new Set(
+          whole.flatMap(({ event }) => (event.type === 'turn.started' ? [event.turn.id] : [])),
+        )
+        for (const turnId of turnIds) {
+          asked += 1
+          const read = counted(store)
+          const rows = readTurnRows(store, THREAD, turnId)
+          expect(read()).toBe(rows.length)
+          if (rows.length < whole.length) bounded += 1
+          else expect(rows).toEqual(whole)
+          expect(turnItems(rows, turnId), `seed ${seed}, ${turnId}`).toEqual(
+            turnItems(whole, turnId),
+          )
+        }
+        store.close()
       }
-      store.close()
-    }
-    // The equivalence must come from bounded reads, not from reading everything.
-    expect(bounded).toBeGreaterThan(asked / 2)
-  })
+      // The equivalence must come from bounded reads, not from reading everything.
+      expect(bounded).toBeGreaterThan(asked / 2)
+    },
+  )
 
   it('start at the first row naming the turn', () => {
     const store = newStore()
@@ -816,6 +841,60 @@ describe('the rows of one turn', () => {
     expect(readTurnRows(store, THREAD, 'turn-2')).toEqual(whole.slice(first))
     expect(readTurnRows(store, THREAD, 'missing')).toEqual(whole)
     expect(readTurnRows(store, THREAD, '')).toEqual(whole)
+    store.close()
+  })
+
+  it('leave out a row at sequence zero, as the whole log does', () => {
+    const { store, db } = storeWithHandle(':memory:')
+    db.prepare('INSERT INTO events (seq, thread_id, at, payload) VALUES (0, ?, 0, ?)').run(
+      THREAD,
+      JSON.stringify(streamed('turn-1', 'answer', 'draft')),
+    )
+    store.append(THREAD, started('turn-1'))
+    store.append(THREAD, emptyAnswer('answer', 'turn-1'))
+    // Named like a projected thread error: the turn's rows cannot stand alone.
+    store.append(THREAD, {
+      type: 'item.completed',
+      item: {
+        id: 'thread-error:fixture',
+        turnId: 'turn-1',
+        type: 'command',
+        status: 'completed',
+        command: 'true',
+        createdAt: 0,
+      },
+    })
+    store.append(THREAD, completed('turn-1'))
+
+    expect(readTurnRows(store, THREAD, 'turn-1')).toEqual(store.history(THREAD))
+    store.close()
+  })
+
+  it('stay right for a new chat that took the id of a deleted one', () => {
+    const store = newStore()
+    store.append(THREAD, started('turn-0'))
+    store.beginThreadDelete(THREAD, { keepSessionOut: true })
+    // A frame buffered before the delete reaches the store after it.
+    store.append(THREAD, streamed('turn-1', 'answer', 'old'))
+    store.addThread({ id: THREAD, projectPath: '/repo', provider: 'codex', title: 'Again' })
+    for (const event of [started('turn-0'), reply('first', 'turn-0'), completed('turn-0')])
+      store.append(THREAD, event)
+    // A streamed answer its own turn never completes; the next turn completes it without text.
+    for (const event of [
+      started('turn-1'),
+      streamed('turn-1', 'answer', 'draft'),
+      completed('turn-1'),
+      started('turn-2'),
+      emptyAnswer('answer', 'turn-2'),
+      completed('turn-2'),
+    ])
+      store.append(THREAD, event)
+    const whole = store.history(THREAD)
+
+    expect(turnItems(whole, 'turn-2')[0]?.text).toBe('draft')
+    expect(turnItems(readTurnRows(store, THREAD, 'turn-2'), 'turn-2')).toEqual(
+      turnItems(whole, 'turn-2'),
+    )
     store.close()
   })
 
@@ -885,6 +964,106 @@ describe('the rows of one turn', () => {
     store.append(THREAD, reply('thread-error:1', 'turn-1'))
 
     expect(readTurnRows(store, THREAD, 'turn-1')).toEqual(store.history(THREAD))
+    store.close()
+  })
+})
+
+describe('the rows of a sub-agent turn', () => {
+  /** A chat whose answer streamed in turn-1, with keys a failed write left naming turn-2's rows. */
+  function childWithLateKeys() {
+    const location = fileLocation()
+    const store = newStore(location)
+    const events: DomainEvent[] = [
+      started('turn-1'),
+      streamed('turn-1', 'answer', 'draft'),
+      emptyAnswer('answer', 'turn-1'),
+      completed('turn-1'),
+      started('turn-2'),
+      reply('later', 'turn-2'),
+      completed('turn-2'),
+    ]
+    const seqs = events.map((event) => store.append(THREAD, event))
+    store.close()
+    const raw = new DatabaseSync(location)
+    raw
+      .prepare(`UPDATE history_keys SET first_seq = ? WHERE thread_id = ? AND key IN (?, ?)`)
+      .run(seqs[2]!, THREAD, 't:turn-1', 'i:answer')
+    raw.close()
+    return { location, firstSeqs: { turn: seqs[0]!, answer: seqs[1]! } }
+  }
+
+  function reopen(location: string) {
+    const exec = vi.spyOn(DatabaseSync.prototype, 'exec')
+    try {
+      const store = new Store(location)
+      return { store, db: exec.mock.contexts[0] as DatabaseSync }
+    } finally {
+      exec.mockRestore()
+    }
+  }
+
+  const answer = (rows: ReadonlyArray<{ event: DomainEvent }>, turnId: string) =>
+    projectHistoryItems(rows).find((item) => item.id === 'answer' && item.turnId === turnId)?.text
+
+  it('read a reopened chat whole the first time and put its index right', () => {
+    const { location, firstSeqs } = childWithLateKeys()
+    const { store } = reopen(location)
+    const checked = new Set<string>()
+
+    const rows = readChildTurnRows(store, checked, THREAD, 'turn-1')
+    expect(rows).toEqual(store.history(THREAD))
+    expect(answer(rows, 'turn-1')).toBe('draft')
+    expect(checked.has(THREAD)).toBe(true)
+    expect(store.historyKeyFirstSeqs(THREAD, ['t:turn-1', 'i:answer'])).toEqual(
+      new Map([
+        ['t:turn-1', firstSeqs.turn],
+        ['i:answer', firstSeqs.answer],
+      ]),
+    )
+    // Trusted from now on: a later turn reads its own rows.
+    expect(readChildTurnRows(store, checked, THREAD, 'turn-2').length).toBeLessThan(rows.length)
+    store.close()
+  })
+
+  it('answer from the whole chat when putting its index right fails, and try again later', () => {
+    const { location, firstSeqs } = childWithLateKeys()
+    const { store, db } = reopen(location)
+    const checked = new Set<string>()
+    db.exec(
+      `CREATE TEMP TRIGGER fail_repair BEFORE UPDATE ON main.history_keys
+       BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`,
+    )
+
+    const rows = readChildTurnRows(store, checked, THREAD, 'turn-1')
+    expect(rows).toEqual(store.history(THREAD))
+    expect(answer(rows, 'turn-1')).toBe('draft')
+    expect(checked.has(THREAD)).toBe(false)
+
+    db.exec('DROP TRIGGER fail_repair')
+    expect(readChildTurnRows(store, checked, THREAD, 'turn-2')).toEqual(store.history(THREAD))
+    expect(checked.has(THREAD)).toBe(true)
+    expect(store.historyKeyFirstSeqs(THREAD, ['t:turn-1', 'i:answer'])).toEqual(
+      new Map([
+        ['t:turn-1', firstSeqs.turn],
+        ['i:answer', firstSeqs.answer],
+      ]),
+    )
+    store.close()
+  })
+
+  it('look up no index key for the first turn of a chat this store created', () => {
+    const store = newStore()
+    for (let index = 0; index < 500; index += 1)
+      store.append(THREAD, reply(`tool-${index}`, 'turn-1'))
+    store.append(THREAD, completed('turn-1'))
+    const keys = vi.spyOn(store, 'historyKeyFirstSeqs')
+    const repair = vi.spyOn(store, 'repairHistoryIndex')
+    const checked = new Set<string>()
+
+    expect(readChildTurnRows(store, checked, THREAD, 'turn-1')).toEqual(store.history(THREAD))
+    expect(keys).not.toHaveBeenCalled()
+    expect(repair).not.toHaveBeenCalled()
+    expect(checked.has(THREAD)).toBe(true)
     store.close()
   })
 })

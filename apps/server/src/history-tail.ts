@@ -80,7 +80,8 @@ export function readTurnRows(
   const turnKey = `t:${turnId}`
   const first = source.historyKeyFirstSeqs(threadId, [turnKey]).get(turnKey)
   if (first === undefined) return source.history(threadId)
-  const rows = source.history(threadId, first - 1)
+  // Matches the whole log's bounds: rows from sequence 1 on.
+  const rows = source.history(threadId, Math.max(0, first - 1))
   const keys = new Set<string>()
   let alone = true
   for (const { event } of rows) {
@@ -99,7 +100,41 @@ export function readTurnRows(
     }
   }
   if (alone) return rows
-  return source.historyRowsBefore(threadId, first, { fromSeq: 0 }).entries.concat(rows)
+  return source.historyRowsBefore(threadId, first, { fromSeq: 1 }).entries.concat(rows)
+}
+
+/** What reading a sub-agent chat's finished turn needs of the store. */
+export type ChildTurnRowsSource = TurnRowsSource & {
+  /** Whether this store created the thread empty, and so wrote all of its index. */
+  historyIndexWrittenHere(threadId: string): boolean
+  repairHistoryIndex(threadId: string, entries: readonly HistoryEntry[]): void
+}
+
+/**
+ * The rows a sub-agent chat's finished turn is read from: its own rows once
+ * the chat's history index can be trusted, else the whole log. The index is
+ * trusted for a chat this store created, and for one this process has read
+ * whole and put right (`checked`): a failed write of an earlier run can leave
+ * a key naming a later row than its first. A failed repair leaves it unchecked.
+ */
+export function readChildTurnRows(
+  source: ChildTurnRowsSource,
+  checked: Set<string>,
+  threadId: string,
+  turnId: string,
+): HistoryEntry[] {
+  if (checked.has(threadId)) return readTurnRows(source, threadId, turnId)
+  const history = source.history(threadId)
+  if (!source.historyIndexWrittenHere(threadId)) {
+    try {
+      source.repairHistoryIndex(threadId, history)
+    } catch {
+      // The index only bounds later reads; this turn's answer is in the rows read.
+      return history
+    }
+  }
+  checked.add(threadId)
+  return history
 }
 
 const FIRST_READ_ROWS = 512
