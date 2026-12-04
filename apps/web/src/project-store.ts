@@ -21,6 +21,13 @@ type SessionIndexMutation =
       projectIndex: number
       sessionIndex: number
     }
+  | {
+      /** Chats of one project left out together: their ids, and their positions in rising order. */
+      kind: 'hide'
+      threadIds: ReadonlySet<string>
+      projectIndex: number
+      sessionIndexes: readonly number[]
+    }
 type SessionIndexOverlay = {
   source: Project[]
   mutations: SessionIndexMutation[]
@@ -94,10 +101,27 @@ function transformSessionLocation(
       else if (sessionIndex < mutation.sessionIndex) sessionIndex += 1
       continue
     }
+    if (mutation.kind === 'hide') {
+      if (mutation.threadIds.has(threadId)) return undefined
+      sessionIndex -= countBelow(mutation.sessionIndexes, sessionIndex)
+      continue
+    }
     if (mutation.threadId === threadId) return undefined
     if (sessionIndex > mutation.sessionIndex) sessionIndex -= 1
   }
   return { projectIndex: source.projectIndex, sessionIndex }
+}
+
+/** How many of the rising positions lie before `position`. */
+function countBelow(positions: readonly number[], position: number): number {
+  let low = 0
+  let high = positions.length
+  while (low < high) {
+    const middle = (low + high) >>> 1
+    if (positions[middle]! < position) low = middle + 1
+    else high = middle
+  }
+  return low
 }
 
 function inheritSessionIndex(source: Project[], target: Project[]): void {
@@ -373,11 +397,16 @@ export function withoutDeletedSessions(
 }
 
 /** A project as last shown without some of its chats, kept while the same chats stay hidden. */
-type HiddenSession = { threadId: string; sessionIndex: number }
 const hiddenSessionProjects = new WeakMap<
   Project,
-  { ids: readonly string[]; project: Project; removed: readonly HiddenSession[] }
+  { ids: ReadonlySet<string>; project: Project; sessionIndexes: readonly number[] }
 >()
+
+function sameIds(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
+  if (left.size !== right.size) return false
+  for (const id of right) if (!left.has(id)) return false
+  return true
+}
 
 /**
  * The sidebar without the chats that wait for Undo. Each hidden chat is found
@@ -385,52 +414,55 @@ const hiddenSessionProjects = new WeakMap<
  * project holding it is copied, once for as long as the same chats of it stay
  * hidden. A status change elsewhere during the Undo window then keeps every
  * project as it was, and the rail's per-project caches and rows with it.
+ * A project's hidden chats are one step for later lookups however many they
+ * are, so deleting all chats of a large project keeps the session index too.
  */
 export function withoutHiddenSessions(
   projects: Project[],
   hiddenIds: readonly string[],
 ): Project[] {
   if (hiddenIds.length === 0) return projects
-  const hiddenByProject = new Map<number, string[]>()
+  const hiddenByProject = new Map<number, Set<string>>()
   for (const id of hiddenIds) {
     const location = locationFor(projects, id)
     if (!location) continue
     const ids = hiddenByProject.get(location.projectIndex)
-    if (!ids) hiddenByProject.set(location.projectIndex, [id])
-    else if (!ids.includes(id)) ids.push(id)
+    if (!ids) hiddenByProject.set(location.projectIndex, new Set([id]))
+    else ids.add(id)
   }
   if (hiddenByProject.size === 0) return projects
   const next = [...projects]
-  const removals: SessionIndexMutation[] = []
+  const hides: SessionIndexMutation[] = []
   for (const [projectIndex, ids] of hiddenByProject) {
     const source = projects[projectIndex]!
     let shown = hiddenSessionProjects.get(source)
-    if (!shown || shown.ids.length !== ids.length || !ids.every((id) => shown!.ids.includes(id))) {
-      const hidden = new Set(ids)
+    if (!shown || !sameIds(shown.ids, ids)) {
       const sessions: Session[] = []
-      const removed: HiddenSession[] = []
+      const sessionIndexes: number[] = []
       for (let sessionIndex = 0; sessionIndex < source.sessions.length; sessionIndex += 1) {
         const session = source.sessions[sessionIndex]!
-        const threadId = session.id
-        if (hidden.has(threadId)) removed.unshift({ threadId, sessionIndex })
+        if (ids.has(session.id)) sessionIndexes.push(sessionIndex)
         else sessions.push(session)
       }
-      shown = { ids, project: { ...source, sessions }, removed }
+      shown = { ids, project: { ...source, sessions }, sessionIndexes }
       hiddenSessionProjects.set(source, shown)
     }
     next[projectIndex] = shown.project
-    for (const { threadId, sessionIndex } of shown.removed) {
-      removals.push({ kind: 'remove', threadId, projectIndex, sessionIndex })
-    }
+    hides.push({
+      kind: 'hide',
+      threadIds: shown.ids,
+      projectIndex,
+      sessionIndexes: shown.sessionIndexes,
+    })
   }
-  // The filtered list answers lookups through its source's index: each removal
-  // (highest position first, so the ones before it still hold) shifts the chats
-  // after it, instead of a rebuild of every chat's location on the first lookup.
-  // A chain that would pass the cap is left to a rebuild on its first lookup.
+  // The filtered list answers lookups through its source's index: a chat after
+  // hidden ones moves up by how many of them lie before it, instead of a rebuild
+  // of every chat's location on the first lookup. Each project is one step of
+  // the chain. A chain that would pass the cap is left to a rebuild.
   const inherited = sessionIndexes.has(projects) ? undefined : sessionIndexOverlays.get(projects)
   const chained = inherited?.mutations.length ?? 0
-  if (chained + removals.length <= MAX_SESSION_INDEX_OVERLAY_MUTATIONS) {
-    appendSessionIndexMutations(projects, next, removals)
+  if (chained + hides.length <= MAX_SESSION_INDEX_OVERLAY_MUTATIONS) {
+    appendSessionIndexMutations(projects, next, hides)
   }
   return next
 }

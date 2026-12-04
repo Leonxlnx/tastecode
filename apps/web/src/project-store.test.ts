@@ -211,6 +211,60 @@ describe('chats waiting for Undo', () => {
     expect(reads.count).toBeLessThanOrEqual(6)
   })
 
+  it.each([1, 64, 65, 256])(
+    'keeps the session index when %i chats of one project wait for Undo',
+    (hiddenCount) => {
+      // A project whose chats are deleted in bulk, next to a large one nobody touches.
+      const reads = { untouched: 0 }
+      const source = projects(1, 300)[0]!
+      const untouched: Project = {
+        path: '/untouched',
+        sessions: Array.from({ length: 2_000 }, (_, index) => {
+          const { id, ...rest } = session(`other-${index}`)
+          return Object.defineProperty(rest, 'id', {
+            enumerable: true,
+            get: () => {
+              reads.untouched += 1
+              return id
+            },
+          }) as Session
+        }),
+      }
+      const library = [source, untouched]
+      findSession(library, 'thread-0-0')
+
+      // The project menu queues its chats one after another: every prefix is shown once.
+      const hidden: string[] = []
+      let shown = library
+      for (let index = 0; index < hiddenCount; index += 1) {
+        hidden.push(`thread-0-${(index * 7) % 300}`)
+        shown = withoutHiddenSessions(library, hidden)
+      }
+      expect(shown[0]?.sessions).toHaveLength(300 - hiddenCount)
+      expect(shown[1]).toBe(untouched)
+
+      // The Inbox looks up the open chat, which is in the other project.
+      reads.untouched = 0
+      expect(findSession(shown, 'other-1500')?.session).toBe(untouched.sessions[1_500])
+      expect(reads.untouched).toBeLessThanOrEqual(2)
+
+      // The same after a status change in the other project.
+      const changed = updateSession(library, 'other-3', (entry) => ({ ...entry, unread: true }))
+      const next = withoutHiddenSessions(changed, hidden)
+      expect(next[0]).toBe(shown[0])
+      reads.untouched = 0
+      expect(findSession(next, 'other-1500')?.session).toBe(changed[1]!.sessions[1_500])
+      expect(reads.untouched).toBeLessThanOrEqual(2)
+
+      // Every answer is the one an index built from the shown list gives.
+      reads.untouched = Number.NEGATIVE_INFINITY
+      const rebuilt = [...next]
+      for (const id of [...source.sessions.map((entry) => entry.id), 'other-0', 'other-1999']) {
+        expect(findSession(next, id)?.session).toBe(findSession(rebuilt, id)?.session)
+      }
+    },
+  )
+
   it('answers every lookup as an index built from the shown list would', () => {
     /** A fresh array of the same projects has no index and builds one from scratch. */
     function expectSameAnswers(shown: Project[], ids: readonly string[]) {
