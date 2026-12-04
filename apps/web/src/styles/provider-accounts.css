@@ -1,36 +1,18 @@
-/* Provider accounts sit on the roster's own rows (settings.css): the mark,
-   the account's name, its wire and status, then the account menu in the
-   secondary slot and the row's one action in the primary slot. That slot
-   keeps one width down the list, so every menu lines up and each action
-   ends on the roster's right edge, under the provider rows' Sign in. */
+/* A provider's further accounts follow its own line and defaults inside its
+   card, a hairline above each: the account's name, its sign-in at the far
+   end, then the account menu and the row's one action. */
 
 .settings .provider-account .provider-row__primary {
-  min-width: 84px;
   justify-content: flex-end;
   /* Show terminal and Cancel sign-in while an account signs in, spaced as the
      roster spaces its two actions. */
-  gap: 6px;
-}
-
-/* The roster's shared action width is for Sign in and Sign out; the menu and
-   the quiet Set active keep their own. */
-.settings .provider-account :is(.provider-account__more, .provider-account__action) .set-button {
-  min-width: 0;
-}
-
-.settings .provider-account .provider-account__action > .set-button:not(.set-button--quiet) {
-  min-width: 70px;
-}
-
-/* A quiet Set active or the word Active ends flush with the right edge, as a
-   lone quiet roster action does. */
-.settings .provider-account .provider-account__action > .set-button--quiet:last-child {
-  margin-right: -10px;
+  gap: 4px;
 }
 
 .provider-account__current {
+  padding: 0 4px;
   color: var(--text-3);
-  font-size: var(--t-sm);
+  font-size: var(--set-fine);
 }
 
 .provider-accounts__path {
@@ -43,19 +25,14 @@
 }
 
 .settings .provider-accounts__error {
-  margin: 0 0 8px;
+  margin: 0 var(--set-inset) 8px;
 }
 
-/* A provider's further accounts follow its row and settings, each with the
-   roster's minus in the same margin as the provider's own. */
 .provider-account-entry {
   position: relative;
-}
-
-@media (max-width: 700px) {
-  .provider-account-entry > .provider-roster__remove {
-    left: -32px;
-  }
+  margin-top: 4px;
+  background: linear-gradient(var(--set-rule), var(--set-rule)) var(--set-inset) 0 /
+    calc(100% - 2 * var(--set-inset)) 1px no-repeat;
 }
 
 /* An account's name renames where it stands. The pencil shows while the row
@@ -69,8 +46,8 @@
   display: inline-grid;
   width: 20px;
   height: 20px;
-  margin-left: 4px;
-  vertical-align: -4px;
+  margin: -2px 0 -2px 4px;
+  vertical-align: -5px;
   padding: 0;
   place-items: center;
   background: none;

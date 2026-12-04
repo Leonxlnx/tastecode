@@ -370,30 +370,30 @@
   white-space: nowrap;
 }
 
-/* A table needs no label: it is the card itself, with the same room above it
-   as below. */
-.md [data-streamdown='table-wrapper']:not(:first-child) {
-  margin-top: 14px;
+.md [data-streamdown='table-wrapper'] {
+  margin: 10px 0 14px;
 }
 
 /* Streamdown's table toolbar and menus rely on Tailwind utilities, which this
-   app does not load. The toolbar sits in the card's top right corner, inside
-   the header row, and fades in as a whole on hover or focus. It takes the
-   header's fill, fading in from the left, so a header cell under it ends
-   softly instead of under the glyphs. The live table's controls are empty
-   while it streams and take no room. Menus stay out of document flow. */
+   app does not load. Tables have no label row above the card, so the actions
+   float in the card's top-right corner on hover or focus — a small opaque pill
+   so they stay legible over a header cell without reserving blank space above
+   the table. Menus stay out of document flow. */
 .md [data-streamdown='table-wrapper'] > div:first-child:not(:last-child) {
   position: absolute;
-  top: 1px;
-  right: 1px;
+  top: 4px;
+  right: 4px;
   z-index: 1;
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 0 2px 0 16px;
-  border-top-right-radius: calc(var(--r-lg) - 1px);
-  background: linear-gradient(to right, transparent, var(--surface) 16px);
+  padding: 2px;
+  border: 1px solid var(--menu-line);
+  border-radius: var(--r-xl);
+  background: var(--menu-bg);
+  box-shadow: var(--shadow-raised);
   opacity: 0;
+  pointer-events: none;
   transition: opacity var(--dur-hover) var(--ease-out);
 
   &:empty {
@@ -420,7 +420,7 @@
 
     &:hover,
     &:focus-visible {
-      background: var(--surface-3);
+      background: var(--menu-hover);
       color: var(--text-2);
     }
 
@@ -468,11 +468,20 @@
 
 .md [data-streamdown='table-wrapper']:is(:hover, :focus-within) > div:first-child:not(:last-child) {
   opacity: 1;
+  pointer-events: auto;
 }
 
 @media (hover: none) {
   .md [data-streamdown='table-wrapper'] > div:first-child:not(:last-child) {
+    position: static;
+    justify-content: flex-end;
+    margin-bottom: 4px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
     opacity: 1;
+    pointer-events: auto;
   }
 }
 
@@ -480,7 +489,6 @@
    scroller only, so a wide table scrolls inside the rounded edge. */
 .md [data-streamdown='table-wrapper'] > div:last-child {
   overflow-x: auto;
-  margin-bottom: 14px;
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
 
@@ -594,15 +602,66 @@
   max-width: 100%;
 }
 
-.md .md-resolved-image {
-  height: auto;
-  vertical-align: middle;
-}
-
+/* A picture in a reply is a preview, not the page: at most 560 x 420, the
+   size of a card in the column, edged by the prompt bar's hairline so a dark
+   screenshot keeps its edge on a dark page and a light one on a light page.
+   The full picture opens in the media viewer. The preview shrinks to the
+   picture, so its frame and focus ring hug it whatever its shape. */
 .md-image-preview {
   display: inline-block;
+  max-width: min(100%, 560px);
+  vertical-align: top;
+}
+
+/* A picture standing as its own paragraph keeps a paragraph's spacing. */
+.md > .md-image-preview {
+  margin: 2px 0 10px;
+}
+
+.md .md-resolved-image {
+  display: block;
+  width: auto;
   max-width: 100%;
-  vertical-align: middle;
+  height: auto;
+  max-height: 420px;
+  border-radius: var(--r-lg);
+  outline: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+  outline-offset: -1px;
+}
+
+.md-image-open {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-lg);
+  background: none;
+  cursor: zoom-in;
+}
+
+.md-image-open:hover .md-resolved-image {
+  outline-color: color-mix(in srgb, var(--text) 18%, transparent);
+}
+
+.md-image-open:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* Pictures in a row (groupImageParagraphs) sit two to a line, so a set of
+   screenshots reads as one set instead of a wall. Each keeps its shape and
+   starts at its cell's top-left corner. */
+.md .md-image-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  align-items: start;
+  margin: 2px 0 10px;
+}
+
+.md-image-grid > .md-image-preview {
+  justify-self: start;
+  max-width: 100%;
 }
 
 .md-image-fallback {
@@ -614,11 +673,13 @@
   font-size: var(--t-sm);
 }
 
+/* Sized like a screenshot at the preview's full width, the picture most
+   replies show, so it lands with little or no jump. */
 .md-image-skeleton {
-  width: min(100%, 320px);
+  width: 560px;
+  max-width: 100%;
   aspect-ratio: 16 / 10;
   border-radius: var(--r-lg);
-  vertical-align: middle;
 }
 
 .md-image-fallback button {

@@ -62,7 +62,7 @@ export function waitingSubagentsLabel(items: readonly Item[]): string | undefine
 }
 
 export const SubagentRow = memo(function SubagentRow({ item }: { item: Item }) {
-  const disclosure = useDisclosure()
+  const disclosure = useDisclosure('item', item.id)
   const subagent = item.subagent
   if (!subagent) return null
   const prompt = subagentPrompt(item)
@@ -75,6 +75,7 @@ export const SubagentRow = memo(function SubagentRow({ item }: { item: Item }) {
 
   return (
     <div
+      ref={disclosure.findRef}
       className="aux aux--subagent"
       data-state={subagent.state}
       data-expanded={disclosure.expanded}
@@ -148,7 +149,7 @@ export const SubagentRow = memo(function SubagentRow({ item }: { item: Item }) {
 
 /** Several subagents started together read as one header that opens to each of them. */
 export function SubagentGroup({ items }: { items: Item[] }) {
-  const disclosure = useDisclosure()
+  const disclosure = useDisclosure('batch', items[0]?.id)
   const running = runningSubagentCount(items)
   let failed = 0
   for (const item of items) if (item.subagent?.state === 'failed') failed += 1
