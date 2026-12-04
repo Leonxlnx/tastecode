@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Item } from '@harness/contracts'
 import { codexHistoryParser } from './history-transcript.js'
 import { object, timestamp } from './history-values.js'
+import { RolloutMiss } from './rollout-miss.js'
 import { allowedFile, jsonLines, stateFiles } from './rollout-files.js'
 import { scanTranscriptRecords } from './rollout-records.js'
 
@@ -26,6 +27,8 @@ const HEADER_RECORDS = 4
 /** Where recently read sub-agents' rollouts are, so re-reads while one runs skip the search. */
 const located = new Map<string, string>()
 const LOCATED_LIMIT = 64
+const missing = new Map<string, RolloutMiss>()
+const locating = new Map<string, Promise<string | undefined>>()
 /**
  * The detail asks again every few seconds while a sub-agent runs, so the items of an
  * unchanged rollout are answered from memory.
@@ -232,43 +235,80 @@ async function readTranscript(
 
 async function rolloutFile(home: string, threadId: string): Promise<string | undefined> {
   const key = `${home}\0${threadId}`
+  const pending = locating.get(key)
+  if (pending) return pending
+  const search = locate(home, threadId, key).finally(() => locating.delete(key))
+  locating.set(key, search)
+  return search
+}
+
+async function locate(home: string, threadId: string, key: string): Promise<string | undefined> {
   const known = located.get(key)
   if (known && (await allowedFile(home, known))) return known
   located.delete(key)
-  const file = (await indexedRollout(home, threadId)) ?? (await searchedRollout(home, threadId))
-  if (!file) return undefined
+  const previous = missing.get(key)
+  if (previous && (await previous.unchanged())) return undefined
+  missing.delete(key)
+  const miss = new RolloutMiss()
+  await miss.observe(home)
+  const file =
+    (await indexedRollout(home, threadId, miss)) ?? (await searchedRollout(home, threadId, miss))
+  if (!file) {
+    if (miss.active) {
+      if (missing.size >= LOCATED_LIMIT) missing.delete(missing.keys().next().value!)
+      missing.set(key, miss)
+    }
+    return undefined
+  }
   if (located.size >= LOCATED_LIMIT) located.delete(located.keys().next().value!)
   located.set(key, file)
   return file
 }
 
 /** Codex's state index names each thread's rollout. */
-async function indexedRollout(home: string, threadId: string): Promise<string | undefined> {
+async function indexedRollout(
+  home: string,
+  threadId: string,
+  miss: RolloutMiss,
+): Promise<string | undefined> {
   for (const name of await stateFiles(home)) {
+    const database = path.join(home, name)
+    for (const suffix of ['', '-wal', '-shm', '-journal']) await miss.observe(database + suffix)
     let file: unknown
     let db: import('node:sqlite').DatabaseSync | undefined
     try {
       const { DatabaseSync } = await import('node:sqlite')
-      db = new DatabaseSync(path.join(home, name), { readOnly: true })
+      db = new DatabaseSync(database, { readOnly: true })
       file = db.prepare('SELECT rollout_path FROM threads WHERE id = ?').get(threadId)?.rollout_path
     } catch {
+      miss.discard()
       /* An older, locked or unreadable index leaves the search through the folders. */
     } finally {
       db?.close()
     }
-    if (typeof file === 'string' && (await allowedFile(home, file))) return file
+    if (typeof file === 'string') {
+      if (await allowedFile(home, file)) return file
+      // The target or a linked ancestor can appear without changing the index.
+      miss.discard()
+    }
   }
   return undefined
 }
 
 /** Without an index entry, the rollout is the one whose name ends with the thread's id. */
-async function searchedRollout(home: string, threadId: string): Promise<string | undefined> {
+async function searchedRollout(
+  home: string,
+  threadId: string,
+  miss: RolloutMiss,
+): Promise<string | undefined> {
   const suffix = `-${threadId.toLowerCase()}.jsonl`
   async function search(directory: string): Promise<string | undefined> {
+    await miss.observe(directory)
     let entries
     try {
       entries = await readdir(directory, { withFileTypes: true })
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') miss.discard()
       return undefined
     }
     for (const entry of entries) {
@@ -285,7 +325,10 @@ async function searchedRollout(home: string, threadId: string): Promise<string |
   }
   for (const folder of ['sessions', 'archived_sessions']) {
     const file = await search(path.join(home, folder))
-    if (file && (await allowedFile(home, file))) return file
+    if (file) {
+      if (await allowedFile(home, file)) return file
+      miss.discard()
+    }
   }
   return undefined
 }

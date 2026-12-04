@@ -142,7 +142,8 @@ describe('a subagent opened from the Agents tab', () => {
         seq: 9,
       })
     })
-    expect(screen.getByText('Reading src/a.ts|Found two bugs')).toBeTruthy()
+    // Events are drawn with the next frame.
+    expect(await screen.findByText('Reading src/a.ts|Found two bugs')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Allow ap1' }))
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }))

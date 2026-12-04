@@ -990,6 +990,34 @@ async function renderWithDeferredProjectProbes(): Promise<ProjectProbe[]> {
   return probes
 }
 
+function savedChatDeletes(): unknown[] {
+  return Object.keys(localStorage)
+    .filter(
+      (key) => key === PENDING_CHAT_DELETES_KEY || key.startsWith(`${PENDING_CHAT_DELETES_KEY}:`),
+    )
+    .flatMap((key) => JSON.parse(localStorage.getItem(key)!) as unknown[])
+}
+
+/** happy-dom has no Web Locks. Mounted roots share the origin's exclusive locks. */
+function mockDeleteLocks() {
+  const held = new Set<string>()
+  async function request<T>(
+    name: string,
+    options: LockOptions | LockGrantedCallback<T>,
+    callback?: LockGrantedCallback<T>,
+  ): Promise<T> {
+    const run = typeof options === 'function' ? options : callback!
+    if (held.has(name)) return run(null)
+    held.add(name)
+    try {
+      return await run({ name, mode: 'exclusive' })
+    } finally {
+      held.delete(name)
+    }
+  }
+  vi.spyOn(navigator, 'locks', 'get').mockReturnValue({ request, query: async () => ({}) })
+}
+
 function rpcCount(method: string): number {
   return transport.request.mock.calls.filter(([called]) => called === method).length
 }
@@ -2127,7 +2155,7 @@ describe('web client', () => {
     expect(transport.request).not.toHaveBeenCalledWith('thread.delete', {
       threadId: 'untouched-thread',
     })
-    expect(localStorage.getItem(PENDING_CHAT_DELETES_KEY)).toBeNull()
+    expect(savedChatDeletes()).toHaveLength(0)
   })
 
   it.each(['number shortcut', 'next chat', 'palette'] as const)(
@@ -9498,17 +9526,57 @@ describe('new chats', () => {
   })
 
   it('saves a queued delete for the next start until Undo', async () => {
+    mockDeleteLocks()
     await openNewSession()
     await chooseChatMenuItem('New session', 'Delete chat')
     await screen.findByText('Chat deleted')
-    expect(JSON.parse(localStorage.getItem(PENDING_CHAT_DELETES_KEY)!)).toEqual([
-      { threadId: 'untouched-thread', checkout: 'keep' },
-    ])
+    expect(savedChatDeletes()).toMatchObject([{ threadId: 'untouched-thread', checkout: 'keep' }])
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
-    expect(localStorage.getItem(PENDING_CHAT_DELETES_KEY)).toBeNull()
+    expect(savedChatDeletes()).toHaveLength(0)
+  })
+
+  it('honors Undo when another renderer finishes loading a saved delete', async () => {
+    mockDeleteLocks()
+    serverProjects[0]!.sessions.push({ id: 'kept-thread', title: 'Kept chat', createdAt: 5 })
+    await openNewSession()
+    await chooseChatMenuItem('New session', 'Delete chat')
+    const undo = await screen.findByRole('button', { name: 'Undo' })
+    const request = transport.request.getMockImplementation()!
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    transport.request.mockImplementation(async (method, params) => {
+      if (method === 'projects.list') await gate
+      return request(method, params)
+    })
+    const second = render(<App />)
+    fireEvent.click(undo)
+    await act(async () => release())
+    await within(second.container).findByRole('button', { name: chatRowName('Kept chat') })
+    expect(rpcCount('thread.delete')).toBe(0)
+    expect(rpcCount('thread.discardWorktree')).toBe(0)
+  })
+
+  it('lets the owning renderer commit once while another renderer is open', async () => {
+    mockDeleteLocks()
+    await openNewSession()
+    await chooseChatMenuItem('New session', 'Delete chat')
+    await screen.findByText('Chat deleted')
+    const second = render(<App />)
+    const row = await within(second.container).findByRole('button', {
+      name: chatRowName('New session'),
+    })
+    fireEvent.click(row)
+    expect(rpcCount('thread.delete')).toBe(0)
+    expect(savedChatDeletes()).toHaveLength(1)
+    act(() => window.dispatchEvent(new Event('pagehide')))
+    await waitFor(() => expect(rpcCount('thread.delete')).toBe(1))
+    expect(savedChatDeletes()).toHaveLength(0)
   })
 
   it('finishes a delete on the next start when the app quit inside the undo window', async () => {
+    mockDeleteLocks()
     serverProjects[0]!.sessions.push({ id: 'kept-thread', title: 'Kept chat', createdAt: 5 })
     await openNewSession()
     const request = transport.request.getMockImplementation()!
@@ -9525,7 +9593,7 @@ describe('new chats', () => {
     render(<App />)
 
     await screen.findByRole('button', { name: chatRowName('Kept chat') })
-    await waitFor(() => expect(localStorage.getItem(PENDING_CHAT_DELETES_KEY)).toBeNull())
+    await waitFor(() => expect(savedChatDeletes()).toHaveLength(0))
     expect(transport.request.mock.calls.filter(([method]) => method === 'thread.delete')).toEqual([
       ['thread.delete', { threadId: 'untouched-thread' }],
     ])
@@ -9544,7 +9612,7 @@ describe('new chats', () => {
     )
     render(<App />)
     await screen.findByRole('button', { name: chatRowName('New session') })
-    await waitFor(() => expect(localStorage.getItem(PENDING_CHAT_DELETES_KEY)).toBeNull())
+    await waitFor(() => expect(savedChatDeletes()).toHaveLength(0))
     expect(rpcCount('thread.delete')).toBe(0)
   })
 
@@ -9584,7 +9652,7 @@ describe('new chats', () => {
     render(<App />)
     expect((await screen.findByRole('alert')).textContent).toBe('The chat is still starting.')
     expect(await screen.findByRole('button', { name: chatRowName('New session') })).toBeTruthy()
-    expect(localStorage.getItem(PENDING_CHAT_DELETES_KEY)).toBeNull()
+    expect(savedChatDeletes()).toHaveLength(0)
   })
 
   it('keeps a delete whose request fails for the next start', async () => {
@@ -9605,9 +9673,79 @@ describe('new chats', () => {
     await chooseChatMenuItem('New session', 'Delete chat')
     expect((await screen.findByRole('alert')).textContent).toBe('The chat is still starting.')
     expect(await screen.findByRole('button', { name: chatRowName('New session') })).toBeTruthy()
-    expect(JSON.parse(localStorage.getItem(PENDING_CHAT_DELETES_KEY)!)).toEqual([
-      { threadId: 'untouched-thread', checkout: 'keep' },
-    ])
+    expect(savedChatDeletes()).toMatchObject([{ threadId: 'untouched-thread', checkout: 'keep' }])
+  })
+
+  it.each(['select', 'send', 'undo', 'delete again'])(
+    'forgets a failed delete after %s and leaves it forgotten on restart',
+    async (activity) => {
+      mockDeleteLocks()
+      serverProjects[0]!.sessions.push({ id: 'sibling', title: 'Sibling chat', createdAt: 5 })
+      await openNewSession()
+      const send = composerProps().onSend
+      const request = transport.request.getMockImplementation()!
+      let fail = true
+      transport.request.mockImplementation((method, params) => {
+        if (method === 'thread.delete' && fail) {
+          fail = false
+          return Promise.reject(new Error('Connection closed.'))
+        }
+        return request(method, params)
+      })
+      await chooseChatMenuItem('New session', 'Delete chat')
+      await screen.findByText('Chat deleted')
+      act(() => window.dispatchEvent(new Event('pagehide')))
+      expect((await screen.findByRole('alert')).textContent).toBe('Connection closed.')
+      const row = await screen.findByRole('button', { name: chatRowName('New session') })
+      expect(savedChatDeletes()).toHaveLength(1)
+
+      if (activity === 'select') fireEvent.click(row)
+      else if (activity === 'send') {
+        act(() => send('Keep working', []))
+        await waitFor(() => expect(rpcCount('thread.sendTurn')).toBe(1))
+      } else {
+        await chooseChatMenuItem('New session', 'Delete chat')
+        const undo = await screen.findByRole('button', { name: 'Undo' })
+        if (activity === 'undo') fireEvent.click(undo)
+        else act(() => window.dispatchEvent(new Event('pagehide')))
+      }
+      await waitFor(() => expect(savedChatDeletes()).toHaveLength(0))
+      cleanup()
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('Sibling chat') })
+      if (activity !== 'delete again')
+        expect(sidebarProps().projects[0]?.sessions.map((session) => session.id)).toContain(
+          'untouched-thread',
+        )
+      expect(rpcCount('thread.delete')).toBe(activity === 'delete again' ? 2 : 1)
+    },
+  )
+
+  it('recovers unlocked deletes when the Web Lock request fails', async () => {
+    vi.spyOn(navigator, 'locks', 'get').mockReturnValue({
+      request: vi.fn().mockRejectedValue(new DOMException('Denied', 'SecurityError')),
+      query: async () => ({}),
+    })
+    serverProjects[0]!.sessions.push({ id: 'kept-thread', title: 'Kept chat', createdAt: 5 })
+    localStorage.setItem(
+      PENDING_CHAT_DELETES_KEY,
+      JSON.stringify([{ threadId: 'untouched-thread', checkout: 'keep' }]),
+    )
+    localStorage.setItem(
+      `${PENDING_CHAT_DELETES_KEY}:owned`,
+      JSON.stringify([
+        {
+          jobId: 'owned',
+          owner: 'tastecode:delete-owner:owned',
+          threadId: 'kept-thread',
+          checkout: 'keep',
+        },
+      ]),
+    )
+    render(<App />)
+    await waitFor(() => expect(rpcCount('thread.delete')).toBe(1))
+    await screen.findByRole('button', { name: chatRowName('Kept chat') })
+    expect(savedChatDeletes()).toMatchObject([{ threadId: 'kept-thread' }])
   })
 
   it('retries a delete the closed connection failed once on the next start', async () => {
@@ -9623,16 +9761,14 @@ describe('new chats', () => {
 
     cleanup()
     await waitFor(() => expect(rpcCount('thread.delete')).toBe(1))
-    expect(JSON.parse(localStorage.getItem(PENDING_CHAT_DELETES_KEY)!)).toEqual([
-      { threadId: 'untouched-thread', checkout: 'keep' },
-    ])
+    expect(savedChatDeletes()).toMatchObject([{ threadId: 'untouched-thread', checkout: 'keep' }])
 
     transport.request.mockClear()
     render(<App />)
     expect((await screen.findByRole('alert')).textContent).toBe('Connection closed.')
     expect(await screen.findByRole('button', { name: chatRowName('New session') })).toBeTruthy()
     expect(rpcCount('thread.delete')).toBe(1)
-    expect(localStorage.getItem(PENDING_CHAT_DELETES_KEY)).toBeNull()
+    expect(savedChatDeletes()).toHaveLength(0)
   })
 
   describe('a chat list that lands while a delete is on its way', () => {
@@ -9680,7 +9816,7 @@ describe('new chats', () => {
     it('keeps the chat out once the delete commits', async () => {
       const reply = await deleteWithListInFlight()
       await act(async () => reply.resolve())
-      await waitFor(() => expect(localStorage.getItem(PENDING_CHAT_DELETES_KEY)).toBeNull())
+      await waitFor(() => expect(savedChatDeletes()).toHaveLength(0))
       const lists = rpcCount('projects.list')
       act(() => transport.listeners.get('providerHistory.changed')?.({ threadIds: [] }))
       await waitFor(() => expect(rpcCount('projects.list')).toBeGreaterThan(lists))
@@ -14850,6 +14986,8 @@ describe('live sessions', () => {
         createdAt: 0,
       },
     })
+    // The started row is drawn with its own frame; the text below asks for the next one.
+    await drawnFrame()
     const frames: FrameRequestCallback[] = []
     const requestFrame = vi
       .spyOn(window, 'requestAnimationFrame')
@@ -15355,7 +15493,7 @@ describe('live sessions', () => {
     expect(document.activeElement).toBe(inboxSearch)
   })
 
-  it('flushes pending deltas before a completion event', async () => {
+  it('draws pending deltas and the completion behind them in one frame', async () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: /^New session,/ }))
     await screen.findByTestId('thread')
@@ -15375,7 +15513,12 @@ describe('live sessions', () => {
         createdAt: 0,
       },
     })
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
+    await drawnFrame()
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      frames.push(callback)
+      return frames.length
+    })
 
     emitThreadEvent('untouched-thread', {
       type: 'item.delta',
@@ -15395,7 +15538,58 @@ describe('live sessions', () => {
       },
     })
 
+    expect(frames).toHaveLength(1)
+    expect(screen.getByTestId('thread').textContent).not.toContain('Hello')
+    act(() => frames[0]?.(16))
     expect(screen.getByTestId('thread').textContent).toContain('Hello')
+  })
+
+  it('draws rows with the next frame, and at once with an event that changes the chat status', async () => {
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: /^New session,/ }))
+    await screen.findByTestId('thread')
+    emitThreadEvent('untouched-thread', {
+      type: 'turn.started',
+      turn: { id: 'turn-1', threadId: 'untouched-thread', status: 'running', createdAt: 0 },
+    })
+    await drawnFrame()
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      frames.push(callback)
+      return frames.length
+    })
+    const say = (id: string, text: string) =>
+      emitThreadEvent('untouched-thread', {
+        type: 'item.completed',
+        item: {
+          id,
+          turnId: 'turn-1',
+          type: 'message',
+          role: 'assistant',
+          status: 'completed',
+          text,
+          createdAt: 0,
+        },
+      })
+    const shown = () => screen.getByTestId('thread').textContent
+
+    say('item-1', 'Step one')
+    say('item-2', 'Step two')
+    expect(shown()).not.toContain('Step one')
+    expect(frames).toHaveLength(1)
+    act(() => frames[0]?.(16))
+    expect(shown()).toContain('Step one')
+    expect(shown()).toContain('Step two')
+
+    // The sidebar status and the transcript change in the same render.
+    say('item-3', 'Step three')
+    expect(shown()).not.toContain('Step three')
+    emitThreadEvent('untouched-thread', {
+      type: 'turn.completed',
+      turnId: 'turn-1',
+      status: 'completed',
+    })
+    expect(shown()).toContain('Step three')
   })
 
   it('does not replay a pending delta twice when history finishes loading', async () => {
@@ -15825,6 +16019,11 @@ function finishQueueAnimations() {
   )) {
     fireEvent.animationEnd(row)
   }
+}
+
+/** Lets the frame that draws the events sent so far run. */
+async function drawnFrame() {
+  await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
 }
 
 function emitThreadEvent(threadId: string, event: DomainEvent, seq?: number) {
