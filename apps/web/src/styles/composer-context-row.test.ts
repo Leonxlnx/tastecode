@@ -76,6 +76,10 @@ describe('new-chat context row', () => {
     const row = rule(inline, '.composer__prompt.is-inline:not([data-wraps])')
     expect(row).toContain('grid-template-columns: minmax(0, 1fr) auto;')
     expect(row).toContain('align-items: end;')
+    // The controls centre on the text line whatever their height.
+    const tools = rule(inline, '.composer__prompt.is-inline:not([data-wraps]) > .tools')
+    expect(tools).toContain('min-height: 40px;')
+    expect(tools).toContain('padding-block: 0;')
     // Attach leaves the tool row for the left edge; the text starts after it.
     expect(inline).toMatch(
       /> :is\(\.composer__add, \.composer-skeleton-attachment\) \{\s*position: absolute;\s*bottom: 8px;\s*left: 8px;/,

@@ -2550,7 +2550,10 @@
     grid-column: 1 / -1;
   }
 
+  /* The textarea's 40px line, controls centred: 28px ones sat 2px high. */
   .composer__prompt.is-inline:not([data-wraps]) > .tools {
+    min-height: 40px;
+    padding-block: 0;
     padding-left: 4px;
   }
 
