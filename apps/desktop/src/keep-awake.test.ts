@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs'
+import vm from 'node:vm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { parseRunningAgents } from './app-updater.js'
 import {
   createKeepAwake,
   KEEP_AWAKE_MAX_UNCHANGED_MS,
@@ -147,5 +150,58 @@ describe('keep awake', () => {
     expect(blocker.stop).not.toHaveBeenCalled()
     createKeepAwake(blocker).dispose()
     expect(blocker.isStarted).toHaveBeenCalledOnce()
+  })
+})
+
+// Exercise the registered handlers without importing main.ts and starting Electron.
+const main = readFileSync(new URL('./main.ts', import.meta.url), 'utf8')
+
+function slice(from: string, to: string): string {
+  const start = main.indexOf(from)
+  const end = main.indexOf(to, start)
+  if (start < 0 || end < 0) throw new Error(`${from} was not found in main.ts.`)
+  return main.slice(start, end)
+}
+
+describe('keep awake in the desktop shell', () => {
+  it('follows the running count only from the main window page', () => {
+    let handler!: (event: { sender: unknown }, value: unknown) => void
+    const page = {}
+    const context = {
+      ipcMain: { on: (_channel: string, listener: typeof handler) => (handler = listener) },
+      isOwnRenderer: () => true,
+      mainWindow: { webContents: page },
+      parseRunningAgents,
+      runningAgents: 0,
+      keepAwake: { update: vi.fn() },
+    }
+    const handlerSource = slice(
+      "ipcMain.on('harness:runningAgents'",
+      "\nipcMain.handle('harness:setTheme'",
+    )
+    // Drop the handler's one type annotation so the slice runs as JavaScript.
+    vm.runInNewContext(handlerSource.replace('value: unknown', 'value'), context)
+    handler({ sender: page }, 2)
+    handler({ sender: page }, 'many')
+    handler({ sender: {} }, 5)
+    expect(context.keepAwake.update.mock.calls).toEqual([[2]])
+    expect(context.runningAgents).toBe(2)
+  })
+
+  it('releases the block when the app quits', () => {
+    const listeners = new Map<string, () => void>()
+    const stop = () => {}
+    const context = {
+      app: { on: (name: string, listener: () => void) => listeners.set(name, listener) },
+      chatNotifier: { dispose: stop },
+      appUpdater: undefined,
+      macOSHaptics: { stop },
+      keepAwake: { dispose: vi.fn() },
+      serverSupervisor: undefined,
+      tray: undefined,
+    }
+    vm.runInNewContext(slice("  app.on('will-quit'", '\n  void app.whenReady()'), context)
+    listeners.get('will-quit')!()
+    expect(context.keepAwake.dispose).toHaveBeenCalledOnce()
   })
 })
