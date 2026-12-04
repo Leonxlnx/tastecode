@@ -582,6 +582,8 @@ export function MenuItem(props: {
   disabled?: boolean
   title: string
   detail?: string | undefined
+  /** Shown on hover in place of the title, for a row that keeps more than it shows. */
+  tooltip?: string | undefined
   icon: ReactNode
   className?: string
   shortcutAria?: string | undefined
@@ -600,7 +602,7 @@ export function MenuItem(props: {
       <span className="menu__name">
         <span className="menu__label">
           {props.icon}
-          <span title={props.title}>{props.title}</span>
+          <span title={props.tooltip ?? props.title}>{props.title}</span>
         </span>
         {props.active ? (
           <span className="menu__meta">

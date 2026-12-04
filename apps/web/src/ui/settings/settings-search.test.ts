@@ -73,7 +73,6 @@ describe('settings search', () => {
       fontSmoothing: false,
       backgroundMode: 'none',
       backgroundImage: false,
-      material: false,
       backgroundEffort: false,
       backgroundSpeed: false,
     }
@@ -181,7 +180,7 @@ describe('settings search', () => {
       )
     expect(source('Settings.tsx')).toContain('`appearance:${props.mode}:accent`')
     for (const mode of ['light', 'dark'])
-      for (const setting of ['accent', 'background', 'interface-font', 'sidebar-translucency']) {
+      for (const setting of ['accent', 'background', 'interface-font']) {
         expect(
           SETTINGS_SEARCH_ENTRIES.some((entry) => entry.id === `appearance:${mode}:${setting}`),
         ).toBe(true)

@@ -290,7 +290,7 @@ final class QuestionPanelView: UIView, UITextViewDelegate, UITextFieldDelegate {
     header.text = question.header
     counter.font = UIFont.app(.subheadline, traits: traits).monospacedDigits
     counter.text = "\(index + 1) of \(request.questions.count)"
-    counter.isHidden = request.questions.count < 2
+    counter.setHiddenIfChanged(request.questions.count < 2)
     self.question.font = .app(.headline, traits: traits)
     self.question.text = question.question
 
@@ -311,7 +311,7 @@ final class QuestionPanelView: UIView, UITextViewDelegate, UITextFieldDelegate {
       }, for: .touchUpInside)
       optionList.addArrangedSubview(row)
     }
-    options.isHidden = question.options.isEmpty
+    options.setHiddenIfChanged(question.options.isEmpty)
     optionList.layoutIfNeeded()
     let fits = optionList.systemLayoutSizeFitting(
       CGSize(width: max(bounds.width - 32, 300), height: UIView.layoutFittingCompressedSize.height),
@@ -321,9 +321,9 @@ final class QuestionPanelView: UIView, UITextViewDelegate, UITextFieldDelegate {
 
     let prompt = question.options.isEmpty ? "Your answer" : "Something else"
     let font = UIFont.app(.body, traits: traits)
-    answerBox.isHidden = !question.other
-    answerText.isHidden = question.secret
-    answerSecret.isHidden = !question.secret
+    answerBox.setHiddenIfChanged(!question.other)
+    answerText.setHiddenIfChanged(question.secret)
+    answerSecret.setHiddenIfChanged(!question.secret)
     answerText.font = font
     answerText.textColor = .label
     answerSecret.font = font
@@ -338,7 +338,7 @@ final class QuestionPanelView: UIView, UITextViewDelegate, UITextFieldDelegate {
     }
     answerChanged()
 
-    backButton.isHidden = index == 0
+    backButton.setHiddenIfChanged(index == 0)
     backButton.configuration?.buttonSize = .large
     backButton.configuration?.baseForegroundColor = .label
     backButton.configuration?.attributedTitle = AttributedString(
@@ -367,7 +367,7 @@ final class QuestionPanelView: UIView, UITextViewDelegate, UITextFieldDelegate {
 
   /// One to four lines tall; past four it scrolls.
   private func answerChanged() {
-    answerPlaceholder.isHidden = current.secret || !answerText.text.isEmpty
+    answerPlaceholder.setHiddenIfChanged(current.secret || !answerText.text.isEmpty)
     guard let font = answerText.font else { return }
     let width = answerText.bounds.width > 0 ? answerText.bounds.width : 280
     let fits = ceil(answerText.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
