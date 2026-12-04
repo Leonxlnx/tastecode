@@ -19,16 +19,20 @@ describe('startup CSS budget', () => {
   it('keeps thread and design styles out of the startup entry point', () => {
     const main = readSource('../main.tsx')
     const markdown = readSource('../ui/Markdown.tsx')
-    const completedMarkdown = readSource('../ui/CompletedMarkdown.tsx')
+    const richMarkdown = readSource('../ui/RichMarkdown.tsx')
+    const math = readSource('../ui/CompletedMarkdown.tsx')
     const designBeam = readSource('../ui/DesignBeam.tsx')
 
     expect(main).not.toContain('streamdown/styles.css')
     expect(main).not.toContain('design-beam.css')
     expect(markdown).toContain("import('./CompletedMarkdown.js')")
+    expect(markdown).toContain("import('./RichMarkdown.js')")
+    expect(richMarkdown).not.toContain('katex.min.css')
+    expect(math).toContain("import 'katex/dist/katex.min.css'")
     expect(markdown).not.toContain('streamdown/styles.css')
     expect(markdown).not.toContain("from 'streamdown'")
-    expect(completedMarkdown).toContain("import 'streamdown/styles.css'")
-    expect(completedMarkdown).toContain("from 'streamdown'")
+    expect(richMarkdown).toContain("import 'streamdown/styles.css'")
+    expect(richMarkdown).toContain("from 'streamdown'")
     expect(designBeam).toContain("import('../styles/design-beam.css')")
   })
 
