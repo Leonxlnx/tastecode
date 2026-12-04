@@ -1,6 +1,6 @@
 import { readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
-import type { UsageCheckpoint, UsageLogRead } from './usage-log.js'
+import { usageFileIdentity, type UsageCheckpoint, type UsageLogRead } from './usage-log.js'
 
 /**
  * One local history file an adapter can parse. Size and mtime are the
@@ -10,6 +10,8 @@ export type UsageArchiveFile<Entry> = {
   path: string
   mtimeMs: number
   size: number
+  identity?: string
+  ctimeMs?: number
   read: (filePath: string) => Promise<Entry[]>
   /** For logs that are only ever appended to: reads on from an earlier read's checkpoint. */
   readFrom?: UsageLogReader<Entry>
@@ -84,7 +86,14 @@ export async function usageArchiveFile<Entry>(
       // A database without a WAL is the common clean-shutdown state.
     }
   }
-  return { path: filePath, mtimeMs, size, read }
+  return {
+    path: filePath,
+    mtimeMs,
+    size,
+    identity: usageFileIdentity(fileStat),
+    ctimeMs: fileStat.ctimeMs,
+    read,
+  }
 }
 
 async function listJsonlFiles<Entry>(

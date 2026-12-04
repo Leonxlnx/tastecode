@@ -11,7 +11,13 @@ import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
 import { afterEach, describe, expect, it } from 'vitest'
-import { isUsageCheckpoint, readUsageLog, type UsageLogParser } from './usage-log.js'
+import {
+  copiedUsageCheckpoint,
+  isUsageCheckpoint,
+  readUsageLog,
+  usageLogCopy,
+  type UsageLogParser,
+} from './usage-log.js'
 
 const temporaryDirectories: string[] = []
 
@@ -114,6 +120,20 @@ describe('usage log reading', () => {
     appendFileSync(filePath, records(6))
     const third = await readUsageLog(filePath, counter(), second.checkpoint)
     expect(third).toMatchObject({ entries: [6], appended: true })
+  })
+
+  it('rechecks the copied prefix after the live checkpoint has advanced beyond it', async () => {
+    const padding = JSON.stringify({ n: 0, text: 'a'.repeat(5000) }) + '\n'
+    const prefix = padding + records(1)
+    const file = logFile(prefix)
+    const copy = await usageLogCopy(file)
+    appendFileSync(file, padding + records(2))
+    const parser = { ...counter(), skipCopied: (lines: number[]) => lines.splice(0).length > 0 }
+    const first = await readUsageLog(file, parser, copiedUsageCheckpoint(copy))
+    expect(first.entries).toEqual([0, 2])
+    writeFileSync(file, padding + records(3) + padding + records(2))
+    const again = await readUsageLog(file, parser, copiedUsageCheckpoint(copy, first.checkpoint))
+    expect(again).toMatchObject({ entries: [0, 3, 0, 2], appended: false })
   })
 
   it('leaves a half-written last line to the next read', async () => {

@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { copyFile, mkdir, readdir, rename, rm } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, readdir, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
+import type { LocalUsageRecord } from '@harness/contracts'
+import { usageLogCopy, type ReportUsageCopy } from '@harness/proc/usage-log'
+import { resumeCodexUsageHistory } from './usage-history.js'
 
 const ROLLOUT_FOLDERS = ['sessions', 'archived_sessions']
 /** Forks of forks, as far as a copy follows them. */
@@ -22,6 +25,7 @@ export async function copyCodexThread(
   threadId: string,
   from: string,
   to: string,
+  onCopy?: ReportUsageCopy<LocalUsageRecord>,
 ): Promise<string[] | undefined> {
   const source = path.resolve(from)
   const target = path.resolve(to)
@@ -39,6 +43,20 @@ export async function copyCodexThread(
       const partial = `${copy}.${randomUUID()}.partial`
       try {
         await copyFile(rollout, partial)
+        if (onCopy) {
+          const existing = await lstat(copy).catch((error: NodeJS.ErrnoException) => {
+            if (error.code === 'ENOENT') return undefined
+            throw error
+          })
+          const previous = existing?.isFile() ? await usageLogCopy(copy) : undefined
+          await onCopy(
+            await usageLogCopy(partial, copy),
+            previous && {
+              ...previous,
+              read: (checkpoint) => resumeCodexUsageHistory(copy, checkpoint),
+            },
+          )
+        }
         await rename(partial, copy)
       } catch (error) {
         await rm(partial, { force: true })

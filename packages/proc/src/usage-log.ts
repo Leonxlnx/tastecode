@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import type { Stats } from 'node:fs'
 import { open, type FileHandle } from 'node:fs/promises'
 
 const READ_CHUNK_BYTES = 1024 * 1024
@@ -14,13 +15,69 @@ const FINGERPRINT_BYTES = 4096
  */
 export type UsageLogPosition = { offset: number; head: string; tail: string }
 
+/** The bytes published by an account move. File identity survives the atomic rename. */
+export type UsageLogCopy = { path: string; identity: string; position: UsageLogPosition }
+/** An existing destination can already own part of the rollout coming back to it. */
+export type ReplacedUsageLog<Entry> = UsageLogCopy & {
+  read: (checkpoint?: UsageCheckpoint) => Promise<UsageLogRead<Entry>>
+}
+export type ReportUsageCopy<Entry> = (
+  copy: UsageLogCopy,
+  previous?: ReplacedUsageLog<Entry>,
+) => void | Promise<void>
+
+/** Key a path the same way as archive discovery on each platform. */
+export function usageCopyPath(file: string): string {
+  return process.platform === 'linux' ? file : file.toLowerCase()
+}
+
+export function usageFileIdentity(file: Stats): string {
+  return `${file.dev}:${file.ino}:${file.birthtimeMs}`
+}
+
+/** Fingerprint the completed private copy before its provider can append to it. */
+export async function usageLogCopy(partial: string, path = partial): Promise<UsageLogCopy> {
+  const handle = await open(partial, 'r')
+  try {
+    const file = await handle.stat()
+    return {
+      path,
+      identity: usageFileIdentity(file),
+      position: await positionAt(handle, file.size),
+    }
+  } finally {
+    await handle.close()
+  }
+}
+
+const COPY_STATE = 'copied-usage-prefix-v1'
+
+export function copiedUsageCheckpoint(
+  copy: UsageLogCopy,
+  latest?: UsageCheckpoint,
+): UsageCheckpoint {
+  return latest
+    ? { ...latest, copyBoundary: copy.position }
+    : { position: copy.position, state: COPY_STATE }
+}
+
+export function sameUsagePosition(left: UsageLogPosition, right: UsageLogPosition): boolean {
+  return left.offset === right.offset && left.head === right.head && left.tail === right.tail
+}
+
 /** A parse that can continue where it stopped. `state` is the adapter parser's own. */
-export type UsageCheckpoint = { position: UsageLogPosition; state: unknown }
+export type UsageCheckpoint = {
+  position: UsageLogPosition
+  state: unknown
+  copyBoundary?: UsageLogPosition
+}
 
 export type UsageLogRead<Entry> = {
   entries: Entry[]
   /** True when `entries` hold only what the lines after the given checkpoint add. */
   appended: boolean
+  /** The copied prefix had local usage even when it contributes no entries here. */
+  copiedUsage?: boolean
   /** Absent when the next read has to start over, for example after an unterminated last line. */
   checkpoint?: UsageCheckpoint
 }
@@ -34,6 +91,8 @@ export type UsageLogParser<Entry, State> = {
   /** Restores a state `finish` saved; undefined when it is not one this parser can use. */
   restore(saved: unknown, filePath: string): State | undefined
   line(state: State, line: string): void
+  /** Keep parser context at the copy boundary, charging the prefix to its original account. */
+  skipCopied?(state: State): boolean
   /**
    * The entries the parsed lines add, and the state to save for the next read.
    * `saved` is absent while later lines could still withdraw entries returned
@@ -70,7 +129,11 @@ export async function readUsageLog<Entry, State>(
 
 export function isUsageCheckpoint(value: unknown): value is UsageCheckpoint {
   if (typeof value !== 'object' || value === null || !('state' in value)) return false
-  const position = (value as { position?: Partial<UsageLogPosition> }).position
+  const { position, copyBoundary } = value as Partial<UsageCheckpoint>
+  return isUsagePosition(position) && (copyBoundary === undefined || isUsagePosition(copyBoundary))
+}
+
+function isUsagePosition(position: Partial<UsageLogPosition> | undefined): boolean {
   return (
     typeof position === 'object' &&
     position !== null &&
@@ -91,8 +154,22 @@ async function resume<Entry, State>(
   const { size } = await handle.stat()
   if (size < offset) return undefined
   const current = await positionAt(handle, offset)
-  if (current.head !== checkpoint.position.head || current.tail !== checkpoint.position.tail) {
+  if (!sameUsagePosition(current, checkpoint.position)) return undefined
+  // Growth can put the copied boundary outside the tail of the latest checkpoint.
+  const boundary = checkpoint.copyBoundary
+  if (boundary && !sameUsagePosition(boundary, await positionAt(handle, boundary.offset)))
     return undefined
+  if (checkpoint.state === COPY_STATE && parser.skipCopied) {
+    // Replay the exact bytes that were copied. Claude rewrites session IDs, so
+    // a source checkpoint can have the wrong offsets, hashes and message IDs.
+    const state = parser.create(filePath)
+    const { end, tail } = await forEachLine(handle, 0, (line) => parser.line(state, line), offset)
+    const completeTail = tail !== undefined && isCompleteJson(tail)
+    if (completeTail) parser.line(state, tail)
+    const copiedUsage = parser.skipCopied(state)
+    const parsed = await parse(handle, parser, state, completeTail ? offset : end)
+    if (completeTail && parsed?.checkpoint?.position.offset === offset) delete parsed.checkpoint
+    return parsed && { ...parsed, appended: true, copiedUsage }
   }
   const state = parser.restore(checkpoint.state, filePath)
   if (state === undefined) return undefined
@@ -132,14 +209,20 @@ async function forEachLine(
   handle: FileHandle,
   start: number,
   onLine: (line: string) => void,
+  limit = Infinity,
 ): Promise<{ end: number; tail: string | undefined }> {
   const chunk = Buffer.allocUnsafe(READ_CHUNK_BYTES)
   /** Pieces of a line that spans chunks; copied, because `chunk` is reused. */
   let carry: Buffer[] = []
   let position = start
   let end = start
-  for (;;) {
-    const { bytesRead } = await handle.read(chunk, 0, chunk.length, position)
+  while (position < limit) {
+    const { bytesRead } = await handle.read(
+      chunk,
+      0,
+      Math.min(chunk.length, limit - position),
+      position,
+    )
     if (bytesRead === 0) break
     const view = chunk.subarray(0, bytesRead)
     let from = 0

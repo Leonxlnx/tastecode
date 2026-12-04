@@ -17,6 +17,7 @@ import type {
   Capabilities,
   DomainEvent,
   Item,
+  LocalUsageRecord,
   McpServer,
   McpServerConfig,
   Model,
@@ -47,6 +48,7 @@ import {
 } from './events.js'
 import { readClaudeSessionRecords } from './history.js'
 import type { SavedRecord } from './history-items.js'
+import type { ReportUsageCopy } from '@harness/proc/usage-log'
 import { copyClaudeSession } from './session-copy.js'
 import {
   claudeSdkSpawner,
@@ -748,6 +750,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     workspacePath: string,
     from: { threadId: string; accountHome?: string | undefined },
     options: ClaudeStartOptions = {},
+    onCopy?: ReportUsageCopy<LocalUsageRecord>,
   ): Promise<Thread> {
     const sessionId = crypto.randomUUID()
     const threadId = `claude-${sessionId}`
@@ -758,6 +761,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       source,
       from.accountHome ?? CLAUDE_ACCOUNT_HOME.defaultHome(),
       { configDir: this.#configDir, sessionId, cwd: workspacePath },
+      onCopy,
     )
     if (!copy) throw new Error('Claude Code has no saved conversation to carry on.')
     try {

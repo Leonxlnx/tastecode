@@ -9,6 +9,7 @@ import type {
   Capabilities,
   DomainEvent,
   Item,
+  LocalUsageRecord,
   McpServer,
   McpServerConfig,
   McpStartupStatus,
@@ -55,6 +56,7 @@ import {
   mcpShellEnvironmentConfig,
   prepareMcpConfig,
 } from './mcp.js'
+import type { ReportUsageCopy } from '@harness/proc/usage-log'
 import { copyCodexThread } from './session-copy.js'
 import { mapSkillList } from './skills.js'
 import { CodexSubagents } from './subagents.js'
@@ -1341,9 +1343,10 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     workspacePath: string,
     from: { threadId: string; accountHome?: string | undefined },
     options: StartOptions = {},
+    onCopy?: ReportUsageCopy<LocalUsageRecord>,
   ): Promise<Thread> {
     const fromHome = path.resolve(from.accountHome ?? CODEX_ACCOUNT_HOME.defaultHome())
-    const lineage = await copyCodexThread(from.threadId, fromHome, this.#home)
+    const lineage = await copyCodexThread(from.threadId, fromHome, this.#home, onCopy)
     if (!lineage) throw new Error('Codex has no saved conversation to carry on.')
     // Codex 0.163 reads a fork's earlier turns through the thread it was forked
     // from only once that thread was opened in this home; until then a fork of

@@ -48,6 +48,7 @@ type ClaudeLogState = {
   recent: Set<string>
   /** After a restore: the latest messages as the earlier read counted them. */
   counted: Map<string, LocalUsageRecord>
+  copied?: boolean
 }
 
 /** A message as a checkpoint keeps it: id, then the record's fields in a fixed order. */
@@ -87,6 +88,15 @@ const CLAUDE_LOG_PARSER: UsageLogParser<LocalUsageRecord, ClaudeLogState> = {
     return state
   },
   line: parseClaudeLine,
+  skipCopied: (state) => {
+    state.copied = true
+    let hasUsage = false
+    for (const [id, entry] of state.messages) {
+      state.counted.set(id, { ...entry })
+      if (processedTokens(entry) > 0) hasUsage = true
+    }
+    return hasUsage
+  },
   finish: (state) => {
     const entries: LocalUsageRecord[] = []
     for (const [id, entry] of state.messages) {
@@ -98,7 +108,7 @@ const CLAUDE_LOG_PARSER: UsageLogParser<LocalUsageRecord, ClaudeLogState> = {
       }
       // A later snapshot of a counted message adds only what it grew by, as
       // long as it still belongs to the same day, model, session and pricing.
-      if (attribution(entry) !== attribution(counted)) return undefined
+      if (!state.copied && attribution(entry) !== attribution(counted)) return undefined
       const growth = tokenGrowth(entry.tokens, counted.tokens)
       if (Object.values(growth).some((count) => count > 0))
         entries.push({ ...entry, tokens: growth })

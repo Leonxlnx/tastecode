@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { claudeProjectFolder, copyClaudeSession } from './session-copy.js'
 
 const SOURCE = 'dd489c1a-1b5d-4392-b663-d5525ee8196f'
@@ -33,9 +33,21 @@ describe('copying a Claude Code session', () => {
     const lines = [...transcript.map((record) => JSON.stringify(record)), '{"type":"user","sessi']
     writeFileSync(path.join(project, `${SOURCE}.jsonl`), `${lines.join('\n')}\n`)
 
-    const copy = await copyClaudeSession(SOURCE, from, { configDir: to, sessionId: COPY, cwd })
+    const report = vi.fn()
+    const copy = await copyClaudeSession(
+      SOURCE,
+      from,
+      { configDir: to, sessionId: COPY, cwd },
+      report,
+    )
 
     expect(copy).toBe(path.join(to, 'projects', claudeProjectFolder(cwd)!, `${COPY}.jsonl`))
+    expect(report).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: copy,
+        position: expect.objectContaining({ offset: statSync(copy!).size }),
+      }),
+    )
     const copied = readFileSync(copy!, 'utf8').split('\n')
     expect(copied.slice(0, 3).map((line) => JSON.parse(line) as unknown)).toEqual(
       transcript.map((record) => ({ ...record, sessionId: COPY })),
