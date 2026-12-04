@@ -401,7 +401,7 @@ describe('a Codex subagent’s own transcript', () => {
             return fs.createReadStream(name, options)
           },
           async () => {
-            await transcript(root)
+            expect((await transcript(root)).at(-1)?.text).toBe(String(ordinal))
           },
         )
         expect(raced).toBe(poll === 1)
@@ -504,6 +504,35 @@ describe('a Codex subagent’s own transcript', () => {
     } finally {
       update.mockRestore()
     }
+  })
+
+  it('rechecks the header if it changes between a cold header read and the hashed scan', async () => {
+    const meta = (start: number) =>
+      line(0, 'session_meta', { id: child, subagent_history_start_ordinal: start })
+    const message = (ordinal: number) =>
+      line(ordinal, 'event_msg', { type: 'agent_message', message: String(ordinal) })
+    const { root, file } = await home([meta(9), message(5), message(10)])
+    const replacement = [meta(3), message(5), message(10), message(11)]
+    const fs = await vi.importActual<typeof import('node:fs')>('node:fs')
+    let changed = false
+    await vi.mocked(createReadStream).withImplementation(
+      (name, options) => {
+        if (!changed && typeof options === 'object' && options.end !== undefined) {
+          fs.writeFileSync(
+            file,
+            replacement.map((record) => JSON.stringify(record)).join('\n') + '\n',
+          )
+          changed = true
+        }
+        return fs.createReadStream(name, options)
+      },
+      async () => {
+        await transcript(root)
+      },
+    )
+    expect(changed).toBe(true)
+    const cold = await home(replacement)
+    expect(await transcript(root)).toEqual(await transcript(cold.root))
   })
 
   it('detects a same-size replacement with the same modification time', async () => {

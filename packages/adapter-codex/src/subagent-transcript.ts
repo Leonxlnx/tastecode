@@ -2,6 +2,7 @@ import { createHash, type Hash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { open, readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import type { Item } from '@harness/contracts'
 import { codexHistoryParser } from './history-transcript.js'
 import { object, timestamp } from './history-values.js'
@@ -31,6 +32,7 @@ const LOCATED_LIMIT = 64
  */
 type ChildParse = {
   header: Header
+  recheckHeader?: boolean
   parser: ReturnType<typeof codexHistoryParser>
   index: number
   retainedBytes: number
@@ -76,16 +78,26 @@ export async function readCodexSubagentTranscript(home: string, threadId: string
   if (same?.size === size && same.revision === revision) return [...same.items]
   // The range ends at the original size. A later append belongs to the next poll,
   // which verifies this prefix before it reuses the parser.
+  const previousHeader = same?.checkpoint?.header
   let stamp = before
   let read = await readTranscript(file, threadId, size, same)
-  const after = await fileStamp(file)
+  let after = await fileStamp(file)
   if (!after) return []
   if (after.identity !== identity) {
     stamp = after
     read = await readTranscript(file, threadId, stamp.size)
-    const latest = await fileStamp(file)
-    if (!latest) return []
-    if (latest.identity !== stamp.identity) return read.items
+    after = await fileStamp(file)
+    if (!after) return []
+    if (after.identity !== stamp.identity) return read.items
+  }
+  // A cold read obtains the header separately. If a writer raced it, the hash may
+  // cover a different header from the one used to select the child's records.
+  if (
+    read.checkpoint &&
+    read.checkpoint.header !== previousHeader &&
+    (stamp.revision !== after.revision || stamp.size !== after.size)
+  ) {
+    read.checkpoint.recheckHeader = true
   }
   parsed.delete(key)
   if (parsed.size >= PARSED_LIMIT) parsed.delete(parsed.keys().next().value!)
@@ -142,23 +154,25 @@ async function readTranscript(
   same?: ChildRead,
 ): Promise<Pick<ChildRead, 'items' | 'checkpoint' | 'skipCheckpoint'>> {
   // A checkpoint is mutable. Take it before the first await so overlapping polls cannot share it.
-  const previous = same?.checkpoint
+  const previous = same && size > same.size ? same.checkpoint : undefined
   if (same) delete same.checkpoint
   if (!size) return { items: [] }
   const canCheckpoint = !same?.skipCheckpoint && (await endsAtNewline(file, size))
+  const checkedHeader =
+    canCheckpoint && previous?.recheckHeader ? await readHeader(file, threadId) : undefined
   let resume: ChildParse | undefined
   let start = 0
   if (
     canCheckpoint &&
     same &&
     previous &&
-    size > same.size &&
+    (!previous.recheckHeader || isDeepStrictEqual(checkedHeader, previous.header)) &&
     (await matchesPrefix(file, same.size, previous.hash))
   ) {
     start = same.size
     resume = previous
   }
-  const header = resume?.header ?? (await readHeader(file, threadId))
+  const header = checkedHeader ?? resume?.header ?? (await readHeader(file, threadId))
   if (!header) return { items: [] }
   const parser =
     resume?.parser ??
