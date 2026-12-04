@@ -409,15 +409,16 @@ describe('moving a chat to another provider', () => {
     const repo = repository()
     const { store, orchestrator, sessions, launches } = setup()
     store.addProject(repo)
-    store.addImportedThread('imported:t3-code:one', 'codex', {
-      title: 'Copied from another app',
-      projectPath: repo,
-      createdAt: 1000,
-      updatedAt: 2000,
-    })
-    store.mergeProviderHistory(
+    store.addImportedThread(
       'imported:t3-code:one',
-      '1',
+      'codex',
+      {
+        title: 'Copied from another app',
+        projectPath: repo,
+        createdAt: 1000,
+        updatedAt: 2000,
+        revision: '1',
+      },
       importedEvents(
         [
           {
@@ -454,7 +455,6 @@ describe('moving a chat to another provider', () => {
         [],
       ),
     )
-    store.rearmThreadHandover('imported:t3-code:one')
 
     await send(orchestrator, 'imported:t3-code:one', 'Now update the tests')
 

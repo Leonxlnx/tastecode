@@ -27,7 +27,6 @@ import { FileTypeIcon } from '../FileTypeIcon.js'
 import { IconMorph } from '../IconMorph.js'
 import { SkeletonCode, SkeletonStatus } from '../Skeleton.js'
 import { StagePullRequestChip } from '../StagePullRequestChip.js'
-import { publishCheckoutPullRequest } from '../pull-requests/useCheckoutPullRequest.js'
 import { ReviewCommitBox, ReviewPullRequestBox } from './ReviewComposer.js'
 import { WorkspaceEmptyState } from './WorkspaceEmptyState.js'
 import { pullRequestFromCommit, reviewGitState } from './review-git.js'
@@ -171,7 +170,7 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
     setBusy(undefined)
   }, [dropStaleDraft])
 
-  /** Branch, upstream and pull request, shared with the header chip. */
+  /** Branch, upstream and pull request. */
   const readCheckout = useCallback(
     async (refresh: boolean) => {
       const projectPath = props.projectPath
@@ -185,7 +184,6 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
         })
         if (checkoutGeneration.current !== mine) return
         setCheckout(result)
-        publishCheckoutPullRequest(projectPath, threadId, result)
       } catch {
         // A server without the lookup still commits; it just offers no push.
         if (checkoutGeneration.current === mine) setCheckout(undefined)
@@ -361,7 +359,6 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
               headRefName: branch,
             })
             setCheckout(opened)
-            publishCheckoutPullRequest(checkoutParams.projectPath, threadId, opened)
           }
           return `Opened pull request #${result.number}`
         } finally {
@@ -369,7 +366,7 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
         }
       })
     },
-    [checkout, checkoutParams, props.transport, readCheckout, runAction, threadId],
+    [checkout, checkoutParams, props.transport, readCheckout, runAction],
   )
 
   useEffect(() => {

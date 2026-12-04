@@ -1,15 +1,11 @@
 /**
  * How the thread behaves while output arrives.
  *
- * Following the bottom is right for short answers, but a new turn should not
- * scroll at all while its answer still fits on the screen. A turn that starts
- * at the end therefore pins its prompt near the top of the viewport, the
- * answer fills the room below it without anything moving, and only once the
- * answer reaches the bottom does the follow glide after it. The pin is part
- * of following the end (see turnRoom), not a mode of its own.
+ * The transcript follows the natural end of its content with no blank room
+ * below the latest turn: short chats stay put without scrolling, and longer
+ * chats keep the newest output in view until the user scrolls away.
  *
- * Borrowed in shape from T3 Code's timeline, and from ChatGPT and Claude.ai
- * for the pinned prompt.
+ * Borrowed in shape from T3 Code's timeline.
  */
 export type ScrollMode =
   /** Newest output stays in view. */
@@ -26,9 +22,6 @@ export type ScrollMode =
 /** Distance from the bottom, in px, still counted as "at the bottom". */
 const AT_BOTTOM_SLACK = 80
 
-/** Space between the top of the viewport and a new turn's pinned prompt. */
-export const TURN_TOP_GAP = 24
-
 export function isAtBottom(el: {
   scrollTop: number
   scrollHeight: number
@@ -40,37 +33,11 @@ export function isAtBottom(el: {
 /**
  * Which mode a newly started turn should use.
  *
- * If the user was following the end when a turn begins, keep following it —
- * with the new prompt pinned near the top, the reading position they asked
- * for by being there. If they had scrolled away, leave them alone.
+ * If the user was following the end when a turn begins, keep following it.
+ * If they had scrolled away, leave them alone.
  */
 export function modeForNewTurn(following: boolean): ScrollMode {
   return following ? 'follow-end' : 'free'
-}
-
-export interface TurnRoom {
-  /** The scroll position the follow aims for. */
-  end: number
-  /** Blank space needed below the content so the scroll can reach `end`. */
-  room: number
-}
-
-/**
- * The end a follow aims for, and the blank room the transcript needs below
- * its content to reach it.
- *
- * `naturalEnd` is the content's own end (content height minus the viewport,
- * negative while the content is shorter than the viewport). `pinnedTop` is the
- * scroll position that puts a pinned prompt TURN_TOP_GAP below the top. While
- * the answer below the prompt is shorter than the screen, the end stays at the
- * pin and the room shrinks as the answer grows, so the scroll height and the
- * view stay still. Once the content's own end passes the pin, there is no room
- * and the end is the content's.
- */
-export function turnRoom(naturalEnd: number, pinnedTop: number | undefined): TurnRoom {
-  const end = Math.max(0, naturalEnd)
-  if (pinnedTop === undefined || pinnedTop <= end) return { end, room: 0 }
-  return { end: pinnedTop, room: pinnedTop - naturalEnd }
 }
 
 export function activeTurnAnchor(

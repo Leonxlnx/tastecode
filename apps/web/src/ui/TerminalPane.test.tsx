@@ -122,7 +122,7 @@ afterEach(() => {
   cleanup()
   document.documentElement.style.removeProperty('--font-terminal')
   document.documentElement.style.removeProperty('--terminal-workspace-bg')
-  document.documentElement.style.removeProperty('--rail-glass')
+  document.documentElement.style.removeProperty('--unrelated-var')
   delete document.documentElement.dataset['theme']
   vi.unstubAllGlobals()
   vi.clearAllMocks()
@@ -1046,7 +1046,7 @@ describe('TerminalPane', () => {
     const instance = xterm.instances[0]!
     const initial = instance.options['theme']
 
-    await act(async () => document.documentElement.style.setProperty('--rail-glass', '0.2'))
+    await act(async () => document.documentElement.style.setProperty('--unrelated-var', '1'))
     expect(instance.options['theme']).toBe(initial)
 
     act(() => document.documentElement.style.setProperty('--terminal-workspace-bg', '#1b1f2a'))

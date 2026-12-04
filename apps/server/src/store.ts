@@ -15,6 +15,7 @@ import {
   AccountRuntimeSettingSchema,
   ApprovalModeSchema,
   BackgroundModelPreferenceSchema,
+  ComposerDefaultsSchema,
   DEFAULT_ACCOUNT_ID,
   DiffDecisionSchema,
   DomainEventSchema,
@@ -29,6 +30,7 @@ import type {
   AccountRuntimeSetting,
   ApprovalMode,
   BackgroundModelPreference,
+  ComposerDefaults,
   DiffDecision,
   DomainEvent,
   Item,
@@ -79,6 +81,7 @@ const SIMULATOR_SETTINGS_SETTING = 'simulator-settings'
 /** The model picker's hidden choice keys, as the desktop resolves them. */
 const HIDDEN_MODELS_SETTING = 'hidden-models'
 const PROVIDER_ROSTER_SETTING = 'provider-roster'
+const COMPOSER_DEFAULTS_SETTING = 'composer-defaults'
 const SUBAGENT_OTHER_PROVIDERS_SETTING = 'subagent-other-providers'
 const LIMIT_SNAPSHOT_SETTING = 'limit-snapshot'
 const AUTOMATIC_BACKGROUND_MODEL_PREFERENCE: BackgroundModelPreference = Object.freeze({
@@ -1015,6 +1018,7 @@ export class Store {
   #historyStateBefore: StatementSync
   #historyStateBetween: StatementSync
   #threadHasEvents: StatementSync
+  #hasImportedChat: StatementSync
   #selectSearchSnapshot = new Map<number, StatementSync>()
   #readSearchResults: StatementSync
   #readSidebarSettings: StatementSync
@@ -1419,6 +1423,8 @@ export class Store {
        `,
     )
     this.#findThread = this.#db.prepare(`SELECT * FROM threads WHERE id = ?`)
+    this.#hasImportedChat = this.#db.prepare(`SELECT 1 FROM threads WHERE id = ? AND
+      (restored_at IS NOT NULL OR EXISTS (SELECT 1 FROM events WHERE thread_id = threads.id))`)
     this.#threadHistory = this.#db.prepare(
       `SELECT e.seq, e.payload FROM events e
        LEFT JOIN provider_history_events p ON p.event_seq = e.seq
@@ -1850,24 +1856,48 @@ export class Store {
       createdAt: number
       updatedAt: number
       archived?: boolean | undefined
+      revision: string
       providerSessionId?: string | undefined
     },
+    entries: Array<{ key: string; event: DomainEvent }>,
   ): void {
-    // Before any transaction of the import, as in addProviderThread.
+    // Before any transaction of the import, as in addProviderThread: a chat still being deleted
+    // under this id is finished first.
     this.#threadDeletes.finishNow(id)
-    const thread = this.addThread({
-      id,
-      provider,
-      ...(chat.providerSessionId ? { providerSessionId: chat.providerSessionId } : {}),
-      projectPath: chat.projectPath,
-      title: chat.title || 'Untitled chat',
-      createdAt: chat.createdAt,
-    })
-    const closedAt = chat.archived ? chat.updatedAt : undefined
-    this.#db
-      .prepare('UPDATE threads SET closed_at = ?, last_active_at = ? WHERE id = ?')
-      .run(closedAt ?? null, chat.updatedAt, id)
-    this.#cacheThread(id, { ...thread, closedAt, lastActiveAt: chat.updatedAt })
+    try {
+      this.#transaction(() => {
+        if (this.hasImportedChat(id)) return
+        if (!this.#findThread.get(id)) {
+          this.addThread({
+            id,
+            provider,
+            providerSessionId: chat.providerSessionId,
+            projectPath: chat.projectPath,
+            title: chat.title || 'Untitled chat',
+            createdAt: chat.createdAt,
+          })
+        } else {
+          // Older builds could commit the header before marking its history index complete.
+          this.#markHistoryIndexed.run(id, HISTORY_INDEX_COMPLETE_KEY)
+        }
+        this.#db
+          .prepare('UPDATE threads SET closed_at = ?, last_active_at = ? WHERE id = ?')
+          .run(chat.archived ? chat.updatedAt : null, chat.updatedAt, id)
+        this.#threadCache.delete(id)
+        this.#invalidateSidebarThreads()
+        this.#writeProviderHistory(id, chat.revision, entries)
+        if (!chat.providerSessionId) this.rearmThreadHandover(id)
+      })
+    } catch (error) {
+      this.#threadCache.delete(id)
+      this.#invalidateSidebarThreads()
+      throw error
+    }
+  }
+
+  /** An intentional restore to an empty transcript is still a completed import. */
+  hasImportedChat(id: string): boolean {
+    return this.#hasImportedChat.get(id) !== undefined
   }
 
   forgetWorktree(threadId: string): void {
@@ -2054,6 +2084,23 @@ export class Store {
    * An imported chat that moved to another provider runs a session of its own
    * since, so it counts as native too.
    */
+  /**
+   * Imported chats of this provider that now run on a session of their own: a
+   * provider that cannot reopen a saved session continued the chat in a new one.
+   */
+  movedProviderThreads(provider: ProviderId): StoredThread[] {
+    return sqliteRows<ThreadRow>(
+      this.#db.prepare(
+        `SELECT * FROM threads WHERE provider = ? AND id LIKE 'external:%'
+           AND provider_session_id IS NOT NULL`,
+      ),
+      provider,
+    ).flatMap((row) => {
+      const thread = toThread(row)
+      return thread ? [thread] : []
+    })
+  }
+
   nativeProviderThreads(provider: ProviderId): StoredThread[] {
     return sqliteRows<ThreadRow>(
       this.#db.prepare(
@@ -2203,6 +2250,14 @@ export class Store {
     revision: string,
     entries: Array<{ key: string; event: DomainEvent }>,
   ): boolean {
+    return this.#transaction(() => this.#writeProviderHistory(threadId, revision, entries))
+  }
+
+  #writeProviderHistory(
+    threadId: string,
+    revision: string,
+    entries: Array<{ key: string; event: DomainEvent }>,
+  ): boolean {
     const previous = new Map(
       sqliteRows<{ event_key: string; event_seq: number; payload: string; active: number }>(
         this.#db
@@ -2215,72 +2270,70 @@ export class Store {
       'INSERT INTO provider_history_events (thread_id, event_key, event_seq) VALUES (?, ?, ?)',
     )
     let changed = false
-    this.#transaction(() => {
-      const keys = JSON.stringify(entries.map(({ key }) => key))
-      const retired = this.#db
-        .prepare(
-          `UPDATE provider_history_events SET active = 0
-        WHERE thread_id = ? AND active = 1 AND event_key NOT IN (SELECT value FROM json_each(?))`,
-        )
-        .run(threadId, keys).changes
-      if (retired) changed = true
-      // After a restore the local log holds, or deliberately dropped, everything
-      // the provider saved until then; only what the provider saves later is new.
-      const restoredAt = sqliteRow<{ restored_at: SqliteInteger | null }>(
-        this.#db.prepare('SELECT restored_at FROM threads WHERE id = ?'),
-        threadId,
-      )?.restored_at
-      let turnAt = this.thread(threadId)?.createdAt ?? 0
-      for (const { key, event } of entries) {
-        const payload = JSON.stringify(event)
-        const existing = previous.get(key)
-        if (event.type === 'turn.started') turnAt = event.turn.createdAt
-        if (
-          !(retired && event.type === 'thread.started') &&
-          ((existing?.active && existing.payload === payload) ||
-            (restoredAt != null && turnAt <= Number(restoredAt)))
-        )
-          continue
-        if (existing)
-          this.#db
-            .prepare(
-              'UPDATE provider_history_events SET active = 0 WHERE thread_id = ? AND event_key = ?',
-            )
-            .run(threadId, key)
-        const at =
-          event.type === 'item.completed' || event.type === 'item.started'
-            ? event.item.createdAt
-            : event.type === 'turn.started'
-              ? event.turn.createdAt
-              : turnAt
-        const seq = this.#appendEventPayload(threadId, event, at, payload)
-        link.run(threadId, key, seq)
-        previous.set(key, { event_key: key, event_seq: seq, payload, active: 1 })
-        changed = true
-      }
+    const keys = JSON.stringify(entries.map(({ key }) => key))
+    const retired = this.#db
+      .prepare(
+        `UPDATE provider_history_events SET active = 0
+      WHERE thread_id = ? AND active = 1 AND event_key NOT IN (SELECT value FROM json_each(?))`,
+      )
+      .run(threadId, keys).changes
+    if (retired) changed = true
+    // After a restore the local log holds, or deliberately dropped, everything
+    // the provider saved until then; only what the provider saves later is new.
+    const restoredAt = sqliteRow<{ restored_at: SqliteInteger | null }>(
+      this.#db.prepare('SELECT restored_at FROM threads WHERE id = ?'),
+      threadId,
+    )?.restored_at
+    let turnAt = this.thread(threadId)?.createdAt ?? 0
+    for (const { key, event } of entries) {
+      const payload = JSON.stringify(event)
+      const existing = previous.get(key)
+      if (event.type === 'turn.started') turnAt = event.turn.createdAt
+      if (
+        !(retired && event.type === 'thread.started') &&
+        ((existing?.active && existing.payload === payload) ||
+          (restoredAt != null && turnAt <= Number(restoredAt)))
+      )
+        continue
+      if (existing)
+        this.#db
+          .prepare(
+            'UPDATE provider_history_events SET active = 0 WHERE thread_id = ? AND event_key = ?',
+          )
+          .run(threadId, key)
+      const at =
+        event.type === 'item.completed' || event.type === 'item.started'
+          ? event.item.createdAt
+          : event.type === 'turn.started'
+            ? event.turn.createdAt
+            : turnAt
+      const seq = this.#appendEventPayload(threadId, event, at, payload)
+      link.run(threadId, key, seq)
+      previous.set(key, { event_key: key, event_seq: seq, payload, active: 1 })
+      changed = true
+    }
+    this.#db
+      .prepare('UPDATE provider_history SET loaded_revision = ? WHERE thread_id = ?')
+      .run(revision, threadId)
+    if (changed) {
       this.#db
-        .prepare('UPDATE provider_history SET loaded_revision = ? WHERE thread_id = ?')
-        .run(revision, threadId)
-      if (changed) {
-        this.#db
-          .prepare(
-            `DELETE FROM session_search WHERE rowid IN
-          (SELECT event_seq FROM provider_history_events WHERE thread_id = ? AND active = 0)`,
-          )
-          .run(threadId)
-        this.#db
-          .prepare(
-            `DELETE FROM usage_events WHERE event_seq IN
-          (SELECT event_seq FROM provider_history_events WHERE thread_id = ? AND active = 0)`,
-          )
-          .run(threadId)
-        this.#searchRevision += 1
-        this.#deleteReplaySnapshot.run(threadId)
-        this.#forgetReplaySnapshot(threadId)
-        this.#rebuildThreadInboxState(threadId)
-        this.#rebuildThreadRecoveryState(threadId)
-      }
-    })
+        .prepare(
+          `DELETE FROM session_search WHERE rowid IN
+        (SELECT event_seq FROM provider_history_events WHERE thread_id = ? AND active = 0)`,
+        )
+        .run(threadId)
+      this.#db
+        .prepare(
+          `DELETE FROM usage_events WHERE event_seq IN
+        (SELECT event_seq FROM provider_history_events WHERE thread_id = ? AND active = 0)`,
+        )
+        .run(threadId)
+      this.#searchRevision += 1
+      this.#deleteReplaySnapshot.run(threadId)
+      this.#forgetReplaySnapshot(threadId)
+      this.#rebuildThreadInboxState(threadId)
+      this.#rebuildThreadRecoveryState(threadId)
+    }
     return changed
   }
 
@@ -2776,6 +2829,21 @@ export class Store {
 
   setProviderRoster(keys: readonly string[]): void {
     this.#writeAppSetting.run(PROVIDER_ROSTER_SETTING, JSON.stringify(keys))
+  }
+
+  /** The desktop's latest new-chat model and permission; null until a desktop saved one. */
+  composerDefaults(): ComposerDefaults | null {
+    const value = sqliteRow<StringValueRow>(this.#readAppSetting, COMPOSER_DEFAULTS_SETTING)?.value
+    if (value === undefined) return null
+    try {
+      return ComposerDefaultsSchema.nullable().catch(null).parse(JSON.parse(value))
+    } catch {
+      return null
+    }
+  }
+
+  setComposerDefaults(defaults: ComposerDefaults): void {
+    this.#writeAppSetting.run(COMPOSER_DEFAULTS_SETTING, JSON.stringify(defaults))
   }
 
   /** The last good model list per source, as `ModelListCache` serialized it. */
