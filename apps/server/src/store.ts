@@ -2175,6 +2175,21 @@ export class Store {
     })
   }
 
+  /** Whether `localHistory` is non-empty, reading only up to its first readable event. */
+  hasLocalHistory(threadId: string): boolean {
+    const rows = this.#db
+      .prepare(
+        `SELECT e.seq, e.payload FROM events e
+      LEFT JOIN provider_history_events p ON p.event_seq = e.seq
+      WHERE e.thread_id = ? AND p.event_seq IS NULL ORDER BY e.seq`,
+      )
+      .iterate(threadId) as Iterable<HistoryRow>
+    for (const row of rows) {
+      if (parseDomainEvent(row.payload, `local history for thread ${threadId}`)) return true
+    }
+    return false
+  }
+
   /** Keep stable log positions so imported updates cannot invalidate local checkpoints. */
   mergeProviderHistory(
     threadId: string,

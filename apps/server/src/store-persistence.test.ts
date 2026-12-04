@@ -2,7 +2,7 @@ import type { DomainEvent } from '@harness/contracts'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
 
@@ -305,5 +305,55 @@ describe('durable history ownership', () => {
         commits: new Set(['a'.repeat(40), 'b'.repeat(40), 'c'.repeat(40)]),
       },
     ])
+  })
+})
+
+describe('whether a chat has local history', () => {
+  const insertRaw = (location: string, payloads: string[]) => {
+    const raw = new DatabaseSync(location)
+    try {
+      const insert = raw.prepare(
+        `INSERT INTO events (thread_id, at, payload) VALUES ('thread', 1, ?)`,
+      )
+      for (const payload of payloads) insert.run(payload)
+    } finally {
+      raw.close()
+    }
+  }
+
+  it('answers as localHistory does for empty, imported-only and unreadable logs', () => {
+    const { store, location } = setup()
+    expect(store.hasLocalHistory('thread')).toBe(false)
+    store.mergeProviderHistory('thread', 'one', [{ key: 'imported', event: message('imported') }])
+    expect(store.localHistory('thread')).toEqual([])
+    expect(store.hasLocalHistory('thread')).toBe(false)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      insertRaw(location, ['{not json', JSON.stringify({ type: 'from.a.newer.build' })])
+      expect(store.localHistory('thread')).toEqual([])
+      expect(store.hasLocalHistory('thread')).toBe(false)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('stops at the first readable local event, after unreadable ones', () => {
+    const { store, location } = setup()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      insertRaw(location, ['{not json'])
+      for (let n = 0; n < 50; n += 1) store.append('thread', message(`local ${n}`))
+      expect(store.localHistory('thread')).toHaveLength(50)
+      const parse = vi.spyOn(JSON, 'parse')
+      try {
+        expect(store.hasLocalHistory('thread')).toBe(true)
+        // The unreadable row, then the first readable event.
+        expect(parse).toHaveBeenCalledTimes(2)
+      } finally {
+        parse.mockRestore()
+      }
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

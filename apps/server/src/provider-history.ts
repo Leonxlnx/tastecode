@@ -358,7 +358,7 @@ export class ProviderHistory {
               !thread.worktreePath &&
               !this.hooks.isBusy(threadId) &&
               !this.store.queuedTurns(threadId).length &&
-              !this.store.localHistory(threadId).length
+              !this.store.hasLocalHistory(threadId)
             ) {
               this.store.deleteThread(threadId)
               this.#byThread.delete(threadId)
@@ -392,7 +392,7 @@ export class ProviderHistory {
                 (!previous ||
                   previous.threadId !== native?.id ||
                   previous.loadedRevision !== session.revision ||
-                  this.store.localHistory(duplicateId).length === 0),
+                  !this.store.hasLocalHistory(duplicateId)),
               )
               if (
                 !repairing &&

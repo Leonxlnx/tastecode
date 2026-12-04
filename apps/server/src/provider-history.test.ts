@@ -2557,3 +2557,32 @@ describe('adding a project folder', () => {
     }
   })
 })
+
+describe('an old read-only mirror with local replies', () => {
+  it('is kept without reading its whole local log', async () => {
+    const mirror = 'external:codex:helper'
+    store.addThread({ id: mirror, projectPath: process.cwd(), provider: 'codex', title: 'Mirror' })
+    for (let n = 0; n < 200; n += 1)
+      for (const event of transcript(`reply-${n}`, `Reply ${n}`).slice(1))
+        store.append(mirror, event)
+    const { history, hooks } = setup([{ ...metadata('helper'), internal: true }])
+    const materialized = vi.spyOn(store, 'localHistory')
+
+    await history.refresh()
+
+    expect(materialized).not.toHaveBeenCalled()
+    expect(store.thread(mirror)?.title).toBe('Mirror')
+    expect(hooks.changed).not.toHaveBeenCalled()
+  })
+
+  it('is still removed when it holds no local reply', async () => {
+    const mirror = 'external:codex:helper'
+    store.addThread({ id: mirror, projectPath: process.cwd(), provider: 'codex', title: 'Mirror' })
+    const { history, hooks } = setup([{ ...metadata('helper'), internal: true }])
+
+    await history.refresh()
+
+    expect(store.thread(mirror)).toBeUndefined()
+    expect(hooks.changed).toHaveBeenCalledWith([mirror])
+  })
+})
