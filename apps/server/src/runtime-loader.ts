@@ -46,10 +46,10 @@ function deferredRuntime(
     }
   }
   if (supportsFork) {
-    deferred.fork = async (workspacePath, from, options) => {
+    deferred.fork = async (workspacePath, from, options, onCopy) => {
       const loaded = await resolve()
       if (!loaded.fork) throw new Error('provider runtime cannot carry a session on')
-      return loaded.fork(workspacePath, from, options)
+      return loaded.fork(workspacePath, from, options, onCopy)
     }
   }
   return deferred

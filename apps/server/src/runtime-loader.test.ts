@@ -102,6 +102,22 @@ describe('provider runtime loading', () => {
     }
   })
 
+  it('passes the usage copy report on when it carries a saved session on', async () => {
+    const carried = { thread: {}, session: {} } as Awaited<
+      ReturnType<NonNullable<ProviderRuntime['fork']>>
+    >
+    const fork = vi.fn<NonNullable<ProviderRuntime['fork']>>(async () => carried)
+    adapters.providerRuntime.mockReturnValue({ ...fakeRuntime(), fork })
+    const saved = { providerSessionId: 'saved', accountHome: 'home' }
+    const onCopy = vi.fn()
+
+    await expect(
+      providerRuntime('claude-code', () => {}).fork!('workspace', saved, {}, onCopy),
+    ).resolves.toBe(carried)
+
+    expect(fork).toHaveBeenCalledExactlyOnceWith('workspace', saved, {}, onCopy)
+  })
+
   it('says API connections were removed when an old API chat starts again', () => {
     expect(() => providerRuntime('api', () => {})).toThrow(
       'API key connections were removed from TasteCode',
