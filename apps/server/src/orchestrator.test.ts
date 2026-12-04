@@ -58,6 +58,8 @@ import { Orchestrator } from './orchestrator.js'
 import { PROVIDER_CAPABILITIES } from './provider-capabilities.js'
 import type {
   CodexControlAdapter,
+  McpOAuthResult,
+  McpOAuthStart,
   ProviderControlsOptions,
   ProviderServices,
 } from './provider-controls.js'
@@ -116,6 +118,9 @@ class FakeSession implements AgentSession {
   mcpReloadBarrier: Promise<void> | undefined
   mcpReloadError: Error | undefined
   mcpOAuthStarts: Array<{ serverId: string; threadId: string }> = []
+  mcpSignOuts: Array<{ serverId: string; threadId: string }> = []
+  mcpReconnects: Array<{ serverId: string; threadId: string }> = []
+  mcpReconnectError: Error | undefined
   emitMcpOAuth: (result: {
     serverId: string
     loginId: string
@@ -198,6 +203,13 @@ class FakeSession implements AgentSession {
   ): Promise<{ loginId: string; authUrl: string }> {
     this.mcpOAuthStarts.push({ serverId, threadId })
     return { loginId: `login-${serverId}`, authUrl: `https://example.com/${serverId}` }
+  }
+  async signOutMcpServer(serverId: string, threadId: string): Promise<void> {
+    this.mcpSignOuts.push({ serverId, threadId })
+  }
+  async reconnectMcpServer(serverId: string, threadId: string): Promise<void> {
+    this.mcpReconnects.push({ serverId, threadId })
+    if (this.mcpReconnectError) throw this.mcpReconnectError
   }
   respondToApproval(): void {}
   respondToUserInput(requestId: string, answers: Record<string, string[]>): void {
@@ -285,7 +297,10 @@ const quietServices = {
   antigravity: { listCommands: noCommands, account: signedOut, usageLimitSource: noLimits },
   api: {},
   // Everything else Codex answers comes from its control process: see QuietCodexControl.
-  codex: {},
+  codex: {
+    signOutMcpServer: unavailableInTests('codex mcp logout'),
+    removeInheritedMcpServer: unavailableInTests('codex mcp remove'),
+  },
   opencode: {
     projectInventory: {
       mcpCapabilities: OPENCODE_MCP_CAPABILITIES,
@@ -304,6 +319,9 @@ const quietServices = {
     usageLimitSource: noLimits,
     startLogin: unavailableInTests('Claude Code sign-in'),
     signOut: unavailableInTests('Claude Code sign-out'),
+    signOutMcpServer: unavailableInTests('claude mcp logout'),
+    removeInheritedMcpServer: unavailableInTests('claude mcp remove'),
+    startMcpOAuth: unavailableInTests('Claude Code MCP sign-in'),
   },
   cursor: {
     listCommands: noCommands,
@@ -4522,9 +4540,12 @@ describe('MCP inventory', () => {
         update: true,
         remove: true,
         reload: false,
-        startOAuth: false,
+        startOAuth: true,
         cancelOAuth: false,
         hideInherited: false,
+        signOut: true,
+        reconnect: true,
+        removeInherited: true,
       },
       servers: sessions[0]!.mcpServers,
       loading: true,
@@ -4616,6 +4637,140 @@ describe('MCP inventory', () => {
       error: null,
     })
     await orchestrator.disposeAll()
+  })
+
+  describe('actions on inherited servers', () => {
+    it("signs out through a project chat and reconnects the project's other chats", async () => {
+      const { orchestrator, sessions, mcpChanges } = harness()
+      try {
+        const first = await orchestrator.startThread('claude-code', '/repo')
+        const second = await orchestrator.startThread('claude-code', '/repo')
+        await orchestrator.startThread('claude-code', '/other')
+
+        await orchestrator.signOutMcpServer('claude-code', '/repo', 'docs')
+
+        expect(sessions[0]!.mcpSignOuts).toEqual([{ serverId: 'docs', threadId: first.id }])
+        expect(sessions[0]!.mcpReconnects).toEqual([])
+        expect(sessions[1]!.mcpSignOuts).toEqual([])
+        expect(sessions[1]!.mcpReconnects).toEqual([{ serverId: 'docs', threadId: second.id }])
+        expect(sessions[2]!.mcpReconnects).toEqual([])
+        expect(mcpChanges).toEqual([{ provider: 'claude-code', projectPath: '/repo' }])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it("signs out and removes with the provider's own tool when no chat runs", async () => {
+      const signOutMcpServer = vi.fn(async () => {})
+      const removeInheritedMcpServer = vi.fn(async () => {})
+      const { orchestrator, sessions, mcpChanges } = harness(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { 'claude-code': { signOutMcpServer, removeInheritedMcpServer } },
+      )
+      try {
+        await orchestrator.signOutMcpServer('claude-code', '/repo', 'docs')
+        await orchestrator.removeInheritedMcpServer('claude-code', '/repo', 'docs')
+
+        expect(signOutMcpServer).toHaveBeenCalledWith('/repo', 'docs')
+        expect(removeInheritedMcpServer).toHaveBeenCalledWith('/repo', 'docs')
+        expect(sessions).toEqual([])
+        expect(mcpChanges).toEqual([
+          { provider: 'claude-code', projectPath: '/repo' },
+          { provider: 'claude-code', projectPath: '/repo' },
+        ])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('reconnects every chat of the project and reports a refusal', async () => {
+      const { orchestrator, sessions, mcpChanges } = harness()
+      try {
+        const first = await orchestrator.startThread('claude-code', '/repo')
+        await orchestrator.startThread('claude-code', '/repo')
+        sessions[1]!.mcpReconnectError = new Error('server refused the connection')
+
+        await expect(
+          orchestrator.reconnectMcpServer('claude-code', '/repo', 'docs'),
+        ).rejects.toThrow('server refused the connection')
+        expect(sessions[0]!.mcpReconnects).toEqual([{ serverId: 'docs', threadId: first.id }])
+        expect(sessions[1]!.mcpReconnects).toHaveLength(1)
+        expect(mcpChanges).toEqual([{ provider: 'claude-code', projectPath: '/repo' }])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('signs in without a chat through the provider and refreshes the project when it ends', async () => {
+      let complete: ((result: McpOAuthResult) => void) | undefined
+      const startMcpOAuth = vi.fn<McpOAuthStart>(async (_projectPath, _serverId, _launch, done) => {
+        complete = done
+        return {
+          loginId: 'login-1',
+          authUrl: 'https://auth.example.test/authorize',
+          cancel: async () => {},
+        }
+      })
+      const { orchestrator, mcpChanges } = harness(undefined, undefined, undefined, undefined, {
+        'claude-code': { startMcpOAuth },
+      })
+      try {
+        await expect(orchestrator.startMcpOAuth('claude-code', '/repo', 'docs')).resolves.toEqual({
+          loginId: 'login-1',
+          authUrl: 'https://auth.example.test/authorize',
+        })
+        expect(startMcpOAuth).toHaveBeenCalledWith('/repo', 'docs', {}, expect.any(Function))
+        expect(mcpChanges).toEqual([])
+
+        complete!({ serverId: 'docs', loginId: 'login-1', success: true, error: null })
+        await vi.waitFor(() =>
+          expect(mcpChanges).toEqual([{ provider: 'claude-code', projectPath: '/repo' }]),
+        )
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it("reloads Codex's chats after removing a server from its own settings", async () => {
+      const removeInheritedMcpServer = vi.fn(async () => {})
+      const { orchestrator, sessions, mcpChanges } = harness(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { codex: { removeInheritedMcpServer } },
+      )
+      try {
+        const thread = await orchestrator.startThread('codex', '/repo')
+
+        await orchestrator.removeInheritedMcpServer('codex', '/repo', 'docs')
+
+        expect(removeInheritedMcpServer).toHaveBeenCalledWith('/repo', 'docs')
+        expect(sessions[0]!.mcpReloads).toEqual([
+          { threadId: thread.id, servers: [], credentials: {} },
+        ])
+        expect(mcpChanges).toEqual([{ provider: 'codex', projectPath: '/repo' }])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('refuses a provider without the action', async () => {
+      const { orchestrator } = harness()
+      try {
+        await expect(
+          orchestrator.removeInheritedMcpServer('grok', '/repo', 'docs'),
+        ).rejects.toThrow('cannot remove an MCP server from its own settings')
+        await expect(orchestrator.signOutMcpServer('grok', '/repo', 'docs')).rejects.toThrow(
+          'cannot sign out of an MCP server',
+        )
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
   })
 
   it('removes an evicted runtime from the project MCP index', async () => {

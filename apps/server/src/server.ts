@@ -1309,6 +1309,24 @@ export function startServer(
         return orchestrator.cancelMcpOAuth(p.provider)
       }
 
+      case 'mcp.signOut': {
+        const p = parseParams(method, params)
+        await orchestrator.signOutMcpServer(p.provider, p.projectPath, p.serverId)
+        return {}
+      }
+
+      case 'mcp.reconnect': {
+        const p = parseParams(method, params)
+        await orchestrator.reconnectMcpServer(p.provider, p.projectPath, p.serverId)
+        return {}
+      }
+
+      case 'mcp.removeInherited': {
+        const p = parseParams(method, params)
+        await orchestrator.removeInheritedMcpServer(p.provider, p.projectPath, p.serverId)
+        return {}
+      }
+
       case 'skills.list': {
         const p = parseParams(method, params)
         return orchestrator.listSkills(p.provider, p.projectPath)

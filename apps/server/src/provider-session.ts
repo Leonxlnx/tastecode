@@ -120,6 +120,10 @@ export function mapProviderSession(
           Reflect.apply(member, target, [nativeId, ...args])
       if (key === 'startMcpOAuth')
         return (serverId: string) => target.startMcpOAuth!(serverId, nativeId)
+      if (key === 'signOutMcpServer')
+        return (serverId: string) => target.signOutMcpServer!(serverId, nativeId)
+      if (key === 'reconnectMcpServer')
+        return (serverId: string) => target.reconnectMcpServer!(serverId, nativeId)
       return member.bind(target)
     },
   })

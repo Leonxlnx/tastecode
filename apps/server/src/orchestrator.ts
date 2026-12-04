@@ -1725,8 +1725,20 @@ export class Orchestrator {
     serverId: string,
   ): Promise<{ loginId: string; authUrl: string }> {
     this.#requireMcpManagement(provider)
-    const active = this.#findProjectRuntime(provider, projectPath)
-    if (!active?.[1].session.startMcpOAuth) {
+    const active = this.#findProjectRuntime(
+      provider,
+      projectPath,
+      ({ session }) => session.startMcpOAuth !== undefined,
+    )
+    if (!active) {
+      // Without a chat, a provider that can signs in from a process of its own.
+      const control = this.#controls.forProvider(provider)
+      if (control.startMcpOAuth) {
+        return control.startMcpOAuth(projectPath, serverId, (result) => {
+          this.#onMcpOAuth(provider, projectPath, result)
+          if (result.success) void this.#afterProviderMcpChange(provider, projectPath, serverId)
+        })
+      }
       throw new Error(
         'start a compatible session for this project before signing in to an MCP server',
       )
@@ -1772,6 +1784,148 @@ export class Orchestrator {
     if (pending.logins.size > 0 || this.#mcpOAuthThreads.get(threadId) !== pending) return
     this.#mcpOAuthThreads.delete(threadId)
     this.#pruneIdleThreadRuntimes()
+  }
+
+  /**
+   * Clears the server's stored sign-in. A chat of the project clears it
+   * itself, which drops that chat's connection too; without one, the
+   * provider's own tool does. The project's other chats reconnect, so none
+   * keeps using the old sign-in.
+   */
+  async signOutMcpServer(
+    provider: ProviderId,
+    projectPath: string,
+    serverId: string,
+  ): Promise<void> {
+    this.#requireMcpManagement(provider)
+    const active = this.#findProjectRuntime(
+      provider,
+      projectPath,
+      ({ session }) => session.signOutMcpServer !== undefined,
+    )
+    if (active) {
+      const [threadId, entry] = active
+      await this.#withThreadRuntimeOperation(threadId, () =>
+        entry.session.signOutMcpServer!(serverId, entry.thread.id),
+      )
+    } else {
+      const control = this.#controls.forProvider(provider)
+      if (!control.signOutMcpServer) {
+        throw new Error(`provider "${provider}" cannot sign out of an MCP server`)
+      }
+      await control.signOutMcpServer(projectPath, serverId)
+    }
+    await this.#afterProviderMcpChange(provider, projectPath, serverId, active?.[0])
+  }
+
+  /**
+   * Connects the project's chats to the server again. Without a chat there is
+   * no connection, so the project's list is read anew.
+   */
+  async reconnectMcpServer(
+    provider: ProviderId,
+    projectPath: string,
+    serverId: string,
+  ): Promise<void> {
+    this.#requireMcpManagement(provider)
+    const chats = this.#projectRuntimes(provider, projectPath).filter(
+      ([, entry]) => entry.session.reconnectMcpServer !== undefined,
+    )
+    const results = await Promise.allSettled(
+      chats.map(([threadId, entry]) =>
+        this.#withThreadRuntimeOperation(threadId, () =>
+          entry.session.reconnectMcpServer!(serverId, entry.thread.id),
+        ),
+      ),
+    )
+    this.#controls.providerMcpChanged(provider, projectPath)
+    this.#onMcpChanged(provider, projectPath)
+    const failures = results.filter((result) => result.status === 'rejected')
+    if (failures.length === 1) throw failures[0]!.reason
+    if (failures.length > 1)
+      throw new AggregateError(
+        failures.map((failure) => failure.reason),
+        'Could not reconnect the MCP server in every chat',
+      )
+  }
+
+  /**
+   * Removes a server from the provider's own configuration, which every
+   * project and the provider's own tools share. A provider that reloads its
+   * configuration hands it to the open chats; the others keep the server
+   * until they start again.
+   */
+  async removeInheritedMcpServer(
+    provider: ProviderId,
+    projectPath: string,
+    serverId: string,
+  ): Promise<void> {
+    this.#requireMcpManagement(provider)
+    assertUserMcpServerId(serverId)
+    const control = this.#controls.forProvider(provider)
+    if (!control.removeInheritedMcpServer) {
+      throw new Error(`provider "${provider}" cannot remove an MCP server from its own settings`)
+    }
+    await control.removeInheritedMcpServer(projectPath, serverId)
+    this.#controls.providerMcpChanged(provider, projectPath, { removedServerId: serverId })
+    if (PROVIDER_CAPABILITIES[provider].inheritedMcp) {
+      await this.reloadMcpServers(provider, projectPath).catch((error: unknown) =>
+        this.#onLog(`MCP reload after removing ${serverId} failed: ${errorMessage(error)}`),
+      )
+    }
+    this.#onMcpChanged(provider, projectPath)
+  }
+
+  /**
+   * After a sign-in changed outside a chat's own connection: the project's
+   * chats reconnect to the server (Codex's, which cannot, reload when they
+   * next run), and its list is read anew. Failures only log; the change
+   * itself happened.
+   */
+  async #afterProviderMcpChange(
+    provider: ProviderId,
+    projectPath: string,
+    serverId: string,
+    exceptThreadId?: string,
+  ): Promise<void> {
+    const chats = this.#projectRuntimes(provider, projectPath).filter(
+      ([threadId]) => threadId !== exceptThreadId,
+    )
+    await Promise.all(
+      chats.map(async ([threadId, entry]) => {
+        if (!entry.session.reconnectMcpServer) return
+        try {
+          await this.#withThreadRuntimeOperation(threadId, () =>
+            entry.session.reconnectMcpServer!(serverId, entry.thread.id),
+          )
+        } catch (error) {
+          this.#onLog(`MCP reconnect of ${serverId} failed: ${errorMessage(error)}`)
+        }
+      }),
+    )
+    if (
+      PROVIDER_CAPABILITIES[provider].inheritedMcp &&
+      chats.some(([, entry]) => !entry.session.reconnectMcpServer)
+    ) {
+      await this.reloadMcpServers(provider, projectPath).catch((error: unknown) =>
+        this.#onLog(`MCP reload after a sign-in change failed: ${errorMessage(error)}`),
+      )
+    }
+    this.#controls.providerMcpChanged(provider, projectPath)
+    this.#onMcpChanged(provider, projectPath)
+  }
+
+  /** The project's chats on the default account, whose MCP sign-ins this page manages. */
+  #projectRuntimes(
+    provider: ProviderId,
+    projectPath: string,
+  ): Array<[string, AttachedThreadRuntime]> {
+    const chats: Array<[string, AttachedThreadRuntime]> = []
+    for (const threadId of this.#runtimeThreadIdsByProject.get(provider)?.get(projectPath) ?? []) {
+      const entry = this.#threads.get(threadId)
+      if (entry && entry.thread.accountId === undefined) chats.push([threadId, entry])
+    }
+    return chats
   }
 
   cancelMcpOAuth(provider: ProviderId): never {
@@ -6318,6 +6472,10 @@ export class Orchestrator {
       if (this.#threads.get(thread.id)?.session !== session) return
       this.#onMcpOAuth(thread.provider, projectPath, result)
       this.#finishMcpOAuth(thread.id, result.loginId)
+      // The project's other chats still hold the connection from before the sign-in.
+      if (result.success && thread.accountId === undefined) {
+        void this.#afterProviderMcpChange(thread.provider, projectPath, result.serverId, thread.id)
+      }
     })
     // A chat's usage and live limit windows are its account's.
     const accountControls = this.#threadScope(thread)?.controls
