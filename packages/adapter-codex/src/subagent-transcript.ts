@@ -1,8 +1,9 @@
-import { open, readdir, stat } from 'node:fs/promises'
+import { readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import type { Item, ProviderHistorySession } from '@harness/contracts'
 import { parseCodexHistory } from './history-transcript.js'
 import { object, timestamp } from './history-values.js'
+import { RolloutMiss } from './rollout-miss.js'
 import { allowedFile, jsonLines, stateFiles } from './rollout-files.js'
 import { transcriptRecords } from './rollout-records.js'
 
@@ -23,51 +24,8 @@ const HEADER_RECORDS = 4
 /** Where recently read sub-agents' rollouts are, so re-reads while one runs skip the search. */
 const located = new Map<string, string>()
 const LOCATED_LIMIT = 64
-type Miss = { expires: number; paths: Map<string, string> }
-const missing = new Map<string, Miss>()
+const missing = new Map<string, RolloutMiss>()
 const locating = new Map<string, Promise<string | undefined>>()
-const MISS_MS = 15_000
-const MAX_MISS_PATHS = 1024
-
-// Record stamps before enumerating, so a change racing a negative search invalidates it.
-async function stamp(file: string): Promise<string | undefined> {
-  try {
-    const info = await stat(file, { bigint: true })
-    const metadata = [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':')
-    // SQLite can reuse WAL pages without growing the file. The database change counter
-    // and the live WAL index header also change on commits with an unchanged file size.
-    if (!info.isFile() || !/^state_\d+\.sqlite(?:-shm)?$/.test(path.basename(file))) return metadata
-    const handle = await open(file, 'r')
-    try {
-      const bytes = Buffer.alloc(96)
-      const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0)
-      return metadata + ':' + bytes.subarray(0, bytesRead).toString('base64')
-    } finally {
-      await handle.close()
-    }
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : undefined
-  }
-}
-
-async function observe(miss: Miss, file: string): Promise<void> {
-  if (!miss.expires) return
-  const value = await stamp(file)
-  if (value === undefined || miss.paths.size >= MAX_MISS_PATHS) miss.expires = 0
-  else miss.paths.set(file, value)
-}
-
-async function currentMiss(miss: Miss): Promise<boolean> {
-  if (Date.now() >= miss.expires) return false
-  const entries = [...miss.paths]
-  for (let i = 0; i < entries.length; i += 32) {
-    const matches = await Promise.all(
-      entries.slice(i, i + 32).map(async ([file, value]) => (await stamp(file)) === value),
-    )
-    if (matches.includes(false)) return false
-  }
-  return Date.now() < miss.expires
-}
 /**
  * The detail asks again every few seconds while a sub-agent runs, so the items of an
  * unchanged rollout are answered from memory.
@@ -142,14 +100,14 @@ async function locate(home: string, threadId: string, key: string): Promise<stri
   if (known && (await allowedFile(home, known))) return known
   located.delete(key)
   const previous = missing.get(key)
-  if (previous && (await currentMiss(previous))) return undefined
+  if (previous && (await previous.unchanged())) return undefined
   missing.delete(key)
-  const miss: Miss = { expires: Date.now() + MISS_MS, paths: new Map() }
-  await observe(miss, home)
+  const miss = new RolloutMiss()
+  await miss.observe(home)
   const file =
     (await indexedRollout(home, threadId, miss)) ?? (await searchedRollout(home, threadId, miss))
   if (!file) {
-    if (miss.expires > Date.now()) {
+    if (miss.active) {
       if (missing.size >= LOCATED_LIMIT) missing.delete(missing.keys().next().value!)
       missing.set(key, miss)
     }
@@ -164,11 +122,11 @@ async function locate(home: string, threadId: string, key: string): Promise<stri
 async function indexedRollout(
   home: string,
   threadId: string,
-  miss: Miss,
+  miss: RolloutMiss,
 ): Promise<string | undefined> {
   for (const name of await stateFiles(home)) {
     const database = path.join(home, name)
-    for (const suffix of ['', '-wal', '-shm', '-journal']) await observe(miss, database + suffix)
+    for (const suffix of ['', '-wal', '-shm', '-journal']) await miss.observe(database + suffix)
     let file: unknown
     let db: import('node:sqlite').DatabaseSync | undefined
     try {
@@ -176,7 +134,7 @@ async function indexedRollout(
       db = new DatabaseSync(database, { readOnly: true })
       file = db.prepare('SELECT rollout_path FROM threads WHERE id = ?').get(threadId)?.rollout_path
     } catch {
-      miss.expires = 0
+      miss.discard()
       /* An older, locked or unreadable index leaves the search through the folders. */
     } finally {
       db?.close()
@@ -184,7 +142,7 @@ async function indexedRollout(
     if (typeof file === 'string') {
       if (await allowedFile(home, file)) return file
       // The target or a linked ancestor can appear without changing the index.
-      miss.expires = 0
+      miss.discard()
     }
   }
   return undefined
@@ -194,16 +152,16 @@ async function indexedRollout(
 async function searchedRollout(
   home: string,
   threadId: string,
-  miss: Miss,
+  miss: RolloutMiss,
 ): Promise<string | undefined> {
   const suffix = `-${threadId.toLowerCase()}.jsonl`
   async function search(directory: string): Promise<string | undefined> {
-    await observe(miss, directory)
+    await miss.observe(directory)
     let entries
     try {
       entries = await readdir(directory, { withFileTypes: true })
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') miss.expires = 0
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') miss.discard()
       return undefined
     }
     for (const entry of entries) {
@@ -222,7 +180,7 @@ async function searchedRollout(
     const file = await search(path.join(home, folder))
     if (file) {
       if (await allowedFile(home, file)) return file
-      miss.expires = 0
+      miss.discard()
     }
   }
   return undefined
