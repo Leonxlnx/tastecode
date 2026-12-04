@@ -28,6 +28,32 @@ struct ComposerState: Equatable {
   var canSteer = false
 }
 
+/// Multiline input where Return on a physical keyboard sends the message,
+/// while Shift+Return (and the on-screen touch keyboard) inserts a newline.
+private final class ComposerTextView: UITextView {
+  var onHardwareReturn: (() -> Void)?
+
+  override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    var forwarded = Set<UIPress>()
+    for press in presses {
+      if shouldSend(for: press) {
+        onHardwareReturn?()
+      } else {
+        forwarded.insert(press)
+      }
+    }
+    if !forwarded.isEmpty {
+      super.pressesBegan(forwarded, with: event)
+    }
+  }
+
+  private func shouldSend(for press: UIPress) -> Bool {
+    guard markedTextRange == nil, let key = press.key else { return false }
+    guard key.keyCode == .keyboardReturnOrEnter || key.keyCode == .keypadEnter else { return false }
+    return key.modifierFlags.intersection([.shift, .control, .alternate, .command]).isEmpty
+  }
+}
+
 /// The input: what you type, what you attach, where it goes (the model and its
 /// reasoning in one chip, access) and the button that sends or stops. It sits
 /// on the bar's glass.
@@ -63,7 +89,7 @@ final class ComposerView: UIView, UITextViewDelegate {
   private lazy var sendHolder: UIView = sendButton
   private let strip = ImageStripView()
   private let stripBox = UIView()
-  private let field = UITextView()
+  private let field = ComposerTextView()
   private let placeholder = UILabel()
   private let attach = UIButton(type: .system)
   private let chip = SetupChip()
@@ -131,6 +157,7 @@ final class ComposerView: UIView, UITextViewDelegate {
     field.textContainer.lineFragmentPadding = 0
     field.isScrollEnabled = false
     field.delegate = self
+    field.onHardwareReturn = { [weak self] in self?.send() }
     field.adjustsFontForContentSizeCategory = false
     placeholder.textColor = .placeholderText
     placeholder.isUserInteractionEnabled = false
@@ -167,8 +194,8 @@ final class ComposerView: UIView, UITextViewDelegate {
     let column = buildPieces(fieldBox)
     column.axis = .vertical
     addPinned(column)
-    queueHolder.isHidden = true
-    stripBox.isHidden = true
+    queueHolder.setHiddenIfChanged(true)
+    stripBox.setHiddenIfChanged(true)
     applyFonts()
     paint()
   }
@@ -274,7 +301,7 @@ final class ComposerView: UIView, UITextViewDelegate {
     let queueChanged = next.queue != state.queue || next.canSteer != state.canSteer
     state = next
     placeholder.text = next.placeholder
-    attach.isHidden = !next.setup.images
+    attach.setHiddenIfChanged(!next.setup.images)
     refreshChip()
     refreshAccess()
     if queueChanged || force {
@@ -285,12 +312,12 @@ final class ComposerView: UIView, UITextViewDelegate {
         if animate {
           queueHolder.alpha = hidden ? 1 : 0
           UIView.animate(springDuration: 0.32, bounce: 0) {
-            self.queueHolder.isHidden = hidden
+            self.queueHolder.setHiddenIfChanged(hidden)
             self.queueHolder.alpha = hidden ? 0 : 1
             self.window?.layoutIfNeeded()
           }
         } else {
-          queueHolder.isHidden = hidden
+          queueHolder.setHiddenIfChanged(hidden)
         }
       }
     }
@@ -352,7 +379,7 @@ final class ComposerView: UIView, UITextViewDelegate {
       self.sendButton.setImage(glyph, for: .normal)
       self.sendButton.backgroundColor = .label
       // It shows only when there is something to send or stop.
-      self.sendHolder.isHidden = !active
+      self.sendHolder.setHiddenIfChanged(!active)
       self.sendHolder.alpha = active ? 1 : 0
       self.window?.layoutIfNeeded()
     }
@@ -382,7 +409,7 @@ final class ComposerView: UIView, UITextViewDelegate {
 
   /// One to seven lines tall; past seven it scrolls.
   private func textChanged() {
-    placeholder.isHidden = !field.text.isEmpty
+    placeholder.setHiddenIfChanged(!field.text.isEmpty)
     refreshSend()
     guard let font = field.font else { return }
     let width = field.bounds.width > 0 ? field.bounds.width : 300
@@ -517,7 +544,7 @@ final class ComposerView: UIView, UITextViewDelegate {
     strip.show(images)
     let hidden = images.isEmpty
     if stripBox.isHidden != hidden {
-      stripBox.isHidden = hidden
+      stripBox.setHiddenIfChanged(hidden)
       if window != nil {
         UIView.animate(springDuration: 0.3, bounce: 0) { self.window?.layoutIfNeeded() }
       }
@@ -611,9 +638,9 @@ private final class SetupChip: UIControl {
   func show(mark logo: String, name text: String, fast faster: Bool, effort label: String?) {
     mark.mark = logo
     name.text = text
-    fast.isHidden = !faster
+    fast.setHiddenIfChanged(!faster)
     effort.text = label
-    effort.isHidden = label == nil
+    effort.setHiddenIfChanged(label == nil)
   }
 
   override var isHighlighted: Bool {
@@ -732,6 +759,12 @@ private final class QueueView: UIView, UIContextMenuInteractionDelegate {
   private var dragOffset: CGFloat = 0
   private var traits = UITraitCollection.current
   private let spacing: CGFloat = 2
+  /// A context menu lifts a row out and puts it back when it closes; a row moved or
+  /// removed before then came back still dressed as the lifted preview. The queue
+  /// and the menu's own actions wait for it.
+  private var menuShown = false
+  private var shownAfterMenu: (items: [QueuedView], canSteer: Bool)?
+  private var afterMenu: [() -> Void] = []
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -765,6 +798,10 @@ private final class QueueView: UIView, UIContextMenuInteractionDelegate {
   }
 
   func show(_ next: [QueuedView], canSteer: Bool, animated: Bool) {
+    if menuShown {
+      shownAfterMenu = (next, canSteer)
+      return
+    }
     if next.map(\.id) != items.map(\.id) { dropped = nil }
     items = next
     self.canSteer = canSteer
@@ -780,7 +817,7 @@ private final class QueueView: UIView, UIContextMenuInteractionDelegate {
       UIView.animate(springDuration: 0.32, bounce: 0) {
         row.alpha = 0
         row.transform = CGAffineTransform(scaleX: 0.96, y: 0.96)
-        row.isHidden = true
+        row.setHiddenIfChanged(true)
       } completion: { _ in
         row.removeFromSuperview()
       }
@@ -807,7 +844,7 @@ private final class QueueView: UIView, UIContextMenuInteractionDelegate {
     }
     UIView.animate(springDuration: 0.32, bounce: 0) {
       for row in inserted {
-        row.isHidden = false
+        row.setHiddenIfChanged(false)
         row.alpha = 1
         row.transform = .identity
       }
@@ -826,7 +863,7 @@ private final class QueueView: UIView, UIContextMenuInteractionDelegate {
     row.queueId = id
     rows[id] = row
     if animated {
-      row.isHidden = true
+      row.setHiddenIfChanged(true)
       inserted.append(row)
     }
     return row
@@ -924,6 +961,36 @@ private final class QueueView: UIView, UIContextMenuInteractionDelegate {
   // MARK: Menu
 
   func contextMenuInteraction(
+    _ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration,
+    animator: (any UIContextMenuInteractionAnimating)?
+  ) {
+    menuShown = true
+  }
+
+  func contextMenuInteraction(
+    _ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration,
+    animator: (any UIContextMenuInteractionAnimating)?
+  ) {
+    let settle = { [weak self] in
+      guard let self else { return }
+      self.menuShown = false
+      if let next = self.shownAfterMenu {
+        self.shownAfterMenu = nil
+        self.show(next.items, canSteer: next.canSteer, animated: self.window != nil)
+      }
+      let work = self.afterMenu
+      self.afterMenu = []
+      for run in work { run() }
+    }
+    if let animator { animator.addCompletion(settle) } else { settle() }
+  }
+
+  /// Runs `work` now, or once a menu that holds a row has closed.
+  private func afterMenuCloses(_ work: @escaping () -> Void) {
+    if menuShown { afterMenu.append(work) } else { work() }
+  }
+
+  func contextMenuInteraction(
     _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
   ) -> UIContextMenuConfiguration? {
     guard dragging == nil, let row = interaction.view as? QueueRow, let id = row.queueId,
@@ -940,24 +1007,30 @@ private final class QueueView: UIView, UIContextMenuInteractionDelegate {
       guard let self else { return nil }
       var actions: [UIMenuElement] = []
       if self.canEdit && !item.pending {
-        actions.append(UIAction(title: "Edit", image: Tabler.image("pencil")) { _ in self.onEdit(id) })
+        actions.append(UIAction(title: "Edit", image: Tabler.image("pencil")) { _ in
+          self.afterMenuCloses { self.onEdit(id) }
+        })
       }
       if self.canSteer && !item.pending {
-        actions.append(UIAction(title: "Send Now", image: Tabler.image("circle-arrow-up")) { _ in self.onSteer(id) })
+        actions.append(UIAction(title: "Send Now", image: Tabler.image("circle-arrow-up")) { _ in
+          self.afterMenuCloses { self.onSteer(id) }
+        })
       }
       if id != order.first?.id && !item.pending {
         actions.append(
           UIAction(title: "Move to Top", image: Tabler.image("arrow-bar-to-up")) { _ in
-            UIView.animate(springDuration: 0.28, bounce: 0) {
-              self.reorder(id, to: 0, in: self.shown)
-              self.layoutIfNeeded()
+            self.afterMenuCloses {
+              UIView.animate(springDuration: 0.28, bounce: 0) {
+                self.reorder(id, to: 0, in: self.shown)
+                self.layoutIfNeeded()
+              }
             }
           })
       }
       actions.append(
         UIAction(
           title: "Remove", image: Tabler.image("trash"), attributes: item.pending ? [.destructive, .disabled] : .destructive
-        ) { _ in self.onUnqueue(id) })
+        ) { _ in self.afterMenuCloses { self.onUnqueue(id) } })
       return UIMenu(children: actions)
     }
   }
@@ -1043,16 +1116,16 @@ private final class QueueRow: UIView {
 
   func show(_ item: QueuedView, canSteer: Bool, canEdit: Bool, canDrag: Bool) {
     text.text = item.text
-    text.isHidden = item.text.isEmpty
+    text.setHiddenIfChanged(item.text.isEmpty)
     if item.images > 0 {
       let line = NSMutableAttributedString(attachment: NSTextAttachment(image: Tabler.image("photo", size: 13)))
       line.append(NSAttributedString(string: item.images == 1 ? " 1 picture" : " \(item.images) pictures"))
       pictures.attributedText = line
-      pictures.isHidden = false
+      pictures.setHiddenIfChanged(false)
     } else {
-      pictures.isHidden = true
+      pictures.setHiddenIfChanged(true)
     }
-    steer.isHidden = !canSteer
+    steer.setHiddenIfChanged(!canSteer)
     body.isEnabled = canEdit
     remove.isEnabled = !item.pending
     handle.gestureRecognizers?.forEach { $0.isEnabled = canDrag }
@@ -1192,8 +1265,8 @@ private final class ImageThumb: UIView {
   func show(_ pending: PendingImage) {
     picture.image = pending.image
     let uploading = pending.path == nil
-    veil.isHidden = !uploading
-    if uploading { spinner.startAnimating() } else { spinner.stopAnimating() }
+    veil.setHiddenIfChanged(!uploading)
+    spinner.setAnimating(uploading)
   }
 }
 

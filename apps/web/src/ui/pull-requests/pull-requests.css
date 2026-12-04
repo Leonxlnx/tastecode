@@ -575,6 +575,26 @@
   background: var(--bg);
 }
 
+/* On macOS the PR detail pane reaches the top of the window; keep its top strip
+   draggable whether a PR is selected or empty, while interactive controls stay clickable. */
+.shell.is-macos .pr-detail-pane::before {
+  content: '';
+  position: absolute;
+  z-index: 3;
+  inset: 0 0 auto;
+  height: var(--titlebar-h);
+  pointer-events: none;
+  -webkit-app-region: drag;
+}
+
+.shell.is-macos .pr-detail-toolbar {
+  -webkit-app-region: drag;
+}
+
+.shell.is-macos .pr-detail-toolbar :is(button, a, input, select, textarea) {
+  -webkit-app-region: no-drag;
+}
+
 .pr-detail {
   display: grid;
   /* One column no wider than the pane: an auto column took the toolbar's full width and pushed

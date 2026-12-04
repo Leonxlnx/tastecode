@@ -30,4 +30,15 @@ describe('composer Stop button', () => {
     for (const [index, stop] of stops.entries())
       expect(contrast(stop, glyphs[index]!)).toBeGreaterThanOrEqual(3)
   })
+
+  it('clears browser button padding on compact icon buttons so glyphs stay centered', () => {
+    for (const selector of ['.orb', '.icon-btn', '.chip__x']) {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const body =
+        appCss.match(new RegExp(`^${escaped} \\{(?<body>[\\s\\S]*?)\\n\\}`, 'm'))?.groups?.[
+          'body'
+        ] ?? ''
+      expect(body, `${selector} should reset UA button padding`).toContain('padding: 0;')
+    }
+  })
 })

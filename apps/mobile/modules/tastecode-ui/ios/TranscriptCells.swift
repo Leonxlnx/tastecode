@@ -70,7 +70,7 @@ final class UserCell: TranscriptCell {
 
   override func apply(_ layout: RowLayout, animated: Bool) {
     guard case .user(let user) = layout.content else { return }
-    bubble.isHidden = user.text == nil
+    bubble.setHiddenIfChanged(user.text == nil)
     bubble.frame = user.bubble
     text.frame = CGRect(origin: .zero, size: user.bubble.size).inset(by: UserLayout.padding)
     text.apply(user.doc)
@@ -119,14 +119,14 @@ final class AttachmentThumb: UIView {
     self.context = context
     let image = context?.image(for: path)
     picture.image = image
-    picture.isHidden = image == nil
+    picture.setHiddenIfChanged(image == nil)
     let missing = image == nil && context?.imageMissing(path) == true
-    icon.isHidden = !missing
+    icon.setHiddenIfChanged(!missing)
     if image == nil && !missing {
-      spinner.startAnimating()
+      spinner.setAnimating(true)
       context?.loadImage(ImageLayout(key: path, source: path, alt: "", state: .loading, frame: .zero, label: nil))
     } else {
-      spinner.stopAnimating()
+      spinner.setAnimating(false)
     }
   }
 
@@ -191,7 +191,7 @@ final class StepsCell: TranscriptCell {
     shown = steps
     let width = bounds.width > 0 ? bounds.width : steps.divider?.width ?? 0
     layoutHeader(steps, width: width, previous: previous, animated: animated)
-    divider.isHidden = steps.divider == nil
+    divider.setHiddenIfChanged(steps.divider == nil)
     if let frame = steps.divider { divider.frame = CGRect(x: 0, y: frame.minY, width: width, height: frame.height) }
 
     let opening = animated && previous?.expanded == false && steps.expanded
@@ -258,13 +258,13 @@ final class StepsCell: TranscriptCell {
     let mid = steps.header / 2
     var x: CGFloat = 0
     if steps.live {
-      spinner.startAnimating()
+      spinner.setAnimating(true)
       spinner.center = CGPoint(x: 8, y: mid)
       x = 24
     } else {
-      spinner.stopAnimating()
+      spinner.setAnimating(false)
     }
-    failed.isHidden = !steps.failed || steps.live
+    failed.setHiddenIfChanged(!steps.failed || steps.live)
     if !failed.isHidden {
       failed.sizeToFit()
       failed.center = CGPoint(x: failed.bounds.width / 2, y: mid)
@@ -281,7 +281,7 @@ final class StepsCell: TranscriptCell {
       }
     }
     duration.text = steps.duration
-    duration.isHidden = steps.duration == nil
+    duration.setHiddenIfChanged(steps.duration == nil)
     let chevronWidth: CGFloat = 12
     let durationWidth = duration.isHidden ? 0 : ceil(duration.sizeThatFits(CGSize(width: 200, height: 40)).width) + 8
     let room = max(0, width - x - durationWidth - chevronWidth - 8)
@@ -388,28 +388,28 @@ final class StepLineView: UIView {
     icon.tintColor = failed ? .systemRed : .tertiaryLabel
     title.text = text
     if running {
-      spinner.startAnimating()
-      trailing.isHidden = true
+      spinner.setAnimating(true)
+      trailing.setHiddenIfChanged(true)
     } else {
-      spinner.stopAnimating()
+      spinner.setAnimating(false)
       if let (added, removed) = counts {
         trailing.attributedText = Self.counts(added: added, removed: removed)
-        trailing.isHidden = false
+        trailing.setHiddenIfChanged(false)
       } else {
-        trailing.isHidden = true
+        trailing.setHiddenIfChanged(true)
       }
     }
     switch kind {
     case .down(let open):
-      chevron.isHidden = false
+      chevron.setHiddenIfChanged(false)
       chevron.image = Tabler.image("chevron-down", size: 13)
       rotate(open ? .pi : 0)
     case .right(let open):
-      chevron.isHidden = false
+      chevron.setHiddenIfChanged(false)
       chevron.image = Tabler.image("chevron-right", size: 13)
       rotate(open ? .pi / 2 : 0)
     case nil:
-      chevron.isHidden = true
+      chevron.setHiddenIfChanged(true)
     }
     accessibilityLabel = text
     accessibilityTraits = kind == nil ? .staticText : .button
@@ -523,7 +523,7 @@ final class WorkingCell: TranscriptCell {
 
   override func apply(_ layout: RowLayout, animated: Bool) {
     guard case .working(let value) = layout.content else { return }
-    spinner.startAnimating()
+    spinner.setAnimating(true)
     spinner.center = CGPoint(x: 8, y: layout.height / 2)
     text.text = value
     let line = (value.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)?.lineHeight ?? 18
@@ -596,7 +596,7 @@ final class OlderCell: TranscriptCell {
 
   override func apply(_ layout: RowLayout, animated: Bool) {
     guard case .older(let loading) = layout.content else { return }
-    spinner.startAnimating()
+    spinner.setAnimating(true)
     spinner.alpha = loading ? 1 : 0.4
     spinner.center = CGPoint(x: bounds.width / 2, y: layout.height / 2)
   }
@@ -623,14 +623,14 @@ final class PlaceholderCell: TranscriptCell {
     guard case .placeholder(let placeholder) = layout.content else { return }
     let width = bounds.width
     if placeholder.loading {
-      spinner.startAnimating()
+      spinner.setAnimating(true)
       spinner.center = CGPoint(x: width / 2, y: 130)
-      message.isHidden = true
-      retry.isHidden = true
+      message.setHiddenIfChanged(true)
+      retry.setHiddenIfChanged(true)
     } else {
-      spinner.stopAnimating()
-      message.isHidden = false
-      retry.isHidden = false
+      spinner.setAnimating(false)
+      message.setHiddenIfChanged(false)
+      retry.setHiddenIfChanged(false)
       message.text = placeholder.message
       message.frame = placeholder.messageFrame
       let size = retry.sizeThatFits(CGSize(width: width, height: 44))

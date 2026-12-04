@@ -1,14 +1,17 @@
 /*
- * Window background (Settings › Appearance). This sheet loads only while one
- * is chosen, so None costs nothing and looks exactly as before.
+ * Window background & native translucency (Settings › Appearance). This sheet
+ * loads only while translucency or a custom background is active, so an opaque
+ * solid window costs nothing.
  *
- * One layer (.app-bg) paints the background behind the whole window, or
- * nothing for Transparent, where the OS backdrop shows instead. The sidebar
- * and the chat pane turn into tinted panes over it; the prompt bar, menus,
- * code and the workspace panel keep their own opaque surfaces. The title
- * bar turns into the sidebar's pane across the whole window width, and the
- * native caption buttons on Windows go see-through over it
- * (window-chrome.ts), so the strip reads as one piece with the sidebar.
+ * One layer (.app-bg) paints an image or effect behind the whole window, or
+ * nothing for native translucency, where the OS backdrop shows instead (macOS
+ * under-window vibrancy, Windows 11 acrylic). The sidebar and the main pane
+ * turn into two distinct tinted panes over it: a lighter, more translucent
+ * frosted sidebar and a deeper, calmer main pane, separated by a crisp
+ * translucent hairline. Menus, code blocks and the workspace panel keep their
+ * own opaque surfaces. The title bar takes the sidebar's pane across the whole
+ * window width on Windows/Linux, and the native caption buttons go see-through
+ * over it (window-chrome.ts), so the strip reads as one piece with the sidebar.
  *
  * Nothing in this sheet moves or runs on a streamed delta. Dither and
  * Halftone move on a canvas of their own (app-background-motion.ts), which
@@ -20,10 +23,11 @@
  */
 
 :root[data-app-bg] {
-  /* How much of --bg the chat pane keeps over the background. */
-  --app-bg-stage: 74%;
-  /* How fast Sidebar translucency thins the sidebar (Medium is 0.35). */
-  --app-bg-rail-fade: 100%;
+  /* Two-tier native material: a frosted, airier sidebar over a deeper main
+     pane so both panes show behind-window blur while keeping crisp hierarchy. */
+  --app-bg-stage: 82%;
+  --app-bg-rail: 56%;
+  --app-bg-rail-surface: var(--bg-rail-tint);
   /* The dim laid over a picture: its colour, and its strength at the default
      Dim. The layer sets --app-bg-dim (0 to 2, 1 by default) from Settings. */
   --app-bg-scrim: rgb(0 0 0);
@@ -36,15 +40,20 @@
 
 :root[data-app-bg='image'] {
   --app-bg-stage: 80%;
+  --app-bg-rail: 65%;
+  --app-bg-rail-surface: var(--bg-rail-tint);
 }
 
 :root[data-app-bg='effect'] {
   --app-bg-stage: 42%;
+  --app-bg-rail: 65%;
+  --app-bg-rail-surface: var(--bg-rail-tint);
 }
 
 :root[data-theme='light'][data-app-bg] {
-  --app-bg-stage: 80%;
-  --app-bg-rail-fade: 60%;
+  --app-bg-stage: 86%;
+  --app-bg-rail: 56%;
+  --app-bg-rail-surface: var(--bg-rail-tint);
   --app-bg-scrim: rgb(255 255 255);
   --app-bg-scrim-strength: 0.45;
   --app-bg-dither: 0.1;
@@ -53,10 +62,12 @@
 
 :root[data-theme='light'][data-app-bg='image'] {
   --app-bg-stage: 86%;
+  --app-bg-rail: 78%;
 }
 
 :root[data-theme='light'][data-app-bg='effect'] {
   --app-bg-stage: 52%;
+  --app-bg-rail: 78%;
 }
 
 /* ---------- the layer ---------- */
@@ -151,48 +162,100 @@
 
 /* ---------- the panes over it ---------- */
 
-/* The prefix outranks the sidebar-glass rules in app.css, which paint these
-   same elements; data-glass, data-shell and data-theme are always set. */
+/* data-shell and data-theme are always set on :root, so this prefix outranks
+   the opaque base rules in tokens.css and app.css. */
 
-:root[data-app-bg][data-theme][data-shell][data-glass] body,
-:root[data-app-bg][data-theme][data-shell][data-glass] .shell__body,
-:root[data-app-bg][data-theme][data-shell][data-glass] .shell__body > .workspace-layout,
-:root[data-app-bg][data-theme][data-shell][data-glass] .stagehead {
+:root[data-app-bg][data-theme][data-shell] {
+  --app-bg-rail-pane: color-mix(
+    in srgb,
+    var(--app-bg-rail-surface) var(--app-bg-rail),
+    transparent
+  );
+}
+
+:root[data-app-bg][data-theme][data-shell] body,
+:root[data-app-bg][data-theme][data-shell] .shell__body,
+:root[data-app-bg][data-theme][data-shell] .shell__body > .workspace-layout,
+:root[data-app-bg][data-theme][data-shell] .stagehead {
   background: transparent;
 }
 
-:root[data-app-bg][data-theme][data-shell][data-glass] .stage {
+:root[data-app-bg][data-theme][data-shell] .stage {
   background: color-mix(in srgb, var(--bg) var(--app-bg-stage), transparent);
 }
 
-/* Sidebar translucency still decides how much shows through; Off keeps the
-   sidebar opaque. The collapsed flyout stays opaque as before. */
-:root[data-app-bg][data-theme][data-shell][data-glass] .rail-slot:not(.is-collapsed) .rail {
+/* Translucent hairline divider and frosted sidebar pills over native blur so
+   active and hovered rows blend into the material instead of stamping opaque
+   blocks over it. */
+:root[data-app-bg='transparent'][data-theme][data-shell] .stage {
+  border-color: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+:root[data-theme='light'][data-app-bg='transparent'][data-shell] .stage {
+  border-color: color-mix(in srgb, var(--text) 9%, transparent);
+}
+
+:root[data-app-bg='transparent'][data-theme][data-shell] .rail-slot:not(.is-collapsed) .rail {
+  --rail-raised: color-mix(in srgb, var(--text) 7%, transparent);
+  --control-hover: color-mix(in srgb, var(--text) 5.5%, transparent);
+}
+
+:root[data-theme='light'][data-app-bg='transparent'][data-shell]
+  .rail-slot:not(.is-collapsed)
+  .rail {
+  --rail-raised: color-mix(in srgb, var(--text) 5%, transparent);
+  --control-hover: color-mix(in srgb, var(--text) 4.5%, transparent);
+}
+
+:root[data-app-bg='transparent'][data-theme][data-shell]
+  .rail-slot:not(.is-collapsed)
+  .rail
+  .sessrow:hover:not(.is-active) {
+  --sess-bg: color-mix(in srgb, var(--text) 5.5%, transparent);
+}
+
+:root[data-app-bg='transparent'][data-theme][data-shell]
+  .rail-slot:not(.is-collapsed)
+  .rail
+  .sessrow.is-active {
+  --sess-bg: color-mix(in srgb, var(--text) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 5%, transparent);
+}
+
+:root[data-theme='light'][data-app-bg='transparent'][data-shell]
+  .rail-slot:not(.is-collapsed)
+  .rail
+  .sessrow:hover:not(.is-active) {
+  --sess-bg: color-mix(in srgb, var(--text) 4.5%, transparent);
+}
+
+:root[data-theme='light'][data-app-bg='transparent'][data-shell]
+  .rail-slot:not(.is-collapsed)
+  .rail
+  .sessrow.is-active {
+  --sess-bg: color-mix(in srgb, var(--text) 7%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 5%, transparent);
+}
+
+/* The open sidebar shows the background through its frosted pane; the
+   collapsed flyout stays opaque so chat text never bleeds through it. */
+:root[data-app-bg][data-theme][data-shell] .rail-slot:not(.is-collapsed) .rail {
   background: var(--app-bg-rail-pane);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 
-:root[data-app-bg][data-theme][data-shell][data-glass] {
-  --app-bg-rail-pane: color-mix(
-    in srgb,
-    var(--bg-rail-tint) calc(100% - var(--rail-glass, 0) * var(--app-bg-rail-fade)),
-    transparent
-  );
-}
-
 /* The title bar above the sidebar and the chat shows the background through
    the sidebar's pane. On a Mac the bar is a transparent strip inside the
    sidebar, which already paints that pane. */
-:root[data-app-bg][data-theme][data-shell][data-glass] .shell:not(.is-macos) > .titlebar {
+:root[data-app-bg][data-theme][data-shell] .shell:not(.is-macos) > .titlebar {
   background: var(--app-bg-rail-pane);
 }
 
-/* Below 700px the open sidebar is a drawer over the chat, which stays solid
-   whatever the glass (app.css). The pane above would let the chat through;
-   same selector and later, so this wins only inside the query. */
+/* Below 700px the open sidebar is a drawer over the chat, which stays solid.
+   Same selector and later, so this wins only inside the query. */
 @media (max-width: 700px) {
-  :root[data-app-bg][data-theme][data-shell][data-glass] .rail-slot:not(.is-collapsed) .rail {
+  :root[data-app-bg][data-theme][data-shell] .rail-slot:not(.is-collapsed) .rail {
     background: var(--bg-rail);
   }
 }
@@ -200,7 +263,7 @@
 /* The stage's rounded top-left corner leaves a notch where the shell body
    used to show the sidebar colour; fill just that notch with the sidebar's
    pane so the raw background does not show as a wedge. */
-:root[data-app-bg][data-theme][data-shell][data-glass]
+:root[data-app-bg][data-theme][data-shell]
   .shell:not(.is-narrow)
   .shell__body
   > .workspace-layout::before {
@@ -221,15 +284,13 @@
 /* The floating composer hid the transcript under it with a band of --bg,
    which would sit as a solid strip on a see-through pane. Fade the
    transcript itself out instead, sparing the scrollbar on the right. */
-:root[data-app-bg][data-theme][data-shell][data-glass]
+:root[data-app-bg][data-theme][data-shell]
   .stage__conversation:not(.is-new-session)
   > .composer::before {
   background: none;
 }
 
-:root[data-app-bg][data-theme][data-shell][data-glass]
-  .stage__conversation:not(.is-new-session)
-  .thread {
+:root[data-app-bg][data-theme][data-shell] .stage__conversation:not(.is-new-session) .thread {
   mask-image:
     linear-gradient(
       to bottom,

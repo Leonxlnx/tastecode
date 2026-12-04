@@ -44,7 +44,6 @@ type Bridge = {
   setTheme: (preference: AppThemePreference) => Promise<void>
   setWindowChrome?: (chrome: WindowChrome) => Promise<void>
   getWindowMaterialSupport?: () => Promise<WindowMaterialSupport>
-  setWindowMaterial?: (material: WindowMaterial) => Promise<void>
   prepareHaptics?: () => void
   performHaptic?: (pattern: NativeHapticPattern) => void
   capturePreview: (request: PreviewCaptureRequest) => Promise<PreviewCaptureResult>
@@ -59,6 +58,7 @@ type Bridge = {
   getUpdateState?: () => Promise<AppUpdateState>
   checkForUpdates?: () => Promise<AppUpdateState>
   installUpdate?: () => Promise<boolean>
+  setUpdateWindow?: (state: AppUpdateWindowState | null) => void
   reportRunningAgents?: (count: number) => void
   reportWorkingAgents?: (count: number) => void
   setMenuShortcuts?: (shortcuts: NativeMenuShortcuts) => void
@@ -150,6 +150,12 @@ export type AppUpdateState = {
   version?: string
   progress?: number
   error?: string
+}
+
+export type AppUpdateWindowState = {
+  version?: string
+  status: string
+  progress?: number
 }
 
 const bridge = window.harness
@@ -428,8 +434,6 @@ export function setDesktopWindowChrome(chrome: WindowChrome): Promise<void> {
  * Mirrors apps/desktop/src/window-material.ts.
  */
 export type WindowMaterialSupport = 'material' | 'vibrancy' | 'none'
-/** The Windows 11 backdrop: Acrylic blurs what is behind, Mica tints the wallpaper. */
-export type WindowMaterial = 'acrylic' | 'mica'
 
 export async function desktopWindowMaterialSupport(): Promise<WindowMaterialSupport> {
   try {
@@ -438,10 +442,6 @@ export async function desktopWindowMaterialSupport(): Promise<WindowMaterialSupp
   } catch {
     return 'none'
   }
-}
-
-export function setDesktopWindowMaterial(material: WindowMaterial): Promise<void> {
-  return bridge?.setWindowMaterial?.(material) ?? Promise.resolve()
 }
 
 export function prepareNativeHaptics(): void {
@@ -687,7 +687,43 @@ export function onAppUpdateState(listener: (state: AppUpdateState) => void): () 
   }
 }
 
+export function setAppUpdateWindow(state: AppUpdateWindowState | null): void {
+  bridge?.setUpdateWindow?.(state)
+}
+
+let simulationWindowBound = false
+function bindSimulationUpdateWindow(): void {
+  if (simulationWindowBound || !bridge?.setUpdateWindow) return
+  simulationWindowBound = true
+  onSimulatedAppUpdate((state) => {
+    if (!state) {
+      setAppUpdateWindow(null)
+      return
+    }
+    if (state.status === 'checking') {
+      setAppUpdateWindow({ status: 'Checking for updates…' })
+    } else if (state.status === 'downloading') {
+      setAppUpdateWindow({
+        ...(state.version ? { version: state.version } : {}),
+        status: 'Downloading update…',
+        ...(state.progress !== undefined
+          ? { progress: Math.max(4, Math.min(70, Math.round(state.progress * 0.7))) }
+          : {}),
+      })
+    } else if (state.status === 'preparing') {
+      setAppUpdateWindow({
+        ...(state.version ? { version: state.version } : {}),
+        status: 'Preparing update…',
+        progress: 76,
+      })
+    } else {
+      setAppUpdateWindow(null)
+    }
+  })
+}
+
 export async function simulateAppUpdate(scenario: AppUpdateSimulation): Promise<AppUpdateState> {
+  bindSimulationUpdateWindow()
   const { currentVersion } = simulatedAppUpdate() ?? (await nativeAppUpdateState())
   return startAppUpdateSimulation(scenario, currentVersion)
 }
