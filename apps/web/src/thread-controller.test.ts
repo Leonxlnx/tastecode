@@ -1088,6 +1088,101 @@ describe('paged history', () => {
     })
   })
 
+  describe('an older page that lands after the reader left', () => {
+    /** Turn 1 of the older page is over the budget an inactive chat keeps. */
+    const bigOlder: ResultOf<'thread.history'> = {
+      ...older,
+      events: [
+        turn(0, 2),
+        {
+          seq: 4,
+          event: {
+            ...turn(1, 4).event,
+            item: {
+              ...turn(1, 4).event.item,
+              text: 'x'.repeat(MAX_INACTIVE_THREAD_CHARACTERS + 1),
+            },
+          },
+        },
+      ],
+    }
+
+    async function pageInFlight() {
+      let reply!: (value: ResultOf<'thread.history'>) => void
+      const transport = new TestTransport((_, params) =>
+        pageOf(params)?.before ? new Promise((resolve) => (reply = resolve)) : newest('cursor'),
+      )
+      const controller = new ThreadController(transport)
+      controller.activate('thread')
+      await controller.loadHistory('thread')
+      const read = controller.loadOlderHistory('thread', undefined, unprotected)
+      return { controller, read, reply: (value: ResultOf<'thread.history'>) => reply(value) }
+    }
+
+    it('evicts a chat the page takes over the budget once it is neither shown nor kept', async () => {
+      const { controller, read, reply } = await pageInFlight()
+      controller.activate('b')
+      controller.update('b', reduce(emptyThread, started))
+      controller.setCursor('b', 1)
+      controller.activate('c')
+      const c = reduce(emptyThread, started)
+      controller.update('c', c)
+      controller.publish('c', c)
+      controller.prune(unprotected)
+      // The chat still fits: nothing else would check it again.
+      expect(controller.snapshot('thread')).toBeDefined()
+
+      reply(bigOlder)
+      await read
+
+      expect(controller.snapshot('thread')).toBeUndefined()
+      expect(controller.cursor('thread')).toBeUndefined()
+      expect(controller.previousId).toBe('b')
+      expect(controller.snapshot('b')).toBeDefined()
+      expect(controller.frames.getSnapshot()).toBe(c)
+    })
+
+    it('keeps the chat just left, whatever the page adds', async () => {
+      const { controller, read, reply } = await pageInFlight()
+      controller.activate('b')
+
+      reply(bigOlder)
+      await read
+
+      expect(controller.previousId).toBe('thread')
+      expect(texts(controller)).toHaveLength(4)
+      expect(controller.cursor('thread')).toBe(9)
+    })
+
+    it('keeps a protected chat', async () => {
+      let reply!: (value: ResultOf<'thread.history'>) => void
+      const transport = new TestTransport((_, params) =>
+        pageOf(params)?.before ? new Promise((resolve) => (reply = resolve)) : newest('cursor'),
+      )
+      const controller = new ThreadController(transport)
+      controller.activate('thread')
+      await controller.loadHistory('thread')
+      const read = controller.loadOlderHistory('thread', undefined, (id) => id === 'thread')
+      controller.activate('b')
+      controller.activate('c')
+
+      reply(bigOlder)
+      await read
+
+      expect(texts(controller)).toHaveLength(4)
+    })
+
+    it('keeps the shown chat', async () => {
+      const { controller, read, reply } = await pageInFlight()
+
+      reply(bigOlder)
+      await read
+
+      expect(texts(controller)).toHaveLength(4)
+      expect(controller.frames.getSnapshot()).toBe(controller.snapshot('thread'))
+    })
+  })
+
   it('drops an older page when flushing compacts its background thread', async () => {
     let reply!: (value: ResultOf<'thread.history'>) => void
     const transport = new TestTransport((_, params) =>

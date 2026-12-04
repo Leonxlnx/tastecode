@@ -6366,8 +6366,8 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
 
   const loadOlderHistory = useCallback(
     (threadId: string, turnLimit?: number) =>
-      threadController.loadOlderHistory(threadId, turnLimit),
-    [threadController],
+      threadController.loadOlderHistory(threadId, turnLimit, isThreadCacheProtected),
+    [threadController, isThreadCacheProtected],
   )
   const loadCompleteHistory = useCallback(
     (threadId: string, signal: AbortSignal) =>

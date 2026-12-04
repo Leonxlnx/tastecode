@@ -726,19 +726,32 @@ export class ThreadController {
       if (this.#historyOwners.get(id) === buffer) this.#historyOwners.delete(id)
     }
   }
-  /** Load the page above the loaded transcript; callers for one cursor share a read. */
-  loadOlderHistory(id: string, turnLimit = OLDER_HISTORY_TURNS): Promise<void> {
+  /**
+   * Load the page above the loaded transcript; callers for one cursor share a read.
+   * `isProtected` keeps chats from the prune that follows a page landing in a
+   * chat no column shows any more.
+   */
+  loadOlderHistory(
+    id: string,
+    turnLimit = OLDER_HISTORY_TURNS,
+    isProtected: (id: string) => boolean = (thread) => this.isProtected(thread),
+  ): Promise<void> {
     const cursor = this.snapshot(id)?.olderCursor
     if (!cursor) return Promise.resolve()
     const pending = this.#olderReads.get(id)
     if (pending?.cursor === cursor) return pending.read
-    const read = this.#readOlderHistory(id, cursor, turnLimit).finally(() => {
+    const read = this.#readOlderHistory(id, cursor, turnLimit, isProtected).finally(() => {
       if (this.#olderReads.get(id)?.read === read) this.#olderReads.delete(id)
     })
     this.#olderReads.set(id, { cursor, read })
     return read
   }
-  async #readOlderHistory(id: string, cursor: string, turnLimit: number): Promise<void> {
+  async #readOlderHistory(
+    id: string,
+    cursor: string,
+    turnLimit: number,
+    isProtected: (id: string) => boolean,
+  ): Promise<void> {
     const { events, reset, page } = await this.transport.request('thread.history', {
       threadId: id,
       page: { before: cursor, turnLimit },
@@ -761,6 +774,9 @@ export class ThreadController {
     const next = prependOlderHistory(current, events, olderCursor)
     this.update(id, next)
     this.publish(id, next)
+    // The reader left while the page was out: it may have taken the chat past
+    // what an inactive chat keeps, and nothing else would check it again.
+    if (!this.isVisible(id)) this.prune(isProtected)
   }
   /**
    * Load every turn above the loaded transcript in one unpaged read, for find
