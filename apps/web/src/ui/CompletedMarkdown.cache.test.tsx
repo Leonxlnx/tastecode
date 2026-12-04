@@ -104,3 +104,25 @@ it('keeps a finished entry independent of the unmounted streaming row', async ()
     controls.observe = undefined
   }
 })
+
+it('fills the finished cache with the blocks of a fresh split, whichever renderer fills it', async () => {
+  // A line of a no-break space: the image grouper takes it as blank, marked as a paragraph.
+  const head = '![a](https://example.org/a.png)\n\n\u00a0\n\n!'
+  const text = `${head}[b](https://example.org/b.png)`
+  const actual = await vi.importActual<typeof import('./finished-block-cache.js')>(
+    './finished-block-cache.js',
+  )
+  const blocks =
+    await vi.importActual<typeof import('./markdown-blocks.js')>('./markdown-blocks.js')
+
+  // The reply streamed in this renderer, which fills the cache when it finishes.
+  const view = render(<CompletedMarkdown text={head} growing />)
+  view.rerender(<CompletedMarkdown text={text} />)
+  view.unmount()
+
+  const cached = actual.finishedBlocks(text, () => {
+    throw new Error('not in the cache')
+  })
+  expect(cached).toEqual(blocks.createBlockSplitter()(text))
+  expect(cached).toEqual(blocks.completedBlocks(text))
+})

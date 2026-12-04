@@ -507,14 +507,22 @@ export const CompletedMarkdown = memo(function CompletedMarkdown({
     return { source: settled.join(''), blocks: settled }
   }, [growing, renderedText, splitBlocks])
   const source = closed ? closed.source : renderedText
+  // A finished text gets the blocks a renderer that never saw it would give it:
+  // the shared cache hands them to every later mount, so they must not depend
+  // on how this renderer's split grew. Kept here too, for a text too large to cache.
+  const finished = useMemo(() => {
+    if (growing) return undefined
+    let blocks: string[] | undefined
+    return () => (blocks ??= finishedBlocks(renderedText, (text) => createBlockSplitter()(text)))
+  }, [growing, renderedText])
   // Streamdown asks for the blocks of exactly the source it is given.
   const parseBlocks = useCallback(
     (markdown: string) => {
       if (closed?.source === markdown) return closed.blocks
-      if (!growing && markdown === renderedText) return finishedBlocks(markdown, splitBlocks)
+      if (finished && markdown === renderedText) return finished()
       return splitBlocks(markdown)
     },
-    [closed, growing, renderedText, splitBlocks],
+    [closed, finished, renderedText, splitBlocks],
   )
   const [commits] = useState(() => new BlockCommits())
   // After the blocks' own layout effects: a commit that already shows every
