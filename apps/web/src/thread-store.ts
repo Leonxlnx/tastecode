@@ -503,6 +503,7 @@ export function reduceDeltas(state: ThreadState, deltas: ItemDeltaEvent[]): Thre
   let writableItems = false
   let liveStart = state.liveStart
   let changed = false
+  let firstReasoningWords = false
   for (const { chunks, itemId, turnId } of chunksByItem.values()) {
     let index = liveItemIndex(items, liveItems, liveStart, itemId)
     const textDelta = chunks.length === 1 ? chunks[0]! : chunks.join('')
@@ -549,6 +550,7 @@ export function reduceDeltas(state: ThreadState, deltas: ItemDeltaEvent[]): Thre
 
     const existing = liveItemUpdates?.get(index)?.item ?? threadItemAt(items, liveItems, index)
     if (existing?.status === 'started') {
+      firstReasoningWords ||= showsFirstReasoningWords(existing, textDelta)
       liveItemUpdates ??= new Map()
       liveItemUpdates.set(index, {
         item: { ...existing, text: (existing.text ?? '') + textDelta },
@@ -559,7 +561,19 @@ export function reduceDeltas(state: ThreadState, deltas: ItemDeltaEvent[]): Thre
     }
   }
 
-  if (liveItemUpdates) liveItems = applyLiveItemUpdates(liveItems, liveItemUpdates)
+  if (firstReasoningWords) {
+    // Rows change, not only the overlay, so the frame is drawn as structure.
+    if (!writableItems) {
+      const copied = items.slice()
+      retainItemIndex(items, copied)
+      items = copied
+    }
+    for (const [index, update] of liveItems) items[index] = update.item
+    for (const [index, update] of liveItemUpdates ?? []) items[index] = update.item
+    liveItems = EMPTY_LIVE_ITEMS
+  } else if (liveItemUpdates) {
+    liveItems = applyLiveItemUpdates(liveItems, liveItemUpdates)
+  }
 
   return changed
     ? {
@@ -614,6 +628,11 @@ function reduceSingleItemDeltas(
     version: state.itemVersion + 1,
     textUpdate: { kind: 'append' as const, text: textDelta },
   }
+  if (showsFirstReasoningWords(existing, textDelta)) {
+    const items = copyMaterializedItems(state)
+    items[index] = update.item
+    return { ...state, items, liveItems: EMPTY_LIVE_ITEMS, itemVersion: state.itemVersion + 1 }
+  }
   let liveItems: ReadonlyMap<number, LiveItemUpdate>
   if (state.liveItems.size < LIVE_ITEM_OVERLAY_MIN_SIZE) {
     const copied = new Map(state.liveItems)
@@ -623,6 +642,24 @@ function reduceSingleItemDeltas(
     liveItems = applyLiveItemUpdates(state.liveItems, new Map([[index, update]]))
   }
   return { ...state, liveItems, itemVersion: state.itemVersion + 1 }
+}
+
+/** Longer than any run of whitespace a provider sends before a thought's first words. */
+const BLANK_REASONING_PROBE = 256
+
+/**
+ * Whether this text gives a reasoning row its first readable words. A blank
+ * reasoning row takes no room, is no response and does not split a work
+ * batch; with words it is all three. The transcript lays that out from its
+ * rows, so this one text update changes the rows instead of the live overlay.
+ * Only a short text is read, and only while it is blank: a longer one counts
+ * as showing words, since reading it on every streamed delta would cost its
+ * whole length each time.
+ */
+function showsFirstReasoningWords(existing: Item, textDelta: string): boolean {
+  if (existing.type !== 'reasoning') return false
+  const text = existing.text ?? ''
+  return text.length <= BLANK_REASONING_PROBE && !/\S/.test(text) && /\S/.test(textDelta)
 }
 
 function liveItemIndex(

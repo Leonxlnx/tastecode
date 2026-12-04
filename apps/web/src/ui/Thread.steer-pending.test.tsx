@@ -238,4 +238,65 @@ describe('a steered prompt the agent has not answered yet', () => {
     expect(view.spinners()).toHaveLength(0)
     expect(view.container.querySelector('.thread__rail .activity--working')).toBeTruthy()
   })
+
+  describe('a reasoning row that shows its first words', () => {
+    const think: DomainEvent = {
+      type: 'item.started',
+      item: {
+        id: 'think',
+        turnId: 'turn-1',
+        type: 'reasoning',
+        status: 'started',
+        createdAt: 4_000,
+      },
+    }
+    const words = (textDelta: string): DomainEvent => ({
+      type: 'item.delta',
+      turnId: 'turn-1',
+      itemId: 'think',
+      textDelta,
+    })
+
+    it('answers the steered prompt at its first word', () => {
+      let state = apply(steeredTurn(), think, words('\n'))
+      const view = renderThread(state)
+      expect(view.spinnerRow()?.getAttribute('data-index')).toBe('2')
+
+      state = apply(state, words('Switching to pnpm'))
+      view.publish(state)
+
+      expect(view.spinners()).toHaveLength(0)
+      const thought = view.container.querySelector('[data-index="3"]')
+      expect(thought?.classList.contains('is-suppressed')).toBe(false)
+      expect(thought?.textContent).toContain('Thinking')
+    })
+
+    it('takes the working rail above it as the turn’s first response', () => {
+      let state = apply(
+        emptyThread,
+        {
+          type: 'turn.started',
+          turn: { id: 'turn-1', threadId: 'thread-1', status: 'running', createdAt: 1_000 },
+        },
+        { type: 'item.completed', item: prompt },
+        think,
+      )
+      const view = renderThread(state)
+      expect(view.container.querySelector('.is-rail-anchor')).toBeNull()
+
+      state = apply(state, words('Planning the layout'))
+      view.publish(state)
+
+      const anchor = view.container.querySelectorAll('.is-rail-anchor')
+      expect(anchor).toHaveLength(1)
+      expect(anchor[0]?.getAttribute('data-index')).toBe('1')
+
+      // Later words leave the layout as it is.
+      for (let frame = 0; frame < 20; frame += 1) {
+        state = apply(state, words(' more'))
+        view.publish(state)
+      }
+      expect(view.container.querySelectorAll('.is-rail-anchor')).toHaveLength(1)
+    })
+  })
 })

@@ -1075,7 +1075,10 @@ describe('overnight regression pins', () => {
     const history = Array.from({ length: count }, (_, index) =>
       item({ id: `history-${index}`, status: 'completed', text: 'done' }),
     )
-    const live = item({ id: 'live', turnId: 'active', type, text: '' })
+    // A reasoning row's first words change the rows once (a structural update);
+    // this pins the deltas that stream after them.
+    const shown = type === 'reasoning' ? 'Thinking ' : ''
+    const live = item({ id: 'live', turnId: 'active', type, text: shown })
     const items = new Proxy([...history, live], {
       get(target, property, receiver) {
         if (typeof property === 'string' && /^\d+$/.test(property)) reads += 1
@@ -1095,7 +1098,7 @@ describe('overnight regression pins', () => {
     ])
 
     expect(next.items).toBe(items)
-    expect(threadItemAt(next.items, next.liveItems, count)?.text).toBe('x')
+    expect(threadItemAt(next.items, next.liveItems, count)?.text).toBe(`${shown}x`)
     expect(next.liveItems.get(count)?.textUpdate).toEqual({ kind: 'append', text: 'x' })
     expect(next.liveItems.get(count)?.version).toBe(next.itemVersion)
     expect(reads).toBeLessThanOrEqual(3)
@@ -1227,6 +1230,96 @@ describe('overnight regression pins', () => {
       textDelta: 'lo',
     })
     expect(threadItems(delta)[0]?.text).toBe('Hello')
+  })
+})
+
+describe('the first readable words of a reasoning row', () => {
+  const turnId = 'turn'
+  const think = (id: string, text?: string): DomainEvent => ({
+    type: 'item.started',
+    item: item({ id, turnId, type: 'reasoning', ...(text === undefined ? {} : { text }) }),
+  })
+  const words = (itemId: string, textDelta: string): ItemDeltaEvent => ({
+    type: 'item.delta',
+    turnId,
+    itemId,
+    textDelta,
+  })
+  /** A running turn: prompt, a streaming tool call and a blank reasoning row. */
+  function placeholder(): ThreadState {
+    return apply([
+      {
+        type: 'turn.started',
+        turn: { id: turnId, threadId: 'thread', status: 'running', createdAt: 1 },
+      },
+      {
+        type: 'item.completed',
+        item: item({ id: 'prompt', turnId, role: 'user', status: 'completed', text: 'Go' }),
+      },
+      { type: 'item.started', item: item({ id: 'tool', turnId, type: 'tool_call', text: '' }) },
+      think('think'),
+    ])
+  }
+
+  it('changes the rows, not only the live overlay, when a frame brings them', () => {
+    const state = placeholder()
+    const blank = reduceDeltas(state, [words('think', ' \n')])
+    // Whitespace still shows nothing: an overlay update as before.
+    expect(blank.items).toBe(state.items)
+    expect(blank.liveItems.get(2)?.item.text).toBe(' \n')
+
+    const readable = reduceDeltas(blank, [words('think', 'Reading the config')])
+    expect(readable.items).not.toBe(blank.items)
+    expect(readable.items[2]?.text).toBe(' \nReading the config')
+    expect(readable.liveItems.size).toBe(0)
+    expect(readable.items[2]?.status).toBe('started')
+
+    // Later words stream through the overlay again.
+    const more = reduceDeltas(readable, [words('think', ' first')])
+    expect(more.items).toBe(readable.items)
+    expect(threadItemAt(more.items, more.liveItems, 2)?.text).toBe(' \nReading the config first')
+  })
+
+  it('does the same when the frame also streams another row', () => {
+    const state = placeholder()
+    const readable = reduceDeltas(state, [
+      words('tool', 'ls'),
+      words('think', 'Reading'),
+      words('tool', ' -la'),
+    ])
+
+    expect(readable.items).not.toBe(state.items)
+    expect(state.items[2]?.text).toBeUndefined()
+    expect(readable.liveItems.size).toBe(0)
+    expect(readable.items[1]?.text).toBe('ls -la')
+    expect(readable.items[2]?.text).toBe('Reading')
+  })
+
+  it('keeps whitespace-only frames and other rows on the overlay', () => {
+    const state = placeholder()
+    const frames = [
+      reduceDeltas(state, [words('think', '\n\n')]),
+      reduceDeltas(state, [words('tool', 'ls'), words('think', '  ')]),
+      reduceDeltas(state, [words('tool', 'ls')]),
+    ]
+    for (const frame of frames) {
+      expect(frame.items).toBe(state.items)
+      expect(frame.liveItems.size).toBeGreaterThan(0)
+    }
+  })
+
+  it('keeps a reasoning row that already showed words on the overlay', () => {
+    const state = apply([
+      {
+        type: 'turn.started',
+        turn: { id: turnId, threadId: 'thread', status: 'running', createdAt: 1 },
+      },
+      think('think', 'Already thinking'),
+    ])
+    const next = reduceDeltas(state, [words('think', ' more')])
+
+    expect(next.items).toBe(state.items)
+    expect(threadItemAt(next.items, next.liveItems, 0)?.text).toBe('Already thinking more')
   })
 })
 

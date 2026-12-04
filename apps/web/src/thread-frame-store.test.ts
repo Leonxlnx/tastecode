@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { emptyThread } from './thread-store.js'
+import { emptyThread, reduce, reduceDeltas, type ThreadState } from './thread-store.js'
 import { ThreadFrameStore } from './thread-frame-store.js'
 
 describe('ThreadFrameStore', () => {
@@ -127,5 +127,43 @@ describe('ThreadFrameStore', () => {
     store.publish({ ...emptyThread, running: true })
     expect(store.publishes).toBe(2)
     expect(listener).toHaveBeenCalledOnce()
+  })
+
+  it('draws a reasoning row’s first words as structure and its later words as text', () => {
+    const turnId = 'turn-1'
+    let state: ThreadState = [
+      {
+        type: 'turn.started' as const,
+        turn: { id: turnId, threadId: 'thread-1', status: 'running' as const, createdAt: 1 },
+      },
+      {
+        type: 'item.started' as const,
+        item: {
+          id: 'think',
+          turnId,
+          type: 'reasoning' as const,
+          status: 'started' as const,
+          createdAt: 2,
+        },
+      },
+    ].reduce(reduce, emptyThread)
+    const store = new ThreadFrameStore(state)
+    const structure = vi.fn()
+    const row = vi.fn()
+    store.subscribeStructure(structure)
+    store.subscribeItems([0], row)
+    const words = (textDelta: string) => {
+      state = reduceDeltas(state, [{ type: 'item.delta', turnId, itemId: 'think', textDelta }])
+      store.publish(state)
+    }
+
+    words('Reading')
+    expect(structure).toHaveBeenCalledOnce()
+
+    for (let frame = 0; frame < 100; frame += 1) words(' more')
+    expect(structure).toHaveBeenCalledOnce()
+    expect(row).toHaveBeenCalledTimes(100)
+    expect(store.getStructureSnapshot().items[0]?.text).toBe('Reading')
+    expect(store.getSnapshot().liveItems.get(0)?.item.text).toBe(`Reading${' more'.repeat(100)}`)
   })
 })
