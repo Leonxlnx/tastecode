@@ -70,8 +70,12 @@ export type DemoServerOptions = {
 }
 
 type DemoTasteNotes = { text: string; facts: TasteFact[] }
+/** As the server counts it: a chat gets about 600 words of one file, however long it is. */
 const tasteWords = (notes: DemoTasteNotes): number =>
-  [notes.text, ...notes.facts.map((fact) => fact.text)].join(' ').match(/\S+/g)?.length ?? 0
+  Math.min(
+    600,
+    [notes.text, ...notes.facts.map((fact) => fact.text)].join(' ').match(/\S+/g)?.length ?? 0,
+  )
 
 type Handler<M extends MethodName> = (params: ParamsOf<M>) => ResultOf<M> | Promise<ResultOf<M>>
 type Handlers = { [M in MethodName]?: Handler<M> }
@@ -997,20 +1001,24 @@ export class DemoServer {
       'taste.updateProfile': ({ text, enabled }) => {
         if (text !== undefined) this.#taste.text = text.trim()
         if (enabled !== undefined) this.#taste.enabled = enabled
+        this.#push('taste.changed', {})
         return this.#tasteProfile()
       },
       'taste.forgetFact': ({ id }) => {
         this.#taste.facts = this.#taste.facts.filter((fact) => fact.id !== id)
+        this.#push('taste.changed', {})
         return this.#tasteProfile()
       },
       'taste.project': ({ projectPath }) => this.#projectDesign(projectPath),
       'taste.updateProject': ({ projectPath, text }) => {
         this.#designNotes(projectPath).text = text.trim()
+        this.#push('taste.changed', { projectPath })
         return this.#projectDesign(projectPath)
       },
       'taste.forgetProjectFact': ({ projectPath, id }) => {
         const notes = this.#designNotes(projectPath)
         notes.facts = notes.facts.filter((fact) => fact.id !== id)
+        this.#push('taste.changed', { projectPath })
         return this.#projectDesign(projectPath)
       },
       'phone.status': () => ({
