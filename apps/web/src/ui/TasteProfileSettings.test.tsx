@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import type { MethodName, ProjectDesign, TasteFact, TasteProfile } from '@harness/contracts'
 import { afterEach, describe, expect, it } from 'vitest'
 import { TestTransport } from '../test-transport.js'
+import type { Transport } from '../transport.js'
 import { TasteProfileSettings, factDay, type TasteProject } from './TasteProfileSettings.js'
 
 afterEach(cleanup)
@@ -218,6 +219,89 @@ describe('taste profile settings', () => {
     render(<TasteProfileSettings transport={server.transport} projects={[]} />)
     expect((await screen.findByRole('alert')).textContent).toBe('profile.md is not a file.')
     expect(screen.queryByLabelText(/^About you/)).toBeNull()
+  })
+})
+
+describe('a server that does not answer as expected', () => {
+  const answering = (reply: (method: string) => unknown) =>
+    ({
+      state: 'open',
+      request: (method: string) => reply(method),
+      on: () => undefined,
+    }) as unknown as Transport
+
+  it.each([
+    ['nothing', undefined],
+    ['null', null],
+    ['another shape', { ok: true }],
+    ['a profile without its facts', { enabled: true, text: '', promptWords: 0 }],
+  ])('shows nothing when the profile reply is %s', async (_name, reply) => {
+    const view = render(
+      <TasteProfileSettings
+        transport={answering(() => Promise.resolve(reply))}
+        projects={PROJECTS}
+      />,
+    )
+    await waitFor(() => expect(view.container.textContent).toBe(''))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('shows the failure and nothing else when the server does not know the method', async () => {
+    render(
+      <TasteProfileSettings
+        transport={answering(() => Promise.reject(new Error('Unknown method: taste.profile')))}
+        projects={PROJECTS}
+      />,
+    )
+    expect((await screen.findAllByRole('alert'))[0]!.textContent).toBe(
+      'Unknown method: taste.profile',
+    )
+    expect(screen.queryByLabelText(/^About you/)).toBeNull()
+    expect(screen.queryByLabelText(/^Design notes/)).toBeNull()
+  })
+
+  it('does not throw when the request itself throws', async () => {
+    render(
+      <TasteProfileSettings
+        transport={answering(() => {
+          throw new Error('socket closed')
+        })}
+        projects={PROJECTS}
+      />,
+    )
+    expect((await screen.findAllByRole('alert'))[0]!.textContent).toBe('socket closed')
+  })
+
+  it('keeps the profile and says so when only the design notes come back malformed', async () => {
+    const server = tasteServer({ profile: { text: 'Dark.' } })
+    const transport = answering((method) =>
+      method === 'taste.project'
+        ? Promise.resolve({ projectPath: SHOP })
+        : server.transport.request(method as 'taste.profile', {}),
+    )
+    render(<TasteProfileSettings transport={transport} projects={PROJECTS} projectPath={SHOP} />)
+    expect((await aboutYou()).value).toBe('Dark.')
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'The design notes could not be read.',
+    )
+    expect(screen.queryByLabelText(/^Design notes/)).toBeNull()
+  })
+
+  it('keeps the draft when a save comes back malformed', async () => {
+    const server = tasteServer({ profile: { text: 'Old.' } })
+    const transport = answering((method) =>
+      method === 'taste.updateProfile'
+        ? Promise.resolve(undefined)
+        : server.transport.request(method as 'taste.profile', {}),
+    )
+    render(<TasteProfileSettings transport={transport} projects={[]} />)
+    const field = await aboutYou()
+    fireEvent.change(field, { target: { value: 'New words.' } })
+    fireEvent.click(save(taste()))
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'The taste profile could not be saved.',
+    )
+    expect(field.value).toBe('New words.')
   })
 })
 

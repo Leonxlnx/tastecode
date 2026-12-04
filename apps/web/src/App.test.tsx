@@ -567,6 +567,15 @@ beforeEach(() => {
         return Promise.resolve({ outcome: 'reset' })
       case 'usage.history':
         return Promise.resolve(profileHistoryResult())
+      case 'taste.profile':
+        return Promise.resolve({ enabled: true, text: '', facts: [], promptWords: 0 })
+      case 'taste.project':
+        return Promise.resolve({
+          projectPath: methods['taste.project'].params.parse(params).projectPath,
+          text: '',
+          facts: [],
+          promptWords: 0,
+        })
       case 'pullRequests.list':
         return Promise.resolve({
           account: { available: true, authenticated: true, login: 'Blueemi' },
@@ -10669,6 +10678,9 @@ describe('new chats', () => {
     )
     expect(await screen.findByRole('heading', { name: 'Profile' })).toBeTruthy()
     expect(transport.request).toHaveBeenCalledWith('usage.history', { range: 'all' })
+    // The taste sections are part of the page and read through the same transport.
+    expect(await screen.findByRole('switch', { name: 'Use taste profile' })).toBeTruthy()
+    expect(transport.request).toHaveBeenCalledWith('taste.profile', {})
   })
 
   it('persists inbox mode and bounded inactivity settings on the server', async () => {

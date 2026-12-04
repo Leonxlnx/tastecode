@@ -1,7 +1,9 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { IconX as X } from '@tabler/icons-react'
 import {
+  ProjectDesignSchema,
   TASTE_TEXT_MAX_CHARACTERS,
+  TasteProfileSchema,
   type ProjectDesign,
   type TasteFact,
   type TasteProfile,
@@ -41,16 +43,25 @@ export function TasteProfileSettings(props: {
   const { transport } = props
   const [profile, setProfile] = useState<TasteProfile>()
   const [error, setError] = useState<string>()
+  // A server from before these methods answers with nothing usable: the page goes without them.
+  const [unavailable, setUnavailable] = useState(false)
   const [switching, setSwitching] = useState(false)
   const titleId = useId()
 
   useEffect(() => {
     let cancelled = false
     const load = () => {
-      void Promise.resolve(transport.request('taste.profile', {}))
-        .then((next) => {
+      void Promise.resolve()
+        .then(() => transport.request('taste.profile', {}))
+        .then((reply) => {
           if (cancelled) return
-          setProfile(next)
+          const next = TasteProfileSchema.safeParse(reply)
+          if (!next.success) {
+            setUnavailable(true)
+            return
+          }
+          setUnavailable(false)
+          setProfile(next.data)
           setError(undefined)
         })
         .catch((cause: unknown) => {
@@ -59,20 +70,22 @@ export function TasteProfileSettings(props: {
     }
     load()
     // An agent saved a fact, or another window edited the profile.
-    const off = transport.on('taste.changed', ({ projectPath }) => {
-      if (projectPath === undefined) load()
+    const off = transport.on('taste.changed', (change) => {
+      if (change?.projectPath === undefined) load()
     })
     return () => {
       cancelled = true
-      off()
+      if (typeof off === 'function') off()
     }
   }, [transport])
 
   /** Whether the change went through; a failure is shown above the rows. */
-  const change = async (request: () => Promise<TasteProfile>): Promise<boolean> => {
+  const change = async (request: () => Promise<unknown>): Promise<boolean> => {
     setError(undefined)
     try {
-      setProfile(await request())
+      const next = TasteProfileSchema.safeParse(await request())
+      if (!next.success) throw new Error('The taste profile could not be saved.')
+      setProfile(next.data)
       return true
     } catch (cause) {
       setError(message(cause))
@@ -87,6 +100,7 @@ export function TasteProfileSettings(props: {
     setSwitching(false)
   }
 
+  if (unavailable) return null
   return (
     <>
       <section className="profile-section" aria-labelledby={titleId}>
@@ -184,10 +198,13 @@ function ProjectDesignSettings(props: {
     let cancelled = false
     setDesign(undefined)
     const load = () => {
-      void Promise.resolve(transport.request('taste.project', { projectPath: selected }))
-        .then((next) => {
+      void Promise.resolve()
+        .then(() => transport.request('taste.project', { projectPath: selected }))
+        .then((reply) => {
           if (cancelled) return
-          setDesign(next)
+          const next = ProjectDesignSchema.safeParse(reply)
+          if (!next.success) throw new Error('The design notes could not be read.')
+          setDesign(next.data)
           setError(undefined)
         })
         .catch((cause: unknown) => {
@@ -195,21 +212,22 @@ function ProjectDesignSettings(props: {
         })
     }
     load()
-    const off = transport.on('taste.changed', ({ projectPath }) => {
-      if (projectPath === selected) load()
+    const off = transport.on('taste.changed', (change) => {
+      if (change?.projectPath === selected) load()
     })
     return () => {
       cancelled = true
-      off()
+      if (typeof off === 'function') off()
     }
   }, [transport, selected])
 
-  const change = async (request: () => Promise<ProjectDesign>): Promise<boolean> => {
+  const change = async (request: () => Promise<unknown>): Promise<boolean> => {
     setError(undefined)
     try {
-      const next = await request()
+      const next = ProjectDesignSchema.safeParse(await request())
+      if (!next.success) throw new Error('The design notes could not be saved.')
       // The answer of a project the user has since left is not this one's.
-      if (next.projectPath === selected) setDesign(next)
+      if (next.data.projectPath === selected) setDesign(next.data)
       return true
     } catch (cause) {
       setError(message(cause))
