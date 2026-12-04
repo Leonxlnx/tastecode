@@ -18,6 +18,25 @@ function forward(response: Response, writes: string[]): Promise<void> {
   })
 }
 
+async function writesAfterStreamError(events: string): Promise<string[]> {
+  let source!: ReadableStreamDefaultController<Uint8Array>
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      source = controller
+    },
+  })
+  const writes: string[] = []
+  const done = forward(
+    new Response(body, { headers: { 'content-type': 'text/event-stream' } }),
+    writes,
+  )
+  source.enqueue(Buffer.from(events))
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  source.error(new Error('broken stream'))
+  await done
+  return writes
+}
+
 describe('streaming stdio bridge', () => {
   it('forwards completed events before EOF and retains split lines and UTF-8 bytes', async () => {
     let source!: ReadableStreamDefaultController<Uint8Array>
@@ -47,22 +66,32 @@ describe('streaming stdio bridge', () => {
   })
 
   it('reports a stream error after forwarding completed events', async () => {
-    let source!: ReadableStreamDefaultController<Uint8Array>
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        source = controller
-      },
-    })
-    const writes: string[] = []
-    const done = forward(
-      new Response(body, { headers: { 'content-type': 'text/event-stream' } }),
-      writes,
-    )
-    source.enqueue(Buffer.from('data: ready\n\ndata: incomplete'))
-    await new Promise<void>((resolve) => setImmediate(resolve))
-    source.error(new Error('broken stream'))
-    await done
+    const writes = await writesAfterStreamError('data: ready\n\ndata: incomplete')
     expect(writes[0]).toBe('ready\n')
+    expect(writes).toHaveLength(2)
+    expect(JSON.parse(writes[1]!)).toMatchObject({ id: 7, error: { code: -32603 } })
+  })
+
+  it.each([
+    { result: {} },
+    { result: null },
+    { error: { code: -32601, message: 'Unknown method' } },
+  ])(
+    'keeps one answer when the stream fails after forwarding %j for the request id',
+    async (response) => {
+      const answer = JSON.stringify({ jsonrpc: '2.0', id: 7, ...response })
+      const writes = await writesAfterStreamError('data: ' + answer + '\n\n')
+      expect(writes).toEqual([answer + '\n'])
+    },
+  )
+
+  it.each([
+    { id: '7', result: {} },
+    { id: 7, method: 'ping' },
+  ])('still reports a stream error when %j did not answer the request', async (event) => {
+    const message = JSON.stringify({ jsonrpc: '2.0', ...event })
+    const writes = await writesAfterStreamError('data: ' + message + '\n\n')
+    expect(writes[0]).toBe(message + '\n')
     expect(writes).toHaveLength(2)
     expect(JSON.parse(writes[1]!)).toMatchObject({ id: 7, error: { code: -32603 } })
   })
