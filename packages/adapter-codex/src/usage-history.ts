@@ -65,6 +65,15 @@ type SavedCodexState = {
 
 const SAVED_STATE_VERSION = 1
 
+const CONTEXT_LIMIT = 2 * 1024 * 1024
+const CONTEXT_MARKERS = [
+  '"turn_context"',
+  '"inter_agent_communication_metadata"',
+  '"session_meta"',
+  '"model"',
+]
+const TOKEN_MARKER = '"token_count"'
+
 const CODEX_LOG_PARSER: UsageLogParser<LocalUsageRecord, CodexLogState> = {
   create: (filePath) => ({
     entries: new Map(),
@@ -89,6 +98,15 @@ const CODEX_LOG_PARSER: UsageLogParser<LocalUsageRecord, CodexLogState> = {
       previous: saved.previous ?? undefined,
     }
   },
+  // Three UTF-8 bytes per UTF-16 code unit is the maximum, plus a possible CR.
+  // Leave the exact code-unit cutoff to parseCodexLine for candidate rows.
+  markers: [
+    { bytes: Buffer.from(TOKEN_MARKER) },
+    ...CONTEXT_MARKERS.map((marker) => ({
+      bytes: Buffer.from(marker),
+      maxBytes: 3 * (CONTEXT_LIMIT - 1) + 1,
+    })),
+  ],
   line: parseCodexLine,
   finish: (state) => {
     // Buffered subagent usage counts only while no communication marker
@@ -149,14 +167,11 @@ function isCodexUsage(value: unknown): value is CodexUsage {
 }
 
 function parseCodexLine(state: CodexLogState, line: string): void {
-  const tokenLine = line.includes('"token_count"')
+  const tokenLine = line.includes(TOKEN_MARKER)
   const contextLine =
     !tokenLine &&
-    line.length < 2 * 1024 * 1024 &&
-    (line.includes('"turn_context"') ||
-      line.includes('"inter_agent_communication_metadata"') ||
-      line.includes('"session_meta"') ||
-      line.includes('"model"'))
+    line.length < CONTEXT_LIMIT &&
+    CONTEXT_MARKERS.some((marker) => line.includes(marker))
   if (!tokenLine && !contextLine) return
 
   const record = parseRecord(line)

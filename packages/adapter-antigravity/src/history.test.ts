@@ -2,10 +2,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createAntigravityHistorySource } from './history.js'
 
 let root: string
+/** An absolute folder on this platform (`/work/site` is not absolute on Windows), as Antigravity stores it. */
+const WORKSPACE = path.resolve('/work/site')
 beforeEach(() => {
   root = mkdtempSync(path.join(tmpdir(), 'antigravity-history-'))
   mkdirSync(path.join(root, 'conversations'))
@@ -117,7 +120,7 @@ function summaries(rows: Array<Record<string, unknown>>) {
       String(row['preview'] ?? ''),
       Number(row['steps'] ?? 3),
       String(row['modified'] ?? '2026-11-20 21:36:27.617453+00:00'),
-      '["file:///work/site"]',
+      JSON.stringify([pathToFileURL(WORKSPACE).href]),
       String(row['status'] ?? 'CASCADE_RUN_STATUS_IDLE'),
       Number(row['notIdle'] ?? 0),
       0,
@@ -153,7 +156,7 @@ describe('Antigravity history', () => {
         createdAt,
       })),
     ).toEqual([
-      { id: ID, title: 'Fix the footer', workspacePath: '/work/site', createdAt: 1795208819000 },
+      { id: ID, title: 'Fix the footer', workspacePath: WORKSPACE, createdAt: 1795208819000 },
     ])
   })
 

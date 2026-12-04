@@ -10,6 +10,9 @@ import { InvalidHistoryCursorError } from './history-page.js'
 import { PHONE_ACCESS_UNAVAILABLE } from './phone-access.js'
 import { generateNoiseKeyPair, NoiseInitiator, type NoiseSession } from './phone-noise.js'
 import { startServer } from './server.js'
+import type { Store } from './store.js'
+
+type ThreadRunFlag = Parameters<Store['markThreadThisRun']>[1]
 
 const state = vi.hoisted(() => ({
   servers: [] as WebSocketServer[],
@@ -42,6 +45,9 @@ const state = vi.hoisted(() => ({
   turnRunning: true,
   idleCheckouts: [] as string[],
   handled: [] as string[],
+  /** What had been handled each time the store was asked to finish deletes. */
+  deletesFinished: [] as string[][],
+  finishDeletesError: undefined as Error | undefined,
   accountCalls: [] as unknown[][],
   accountList: [] as unknown[],
   usageHistory: undefined as { accountHomes?: () => unknown } | undefined,
@@ -80,6 +86,8 @@ vi.mock('./credentials.js', () => ({
 vi.mock('@harness/proc/desktop-path', () => ({ applyDesktopPath: () => undefined }))
 vi.mock('./store.js', () => ({
   Store: class {
+    #runFlags = new Map<string, Partial<Record<ThreadRunFlag, true>>>()
+
     providerExecutablePaths() {
       return {}
     }
@@ -89,6 +97,12 @@ vi.mock('./store.js', () => ({
     }
     thread(id: string) {
       return state.threads.get(id)
+    }
+    markThreadThisRun(id: string, flag: ThreadRunFlag) {
+      if (this.thread(id)) this.#runFlags.set(id, { ...this.#runFlags.get(id), [flag]: true })
+    }
+    threadMarkedThisRun(id: string, flag: ThreadRunFlag) {
+      return this.#runFlags.get(id)?.[flag] === true
     }
     usageSummary() {
       const none = {
@@ -165,10 +179,18 @@ vi.mock('./store.js', () => ({
     renameThread(threadId: string) {
       state.renamed.push(threadId)
     }
-    deleteThread(threadId: string, options?: { keepSessionOut?: boolean }) {
-      state.handled.push(`store.deleteThread(${threadId}, ${JSON.stringify(options)})`)
+    beginThreadDelete(threadId: string, options?: { keepSessionOut?: boolean }) {
+      state.threads.delete(threadId)
+      this.#runFlags.delete(threadId)
+      state.handled.push(`store.beginThreadDelete(${threadId}, ${JSON.stringify(options)})`)
     }
-    close() {}
+    async finishThreadDeletes() {
+      state.deletesFinished.push([...state.handled])
+      if (state.finishDeletesError) throw state.finishDeletesError
+    }
+    close() {
+      this.#runFlags.clear()
+    }
   },
 }))
 vi.mock('./orchestrator.js', () => ({
@@ -475,6 +497,8 @@ afterEach(async () => {
   state.historyCopies.clear()
   state.idleCheckouts.length = 0
   state.handled.length = 0
+  state.deletesFinished.length = 0
+  state.finishDeletesError = undefined
   state.accountCalls.length = 0
   state.accountList = []
   state.usageHistory = undefined
@@ -1454,6 +1478,7 @@ describe('unavailable provider history', () => {
   const sent = { id: 'request', result: { queued: false, turnId: 'turn' } }
 
   it('keeps every other chat working when one provider source cannot load', async () => {
+    state.threads.set('local', { projectPath: '/work', provider: 'codex' })
     state.failGrokHistory = true
     state.historyPage.mockResolvedValue(opened.result)
     const { port } = await listen()
@@ -1478,6 +1503,7 @@ describe('unavailable provider history', () => {
   })
 
   it('opens a local chat before the startup history scan finishes', async () => {
+    state.threads.set('local', { projectPath: '/work', provider: 'codex' })
     let finishScan!: () => void
     state.historyRefresh = new Promise((resolve) => (finishScan = resolve))
     state.historyChanged.add('local')
@@ -1516,6 +1542,7 @@ describe('unavailable provider history', () => {
     }
   })
   it('fails only imported chats when the history service cannot start', async () => {
+    state.threads.set('local', { projectPath: '/work', provider: 'codex' })
     state.failHistoryService = true
     state.historyPage.mockResolvedValue(opened.result)
     const { port } = await listen()
@@ -1541,6 +1568,7 @@ describe('chat history during the first provider scan', () => {
   const opened = { events: [], page: { olderCursor: null, snapshotSeq: 0 } }
 
   it('answers a native chat before the scan ends and imports it right after', async () => {
+    state.threads.set('local', { projectPath: '/work', provider: 'codex' })
     let finishScan!: () => void
     state.historyRefresh = new Promise<void>((resolve) => {
       finishScan = resolve
@@ -1714,6 +1742,7 @@ describe('chat history during the first provider scan', () => {
   })
 
   it('imports before reading once the scan is done, as before', async () => {
+    state.threads.set('local', { projectPath: '/work', provider: 'codex' })
     state.historyPage.mockResolvedValue(opened)
     const { port } = await listen()
     await askForProjects(port)
@@ -1985,11 +2014,50 @@ describe('chat deletes', () => {
       id: 'delete',
       result: {},
     })
-    expect(state.handled.filter((entry) => /^(orchestrator|store)\./.test(entry))).toEqual([
+    const calls = state.handled.filter((entry) => /^(orchestrator|store)\./.test(entry))
+    expect(calls).toEqual([
       'orchestrator.close(t)',
-      'store.deleteThread(t, {"keepSessionOut":true})',
+      'store.beginThreadDelete(t, {"keepSessionOut":true})',
       'orchestrator.forgetDeletedThread(t)',
     ])
+    // The reply comes after the store was asked to finish removing the chat's rows.
+    expect(
+      state.deletesFinished.some((handled) =>
+        handled.includes('orchestrator.forgetDeletedThread(t)'),
+      ),
+    ).toBe(true)
+  })
+
+  it('answers a delete as done once the chat is hidden, even when removing its rows fails', async () => {
+    // The chat is gone for every reader after the hide; the rows are under a durable
+    // mark and go at the next delete or start. Reporting a failure would ask for a
+    // retry on a chat the user no longer has.
+    state.threads.set('t', { projectPath: '/project', provider: 'claude-code' })
+    state.finishDeletesError = new Error('database or disk is full')
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { port } = await listen()
+    const client = new WebSocket(`ws://127.0.0.1:${port}`)
+    const messages: unknown[] = []
+    client.on('message', (message) => messages.push(JSON.parse(String(message))))
+    try {
+      await once(client, 'message')
+      client.send(
+        JSON.stringify({ id: 'delete', method: 'thread.delete', params: { threadId: 't' } }),
+      )
+      await vi.waitFor(() => expect(messages).toContainEqual({ id: 'delete', result: {} }))
+      await vi.waitFor(() =>
+        expect(messages).toContainEqual(
+          expect.objectContaining({ channel: 'projects.changed', data: {} }),
+        ),
+      )
+      expect(state.handled.filter((entry) => entry.startsWith('store.beginThreadDelete'))).toEqual([
+        'store.beginThreadDelete(t, {"keepSessionOut":true})',
+      ])
+      expect(logged).toHaveBeenCalledWith(expect.stringContaining('database or disk is full'))
+    } finally {
+      client.terminate()
+      logged.mockRestore()
+    }
   })
 })
 

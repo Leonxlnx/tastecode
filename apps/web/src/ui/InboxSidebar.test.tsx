@@ -134,6 +134,86 @@ describe('InboxSidebar', () => {
     expect(removed.ordered).toHaveLength(999)
   })
 
+  describe('typing in the filter of one project', () => {
+    /** A one-chat project next to a large one whose chat ids count how often they are read. */
+    function library(otherChats: number) {
+      const reads = { otherIds: 0 }
+      const other: Project = {
+        path: '/other',
+        name: 'Other',
+        sessions: Array.from({ length: otherChats }, (_, index) => {
+          const { id, ...rest } = active(`other-${index}`, `ab ${index}`, index % 7)
+          return Object.defineProperty(rest, 'id', {
+            enumerable: true,
+            get() {
+              reads.otherIds += 1
+              return id
+            },
+          }) as Session
+        }),
+      }
+      const small: Project = {
+        path: '/small',
+        name: 'Small',
+        sessions: [
+          active('small-1', 'ab', 3),
+          active('small-2', 'abc', 3),
+          active('small-3', 'b', 3),
+        ],
+      }
+      return { reads, projects: [other, small] }
+    }
+    const shape = (groups: ReturnType<typeof classifyInboxEntries>) =>
+      groups.ordered.map(({ project, session }) => `${project.path}:${session.id}:${session.title}`)
+
+    it('reads no chat id of the other projects', () => {
+      const { reads, projects } = library(2_000)
+      const classify = createInboxEntryClassifier()
+      classify(projects, '/small', '')
+
+      reads.otherIds = 0
+      const typed = ['a', 'ab', 'abc', 'ab', ''].map((query) => classify(projects, '/small', query))
+      expect(reads.otherIds).toBe(0)
+      expect(typed.map((groups) => groups.active.map(({ session }) => session.id))).toEqual([
+        ['small-1', 'small-2'],
+        ['small-1', 'small-2'],
+        ['small-2'],
+        ['small-1', 'small-2'],
+        ['small-1', 'small-2', 'small-3'],
+      ])
+      // Leaving the project filter regroups the same list, again without ranking it anew.
+      classify(projects, '', 'zzz')
+      expect(reads.otherIds).toBe(0)
+    })
+
+    it('orders like a full classification through edits, a rename, a lifecycle move and a reorder', () => {
+      let { projects } = library(40)
+      const classify = createInboxEntryClassifier()
+      const check = (scope: string, query: string) =>
+        expect(shape(classify(projects, scope, query))).toEqual(
+          shape(classifyInboxEntries(projects, scope, query)),
+        )
+      for (const query of ['', 'a', 'ab', 'abc', 'ab']) check('/small', query)
+      // A chat that did not match is renamed into the results: it takes its place among equals.
+      projects = updateSession(projects, 'small-3', (session) => ({ ...session, title: 'xab' }))
+      check('/small', 'ab')
+      projects = updateSession(projects, 'small-1', (session) => ({
+        ...session,
+        lifecycle: { state: 'settled', settledAt: 9, reason: 'manual' },
+      }))
+      check('/small', 'ab')
+      for (const scope of ['', '/other', '/small'])
+        for (const query of ['ab', 'a', '']) check(scope, query)
+      projects = [projects[1]!, projects[0]!]
+      for (const scope of ['', '/small']) for (const query of ['ab', '']) check(scope, query)
+      projects = updateSession(projects, 'other-3', (session) => ({
+        ...session,
+        title: 'ab moved',
+      }))
+      check('', 'ab')
+    })
+  })
+
   it('range-selects only mounted rows across collapsed and paginated sections', () => {
     vi.stubGlobal(
       'requestIdleCallback',
