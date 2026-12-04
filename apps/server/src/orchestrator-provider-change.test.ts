@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { DomainEvent, ProviderId } from '@harness/contracts'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import type { AccountDirectory } from './account-directory.js'
 import type { AgentSession, ProviderRuntime, SavedSession, StartOptions } from './adapters.js'
 import { compactHistoryReplay } from './history-replay.js'
@@ -64,6 +64,8 @@ function setup(
     /** Engines that carry a saved session on, and whether that fails. */
     forks?: ProviderId[]
     failFork?: boolean
+    /** A carry that copies the saved transcript reports the copy, as Claude Code's does. */
+    reportsCopy?: boolean
   } = {},
 ) {
   const launches: Launch[] = []
@@ -153,9 +155,21 @@ function setup(
   ): ProviderRuntime => ({
     ...(behaviour.forks?.includes(provider)
       ? {
-          async fork(workspacePath: string, from: SavedSession, options: StartOptions) {
+          async fork(
+            workspacePath: string,
+            from: SavedSession,
+            options: StartOptions,
+            onCopy?: Parameters<NonNullable<ProviderRuntime['fork']>>[3],
+          ) {
             launches.push({ kind: 'fork', provider, workspacePath, options, accountHome, from })
             if (behaviour.failFork) throw new Error('no saved conversation to carry on')
+            if (behaviour.reportsCopy) {
+              await onCopy?.({
+                path: path.join(accountHome ?? root, 'copy.jsonl'),
+                identity: '1:2:3',
+                position: { offset: 10, head: 'head', tail: 'tail' },
+              })
+            }
             opened += 1
             return {
               thread: {
@@ -661,6 +675,32 @@ describe('another account of the same provider', () => {
     expect(handover).toContain('Renamed it in loader.ts.')
     expect(withoutContinuationContext(handover)).toBe('Try again')
     expect(store.thread(chat.id)?.providerSessionId).toBe('codex-native-3')
+    await orchestrator.disposeAll()
+  })
+
+  it('carries the session on when its usage copy cannot be recorded', async () => {
+    const store = new Store(':memory:')
+    const record = vi.spyOn(store, 'recordUsageLogCopy').mockImplementation(() => {
+      throw new Error('database or disk is full')
+    })
+    const repo = repository()
+    const work = mkdtempSync(path.join(root, 'account-'))
+    const { orchestrator, launches, sessions } = setup(store, {
+      accountHomes: { work },
+      forks: ['codex'],
+      reportsCopy: true,
+    })
+    const chat = await orchestrator.startThread('codex', repo)
+    await send(orchestrator, chat.id, 'Rename the config loader')
+    await settle()
+    sessions[0]!.finish('Renamed it in loader.ts.')
+
+    await orchestrator.changeProvider(chat.id, { provider: 'codex', accountId: 'work' })
+
+    expect(record).toHaveBeenCalledOnce()
+    expect(launches.at(-1)?.kind).toBe('fork')
+    expect(store.threadNeedsHandover(chat.id)).toBe(false)
+    expect(store.thread(chat.id)?.providerSessionId).toBe('codex-native-2')
     await orchestrator.disposeAll()
   })
 

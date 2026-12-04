@@ -2089,9 +2089,14 @@ export class Orchestrator {
   ): Promise<{ thread: Thread; session: AgentSession } | undefined> {
     if (!saved || !runtime.fork) return undefined
     try {
-      return await runtime.fork(workspacePath, saved, options, (copy, previous) =>
-        this.#store.recordUsageLogCopy(copy, previous),
-      )
+      return await runtime.fork(workspacePath, saved, options, async (copy, previous) => {
+        // Bookkeeping never costs the carried session; at worst the copy counts twice.
+        try {
+          await this.#store.recordUsageLogCopy(copy, previous)
+        } catch (error) {
+          this.#onLog(`[usage] copy not recorded: ${errorMessage(error)}`)
+        }
+      })
     } catch (error) {
       if (error instanceof StartupCleanupError) throw error
       this.#onLog(`[carry] the conversation goes as text instead: ${errorMessage(error)}`)
