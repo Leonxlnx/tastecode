@@ -848,7 +848,13 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   // A cache of what the server says, not a source of truth. Every change goes
   // to the server and comes back through here.
   const [projects, setProjects] = useState<Project[]>([])
-  const removedProjectPaths = useRef(new Set<string>())
+  // Projects this window removed. A list read before the removal can arrive after it and
+  // must not bring the project back, so each path stays here with the number of the last
+  // list request sent before the server confirmed the removal (none while it is still out).
+  // A list asked for after that is the server's word: it shows the project again when
+  // another window added it back. The path is dropped once no earlier list is on its way.
+  const removedProjectPaths = useRef(new Map<string, number | undefined>())
+  const projectListsInFlight = useRef(new Set<number>())
   const projectStartRevisions = useRef(new Map<string, number>())
   // Other projects follow the server's newest-first order, so chats imported
   // later from another provider land by date instead of below a saved snapshot.
@@ -3921,7 +3927,10 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       reportStartupMilestone('projects-requested')
     }
     const listRequest = ++projectListRequests.current
-    const result = await transport.request('projects.list', {})
+    projectListsInFlight.current.add(listRequest)
+    const result = await transport
+      .request('projects.list', {})
+      .finally(() => projectListsInFlight.current.delete(listRequest))
     if (listRequest === projectListRequests.current) {
       // The chat kept for switching back is held whatever its size. Once the
       // server stops listing it (deleted in another window, or its project
@@ -3942,9 +3951,15 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         threadController.forget(kept)
       listedThreadIds.current = listed
     }
+    const removed = removedProjectPaths.current
     const list = withoutDeletedSessions(result.projects, deletedThreadIds.current).filter(
-      (project) => !removedProjectPaths.current.has(project.path),
+      (project) => {
+        if (!removed.has(project.path)) return true
+        const confirmedBy = removed.get(project.path)
+        return confirmedBy !== undefined && listRequest > confirmedBy
+      },
     )
+    retireRemovedProjects(removed, projectListsInFlight.current)
     if (!savedSetupsShared.current) {
       savedSetupsShared.current = true
       void shareSavedSetups(
@@ -7201,7 +7216,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const removeSidebarProject = useCallback(
     (path: string) => {
       const previousActivePath = activePathRef.current
-      removedProjectPaths.current.add(path)
+      removedProjectPaths.current.set(path, undefined)
       projectStartRevisions.current.set(path, (projectStartRevisions.current.get(path) ?? 0) + 1)
       setProjects((current) => current.filter((project) => project.path !== path))
       if (!splitRemovals.current.project(path) && previousActivePath === path) {
@@ -7217,6 +7232,11 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       void transport
         .request('projects.remove', { path })
         .then(() => {
+          // Unless this window added it back meanwhile, lists asked for from here on count.
+          if (removedProjectPaths.current.has(path)) {
+            removedProjectPaths.current.set(path, projectListRequests.current)
+            retireRemovedProjects(removedProjectPaths.current, projectListsInFlight.current)
+          }
           // A removed project's waiting New chat draft has nowhere to show any more.
           threadController.forgetDraft(parkedNewChatDraftKey(path))
           // Its live one goes to the project shown next.
@@ -9417,6 +9437,19 @@ function renameSession(projects: Project[], threadId: string, title: string): Pr
   return updateSession(projects, threadId, (session) =>
     session.title === title ? session : { ...session, title },
   )
+}
+
+/** Forgets each confirmed removal that no list request still on its way can predate. */
+function retireRemovedProjects(
+  removed: Map<string, number | undefined>,
+  listsInFlight: ReadonlySet<number>,
+): void {
+  if (removed.size === 0) return
+  let oldest = Number.POSITIVE_INFINITY
+  for (const request of listsInFlight) oldest = Math.min(oldest, request)
+  for (const [path, confirmedBy] of removed) {
+    if (confirmedBy !== undefined && oldest > confirmedBy) removed.delete(path)
+  }
 }
 
 function loadProjectOrder(): string[] {
