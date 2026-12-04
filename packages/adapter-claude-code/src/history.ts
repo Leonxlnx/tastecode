@@ -27,6 +27,7 @@ import {
 import { splitAttachedFilePaths } from './attached-files.js'
 import { toUsage } from './events.js'
 import { withoutInlineData } from './inline-data.js'
+import { claudeProjectFolder, liveClaudeSessions } from './live-sessions.js'
 import { approvalFor } from './permission-mode.js'
 
 export type ClaudeHistoryOptions = {
@@ -1437,6 +1438,16 @@ export function createClaudeHistorySource(
       return [...sessions.values()].sort(
         (a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id),
       )
+    },
+    live() {
+      return liveClaudeSessions(path.dirname(projects), (id, cwd) => {
+        if (!SESSION_FILE.test(`${id}.jsonl`)) return []
+        const files = cwd ? [path.join(projects, claudeProjectFolder(cwd), `${id}.jsonl`)] : []
+        // A session resumed from another folder keeps its transcript where it began.
+        for (const [locator, known] of cache)
+          if (known.session?.id === id && !files.includes(locator)) files.push(locator)
+        return files
+      })
     },
     async read(session) {
       const locator = session.locator

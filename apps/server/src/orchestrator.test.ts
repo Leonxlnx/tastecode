@@ -1279,6 +1279,116 @@ describe('idle thread runtime retention', () => {
     }
   })
 
+  it.each([
+    {
+      kind: 'permission',
+      asked: {
+        type: 'approval.requested',
+        request: { id: 'late', kind: 'command', command: 'pnpm test', createdAt: 0 },
+      },
+      answered: { type: 'approval.resolved', id: 'late' },
+    },
+    {
+      kind: 'question',
+      asked: {
+        type: 'user_input.requested',
+        request: {
+          id: 'late',
+          turnId: 'starts',
+          questions: [
+            {
+              id: 'suite',
+              header: 'Suite',
+              question: 'Which suite?',
+              allowOther: true,
+              secret: false,
+              options: null,
+            },
+          ],
+          autoResolutionMs: null,
+          createdAt: 0,
+        },
+      },
+      answered: { type: 'user_input.resolved', id: 'late' },
+    },
+  ] satisfies Array<{ kind: string; asked: DomainEvent; answered: DomainEvent }>)(
+    'keeps an idle runtime alive while its agent waits for an answer to a $kind',
+    async ({ asked, answered }) => {
+      vi.useFakeTimers()
+      const { orchestrator, sessions } = harness(undefined, new Store(':memory:'), 8, 1_000)
+      try {
+        const thread = await orchestrator.startThread('codex', process.cwd())
+        const session = sessions[0]!
+        session.emit(turnStarted(thread.id, 'starts'))
+        session.emit({ type: 'turn.completed', turnId: 'starts', status: 'completed' })
+        // Work that outlived the turn, a background agent for example, asks the user.
+        session.emit(asked)
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(session.disposed).toBe(false)
+
+        // The idle window starts once the request is answered.
+        session.emit(answered)
+        await vi.advanceTimersByTimeAsync(999)
+        expect(session.disposed).toBe(false)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(session.disposed).toBe(true)
+      } finally {
+        await orchestrator.disposeAll()
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it("keeps a background agent's question answerable after the user stops the turn", async () => {
+    vi.useFakeTimers()
+    const { orchestrator, sessions } = harness(undefined, new Store(':memory:'), 8, 1_000)
+    try {
+      const thread = await orchestrator.startThread('codex', process.cwd())
+      const session = sessions[0]!
+      const turnId = `${session.id}-turn`
+      const question: DomainEvent = {
+        type: 'user_input.requested',
+        request: {
+          id: 'late',
+          turnId,
+          questions: [
+            {
+              id: 'suite',
+              header: 'Suite',
+              question: 'Which suite?',
+              allowOther: true,
+              secret: false,
+              options: null,
+            },
+          ],
+          autoResolutionMs: null,
+          createdAt: 0,
+        },
+      }
+      await orchestrator.submitTurn(thread.id, 'next')
+      session.emit(turnStarted(thread.id, turnId))
+      // A background agent asks while the user's next turn runs, and the user stops that turn.
+      session.emit(question)
+      await orchestrator.interrupt(thread.id)
+      expect(orchestrator.inboxStatus(thread.id)).not.toBe('input')
+
+      // The stopped run ends; the agent's question is still open, so it is asked again.
+      session.emit({ type: 'turn.completed', turnId, status: 'interrupted' })
+      session.emit({ type: 'user_input.resolved', id: 'late' })
+      session.emit(question)
+      expect(orchestrator.inboxStatus(thread.id)).toBe('input')
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(session.disposed).toBe(false)
+
+      session.emit({ type: 'user_input.resolved', id: 'late' })
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(session.disposed).toBe(true)
+    } finally {
+      await orchestrator.disposeAll()
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps a runtime with background work out of the warm-runtime limit', async () => {
     const { orchestrator, sessions } = harness(undefined, new Store(':memory:'), 1)
     const threads = await Promise.all(

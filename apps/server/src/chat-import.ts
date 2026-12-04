@@ -57,6 +57,8 @@ type Dependencies = {
   history(): Promise<ProviderHistory>
   /** Names of the providers whose saved sessions provider history reads. */
   providerNames: ReadonlyMap<ProviderId, string>
+  /** Providers whose saved sessions TasteCode cannot reopen: their chats go on as copies. */
+  copiedProviders?: ReadonlySet<ProviderId>
   readers: readonly ChatImportReader[]
   changed(threadIds: string[]): void
   progress(job: ChatImportJob): void
@@ -122,7 +124,7 @@ export class ChatImportService {
             provider,
             createdAt: session.createdAt,
             updatedAt: session.updatedAt,
-            continuation: 'session',
+            continuation: this.deps.copiedProviders?.has(provider) ? 'copy' : 'session',
             imported,
             ...(session.archived ? { archived: true } : {}),
           },
@@ -170,7 +172,7 @@ export class ChatImportService {
             updatedAt: saved_.updatedAt,
             continuation: sameFolder || saved_.resumes ? 'session' : 'copy',
             imported:
-              store.thread(importedThreadId(reader.id, saved_.id)) !== undefined ||
+              store.hasImportedChat(importedThreadId(reader.id, saved_.id)) ||
               (native?.chat.imported ?? false),
             ...(saved_.archived ? { archived: true } : {}),
           },
@@ -301,26 +303,23 @@ export class ChatImportService {
     }
     if (!saved || !reader) throw new Error('This chat has no readable source.')
     const threadId = importedThreadId(reader.id, saved.id)
-    if (store.thread(threadId)) return threadId
-    const events = await reader.read(saved)
-    if (!events.length) throw new Error('This chat has nothing to import.')
-    store.addImportedThread(threadId, saved.provider, {
-      title: saved.title,
-      projectPath,
-      createdAt: saved.createdAt,
-      updatedAt: saved.updatedAt,
-      archived: saved.archived,
-      ...(saved.resumes ? { providerSessionId: saved.id } : {}),
-    })
-    try {
-      store.mergeProviderHistory(threadId, saved.revision, importedEvents(events, threadId, []))
-    } catch (error) {
-      // The chat row is already there. Left behind it would be an empty chat
-      // that every later scan reports as imported, with no way to try again.
-      store.deleteThread(threadId)
-      throw error
-    }
-    if (!saved.resumes) store.rearmThreadHandover(threadId)
+    if (store.hasImportedChat(threadId)) return threadId
+    const entries = importedEvents(await reader.read(saved), threadId, [])
+    if (!entries.length) throw new Error('This chat has nothing to import.')
+    store.addImportedThread(
+      threadId,
+      saved.provider,
+      {
+        title: saved.title,
+        projectPath,
+        createdAt: saved.createdAt,
+        updatedAt: saved.updatedAt,
+        archived: saved.archived,
+        revision: saved.revision,
+        ...(saved.resumes ? { providerSessionId: saved.id } : {}),
+      },
+      entries,
+    )
     this.deps.changed([threadId])
     return threadId
   }

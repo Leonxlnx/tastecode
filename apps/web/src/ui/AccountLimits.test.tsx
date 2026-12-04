@@ -140,10 +140,15 @@ describe('account limits', () => {
 
     // Two accounts of one provider sit under its name, each a line that opens to its limits.
     const codex = screen.getByRole('group', { name: 'Codex' })
-    // Beside a provider with several accounts, a provider with one reads the same way: a line.
+    // Beside a provider with several accounts, a provider with one is a line too: its
+    // own name leads it, with no line under it for its default account.
     const grok = screen.getByRole('group', { name: 'Grok' })
-    expect(within(grok).getByText('Personal')).toBeTruthy()
+    expect(within(grok).queryByText('Personal')).toBeNull()
     expect(screen.queryByRole('region', { name: 'Grok' })).toBeNull()
+    const grokLine = within(grok).getByRole('button', { name: 'Grok, Weekly 90% left' })
+    expect(grokLine.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(grokLine)
+    expect(within(screen.getByRole('region', { name: 'Grok' })).getByText('90% left')).toBeTruthy()
 
     // An account that could not be read says so on its line, with Retry beside it.
     expect(within(codex).getByText('Unavailable')).toBeTruthy()
@@ -190,6 +195,39 @@ describe('account limits', () => {
     expect(within(alone).getByRole('button', { name: 'Work' }).getAttribute('aria-expanded')).toBe(
       'false',
     )
+
+    // Beside a provider with several accounts, a further account alone keeps its
+    // name after the provider's on the provider's line.
+    view.rerender(
+      <AccountLimits
+        states={[
+          {
+            status: 'ready',
+            provider: 'grok',
+            summary: summary([{ label: 'Weekly', usedPercent: 10 }]),
+          },
+          {
+            status: 'ready',
+            provider: 'grok',
+            accountId: 'team-1a2b3c',
+            summary: summary([{ label: 'Weekly', usedPercent: 10 }]),
+          },
+          {
+            status: 'ready',
+            provider: 'codex',
+            accountId: 'work-1a2b3c',
+            summary: summary([{ label: 'Weekly', usedPercent: 50 }]),
+          },
+        ]}
+        accountLabel={label}
+        onRetry={onRetry}
+      />,
+    )
+    const codexAlone = screen.getByRole('group', { name: 'Codex' })
+    expect(within(codexAlone).getByText('Work')).toBeTruthy()
+    expect(
+      within(codexAlone).getByRole('button', { name: 'Codex · Work, Weekly 50% left' }),
+    ).toBeTruthy()
   })
 
   it('closes each source to its heading and the window with the least left, and opens it to every row', async () => {
@@ -570,6 +608,22 @@ describe('account limits', () => {
     expect(refresh!.classList.contains('is-busy')).toBe(true)
     fireEvent.click(refresh!)
     expect(onRefresh).toHaveBeenCalledOnce()
+
+    // First with one account beside a provider with several, the provider's own line ends in it.
+    view.rerender(
+      <AccountLimits
+        states={[states[2]!, states[0]!, states[1]!]}
+        onRetry={() => {}}
+        onRefresh={onRefresh}
+      />,
+    )
+    const first = screen.getByRole('group', { name: 'Grok' })
+    expect(
+      within(first)
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label')),
+    ).toEqual(['Grok, Weekly 90% left', 'Refresh plan limits'])
+    expect(screen.getAllByRole('button', { name: 'Refresh plan limits' })).toHaveLength(1)
 
     // A provider shown alone carries it at the end of its own heading line.
     view.rerender(<AccountLimits states={[states[2]!]} onRetry={() => {}} onRefresh={onRefresh} />)
