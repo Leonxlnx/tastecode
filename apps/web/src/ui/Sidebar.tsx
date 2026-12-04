@@ -28,6 +28,7 @@ import type {
   ThreadLifecycle,
 } from '@harness/contracts'
 import type { ProviderPool } from '../account-pool.js'
+import { preloadWhenIdle } from '../idle-preload.js'
 import type { AccountLabel } from '../provider-accounts-state.js'
 import {
   IconArchive as Archive,
@@ -109,10 +110,19 @@ type LazyAccountLimitsModule = { default: AccountLimitsComponent }
 let accountLimitsPromise: Promise<LazyAccountLimitsModule> | undefined
 let resolvedAccountLimits: AccountLimitsComponent | undefined
 const loadAccountLimits = (): Promise<LazyAccountLimitsModule> =>
-  (accountLimitsPromise ??= import('./AccountLimits.js').then((module) => {
-    resolvedAccountLimits = module.AccountLimits
-    return { default: module.AccountLimits }
-  }))
+  (accountLimitsPromise ??= import('./AccountLimits.js').then(
+    (module) => {
+      resolvedAccountLimits = module.AccountLimits
+      return { default: module.AccountLimits }
+    },
+    (cause: unknown) => {
+      accountLimitsPromise = undefined
+      throw cause
+    },
+  ))
+const prepareAccountLimits = () => {
+  if (!accountLimitsPromise) preloadWhenIdle(loadAccountLimits)
+}
 const AccountLimits = lazy(loadAccountLimits)
 
 function AccountLimitsLoading(props: { states: AccountLimitsState[] }) {
@@ -323,9 +333,6 @@ function SidebarComponent(props: {
   const usageRemaining = usageLimit
     ? Math.round(Math.min(100, Math.max(0, 100 - usageLimit.usedPercent)))
     : undefined
-  useEffect(() => {
-    void loadAccountLimits()
-  }, [])
   const slotRef = useRef<HTMLDivElement>(null)
   const railRef = useRef<HTMLElement>(null)
   const resizeHandleRef = useRef<HTMLButtonElement>(null)
@@ -999,6 +1006,7 @@ function SidebarComponent(props: {
               drop="up"
               gap={8}
               label="Account"
+              onTriggerIntent={props.usageStates ? prepareAccountLimits : undefined}
               triggerClassName="account-card__trigger"
               panelClassName="menu--compact menu--settings menu--account"
               panelRole="dialog"

@@ -6,6 +6,12 @@ import { Sidebar, type Session } from './Sidebar.js'
 import type { AccountLimitsState } from './AccountLimits.js'
 import type { ProfileIdentityPreferences } from '../profile-preferences.js'
 
+const accountLimitsLoaded = vi.hoisted(() => vi.fn())
+vi.mock('./AccountLimits.js', async (importOriginal) => {
+  accountLimitsLoaded()
+  return importOriginal()
+})
+
 const hapticMocks = vi.hoisted(() => ({
   perform: vi.fn(),
   prepare: vi.fn(),
@@ -129,6 +135,29 @@ function controlledIdleCallbacks() {
 }
 
 describe('Sidebar chat actions', () => {
+  it('loads account limits on the first keyboard open', async () => {
+    renderProjectCatalog([], undefined, [{ provider: 'codex', status: 'loading' }])
+    await vi.dynamicImportSettled()
+    expect(accountLimitsLoaded).not.toHaveBeenCalled()
+    await import('./usage/usage-sheets.js')
+    expect(accountLimitsLoaded).not.toHaveBeenCalled()
+    const trigger = screen.getByRole('button', { name: 'Account' })
+    const idle = controlledIdleCallbacks()
+    fireEvent.focus(trigger)
+    expect(idle).toHaveLength(1)
+    expect(accountLimitsLoaded).not.toHaveBeenCalled()
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+    await screen.findByText('Checking…')
+    const limits = await screen.findByRole('region', { name: 'Plan limits' })
+    await waitFor(() => expect(document.activeElement).toBe(limits))
+    expect(accountLimitsLoaded).toHaveBeenCalledOnce()
+    fireEvent.keyDown(limits, { key: 'Escape' })
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+    fireEvent.click(trigger)
+    expect(screen.getByRole('region', { name: 'Plan limits' })).toBeTruthy()
+    expect(accountLimitsLoaded).toHaveBeenCalledOnce()
+  })
+
   it('opens a chat beside the active one from its menu or with Alt+click, and marks it', async () => {
     const onSelectSession = vi.fn()
     const onOpenSessionBeside = vi.fn()
