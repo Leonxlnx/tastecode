@@ -183,7 +183,7 @@ private final class FileRowView: UIView, UIContentView {
     name.font = .app(.body, traits: traits)
     path.text = file.path
     path.font = .app(.footnote, traits: traits)
-    path.isHidden = fileName(file.path) == file.path
+    path.setHiddenIfChanged(fileName(file.path) == file.path)
     withPath.isActive = !path.isHidden
     withoutPath.isActive = path.isHidden
     let small = UIFont.app(.subheadline, traits: traits)
@@ -238,7 +238,7 @@ private final class DiffController: UIViewController {
       more.text = "\(flat.count - limit) more lines on the computer"
       more.font = .app(.footnote, traits: traitCollection)
     }
-    more.isHidden = flat.count <= limit
+    more.setHiddenIfChanged(flat.count <= limit)
   }
 
   override func viewDidLayoutSubviews() {

@@ -17,6 +17,16 @@ export const RowMeasureContext = createContext<
   ((row: Element, header: Element | null) => void) | undefined
 >(undefined)
 
+export type FindWorkMatch = {
+  leadId: string
+  itemId: string
+  batchId?: string | undefined
+  threadId?: string | undefined
+  reveal: (node: HTMLElement | null) => void | (() => void)
+}
+
+export const FindWorkContext = createContext<FindWorkMatch | undefined>(undefined)
+
 type DisclosurePhase = 'closed' | 'opening' | 'open' | 'closing'
 
 /** Mirror --dur-fast, --dur-press and --ease-out: the reveal transitions in thread.css. */
@@ -28,8 +38,20 @@ function settledPhase(phase: DisclosurePhase): DisclosurePhase {
   return phase === 'opening' ? 'open' : phase === 'closing' ? 'closed' : phase
 }
 
-export function useDisclosure() {
-  const [phase, setPhase] = useState<DisclosurePhase>('closed')
+export function useDisclosure(kind?: 'work' | 'batch' | 'item', id?: string) {
+  const match = useContext(FindWorkContext)
+  const requested =
+    match &&
+    ((kind === 'work' && id === match.leadId) ||
+      (kind === 'batch' && id === match.batchId) ||
+      (kind === 'item' && id === match.itemId))
+      ? match
+      : undefined
+  const [phase, setPhase] = useState<DisclosurePhase>(requested ? 'open' : 'closed')
+  // An explicit Find navigation opens an already mounted disclosure once.
+  useLayoutEffect(() => {
+    if (requested) setPhase('open')
+  }, [requested])
   const revealRef = useRef<HTMLDivElement>(null)
   const measureRow = useContext(RowMeasureContext)
   const expanded = phase === 'open' || phase === 'opening'
@@ -79,6 +101,7 @@ export function useDisclosure() {
     contentMounted: phase !== 'closed',
     dataOpen: phase === 'open' ? 'true' : phase === 'closed' ? 'false' : phase,
     revealRef,
+    findRef: kind === 'item' ? requested?.reveal : undefined,
     toggle,
     finishTransition,
   } as const

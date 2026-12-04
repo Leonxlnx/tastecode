@@ -8,10 +8,12 @@ import type { Project, Session } from './ui/Sidebar.js'
 const bridge = vi.hoisted(() => ({
   install: vi.fn<() => Promise<boolean>>(),
   reportRunning: vi.fn<(count: number) => void>(),
+  reportWorking: vi.fn<(count: number) => void>(),
 }))
 vi.mock('./bridge.js', () => ({
   installAppUpdate: bridge.install,
   reportRunningAgents: bridge.reportRunning,
+  reportWorkingAgents: bridge.reportWorking,
 }))
 
 const {
@@ -162,6 +164,33 @@ describe('Running agents for the desktop shell', () => {
       loaded: true,
     })
     expect(bridge.reportRunning).toHaveBeenLastCalledWith(0)
+  })
+
+  it('counts only chats whose agent works for keeping the computer awake', () => {
+    const fake = server({})
+    const view = renderHook(
+      ({ projects, loaded }) => useAppUpdateInstallGate(fake.transport, projects, loaded),
+      {
+        initialProps: {
+          projects: sidebar({ a: 'working', b: 'approval', c: 'input', d: 'starting' }),
+          loaded: false,
+        },
+      },
+    )
+    expect(bridge.reportWorking).not.toHaveBeenCalled()
+    view.rerender({
+      projects: sidebar({ a: 'working', b: 'approval', c: 'input', d: 'starting' }),
+      loaded: true,
+    })
+    // A chat waiting on an approval or a question still holds an update, not the computer.
+    expect(bridge.reportRunning).toHaveBeenLastCalledWith(4)
+    expect(bridge.reportWorking).toHaveBeenLastCalledWith(2)
+    view.rerender({
+      projects: sidebar({ a: 'approval', b: 'approval', c: 'input', d: 'queued' }),
+      loaded: true,
+    })
+    expect(bridge.reportRunning).toHaveBeenLastCalledWith(3)
+    expect(bridge.reportWorking).toHaveBeenLastCalledWith(0)
   })
 })
 

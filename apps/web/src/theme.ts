@@ -11,13 +11,15 @@ export type ThemePreference = Theme | 'system'
 export type FontPreset = 'geist' | 'inter' | 'system' | 'humanist' | 'rounded' | 'serif' | 'mono'
 export type LocalFontPreference = `local:${string}`
 export type FontPreference = FontPreset | LocalFontPreference
+export type CodeFontPreset = 'geist-mono' | 'system-mono'
+export type CodeFontPreference = CodeFontPreset | LocalFontPreference
+export type FontSizePreference = number
 export type AccentPreference = AccentPreset | HexColor
 export type BackdropPreference = BackdropPreset | HexColor
 export type AppearancePreference = {
   font: FontPreference
   accent: AccentPreference
   backdrop: BackdropPreference
-  glass: number
 }
 export type AppearancePreferences = {
   light: AppearancePreference
@@ -37,7 +39,6 @@ export function readAppearancePreferences(): AppearancePreferences {
     font: readFontPreference(theme),
     accent: readAccentPreference(theme),
     backdrop: readBackdropPreference(theme),
-    glass: readGlassPreference(theme),
   })
   return { light: read('light'), dark: read('dark') }
 }
@@ -54,12 +55,13 @@ function readStored(key: string): string | null {
 
 export const THEME_KEY = 'harness.theme'
 export const FONT_KEY = 'harness.font'
+export const CODE_FONT_KEY = 'harness.codeFont'
+export const FONT_SIZE_KEY = 'harness.fontSize'
+export const DEFAULT_FONT_SIZE_PX = 14.5
+export const MIN_FONT_SIZE_PX = 10
+export const MAX_FONT_SIZE_PX = 24
 export const ACCENT_KEY = 'harness.accent'
 export const BACKDROP_KEY = 'harness.backdrop'
-// v2: the default changed from Off to Medium. The v1 key is deliberately
-// abandoned — every install under the old default had "0" auto-written on
-// mount, which would pin the new default to Off forever.
-export const GLASS_KEY = 'harness.sidebarGlass2'
 export const DARK_THEME_QUERY = '(prefers-color-scheme: dark)'
 const LOCAL_FONT_PREFIX = 'local:'
 const MAX_LOCAL_FONT_FAMILY_LENGTH = 256
@@ -72,6 +74,7 @@ const FONT_PRESETS = new Set<FontPreset>([
   'serif',
   'mono',
 ])
+const CODE_FONT_PRESETS = new Set<CodeFontPreset>(['geist-mono', 'system-mono'])
 
 export function readThemePreference(): ThemePreference {
   const stored = readStored(THEME_KEY)
@@ -116,7 +119,9 @@ export function fontPreferenceForFamily(family: string): LocalFontPreference | u
   return `${LOCAL_FONT_PREFIX}${normalized}`
 }
 
-export function fontFamilyFromPreference(font: FontPreference): string | undefined {
+export function fontFamilyFromPreference(
+  font: FontPreference | CodeFontPreference,
+): string | undefined {
   if (!font.startsWith(LOCAL_FONT_PREFIX)) return undefined
   const family = font.slice(LOCAL_FONT_PREFIX.length)
   return fontPreferenceForFamily(family)?.slice(LOCAL_FONT_PREFIX.length)
@@ -138,6 +143,63 @@ export function applyFontPreference(font: FontPreference): void {
     root.style.setProperty('--font-ui', fontFamilyStack(font))
   } else {
     root.style.removeProperty('--font-ui')
+  }
+}
+
+export function readCodeFontPreference(): CodeFontPreference {
+  const stored = readStored(CODE_FONT_KEY)
+  if (CODE_FONT_PRESETS.has(stored as CodeFontPreset)) return stored as CodeFontPreset
+  if (stored?.startsWith(LOCAL_FONT_PREFIX)) {
+    return fontPreferenceForFamily(stored.slice(LOCAL_FONT_PREFIX.length)) ?? 'geist-mono'
+  }
+  return 'geist-mono'
+}
+
+export function codeFontFamilyStack(font: CodeFontPreference): string {
+  const localFamily = fontFamilyFromPreference(font)
+  if (localFamily) return `${JSON.stringify(localFamily)}, ui-monospace, monospace`
+  if (font === 'system-mono') return 'var(--font-mono-system)'
+  return 'var(--font-mono-default)'
+}
+
+export function applyCodeFontPreference(font: CodeFontPreference): void {
+  const root = document.documentElement
+  const localFamily = fontFamilyFromPreference(font)
+  root.dataset.codeFont = localFamily ? 'local' : font
+  if (localFamily) {
+    root.style.setProperty('--font-mono', codeFontFamilyStack(font))
+  } else {
+    root.style.removeProperty('--font-mono')
+  }
+}
+
+export function normalizeFontSizePx(raw: number | string | null | undefined): number | undefined {
+  if (raw === null || raw === undefined) return undefined
+  const value =
+    typeof raw === 'number'
+      ? raw
+      : (() => {
+          const match = raw.trim().match(/^(\d+(?:\.\d+)?)\s*(?:px)?$/i)
+          return match ? Number(match[1]) : Number.NaN
+        })()
+  if (!Number.isFinite(value)) return undefined
+  const clamped = Math.min(MAX_FONT_SIZE_PX, Math.max(MIN_FONT_SIZE_PX, value))
+  return Math.round(clamped * 10) / 10
+}
+
+export function readFontSizePreference(): FontSizePreference {
+  return normalizeFontSizePx(readStored(FONT_SIZE_KEY)) ?? DEFAULT_FONT_SIZE_PX
+}
+
+export function applyFontSizePreference(fontSize: FontSizePreference): void {
+  const root = document.documentElement
+  const normalized = normalizeFontSizePx(fontSize) ?? DEFAULT_FONT_SIZE_PX
+  if (normalized === DEFAULT_FONT_SIZE_PX) {
+    root.dataset.fontSize = 'default'
+    root.style.removeProperty('--font-size-scale')
+  } else {
+    root.dataset.fontSize = 'custom'
+    root.style.setProperty('--font-size-scale', String(normalized / DEFAULT_FONT_SIZE_PX))
   }
 }
 
@@ -182,22 +244,4 @@ export function applyBackdropPreference(backdrop: BackdropPreference): void {
   root.dataset.backdrop = custom ? 'custom' : backdrop
   if (custom) root.style.setProperty('--custom-backdrop', custom)
   else root.style.removeProperty('--custom-backdrop')
-}
-
-/**
- * Sidebar translucency in percent, 0 (opaque) to 60 — anything above that
- * makes text sit on too little contrast to read comfortably. Defaults to
- * Medium (35): the glass is meant to be seen, not discovered in a submenu.
- */
-export function readGlassPreference(theme?: Theme): number {
-  const raw = readAppearanceValue(GLASS_KEY, theme)
-  if (raw === null || raw === '') return 35
-  const stored = Number(raw)
-  return Number.isFinite(stored) ? Math.min(60, Math.max(0, Math.round(stored))) : 35
-}
-
-export function applyGlassPreference(glass: number): void {
-  const root = document.documentElement
-  root.dataset.glass = glass > 0 ? 'on' : 'off'
-  root.style.setProperty('--rail-glass', String(glass / 100))
 }

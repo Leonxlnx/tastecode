@@ -16,6 +16,10 @@
       "types": "./dist/install.d.ts",
       "default": "./dist/install.js"
     },
+    "./history": {
+      "types": "./dist/history.d.ts",
+      "default": "./dist/history.js"
+    },
     "./mcp": {
       "types": "./dist/mcp.d.ts",
       "default": "./dist/mcp.js"

@@ -204,9 +204,9 @@ function openLiveMarkdownNode(
   }
 
   if (operation.node === 'table') {
-    // The completed table's wrapper: its controls, then a scroller. The
-    // controls are empty while streaming and take no room, as the finished
-    // table's float over its corner, so it lands exactly where the live one was.
+    // The completed table's wrapper: an out-of-flow controls container beside a
+    // scroller. Keeping the empty controls node gives live and finished tables
+    // the same child order so nothing moves at completion.
     const wrapper = document.createElement('div')
     const controls = document.createElement('div')
     const scroller = document.createElement('div')
