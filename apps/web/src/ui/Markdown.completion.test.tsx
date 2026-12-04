@@ -6,10 +6,10 @@ import { act, cleanup, render, waitFor } from '@testing-library/react'
 // The rich renderer chunk loads only when the test releases it.
 const chunk = vi.hoisted(() => ({ ready: Promise.resolve(), release: () => {} }))
 
-vi.mock('./CompletedMarkdown.js', async () => {
+vi.mock('./RichMarkdown.js', async () => {
   await chunk.ready
   return {
-    CompletedMarkdown: ({ text }: { text: string }) => <div data-completed-markdown>{text}</div>,
+    RichMarkdown: ({ text }: { text: string }) => <div data-completed-markdown>{text}</div>,
   }
 })
 
@@ -72,7 +72,7 @@ describe('a rich reply completing', () => {
     const view = render(<Markdown text={RICH} streaming />)
     await act(async () => {
       chunk.release()
-      await import('./CompletedMarkdown.js')
+      await import('./RichMarkdown.js')
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
 
@@ -102,7 +102,7 @@ describe('a rich reply completing', () => {
     const view = render(tree(true), { container })
     await act(async () => {
       chunk.release()
-      await import('./CompletedMarkdown.js')
+      await import('./RichMarkdown.js')
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
     commits.length = 0
@@ -120,7 +120,7 @@ describe('a rich reply completing', () => {
     render(<Markdown text={RICH} streaming />)
     await act(async () => {
       chunk.release()
-      await import('./CompletedMarkdown.js')
+      await import('./RichMarkdown.js')
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
     cleanup()
@@ -146,7 +146,7 @@ describe('a rich reply completing', () => {
     render(<Markdown text={RICH} streaming />)
     await act(async () => {
       chunk.release()
-      await import('./CompletedMarkdown.js')
+      await import('./RichMarkdown.js')
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
     const container = document.body.appendChild(document.createElement('div'))

@@ -17,6 +17,7 @@ import {
   nativeTheme,
   Notification,
   powerMonitor,
+  powerSaveBlocker,
   protocol,
   screen,
   session,
@@ -59,6 +60,7 @@ import {
   setAgentDrivenGuest,
 } from './embedded-browser.js'
 import { configureImageContextMenu } from './image-context-menu.js'
+import { createKeepAwake } from './keep-awake.js'
 import { isMacHapticPattern, MacOSHaptics } from './macos-haptics.js'
 import { localDiagnosticsDirectory, LocalDiagnostics } from './local-diagnostics.js'
 import {
@@ -349,6 +351,8 @@ function hideUpdateWindow(): void {
 }
 /** Chats with a running turn, as the main window's page last reported them. */
 let runningAgents = 0
+/** Holds off system sleep while the page reports chats whose agent works. */
+const keepAwake = createKeepAwake(powerSaveBlocker)
 let waitingForUpdateCleanup = false
 let waitingForServerShutdown = false
 let mainWindowStatePersistence: MainWindowStatePersistence | undefined
@@ -710,6 +714,9 @@ function createWindow(): void {
     window.webContents.setZoomFactor(DEFAULT_ZOOM_FACTOR),
   )
   window.webContents.on('render-process-gone', () => nativeMenuDispatch.reset(window.webContents))
+  // A page that is gone cannot report its chats ending, so it stops holding off sleep.
+  window.webContents.on('render-process-gone', () => keepAwake.pageGone())
+  window.on('closed', () => keepAwake.pageGone())
   configureEmbeddedBrowser(window.webContents)
   configureImageContextMenu(window.webContents, window)
   window.webContents.on('did-attach-webview', (_event, guest) => {
@@ -766,6 +773,7 @@ function createWindow(): void {
     cancelCaptures: () => previewCaptures.cancelAll(),
     onPageReplaced: () => {
       nativeMenuDispatch.reset(window.webContents)
+      keepAwake.pageGone()
       chatNotifier.pageReplaced()
       // A reload during shortcut recording must not leave accelerators off.
       window.webContents.setIgnoreMenuShortcuts(false)
@@ -870,6 +878,9 @@ function appWindows(): BrowserWindow[] {
 }
 
 function showMainWindow(): void {
+  // Quit hides the window first; a Dock, tray or second-launch click while
+  // the server stops must not bring it back for its last seconds.
+  if (appIsQuitting) return
   const window = mainWindow
   if (!window || window.isDestroyed()) {
     createWindow()
@@ -947,6 +958,9 @@ ipcMain.on('harness:menuReady', (event) => {
 // Only the main window's own page reports them.
 ipcMain.on('harness:chatAttention', (event, report: unknown) => {
   if (!isOwnRenderer(event.sender) || event.sender !== mainWindow?.webContents) return
+  // The chats a quit stops are not news. With the window already hidden they
+  // would each announce themselves as finished or failed.
+  if (appIsQuitting) return
   chatNotifier.report(report)
   if (chatToOpen) {
     event.sender.send('harness:openChat', chatToOpen)
@@ -1079,6 +1093,14 @@ ipcMain.on('harness:runningAgents', (event, value: unknown) => {
   if (!isOwnRenderer(event.sender) || event.sender !== mainWindow?.webContents) return
   const count = parseRunningAgents(value)
   if (count !== undefined) runningAgents = count
+})
+
+// Chats whose agent works (not those waiting on the user), after every change
+// and repeated every few minutes while above zero.
+ipcMain.on('harness:workingAgents', (event, value: unknown) => {
+  if (!isOwnRenderer(event.sender) || event.sender !== mainWindow?.webContents) return
+  const count = parseRunningAgents(value)
+  if (count !== undefined) keepAwake.update(count)
 })
 
 ipcMain.handle('harness:setTheme', (event, preference: unknown) => {
@@ -1407,11 +1429,33 @@ if (ownsSingleInstance) {
       void Promise.resolve()
         .then(() => supervisor.stop())
         .then(finishQuit, finishQuit)
+      // The window goes first: stopping the server can take seconds, and a
+      // window left up drops to "Reconnecting" meanwhile. Its state is read
+      // while it is still on screen; the final quit's save is then a no-op.
+      // The stop above starts after this handler returns, and a failure here
+      // must never keep the app from quitting.
+      try {
+        mainWindowStatePersistence?.saveAndStop()
+        const window = mainWindow
+        if (window && !window.isDestroyed()) {
+          // Hiding a window in native full screen on macOS leaves its Space
+          // black until the app exits, so that one stays up as before.
+          if (process.platform !== 'darwin' || !window.isFullScreen()) window.hide()
+        }
+      } catch (error) {
+        console.warn('[desktop] could not hide the window before quitting', error)
+      }
       return
     }
     appIsQuitting = true
     previewCaptures.cancelAll()
-    mainWindowStatePersistence?.saveAndStop()
+    // A save that failed before the server stopped is tried again here; a
+    // second failure must not throw out of the quit either.
+    try {
+      mainWindowStatePersistence?.saveAndStop()
+    } catch (error) {
+      console.warn('[desktop] could not save the window state', error)
+    }
   })
   app.on('will-quit', () => {
     // A notification left in the notification centre would reopen a chat of a closed app.
@@ -1421,6 +1465,7 @@ if (ownsSingleInstance) {
     updateProgressWindow?.dispose()
     updateProgressWindow = undefined
     macOSHaptics.stop()
+    keepAwake.dispose()
     void serverSupervisor?.stop()
     serverSupervisor = undefined
     tray?.destroy()

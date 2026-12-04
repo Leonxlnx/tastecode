@@ -11,6 +11,8 @@ import {
   writeFileSync,
 } from 'node:fs'
 import os from 'node:os'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import path from 'node:path'
 import {
   afterAll,
@@ -559,6 +561,127 @@ function harness(
     resumeBarriers,
   }
 }
+
+describe('deleted chat path ownership', () => {
+  beforeEach(() => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'harness-chat-lifetime-'))
+    mcpConfigDirectories.push(directory)
+    vi.stubEnv('HARNESS_CONFIG_DIR', directory)
+    vi.stubEnv('HARNESS_DATA_DIR', directory)
+    onTestFinished(() => vi.unstubAllEnvs())
+  })
+
+  it.each([true, false])(
+    'keeps overlapping edit attribution with shared path = %s',
+    async (same) => {
+      const { orchestrator, sessions, store } = harness()
+      const base = mkdtempSync(path.join(os.tmpdir(), 'tc-overlap-'))
+      const take = vi
+        .spyOn(checkpoint, 'takeSnapshot')
+        .mockResolvedValue({ commit: 'start', clean: true })
+      const patch = vi.spyOn(checkpoint, 'patchSince').mockResolvedValue('test diff')
+      try {
+        const parent = await orchestrator.startThread('claude-code', base)
+        const add = store.addThread.bind(store)
+        vi.spyOn(store, 'addThread').mockImplementationOnce((row) =>
+          add({ ...row, ownerThreadId: parent.id, ephemeral: true }),
+        )
+        const child = await orchestrator.startThread('claude-code', base)
+        const parentTurn = await orchestrator.sendTurn(parent.id, 'Write a.txt')
+        const childTurn = await orchestrator.sendTurn(child.id, 'Update file')
+        const write = (session: FakeSession, turnId: string, file: string) =>
+          session.emit({
+            type: 'item.completed',
+            item: {
+              id: file,
+              turnId,
+              type: 'file_change',
+              status: 'completed',
+              path: file,
+              createdAt: 1,
+            },
+          })
+        write(sessions[0]!, parentTurn, 'a.txt')
+        write(sessions[1]!, childTurn, same ? 'a.txt' : 'b.txt')
+        sessions[1]!.emit({ type: 'turn.completed', turnId: childTurn, status: 'completed' })
+        sessions[0]!.emit({ type: 'turn.completed', turnId: parentTurn, status: 'completed' })
+        expect(patch.mock.calls.map((call) => call[2])).toEqual(same ? [] : [['b.txt'], ['a.txt']])
+      } finally {
+        await orchestrator.disposeAll()
+        take.mockRestore()
+        patch.mockRestore()
+        store.close()
+        rmSync(base, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it.each(['chat', 'completed child', 'unfinished child'] as const)(
+    'releases file paths on deletion of the %s',
+    async (kind) => {
+      const { orchestrator, sessions, store } = harness()
+      const paths: WeakRef<Set<unknown>>[] = []
+      try {
+        for (let i = 0; i < 5; i++) {
+          const { id } = await orchestrator.startThread('codex', '/repo')
+          if (kind !== 'chat') {
+            const childId = `owned-child-${i}`
+            store.addThread({
+              id: childId,
+              ownerThreadId: id,
+              projectPath: '/repo',
+              provider: 'codex',
+              title: 'Child',
+              ephemeral: true,
+            })
+            await orchestrator.setThreadApproval(childId, 'ask')
+          }
+          const session = sessions.at(-1)!
+          const turnId = session.id + '-turn'
+          const marker = `owned-${i}-0.txt`
+          const add = Set.prototype.add
+          try {
+            Set.prototype.add = function (value) {
+              if (value === marker) paths.push(new WeakRef(this))
+              return add.call(this, value)
+            }
+            for (let j = 0; j < 100; j++) {
+              const file = `owned-${i}-${j}.txt`
+              session.emit({
+                type: 'item.completed',
+                item: {
+                  id: file,
+                  turnId,
+                  type: 'file_change',
+                  status: 'completed',
+                  path: file,
+                  createdAt: 1,
+                },
+              })
+            }
+          } finally {
+            Set.prototype.add = add
+          }
+          if (kind !== 'unfinished child')
+            session.emit({ type: 'turn.completed', turnId, status: 'completed' })
+          await orchestrator.close(id)
+          store.beginThreadDelete(id)
+          orchestrator.forgetDeletedThread(id)
+        }
+        expect(paths).toHaveLength(5)
+        setFlagsFromString('--expose_gc')
+        const collect = runInNewContext('gc') as () => void
+        setFlagsFromString('--noexpose_gc')
+        await new Promise<void>((resolve) => setImmediate(resolve))
+        collect()
+        expect(paths.reduce((count, ref) => count + (ref.deref()?.size ?? 0), 0)).toBe(0)
+      } finally {
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    },
+  )
+})
 
 describe('queue steering capability lifecycle', () => {
   it.each(['new', 'persisted'] as const)(
@@ -1290,6 +1413,116 @@ describe('idle thread runtime retention', () => {
       await vi.advanceTimersByTimeAsync(999)
       expect(session.disposed).toBe(false)
       await vi.advanceTimersByTimeAsync(1)
+      expect(session.disposed).toBe(true)
+    } finally {
+      await orchestrator.disposeAll()
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    {
+      kind: 'permission',
+      asked: {
+        type: 'approval.requested',
+        request: { id: 'late', kind: 'command', command: 'pnpm test', createdAt: 0 },
+      },
+      answered: { type: 'approval.resolved', id: 'late' },
+    },
+    {
+      kind: 'question',
+      asked: {
+        type: 'user_input.requested',
+        request: {
+          id: 'late',
+          turnId: 'starts',
+          questions: [
+            {
+              id: 'suite',
+              header: 'Suite',
+              question: 'Which suite?',
+              allowOther: true,
+              secret: false,
+              options: null,
+            },
+          ],
+          autoResolutionMs: null,
+          createdAt: 0,
+        },
+      },
+      answered: { type: 'user_input.resolved', id: 'late' },
+    },
+  ] satisfies Array<{ kind: string; asked: DomainEvent; answered: DomainEvent }>)(
+    'keeps an idle runtime alive while its agent waits for an answer to a $kind',
+    async ({ asked, answered }) => {
+      vi.useFakeTimers()
+      const { orchestrator, sessions } = harness(undefined, new Store(':memory:'), 8, 1_000)
+      try {
+        const thread = await orchestrator.startThread('codex', process.cwd())
+        const session = sessions[0]!
+        session.emit(turnStarted(thread.id, 'starts'))
+        session.emit({ type: 'turn.completed', turnId: 'starts', status: 'completed' })
+        // Work that outlived the turn, a background agent for example, asks the user.
+        session.emit(asked)
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(session.disposed).toBe(false)
+
+        // The idle window starts once the request is answered.
+        session.emit(answered)
+        await vi.advanceTimersByTimeAsync(999)
+        expect(session.disposed).toBe(false)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(session.disposed).toBe(true)
+      } finally {
+        await orchestrator.disposeAll()
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it("keeps a background agent's question answerable after the user stops the turn", async () => {
+    vi.useFakeTimers()
+    const { orchestrator, sessions } = harness(undefined, new Store(':memory:'), 8, 1_000)
+    try {
+      const thread = await orchestrator.startThread('codex', process.cwd())
+      const session = sessions[0]!
+      const turnId = `${session.id}-turn`
+      const question: DomainEvent = {
+        type: 'user_input.requested',
+        request: {
+          id: 'late',
+          turnId,
+          questions: [
+            {
+              id: 'suite',
+              header: 'Suite',
+              question: 'Which suite?',
+              allowOther: true,
+              secret: false,
+              options: null,
+            },
+          ],
+          autoResolutionMs: null,
+          createdAt: 0,
+        },
+      }
+      await orchestrator.submitTurn(thread.id, 'next')
+      session.emit(turnStarted(thread.id, turnId))
+      // A background agent asks while the user's next turn runs, and the user stops that turn.
+      session.emit(question)
+      await orchestrator.interrupt(thread.id)
+      expect(orchestrator.inboxStatus(thread.id)).not.toBe('input')
+
+      // The stopped run ends; the agent's question is still open, so it is asked again.
+      session.emit({ type: 'turn.completed', turnId, status: 'interrupted' })
+      session.emit({ type: 'user_input.resolved', id: 'late' })
+      session.emit(question)
+      expect(orchestrator.inboxStatus(thread.id)).toBe('input')
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(session.disposed).toBe(false)
+
+      session.emit({ type: 'user_input.resolved', id: 'late' })
+      await vi.advanceTimersByTimeAsync(1_000)
       expect(session.disposed).toBe(true)
     } finally {
       await orchestrator.disposeAll()
@@ -8693,6 +8926,231 @@ function text(entries: Array<{ event: DomainEvent }>): Array<string | undefined>
     .filter((entry) => entry.event.type === 'item.completed')
     .map((entry) => (entry.event.type === 'item.completed' ? entry.event.item.text : undefined))
 }
+
+describe('retiring operation guards', () => {
+  beforeEach(() => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'harness-chat-lifetime-'))
+    mcpConfigDirectories.push(directory)
+    vi.stubEnv('HARNESS_CONFIG_DIR', directory)
+    vi.stubEnv('HARNESS_DATA_DIR', directory)
+    onTestFinished(() => vi.unstubAllEnvs())
+  })
+
+  // Observe only collections written by the synchronous part of the operation.
+  // Keeping the collection alive lets us count its keys after the work settles.
+  function guardsFor(key: string, operation: () => void) {
+    const guards = new Set<Map<unknown, unknown> | Set<unknown>>()
+    const set = Map.prototype.set
+    const add = Set.prototype.add
+    Map.prototype.set = function (id, value) {
+      if (
+        id === key &&
+        (typeof value === 'number' ||
+          typeof value === 'symbol' ||
+          (value != null && typeof value === 'object' && 'cancelled' in value))
+      )
+        guards.add(this)
+      return set.call(this, id, value)
+    }
+    Set.prototype.add = function (id) {
+      if (id === key) add.call(guards, this)
+      return add.call(this, id)
+    }
+    try {
+      operation()
+    } finally {
+      Map.prototype.set = set
+      Set.prototype.add = add
+    }
+    return [...guards]
+  }
+
+  it('releases removed project keys and keeps the replacement start valid', async () => {
+    const { orchestrator, store, startBarriers, startedIn, sessions } = harness()
+    const folder = path.resolve('retired-guard-project')
+    let finish!: () => void
+    startBarriers.push(new Promise<void>((resolve) => (finish = resolve)))
+    try {
+      store.addProject(folder)
+      let pending!: Promise<unknown>
+      const starts = guardsFor(folder, () => {
+        pending = orchestrator.startThread('codex', folder)
+      })
+      const rejected = expect(pending).rejects.toThrow(/cancelled/)
+      await vi.waitFor(() => expect(startedIn).toHaveLength(1))
+      const removals = guardsFor(folder, () => orchestrator.forgetProject(folder))
+      store.removeProject(folder)
+      store.addProject(folder)
+      const newer = await orchestrator.startThread('codex', folder)
+      finish()
+      await rejected
+      expect(orchestrator.isRunning(newer.id)).toBe(true)
+      expect(sessions.map((session) => session.disposed)).toEqual([false, true])
+      // A project removed without any open start needs no generation at all.
+      const folders = Array.from({ length: 32 }, (_, i) => path.resolve(`removed-folder-${i}`))
+      const unused = guardsFor(folders[0]!, () => {
+        for (const project of folders) orchestrator.forgetProject(project)
+      })
+      expect({
+        closed: [...new Set([...starts, ...removals])].filter((map) => map.has(folder)).length,
+        unused: folders.filter((project) => unused.some((map) => map.has(project))).length,
+      }).toEqual({ closed: 0, unused: 0 })
+    } finally {
+      finish()
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('releases discard and detach guards while a late Side chat event stays out', async () => {
+    const { orchestrator, store, sessions, sideReceived, received } = harness()
+    try {
+      const parent = await orchestrator.startThread('codex', '/repo')
+      store.append(parent.id, userMessage('parent-user', 'Explain this failure.', 'parent-turn'))
+      const side = await orchestrator.startSideThread(parent.id)
+      const session = sessions[1]!
+      session.release = () => {}
+      const sending = orchestrator.sendTurn(side.id, 'pending side prompt')
+      const rejected = expect(sending).rejects.toThrow(
+        'Side chat was closed while its turn was starting.',
+      )
+      await vi.waitFor(() => expect(session.sent).toHaveLength(1))
+      let closing!: Promise<void>
+      const guards = guardsFor(side.id, () => {
+        closing = orchestrator.closeSideThread(side.id)
+      })
+      await closing
+      session.emit(message('late answer', 'gone'))
+      session.release?.()
+      await rejected
+      expect(store.history(side.id)).toEqual([])
+      expect(
+        [...received, ...sideReceived].some(
+          ({ event }) => event.type === 'item.completed' && event.item.text === 'late answer',
+        ),
+      ).toBe(false)
+      expect(guards.filter((guard) => guard.has(side.id))).toHaveLength(0)
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('keeps a closing Side chat fenced until its pending Undo settles', async () => {
+    const { orchestrator, store, sessions, sideReceived, received } = harness()
+    const review = await import('./diff-review.js')
+    let finish!: () => void
+    const reversing = vi
+      .spyOn(review, 'reverseUnifiedDiff')
+      .mockImplementation(() => new Promise<void>((resolve) => (finish = resolve)))
+    try {
+      const parent = await orchestrator.startThread('codex', '/repo')
+      store.append(parent.id, userMessage('parent-user', 'Explain this failure.', 'parent-turn'))
+      const side = await orchestrator.startSideThread(parent.id)
+      sessions[1]!.emit({ type: 'diff.updated', turnId: 'side-turn', diff: 'side diff' })
+      const undo = orchestrator.undoTurnChanges(side.id, 'side-turn', 'side diff')
+      await vi.waitFor(() => expect(reversing).toHaveBeenCalledOnce())
+      let closing!: Promise<void>
+      const guards = guardsFor(side.id, () => {
+        closing = orchestrator.closeSideThread(side.id)
+      })
+      await closing
+      expect(guards.some((guard) => guard.has(side.id))).toBe(true)
+      finish()
+      await undo
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(store.history(side.id)).toEqual([])
+      expect(
+        [...received, ...sideReceived].some(
+          ({ event }) => event.type === 'diff.updated' && event.diff === '',
+        ),
+      ).toBe(false)
+      expect(guards.filter((guard) => guard.has(side.id))).toHaveLength(0)
+    } finally {
+      finish?.()
+      reversing.mockRestore()
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('releases stopped resume generations after the late provider has been stopped', async () => {
+    const { orchestrator, store, resumedIds, resumeBarriers, sessions } = harness()
+    const id = 'retired-resume'
+    let finish!: () => void
+    resumeBarriers.push(new Promise<void>((resolve) => (finish = resolve)))
+    try {
+      store.addProject('/repo')
+      store.addThread({ id, projectPath: '/repo', provider: 'codex', title: 'Resume' })
+      let prompt!: Promise<unknown>
+      const reads = guardsFor(id, () => {
+        prompt = orchestrator.submitTurn(id, 'resume')
+      })
+      const cancelled = expect(prompt).rejects.toThrow('turn cancelled while resuming')
+      await vi.waitFor(() => expect(resumedIds).toEqual([id]))
+      let stopping!: Promise<void>
+      const stops = guardsFor(id, () => {
+        stopping = orchestrator.interrupt(id)
+      })
+      await stopping
+      await cancelled
+      await orchestrator.close(id)
+      store.beginThreadDelete(id)
+      orchestrator.forgetDeletedThread(id)
+      finish()
+      await vi.waitFor(() => expect(sessions[0]?.disposed).toBe(true))
+      expect(sessions[0]?.sent).toEqual([])
+      expect([...new Set([...reads, ...stops])].filter((guard) => guard.has(id))).toHaveLength(0)
+    } finally {
+      finish()
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('leaves no Stop counter when the chat was already deleted', async () => {
+    const { orchestrator, store } = harness()
+    const id = 'deleted-before-stop'
+    try {
+      store.addProject('/repo')
+      store.addThread({ id, projectPath: '/repo', provider: 'codex', title: 'Gone' })
+      store.beginThreadDelete(id)
+      orchestrator.forgetDeletedThread(id)
+      let stopped!: Promise<void>
+      const guards = guardsFor(id, () => {
+        stopped = orchestrator.interrupt(id)
+      })
+      await stopped
+      expect(guards.filter((guard) => guard.has(id))).toHaveLength(0)
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('releases the fallback title latch after deleting the chat', async () => {
+    const { orchestrator, store } = harness()
+    const id = 'retired-title'
+    try {
+      store.setProviderRoster([])
+      store.addProject('/repo')
+      store.addThread({ id, projectPath: '/repo', provider: 'codex', title: 'Stand-in' })
+      store.setProvisionalTitle(id, 'Stand-in')
+      let title!: Promise<boolean>
+      const guards = guardsFor(id, () => {
+        title = orchestrator.nameUnnamedChat(id)
+      })
+      await expect(title).rejects.toThrow(/available model/)
+      expect(orchestrator.awaitsProviderTitle(id)).toBe(false)
+      store.beginThreadDelete(id)
+      orchestrator.forgetDeletedThread(id)
+      expect(guards.filter((guard) => guard.has(id))).toHaveLength(0)
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+})
 
 describe('overnight race pins', () => {
   it('ignores late events after the task row was deleted', async () => {

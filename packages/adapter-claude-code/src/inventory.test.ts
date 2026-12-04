@@ -165,7 +165,7 @@ describe('Claude Code MCP servers', () => {
       enabled: true,
       auth: { status: 'not_required' },
       startup: { state: 'ready' },
-      removable: false,
+      removable: true,
       tools: [
         { name: 'search_docs', inputSchema: {} },
         { name: 'write_page', inputSchema: {} },
@@ -228,6 +228,14 @@ describe('Claude Code MCP servers', () => {
       config: { type: 'sse', url: 'https://events.test/sse' },
     })
     expect(sse.oauth).toBe(true)
+    const blankUrl = mapClaudeMcpServer({
+      name: 'plugin:finance:snowflake',
+      status: 'failed',
+      error: 'No URL configured for this server',
+      scope: 'dynamic',
+      config: { type: 'http', url: '' },
+    })
+    expect([blankUrl.oauth, blankUrl.removable]).toEqual([undefined, true])
     const stdio = mapClaudeMcpServer({
       name: 'files',
       status: 'connected',
@@ -235,7 +243,7 @@ describe('Claude Code MCP servers', () => {
       config: { type: 'stdio', command: 'files-mcp' },
     })
     expect(stdio.oauth).toBeUndefined()
-    // A connector signs in on claude.ai, and a plugin's server belongs to the plugin.
+    // A connector signs in on claude.ai; plugin servers can be denied in settings unless managed.
     const connector = mapClaudeMcpServer({
       name: 'claude.ai Gmail',
       status: 'needs-auth',
@@ -246,7 +254,21 @@ describe('Claude Code MCP servers', () => {
     expect(
       mapClaudeMcpServer({ ...http, name: 'plugin:acme:docs', status: 'connected', scope: 'user' })
         .removable,
-    ).toBe(false)
+    ).toBe(true)
+    expect(
+      mapClaudeMcpServer({
+        ...http,
+        name: 'plugin:acme:docs',
+        status: 'connected',
+        scope: 'dynamic',
+      }).removable,
+    ).toBe(true)
+    for (const scope of ['managed', 'enterprise', 'claudeai', undefined]) {
+      expect(
+        mapClaudeMcpServer({ ...http, name: 'plugin:acme:docs', status: 'connected', scope })
+          .removable,
+      ).toBe(false)
+    }
   })
 
   it('keeps one row per name', () => {

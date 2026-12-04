@@ -649,6 +649,26 @@ full. Command and tool output indexes its first 12K and last 4K characters, whic
 being duplicated into the index. A search-index version change drops and recreates the table
 before the rebuild; deleting every row first would tokenize the old index again.
 
+**Deleting a long chat does not hold the server.** `thread.delete` removes the chat's row, its
+sub-agent chats' rows and every row there is one of per chat in one short transaction with
+foreign keys off, and records the chats in `thread_deletions`. From that commit on the chat is
+gone for every reader: readers of the rows left behind (events, search rows, the indexes built
+from events, history keys, checkpoints) join `threads` or check the mark. Those rows then go in
+transactions of at most 1,000 events, one per event-loop turn, rows naming the chat before its
+events so no cascade or `SET NULL` runs for a row about to go. One pass over the search table's content finds search rows no event names any more. The
+request answers once the last row is gone. A batch that fails is logged and leaves its rows under
+the mark for the next delete or start: the chat is already gone for the user, and every client
+heard so at the hide. A start resumes a delete that a quit or crash cut short, drops a mark under
+a chat row (an older build imported the chat again), and a new chat with the same id first
+finishes the old one. A database that could not grow when it opened has no table for the marks
+and deletes in one transaction, as before. A 100,000-event chat used to
+take 3-10 s in one transaction that every other request waited for. _Rejected:_ one transaction
+with cheaper statements (the events alone took 1.3-4.4 s) · keeping the chat's row under a
+"deleting" flag that every list, lifecycle and search query would have to check · answering
+before the rows are gone (the answer would no longer mean the delete finished) · a windowed scan of the search table itself (FTS5 reads every row
+whatever rowid range is asked) · a WAL checkpoint after every batch (more total time, and no
+shorter longest stall on a loaded disk than SQLite's own checkpoint).
+
 **Many-thread sidebar state stays sparse and incremental.** The SQLite inbox index materializes
 only current failures and pending requests; successful historic turns do not add startup work.
 Index migrations and transcript rewrites rebuild it from the append-only event log. In memory,
@@ -803,6 +823,14 @@ The rules that solve it:
    because it increased theme compositing cost; clipping or dropping source was rejected
    because selection, copy, horizontal scrolling and accessibility must remain intact.
 4. **Batch deltas on rAF** (~16ms). Imperceptible, an order of magnitude fewer renders.
+   Structural events of a shown chat (rows starting and completing, plan, usage) are reduced
+   on arrival and drawn by the same frame, 50 ms later where a hidden window draws none: a
+   burst of tool steps used to render App and the transcript twice per step. The controller
+   draws early for whoever needs the column current in the same task: an answer to a request,
+   a column changing its chat, and the events App answers with React state (turn boundaries,
+   approvals, questions, errors), so the sidebar and the transcript change in one render.
+   Holding every pushed event for the frame, as Sable does, was rejected: App reads the
+   reduced state synchronously after `receive`.
 5. **Closed activity owns no detail DOM.** Command and tool details mount when their
    disclosure opens, stay mounted for the closing animation, then unmount. Collapsed output
    must not consume layout, DOM, parsing, or image-preview work: a closed row decides that it
@@ -1051,6 +1079,7 @@ registry entry, which is deliberately a good first outside contribution.
 
 | Date       | Change                                                                                                                                                                                                                                                                                                    |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-04 | Deleted long chats in bounded transactions behind a durable mark instead of one multi-second transaction.                                                                                                                                                                                                 |
 | 2026-10-20 | Removed direct API connections; a user's own key runs through OpenCode's sign-in.                                                                                                                                                                                                                         |
 | 2026-10-16 | Sent user-initiated feedback to the team's Trecko inbox through the local server; the inbox key stays in the server process and out of git.                                                                                                                                                               |
 | 2026-10-16 | Parked dashboard references behind `DASHBOARD_REFERENCES_ENABLED`; dashboard requests build as websites and the 42 MB dashboard set left the package.                                                                                                                                                     |
@@ -1117,3 +1146,4 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-11-22 | Removed the server's Design workflow: the old marker gives an ordinary turn and saved runs stay unread. `packages/design-agent` stays for a later feature.                                                                                                                                                |
 | 2026-11-23 | Switched Antigravity to `agy acp` (direct HTTP MCP, resume, live approvals, images) and wired TasteCode's agent tools MCP to every active provider via native HTTP, a shared stdio-to-HTTP bridge (stdio-only ACP & Cursor `--plugin-dir`), or Pi's `-e` RPC extension, with credentials strictly in env. |
 | 2026-11-23 | Added local iOS/Android Simulator workspace tabs, Settings › Simulator, ticketed loopback stream proxy, typed `simctl`/`adb` controls, and per-thread `/mcp` agent device tools.                                                                                                                          |
+| 2026-12-04 | Drew structural thread events once per frame instead of on arrival; the state is still reduced at once, and an answer or a status event draws early.                                                                                                                                                      |

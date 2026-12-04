@@ -128,6 +128,28 @@ describe('a chat running outside TasteCode', () => {
     expect(ends().at(-1)).toBe('completed')
   })
 
+  it('retries when a fingerprint change joins an incomplete open already in flight', async () => {
+    const { history, source, setLive, save } = setup()
+    await history.refresh()
+    await history.load(id)
+    vi.mocked(source.list).mockResolvedValue([{ ...session, revision: '2' }])
+    await history.refresh()
+    const read = Promise.withResolvers<DomainEvent[]>()
+    vi.mocked(source.read).mockReturnValueOnce(read.promise)
+    const opening = history.load(id)
+    setLive([{ id: 'native', fingerprint: 'b' }])
+    const polling = history.pollLive()
+    await vi.waitFor(() => expect(history.runningElsewhere(id)).toBe(true))
+    read.reject(
+      Object.assign(new Error('Incomplete transcript'), { code: 'INCOMPLETE_PROVIDER_HISTORY' }),
+    )
+    await Promise.all([opening, polling])
+
+    save(transcript('Recovered', 'completed'))
+    expect(await history.pollLive()).toEqual([id])
+    expect(ends()).toEqual(['completed'])
+  })
+
   it('is no outside run while TasteCode runs the turn itself', async () => {
     const { history, hooks, setLive } = setup()
     await history.refresh()

@@ -3,10 +3,12 @@ import { AccountIdSchema, DEFAULT_ACCOUNT_ID, ProviderIdSchema } from '@harness/
 import { isCustomModelChoice, type ModelChoice } from './model-catalog.js'
 
 /**
- * The model a new chat on one provider starts with, when the user pinned one.
- * Without a pin a new chat keeps the last model used there, as it always has.
+ * The model and the reasoning effort a new chat on one provider starts with,
+ * each when the user pinned it. Without a model a new chat keeps the last
+ * model used there; without an effort it keeps the last effort. A stored
+ * entry names at least one of them.
  */
-export type ProviderDefault = { model: string; effort?: string | undefined }
+export type ProviderDefault = { model?: string | undefined; effort?: string | undefined }
 
 /**
  * Where a default for new chats is kept: under the provider for its default
@@ -49,11 +51,12 @@ export function readProviderDefaults() {
     for (const [scope, entry] of Object.entries(stored)) {
       if (!isDefaultsScope(scope) || typeof entry !== 'object' || entry === null) continue
       const { model, effort } = entry as Record<string, unknown>
-      if (typeof model !== 'string' || model.length === 0) continue
-      defaults[scope] = {
-        model,
+      const pin: ProviderDefault = {
+        ...(typeof model === 'string' && model.length > 0 ? { model } : {}),
         ...(typeof effort === 'string' && effort.length > 0 ? { effort } : {}),
       }
+      if (pin.model === undefined && pin.effort === undefined) continue
+      defaults[scope] = pin
     }
   } catch {
     // Unreadable storage leaves every provider on its last used model.
@@ -91,7 +94,7 @@ export function pinnedModelChoice(
   hidden?: ReadonlySet<string>,
   accountId?: AccountId,
 ): ModelChoice | undefined {
-  if (!pin) return undefined
+  if (pin?.model === undefined) return undefined
   return pinnableModels(choices, provider, hidden, accountId).find(
     (choice) => choice.model.id === pin.model,
   )

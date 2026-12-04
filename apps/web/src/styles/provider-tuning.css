@@ -135,7 +135,7 @@
 
 /* ---------- pictures inside a closed value ---------- */
 
-/* The panel's effort ladder in miniature. */
+/* The effort ladder in miniature, lit up to the pinned level. */
 .effort-glyph {
   display: flex;
   align-items: flex-end;
@@ -152,10 +152,6 @@
 }
 
 .effort-glyph > span[data-lit] {
-  background: var(--text-2);
-}
-
-.effort-glyph[data-pinned] > span[data-lit] {
   background: var(--text);
 }
 
@@ -272,69 +268,6 @@
 .tune-panel__reset:focus-visible {
   outline: var(--focus-ring);
   outline-offset: var(--focus-ring-offset);
-}
-
-/* ---------- reasoning: a rising ladder ---------- */
-
-.effort-ladder {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 30px;
-  padding: 2px 4px 2px 8px;
-}
-
-.effort-ladder .tune-panel__readout {
-  margin-left: auto;
-  color: var(--text-2);
-}
-
-.effort-ladder[data-pinned] .tune-panel__readout {
-  color: var(--text);
-}
-
-.effort-ladder__steps {
-  display: flex;
-  align-items: stretch;
-  height: 26px;
-}
-
-.effort-ladder__step {
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  width: 11px;
-  padding: 0 0 5px;
-  background: none;
-  border: 0;
-  border-radius: var(--r-sm);
-  cursor: pointer;
-}
-
-.effort-ladder__step::before {
-  width: 4px;
-  height: calc(4px + var(--step, 1) * 11px);
-  background: color-mix(in srgb, var(--text-3) 50%, transparent);
-  border-radius: var(--r-xs);
-  content: '';
-  transition: background-color var(--dur-fast) var(--ease-out);
-}
-
-.effort-ladder__step[data-lit]::before {
-  background: var(--text-2);
-}
-
-.effort-ladder[data-pinned] .effort-ladder__step[data-lit]::before {
-  background: var(--text);
-}
-
-.effort-ladder[data-previewing] .effort-ladder__step[data-lit]::before {
-  background: color-mix(in srgb, var(--text) 70%, transparent);
-}
-
-.effort-ladder__step:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-ring-inset);
 }
 
 /* ---------- context: the window drawn as a ruler ---------- */

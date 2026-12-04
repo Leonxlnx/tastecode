@@ -3,7 +3,8 @@ import { Profiler, StrictMode, useLayoutEffect } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ResultOf } from '@harness/contracts'
-import type { ConnectionState, Transport } from '../transport.js'
+import { TerminalManager } from '../../../server/src/terminal.js'
+import { IndeterminateRequestError, type ConnectionState, type Transport } from '../transport.js'
 import { TerminalPane, terminalCopyShortcut } from './TerminalPane.js'
 
 const xterm = vi.hoisted(() => ({
@@ -128,7 +129,131 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
+function droppedWorkspaceOpen() {
+  const opened = deferred<{ terminalId: string }>()
+  let live = 0
+  let spawns = 0
+  let kills = 0
+  const manager = new TerminalManager(
+    { onExit: vi.fn(), onOutput: vi.fn() },
+    {
+      processes: { inspect: () => [], list: async () => [], signal: vi.fn() },
+      spawnPty: () => {
+        spawns += 1
+        live += 1
+        let exit = () => {}
+        return {
+          pid: 1,
+          cols: 80,
+          rows: 24,
+          process: 'fake',
+          handleFlowControl: false,
+          onData: () => ({ dispose() {} }),
+          onExit: (listener) => {
+            exit = () => listener({ exitCode: 0 })
+            return { dispose() {} }
+          },
+          write() {},
+          resize() {},
+          clear() {},
+          pause() {},
+          resume() {},
+          kill() {
+            kills += 1
+            live -= 1
+            exit()
+          },
+        }
+      },
+    },
+  )
+  let dropReply = true
+  const harness = fakeTransport((method, params) => {
+    if (method === 'terminal.open') {
+      const terminalId = manager.open(
+        String(params['threadId']),
+        process.cwd(),
+        80,
+        24,
+        String(params['terminalKey']),
+      )
+      if (dropReply) {
+        dropReply = false
+        return opened.promise
+      }
+      return { terminalId }
+    }
+    if (method === 'terminal.status') return manager.status(String(params['terminalId']))
+    if (method === 'terminal.close') return manager.close(String(params['terminalId']))
+  })
+  const mount = (active = true) =>
+    render(
+      <TerminalPane
+        threadId="owner"
+        terminalKey="tab"
+        transport={harness.transport}
+        onClose={vi.fn()}
+        active={active}
+      />,
+    )
+  return { mount, setState: harness.setState, opened, counts: () => ({ live, spawns, kills }) }
+}
+
 describe('TerminalPane', () => {
+  it.each(['before', 'after'])(
+    'disposes the only workspace shell when its open reply is lost %s unmount',
+    async (when) => {
+      const { mount, setState, opened, counts } = droppedWorkspaceOpen()
+      const view = mount()
+      await waitFor(() => expect(counts().spawns).toBe(1))
+      act(() => setState('reconnecting'))
+      if (when === 'after') view.unmount()
+      await act(async () => opened.reject(new IndeterminateRequestError('Lost open reply')))
+      if (when === 'before') view.unmount()
+      await act(async () => setState('open'))
+      expect(counts()).toEqual({ live: 0, spawns: 1, kills: 1 })
+    },
+  )
+
+  it.each([true, false])(
+    'keeps the lost workspace open for a second holder (active: %s)',
+    async (active) => {
+      const { mount, setState, opened, counts } = droppedWorkspaceOpen()
+      const first = mount()
+      const second = mount(active)
+      await waitFor(() => expect(counts().spawns).toBe(1))
+      act(() => setState('reconnecting'))
+      await act(async () => opened.reject(new IndeterminateRequestError('Lost open reply')))
+      first.unmount()
+      await act(async () => setState('open'))
+      expect(counts()).toEqual({ live: 1, spawns: 1, kills: 0 })
+      if (active) await screen.findByText('Connected')
+      second.unmount()
+      await waitFor(() => expect(counts()).toEqual({ live: 0, spawns: 1, kills: 1 }))
+    },
+  )
+
+  it.each(['mounted', 'reopened'])(
+    'reattaches a %s tab to its original PTY after a lost open reply',
+    async (tab) => {
+      const { mount, setState, opened, counts } = droppedWorkspaceOpen()
+      let view = mount()
+      await waitFor(() => expect(counts().spawns).toBe(1))
+      act(() => setState('reconnecting'))
+      await act(async () => opened.reject(new IndeterminateRequestError('Lost open reply')))
+      if (tab === 'reopened') {
+        view.unmount()
+        await act(async () => undefined)
+        view = mount()
+      }
+      await act(async () => setState('open'))
+      await screen.findByText('Connected')
+      expect(counts()).toEqual({ live: 1, spawns: 1, kills: 0 })
+      view.unmount()
+      await waitFor(() => expect(counts()).toEqual({ live: 0, spawns: 1, kills: 1 }))
+    },
+  )
+
   it('prepares an inactive renderer without opening a shell until activation', async () => {
     const harness = fakeTransport()
     const view = render(
@@ -989,17 +1114,17 @@ describe('TerminalPane', () => {
       rescaleOverlappingGlyphs: true,
       scrollback: 10_000,
       theme: {
-        background: '#0d0d0d',
-        foreground: '#d8dee9',
-        red: '#cc6566',
-        blue: '#82a2be',
+        background: '#151515',
+        foreground: '#cccccc',
+        red: '#cd3131',
+        blue: '#2472c8',
       },
     })
     expect(xterm.instances.at(-1)?.unicode.activeVersion).toBe('11')
   })
 
   it.each([
-    ['workspace', { background: '#eff1f5' }, { background: '#0d0d0d' }],
+    ['workspace', { background: '#eff1f5' }, { background: '#151515' }],
     ['inline', { red: '#ca4a55' }, { red: '#e06c75' }],
   ] as const)(
     'repaints a %s terminal once the app applies a theme switch',
