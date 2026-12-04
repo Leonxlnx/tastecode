@@ -2029,11 +2029,16 @@ const ThreadFrameRow = memo(function ThreadFrameRow({
   onRevertCheckpoint: ((checkpoint: Checkpoint) => void) | undefined
 }) {
   // A stacked tool below the lead always renders a suppressed row. Only the
-  // disclosure needs its siblings' output. A blank reasoning placeholder shows
-  // nothing until its own first words, which its own index brings.
+  // disclosure needs its siblings' output. A reasoning placeholder shows
+  // nothing until its own first words, which its own index brings; from then
+  // on it lays itself out against the rows after it, so it hears them again.
   const sibling = activityGroup && index !== activityGroup.firstIndex ? items[index] : undefined
   const subscribedGroup =
-    sibling && (isStackedActivity(sibling) || isBlankReasoning(sibling)) ? undefined : activityGroup
+    sibling &&
+    (isStackedActivity(sibling) ||
+      isBlankReasoning(frameStore.getSnapshot().liveItems.get(index)?.item ?? sibling))
+      ? undefined
+      : activityGroup
   const firstSubscribedIndex = subscribedGroup?.firstIndex ?? index
   const lastSubscribedIndex = subscribedGroup?.lastIndex ?? index
   const liveItems = useFrameLiveItemRange(frameStore, firstSubscribedIndex, lastSubscribedIndex)

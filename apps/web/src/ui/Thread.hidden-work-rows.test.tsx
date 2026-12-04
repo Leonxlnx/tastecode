@@ -511,6 +511,40 @@ describe('blank reasoning rows inside a work group', () => {
     return { store, view, row, thread, ...count }
   }
 
+  it('let a thought that showed its words follow the next one’s first words', async () => {
+    const at = (id: string, fields: Partial<Item>): Item =>
+      ({ id, turnId, status: 'started', createdAt: 1, ...fields }) as Item
+    const state = {
+      ...emptyThread,
+      items: [
+        at('prompt', { type: 'message', role: 'user', status: 'completed', text: 'Go' }),
+        at('ls', { type: 'command', command: 'ls', status: 'completed', text: 'a\n', exitCode: 0 }),
+        at('first', { type: 'reasoning' }),
+        at('second', { type: 'reasoning' }),
+        at('text', { type: 'message', role: 'assistant', text: 'Working on it' }),
+      ],
+      running: true,
+      activeTurn: { id: turnId, startedAt: 0 },
+    } as ThreadState
+    const { store, row } = render100(state)
+    const words = async (itemId: string, textDelta: string) => {
+      await act(async () => {
+        store.publish(
+          reduceDeltas(store.getSnapshot(), [{ type: 'item.delta', turnId, itemId, textDelta }]),
+        )
+        await Promise.resolve()
+      })
+    }
+
+    await words('first', 'Reading the listing')
+    expect(row(2)?.classList.contains('is-suppressed')).toBe(false)
+    // The next row with anything to show is the reply, which is not work.
+    expect(row(2)?.classList.contains('is-work-to-next')).toBe(false)
+
+    await words('second', 'Then the config')
+    expect(row(2)?.classList.contains('is-work-to-next')).toBe(true)
+  })
+
   it('wake only the summary and the streamed tool while the group streams', async () => {
     const { store, row, calls } = render100(blanks(true))
     await act(async () => {
