@@ -636,6 +636,34 @@ describe('the history index', () => {
     reopened.close()
   })
 
+  it('indexes the items of a new chat that took the id of a deleted one', () => {
+    const store = newStore()
+    const delta = (itemId: string): DomainEvent => ({
+      type: 'item.delta',
+      turnId: 'turn',
+      itemId,
+      textDelta: itemId,
+    })
+    store.append(THREAD, started('turn'))
+    store.append(THREAD, delta('a'))
+    store.beginThreadDelete(THREAD, { keepSessionOut: true })
+    // A frame buffered before the delete reaches the store after it.
+    store.append(THREAD, delta('a'))
+    store.addThread({ id: THREAD, projectPath: '/repo', provider: 'codex', title: 'Again' })
+    const b = store.append(THREAD, delta('b'))
+    const a = store.append(THREAD, delta('a'))
+
+    expect(store.history(THREAD).map(({ seq }) => seq)).toEqual([b, a])
+    expect(store.historyKeyFirstSeqs(THREAD, ['t:turn', 'i:a', 'i:b'])).toEqual(
+      new Map([
+        ['t:turn', b],
+        ['i:a', a],
+        ['i:b', b],
+      ]),
+    )
+    store.close()
+  })
+
   it('indexes the next deltas of interleaved items after a rolled back window', () => {
     const store = newStore()
     store.append(THREAD, started('turn'))

@@ -1787,6 +1787,8 @@ export class Store {
       stored.continuedFrom === undefined ? 0 : 1,
       stored.continuedChanges ?? null,
     )
+    // A delta of a deleted chat under this id may have landed after its delete.
+    this.#historyDeltaRuns.delete(stored.id)
     // A new thread's index covers every row it will ever have.
     if (!this.#threadHasEvents.get(stored.id)) {
       this.#markHistoryIndexed.run(stored.id, HISTORY_INDEX_COMPLETE_KEY)
