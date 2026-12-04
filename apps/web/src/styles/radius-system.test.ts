@@ -114,7 +114,7 @@ describe('radius system', () => {
   })
 
   it('keeps floating surfaces and their interactive rows on one nested radius system', () => {
-    expect(tokensCss).toContain('--menu-bg: var(--surface);')
+    expect(tokensCss).toContain('--menu-bg: var(--composer-surface);')
     expect(tokensCss).toContain('--menu-hover: var(--surface-3);')
     expect(appCss).toMatch(/\.menu \{[^}]*padding: 3px;[^}]*border-radius: var\(--r-popup\);/s)
     expect(appCss).toMatch(
