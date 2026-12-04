@@ -13235,6 +13235,41 @@ describe('sidebar chat ordering', () => {
     await step('ArrowUp', 'oldest')
   })
 
+  it('moves to the next chat in the order the rail shows while a Stop is on its way', async () => {
+    serverProjects = [
+      serverProject('/work/one', 'One', [
+        { id: 'x', title: 'X chat' },
+        { id: 'y', title: 'Y chat' },
+        { id: 'z', title: 'Z chat' },
+      ]),
+    ]
+    const request = transport.request.getMockImplementation()!
+    transport.request.mockImplementation((method: string, params: unknown) =>
+      method === 'thread.interrupt' ? new Promise(() => {}) : request(method, params),
+    )
+    const step = async (key: 'ArrowDown' | 'ArrowUp', expected: string) => {
+      fireEvent.keyDown(window, { key, metaKey: true, altKey: true })
+      await waitFor(() => expect(sidebarProps().activeSessionId).toBe(expected))
+    }
+
+    render(<App />)
+
+    fireEvent.click(await waitFor(() => treeChatRow('X chat')))
+    await waitFor(() => expect(sidebarProps().activeSessionId).toBe('x'))
+    startTurn('x', 'turn-x')
+    startTurn('y', 'turn-y')
+    expect(sessionTitles()).toEqual(['X chat', 'Y chat', 'Z chat'])
+
+    // The stopped chat joins the idle chats at once, below the one still working.
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(rpcCount('thread.interrupt')).toBe(1)
+    expect(sessionTitles()).toEqual(['Y chat', 'X chat', 'Z chat'])
+
+    await step('ArrowDown', 'z')
+    await step('ArrowUp', 'x')
+    await step('ArrowUp', 'y')
+  })
+
   it('keeps chats imported later from another provider in date order', async () => {
     // Every project's order used to be saved automatically, freezing the order
     // in which provider histories happened to arrive.

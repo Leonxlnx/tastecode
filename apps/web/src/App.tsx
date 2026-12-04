@@ -2499,6 +2499,10 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   // selects, and thereby silently cancels, a chat queued for deletion.
   const visibleProjectsRef = useRef(archiveProjects)
   visibleProjectsRef.current = archiveProjects
+  // The rows as the rail draws them, a chat whose Stop is on its way already
+  // idle. Previous and next chat step through this order.
+  const sidebarProjectsRef = useRef(sidebarProjects)
+  sidebarProjectsRef.current = sidebarProjects
   const workspaceIdleProbe = useRef<WorkspaceIdleProbe>({
     inFlight: undefined,
     pendingPath: undefined,
@@ -7357,7 +7361,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const cycleChat = useCallback(
     (direction: -1 | 1) => {
       const sessions = sidebarSessions(
-        visibleProjectsRef.current,
+        sidebarProjectsRef.current,
         sidebarSettingsRef.current.mode,
         heldSessionIdRef.current,
       )
