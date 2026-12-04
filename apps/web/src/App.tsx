@@ -6560,6 +6560,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
 
   const archiveSession = useCallback(
     async (id: string): Promise<'queued' | 'confirming' | 'skipped' | 'failed'> => {
+      if (id.startsWith('pending:')) return 'skipped'
       const found = findSession(projectsRef.current, id)
       if (!found) return 'skipped'
       const check = {}
