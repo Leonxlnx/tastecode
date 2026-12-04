@@ -3036,9 +3036,9 @@
                   can't be listed here.); errors are the shared notice with Retry and nothing added
                   is one empty card; each server is an entity row (its state at the far end of its
                   name's line, the failure reason under it, tools behind a disclosure, switch, Edit
-                  and Remove at the far edge), the rows join into one card, and inherited servers
-                  sit in a From &lt;provider&gt; settings section; the editor is the shared form
-                  card, and the session note shows once a server or change exists</span
+                  and a … actions menu at the far edge), the rows join into one card, and inherited
+                  servers sit in a From &lt;provider&gt; settings section; the editor is the shared
+                  form card, and the session note shows once a server or change exists</span
                 ></span
               ></label
             >
@@ -3051,6 +3051,30 @@
                   >pending until the matching completion event; a provider TasteCode cannot start
                   MCP sign-in for shows no Sign in button but a line saying to sign in through that
                   provider, and the @ menu says Sign in outside TasteCode</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Per-server MCP actions: sign in again, reconnect, sign out, remove
+                <span class="d"
+                  >each server's … menu (labelled &lt;server&gt; actions) lists only what its
+                  provider declares (signOut, reconnect, removeInherited, startOAuth); Sign in stays
+                  a button while a server waits for one. Claude Code: sign in again clears the
+                  stored sign-in first and counts only the new connection, through an open chat or,
+                  without one, a prompt-less Claude process that ends with the sign-in (10-minute
+                  limit); sign out through the open chat or claude mcp logout; reconnect restarts
+                  the connection in the project's open chats; Remove runs claude mcp remove and is
+                  absent for plugin servers, claude.ai connectors and managed ones; a claude.ai
+                  connector cannot be signed in from TasteCode. Codex: sign in again through its
+                  app-server, sign out with codex mcp logout, remove with codex mcp remove (only
+                  servers in the user's own config.toml; others answer Codex's own reason), no
+                  reconnect. Removing an inherited server asks first, since it leaves the provider's
+                  settings for every project and outside TasteCode too; after any of these the list
+                  shows Checking &lt;provider&gt; MCP servers… until the provider's refreshed answer
+                  arrives. Grok and OpenCode offer none of these yet</span
                 ></span
               ></label
             >
