@@ -12,12 +12,41 @@ const LINE_BREAK = /\r\n?/g
 const BLANK = /^\s*$/
 const ENDS_WITH_BLANK_LINE = /\n[ \t]*\n$/
 const LIST_START = /^ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|\n|$)/
+/** A paragraph of nothing but images, one or several, on one line or on following lines. */
+const IMAGE = String.raw`!\[[^\]\n]*\]\([^)\n]*\)`
+const IMAGE_PARAGRAPH = new RegExp(String.raw`^ {0,3}${IMAGE}(?:\s*${IMAGE})*\s*$`)
+/** A block that is, or may still grow into, an image paragraph. */
+const IMAGE_START = /^ {0,3}!/
 
 export type BlockSplitter = (markdown: string) => string[]
 
 /** The blocks Streamdown renders for a completed text (see REFERENCE_DEFINITION). */
 export function completedBlocks(markdown: string): string[] {
-  return REFERENCE_DEFINITION.test(markdown) ? [markdown] : parseMarkdownIntoBlocks(markdown)
+  return REFERENCE_DEFINITION.test(markdown)
+    ? [markdown]
+    : joinImageRuns(parseMarkdownIntoBlocks(markdown))
+}
+
+/**
+ * Image paragraphs with only blank lines between them become one block, so a
+ * reply's pictures can be laid out together (groupImageParagraphs in
+ * CompletedMarkdown). The blocks still add up to the text.
+ */
+function joinImageRuns(blocks: string[]): string[] {
+  let joined: string[] | undefined
+  let run = -1
+  for (const [index, block] of blocks.entries()) {
+    const image = IMAGE_PARAGRAPH.test(block)
+    if (image && run >= 0) {
+      joined ??= blocks.slice(0, index)
+      joined[run] += joined.splice(run + 1).join('') + block
+      continue
+    }
+    joined?.push(block)
+    if (image) run = (joined?.length ?? index + 1) - 1
+    else if (!BLANK.test(block)) run = -1
+  }
+  return joined ?? blocks
 }
 
 /**
@@ -28,7 +57,9 @@ export function completedBlocks(markdown: string): string[] {
  * - a block right above it, with no blank line between them: a table, heading
  *   or fence that interrupted a paragraph turns back into lines of that
  *   paragraph when its next character makes it invalid;
- * - a list above blank lines: the open block can become its next item.
+ * - a list above blank lines: the open block can become its next item;
+ * - images above blank lines, when the open block starts like an image: it
+ *   can join them (joinImageRuns).
  * Everything before the first open block is final.
  */
 function firstOpenBlock(blocks: readonly string[]): number {
@@ -43,7 +74,11 @@ function firstOpenBlock(blocks: readonly string[]): number {
       open -= 1
     let above = open - 1
     while (above > 0 && BLANK.test(blocks[above]!)) above -= 1
-    if (above < 0 || above === open - 1 || !LIST_START.test(blocks[above]!)) break
+    if (above < 0) break
+    const joins =
+      LIST_START.test(blocks[above]!) ||
+      (IMAGE_START.test(blocks[open]!) && IMAGE_PARAGRAPH.test(blocks[above]!))
+    if (above === open - 1 || !joins) break
     open = above
   }
   return Math.max(open, 0)

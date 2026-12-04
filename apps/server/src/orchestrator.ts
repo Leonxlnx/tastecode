@@ -447,6 +447,11 @@ export class Orchestrator {
    * turn of its own when it ends. Releasing one would end that work and lose the turn.
    */
   #backgroundWorkThreads = new Set<string>()
+  /**
+   * Requests an agent's runtime waits on the user for, by thread. A background agent can ask
+   * after its turn ended; releasing the runtime would leave a card nothing can answer.
+   */
+  #openRequests = new Map<string, Set<string>>()
   #runtimeOperationCounts = new Map<string, number>()
   /**
    * MCP sign-ins that keep a runtime alive, per thread. `early` holds results
@@ -5361,6 +5366,7 @@ export class Orchestrator {
     this.#idleRuntimeEligible.delete(threadId)
     this.#mcpStaleRuntimes.delete(threadId)
     this.#backgroundWorkThreads.delete(threadId)
+    this.#openRequests.delete(threadId)
     this.#runtimeOperationCounts.delete(threadId)
     this.#mcpOAuthThreads.delete(threadId)
     this.#threadApprovals.delete(threadId)
@@ -5509,6 +5515,7 @@ export class Orchestrator {
     this.#idleRuntimeEligible.clear()
     this.#mcpStaleRuntimes.clear()
     this.#backgroundWorkThreads.clear()
+    this.#openRequests.clear()
     this.#runtimeOperationCounts.clear()
     this.#mcpOAuthThreads.clear()
     this.#sideThreads.clear()
@@ -5907,7 +5914,33 @@ export class Orchestrator {
       }
       return
     }
+    this.#trackOpenRequest(threadId, event)
     this.#record(threadId, event)
+  }
+
+  #trackOpenRequest(threadId: string, event: DomainEvent): void {
+    const key =
+      event.type === 'approval.requested'
+        ? `approval:${event.request.id}`
+        : event.type === 'user_input.requested'
+          ? `input:${event.request.id}`
+          : event.type === 'approval.resolved'
+            ? `approval:${event.id}`
+            : event.type === 'user_input.resolved'
+              ? `input:${event.id}`
+              : undefined
+    if (key === undefined) return
+    const open = this.#openRequests.get(threadId)
+    if (event.type === 'approval.requested' || event.type === 'user_input.requested') {
+      if (open) open.add(key)
+      else this.#openRequests.set(threadId, new Set([key]))
+      return
+    }
+    if (!open?.delete(key) || open.size > 0) return
+    this.#openRequests.delete(threadId)
+    // The idle window starts when the last answer is given, not when the turn ended.
+    this.#touchThreadRuntime(threadId)
+    this.#scheduleIdleRuntimePrune()
   }
 
   /** Drop per-project watch state when a project leaves the sidebar. */
@@ -5973,6 +6006,7 @@ export class Orchestrator {
       !this.#runtimeOperationCounts.has(threadId) &&
       !this.#mcpOAuthThreads.has(threadId) &&
       !this.#backgroundWorkThreads.has(threadId) &&
+      !this.#openRequests.has(threadId) &&
       !this.#activeTurns.has(threadId) &&
       !this.#startingTurns.has(threadId) &&
       !this.#turnStartBarriers.has(threadId) &&
@@ -5999,6 +6033,7 @@ export class Orchestrator {
     this.#idleRuntimeEligible.delete(threadId)
     this.#mcpStaleRuntimes.delete(threadId)
     this.#backgroundWorkThreads.delete(threadId)
+    this.#openRequests.delete(threadId)
     // The tracked stop path keeps a failed stop for shutdown to retry, and a
     // resume waits for it rather than starting a second process alongside.
     void this.#stopThreadProvider(threadId, entry.session).catch((error) =>
@@ -6022,6 +6057,7 @@ export class Orchestrator {
       this.#runtimeOperationCounts.size > 0 ||
       this.#mcpOAuthThreads.size > 0 ||
       this.#backgroundWorkThreads.size > 0 ||
+      this.#openRequests.size > 0 ||
       this.#activeTurns.size > 0 ||
       this.#startingTurns.size > 0 ||
       this.#turnStartBarriers.size > 0 ||
@@ -6228,8 +6264,9 @@ export class Orchestrator {
         this.#onCommandsChanged(thread.provider, projectPath)
       }
     })
-    // A replaced session's background work ended with its process.
+    // A replaced session's background work and requests ended with its process.
     this.#backgroundWorkThreads.delete(thread.id)
+    this.#openRequests.delete(thread.id)
     session.onBackgroundWorkChanged?.(() => {
       if (this.#threads.get(thread.id)?.session !== session) return
       if (session.hasBackgroundWork?.() === true) {

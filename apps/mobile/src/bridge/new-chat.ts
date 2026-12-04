@@ -1,4 +1,4 @@
-import type { ApprovalMode } from '@harness/contracts'
+import type { ApprovalMode, ComposerDefaults } from '@harness/contracts'
 import { catalog, projects } from '../state/app'
 import { effortFor, sourceKey, type Source } from '../state/catalog'
 import { startedSources } from './open-thread'
@@ -16,7 +16,7 @@ type Draft = {
   access: ApprovalMode
 }
 
-/** The chat about to start: where it runs and with what, remembered from the last one. */
+/** The chat about to start: where it runs and with what, following the desktop's latest setup. */
 export class NewChat {
   #draft: Draft
 
@@ -31,8 +31,32 @@ export class NewChat {
       tier: saved.serviceTier,
       access: saved.approval ?? 'ask',
     }
+    const shared = catalog.defaults.get()
+    if (shared) this.#applySharedDefaults(shared)
     projects.state.subscribe(() => this.flush())
     catalog.state.subscribe(() => this.flush())
+    catalog.defaults.subscribe(() => {
+      const defaults = catalog.defaults.get()
+      if (!defaults) return
+      this.#applySharedDefaults(defaults)
+      this.flush()
+    })
+  }
+
+  #applySharedDefaults(defaults: ComposerDefaults): void {
+    this.#draft = {
+      ...this.#draft,
+      sourceKey: sourceKey({
+        provider: defaults.provider,
+        agent: defaults.agent,
+        connectionId: defaults.connectionId,
+        accountId: defaults.accountId,
+      }),
+      model: defaults.model,
+      effort: defaults.effort,
+      tier: defaults.serviceTier,
+      access: defaults.approval,
+    }
   }
 
   open(projectPath: string | null): void {

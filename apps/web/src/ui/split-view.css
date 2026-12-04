@@ -38,6 +38,10 @@
   padding-right: 10px;
 }
 
+.shell.is-macos .split > .split__pane.is-start > .stagehead > .stagehead__drag-region {
+  right: 0;
+}
+
 .stagehead__close-pane {
   position: relative;
   z-index: 1;

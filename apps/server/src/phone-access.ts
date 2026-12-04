@@ -58,6 +58,7 @@ export const PHONE_METHODS: ReadonlySet<MethodName> = new Set<MethodName>([
   'models.list',
   'models.hidden',
   'providers.roster',
+  'composer.defaults',
   'connections.list',
   'connections.models',
   'acp.agents',

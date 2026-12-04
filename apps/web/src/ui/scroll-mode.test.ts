@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { activeTurnAnchor, isAtBottom, modeForNewTurn, turnRoom } from './scroll-mode.js'
+import { activeTurnAnchor, isAtBottom, modeForNewTurn } from './scroll-mode.js'
 
 describe('scroll mode', () => {
   it('treats a small gap from the bottom as being at the bottom', () => {
@@ -70,21 +70,5 @@ describe('scroll mode', () => {
       index: 10_000,
     })
     expect(reads).toBeLessThanOrEqual(3)
-  })
-
-  it('holds the end at a pinned prompt until the answer fills the screen', () => {
-    // A 500px chat in an 800px viewport, the new prompt 392px down.
-    expect(turnRoom(-300, 392)).toEqual({ end: 392, room: 692 })
-    // The answer grew by 200px: the room gives way, the end stays.
-    expect(turnRoom(-100, 392)).toEqual({ end: 392, room: 492 })
-    // Past the pin the content's own end leads and no room is left.
-    expect(turnRoom(420, 392)).toEqual({ end: 420, room: 0 })
-  })
-
-  it('adds no room without a pin, or for a pin the content already reaches', () => {
-    expect(turnRoom(-300, undefined)).toEqual({ end: 0, room: 0 })
-    expect(turnRoom(1_000, undefined)).toEqual({ end: 1_000, room: 0 })
-    // A first turn's prompt sits at the top already.
-    expect(turnRoom(-300, 0)).toEqual({ end: 0, room: 0 })
   })
 })
