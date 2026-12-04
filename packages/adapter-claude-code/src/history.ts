@@ -1457,8 +1457,17 @@ export function createClaudeHistorySource(
       open()
       const { size } = await stat(locator)
       open()
-      if (size < worker.fromBytes) return transcriptEvents(locator, session)
-      return readInWorker(worker.url, locator, session, workers, open)
+      const events =
+        size < worker.fromBytes
+          ? await transcriptEvents(locator, session)
+          : await readInWorker(worker.url, locator, session, workers, open)
+      // Both readers omit a lone synthetic marker. The validated file was read,
+      // but has no complete turn yet; a missing locator above is unavailable.
+      if (!events.length)
+        throw Object.assign(new Error('Saved provider chat is incomplete'), {
+          code: 'INCOMPLETE_PROVIDER_HISTORY',
+        })
+      return events
     },
     async dispose() {
       disposed = true
