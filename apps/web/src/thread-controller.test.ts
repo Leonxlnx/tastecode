@@ -1465,6 +1465,21 @@ describe('ThreadController structural events', () => {
     expect(controller.frames.getSnapshot().items.map((item) => item.id)).toEqual(['tool-0'])
   })
 
+  it('draws the other column when a listener of the first one throws', () => {
+    const frames = fakeFrames()
+    const { controller } = shown()
+    controller.show(1, 'beside')
+    controller.setCursor('beside', 0)
+    controller.columns[0].subscribe(() => {
+      throw new Error('listener failed')
+    })
+    controller.receive({ threadId: 'thread', event: step(0, 'started'), seq: 1 }, unprotected)
+    controller.receive({ threadId: 'beside', event: step(1, 'started'), seq: 1 }, unprotected)
+    expect(() => frames.run()).toThrow('listener failed')
+    expect(controller.columns[1].getSnapshot().items.map((item) => item.id)).toEqual(['tool-1'])
+    controller.suspend()
+  })
+
   it('leaves a hidden chat undrawn and unscheduled', () => {
     const frames = fakeFrames()
     const { controller, structure } = shown()

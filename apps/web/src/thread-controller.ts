@@ -626,11 +626,18 @@ export class ThreadController {
     clearTimeout(this.#hiddenDraw)
     this.#frame = undefined
     this.#hiddenDraw = undefined
+    // A listener that throws in one column must not leave the other owed with no frame asked for.
+    let failure: { error: unknown } | undefined
     for (const slot of [0, 1] as const) {
-      this.#drawOwed(slot)
-      const id = this.#shown[slot]
-      if (id !== undefined && this.#deltas.has(id)) this.columns[slot].publish(this.flush(id))
+      try {
+        this.#drawOwed(slot)
+        const id = this.#shown[slot]
+        if (id !== undefined && this.#deltas.has(id)) this.columns[slot].publish(this.flush(id))
+      } catch (error) {
+        failure ??= { error }
+      }
     }
+    if (failure) throw failure.error
   }
   suspend(): void {
     this.drawPending()
