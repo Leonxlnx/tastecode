@@ -914,6 +914,9 @@ ipcMain.on('harness:menuReady', (event) => {
 // Only the main window's own page reports them.
 ipcMain.on('harness:chatAttention', (event, report: unknown) => {
   if (!isOwnRenderer(event.sender) || event.sender !== mainWindow?.webContents) return
+  // The chats a quit stops are not news. With the window already hidden they
+  // would each announce themselves as finished or failed.
+  if (appIsQuitting) return
   chatNotifier.report(report)
   if (chatToOpen) {
     event.sender.send('harness:openChat', chatToOpen)

@@ -259,4 +259,30 @@ describe('while the app quits', () => {
     vm.runInNewContext('showMainWindow()', context)
     expect(context.createWindow).toHaveBeenCalledOnce()
   })
+
+  it('announces none of the chats the quit stops', () => {
+    const start = main.indexOf("ipcMain.on('harness:chatAttention'")
+    const source = main.slice(
+      start,
+      main.indexOf("\nipcMain.on('harness:suspendMenuShortcuts'", start),
+    )
+    let handler!: (event: { sender: unknown }, report: unknown) => void
+    const page = { send: vi.fn() }
+    const context = {
+      ipcMain: { on: (_channel: string, listener: typeof handler) => (handler = listener) },
+      isOwnRenderer: () => true,
+      mainWindow: { webContents: page },
+      chatNotifier: { report: vi.fn() },
+      chatToOpen: undefined,
+      appIsQuitting: false,
+    }
+    // Drop the handler's one type annotation so the slice runs as JavaScript.
+    vm.runInNewContext(source.replace('report: unknown', 'report'), context)
+    const report = { mode: 'needs-you-or-finished', chats: [] }
+    handler({ sender: page }, report)
+    expect(context.chatNotifier.report).toHaveBeenCalledExactlyOnceWith(report)
+    context.appIsQuitting = true
+    handler({ sender: page }, report)
+    expect(context.chatNotifier.report).toHaveBeenCalledOnce()
+  })
 })
