@@ -7,17 +7,17 @@ import type { PowerSaveBlocker } from 'electron'
 export const KEEP_AWAKE_RELEASE_GRACE_MS = 60_000
 
 /**
- * How long a running count holds the block without any status change. A
- * count stuck above zero (a page that stopped reporting, a chat wrongly shown
- * as running) must not keep the computer up for good; the next change takes
- * the block again.
+ * How long a working count holds the block without a report. A live page
+ * repeats its count every few minutes while agents work, so this only ends the
+ * block of a page that stopped reporting (hung, or its count never corrected)
+ * instead of keeping the computer up for good; the next report takes it again.
  */
 export const KEEP_AWAKE_MAX_UNCHANGED_MS = 2 * 60 * 60_000
 
 export type SleepBlocker = Pick<PowerSaveBlocker, 'start' | 'stop' | 'isStarted'>
 
 export interface KeepAwake {
-  /** The main window's page reported this many chats with a running turn. */
+  /** The main window's page reported this many chats whose agent works. */
   update(runningChats: number): void
   /** The page that reported is gone (crashed, closed or replaced): its count no longer holds. */
   pageGone(): void

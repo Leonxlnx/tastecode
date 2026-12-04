@@ -103,7 +103,21 @@ describe('keep awake', () => {
     expect(blocker.start).toHaveBeenCalledOnce()
   })
 
-  it('releases a count stuck above zero after two hours and takes it again on the next change', () => {
+  it('holds the block through one long turn while the page keeps repeating its count', () => {
+    const blocker = fakeBlocker()
+    const keepAwake = createKeepAwake(blocker)
+    keepAwake.update(1)
+    // The page repeats an unchanged count every five minutes while an agent works.
+    for (let minute = 5; minute <= 5 * 60; minute += 5) {
+      vi.advanceTimersByTime(5 * 60_000)
+      keepAwake.update(1)
+    }
+    expect(blocker.start).toHaveBeenCalledOnce()
+    expect(blocker.stop).not.toHaveBeenCalled()
+    expect(blocker.started.size).toBe(1)
+  })
+
+  it('releases the block of a page that stopped reporting for two hours and takes it again on its next report', () => {
     const blocker = fakeBlocker()
     const keepAwake = createKeepAwake(blocker)
     keepAwake.update(1)
@@ -164,11 +178,12 @@ function slice(from: string, to: string): string {
 }
 
 describe('keep awake in the desktop shell', () => {
-  it('follows the running count only from the main window page', () => {
-    let handler!: (event: { sender: unknown }, value: unknown) => void
+  it('follows the working count only from the main window page, apart from the update count', () => {
+    type Handler = (event: { sender: unknown }, value: unknown) => void
+    const handlers = new Map<string, Handler>()
     const page = {}
     const context = {
-      ipcMain: { on: (_channel: string, listener: typeof handler) => (handler = listener) },
+      ipcMain: { on: (channel: string, listener: Handler) => handlers.set(channel, listener) },
       isOwnRenderer: () => true,
       mainWindow: { webContents: page },
       parseRunningAgents,
@@ -179,13 +194,19 @@ describe('keep awake in the desktop shell', () => {
       "ipcMain.on('harness:runningAgents'",
       "\nipcMain.handle('harness:setTheme'",
     )
-    // Drop the handler's one type annotation so the slice runs as JavaScript.
-    vm.runInNewContext(handlerSource.replace('value: unknown', 'value'), context)
-    handler({ sender: page }, 2)
-    handler({ sender: page }, 'many')
-    handler({ sender: {} }, 5)
+    // Drop the handlers' type annotations so the slice runs as JavaScript.
+    vm.runInNewContext(handlerSource.replaceAll('value: unknown', 'value'), context)
+    const working = handlers.get('harness:workingAgents')!
+    working({ sender: page }, 2)
+    working({ sender: page }, 'many')
+    working({ sender: {} }, 5)
     expect(context.keepAwake.update.mock.calls).toEqual([[2]])
-    expect(context.runningAgents).toBe(2)
+    expect(context.runningAgents).toBe(0)
+
+    // Chats waiting on the user count for the update, not for the sleep block.
+    handlers.get('harness:runningAgents')!({ sender: page }, 3)
+    expect(context.runningAgents).toBe(3)
+    expect(context.keepAwake.update).toHaveBeenCalledOnce()
   })
 
   it('releases the block when the app quits', () => {

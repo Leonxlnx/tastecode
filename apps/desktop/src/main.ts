@@ -318,7 +318,7 @@ let diagnostics: LocalDiagnostics | undefined
 let appUpdater: AppUpdateController | undefined
 /** Chats with a running turn, as the main window's page last reported them. */
 let runningAgents = 0
-/** Holds off system sleep while that count is above zero. */
+/** Holds off system sleep while the page reports chats whose agent works. */
 const keepAwake = createKeepAwake(powerSaveBlocker)
 let waitingForUpdateCleanup = false
 let waitingForServerShutdown = false
@@ -1018,9 +1018,15 @@ ipcMain.handle('harness:installUpdate', (event) => {
 ipcMain.on('harness:runningAgents', (event, value: unknown) => {
   if (!isOwnRenderer(event.sender) || event.sender !== mainWindow?.webContents) return
   const count = parseRunningAgents(value)
-  if (count === undefined) return
-  runningAgents = count
-  keepAwake.update(count)
+  if (count !== undefined) runningAgents = count
+})
+
+// Chats whose agent works (not those waiting on the user), after every change
+// and repeated every few minutes while above zero.
+ipcMain.on('harness:workingAgents', (event, value: unknown) => {
+  if (!isOwnRenderer(event.sender) || event.sender !== mainWindow?.webContents) return
+  const count = parseRunningAgents(value)
+  if (count !== undefined) keepAwake.update(count)
 })
 
 ipcMain.handle('harness:setTheme', (event, preference: unknown) => {
