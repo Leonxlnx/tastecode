@@ -145,6 +145,9 @@ export function searchSessionTitles(
  * not match are skipped without touching the ranking, so the result, its
  * order and the limit are the same as a scan of the whole index. The full
  * match list is kept, not the limited result. Any other edit scans the index.
+ *
+ * A search for no terms forgets the previous query: its index and matches are
+ * no longer held, so a library replaced while the box is empty can be freed.
  */
 export function createSessionTitleSearcher(): typeof searchSessionTitles {
   let previous:
@@ -160,6 +163,7 @@ export function createSessionTitleSearcher(): typeof searchSessionTitles {
   return (entries, terms, options = {}) => {
     const projectPath = options.projectPath || undefined
     const provider = options.provider || undefined
+    if (terms.length === 0) previous = undefined
     if (terms.length === 0 || (options.limit ?? 6) <= 0) return []
     const narrows =
       previous !== undefined &&

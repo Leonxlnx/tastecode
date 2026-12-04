@@ -185,7 +185,11 @@ function SessionSearchComponent(props: {
   }, [titleIndex])
 
   const titleResults = useMemo<DisplaySearchResult[]>(() => {
-    if (!searchable) return []
+    if (!searchable) {
+      // An empty box holds on to nothing: the searcher drops the last query's index and matches.
+      searchTitles(titleIndex, [])
+      return []
+    }
     return searchTitles(titleIndex, terms, {
       ...(projectPath ? { projectPath } : {}),
       ...(provider ? { provider } : {}),
