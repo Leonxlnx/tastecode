@@ -5,11 +5,23 @@ import { ThreadFrameStore } from '../../thread-frame-store.js'
 import { emptyThread } from '../../thread-state.js'
 import type { Transport } from '../../transport.js'
 import { SubagentStatus } from '../SubagentRow.js'
-import { AgentDetail } from './AgentDetail.js'
 import { groupAgentEntries, subagentEntries, type AgentEntry } from './agents-list.js'
 import { SubagentAvatar } from './SubagentAvatar.js'
 import { WorkspaceEmptyState } from './WorkspaceEmptyState.js'
 import './workspace-agents.css'
+
+type DetailModule = typeof import('./AgentDetail.js')
+let detailModule: DetailModule | undefined
+let detailLoad: Promise<DetailModule> | undefined
+function loadDetail() {
+  return (detailLoad ??= import('./AgentDetail.js').then((module) => (detailModule = module)))
+}
+function prepareDetail() {
+  if (!detailLoad)
+    void loadDetail().catch(() => {
+      detailLoad = undefined
+    })
+}
 
 const NO_LISTED: readonly ThreadSubagent[] = []
 const noSubscription = () => () => {}
@@ -40,6 +52,7 @@ export function WorkspaceAgents(props: {
   }>()
   /** The row opened to its detail, for the chat it belongs to. */
   const [opened, setOpened] = useState<{ threadId: string; itemId: string }>()
+  const [detail, setDetail] = useState<{ module: DetailModule } | { error: unknown }>()
   const closeDetail = useCallback(() => setOpened(undefined), [])
 
   useEffect(() => {
@@ -80,7 +93,9 @@ export function WorkspaceAgents(props: {
       ? (groups.running.find((entry) => entry.itemId === opened.itemId) ??
         groups.finished.find((entry) => entry.itemId === opened.itemId))
       : undefined
-  if (openEntry) {
+  if (openEntry && detail) {
+    if ('error' in detail) throw detail.error
+    const { AgentDetail } = detail.module
     return (
       <AgentDetail
         entry={openEntry}
@@ -101,7 +116,19 @@ export function WorkspaceAgents(props: {
       />
     )
   }
-  const open = (itemId: string) => setOpened({ threadId, itemId })
+  const open = (itemId: string) => {
+    setOpened({ threadId, itemId })
+    if (detail) return
+    if (detailModule) {
+      setDetail({ module: detailModule })
+      return
+    }
+    // Keep the list available until the selected row can show its detail.
+    void loadDetail().then(
+      (module) => setDetail({ module }),
+      (error: unknown) => setDetail({ error }),
+    )
+  }
   return (
     <div className="workspace-agents">
       <AgentGroup
@@ -169,6 +196,8 @@ function AgentRow({ entry, onOpen }: { entry: AgentEntry; onOpen: (itemId: strin
       type="button"
       className="agents-row"
       data-state={subagent.state}
+      onFocus={prepareDetail}
+      onPointerEnter={prepareDetail}
       onClick={() => onOpen(entry.itemId)}
     >
       <span className="agents-row__lead" aria-hidden>
