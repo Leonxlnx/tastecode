@@ -1,9 +1,10 @@
-import { execFile } from 'node:child_process'
+import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { lstat, mkdtemp, rm, stat, utimes } from 'node:fs/promises'
 import { createReadStream, createWriteStream, realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
+import { StringDecoder } from 'node:string_decoder'
 import { promisify } from 'node:util'
 import { indexTrustsWorkingTree } from './checkpoint-index.js'
 import { canonicalCheckoutRoot } from './checkout-access.js'
@@ -579,16 +580,33 @@ export async function changedSince(repoPath: string, commit: string): Promise<st
   return out.split('\0').filter(Boolean)
 }
 
+/** A patch longer than its caller's limit, of which only the length was kept. */
+export type OversizedPatch = { length: number }
+
 /**
  * How `files` (relative to `repoPath`) changed since a snapshot, as one patch
  * with paths relative to `repoPath`, the form provider turn diffs have. Empty
- * when they did not change; undefined when git cannot say.
+ * when they did not change; undefined when git cannot say. A patch longer than
+ * `maxChars` UTF-16 code units is not kept, only counted: binary hunks of a
+ * large checkout would otherwise sit in memory whole just to be measured.
  */
 export async function patchSince(
   repoPath: string,
   commit: string,
   files: readonly string[],
-): Promise<string | undefined> {
+): Promise<string | undefined>
+export async function patchSince(
+  repoPath: string,
+  commit: string,
+  files: readonly string[],
+  maxChars: number,
+): Promise<string | OversizedPatch | undefined>
+export async function patchSince(
+  repoPath: string,
+  commit: string,
+  files: readonly string[],
+  maxChars = Infinity,
+): Promise<string | OversizedPatch | undefined> {
   assertCommit(commit)
   if (files.length === 0) return ''
   const now = await takeSnapshot(repoPath)
@@ -596,7 +614,7 @@ export async function patchSince(
   const root = canonicalCheckoutRoot(repoPath)
   const scope = path.relative(root, realpathSync(repoPath))
   const posix = (value: string) => value.split(path.sep).join('/')
-  const out = await git(
+  const out = await gitWithin(
     root,
     [
       'diff',
@@ -614,10 +632,10 @@ export async function patchSince(
       '--',
       ...files.map((file) => `:(literal)${posix(path.join(scope, file))}`),
     ],
-    // A binary hunk ends in an empty line; trimmed, git apply calls the patch corrupt.
-    { untrimmed: true },
+    maxChars,
   )
-  if (out === undefined) return undefined
+  if (out === undefined || typeof out !== 'string') return out
+  // A binary hunk ends in an empty line; trimmed, git apply calls the patch corrupt.
   return out.trim() === '' ? '' : out
 }
 
@@ -769,6 +787,69 @@ const GIT_TIMEOUT_MS = 20_000
 // Path lists after an agent generated thousands of files outgrow Node's 1 MiB
 // default, and the failed call would make undo unavailable.
 const GIT_MAX_BUFFER = 256 * 1024 * 1024
+
+/**
+ * `git` untrimmed, keeping at most `maxChars` of its output. Longer output is
+ * only counted while git runs. Fails where `git` would: on a nonzero exit, the
+ * timeout, or output past the same buffer limit, counted the same way.
+ */
+function gitWithin(
+  cwd: string,
+  args: string[],
+  maxChars: number,
+): Promise<string | OversizedPatch | undefined> {
+  return new Promise((resolve) => {
+    let child: ChildProcess
+    try {
+      child = spawn('git', args, { cwd, windowsHide: true })
+    } catch {
+      resolve(undefined)
+      return
+    }
+    const decoder = new StringDecoder('utf8')
+    let text = ''
+    let length = 0
+    let failed = false
+    const fail = () => {
+      failed = true
+      child.kill()
+    }
+    const timer = setTimeout(fail, GIT_TIMEOUT_MS)
+    const keep = (part: string) => {
+      length += part.length
+      text = length <= maxChars ? text + part : ''
+    }
+    let stdoutBytes = 0
+    child.stdout!.on('data', (chunk: Buffer) => {
+      const part = decoder.write(chunk)
+      stdoutBytes += Buffer.byteLength(part)
+      if (stdoutBytes > GIT_MAX_BUFFER) fail()
+      else if (!failed) keep(part)
+    })
+    let stderrBytes = 0
+    child.stderr!.setEncoding('utf8')
+    child.stderr!.on('data', (part: string) => {
+      stderrBytes += Buffer.byteLength(part)
+      if (stderrBytes > GIT_MAX_BUFFER) fail()
+    })
+    child.on('error', () => {
+      fail()
+      clearTimeout(timer)
+      resolve(undefined)
+    })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      const rest = decoder.end()
+      stdoutBytes += Buffer.byteLength(rest)
+      if (failed || code !== 0 || stdoutBytes > GIT_MAX_BUFFER) {
+        resolve(undefined)
+        return
+      }
+      keep(rest)
+      resolve(length > maxChars ? { length } : text)
+    })
+  })
+}
 
 async function git(
   cwd: string,

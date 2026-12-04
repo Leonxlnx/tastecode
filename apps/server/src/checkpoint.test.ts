@@ -12,6 +12,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs'
+import { randomBytes } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import * as fsPromises from 'node:fs/promises'
@@ -201,6 +202,35 @@ describe('patchSince', () => {
       input: patch,
       windowsHide: true,
     })
+  })
+
+  it('keeps only the length of a patch longer than the limit', async () => {
+    const before = await takeSnapshot(repo)
+    // Random bytes do not compress: the binary hunk is about 1.25 times the file.
+    writeFileSync(path.join(repo, 'image.bin'), randomBytes(256 * 1024))
+    write('tracked.txt', 'grün 🌱\n'.repeat(2_000))
+    const files = ['tracked.txt', 'image.bin']
+    const whole = (await patchSince(repo, before.commit, files))!
+
+    expect(await patchSince(repo, before.commit, files, 1_000)).toEqual({ length: whole.length })
+    expect(await patchSince(repo, before.commit, files, whole.length - 1)).toEqual({
+      length: whole.length,
+    })
+  })
+
+  it('gives a patch that fits the limit exactly as it is without one', async () => {
+    const before = await takeSnapshot(repo)
+    write('tracked.txt', 'grün 🌱\n'.repeat(2_000))
+    // Last in the patch, so the patch ends in the binary hunk's empty line.
+    writeFileSync(path.join(repo, 'z.bin'), Buffer.from([0, 1, 2, 255, 254, 0, 9, 10, 0, 7]))
+    const files = ['tracked.txt', 'z.bin']
+    const whole = (await patchSince(repo, before.commit, files))!
+
+    expect(whole).toContain('GIT binary patch')
+    expect(whole.endsWith('\n\n')).toBe(true)
+    expect(await patchSince(repo, before.commit, files, whole.length)).toBe(whole)
+    expect(await patchSince(repo, before.commit, ['missing.txt'], 1_000)).toBe('')
+    expect(await patchSince(repo, '0'.repeat(40), files, 1_000)).toBeUndefined()
   })
 })
 

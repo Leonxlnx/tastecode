@@ -4486,9 +4486,14 @@ export class Orchestrator {
     files: string[],
   ): Promise<void> {
     try {
-      const diff = await patchSince(start.repoPath, start.commit, files)
+      const diff = await patchSince(
+        start.repoPath,
+        start.commit,
+        files,
+        MAX_CHECKPOINT_TURN_DIFF_CHARS,
+      )
       if (!diff) return
-      if (diff.length > MAX_CHECKPOINT_TURN_DIFF_CHARS) {
+      if (typeof diff !== 'string') {
         this.#onLog(`Turn diff from checkpoint left out: ${diff.length} characters`)
         return
       }

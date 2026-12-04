@@ -10,6 +10,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import { randomBytes } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import {
@@ -8199,6 +8200,31 @@ describe('rolling a session back', () => {
     await orchestrator.undoTurnChanges(thread.id, 'turn-1', diff)
     expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('original\n')
     expect(existsSync(path.join(repo, 'added.txt'))).toBe(false)
+    await orchestrator.disposeAll()
+  })
+
+  it('leaves a turn diff built from its checkpoint out when it outgrows the limit', async () => {
+    const { orchestrator, sessions, store, logs } = harness()
+    const thread = await orchestrator.startThread('claude-code', repo)
+    sessions[0]!.turnIds.push('turn-1')
+    await orchestrator.sendTurn(thread.id, 'add a large binary')
+    sessions[0]!.emit(turnStarted(thread.id, 'turn-1'))
+    // Random bytes do not compress: a binary hunk of over four million characters.
+    writeFileSync(path.join(repo, 'large.bin'), randomBytes(3_600_000))
+    sessions[0]!.emit(fileEdit('large.bin', 'turn-1'))
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
+
+    await vi.waitFor(
+      () => expect(logs.some((line) => line.startsWith('Turn diff from checkpoint'))).toBe(true),
+      { timeout: 15_000 },
+    )
+    const line = logs.find((entry) => entry.startsWith('Turn diff from checkpoint'))!
+    const length = Number(/left out: (\d+) characters$/.exec(line)?.[1])
+    expect(length).toBeGreaterThan(4 * 1024 * 1024)
+    const start = orchestrator.checkpoints(thread.id)[0]!.commit
+    const whole = await checkpoint.patchSince(repo, start, ['large.bin'])
+    expect(length).toBe(whole!.length)
+    expect(store.turnDiff(thread.id, 'turn-1')).toBeUndefined()
     await orchestrator.disposeAll()
   })
 
