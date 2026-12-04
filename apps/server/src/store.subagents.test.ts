@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { DomainEvent } from '@harness/contracts'
 import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
-import { RESTART_SUMMARY, type StoredSubagentRun } from './subagent-runs.js'
+import { RESTART_SUMMARY, SubagentRunTable, type StoredSubagentRun } from './subagent-runs.js'
 
 const message = (text: string): DomainEvent => ({
   type: 'item.completed',
@@ -177,7 +177,7 @@ describe('sub-agent chats in the store', () => {
       const plan = raw
         .prepare(
           `EXPLAIN QUERY PLAN SELECT * FROM subagent_runs
-           WHERE state IN ('waiting_for_approval', 'running') ORDER BY created_at`,
+           WHERE state IN ('waiting_for_approval', 'running') ORDER BY created_at, rowid`,
         )
         .all() as Array<{ detail: string }>
       const details = plan.map((row) => row.detail).join('\n')
@@ -215,6 +215,41 @@ describe('sub-agent chats in the store', () => {
     ])
     expect(store.subagents.get('subagent-done')?.state).toBe('completed')
     store.close()
+  })
+
+  it('keeps insertion order on equal times without the unfinished-runs index', () => {
+    // As when the optional index could not be built, and another index on state is
+    // there: its two state ranges come back state by state unless rowid breaks ties.
+    const db = new DatabaseSync(':memory:')
+    try {
+      const runs = new SubagentRunTable(db)
+      db.exec(`DROP INDEX IF EXISTS subagent_runs_unfinished;
+        CREATE INDEX runs_by_state ON subagent_runs (state, created_at)`)
+      const add = (shortId: string, createdAt: number, state: StoredSubagentRun['state']) =>
+        runs.add(
+          run({
+            itemId: `subagent-${shortId}`,
+            shortId,
+            threadId: undefined,
+            state,
+            createdAt,
+            snapshot: { id: shortId, state: 'running' },
+          }),
+        )
+      add('late', 20, 'running')
+      add('tie-b', 10, 'waiting_for_approval')
+      add('done', 1, 'completed')
+      add('tie-a', 10, 'running')
+      add('early', 5, 'running')
+      expect(runs.interruptUnfinished(99).map((entry) => entry.shortId)).toEqual([
+        'early',
+        'tie-b',
+        'tie-a',
+        'late',
+      ])
+    } finally {
+      db.close()
+    }
   })
 
   it('shows unfinished runs as interrupted on their parent after a restart', () => {

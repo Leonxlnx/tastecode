@@ -387,6 +387,9 @@ const OPTIONAL_INDEXES = [
     WHERE owner_thread_id IS NOT NULL`,
   'subagent_runs_by_parent ON subagent_runs (parent_thread_id, created_at)',
   'subagent_runs_by_thread ON subagent_runs (thread_id) WHERE thread_id IS NOT NULL',
+  // Only unfinished runs, so restart recovery reads none of the finished ones.
+  `subagent_runs_unfinished ON subagent_runs (created_at)
+    WHERE state IN ('waiting_for_approval', 'running')`,
 ]
 
 const SESSION_SEARCH_TABLE = `

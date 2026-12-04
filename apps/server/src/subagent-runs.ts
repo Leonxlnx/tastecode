@@ -97,9 +97,6 @@ CREATE TABLE IF NOT EXISTS subagent_runs (
   follow_up        TEXT,
   UNIQUE (parent_thread_id, short_id)
 );
--- Only unfinished runs, so restart recovery reads none of the finished ones.
-CREATE INDEX IF NOT EXISTS subagent_runs_unfinished
-  ON subagent_runs (created_at) WHERE state IN ('waiting_for_approval', 'running');
 `
 
 const STATES = new Set<string>([
@@ -228,7 +225,7 @@ export class SubagentRunTable {
     const rows = this.#db
       .prepare(
         `SELECT * FROM subagent_runs WHERE state IN ('waiting_for_approval', 'running')
-         ORDER BY created_at`,
+         ORDER BY created_at, rowid`,
       )
       .all() as RunRow[]
     const settled: StoredSubagentRun[] = []

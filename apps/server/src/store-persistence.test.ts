@@ -108,6 +108,33 @@ describe('opening a database without room for new indexes', () => {
     }
   })
 
+  it('opens without room for the unfinished sub-agent runs index and builds it later', () => {
+    const location = missingIndexes(['subagent_runs_unfinished'])
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const exists = (db: DatabaseSync) =>
+      db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = ?")
+        .get('subagent_runs_unfinished') !== undefined
+    try {
+      withPageLimit(location, (opened, db) => {
+        expect(opened.history('thread').map(({ event }) => event)).toEqual([message('saved reply')])
+        expect(opened.subagents.interruptUnfinished(1)).toEqual([])
+        expect(exists(db)).toBe(false)
+        expect(warn).toHaveBeenCalledTimes(1)
+      })
+      const reopened = new Store(location)
+      stores.push(reopened)
+      const inspect = new DatabaseSync(location)
+      try {
+        expect(exists(inspect)).toBe(true)
+      } finally {
+        inspect.close()
+      }
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('requires the unique queued submission index even when the database cannot grow', () => {
     const location = missingIndexes(['queued_turn_submission_id'])
     expect(() => withPageLimit(location, () => {})).toThrow(
