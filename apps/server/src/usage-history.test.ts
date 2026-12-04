@@ -1447,6 +1447,39 @@ describe('usage history of provider accounts', () => {
     }
   })
 
+  it('still scans when the copy boundaries cannot be read', async () => {
+    const root = temporaryDirectory()
+    const project = path.join(root, 'claude', 'projects', 'example')
+    mkdirSync(project, { recursive: true })
+    const sessionId = '20eeed6d-2b47-4791-af24-d190603cca31'
+    writeJsonLines(path.join(project, `${sessionId}.jsonl`), [
+      claudeAssistantRecord({
+        sessionId,
+        id: 'first',
+        input: 100,
+        output: 0,
+        model: 'claude-sonnet-4-5',
+      }),
+    ])
+    const service = usageService({
+      cacheFile: path.join(root, 'usage.json'),
+      sourceRoots: { 'claude-code': path.dirname(project), codex: path.join(root, 'missing') },
+      // A damaged row, or a database that is closing.
+      copyIndex: {
+        usageLogCopies: () => {
+          throw new SyntaxError('Unexpected end of JSON input')
+        },
+        forgetUsageLogCopy: () => {},
+      },
+      now: () => new Date('2026-08-08T12:00:00Z'),
+    })
+    try {
+      expect((await settledHistory(service, '7d')).totals.processedTokens).toBe(100)
+    } finally {
+      service.dispose()
+    }
+  })
+
   it("reads every account's own folder beside the default one", async () => {
     const root = temporaryDirectory()
     const codexRoot = path.join(root, 'codex', 'sessions')

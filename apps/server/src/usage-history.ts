@@ -410,9 +410,10 @@ export class UsageHistoryService {
     const base = this.#cache ?? emptyUsageCache()
     // The worker gets fingerprints only; the entries stay here instead of being
     // re-read from disk by the worker and cloned back after every scan.
+    const copies = this.#copies()
     const request: UsageScanRequest = {
       sources: this.#roots(),
-      ...(this.#copyIndex ? { copies: this.#copyIndex.usageLogCopies() } : {}),
+      ...(copies ? { copies } : {}),
       indexed: base.files.map((file) => ({
         path: file.path,
         provider: file.provider,
@@ -479,6 +480,16 @@ export class UsageHistoryService {
       return [{ provider, accountId, root: source.root(home) }]
     })
     return [...this.#sourceRoots, ...accountRoots].filter((root) => providerOffered(root.provider))
+  }
+
+  /** Copy boundaries for a scan. Without them a moved transcript counts twice, as before. */
+  #copies(): StoredUsageLogCopy[] | undefined {
+    try {
+      return this.#copyIndex?.usageLogCopies()
+    } catch {
+      // A damaged row or a closing database must not fail the Usage page.
+      return undefined
+    }
   }
 
   /**
