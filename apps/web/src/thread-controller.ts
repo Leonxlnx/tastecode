@@ -37,6 +37,7 @@ import {
   saveComposerDrafts,
   type ComposerDraft,
 } from './composer-drafts.js'
+import { ComposerDraftSlots } from './composer-draft-slots.js'
 
 export type RecoverableDraft = { text: string; attachments: string[] }
 export type PendingSubmission = RecoverableDraft & {
@@ -65,6 +66,8 @@ export type DraftCompanion = {
   undo(): void
 }
 const DRAFT_SAVE_DELAY_MS = 300
+/** A hidden window draws no frames; a structural change held for one is drawn after this. */
+const HIDDEN_DRAW_DELAY_MS = 50
 const BACKGROUND_COMPACTION_CHECK_CHARACTERS = 64 * 1024
 /** Whole turns in the first page of a cold open; older turns load on demand. */
 export const NEWEST_HISTORY_TURNS = 10
@@ -114,16 +117,32 @@ export class ThreadController {
   /** The chat the focused column showed before its current one; kept for switching back. */
   #previousId: string | undefined
   #frame: number | undefined
+  #hiddenDraw: ReturnType<typeof setTimeout> | undefined
+  /** Per column: the chat whose reduced events the next frame still has to draw. */
+  #owed: [string | undefined, string | undefined] = [undefined, undefined]
+  /** Per column: its publish count when the chat was owed; anything drawn since already shows it. */
+  #owedSince: [number, number] = [0, 0]
   #recoveryRevision = 0
   #partialThreadIds = { has: (id: string) => !this.#sequences.has(id) }
   draftOwner = NEW_CHAT_DRAFT_KEY
 
   constructor(
     private transport: Transport,
-    private draftStorage?: DraftStorage,
+    private draftStorage?: DraftStorage | ComposerDraftSlots,
   ) {
-    this.#drafts = parseComposerDrafts(draftStorage?.read() ?? null)
-    this.#storedDrafts = new Map(this.#drafts)
+    if (draftStorage instanceof ComposerDraftSlots) {
+      this.#drafts = draftStorage.read()
+      this.#storedDrafts = new Map()
+      // The slots learn a moment after the read which of them this window owns. What was
+      // edited meanwhile, or read from the old shared key, is saved then.
+      draftStorage.whenReady(() => this.#writeDrafts())
+    } else {
+      this.#drafts = parseComposerDrafts(draftStorage?.read() ?? null)
+      this.#storedDrafts = new Map(this.#drafts)
+    }
+    // An answer sent after an event must find that event drawn, as it did when
+    // every structural event was published on arrival.
+    transport.beforeAnswer?.(() => this.drawPending())
   }
 
   /** The focused column's frame store. */
@@ -135,6 +154,7 @@ export class ThreadController {
   }
   /** Show `id` in the focused column. */
   activate(id: string | undefined): void {
+    this.drawPending()
     const left = this.#shown[this.#focused]
     if (left !== undefined && left !== id) this.#previousId = left
     this.#shown[this.#focused] = id
@@ -150,6 +170,7 @@ export class ThreadController {
    * nobody left anything, so the chat kept for switching back stays kept.
    */
   replaceId(from: string, to: string): void {
+    this.drawPending()
     if (this.#shown[0] === from) this.#shown[0] = to
     if (this.#shown[1] === from) this.#shown[1] = to
     if (this.#previousId === from) this.#previousId = to
@@ -166,6 +187,7 @@ export class ThreadController {
   }
   /** Show `id` in a column and publish what is cached for it there. */
   show(slot: PaneSlot, id: string | undefined): void {
+    this.drawPending()
     this.#shown[slot] = id
     this.#syncVisible()
     if (id === undefined) {
@@ -297,6 +319,13 @@ export class ThreadController {
     joinComposerDraft(this.#drafts, from, to)
     this.#saveDraftsSoon()
   }
+  /**
+   * Lets the draft slots take ownership. For the mounted app only: a controller React
+   * built and discarded in a doubled render must not hold a window's locks.
+   */
+  claimDrafts(): void {
+    if (this.draftStorage instanceof ComposerDraftSlots) this.draftStorage.claim()
+  }
   flushDrafts(): void {
     if (this.#draftSave === undefined) return
     clearTimeout(this.#draftSave)
@@ -313,6 +342,10 @@ export class ThreadController {
   #writeDrafts(): void {
     const storage = this.draftStorage
     if (!storage) return
+    if (storage instanceof ComposerDraftSlots) {
+      this.#writeDraftSlots(storage)
+      return
+    }
     const write = (drafts: string | undefined) => storage.write(drafts)
     const companion = this.#draftCompanion
     if (companion?.write()) {
@@ -337,6 +370,28 @@ export class ThreadController {
       : this.#drafts
     const saved = saveComposerDrafts(drafts, this.#storedDrafts, write)
     if (saved) this.#storedDrafts = saved
+  }
+  #writeDraftSlots(slots: ComposerDraftSlots): void {
+    // Until the slots know what this window owns, nothing can be written; they call back.
+    if (!slots.ready) {
+      slots.claim()
+      return
+    }
+    const companion = this.#draftCompanion
+    if (!companion) {
+      slots.save(this.#drafts)
+      return
+    }
+    const keeps = (key: string) => companion.keeps(key)
+    if (!companion.write()) {
+      // Disk stays at the last pair that matched: its drafts are left as stored.
+      slots.save(this.#drafts, undefined, keeps)
+      return
+    }
+    // Its drafts are saved all or none, and the others either way. One oversized draft
+    // among them takes the value back with it; the next save tries the pair again.
+    if (slots.save(this.#drafts, keeps)) this.#draftCompanion = undefined
+    else companion.undo()
   }
   #saveDraftsSoon(): void {
     if (!this.draftStorage) return
@@ -476,6 +531,7 @@ export class ThreadController {
       this.#historyBases.set(id, { state: emptyThread, sequence: undefined })
   }
   forget(id: string): void {
+    this.drawPending()
     if (this.#previousId === id) this.#previousId = undefined
     this.#states.delete(id)
     this.#sequences.delete(id)
@@ -536,7 +592,7 @@ export class ThreadController {
         ? appendThreadDelta(pending, event, cursor)
         : appendBackgroundThreadDelta(pending, event, cursor)
       this.#deltas.set(id, next)
-      if (visible) this.#frame ??= requestAnimationFrame(this.#drawColumns)
+      if (visible) this.#frame ??= requestAnimationFrame(this.#drawFrame)
       else if (shouldDrainBackgroundDeltas(next)) this.flush(id, () => isProtected(id))
       return
     }
@@ -555,15 +611,15 @@ export class ThreadController {
       event.item.role === 'user'
     )
       this.forgetSubmission(id, event.item.id)
-    const store = this.storeFor(id)
-    if (store) {
-      // The frame may still owe the other column its streamed text.
-      const other = id === this.#activeId ? this.#besideId : this.#activeId
-      if (this.#frame !== undefined && (other === undefined || !this.#deltas.has(other))) {
-        cancelAnimationFrame(this.#frame)
-        this.#frame = undefined
-      }
-      store.publish(next)
+    const slot = id === this.#shown[0] ? 0 : id === this.#shown[1] ? 1 : undefined
+    if (slot !== undefined) {
+      // A burst of tool steps is two structural events a step. Drawing each on
+      // arrival rendered App and the transcript once per event; the state above
+      // is current at once, and the columns draw it with the next frame.
+      this.#owed[slot] = id
+      this.#owedSince[slot] = this.columns[slot].publishes
+      this.#frame ??= requestAnimationFrame(this.#drawFrame)
+      this.#hiddenDraw ??= setTimeout(this.#drawHidden, HIDDEN_DRAW_DELAY_MS)
     } else if (event.type === 'item.started' || event.type === 'item.completed') {
       // Completed tool payloads can be large even when all their deltas were
       // dropped from a partial background transcript. Bound those stores too.
@@ -571,15 +627,62 @@ export class ThreadController {
     }
     return next
   }
-  /** One animation frame draws every visible column that has streamed text waiting. */
-  #drawColumns = (): void => {
+  /**
+   * Draw the structural changes the next frame still owes, now. For whoever
+   * reads a column store, or sets state that must agree with it, in the same
+   * task as an event. Streamed text keeps waiting for its frame.
+   */
+  drawPending(): void {
+    if (this.#owed[0] === undefined && this.#owed[1] === undefined) return
+    this.#drawOwed(0)
+    this.#drawOwed(1)
+    clearTimeout(this.#hiddenDraw)
+    this.#hiddenDraw = undefined
+    if (this.#frame === undefined) return
+    for (const id of this.#shown) if (id !== undefined && this.#deltas.has(id)) return
+    cancelAnimationFrame(this.#frame)
     this.#frame = undefined
+  }
+  #drawOwed(slot: PaneSlot): void {
+    const id = this.#owed[slot]
+    if (id === undefined) return
+    this.#owed[slot] = undefined
+    const store = this.columns[slot]
+    // A publish since then drew a state that already held the events, or blanked
+    // the column on purpose; a chat forgotten since has nothing left to draw.
+    if (store.publishes !== this.#owedSince[slot] || !this.#states.has(id)) return
+    store.publish(this.flush(id))
+  }
+  #drawFrame = (): void => {
+    this.#frame = undefined
+    this.#drawColumns()
+  }
+  #drawHidden = (): void => {
+    this.#hiddenDraw = undefined
+    this.#drawColumns()
+  }
+  /** One animation frame draws every visible column that has events or streamed text waiting. */
+  #drawColumns(): void {
+    // Whichever of the frame and the hidden-window timer comes first draws; the other is dropped.
+    if (this.#frame !== undefined) cancelAnimationFrame(this.#frame)
+    clearTimeout(this.#hiddenDraw)
+    this.#frame = undefined
+    this.#hiddenDraw = undefined
+    // A listener that throws in one column must not leave the other owed with no frame asked for.
+    let failure: { error: unknown } | undefined
     for (const slot of [0, 1] as const) {
-      const id = this.#shown[slot]
-      if (id !== undefined && this.#deltas.has(id)) this.columns[slot].publish(this.flush(id))
+      try {
+        this.#drawOwed(slot)
+        const id = this.#shown[slot]
+        if (id !== undefined && this.#deltas.has(id)) this.columns[slot].publish(this.flush(id))
+      } catch (error) {
+        failure ??= { error }
+      }
     }
+    if (failure) throw failure.error
   }
   suspend(): void {
+    this.drawPending()
     if (this.#frame !== undefined) cancelAnimationFrame(this.#frame)
     this.#frame = undefined
     for (const id of this.#deltas.keys()) this.flush(id)

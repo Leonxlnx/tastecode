@@ -23,6 +23,7 @@ import { IndeterminateRequestError, type ConnectionState, type Transport } from 
 import { resetInstalls } from './provider-install.js'
 import { PROVIDER_RECHECK_INTERVAL_MS } from './provider-recheck.js'
 import { providerUpdatesStore } from './provider-updates.js'
+import { FakeDraftLocks } from './test-draft-storage.js'
 import { mockKeyboardModifierState } from './test-keyboard.js'
 import { NEWEST_HISTORY_TURNS, ThreadController } from './thread-controller.js'
 import { MAX_INACTIVE_THREAD_CHARACTERS, MAX_INACTIVE_THREAD_STATES } from './thread-state-cache.js'
@@ -1585,6 +1586,82 @@ describe('web client', () => {
     expect(JSON.parse(localStorage.getItem('harness.composerDrafts.v1')!)).toEqual({
       'new-chat': { text: 'Half', attachments: [], resources: [] },
     })
+  })
+
+  it('keeps each draft in a slot of its own where Web Locks exist', async () => {
+    const locks = new FakeDraftLocks()
+    const slots = () =>
+      Object.fromEntries(
+        Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)!)
+          .filter((key) => key.startsWith('harness.composerDrafts.v2/'))
+          .map((key) => [
+            key.slice(key.lastIndexOf('/') + 1),
+            (JSON.parse(localStorage.getItem(key)!) as { draft: unknown }).draft,
+          ]),
+      )
+    const composer = () => screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    localStorage.setItem(
+      'harness.composerDrafts.v1',
+      JSON.stringify({
+        'new-chat': { text: 'From the shared key', attachments: [], resources: [] },
+      }),
+    )
+    try {
+      const firstWindow = locks.window()
+      Object.defineProperty(navigator, 'locks', { configurable: true, value: firstWindow })
+      const first = render(<App />)
+      await screen.findByRole('button', { name: /^New session,/ })
+      // The shared key is shown at once and moved into a slot without an edit.
+      expect(composer().value).toBe('From the shared key')
+      await waitFor(() => expect(localStorage.getItem('harness.composerDrafts.v1')).toBeNull())
+      expect(slots()).toEqual({
+        'new-chat': { text: 'From the shared key', attachments: [], resources: [] },
+      })
+
+      fireEvent.change(composer(), { target: { value: 'Half' } })
+      window.dispatchEvent(new Event('pagehide'))
+      expect(slots()).toEqual({ 'new-chat': { text: 'Half', attachments: [], resources: [] } })
+      expect(localStorage.getItem('harness.composerDrafts.v1')).toBeNull()
+      first.unmount()
+      firstWindow.close()
+
+      Object.defineProperty(navigator, 'locks', { configurable: true, value: locks.window() })
+      render(<App />)
+      await screen.findByRole('button', { name: /^New session,/ })
+      expect(composer().value).toBe('Half')
+    } finally {
+      Reflect.deleteProperty(navigator, 'locks')
+    }
+  })
+
+  it('flushes the latest draft on pagehide after the owner lock times out', async () => {
+    const key = 'harness.composerDrafts.v2/previous/new-chat'
+    localStorage.setItem(
+      key,
+      JSON.stringify({ savedAt: 1, draft: { text: 'saved', attachments: [], resources: [] } }),
+    )
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: { request: () => new Promise(() => undefined) },
+    })
+    vi.useFakeTimers()
+    try {
+      render(<App />)
+      const composer = screen.getByPlaceholderText('Do anything')
+      fireEvent.change(composer, { target: { value: 'typed while waiting' } })
+      const savedText = () =>
+        (JSON.parse(localStorage.getItem(key)!) as { draft: { text: string } }).draft.text
+      await act(() => vi.advanceTimersByTimeAsync(2_000))
+      expect(savedText()).toBe('typed while waiting')
+
+      fireEvent.change(composer, { target: { value: 'typed before closing' } })
+      expect(savedText()).toBe('typed while waiting')
+      window.dispatchEvent(new Event('pagehide'))
+      expect(savedText()).toBe('typed before closing')
+    } finally {
+      vi.useRealTimers()
+      Reflect.deleteProperty(navigator, 'locks')
+    }
   })
 
   it('saves a draft typed while the chat starts under the real chat only', async () => {
@@ -14850,6 +14927,8 @@ describe('live sessions', () => {
         createdAt: 0,
       },
     })
+    // The started row is drawn with its own frame; the text below asks for the next one.
+    await drawnFrame()
     const frames: FrameRequestCallback[] = []
     const requestFrame = vi
       .spyOn(window, 'requestAnimationFrame')
@@ -15355,7 +15434,7 @@ describe('live sessions', () => {
     expect(document.activeElement).toBe(inboxSearch)
   })
 
-  it('flushes pending deltas before a completion event', async () => {
+  it('draws pending deltas and the completion behind them in one frame', async () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: /^New session,/ }))
     await screen.findByTestId('thread')
@@ -15375,7 +15454,12 @@ describe('live sessions', () => {
         createdAt: 0,
       },
     })
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
+    await drawnFrame()
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      frames.push(callback)
+      return frames.length
+    })
 
     emitThreadEvent('untouched-thread', {
       type: 'item.delta',
@@ -15395,7 +15479,58 @@ describe('live sessions', () => {
       },
     })
 
+    expect(frames).toHaveLength(1)
+    expect(screen.getByTestId('thread').textContent).not.toContain('Hello')
+    act(() => frames[0]?.(16))
     expect(screen.getByTestId('thread').textContent).toContain('Hello')
+  })
+
+  it('draws rows with the next frame, and at once with an event that changes the chat status', async () => {
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: /^New session,/ }))
+    await screen.findByTestId('thread')
+    emitThreadEvent('untouched-thread', {
+      type: 'turn.started',
+      turn: { id: 'turn-1', threadId: 'untouched-thread', status: 'running', createdAt: 0 },
+    })
+    await drawnFrame()
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      frames.push(callback)
+      return frames.length
+    })
+    const say = (id: string, text: string) =>
+      emitThreadEvent('untouched-thread', {
+        type: 'item.completed',
+        item: {
+          id,
+          turnId: 'turn-1',
+          type: 'message',
+          role: 'assistant',
+          status: 'completed',
+          text,
+          createdAt: 0,
+        },
+      })
+    const shown = () => screen.getByTestId('thread').textContent
+
+    say('item-1', 'Step one')
+    say('item-2', 'Step two')
+    expect(shown()).not.toContain('Step one')
+    expect(frames).toHaveLength(1)
+    act(() => frames[0]?.(16))
+    expect(shown()).toContain('Step one')
+    expect(shown()).toContain('Step two')
+
+    // The sidebar status and the transcript change in the same render.
+    say('item-3', 'Step three')
+    expect(shown()).not.toContain('Step three')
+    emitThreadEvent('untouched-thread', {
+      type: 'turn.completed',
+      turnId: 'turn-1',
+      status: 'completed',
+    })
+    expect(shown()).toContain('Step three')
   })
 
   it('does not replay a pending delta twice when history finishes loading', async () => {
@@ -15825,6 +15960,11 @@ function finishQueueAnimations() {
   )) {
     fireEvent.animationEnd(row)
   }
+}
+
+/** Lets the frame that draws the events sent so far run. */
+async function drawnFrame() {
+  await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
 }
 
 function emitThreadEvent(threadId: string, event: DomainEvent, seq?: number) {

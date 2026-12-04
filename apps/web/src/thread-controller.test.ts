@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DomainEvent, ResultOf } from '@harness/contracts'
 import { NEWEST_HISTORY_TURNS, OLDER_HISTORY_TURNS, ThreadController } from './thread-controller.js'
 import { TestTransport } from './test-transport.js'
+import { ComposerDraftSlots, openComposerDraftSlots } from './composer-draft-slots.js'
+import { FakeDraftLocks, FakeDraftStorage } from './test-draft-storage.js'
 import { emptyThread, reduce, threadItems } from './thread-store.js'
 import { MAX_INACTIVE_THREAD_CHARACTERS, MAX_INACTIVE_THREAD_STATES } from './thread-state-cache.js'
 
@@ -88,7 +90,7 @@ describe('ThreadController lifecycle owner', () => {
     },
   )
 
-  it('batches live text in one frame and flushes before a turn boundary', () => {
+  it('batches live text in one frame and draws a turn boundary behind it', () => {
     const frames: FrameRequestCallback[] = []
     vi.stubGlobal(
       'requestAnimationFrame',
@@ -118,8 +120,15 @@ describe('ThreadController lifecycle owner', () => {
       },
       unprotected,
     )
-    expect(threadItems(controller.frames.getSnapshot())[0]?.text).toBe('x'.repeat(101))
+    // The boundary is reduced at once, behind the text that preceded it, and
+    // both are drawn by the one frame the text had asked for.
+    expect(threadItems(controller.snapshot('thread')!)[0]?.text).toBe('x'.repeat(101))
+    expect(controller.snapshot('thread')!.running).toBe(false)
     expect(controller.cursor('thread')).toBe(103)
+    expect(frames).toHaveLength(2)
+    frames[1]!(0)
+    expect(threadItems(controller.frames.getSnapshot())[0]?.text).toBe('x'.repeat(101))
+    expect(controller.frames.getSnapshot().running).toBe(false)
     controller.suspend()
   })
 
@@ -772,8 +781,9 @@ describe('two visible columns', () => {
       unprotected,
     )
     expect(cancelAnimationFrame).not.toHaveBeenCalled()
-    expect(textOf(controller.columns[0])).toBe('x')
+    expect(frames).toHaveLength(1)
     frames[0]!(0)
+    expect(textOf(controller.columns[0])).toBe('x')
     expect(textOf(controller.columns[1])).toBe('x')
     controller.suspend()
   })
@@ -1251,5 +1261,445 @@ describe('paged history', () => {
     })
     expect(texts(controller)[0]).toBe('Answer 2')
     expect(controller.snapshot('thread')!.olderCursor).toBe('cursor')
+  })
+})
+
+describe('ThreadController drafts in slots', () => {
+  const LEGACY_KEY = 'harness.composerDrafts.v1'
+  const ROOT = 'harness.composerDrafts.v2/'
+  afterEach(() => vi.useRealTimers())
+  /** A window on a profile's storage, once it knows which slots it owns. */
+  async function open(storage = new FakeDraftStorage(), locks = new FakeDraftLocks()) {
+    const slots = new ComposerDraftSlots({
+      storage,
+      locks: locks.window(),
+      legacyKey: LEGACY_KEY,
+      newId: () => 'w1',
+    })
+    const controller = new ThreadController(new TestTransport(), slots)
+    controller.claimDrafts()
+    await new Promise<void>((resolve) => slots.whenReady(resolve))
+    return { controller, storage, slots }
+  }
+
+  it('writes one slot for one edited draft among 50, after the usual delay', async () => {
+    const { controller, storage } = await open()
+    for (let index = 0; index < 50; index += 1)
+      controller.editDraft(`chat-${index}`, { text: 'x'.repeat(1_000) })
+    controller.flushDrafts()
+    expect(storage.writes).toHaveLength(50)
+    storage.writes.length = 0
+
+    vi.useFakeTimers()
+    controller.editDraft('chat-3', { text: 'typed' })
+    controller.editDraft('chat-3', { text: 'typed more' })
+    vi.advanceTimersByTime(299)
+    expect(storage.writes).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(storage.writes).toEqual([`${ROOT}w1/chat-3`])
+    expect(storage.slots()['w1/chat-3']).toBe('typed more')
+  })
+
+  it('restores the drafts of the last window and removes a sent one', async () => {
+    const storage = new FakeDraftStorage()
+    const locks = new FakeDraftLocks()
+    const first = locks.window()
+    const slots = new ComposerDraftSlots({
+      storage,
+      locks: first,
+      legacyKey: LEGACY_KEY,
+      newId: () => 'w0',
+    })
+    const before = new ThreadController(new TestTransport(), slots)
+    before.claimDrafts()
+    await new Promise<void>((resolve) => slots.whenReady(resolve))
+    before.editDraft('chat', { text: 'unsent' })
+    before.editDraft('pending:1', { text: 'never restored' })
+    before.flushDrafts()
+    first.close()
+
+    const { controller } = await open(storage, locks)
+    expect(controller.draft('chat').text).toBe('unsent')
+    expect(controller.draft('pending:1').text).toBe('')
+    controller.forgetDraft('chat')
+    controller.flushDrafts()
+    expect(storage.slots()).toEqual({})
+  })
+
+  it('imports the shared key as soon as it owns its slots, without an edit', async () => {
+    const storage = new FakeDraftStorage()
+    storage.values.set(
+      LEGACY_KEY,
+      JSON.stringify({ chat: { text: 'from before', attachments: [], resources: [] } }),
+    )
+    const { controller } = await open(storage)
+    expect(controller.draft('chat').text).toBe('from before')
+    expect(storage.slots()).toEqual({ 'w1/chat': 'from before' })
+    expect(storage.getItem(LEGACY_KEY)).toBeNull()
+  })
+
+  it('saves what was typed before it knew what it owns', async () => {
+    const storage = new FakeDraftStorage()
+    const slots = new ComposerDraftSlots({
+      storage,
+      locks: new FakeDraftLocks().window(),
+      legacyKey: LEGACY_KEY,
+      newId: () => 'w1',
+    })
+    const controller = new ThreadController(new TestTransport(), slots)
+    controller.editDraft('chat', { text: 'typed at once' })
+    // The save that could not write asks for ownership itself.
+    controller.flushDrafts()
+    expect(storage.writes).toEqual([])
+    await new Promise<void>((resolve) => slots.whenReady(resolve))
+    expect(storage.slots()).toEqual({ 'w1/chat': 'typed at once' })
+  })
+
+  it('takes no lock and writes nothing for a controller that is built and discarded', async () => {
+    const storage = new FakeDraftStorage()
+    const locks = new FakeDraftLocks()
+    storage.values.set(
+      LEGACY_KEY,
+      JSON.stringify({ chat: { text: 'from before', attachments: [], resources: [] } }),
+    )
+    const make = () =>
+      new ThreadController(
+        new TestTransport(),
+        new ComposerDraftSlots({ storage, locks: locks.window(), legacyKey: LEGACY_KEY }),
+      )
+    // React StrictMode runs the state initializer twice and keeps one result.
+    const discarded = make()
+    const kept = make()
+    kept.claimDrafts()
+    await vi.waitFor(() => expect(storage.getItem(LEGACY_KEY)).toBeNull())
+    expect(discarded.draft('chat').text).toBe('from before')
+    // Its own id, and the migration lock given back.
+    await vi.waitFor(() => expect(locks.held).toBe(1))
+    expect(Object.values(storage.slots())).toEqual(['from before'])
+  })
+
+  it('saves a companion value and its drafts together or not at all', async () => {
+    const { controller, storage } = await open()
+    controller.editDraft('new-chat', { text: 'for project a' })
+    controller.editDraft('chat', { text: 'saved' })
+    controller.flushDrafts()
+    const saved = storage.slots()
+    storage.quota = storage.used + 60
+
+    let project = 'a'
+    let onDisk = 'a'
+    const companion = {
+      keeps: (key: string) => key.startsWith('new-chat'),
+      write: vi.fn(() => {
+        onDisk = project
+        return true
+      }),
+      undo: vi.fn(() => {
+        onDisk = 'a'
+      }),
+    }
+    project = 'b'
+    controller.editDraft('new-chat', { text: 'x'.repeat(1_000) })
+    controller.editDraft('chat', { text: 'changed' })
+    controller.saveDraftsWith(companion)
+    // The pair stays as it was on disk; the other draft is saved all the same.
+    expect(companion.undo).toHaveBeenCalledOnce()
+    expect(onDisk).toBe('a')
+    expect(storage.slots()).toEqual({ ...saved, 'w1/chat': 'changed' })
+
+    // The next save tries the pair again.
+    storage.quota = Infinity
+    controller.editDraft('chat', { text: 'changed again' })
+    controller.flushDrafts()
+    expect(onDisk).toBe('b')
+    expect(storage.slots()).toEqual({
+      'w1/new-chat': 'x'.repeat(1_000),
+      'w1/chat': 'changed again',
+    })
+    expect(companion.write).toHaveBeenCalledTimes(2)
+  })
+
+  it('leaves a companion’s drafts as stored while the companion itself cannot be saved', async () => {
+    const { controller, storage } = await open()
+    controller.editDraft('new-chat', { text: 'for project a' })
+    controller.flushDrafts()
+    controller.editDraft('new-chat', { text: 'for project b' })
+    controller.editDraft('chat', { text: 'other' })
+    controller.saveDraftsWith({
+      keeps: (key) => key === 'new-chat',
+      write: () => false,
+      undo: vi.fn(),
+    })
+    expect(storage.slots()).toEqual({ 'w1/new-chat': 'for project a', 'w1/chat': 'other' })
+  })
+})
+
+describe('ThreadController structural events', () => {
+  const step = (index: number, status: 'started' | 'completed'): DomainEvent => ({
+    type: status === 'started' ? 'item.started' : 'item.completed',
+    item: {
+      id: `tool-${index}`,
+      turnId: 'turn',
+      type: 'tool_call',
+      status,
+      text: '',
+      createdAt: index,
+    },
+  })
+  const approval: DomainEvent = {
+    type: 'approval.requested',
+    request: { id: 'approval', kind: 'command', createdAt: 1 },
+  }
+  /** Frames run only when the test says so, as in a window that is drawing. */
+  function fakeFrames() {
+    const frames = new Map<number, FrameRequestCallback>()
+    let next = 0
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.set((next += 1), callback)
+      return next
+    })
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id))
+    return {
+      get waiting() {
+        return frames.size
+      },
+      run() {
+        const due = [...frames.values()]
+        frames.clear()
+        for (const frame of due) frame(0)
+      },
+    }
+  }
+  function shown(transport = new TestTransport()) {
+    const controller = new ThreadController(transport)
+    controller.activate('thread')
+    controller.setCursor('thread', 0)
+    const structure = vi.fn()
+    controller.frames.subscribeStructure(structure)
+    return { controller, structure }
+  }
+  afterEach(() => vi.useRealTimers())
+
+  it('draws a burst of tool steps once per frame and keeps the state current meanwhile', () => {
+    const frames = fakeFrames()
+    const { controller, structure } = shown()
+    let seq = 0
+    for (let index = 0; index < 100; index += 1) {
+      for (const status of ['started', 'completed'] as const) {
+        const next = controller.receive(
+          { threadId: 'thread', event: step(index, status), seq: (seq += 1) },
+          unprotected,
+        )
+        // Reduced at once: the return value and the cached state never wait.
+        expect(next).toBe(controller.snapshot('thread'))
+        expect(next!.items).toHaveLength(index + 1)
+      }
+    }
+    expect(controller.cursor('thread')).toBe(200)
+    expect(structure).not.toHaveBeenCalled()
+    expect(frames.waiting).toBe(1)
+    frames.run()
+    expect(structure).toHaveBeenCalledOnce()
+    expect(controller.frames.getStructureSnapshot()).toBe(controller.snapshot('thread'))
+    expect(controller.frames.getStructureSnapshot().items).toHaveLength(100)
+
+    controller.receive({ threadId: 'thread', event: step(100, 'started'), seq: 201 }, unprotected)
+    frames.run()
+    expect(structure).toHaveBeenCalledTimes(2)
+    controller.suspend()
+  })
+
+  it('shows an approval and the text streamed after it in the same frame, in order', () => {
+    const frames = fakeFrames()
+    const { controller, structure } = shown()
+    controller.receive({ threadId: 'thread', event: started, seq: 1 }, unprotected)
+    controller.receive({ threadId: 'thread', event: delta, seq: 2 }, unprotected)
+    controller.receive({ threadId: 'thread', event: approval, seq: 3 }, unprotected)
+    controller.receive({ threadId: 'thread', event: delta, seq: 4 }, unprotected)
+    expect(controller.frames.getSnapshot()).toBe(emptyThread)
+    expect(frames.waiting).toBe(1)
+    frames.run()
+    const drawn = controller.frames.getSnapshot()
+    expect(drawn.approvals.map((request) => request.id)).toEqual(['approval'])
+    expect(threadItems(drawn)[0]?.text).toBe('xx')
+    expect(structure).toHaveBeenCalledOnce()
+    controller.suspend()
+  })
+
+  it('draws the beside column in the same frame as the focused one', () => {
+    const frames = fakeFrames()
+    const { controller } = shown()
+    controller.show(1, 'beside')
+    controller.setCursor('beside', 0)
+    controller.receive({ threadId: 'thread', event: step(0, 'started'), seq: 1 }, unprotected)
+    controller.receive({ threadId: 'beside', event: step(1, 'started'), seq: 1 }, unprotected)
+    expect(frames.waiting).toBe(1)
+    frames.run()
+    expect(controller.columns[0].getSnapshot().items.map((item) => item.id)).toEqual(['tool-0'])
+    expect(controller.columns[1].getSnapshot().items.map((item) => item.id)).toEqual(['tool-1'])
+    controller.suspend()
+  })
+
+  it('draws events before the answer to a request sent after them', async () => {
+    const frames = fakeFrames()
+    const transport = new TestTransport(() => ({ items: [], canSteer: false }))
+    const { controller, structure } = shown(transport)
+    const answer = transport.request('thread.queue', { threadId: 'thread' })
+    controller.receive({ threadId: 'thread', event: step(0, 'started'), seq: 1 }, unprotected)
+    controller.receive({ threadId: 'thread', event: approval, seq: 2 }, unprotected)
+    expect(structure).not.toHaveBeenCalled()
+    await answer
+    // No frame ran: whoever continues after the answer reads the events it followed.
+    expect(controller.frames.getStructureSnapshot().items).toHaveLength(1)
+    expect(controller.frames.getStructureSnapshot().approvals).toHaveLength(1)
+    expect(structure).toHaveBeenCalledOnce()
+    expect(frames.waiting).toBe(0)
+    controller.suspend()
+  })
+
+  it('draws pending events before an RPC answer when Web Locks provide draft slots', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('navigator', { locks: new FakeDraftLocks().window() })
+    vi.stubGlobal('localStorage', new FakeDraftStorage())
+    const slots = openComposerDraftSlots('harness.composerDrafts.v1')
+    expect(slots).toBeInstanceOf(ComposerDraftSlots)
+    const frames = fakeFrames()
+    const transport = new TestTransport(() => ({ items: [], canSteer: false }))
+    const controller = new ThreadController(transport, slots)
+    controller.show(0, 'thread')
+    const answer = transport.request('thread.queue', { threadId: 'thread' })
+    controller.receive({ threadId: 'thread', event: step(0, 'started') }, unprotected)
+    expect(controller.columns[0].getStructureSnapshot().items).toHaveLength(0)
+    await answer
+    expect(controller.columns[0].getStructureSnapshot().items.map((item) => item.id)).toEqual([
+      'tool-0',
+    ])
+    expect(frames.waiting).toBe(0)
+    controller.suspend()
+  })
+
+  it('draws within 50 ms in a hidden window, which gets no frames', () => {
+    vi.useFakeTimers()
+    const frames = fakeFrames()
+    const { controller, structure } = shown()
+    controller.receive({ threadId: 'thread', event: step(0, 'started'), seq: 1 }, unprotected)
+    controller.receive({ threadId: 'thread', event: step(0, 'completed'), seq: 2 }, unprotected)
+    vi.advanceTimersByTime(49)
+    expect(structure).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(structure).toHaveBeenCalledOnce()
+    expect(controller.frames.getStructureSnapshot().items[0]?.status).toBe('completed')
+    // The frame the timer stood in for is dropped, and nothing is drawn twice.
+    expect(frames.waiting).toBe(0)
+    vi.advanceTimersByTime(1_000)
+    expect(structure).toHaveBeenCalledOnce()
+    controller.suspend()
+  })
+
+  it('drops the hidden-window timer once the frame has drawn', () => {
+    vi.useFakeTimers()
+    const frames = fakeFrames()
+    const { controller, structure } = shown()
+    controller.receive({ threadId: 'thread', event: step(0, 'started'), seq: 1 }, unprotected)
+    frames.run()
+    expect(structure).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+    controller.suspend()
+  })
+
+  it('gives a synchronous reader the current state on demand', () => {
+    const frames = fakeFrames()
+    const { controller, structure } = shown()
+    controller.receive({ threadId: 'thread', event: step(0, 'started'), seq: 1 }, unprotected)
+    expect(controller.frames.getStructureSnapshot()).toBe(emptyThread)
+    controller.drawPending()
+    expect(controller.frames.getStructureSnapshot()).toBe(controller.snapshot('thread'))
+    expect(structure).toHaveBeenCalledOnce()
+    // Nothing is left for the frame, so none stays requested.
+    expect(frames.waiting).toBe(0)
+    controller.drawPending()
+    expect(structure).toHaveBeenCalledOnce()
+    controller.suspend()
+  })
+
+  it('keeps the frame for the streamed text of the other column when events are drawn early', () => {
+    const frames = fakeFrames()
+    const { controller } = shown()
+    controller.show(1, 'beside')
+    controller.setCursor('beside', 0)
+    controller.receive({ threadId: 'beside', event: started, seq: 1 }, unprotected)
+    frames.run()
+    controller.receive({ threadId: 'beside', event: delta, seq: 2 }, unprotected)
+    controller.receive({ threadId: 'thread', event: step(0, 'started'), seq: 1 }, unprotected)
+    controller.drawPending()
+    expect(controller.columns[0].getSnapshot().items).toHaveLength(1)
+    expect(threadItems(controller.columns[1].getSnapshot())[0]?.text).toBe('')
+    expect(frames.waiting).toBe(1)
+    frames.run()
+    expect(threadItems(controller.columns[1].getSnapshot())[0]?.text).toBe('x')
+    controller.suspend()
+  })
+
+  it('never draws over a column that was blanked or redrawn after the event', () => {
+    const frames = fakeFrames()
+    const { controller } = shown()
+    controller.receive({ threadId: 'thread', event: step(0, 'started'), seq: 1 }, unprotected)
+    // App blanks the focused column, as it does when the chat is left.
+    controller.frames.publish(emptyThread)
+    frames.run()
+    expect(controller.frames.getSnapshot()).toBe(emptyThread)
+
+    // An event after the blanking is drawn as before.
+    controller.receive({ threadId: 'thread', event: step(1, 'started'), seq: 2 }, unprotected)
+    frames.run()
+    expect(controller.frames.getSnapshot().items).toHaveLength(2)
+    controller.suspend()
+  })
+
+  it('draws what a column owes before the column shows another chat', () => {
+    const frames = fakeFrames()
+    const { controller, structure } = shown()
+    controller.receive({ threadId: 'thread', event: step(0, 'started'), seq: 1 }, unprotected)
+    controller.activate('other')
+    expect(structure).toHaveBeenCalledOnce()
+    expect(controller.frames.getSnapshot().items.map((item) => item.id)).toEqual(['tool-0'])
+    frames.run()
+    // The frame has nothing left: it must not draw the old chat again, nor an empty new one.
+    expect(structure).toHaveBeenCalledOnce()
+    expect(controller.frames.getSnapshot().items.map((item) => item.id)).toEqual(['tool-0'])
+    controller.suspend()
+  })
+
+  it('draws a forgotten chat as it was, not as an empty one', () => {
+    const frames = fakeFrames()
+    const { controller } = shown()
+    controller.receive({ threadId: 'thread', event: step(0, 'started'), seq: 1 }, unprotected)
+    controller.forget('thread')
+    frames.run()
+    expect(controller.frames.getSnapshot().items.map((item) => item.id)).toEqual(['tool-0'])
+  })
+
+  it('draws the other column when a listener of the first one throws', () => {
+    const frames = fakeFrames()
+    const { controller } = shown()
+    controller.show(1, 'beside')
+    controller.setCursor('beside', 0)
+    controller.columns[0].subscribe(() => {
+      throw new Error('listener failed')
+    })
+    controller.receive({ threadId: 'thread', event: step(0, 'started'), seq: 1 }, unprotected)
+    controller.receive({ threadId: 'beside', event: step(1, 'started'), seq: 1 }, unprotected)
+    expect(() => frames.run()).toThrow('listener failed')
+    expect(controller.columns[1].getSnapshot().items.map((item) => item.id)).toEqual(['tool-1'])
+    controller.suspend()
+  })
+
+  it('leaves a hidden chat undrawn and unscheduled', () => {
+    const frames = fakeFrames()
+    const { controller, structure } = shown()
+    controller.receive({ threadId: 'hidden', event: step(0, 'started') }, unprotected)
+    expect(frames.waiting).toBe(0)
+    expect(structure).not.toHaveBeenCalled()
+    expect(controller.snapshot('hidden')!.items).toHaveLength(1)
   })
 })

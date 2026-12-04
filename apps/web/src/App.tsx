@@ -250,6 +250,7 @@ import {
   parkedNewChatDraftKey,
   type ComposerDraft,
 } from './composer-drafts.js'
+import { openComposerDraftSlots } from './composer-draft-slots.js'
 import type { ComposerResource } from './ui/ComposerResourcePicker.js'
 import {
   clearInstall,
@@ -905,13 +906,18 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   useEffect(() => transport.onMissingServer?.(setMissingServer), [transport])
   const [threadController] = useState(
     () =>
-      new ThreadController(transport, {
-        read: () => readSetting(COMPOSER_DRAFTS_KEY),
-        write: (drafts) =>
-          drafts === undefined
-            ? removeSetting(COMPOSER_DRAFTS_KEY)
-            : writeSetting(COMPOSER_DRAFTS_KEY, drafts),
-      }),
+      new ThreadController(
+        transport,
+        // One slot per draft and window. Without Web Locks (tests, old environments)
+        // the drafts stay under the one key every window shares.
+        openComposerDraftSlots(COMPOSER_DRAFTS_KEY) ?? {
+          read: () => readSetting(COMPOSER_DRAFTS_KEY),
+          write: (drafts) =>
+            drafts === undefined
+              ? removeSetting(COMPOSER_DRAFTS_KEY)
+              : writeSetting(COMPOSER_DRAFTS_KEY, drafts),
+        },
+      ),
   )
   const [activeId, setActiveIdState] = useState<string | undefined>()
   const setActiveId = useCallback(
@@ -2249,6 +2255,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const activePathRef = useRef(activePath)
   activePathRef.current = activePath
   useEffect(() => {
+    threadController.claimDrafts()
     const flushDrafts = () => threadController.flushDrafts()
     window.addEventListener('pagehide', flushDrafts)
     return () => {
@@ -2728,6 +2735,13 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       const { threadId, event } = data
       const next = threadController.receive(data, isThreadCacheProtected)
       if (!next) return
+      // Tool steps wait for the frame. An event answered below with React state
+      // is drawn now, so one render shows both and never one without the other.
+      if (
+        affectsSessionStatus(event) ||
+        (event.type === 'item.completed' && event.item.notice?.kind === 'provider')
+      )
+        threadController.drawPending()
       // Every window that hears of a move shows the chat on its new provider.
       if (event.type === 'item.completed' && event.item.notice?.kind === 'provider') {
         const { provider, agent, accountId } = event.item.notice
@@ -6313,6 +6327,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   // Arrow Up in an empty composer takes the same path as the Edit action.
   const recallLastPrompt = useCallback(() => {
     if (!activeIdRef.current) return undefined
+    threadController.drawPending()
     const sent = lastSentPrompt(threadFrameStore.getStructureSnapshot())
     if (sent) editMessage(sent.text, sent.attachments)
     return sent?.text
@@ -8207,6 +8222,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const offerRequestId = switchOffered ? lastRequestId(thread.items) : undefined
   /** Sets the chat up to switch, with the request that failed back in the composer. */
   const switchAtLimit = (choice: ModelChoice) => {
+    threadController.drawPending()
     const shown = threadController.frames.getStructureSnapshot()
     // Checked before anything changes: a restore can drop the request and fail
     // another one under the same failure id, and a switch then would cancel

@@ -777,6 +777,22 @@ source per task was rejected: it started six vendor processes per new chat.
 `ThreadController` owns web transcript, replay, queue, submission
 and draft state, while the frame store still batches streamed deltas for React.
 
+Composer drafts are saved in the renderer's localStorage, one slot per draft under the window
+that owns it (`harness.composerDrafts.v2/<owner>/<draft key>`). A window's ownership is a Web
+Lock named after its id, held until the window goes; the browser releases it then, also after
+a crash. At start a window takes the locks that are free, owns the slots of those closed
+windows in place, and shows a copy of the slots of windows still open without ever writing or
+removing them; of two slots for one draft the one saved last is shown. A save serializes and
+writes only the drafts that changed, and a slot storage refuses keeps its saved version. The
+old shared key is imported once and removed only after its drafts are in slots; an older build
+no longer finds drafts there. Without Web Locks the shared key stays in use.
+
+_Rejected:_ one shared value (every save serialized all drafts, 14 to 18 ms with many or large
+ones, and two windows each wrote their whole copy over the other's) · writing only the changed
+keys without owners (nobody can remove what a closed window left, and two windows still write
+the same key) · a heartbeat timestamp instead of a lock (a hidden window with throttled timers
+looks closed) · IndexedDB (no synchronous save while the page is being hidden).
+
 _Rejected:_ JSONL files (we'll _read_ Claude Code's, but no indexing/transactions/search) ·
 libsql/Turso (sync story we don't need yet) · SQLite in the renderer (source of truth in the
 most disposable process) · whole-DB encryption (the DB holds no credentials by policy).
@@ -823,6 +839,14 @@ The rules that solve it:
    because it increased theme compositing cost; clipping or dropping source was rejected
    because selection, copy, horizontal scrolling and accessibility must remain intact.
 4. **Batch deltas on rAF** (~16ms). Imperceptible, an order of magnitude fewer renders.
+   Structural events of a shown chat (rows starting and completing, plan, usage) are reduced
+   on arrival and drawn by the same frame, 50 ms later where a hidden window draws none: a
+   burst of tool steps used to render App and the transcript twice per step. The controller
+   draws early for whoever needs the column current in the same task: an answer to a request,
+   a column changing its chat, and the events App answers with React state (turn boundaries,
+   approvals, questions, errors), so the sidebar and the transcript change in one render.
+   Holding every pushed event for the frame, as Sable does, was rejected: App reads the
+   reduced state synchronously after `receive`.
 5. **Closed activity owns no detail DOM.** Command and tool details mount when their
    disclosure opens, stay mounted for the closing animation, then unmount. Collapsed output
    must not consume layout, DOM, parsing, or image-preview work: a closed row decides that it
@@ -1071,6 +1095,7 @@ registry entry, which is deliberately a good first outside contribution.
 
 | Date       | Change                                                                                                                                                                                                                                                                                                    |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-04 | Saved composer drafts one localStorage slot per draft and window, owned through Web Locks, instead of one shared value every save rewrote.                                                                                                                                                                |
 | 2026-12-04 | Deleted long chats in bounded transactions behind a durable mark instead of one multi-second transaction.                                                                                                                                                                                                 |
 | 2026-10-20 | Removed direct API connections; a user's own key runs through OpenCode's sign-in.                                                                                                                                                                                                                         |
 | 2026-10-16 | Sent user-initiated feedback to the team's Trecko inbox through the local server; the inbox key stays in the server process and out of git.                                                                                                                                                               |
@@ -1138,3 +1163,4 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-11-22 | Removed the server's Design workflow: the old marker gives an ordinary turn and saved runs stay unread. `packages/design-agent` stays for a later feature.                                                                                                                                                |
 | 2026-11-23 | Switched Antigravity to `agy acp` (direct HTTP MCP, resume, live approvals, images) and wired TasteCode's agent tools MCP to every active provider via native HTTP, a shared stdio-to-HTTP bridge (stdio-only ACP & Cursor `--plugin-dir`), or Pi's `-e` RPC extension, with credentials strictly in env. |
 | 2026-11-23 | Added local iOS/Android Simulator workspace tabs, Settings › Simulator, ticketed loopback stream proxy, typed `simctl`/`adb` controls, and per-thread `/mcp` agent device tools.                                                                                                                          |
+| 2026-12-04 | Drew structural thread events once per frame instead of on arrival; the state is still reduced at once, and an answer or a status event draws early.                                                                                                                                                      |
