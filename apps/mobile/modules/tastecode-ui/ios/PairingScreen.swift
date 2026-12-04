@@ -166,16 +166,16 @@ final class PairingController: UIViewController {
       : "In TasteCode on your computer, open Settings › Phone and show the pairing code, then scan it."
     let failed = problem ?? (link.phase == .refused || link.phase == .waiting ? link.error : nil)
     failure.text = failed
-    failure.isHidden = failed == nil
-    cancel.isHidden = !waiting
-    paste.isHidden = waiting
-    pasteHint.isHidden = waiting
+    failure.setHiddenIfChanged(failed == nil)
+    cancel.setHiddenIfChanged(!waiting)
+    paste.setHiddenIfChanged(waiting)
+    pasteHint.setHiddenIfChanged(waiting)
     pasteHint.alpha = waiting ? 0 : 1
-    if waiting { spinner.startAnimating() } else { spinner.stopAnimating() }
+    spinner.setAnimating(waiting)
     let looking = !waiting && camera == .authorized
-    allow.isHidden = waiting || camera != .notDetermined
-    denied.isHidden = waiting || camera != .denied
-    noCamera.isHidden = waiting || camera != .unavailable
+    allow.setHiddenIfChanged(waiting || camera != .notDetermined)
+    denied.setHiddenIfChanged(waiting || camera != .denied)
+    noCamera.setHiddenIfChanged(waiting || camera != .unavailable)
     if looking { startScanner() } else { stopScanner() }
   }
 

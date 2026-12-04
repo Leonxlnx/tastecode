@@ -1,0 +1,149 @@
+/* Branch picker, on top of the shared shelf menu (shelf-menu.css): a search
+   row over plain names, main and the checked-out branch first, then the rest
+   under small folder headings (agent, archive/mobile-refs) so each row is
+   just the branch's own name. Only the list scrolls, with no scrollbar rail;
+   fades at its edges say there is more. */
+.menu.menu--shelf.branch-menu {
+  display: flex;
+  flex-direction: column;
+  max-height: min(320px, calc(100vh - 16px));
+  max-height: min(320px, calc(100dvh - 16px));
+  overflow: hidden;
+  padding: 0;
+}
+
+.model-search.branch-menu__search {
+  flex: none;
+  height: 34px;
+  gap: 7px;
+  padding: 0 11px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--menu-line);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.model-search.branch-menu__search:focus-within {
+  background: transparent;
+  box-shadow: none;
+}
+
+.branch-menu__search input {
+  font-size: var(--shelf-menu-type);
+}
+
+.branch-menu__results {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  scrollbar-width: none;
+  /* Keyboard focus lands clear of both fades. */
+  scroll-padding-block: 12px 24px;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--branch-list-fade-top),
+    #000 calc(100% - var(--branch-list-fade-bottom)),
+    transparent
+  );
+  /* The list's own scroll position drives both fades. A list that fits has no
+     scroll range, so its timeline stays inactive and it never fades. */
+  animation:
+    branch-list-fade-top linear both,
+    branch-list-fade-bottom linear both;
+  animation-timeline: scroll(self), scroll(self);
+  animation-range:
+    0 12px,
+    calc(100% - 24px) 100%;
+}
+
+.branch-menu__results::-webkit-scrollbar {
+  display: none;
+}
+
+@property --branch-list-fade-top {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --branch-list-fade-bottom {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes branch-list-fade-top {
+  from {
+    --branch-list-fade-top: 0px;
+  }
+
+  to {
+    --branch-list-fade-top: 12px;
+  }
+}
+
+@keyframes branch-list-fade-bottom {
+  from {
+    --branch-list-fade-bottom: 24px;
+  }
+
+  to {
+    --branch-list-fade-bottom: 0px;
+  }
+}
+
+.menu__item.branch-menu__item {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--shelf-menu-type);
+  line-height: 20px;
+}
+
+.branch-menu__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.branch-menu__folder {
+  color: var(--text-3);
+}
+
+.branch-menu__group {
+  display: flex;
+  flex-direction: column;
+}
+
+.branch-menu__heading {
+  margin: 6px 0 1px;
+  padding: 0 8px;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--t-xs);
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.branch-menu__item > svg {
+  flex: none;
+  color: var(--text-2);
+}
+
+.branch-menu__empty {
+  margin: 0;
+  padding: 20px 8px;
+  color: var(--text-3);
+  font-size: var(--shelf-menu-type);
+  text-align: center;
+}

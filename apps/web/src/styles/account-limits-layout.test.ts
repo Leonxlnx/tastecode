@@ -103,6 +103,27 @@ describe('account limits layout', () => {
     )
   })
 
+  it('lines compact rows up on one edge and one set of columns, with no wash or chevron at rest', () => {
+    // The pool is the accounts' total on their edge, not a second raised wash in the well.
+    const pool = rule('.account-menu__pool')
+    expect(pool).toContain('padding-left: 19px')
+    expect(pool).not.toContain('background')
+    // A chevron (12px) and its gap reach the provider name's edge (13px mark, 6px gap).
+    expect(rule('.account-menu__account-line')).toContain('gap: 7px')
+    expect(rule('.account-menu__account-body')).toContain('padding-left: 19px')
+    // Chevrons show on hover, on focus and on an open line only.
+    expect(rule('.account-menu__account-line > .account-menu__chevron')).toContain('opacity: 0')
+    expect(
+      rule(
+        ".account-menu__account-line:is(:hover, :focus-visible, [aria-expanded='true'])\n  > .account-menu__chevron",
+      ),
+    ).toContain('opacity: 1')
+    // "100%" fits the value column, so every bar starts on the same column.
+    expect(rule('.account-menu__account-value')).toContain('min-width: 2.9em')
+    expect(rule('.account-menu__account-value.is-text')).toContain('min-width: calc(2.9em + 38px)')
+    expect(rule('.account-menu__glance')).toContain('gap: 10px')
+  })
+
   it('fills every gauge at once when the popup opens, and not at all with reduced motion', () => {
     const gauge = rule('.account-menu__limit[data-gauge]')
     expect(gauge).toContain('animation: account-limit-fill 520ms var(--ease-out) both')
