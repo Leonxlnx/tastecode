@@ -63,10 +63,10 @@
      top corners cannot bleed through as a horizontal seam, edged by a hairline
      instead of a grey line. */
   --composer-surface: color-mix(in srgb, var(--bg-prompt) 92%, var(--bg));
-  --composer-hairline: color-mix(in srgb, var(--text) 10%, transparent);
+  --composer-hairline: color-mix(in srgb, var(--text) 4%, transparent);
   /* A new chat is focused from the start, so this is the edge people see: a
      small step up, not a bright ring. */
-  --composer-hairline-focus: color-mix(in srgb, var(--text) 15%, transparent);
+  --composer-hairline-focus: color-mix(in srgb, var(--text) 6%, transparent);
   /* One quiet grey for every label and glyph in and above the bar. */
   --composer-ink: color-mix(in srgb, var(--text) 35%, var(--text-2));
   /* Attach is the one control in the bar with a resting fill: a small disc. */
@@ -435,6 +435,8 @@
   --composer-review: #2d72dc;
   --composer-danger: #ef4d05;
   --composer-shadow: 0 1px 2px rgb(24 24 27 / 6%), 0 14px 34px -20px rgb(24 24 27 / 20%);
+  --composer-hairline: color-mix(in srgb, var(--text) 10%, transparent);
+  --composer-hairline-focus: color-mix(in srgb, var(--text) 15%, transparent);
   --composer-orb-shadow: 0 1px 2px rgb(24 24 27 / 22%), inset 0 0 0 1px rgb(255 255 255 / 10%);
   --composer-orb: #18181b;
   --composer-on-orb: #ffffff;
