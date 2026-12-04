@@ -742,7 +742,7 @@ export class ProviderControls {
   providerMcpChanged(provider: ProviderId, projectPath: string): void {
     const inventory = this.#projectInventories.get(provider)
     inventory?.forgetLiveServers(projectPath)
-    inventory?.invalidate(projectPath)
+    inventory?.outdateServers(projectPath)
     if (provider !== 'codex' || !this.#shared) return
     const shared = this.#shared
     this.#shared = undefined

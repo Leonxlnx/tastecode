@@ -381,6 +381,49 @@ describe('project inventory cache', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('marks the held servers as loading after TasteCode changed them, until a probe replaces them', async () => {
+    const { cache, probes, changes } = setup()
+    cache.outdateServers('/unknown')
+    await cache.listMcpServers('/repo')
+    await vi.advanceTimersByTimeAsync(0)
+    probes[0]!.resolve(full)
+    await vi.advanceTimersByTimeAsync(0)
+    changes.length = 0
+
+    cache.outdateServers('/repo')
+    await expect(cache.listMcpServers('/repo')).resolves.toEqual({
+      capabilities,
+      servers: full.servers,
+      loading: true,
+    })
+    // Commands were not touched by the change and answer as before.
+    await expect(cache.listCommands('/repo')).resolves.toEqual({
+      commands: full.commands,
+      loading: false,
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(probes).toHaveLength(2)
+    // The same list is still reported, so the reader that saw "loading" re-reads.
+    probes[1]!.resolve(full)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(changes).toEqual([['/repo', ['mcp']]])
+    await expect(cache.listMcpServers('/repo')).resolves.toEqual({
+      capabilities,
+      servers: full.servers,
+    })
+
+    // A failed probe ends the wait too.
+    cache.outdateServers('/repo')
+    await cache.listMcpServers('/repo')
+    await vi.advanceTimersByTimeAsync(0)
+    probes[2]!.reject(new Error('down'))
+    await vi.advanceTimersByTimeAsync(0)
+    await expect(cache.listMcpServers('/repo')).resolves.toEqual({
+      capabilities,
+      servers: full.servers,
+    })
+  })
+
   it('refreshes again when the configuration changed during a probe', async () => {
     const { cache, probes, changes } = setup()
     expect(cache.invalidate('/unknown')).toBe(false)
