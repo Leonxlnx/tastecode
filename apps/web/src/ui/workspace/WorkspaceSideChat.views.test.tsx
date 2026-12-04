@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { StrictMode } from 'react'
 import type { MethodName } from '@harness/contracts'
+import { IndeterminateRequestError } from '../../transport.js'
 import { TestTransport } from '../../test-transport.js'
 import { WorkspacePanel } from './WorkspacePanel.js'
 import { WorkspaceSideChat } from './WorkspaceSideChat.js'
@@ -29,23 +30,31 @@ function sideChatServer(startGate?: () => Promise<void> | undefined) {
   const live = new Set<string>()
   let created = 0
   let turns = 0
-  const transport = new TestTransport(async (method, params) => {
+  const claims = new Map<string, Promise<string>>()
+  const transport = new TestTransport(async (method, params, scope) => {
     const values = params as Record<string, string>
     if (method === 'sideChat.start') {
-      await startGate?.()
-      const parentThreadId = values['parentThreadId']!
-      let threadId = sideThreads.get(parentThreadId)
-      if (!threadId) {
-        threadId = `side-${++created}`
-        sideThreads.set(parentThreadId, threadId)
-        live.add(threadId)
-      }
-      return { threadId }
+      const start = (async () => {
+        await startGate?.()
+        const parentThreadId = values['parentThreadId']!
+        let threadId = sideThreads.get(parentThreadId)
+        if (!threadId) {
+          threadId = `side-${++created}`
+          sideThreads.set(parentThreadId, threadId)
+          live.add(threadId)
+        }
+        return threadId
+      })()
+      if (scope) claims.set(scope, start)
+      return { threadId: await start }
     }
     if (method === 'sideChat.close') {
-      live.delete(values['threadId']!)
-      for (const [parent, threadId] of sideThreads) {
-        if (threadId === values['threadId']) sideThreads.delete(parent)
+      const handle = values['threadId']!
+      const threadId = (await claims.get(handle)) ?? handle
+      claims.delete(handle)
+      live.delete(threadId)
+      for (const [parent, child] of sideThreads) {
+        if (child === threadId) sideThreads.delete(parent)
       }
       return {}
     }
@@ -58,7 +67,7 @@ function sideChatServer(startGate?: () => Promise<void> | undefined) {
   })
   const calls = (method: MethodName) =>
     transport.requests.filter((request) => request.method === method).map(({ params }) => params)
-  return { transport, calls }
+  return { transport, calls, live }
 }
 
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)))
@@ -87,6 +96,72 @@ function send(composer: HTMLElement, text: string) {
 }
 
 describe('Temporary chat views', () => {
+  it.each(['start reply', 'close request'])(
+    'disposes the provider after a lost %s',
+    async (lost) => {
+      const live = new Set<string>()
+      let starts = 0
+      let disposals = 0
+      const transport = new TestTransport((method) => {
+        if (method === 'sideChat.start') {
+          starts += 1
+          live.add('side-1')
+          if (lost === 'start reply') {
+            transport.emitState('reconnecting')
+            throw new IndeterminateRequestError('Lost start reply')
+          }
+          return { threadId: 'side-1' }
+        }
+        if (method === 'thread.history') return { events: [], running: false }
+        if (method === 'sideChat.close') {
+          if (transport.state !== 'open') throw new Error('Offline')
+          if (live.delete('side-1')) disposals += 1
+          return {}
+        }
+        throw new Error(`Unexpected request: ${method}`)
+      })
+      const view = render(
+        <WorkspaceSideChat
+          active
+          parentThreadId="main-1"
+          parentStatus="idle"
+          transport={transport}
+          startOptions={{}}
+        />,
+      )
+      await waitFor(() => expect(live.size).toBe(1))
+      act(() => transport.emitState('reconnecting'))
+      view.unmount()
+      await act(async () => transport.emitState('open'))
+      expect(live.size).toBe(0)
+      expect(disposals).toBe(1)
+      expect(starts).toBe(1)
+    },
+  )
+
+  it('withdraws an offline release when another panel reopens and keeps the provider across reconnect', async () => {
+    const { transport, calls, live } = sideChatServer()
+    const props = {
+      active: true,
+      parentThreadId: 'main-1',
+      parentStatus: 'idle' as const,
+      transport,
+      startOptions: {},
+    }
+    const first = render(<WorkspaceSideChat {...props} />)
+    await waitFor(() => expect(calls('thread.history')).toHaveLength(1))
+    act(() => transport.emitState('reconnecting'))
+    first.unmount()
+    const next = render(<WorkspaceSideChat {...props} />)
+    await waitFor(() => expect(calls('sideChat.start')).toHaveLength(2))
+    act(() => transport.emitState('open'))
+    await settle()
+    expect(calls('sideChat.close')).toEqual([])
+    expect([...live]).toEqual(['side-1'])
+    next.unmount()
+    await waitFor(() => expect(live.size).toBe(0))
+  })
+
   it('does not send a delivered /side prompt again when Temporary chat reopens', async () => {
     const { transport, calls } = sideChatServer()
     render(
@@ -103,7 +178,9 @@ describe('Temporary chat views', () => {
     await waitFor(() => expect(calls('thread.sendTurn')).toHaveLength(1))
 
     fireEvent.click(screen.getByRole('button', { name: 'Close Temporary chat' }))
-    await waitFor(() => expect(calls('sideChat.close')).toEqual([{ threadId: 'side-1' }]))
+    await waitFor(() =>
+      expect(calls('sideChat.close')).toEqual([{ threadId: expect.stringMatching(/^side-view:/) }]),
+    )
     fireEvent.click(await screen.findByRole('button', { name: 'Temporary chat' }))
     await waitFor(() => expect(calls('thread.history')).toHaveLength(2))
     await settle()
@@ -171,7 +248,9 @@ describe('Temporary chat views', () => {
     expect(screen.queryByText(/no such thread/)).toBeNull()
 
     fireEvent.click(right.getByRole('button', { name: 'Close Temporary chat' }))
-    await waitFor(() => expect(calls('sideChat.close')).toEqual([{ threadId: 'side-1' }]))
+    await waitFor(() =>
+      expect(calls('sideChat.close')).toEqual([{ threadId: expect.stringMatching(/^side-view:/) }]),
+    )
   })
 
   it('keeps the side thread for a view that is still starting it', async () => {
@@ -202,12 +281,14 @@ describe('Temporary chat views', () => {
     expect(screen.queryByText(/no such thread/)).toBeNull()
 
     second.unmount()
-    await waitFor(() => expect(calls('sideChat.close')).toEqual([{ threadId: 'side-1' }]))
+    await waitFor(() =>
+      expect(calls('sideChat.close')).toEqual([{ threadId: expect.stringMatching(/^side-view:/) }]),
+    )
   })
 
   it('closes a side thread that finishes starting after its only view is gone', async () => {
     const gate = deferred()
-    const { transport, calls } = sideChatServer(() => gate.promise)
+    const { transport, calls, live } = sideChatServer(() => gate.promise)
     const view = render(
       <WorkspaceSideChat
         active
@@ -221,7 +302,11 @@ describe('Temporary chat views', () => {
 
     view.unmount()
     gate.resolve()
+    await settle()
+    expect(live.size).toBe(0)
 
-    await waitFor(() => expect(calls('sideChat.close')).toEqual([{ threadId: 'side-1' }]))
+    await waitFor(() =>
+      expect(calls('sideChat.close')).toEqual([{ threadId: expect.stringMatching(/^side-view:/) }]),
+    )
   })
 })

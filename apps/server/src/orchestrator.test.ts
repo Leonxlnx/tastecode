@@ -2228,6 +2228,76 @@ describe('default skills', () => {
 })
 
 describe('provider-neutral Side chat', () => {
+  it('releases the matching Side chat view while its start reply is outstanding', async () => {
+    const { orchestrator, sessions, startBarriers, startedIn, store } = harness()
+    try {
+      const parent = await orchestrator.startThread('codex', process.cwd())
+      store.append(parent.id, userMessage('parent-user', 'Hello', 'main-turn'))
+      const view = 'side-view:first'
+      let resume!: () => void
+      startBarriers.push(
+        new Promise<void>((resolve) => {
+          resume = resolve
+        }),
+      )
+      const starting = orchestrator.startSideThread(parent.id, {}, view)
+      await vi.waitFor(() => expect(startedIn).toHaveLength(2))
+      const closing = orchestrator.closeSideThread(view)
+      resume()
+      await starting
+      await closing
+      expect(sessions[1]?.disposed).toBe(true)
+      await orchestrator.closeSideThread(view)
+      expect(startedIn).toHaveLength(2)
+      expect(sessions[0]?.disposed).toBe(false)
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('keeps the shared provider for a surviving view and ignores an old release after replacement', async () => {
+    const { orchestrator, sessions, store } = harness()
+    try {
+      const parent = await orchestrator.startThread('codex', process.cwd())
+      store.append(parent.id, userMessage('parent-user', 'Hello', 'main-turn'))
+      const first = await orchestrator.startSideThread(parent.id, {}, 'side-view:first')
+      const second = await orchestrator.startSideThread(parent.id, {}, 'side-view:second')
+      expect(second.id).toBe(first.id)
+      await orchestrator.closeSideThread('side-view:first')
+      expect(sessions[1]?.disposed).toBe(false)
+      await orchestrator.closeSideThread('side-view:second')
+      expect(sessions[1]?.disposed).toBe(true)
+      await orchestrator.startSideThread(parent.id, {}, 'side-view:replacement')
+      await orchestrator.closeSideThread('side-view:first')
+      await orchestrator.closeSideThread('side-view:second')
+      expect(sessions[2]?.disposed).toBe(false)
+      await orchestrator.closeSideThread('side-view:replacement')
+      expect(sessions[2]?.disposed).toBe(true)
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('does not count a disconnected provider generation as a view of its replacement', async () => {
+    const { orchestrator, sessions, store } = harness()
+    try {
+      const parent = await orchestrator.startThread('codex', process.cwd())
+      store.append(parent.id, userMessage('parent-user', 'Hello', 'main-turn'))
+      const first = await orchestrator.startSideThread(parent.id, {}, 'side-view:first')
+      sessions[1]!.emitDisconnected()
+      const replacement = await orchestrator.startSideThread(parent.id, {}, 'side-view:replacement')
+      expect(replacement.id).not.toBe(first.id)
+      await orchestrator.closeSideThread('side-view:replacement')
+      expect(sessions[2]?.disposed).toBe(true)
+      await orchestrator.closeSideThread('side-view:first')
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
   it('does not attach a Side chat whose startup crossed Stop all', async () => {
     const { orchestrator, sessions, startBarriers, startedIn, store } = harness()
     const parent = await orchestrator.startThread('codex', '/repo')

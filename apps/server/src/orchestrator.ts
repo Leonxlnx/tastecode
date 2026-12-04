@@ -206,6 +206,13 @@ export type SimulatorAgentBridge = {
   onThreadClosed(threadId: string): void
 }
 
+type SideChatView = {
+  parent: string
+  start: Promise<Thread>
+  threadId?: string
+  released: boolean
+}
+
 type HistoryEntry = { seq: number; event: DomainEvent }
 type HistoryRead = { events: HistoryEntry[]; serializedEvents?: string | undefined }
 
@@ -470,6 +477,7 @@ export class Orchestrator {
   #wrappedPrompts = new Set<string>()
   #sideThreads = new Map<string, string>()
   #sideParents = new Map<string, string>()
+  #sideViews = new Map<string, SideChatView>()
   #startingSideThreads = new Map<string, Promise<Thread>>()
   #discardedSideThreads = new Set<string>()
   /** Sub-agent chats this process runs, and the chat that started each. */
@@ -2577,6 +2585,25 @@ export class Orchestrator {
   async startSideThread(
     parentThreadId: string,
     options: Pick<StartOptions, 'model' | 'serviceTier' | 'effort' | 'approval'> = {},
+    viewId?: string,
+  ): Promise<Thread> {
+    const start = this.#ensureSideThread(parentThreadId, options)
+    if (!viewId) return start
+    const view: SideChatView = { parent: parentThreadId, start, released: false }
+    this.#sideViews.set(viewId, view)
+    try {
+      const thread = await start
+      view.threadId = thread.id
+      return thread
+    } catch (error) {
+      if (this.#sideViews.get(viewId) === view) this.#sideViews.delete(viewId)
+      throw error
+    }
+  }
+
+  async #ensureSideThread(
+    parentThreadId: string,
+    options: Pick<StartOptions, 'model' | 'serviceTier' | 'effort' | 'approval'>,
   ): Promise<Thread> {
     if (this.#panicStopping) throw new Error('Side chat start cancelled by panic stop')
     const existingId = this.#sideThreads.get(parentThreadId)
@@ -5264,6 +5291,23 @@ export class Orchestrator {
   }
 
   async closeSideThread(threadId: string): Promise<void> {
+    const view = this.#sideViews.get(threadId)
+    if (view) {
+      view.released = true
+      const child = await view.start.catch(() => undefined)
+      if (!child || this.#sideViews.get(threadId) !== view) return
+      const shared =
+        this.#sideThreads.get(view.parent) === child.id &&
+        [...this.#sideViews.values()].some(
+          (other) =>
+            other.parent === view.parent &&
+            !other.released &&
+            (other.threadId === undefined || other.threadId === child.id),
+        )
+      if (!shared) await this.closeSideThread(child.id)
+      if (this.#sideViews.get(threadId) === view) this.#sideViews.delete(threadId)
+      return
+    }
     const stored = this.#store.thread(threadId)
     // A retry after a failed stop finds the row gone but the agent still owned.
     if (!stored) return this.#stopThreadProvider(threadId)
@@ -5289,6 +5333,9 @@ export class Orchestrator {
     this.#store.deleteThread(threadId)
     this.forgetDeletedThread(threadId)
     await runtimeDisposed
+    for (const [id, view] of this.#sideViews) {
+      if (view.threadId === threadId) this.#sideViews.delete(id)
+    }
   }
 
   #saveSideHistoryTombstone(thread: Thread, providerSessionId = thread.id): void {
@@ -5513,6 +5560,7 @@ export class Orchestrator {
     this.#mcpOAuthThreads.clear()
     this.#sideThreads.clear()
     this.#sideParents.clear()
+    this.#sideViews.clear()
     this.#subagentParents.clear()
     this.#startingSideThreads.clear()
     this.#discardedSideThreads.clear()

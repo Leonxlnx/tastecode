@@ -122,7 +122,11 @@ export interface Transport {
   /** Why this window has no server of its own, or undefined once it has one. */
   onMissingServer?(listener: (reason: MissingServer | undefined) => void): () => void
   on<C extends ChannelName>(channel: C, listener: (data: DataOf<C>) => void): () => void
-  request<M extends MethodName>(method: M, params: ParamsOf<M>): Promise<ResultOf<M>>
+  request<M extends MethodName>(
+    method: M,
+    params: ParamsOf<M>,
+    scope?: string,
+  ): Promise<ResultOf<M>>
 }
 
 type Pending = {
@@ -397,14 +401,19 @@ class WebSocketTransport implements Transport {
     return () => set.delete(dispatch)
   }
 
-  request<M extends MethodName>(method: M, params: ParamsOf<M>): Promise<ResultOf<M>> {
+  request<M extends MethodName>(
+    method: M,
+    params: ParamsOf<M>,
+    scope?: string,
+  ): Promise<ResultOf<M>> {
     if (this.#closedByUs) return Promise.reject(new Error('Connection to the server was closed.'))
     if (this.#pending.size >= TRANSPORT_LIMITS.requests) {
       return Promise.reject(
         new Error('Too many requests are waiting for the server. Try again shortly.'),
       )
     }
-    const id = String(this.#nextId++)
+    const sequence = String(this.#nextId++)
+    const id = scope ? `${scope}/${sequence}` : sequence
     const promise = new Promise<ResultOf<M>>((resolve, reject) => {
       const finish = (result: ResultOf<M>) => {
         if (!this.#pending.has(id)) return

@@ -154,9 +154,7 @@ vi.mock('./transport.js', async (importOriginal) => {
         transport.sequenceGapListeners.add(listener)
         return () => transport.sequenceGapListeners.delete(listener)
       }
-      request(method: string, params: unknown) {
-        return transport.request(method, params)
-      }
+      request = transport.request
     },
   }
 })
@@ -4009,6 +4007,7 @@ describe('web client', () => {
       expect(transport.request).toHaveBeenCalledWith(
         'sideChat.start',
         expect.objectContaining({ parentThreadId: 'untouched-thread' }),
+        expect.stringMatching(/^side-view:/),
       ),
     )
     await waitFor(() =>

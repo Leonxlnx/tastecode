@@ -878,7 +878,7 @@ export function startServer(
     const createsSession = method === 'thread.start' || method === 'sideChat.start'
     if (createsSession) historySessionStarts += 1
     try {
-      const result = await route(socket, method, params)
+      const result = await route(socket, method, params, id)
       if (LIST_CHANGES.has(method) || titleApplied(method, result)) announceListChange()
       if (socket.readyState === socket.OPEN) {
         push.reply(socket, serializeSuccessResponse(id, result))
@@ -914,6 +914,7 @@ export function startServer(
     socket: ClientSocket,
     method: MethodName,
     params: unknown,
+    requestId: string,
   ): Promise<unknown> {
     switch (method) {
       case 'client.capabilities': {
@@ -1769,12 +1770,18 @@ export function startServer(
 
       case 'sideChat.start': {
         const p = parseParams(method, params)
-        const thread = await orchestrator.startSideThread(p.parentThreadId, {
-          model: p.model,
-          serviceTier: p.serviceTier,
-          effort: p.effort,
-          approval: p.approval,
-        })
+        // A renderer can release its start claim even when the thread ID reply was lost.
+        const viewId = /^(side-view:[\w-]+)\/\d+$/.exec(requestId)?.[1]
+        const thread = await orchestrator.startSideThread(
+          p.parentThreadId,
+          {
+            model: p.model,
+            serviceTier: p.serviceTier,
+            effort: p.effort,
+            approval: p.approval,
+          },
+          viewId,
+        )
         startedThisRun.add(thread.id)
         return { threadId: thread.id }
       }

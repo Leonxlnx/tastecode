@@ -44,6 +44,7 @@ describe('WorkspaceSideChat', () => {
       return {}
     })
     const transport = {
+      state: 'open',
       request,
       on: vi.fn((channel: string, listener: typeof sideEvent) => {
         if (channel === 'sideChat.event') sideEvent = listener
@@ -71,12 +72,16 @@ describe('WorkspaceSideChat', () => {
     )
 
     await waitFor(() =>
-      expect(request).toHaveBeenCalledWith('sideChat.start', {
-        parentThreadId: 'main-1',
-        model: 'model-1',
-        effort: 'high',
-        approval: 'ask',
-      }),
+      expect(request).toHaveBeenCalledWith(
+        'sideChat.start',
+        {
+          parentThreadId: 'main-1',
+          model: 'model-1',
+          effort: 'high',
+          approval: 'ask',
+        },
+        expect.stringMatching(/^side-view:/),
+      ),
     )
     await waitFor(() =>
       expect(request).toHaveBeenCalledWith(
@@ -111,7 +116,9 @@ describe('WorkspaceSideChat', () => {
 
     view.unmount()
     await waitFor(() =>
-      expect(request).toHaveBeenCalledWith('sideChat.close', { threadId: 'side-1' }),
+      expect(request).toHaveBeenCalledWith('sideChat.close', {
+        threadId: expect.stringMatching(/^side-view:/),
+      }),
     )
   })
 
@@ -124,6 +131,7 @@ describe('WorkspaceSideChat', () => {
       return {}
     })
     const transport = {
+      state: 'open',
       request,
       on: vi.fn(() => () => {}),
       onState: vi.fn(() => () => {}),
@@ -146,7 +154,9 @@ describe('WorkspaceSideChat', () => {
     // Another main chat under the open tab: no provider until it is used there.
     rendered.rerender(view('main-2'))
     await waitFor(() =>
-      expect(request).toHaveBeenCalledWith('sideChat.close', { threadId: 'side-1' }),
+      expect(request).toHaveBeenCalledWith('sideChat.close', {
+        threadId: expect.stringMatching(/^side-view:/),
+      }),
     )
     await act(async () => {
       await new Promise((resolve) => requestAnimationFrame(resolve))
@@ -165,6 +175,7 @@ describe('WorkspaceSideChat', () => {
       expect(request).toHaveBeenCalledWith(
         'sideChat.start',
         expect.objectContaining({ parentThreadId: 'main-2' }),
+        expect.stringMatching(/^side-view:/),
       ),
     )
 
@@ -175,6 +186,7 @@ describe('WorkspaceSideChat', () => {
       expect(request).toHaveBeenCalledWith(
         'sideChat.start',
         expect.objectContaining({ parentThreadId: 'main-3' }),
+        expect.stringMatching(/^side-view:/),
       ),
     )
   })
@@ -209,6 +221,7 @@ describe('WorkspaceSideChat', () => {
       return {}
     })
     const transport = {
+      state: 'open',
       request,
       on: vi.fn((channel: string, listener: typeof sideEvent) => {
         if (channel === 'sideChat.event') sideEvent = listener
@@ -228,7 +241,13 @@ describe('WorkspaceSideChat', () => {
       />,
     )
 
-    await waitFor(() => expect(request).toHaveBeenCalledWith('sideChat.start', expect.anything()))
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        'sideChat.start',
+        expect.anything(),
+        expect.stringMatching(/^side-view:/),
+      ),
+    )
     await waitFor(() => expect(sideEvent).toBeDefined())
     act(() => {
       sideEvent?.({
@@ -294,6 +313,7 @@ describe('WorkspaceSideChat', () => {
       return {}
     })
     const transport = {
+      state: 'open',
       request,
       on: vi.fn((channel: string, listener: typeof sideEvent) => {
         if (channel === 'sideChat.event') sideEvent = listener
@@ -313,7 +333,13 @@ describe('WorkspaceSideChat', () => {
     )
     const view = render(renderSideChat(true))
 
-    await waitFor(() => expect(request).toHaveBeenCalledWith('sideChat.start', expect.anything()))
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        'sideChat.start',
+        expect.anything(),
+        expect.stringMatching(/^side-view:/),
+      ),
+    )
     await waitFor(() => expect(sideEvent).toBeDefined())
     act(() => {
       sideEvent?.({
@@ -461,7 +487,9 @@ describe('WorkspaceSideChat', () => {
       )
 
       await screen.findByRole('status')
-      await waitFor(() => expect(request).toHaveBeenCalledWith(failedMethod, expect.anything()))
+      await waitFor(() =>
+        expect(request.mock.calls.map(([method]) => method)).toContain(failedMethod),
+      )
       await act(async () => pending.reject(new Error('Temporary chat unavailable')))
       expect(screen.queryByRole('status')).toBeNull()
       expect(screen.getByRole('alert').textContent).toContain('Temporary chat unavailable')

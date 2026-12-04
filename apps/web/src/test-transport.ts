@@ -12,6 +12,7 @@ import type { ConnectionState, Transport } from './transport.js'
 export type TestRequestResolver = (
   method: MethodName,
   params: unknown,
+  scope?: string,
 ) => unknown | Promise<unknown>
 export type RecordedRequest = { method: MethodName; params: unknown }
 
@@ -71,9 +72,15 @@ export class TestTransport implements Transport {
     return () => listeners.delete(dispatch)
   }
 
-  async request<M extends MethodName>(method: M, params: ParamsOf<M>): Promise<ResultOf<M>> {
+  async request<M extends MethodName>(
+    method: M,
+    params: ParamsOf<M>,
+    scope?: string,
+  ): Promise<ResultOf<M>> {
     this.requests.push({ method, params })
-    const value = await this.#resolver(method, params)
+    const value = scope
+      ? await this.#resolver(method, params, scope)
+      : await this.#resolver(method, params)
     // SAFETY: The result schema for this same method validates the resolver output.
     return methods[method].result.parse(value) as ResultOf<M>
   }
