@@ -761,6 +761,8 @@ export class ThreadController {
     if (reset) {
       this.invalidateHistory(id)
       await this.loadHistory(id)
+      // The newest page read again can be just as large.
+      if (!this.isVisible(id)) this.prune(isProtected)
       return
     }
     const current = this.flush(id)

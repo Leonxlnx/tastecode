@@ -1142,6 +1142,40 @@ describe('paged history', () => {
       expect(controller.frames.getSnapshot()).toBe(c)
     })
 
+    it('evicts a chat whose reset reload comes back over the budget once it is left', async () => {
+      let reply!: (value: ResultOf<'thread.history'>) => void
+      let opens = 0
+      const transport = new TestTransport((_, params) => {
+        if (pageOf(params)?.before) return new Promise((resolve) => (reply = resolve))
+        opens += 1
+        return opens === 1
+          ? newest('cursor')
+          : { ...bigOlder, page: { olderCursor: 'new', snapshotSeq: 9 } }
+      })
+      const controller = new ThreadController(transport)
+      controller.activate('thread')
+      await controller.loadHistory('thread')
+      const read = controller.loadOlderHistory('thread', undefined, unprotected)
+      controller.activate('b')
+      controller.update('b', reduce(emptyThread, started))
+      controller.setCursor('b', 1)
+      controller.activate('c')
+      const c = reduce(emptyThread, started)
+      controller.update('c', c)
+      controller.publish('c', c)
+
+      // Another client rewrote the history above the cursor: the page answers with a reset.
+      reply({ ...older, reset: true })
+      await read
+
+      expect(opens).toBe(2)
+      expect(controller.snapshot('thread')).toBeUndefined()
+      expect(controller.cursor('thread')).toBeUndefined()
+      expect(controller.previousId).toBe('b')
+      expect(controller.snapshot('b')).toBeDefined()
+      expect(controller.frames.getSnapshot()).toBe(c)
+    })
+
     it('keeps the chat just left, whatever the page adds', async () => {
       const { controller, read, reply } = await pageInFlight()
       controller.activate('b')
