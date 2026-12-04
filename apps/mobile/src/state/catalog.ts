@@ -1,6 +1,7 @@
 import type {
   ApprovalMode,
   Capabilities,
+  ComposerDefaults,
   Model,
   ProviderAccount,
   ProviderId,
@@ -55,6 +56,8 @@ export class Catalog {
   readonly state = new Store<CatalogState>({ status: 'idle', sources: [] })
   /** The desktop picker's hidden choice keys; this phone offers only the rest. */
   readonly hidden = new Store<ReadonlySet<string>>(new Set())
+  /** The desktop's latest new-chat model and permission; null until it shares one. */
+  readonly defaults = new Store<ComposerDefaults | null>(null)
   /** The providers added on the desktop; null while it has not said, and then every one. */
   #roster: readonly string[] | null = null
   #loading: Promise<void> | undefined
@@ -64,8 +67,10 @@ export class Catalog {
     connection.onOpen(() => {
       void this.load()
       void this.#readHidden()
+      void this.#readDefaults()
     })
     connection.on('models.hidden', ({ keys }) => this.hidden.set(new Set(keys)))
+    connection.on('composer.defaults', ({ defaults }) => this.defaults.set(defaults))
     connection.on('providers.roster', ({ keys }) => {
       this.#roster = keys
       void this.load()
@@ -209,6 +214,15 @@ export class Catalog {
       this.hidden.set(new Set(keys))
     } catch {
       // A computer without the list offers every model, as before.
+    }
+  }
+
+  async #readDefaults(): Promise<void> {
+    try {
+      const { defaults } = await this.connection.request('composer.defaults', {})
+      this.defaults.set(defaults)
+    } catch {
+      // A computer without shared defaults keeps the phone's local choice.
     }
   }
 

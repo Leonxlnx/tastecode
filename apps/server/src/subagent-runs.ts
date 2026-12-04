@@ -97,10 +97,6 @@ CREATE TABLE IF NOT EXISTS subagent_runs (
   follow_up        TEXT,
   UNIQUE (parent_thread_id, short_id)
 );
-CREATE INDEX IF NOT EXISTS subagent_runs_by_parent
-  ON subagent_runs (parent_thread_id, created_at);
-CREATE INDEX IF NOT EXISTS subagent_runs_by_thread
-  ON subagent_runs (thread_id) WHERE thread_id IS NOT NULL;
 -- Only unfinished runs, so restart recovery reads none of the finished ones.
 CREATE INDEX IF NOT EXISTS subagent_runs_unfinished
   ON subagent_runs (created_at) WHERE state IN ('waiting_for_approval', 'running');

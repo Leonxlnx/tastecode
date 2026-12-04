@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import type { ProviderHistorySession, ProviderHistorySource } from '@harness/contracts'
 import { grokHistoryEvents, record, text } from './history-transcript.js'
+import { liveGrokSessions, type GrokLiveCache } from './live-sessions.js'
 
 export type GrokHistoryOptions = { root?: string }
 
@@ -13,6 +14,9 @@ export function createGrokHistorySource(options: GrokHistoryOptions = {}): Provi
   // Background refreshes list every session again. An unchanged summary file
   // keeps its parsed contents instead of being resolved, read and parsed again.
   const summaries = new Map<string, { revision: string; summary: Record<string, unknown> }>()
+  // What the last listing found, for the frequent check of which sessions run.
+  let known: ProviderHistorySession[] = []
+  const liveCache: GrokLiveCache = new Map()
   return {
     async list() {
       const sessions: ProviderHistorySession[] = []
@@ -96,7 +100,11 @@ export function createGrokHistorySource(options: GrokHistoryOptions = {}): Provi
       for (const directory of summaries.keys()) {
         if (!listed.has(directory)) summaries.delete(directory)
       }
+      known = sessions
       return sessions.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
+    },
+    live() {
+      return liveGrokSessions(known, liveCache)
     },
     async read(session) {
       if (!session.locator) return []

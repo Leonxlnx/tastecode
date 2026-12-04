@@ -89,8 +89,8 @@ export function AccountLimits(props: {
   const now = Date.now()
   const busy = visibleStates.some((state) => state.status === 'loading')
   const groups = groupByProvider(visibleStates)
-  // Once any provider lists its accounts, every provider does, one compact line per account, so a
-  // single Grok account reads like the nine Claude accounts above it.
+  // Once any provider lists its accounts, every provider is compact lines: a single Grok account
+  // is one line under Grok's own name, read like the nine Claude accounts above it.
   const compact = groups.some((group) => namesAccounts(group.states))
 
   return (
@@ -198,6 +198,7 @@ function RefreshLimits(props: { busy: boolean; onRefresh: () => void }) {
  * left of each window, Session and Weekly, as two short bars) that opens to
  * that account's full limits. Every line starts closed, so five accounts still
  * fit in a few rows; the one the pool recommends for the next chat is marked.
+ * With one account the provider's name is that account's line.
  */
 function ProviderAccountLimits(props: {
   provider: ProviderId
@@ -220,6 +221,30 @@ function ProviderAccountLimits(props: {
       if (!next.delete(account)) next.add(account)
       return next
     })
+  const plan = (state: AccountLimitsState) =>
+    pool?.accounts.find((account) => account.accountId === accountOf(state))?.plan
+  // One account is the provider's own line: its name, then what is left, with no
+  // "Default" line under it. A further account keeps its name after the provider's.
+  if (props.states.length === 1) {
+    const state = props.states[0]!
+    return (
+      <div className="account-menu__provider" role="group" aria-label={name}>
+        <AccountLine
+          state={state}
+          provider={name}
+          account={props.label(state)}
+          heading={{ provider: props.provider, account: further(state) }}
+          plan={plan(state)}
+          open={open.has(accountOf(state))}
+          now={props.now}
+          action={props.action}
+          onToggle={() => toggle(accountOf(state))}
+          onRetry={() => props.onRetry(state)}
+          onConsumeReset={props.onConsumeReset}
+        />
+      </div>
+    )
+  }
   return (
     <div className="account-menu__provider" role="group" aria-label={name}>
       <ProviderHeading provider={props.provider} action={props.action} />
@@ -232,7 +257,7 @@ function ProviderAccountLimits(props: {
           state={state}
           provider={name}
           account={props.label(state)}
-          plan={pool?.accounts.find((account) => account.accountId === accountOf(state))?.plan}
+          plan={plan(state)}
           recommended={recommended !== undefined && accountOf(state) === recommended}
           open={open.has(accountOf(state))}
           now={props.now}
@@ -341,29 +366,50 @@ function PoolWindow(props: {
   )
 }
 
-/** One account under its provider: a line that opens to its limits. */
+/**
+ * One account under its provider: a line that opens to its limits. A provider
+ * with one account is this line too, led by the provider's mark and name.
+ */
 function AccountLine(props: {
   state: AccountLimitsState
   provider: string
   account: string
+  /**
+   * Set when the line stands for a provider with a single account: the provider
+   * leads it, and the account's name follows only when `account` is set.
+   */
+  heading?: { provider: ProviderId; account: boolean } | undefined
   /** The account's plan, such as "Max x5", when the pool knows it. */
   plan?: string | undefined
   /** The account the pool recommends for the next chat. */
   recommended?: boolean | undefined
   open: boolean
   now: number
+  /** Goes at the end of the line, after any Retry. */
+  action?: ReactNode
   onToggle: () => void
   onRetry: () => void
   onConsumeReset?: ConsumeReset | undefined
 }) {
   const bodyId = useId()
   const { limits, status, retryable } = sourceView(props.state, props.now)
-  const name = `${props.provider} · ${props.account}`
+  const heading = props.heading
+  const name = heading && !heading.account ? props.provider : `${props.provider} · ${props.account}`
+  // What the line is called on its own: the account under a provider, or the provider.
+  const label = heading ? name : props.account
   const glanced = glanceLimits(limits)
   const glance = glanced
     .map((limit) => `${limit.label} ${limit.valueLabel ?? `${remaining(limit)}% left`}`)
     .join(', ')
-  const badge = (
+  const badge = heading ? (
+    <span className="account-menu__provider-name">
+      <ProviderIcon mark={providerMark(heading.provider)} size={14} />
+      <span>{props.provider}</span>
+      {heading.account ? (
+        <span className="account-menu__provider-account">{props.account}</span>
+      ) : null}
+    </span>
+  ) : (
     <>
       <span className="account-menu__account-name">{props.account}</span>
       {props.recommended ? (
@@ -376,11 +422,12 @@ function AccountLine(props: {
       ) : null}
     </>
   )
+  const lineClass = `account-menu__account-line${heading ? ' is-provider' : ''}`
   const retry = retryable ? (
     <button
       className="account-menu__retry"
       type="button"
-      aria-label={`Retry ${props.account}`}
+      aria-label={`Retry ${label}`}
       onClick={props.onRetry}
     >
       Retry
@@ -390,34 +437,33 @@ function AccountLine(props: {
   if (glanced.length === 0) {
     return (
       <div className="account-menu__account-head">
-        <span className="account-menu__account-line" title={status?.detail}>
+        <span className={lineClass} title={status?.detail}>
           {badge}
           <span className="account-menu__account-status">{status?.label}</span>
         </span>
         {retry}
+        {props.action}
       </div>
     )
   }
+  const chevron = <ChevronRight className="account-menu__chevron" size={12} aria-hidden />
   return (
     <div className="account-menu__account">
       <div className="account-menu__account-head">
         <button
-          className="account-menu__account-line"
+          className={lineClass}
           type="button"
           aria-expanded={props.open}
           aria-controls={props.open ? bodyId : undefined}
-          aria-label={[
-            props.account,
-            props.recommended ? 'recommended' : '',
-            props.open ? '' : glance,
-          ]
+          aria-label={[label, props.recommended ? 'recommended' : '', props.open ? '' : glance]
             .filter(Boolean)
             .join(', ')}
           title={props.open ? status?.detail : [props.plan, glance].filter(Boolean).join(' · ')}
           onClick={props.onToggle}
         >
-          <ChevronRight className="account-menu__chevron" size={12} aria-hidden />
+          {heading ? null : chevron}
           {badge}
+          {heading ? chevron : null}
           {props.open ? (
             status ? (
               <span className="account-menu__account-status">{status.label}</span>
@@ -451,6 +497,7 @@ function AccountLine(props: {
           )}
         </button>
         {retry}
+        {props.action}
       </div>
       {props.open ? (
         <section className="account-menu__account-body" id={bodyId} aria-label={name}>

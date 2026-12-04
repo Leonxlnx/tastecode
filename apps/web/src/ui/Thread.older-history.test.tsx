@@ -6,7 +6,6 @@ import type { Item } from '@harness/contracts'
 import { ThreadFrameStore } from '../thread-frame-store.js'
 import { emptyThread, type ThreadState } from '../thread-store.js'
 import { mockKeyboardModifierState } from '../test-keyboard.js'
-import { TURN_TOP_GAP } from './scroll-mode.js'
 import { Thread } from './Thread.js'
 
 const ROW = 100
@@ -135,24 +134,7 @@ describe('Thread older history', () => {
     expect(screen.queryByRole('status')).toBeNull()
   })
 
-  it('keeps a streaming turn anchored and a pending jump on its row as older rows arrive', () => {
-    // The browser's heights: the column holds the rows, and the scroll also
-    // reaches through the room left below a pinned turn.
-    const room = (element: Element) =>
-      Number.parseFloat(
-        element.querySelector<HTMLElement>('.thread__turn-room')?.style.height ?? '',
-      ) || 0
-    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (
-      this: HTMLElement,
-    ) {
-      return layout.count * ROW + room(this)
-    })
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
-      this: Element,
-    ) {
-      const height = this.classList.contains('thread__col') ? layout.count * ROW : 0
-      return { top: 0, height, bottom: height, left: 0, right: 0, width: 0, x: 0, y: 0 } as DOMRect
-    })
+  it('keeps a streaming turn at the end and shifts a pending jump as older rows arrive', () => {
     const prompt: Item = {
       id: 'prompt-15',
       turnId: 'turn-15',
@@ -180,16 +162,15 @@ describe('Thread older history', () => {
     )
     const scroller = view.container.querySelector('.thread')!
 
-    // Starting a turn at the bottom pins its prompt (row 10) near the top.
+    // Starting a turn at the bottom stays at the natural end of the content.
     act(() => store.publish(streaming(turns(5, 15), 'cursor')))
-    expect(scroller.scrollTop).toBe(10 * ROW - TURN_TOP_GAP)
+    expect(scroller.scrollTop).toBe(11 * ROW - VIEWPORT)
 
     layout.scrollState = { index: 12 }
     act(() => store.publish(streaming(turns(0, 15))))
 
-    // The prompt is row 15 now. Following the old index would pin row 10,
-    // which the content already passed, and let go of the turn.
-    expect(scroller.scrollTop).toBe(15 * ROW - TURN_TOP_GAP)
+    // Five rows arrived above; follow stays at the new end and pending jumps shift.
+    expect(scroller.scrollTop).toBe(16 * ROW - VIEWPORT)
     expect(layout.scrollState.index).toBe(17)
   })
 
