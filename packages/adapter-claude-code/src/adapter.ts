@@ -576,12 +576,16 @@ type PendingApproval = {
   input: ToolInput
   suggestions: NonNullable<Parameters<CanUseTool>[2]['suggestions']>
   toolUseId: string
+  request: ApprovalRequest
+  /** The sub-agent that asks (`CanUseTool` `agentID`); absent for the main agent. */
+  agentId: string | undefined
 }
 
 type PendingUserInput = {
   finish(result: PermissionResult): void
   input: ToolInput
   toolUseId: string
+  agentId: string | undefined
 }
 
 type StreamBlock = {
@@ -617,6 +621,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #starting: Promise<void> | undefined
   readonly #processes = new Set<ReturnType<ClaudeSpawn>>()
   #activeTurnId: string | undefined
+  /** The latest turn, running or not: a question asked between turns belongs to it. */
+  #lastTurnId: string | undefined
   #interruptRequested = false
   /**
    * Steers sent during the current turn, by uuid, and whether the CLI reported that their run
@@ -812,6 +818,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #startTurn(): string {
     const turnId = `${this.#threadId}-turn-${crypto.randomUUID()}`
     this.#activeTurnId = turnId
+    this.#lastTurnId = turnId
     this.#interruptRequested = false
     this.#turnSteers.clear()
     this.#steersOutliveRun = false
@@ -1229,6 +1236,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#disposed = false
     this.#sessionGeneration += 1
     this.#threadId = threadId
+    this.#lastTurnId = undefined
     this.#sessionId = sessionId
     this.#resumeOnRestart = resume !== false
     this.#workspacePath = workspacePath
@@ -1644,7 +1652,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         this.#activeTurnId = undefined
       }
       this.#interruptRequested = false
-      this.#settlePending('Claude turn ended before the request was answered.')
+      // A background agent runs on after the turn that started it, and so do its requests.
+      this.#settlePending('Claude turn ended before the request was answered.', 'main')
+      if (!this.#activeTurnId) this.#reannounceAgentApprovals()
       this.#clearStreamingState()
       return
     }
@@ -1739,6 +1749,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#clearStopDeadline()
     this.emit('event', { type: 'turn.completed', turnId, status })
     this.#activeTurnId = undefined
+    this.#reannounceAgentApprovals()
   }
 
   #onStreamEvent(message: Extract<SDKMessage, { type: 'stream_event' }>): void {
@@ -1884,14 +1895,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     if ((this.#options.approval ?? 'ask') === 'full') {
       return { behavior: 'allow', updatedInput: parsedInput, toolUseID: options.toolUseID }
     }
-    if (!this.#activeTurnId) {
-      return {
-        behavior: 'deny',
-        message: 'Claude turn is no longer active.',
-        toolUseID: options.toolUseID,
-      }
-    }
-
+    // No turn needs to run: a background agent asks after the turn that started it ended.
     const id = crypto.randomUUID()
     const request = approvalRequest(id, toolName, parsedInput, options)
     return new Promise<PermissionResult>((resolve) => {
@@ -1916,6 +1920,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         input: parsedInput,
         suggestions: options.suggestions ?? [],
         toolUseId: options.toolUseID,
+        request,
+        agentId: options.agentID,
       })
       options.signal.addEventListener('abort', onAbort, { once: true })
       this.emit('event', { type: 'approval.requested', request })
@@ -1926,7 +1932,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     input: ToolInput,
     options: Parameters<CanUseTool>[2],
   ): Promise<PermissionResult> {
-    if (!this.#activeTurnId) {
+    // Asked between turns, by a background agent, it belongs to the turn that started the agent.
+    const turnId = this.#activeTurnId ?? this.#lastTurnId
+    if (!turnId) {
       return Promise.resolve({
         behavior: 'deny',
         message: 'Claude turn is no longer active.',
@@ -1959,13 +1967,18 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
           toolUseID: options.toolUseID,
           decisionClassification: 'user_reject',
         })
-      this.#pendingUserInputs.set(id, { finish, input, toolUseId: options.toolUseID })
+      this.#pendingUserInputs.set(id, {
+        finish,
+        input,
+        toolUseId: options.toolUseID,
+        agentId: options.agentID,
+      })
       options.signal.addEventListener('abort', onAbort, { once: true })
       this.emit('event', {
         type: 'user_input.requested',
         request: {
           id,
-          turnId: this.#activeTurnId!,
+          turnId,
           questions,
           autoResolutionMs: null,
           createdAt: Date.now(),
@@ -1974,8 +1987,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     })
   }
 
-  #settlePending(message: string): void {
+  /** `main`: only the main agent's requests; a sub-agent's outlive the turn that started it. */
+  #settlePending(message: string, scope: 'all' | 'main' = 'all'): void {
     for (const pending of this.#pendingApprovals.values()) {
+      if (scope === 'main' && pending.agentId !== undefined) continue
       pending.finish({
         behavior: 'deny',
         message,
@@ -1984,12 +1999,24 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       })
     }
     for (const pending of this.#pendingUserInputs.values()) {
+      if (scope === 'main' && pending.agentId !== undefined) continue
       pending.finish({
         behavior: 'deny',
         message,
         toolUseID: pending.toolUseId,
         decisionClassification: 'user_reject',
       })
+    }
+  }
+
+  /**
+   * A chat drops the permission requests still open when a turn ends (they used to end with
+   * it). A sub-agent's request stays open, so it is sent again after `turn.completed`.
+   */
+  #reannounceAgentApprovals(): void {
+    for (const pending of this.#pendingApprovals.values()) {
+      if (pending.agentId !== undefined)
+        this.emit('event', { type: 'approval.requested', request: pending.request })
     }
   }
 

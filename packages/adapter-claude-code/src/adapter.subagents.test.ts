@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import type {
+  CanUseTool,
   McpServerStatus,
   SDKControlInitializeResponse,
   SDKMessage,
@@ -101,7 +102,11 @@ afterEach(async () => {
 
 async function session() {
   let query: FakeQuery | undefined
-  const createQuery: ClaudeQueryFactory = () => (query = new FakeQuery())
+  let canUseTool: CanUseTool | undefined
+  const createQuery: ClaudeQueryFactory = (input) => {
+    canUseTool = input.options.canUseTool
+    return (query = new FakeQuery())
+  }
   const adapter = new ClaudeCodeAdapter({ createQuery })
   adapters.push(adapter)
   const events: DomainEvent[] = []
@@ -120,7 +125,15 @@ async function session() {
       vi.advanceTimersByTime(1_000)
     }
   }
-  return { adapter, events, turnId, replay, replaySlowly, query: () => query! }
+  return {
+    adapter,
+    events,
+    turnId,
+    replay,
+    replaySlowly,
+    query: () => query!,
+    canUseTool: () => canUseTool!,
+  }
 }
 
 /** Every item event for one tool call, in order. */
@@ -546,5 +559,130 @@ describe('Claude background work', () => {
       { type: 'turn.completed', turnId: own, status: 'interrupted' },
     ])
     expect(events.filter((event) => event.type === 'thread.error')).toEqual([])
+  })
+})
+
+describe('Requests from a background agent', () => {
+  /** The result that ends the turn which started the agents. */
+  const endTurn = () => captured[index((message) => message.type === 'result')]!
+  /** A permission ask as the SDK sends it; `agentID` marks one from a sub-agent. */
+  const askToRun = (canUseTool: CanUseTool, toolUseID: string, agentID?: string) =>
+    canUseTool(
+      'Bash',
+      { command: 'pnpm test' },
+      {
+        signal: new AbortController().signal,
+        toolUseID,
+        requestId: `request-${toolUseID}`,
+        ...(agentID ? { agentID } : {}),
+      },
+    )
+  const approvals = (events: DomainEvent[]) =>
+    events.flatMap((event) => (event.type === 'approval.requested' ? [event.request] : []))
+  const settled = (promise: Promise<unknown>) => {
+    let done = false
+    void promise.then(() => (done = true))
+    return () => done
+  }
+
+  it('asks the user for a permission a background agent needs after the turn ended', async () => {
+    const { adapter, events, replay, canUseTool } = await session()
+    await replay([endTurn()])
+    expect(events.filter((event) => event.type === 'turn.completed')).toHaveLength(1)
+
+    const pending = askToRun(canUseTool(), 'background-bash', 'agent-1')
+    const [request] = approvals(events)
+    expect(request).toMatchObject({ kind: 'command', command: 'pnpm test' })
+    // The chat shows the card although no turn runs.
+    expect(events.reduce(reduce, emptyThread).approvals).toEqual([request])
+    adapter.respondToApproval(request!.id, 'approve')
+    await expect(pending).resolves.toMatchObject({
+      behavior: 'allow',
+      toolUseID: 'background-bash',
+    })
+  })
+
+  it("keeps a background agent's open request when the turn that started it ends", async () => {
+    const { adapter, events, replay, canUseTool } = await session()
+    const pending = askToRun(canUseTool(), 'background-bash', 'agent-1')
+    const isSettled = settled(pending)
+    const [request] = approvals(events)
+    await replay([endTurn()])
+    await tick()
+
+    expect(isSettled()).toBe(false)
+    expect(events.filter((event) => event.type === 'approval.resolved')).toEqual([])
+    // The chat drops a turn's requests when it ends, so the open one is shown again after.
+    expect(events.reduce(reduce, emptyThread).approvals).toEqual([request])
+    adapter.respondToApproval(request!.id, 'deny')
+    await expect(pending).resolves.toMatchObject({
+      behavior: 'deny',
+      message: 'User declined tool execution.',
+    })
+  })
+
+  it("still answers the main agent's open request when its turn ends", async () => {
+    const { events, replay, canUseTool } = await session()
+    const pending = askToRun(canUseTool(), 'main-bash')
+    const [request] = approvals(events)
+    await replay([endTurn()])
+
+    await expect(pending).resolves.toMatchObject({
+      behavior: 'deny',
+      message: 'Claude turn ended before the request was answered.',
+    })
+    expect(events.filter((event) => event.type === 'approval.resolved')).toEqual([
+      { type: 'approval.resolved', id: request!.id },
+    ])
+    expect(events.reduce(reduce, emptyThread).approvals).toEqual([])
+  })
+
+  it('asks the question a background agent has after the turn ended', async () => {
+    const { adapter, events, turnId, replay, canUseTool } = await session()
+    await replay([endTurn()])
+
+    const pending = canUseTool()(
+      'AskUserQuestion',
+      {
+        questions: [
+          {
+            header: 'Suite',
+            question: 'Which suite?',
+            options: [{ label: 'unit', description: 'Unit tests only' }],
+          },
+        ],
+      },
+      {
+        signal: new AbortController().signal,
+        toolUseID: 'background-ask',
+        requestId: 'request-background-ask',
+        agentID: 'agent-1',
+      },
+    )
+    const request = events.find((event) => event.type === 'user_input.requested')
+    if (request?.type !== 'user_input.requested') throw new Error('question missing')
+    // A question belongs to a turn: the one that started the agent.
+    expect(request.request.turnId).toBe(turnId)
+    expect(events.reduce(reduce, emptyThread).userInputs).toEqual([request.request])
+    adapter.respondToUserInput(request.request.id, { 'Which suite?': ['unit'] })
+    await expect(pending).resolves.toMatchObject({
+      behavior: 'allow',
+      updatedInput: { answers: { 'Which suite?': 'unit' } },
+    })
+  })
+
+  it("answers a background agent's open request when its process ends", async () => {
+    const { events, query, replay, canUseTool } = await session()
+    await replay([endTurn()])
+    const pending = askToRun(canUseTool(), 'background-bash', 'agent-1')
+    const [request] = approvals(events)
+    query().close()
+    await tick()
+
+    await expect(pending).resolves.toMatchObject({
+      behavior: 'deny',
+      message: 'Claude session disconnected.',
+    })
+    expect(events.at(-1)).toEqual({ type: 'approval.resolved', id: request!.id })
   })
 })
