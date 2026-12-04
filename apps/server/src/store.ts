@@ -387,6 +387,10 @@ const OPTIONAL_INDEXES = [
     WHERE owner_thread_id IS NOT NULL`,
   'subagent_runs_by_parent ON subagent_runs (parent_thread_id, created_at)',
   'subagent_runs_by_thread ON subagent_runs (thread_id) WHERE thread_id IS NOT NULL',
+  // Empty once every thread has a timestamp, so the open-time repair of zero
+  // activity times does not scan a library that needs none. An index, not a
+  // done-marker: an older build can still insert threads that take the default 0.
+  'threads_missing_activity ON threads (last_active_at) WHERE last_active_at = 0',
 ]
 
 const SESSION_SEARCH_TABLE = `
@@ -1619,13 +1623,7 @@ export class Store {
       this.#db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
       columns.add(column)
     }
-    // Empty once every thread has a timestamp, so a library that needs no repair
-    // is not scanned for it on every open. An index, not a done-marker: an older
-    // build can still insert threads that take the column's default of 0.
-    this.#db.exec(
-      `CREATE INDEX IF NOT EXISTS threads_missing_activity
-         ON threads (last_active_at) WHERE last_active_at = 0`,
-    )
+    // Searches threads_missing_activity once it exists (see OPTIONAL_INDEXES).
     this.#db.exec(`UPDATE threads SET last_active_at = created_at WHERE last_active_at = 0`)
   }
 

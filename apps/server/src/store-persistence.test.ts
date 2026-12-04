@@ -108,6 +108,32 @@ describe('opening a database without room for new indexes', () => {
     }
   })
 
+  it('opens without room for the activity repair index and builds it on the next start', () => {
+    const location = missingIndexes(['threads_missing_activity'])
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const exists = (db: DatabaseSync) =>
+      db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = ?")
+        .get('threads_missing_activity') !== undefined
+    try {
+      withPageLimit(location, (opened, db) => {
+        expect(opened.history('thread').map(({ event }) => event)).toEqual([message('saved reply')])
+        expect(exists(db)).toBe(false)
+        expect(warn).toHaveBeenCalledTimes(1)
+      })
+      const reopened = new Store(location)
+      stores.push(reopened)
+      const inspect = new DatabaseSync(location)
+      try {
+        expect(exists(inspect)).toBe(true)
+      } finally {
+        inspect.close()
+      }
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('requires the unique queued submission index even when the database cannot grow', () => {
     const location = missingIndexes(['queued_turn_submission_id'])
     expect(() => withPageLimit(location, () => {})).toThrow(
