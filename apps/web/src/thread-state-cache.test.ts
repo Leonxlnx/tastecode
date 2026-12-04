@@ -444,6 +444,82 @@ describe('inactive thread history cache', () => {
     expect([...states.keys()]).toEqual(['recent'])
   })
 
+  describe('text held by sub-agent and notice rows', () => {
+    /** A finished parent chat whose only long text is in one row's sub-agent or notice. */
+    function parent(id: string, fields: Partial<Item>): ThreadState {
+      const thread = state(id, 1)
+      thread.items[0] = { ...thread.items[0]!, type: 'tool_call', text: 'Agent', ...fields }
+      return thread
+    }
+    const long = 'x'.repeat(1_024)
+    const budget = { maxInactiveStates: 10, maxInactiveItems: 10, maxInactiveCharacters: 100 }
+
+    it.each([
+      ['summary', { subagent: { id: 'child', state: 'completed' as const, summary: long } }],
+      [
+        'description',
+        { subagent: { id: 'child', state: 'completed' as const, description: long } },
+      ],
+      ['identity', { subagent: { id: long, state: 'completed' as const } }],
+      [
+        'notice',
+        { notice: { kind: 'provider' as const, provider: 'codex' as const, model: long } },
+      ],
+    ])('evicts a finished chat whose %s is over the text budget', (_, fields) => {
+      const states = new Map<string, ThreadState>([
+        ['old', parent('old', fields)],
+        ['recent', state('recent', 1)],
+      ])
+      const durable = sequences(states)
+
+      expect(pruneInactiveThreadStates(states, durable, budget)).toEqual(['old'])
+      expect([...states.keys()]).toEqual(['recent'])
+      expect(durable.has('old')).toBe(false)
+    })
+
+    it('keeps a finished chat whose short sub-agent fits the budget', () => {
+      const states = new Map<string, ThreadState>([
+        ['old', parent('old', { subagent: { id: 'child', state: 'completed', summary: 'Done.' } })],
+      ])
+      const durable = sequences(states)
+
+      expect(pruneInactiveThreadStates(states, durable, budget)).toEqual([])
+      expect(durable.has('old')).toBe(true)
+    })
+
+    it('keeps the chat just left whole, whatever its sub-agent holds', () => {
+      const states = new Map<string, ThreadState>([
+        [
+          'previous',
+          parent('previous', { subagent: { id: 'child', state: 'completed', summary: long } }),
+        ],
+      ])
+      const durable = sequences(states)
+
+      expect(
+        pruneInactiveThreadStates(states, durable, { ...budget, previousId: 'previous' }),
+      ).toEqual([])
+      expect(durable.has('previous')).toBe(true)
+    })
+
+    it('counts a background turn’s sub-agent toward its running budget', () => {
+      const thread = parent('background', {
+        status: 'started',
+        subagent: { id: 'child', state: 'running', description: 'x'.repeat(300 * 1024) },
+      })
+      const background = {
+        ...thread,
+        running: true,
+        activeTurn: { id: thread.items[0]!.turnId, startedAt: 0 },
+      }
+      const states = new Map<string, ThreadState>([['background', background]])
+      const durable = sequences(states)
+
+      expect(compactInactiveRunningThreadState(states, durable, 'background')).toBe(true)
+      expect(states.get('background')?.items).toEqual([])
+    })
+  })
+
   it('keeps the default completed-history text budget bounded', () => {
     expect(MAX_INACTIVE_THREAD_CHARACTERS).toBe(24 * 1024 * 1024)
   })

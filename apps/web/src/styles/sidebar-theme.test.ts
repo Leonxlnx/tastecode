@@ -143,7 +143,7 @@ describe('sidebar theme CSS', () => {
     )
     expect(appCss).not.toMatch(/\.menu--settings \{[^}]*max-height: min\(/s)
     expect(appCss).toMatch(/\.menu--compact \{[^}]*gap: 0;[^}]*padding: 3px;/s)
-    expect(accountLimitsCss).toMatch(
+    expect(accountCardCss).toMatch(
       /\.account-menu__usage \{[^}]*flex: 0 1 auto;[^}]*min-height: 0;[^}]*overflow-y: auto;[^}]*overscroll-behavior: contain;/s,
     )
     expect(appCss).toMatch(
