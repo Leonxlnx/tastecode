@@ -23,11 +23,11 @@ async function stamp(file: string): Promise<string | undefined> {
 }
 
 export class RolloutMiss {
-  #expires = Date.now() + 15_000
+  #expires = performance.now() + 15_000
   readonly #paths = new Map<string, string>()
 
   get active(): boolean {
-    return Date.now() < this.#expires
+    return performance.now() < this.#expires
   }
 
   discard(): void {

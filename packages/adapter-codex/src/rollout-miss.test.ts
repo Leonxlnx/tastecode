@@ -35,7 +35,7 @@ it('shares and revalidates misses in the dated trees and state index', async () 
     expect(
       prepare.mock.calls.filter(([sql]) => sql.startsWith('SELECT rollout_path')),
     ).toHaveLength(1)
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000)
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 60_000)
     try {
       expect(await read()).toEqual([])
       expect(walks()).toBe(2)
