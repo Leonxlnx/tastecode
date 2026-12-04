@@ -413,7 +413,8 @@ describe('rebuilding derived indexes', () => {
       this: InstanceType<typeof DatabaseSync>,
       sql: string,
     ) {
-      if (/FROM events\s+WHERE seq > \?/.test(sql)) {
+      // The rebuild's batch reads; the history index catch-up also reads `seq > ?`.
+      if (/FROM events\s+WHERE seq > \?\s+AND json_extract/.test(sql)) {
         const rows = prepare.call(this, `EXPLAIN QUERY PLAN ${sql}`).all() as Array<{
           detail: string
         }>
