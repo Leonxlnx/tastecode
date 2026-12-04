@@ -20,6 +20,7 @@ const polls = 12
 
 async function measurePair(seed: string, pass: number) {
   const home = await mkdtemp(path.join(import.meta.dirname, '.child-poll-'))
+  if (path.dirname(home) !== import.meta.dirname) throw new Error('Unexpected fixture directory')
   try {
     const dir = path.join(home, 'sessions', '2026', '12', '04')
     await mkdir(dir, { recursive: true })
@@ -44,7 +45,6 @@ async function measurePair(seed: string, pass: number) {
     }
     return elapsed
   } finally {
-    if (path.dirname(home) !== import.meta.dirname) throw new Error('Unexpected fixture directory')
     await rm(home, { recursive: true, force: true })
   }
 }
