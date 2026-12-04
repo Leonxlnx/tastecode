@@ -1,7 +1,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { createHash, timingSafeEqual } from 'node:crypto'
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
+import { rmSync } from 'node:fs'
 import { isIPv4 } from 'node:net'
 import { WebSocketServer } from 'ws'
 import {
@@ -361,21 +362,34 @@ export function startServer(
     }))
   const streamQuiet = new StreamQuiet()
   cliProbe.waitBeforeReads(() => streamQuiet.whenQuiet(STREAM_QUIET_BACKGROUND_WAIT_MS))
-  const tasteProfile = new TasteProfileStore(
-    // An in-memory store has no data folder of its own.
+  // An in-memory store has no data folder: each such server gets a folder of its own,
+  // which it removes when it closes, so two of them never share or delete notes.
+  const tasteMemoryDirectory =
     databasePath === ':memory:'
-      ? path.join(os.tmpdir(), 'tastecode-taste-memory')
-      : path.dirname(databasePath),
-    {
-      enabled: () => store.tasteProfileEnabled(),
-      setEnabled: (enabled) => store.setTasteProfileEnabled(enabled),
-      // Says what changed, never the text: clients that show it read it again.
-      onChanged: (projectPath) =>
-        push.broadcast('taste.changed', projectPath === undefined ? {} : { projectPath }),
-      // A chat started without a project lives in a folder of its own, which has no design.
-      isProject: (projectPath) => !isChatFolder(chatFoldersRoot(), projectPath),
-    },
-  )
+      ? path.join(os.tmpdir(), `tastecode-taste-memory-${randomUUID()}`)
+      : undefined
+  const tasteProfile = new TasteProfileStore(tasteMemoryDirectory ?? path.dirname(databasePath), {
+    enabled: () => store.tasteProfileEnabled(),
+    setEnabled: (enabled) => store.setTasteProfileEnabled(enabled),
+    // Says what changed, never the text: clients that show it read it again.
+    onChanged: (projectPath) =>
+      push.broadcast('taste.changed', projectPath === undefined ? {} : { projectPath }),
+    // A chat started without a project lives in a folder of its own, which has no design.
+    isProject: (projectPath) => !isChatFolder(chatFoldersRoot(), projectPath),
+  })
+  /**
+   * Design notes belong to a project the app has registered, under the path it
+   * registered, and never to a folder made for a chat without a project. Every
+   * read and change from a client goes through this, as an agent's does.
+   */
+  const hasDesignNotes = (projectPath: string): boolean =>
+    store.project(projectPath) !== undefined && tasteProfile.isProject(projectPath)
+  const requireDesignNotes = (projectPath: string): void => {
+    if (!store.project(projectPath)) throw new Error('Unknown project.')
+    if (!tasteProfile.isProject(projectPath)) {
+      throw new Error('A chat without a project has no design notes.')
+    }
+  }
   const orchestrator = new Orchestrator(store, {
     onEvent: (threadId, event, seq, serializedEvent) => {
       if (event.type === 'item.delta') streamQuiet.noteDelta()
@@ -2015,6 +2029,7 @@ export function startServer(
         return store.setSubagentOtherProviders(parseParams(method, params).otherProviders)
 
       case 'taste.profile':
+        parseParams(method, params)
         return tasteProfile.profile()
 
       case 'taste.updateProfile':
@@ -2023,18 +2038,24 @@ export function startServer(
       case 'taste.forgetFact':
         return tasteProfile.forgetFact(parseParams(method, params).id)
 
-      case 'taste.project':
-        return tasteProfile.project(parseParams(method, params).projectPath)
+      case 'taste.project': {
+        const { projectPath } = parseParams(method, params)
+        // A path that is not a project of the app has no notes to show, whatever is on disk:
+        // a removed project's notes are not handed to whoever names its path.
+        return hasDesignNotes(projectPath)
+          ? tasteProfile.project(projectPath)
+          : { projectPath, text: '', facts: [], promptWords: 0 }
+      }
 
       case 'taste.updateProject': {
         const p = parseParams(method, params)
-        // Notes are kept only for a project the app knows, not for any path a client names.
-        if (!store.project(p.projectPath)) throw new Error('Unknown project.')
+        requireDesignNotes(p.projectPath)
         return tasteProfile.updateProject(p.projectPath, p.text)
       }
 
       case 'taste.forgetProjectFact': {
         const p = parseParams(method, params)
+        requireDesignNotes(p.projectPath)
         return tasteProfile.forgetProjectFact(p.projectPath, p.id)
       }
 
@@ -2174,6 +2195,9 @@ export function startServer(
         store.close()
       } finally {
         releaseDataLease()
+      }
+      if (tasteMemoryDirectory) {
+        rmSync(tasteMemoryDirectory, { recursive: true, force: true, maxRetries: 3 })
       }
       const errors = results
         .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
