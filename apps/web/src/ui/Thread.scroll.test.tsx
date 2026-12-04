@@ -456,6 +456,77 @@ describe('Thread scroll position', () => {
       expect(scroller.scrollTop).toBe(1_040)
     })
 
+    describe('a hold whose release never comes', () => {
+      /** Counts the release listeners still added to the window, by event type and listener. */
+      function releaseListeners(): () => number {
+        const added = vi.spyOn(window, 'addEventListener')
+        const removed = vi.spyOn(window, 'removeEventListener')
+        const released = ['pointerup', 'pointercancel', 'touchend', 'touchcancel']
+        return () => {
+          const calls = [
+            ...added.mock.calls.map((call, at) => ({
+              call,
+              add: true,
+              at: added.mock.invocationCallOrder[at]!,
+            })),
+            ...removed.mock.calls.map((call, at) => ({
+              call,
+              add: false,
+              at: removed.mock.invocationCallOrder[at]!,
+            })),
+          ].sort((a, b) => a.at - b.at)
+          const live: Array<[string, unknown]> = []
+          for (const {
+            call: [type, listener],
+            add,
+          } of calls) {
+            if (!released.includes(type)) continue
+            if (add) live.push([type, listener])
+            else {
+              const at = live.findIndex((entry) => entry[0] === type && entry[1] === listener)
+              if (at >= 0) live.splice(at, 1)
+            }
+          }
+          return live.length
+        }
+      }
+
+      it.each([
+        [
+          'pointer',
+          (scroller: HTMLElement) => fireEvent.pointerDown(scroller, { pointerType: 'mouse' }),
+        ],
+        ['touch', (scroller: HTMLElement) => fireEvent.touchStart(scroller)],
+      ])('gives its %s listeners back when the transcript unmounts', (_, press) => {
+        const outstanding = releaseListeners()
+        const { view, scroller } = streaming()
+
+        press(scroller)
+        expect(outstanding()).toBe(2)
+        view.unmount()
+
+        expect(outstanding()).toBe(0)
+      })
+
+      it('follows again after the window lost focus during the hold', () => {
+        const outstanding = releaseListeners()
+        const { scroller, grow } = streaming()
+
+        fireEvent.pointerDown(scroller, { pointerType: 'mouse' })
+        grow(40)
+        settle(scroller)
+        expect(scroller.scrollTop).toBe(1_000)
+
+        // The release went to another window.
+        fireEvent.blur(window)
+        expect(outstanding()).toBe(0)
+        grow(40)
+        settle(scroller)
+
+        expect(scroller.scrollTop).toBe(1_080)
+      })
+    })
+
     it('writes the end at once while nothing is streaming', () => {
       const view = render(<Thread {...props()} threadId="idle" />)
       const scroller = view.container.querySelector('.thread')!

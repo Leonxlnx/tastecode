@@ -763,10 +763,14 @@ export const Thread = memo(function Thread(props: ThreadProps) {
     },
     [endOf, followTo, glide, reducedMotion],
   )
+  /** Ends the current hold without catching up; set while a hold lasts. */
+  const endHold = useRef<(() => void) | undefined>(undefined)
   /**
    * A pointer or finger on the transcript means the user is selecting,
    * clicking or dragging the scrollbar; a glide would pull the content from
-   * under them. Following resumes when they let go.
+   * under them. Following resumes when they let go. A release that never
+   * comes here (the window lost focus first, or the transcript went away)
+   * ends the hold too, without the catch-up only a release here asks for.
    */
   const hold = useCallback(
     (releaseOn: readonly string[]) => {
@@ -775,16 +779,24 @@ export const Thread = memo(function Thread(props: ThreadProps) {
       const state = follow.current
       if (state.holding) return
       state.holding = true
-      const release = () => {
+      const end = () => {
         for (const type of releaseOn) window.removeEventListener(type, release, true)
+        window.removeEventListener('blur', end)
+        if (endHold.current === end) endHold.current = undefined
         state.holding = false
+      }
+      const release = () => {
+        end()
         const el = scroller.current
         if (el && modeRef.current === 'follow-end') catchUp(el)
       }
       for (const type of releaseOn) window.addEventListener(type, release, true)
+      window.addEventListener('blur', end)
+      endHold.current = end
     },
     [catchUp, glide, stopJump],
   )
+  useEffect(() => () => endHold.current?.(), [])
   const onPointerDown = useCallback(
     (event: ReactPointerEvent) => {
       // Touch has its own events below: a touch scroll cancels the pointer
