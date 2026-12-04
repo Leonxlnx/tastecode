@@ -217,7 +217,7 @@ final class NewChatController: UIViewController {
     bar.show(composer, animated: false)
 
     picker.onAddProject = { [weak self] in self?.addProject() }
-    sent.isHidden = true
+    sent.setHiddenIfChanged(true)
     let room = UILayoutGuide()
     view.addLayoutGuide(room)
     for part in [picker, sent, bar] as [UIView] {
@@ -265,8 +265,8 @@ final class NewChatController: UIViewController {
         setup: chat.setup,
         enabled: link?.phase == .open && pending == nil && chat.projectPath != nil))
     picker.show(chat, projects: projects, computer: link?.computerName ?? "your computer")
-    picker.isHidden = pending != nil
-    sent.isHidden = pending == nil
+    picker.setHiddenIfChanged(pending != nil)
+    sent.setHiddenIfChanged(pending == nil)
     if let pending { sent.show(pending) }
   }
 
@@ -367,10 +367,10 @@ private final class ProjectPicker: UIView {
     self.chat = chat
     self.projects = projects
     let none = projects.isEmpty
-    empty.isHidden = !none
-    add.isHidden = !none
-    button.isHidden = none
-    place.isHidden = none
+    empty.setHiddenIfChanged(!none)
+    add.setHiddenIfChanged(!none)
+    button.setHiddenIfChanged(none)
+    place.setHiddenIfChanged(none)
     name.text = chat.projectName ?? "Choose a project"
     place.text = chat.isolate ? "In a private checkout on \(computer)" : "On \(computer)"
     button.accessibilityLabel = "Project: \(chat.projectName ?? "none")"
@@ -413,7 +413,7 @@ private final class SentMessage: UIScrollView {
     text.numberOfLines = 0
     bubble.addPinned(text, insets: UIEdgeInsets(top: 10, left: 15, bottom: 10, right: 15))
     spinner.transform = CGAffineTransform(scaleX: 0.7, y: 0.7)
-    spinner.startAnimating()
+    spinner.setAnimating(true)
     starting.text = "Starting"
     starting.textColor = .secondaryLabel
     let working = UIStackView(arrangedSubviews: [spinner, starting])
@@ -462,7 +462,7 @@ private final class SentMessage: UIScrollView {
         .font: UIFont.app(.body, traits: traitCollection), .foregroundColor: UIColor.label,
         .paragraphStyle: paragraph,
       ])
-    bubble.isHidden = message.isEmpty
+    bubble.setHiddenIfChanged(message.isEmpty)
     starting.font = .app(.subheadline, traits: traitCollection)
   }
 }

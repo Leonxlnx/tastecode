@@ -2,7 +2,9 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSyncExternalStore } from 'react'
-import type { Item } from '@harness/contracts'
+import type { DomainEvent, Item } from '@harness/contracts'
+import { ThreadController } from '../thread-controller.js'
+import { TestTransport } from '../test-transport.js'
 import { ThreadFrameStore } from '../thread-frame-store.js'
 import { emptyThread, reduceDeltas, type ThreadState } from '../thread-store.js'
 import { LiveMarkdownParser } from './live-markdown.js'
@@ -474,6 +476,63 @@ describe('Thread live frame isolation', () => {
       'Second step. Done.',
     )
     vi.restoreAllMocks()
+  })
+
+  it('updates a failed command in an open group when the assistant tail also changed', () => {
+    const controller = new ThreadController(new TestTransport())
+    controller.activate('thread')
+    const receive = (event: DomainEvent) =>
+      controller.receive({ threadId: 'thread', event }, () => false)
+    const command: Item = {
+      id: 'a',
+      turnId: 'turn',
+      type: 'command',
+      command: 'check',
+      text: 'starting',
+      status: 'started',
+      createdAt: 1,
+    }
+    receive({ type: 'item.started', item: command })
+    receive({ type: 'item.completed', item: { ...command, id: 'b', status: 'completed' } })
+    receive({
+      type: 'item.started',
+      item: {
+        id: 'c',
+        turnId: 'turn',
+        type: 'message',
+        role: 'assistant',
+        status: 'started',
+        text: 'Answer',
+        createdAt: 3,
+      },
+    })
+    const view = render(
+      <Thread
+        frameStore={controller.frames}
+        onDecide={() => undefined}
+        onAnswerUserInput={() => undefined}
+      />,
+    )
+    const summary = view.container.querySelector<HTMLButtonElement>('button.activity__summary')!
+    fireEvent.click(summary)
+    fireEvent.click(view.container.querySelector<HTMLButtonElement>('.aux--command > button')!)
+    act(() => receive({ type: 'item.delta', turnId: 'turn', itemId: 'c', textDelta: ' continues' }))
+    act(() =>
+      receive({
+        type: 'item.completed',
+        item: {
+          ...command,
+          status: 'failed',
+          exitCode: 1,
+          text: 'check failed at line 7',
+        },
+      }),
+    )
+    expect(view.container.querySelectorAll('.aux__code')).toHaveLength(1)
+    expect(view.getByText('exit 1').closest('[inert]')).toBeNull()
+    expect(view.getByText(/check failed at line 7/).closest('[inert]')).toBeNull()
+    expect(summary.textContent).toContain('1 failed')
+    controller.suspend()
   })
 
   it('keeps the other tools in an open stack out of a streamed output update', () => {

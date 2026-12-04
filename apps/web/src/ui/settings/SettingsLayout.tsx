@@ -15,8 +15,9 @@ import { Skeleton, SkeletonStatus } from '../Skeleton.js'
 import '../../styles/settings-system.css'
 
 /*
- * Settings v1: every tab is one page header, open sections and leader rows.
- * Nothing here paints a card; cards stay for dashboards and forms.
+ * Settings: the app's own surfaces. Every tab opens on its title, set as the
+ * new chat's heading is, over quiet section headings and runs of rows that
+ * settings-system.css joins into one soft card.
  */
 
 function classes(...names: Array<string | false | undefined>): string {
@@ -24,10 +25,22 @@ function classes(...names: Array<string | false | undefined>): string {
 }
 
 /**
- * Where a page opened from inside another one shows its way back: the top-left
- * corner of the content, which the Settings shell owns.
+ * The stage's header bar, which the Settings shell owns. A page puts two
+ * things there: its way back, when it was opened from inside another page,
+ * and a small copy of its title that the bar shows once the page's own title
+ * has scrolled away.
  */
-export const SettingsBackSlot = createContext<HTMLElement | null>(null)
+export const SettingsHeadSlot = createContext<HTMLElement | null>(null)
+
+/**
+ * Marks the strip by how far the page has scrolled under it: its rule once
+ * the page has moved at all, the title's copy once the page's own title is
+ * gone. Set on the element, so a scroll renders nothing.
+ */
+export function markSettingsHead(head: HTMLElement, scrollTop: number): void {
+  head.toggleAttribute('data-scrolled', scrollTop > 6)
+  head.toggleAttribute('data-titled', scrollTop > 44)
+}
 
 /** A page opened from inside a tab, and the page it returns to. */
 export type SettingsBack = { label: string; onBack: () => void }
@@ -37,8 +50,8 @@ const OWNS_ESCAPE = '[role="menu"], [role="listbox"], [role="dialog"], [role="al
 
 /**
  * The tab itself: its title (the nav label), an optional line under it and
- * actions on its right. A page opened from inside a tab (`back`) has a back
- * button in the content's top-left corner, opens at its top with focus on its
+ * actions on the title's line. A page opened from inside a tab (`back`) has a
+ * back button in the stage's header bar, opens at its top with focus on its
  * title, and goes back on Escape rather than closing Settings.
  */
 export function SettingsPage(props: {
@@ -50,16 +63,20 @@ export function SettingsPage(props: {
   children: ReactNode
 }) {
   const titleId = useId()
-  const slot = useContext(SettingsBackSlot)
+  const slot = useContext(SettingsHeadSlot)
+  const page = useRef<HTMLElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const back = props.back
   const opened = back !== undefined
   useLayoutEffect(() => {
     if (!opened) return
-    const scroller = heading.current?.closest<HTMLElement>('.settings__main')
+    const scroller = page.current?.closest<HTMLElement>('.settings__main')
     if (scroller) scroller.scrollTop = 0
+    // Its scroll event comes a frame later; the strip must not show the page
+    // it replaced as scrolled until then.
+    if (slot) markSettingsHead(slot, 0)
     heading.current?.focus({ preventScroll: true })
-  }, [opened])
+  }, [opened, slot])
   const goBack = (event: KeyboardEvent<HTMLElement>) => {
     if (!back || event.key !== 'Escape' || event.defaultPrevented) return
     if (event.nativeEvent.isComposing) return
@@ -85,8 +102,19 @@ export function SettingsPage(props: {
       className={classes('settings__panel set-page', props.className)}
       aria-labelledby={titleId}
       onKeyDown={back ? goBack : undefined}
+      ref={page}
     >
-      {backButton && slot ? createPortal(backButton, slot) : null}
+      {slot
+        ? createPortal(
+            <>
+              {backButton}
+              <span className="set-page__bar-title" aria-hidden>
+                {props.title}
+              </span>
+            </>,
+            slot,
+          )
+        : null}
       {backButton && !slot ? <div className="set-page__back-row">{backButton}</div> : null}
       <header className="set-page__head">
         <div className="set-page__heading">
@@ -148,8 +176,10 @@ export function SettingsSection(props: {
 export type SettingsRowTone = 'muted' | 'active' | 'error'
 
 /**
- * One setting: its name, a dotted leader that lights while the row is hovered
- * or focused, and the value at the far edge. A note runs under the whole row.
+ * One setting: its name with an optional note under it, and the value at the
+ * far edge. Rows that follow one another join into one card. The span between
+ * name and value draws nothing at rest; a row that shows work in flight
+ * (recording a shortcut) runs a line along it.
  */
 export function SettingsRow(props: {
   name: ReactNode
@@ -201,8 +231,7 @@ const ENTITY_SKELETON_DETAIL_WIDTHS = [236, 184, 212] as const
 
 /**
  * Listed entities (skills, MCP servers) before their list arrives: each row
- * a name on the leader, a status at its end and one detail line, announced
- * as `label`.
+ * a name, a status at its end and one detail line, announced as `label`.
  */
 export function SettingsEntitySkeleton(props: { label: string; rows?: number | undefined }) {
   return (

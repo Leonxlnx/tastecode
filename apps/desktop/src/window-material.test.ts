@@ -1,11 +1,6 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
-  loadWindowMaterial,
-  parseWindowMaterial,
-  saveWindowMaterial,
   SEE_THROUGH_BACKGROUND,
   windowBackdropOptions,
   windowBackgroundColor,
@@ -51,60 +46,25 @@ describe('windowBackgroundColor', () => {
 
 describe('windowBackdropOptions', () => {
   it.each([
-    ['win32', 'material', 'acrylic', { backgroundMaterial: 'acrylic' }],
-    ['win32', 'material', 'mica', { backgroundMaterial: 'mica' }],
+    ['win32', 'material', { backgroundMaterial: 'acrylic' }],
     // Windows 10 and Windows 11 21H2 draw no material; asking for one only
     // turned the window translucent for nothing.
-    ['win32', 'none', 'acrylic', {}],
-    ['darwin', 'vibrancy', 'acrylic', { vibrancy: 'sidebar' }],
-    ['linux', 'none', 'acrylic', {}],
-  ] as const)(
-    '%s with %s and %s creates the window with %j',
-    (platform, support, material, options) => {
-      expect(windowBackdropOptions(platform, support, material)).toEqual(options)
-    },
-  )
+    ['win32', 'none', {}],
+    ['darwin', 'vibrancy', { vibrancy: 'under-window', visualEffectState: 'active' }],
+    ['linux', 'none', {}],
+  ] as const)('%s with %s creates the window with %j', (platform, support, options) => {
+    expect(windowBackdropOptions(platform, support)).toEqual(options)
+  })
 
   it('never makes a transparent window, which loses resizing on Windows', () => {
     for (const platform of ['win32', 'darwin', 'linux']) {
       for (const support of ['material', 'vibrancy', 'none'] as const) {
-        expect(windowBackdropOptions(platform, support, 'acrylic')).not.toHaveProperty(
-          'transparent',
-        )
+        expect(windowBackdropOptions(platform, support)).not.toHaveProperty('transparent')
       }
     }
     const main = readFileSync(new URL('./main.ts', import.meta.url), 'utf8')
     expect(main).not.toMatch(/\btransparent:\s*true/)
-    expect(main).toContain(
-      '...windowBackdropOptions(process.platform, materialSupport, windowMaterial),',
-    )
+    expect(main).toContain('...windowBackdropOptions(process.platform, materialSupport),')
     expect(main).toContain('backgroundColor: initialBackground,')
-  })
-})
-
-describe('window material', () => {
-  it('accepts only the two backdrops the renderer offers', () => {
-    expect(parseWindowMaterial('acrylic')).toBe('acrylic')
-    expect(parseWindowMaterial('mica')).toBe('mica')
-    for (const value of ['tabbed', 'none', 'auto', '', undefined, 1, { material: 'mica' }]) {
-      expect(() => parseWindowMaterial(value)).toThrow('Invalid window material')
-    }
-  })
-
-  it('keeps the last material for the next launch and ignores a damaged file', () => {
-    const directory = mkdtempSync(path.join(os.tmpdir(), 'window-material-'))
-    try {
-      const file = path.join(directory, 'nested', 'window-material.json')
-      expect(loadWindowMaterial(file)).toBeUndefined()
-      saveWindowMaterial(file, 'mica')
-      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ material: 'mica' })
-      expect(loadWindowMaterial(file)).toBe('mica')
-      writeFileSync(file, '{"material":"tabbed"}')
-      expect(loadWindowMaterial(file)).toBeUndefined()
-      writeFileSync(file, 'null')
-      expect(loadWindowMaterial(file)).toBeUndefined()
-    } finally {
-      rmSync(directory, { recursive: true, force: true })
-    }
   })
 })

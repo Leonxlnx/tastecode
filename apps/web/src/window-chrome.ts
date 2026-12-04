@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
-import { readAppBackground } from './app-background.js'
+import { isWindowTranslucent, readAppBackground } from './app-background.js'
 import { isDesktop, setDesktopWindowChrome, type WindowChrome } from './bridge.js'
 
 type Theme = WindowChrome['theme']
@@ -114,17 +114,14 @@ export function readWindowChrome(theme: Theme): WindowChrome {
       (appBackground !== undefined ? SEE_THROUGH_CAPTION : (rail ?? fallback.caption)),
     symbol: symbol ?? fallback.symbol,
   }
-  // Only Transparent leaves the page itself see-through; a picture or an
-  // effect paints its own opaque layer, so the window behind it stays solid.
-  // Read from the choice rather than data-app-bg, which arrives with a lazy
-  // chunk: at startup the first report would otherwise turn a window that
-  // opened clear solid for a moment. The shell clears it only where the OS
-  // draws a material, and the page stays opaque until the layer applies.
-  //
-  // The translucent sidebar (data-glass) keeps an opaque window colour: clearing it let
-  // the OS material (light on Windows 11) wash the dark sidebar grey with Window
-  // background set to None (Leon, 2026-11-04). Only Transparent shows the desktop.
-  if (readAppBackground().mode === 'transparent') chrome.seeThrough = true
+  // Only native window translucency leaves the page itself see-through; a
+  // picture or an effect paints its own opaque layer, so the window behind it
+  // stays solid. Read from the choice rather than data-app-bg, which arrives
+  // with a lazy chunk: at startup the first report would otherwise turn a
+  // window that opened clear solid for a moment. The shell clears it only
+  // where the OS draws a material, and the page stays opaque until the layer
+  // applies.
+  if (isWindowTranslucent(readAppBackground())) chrome.seeThrough = true
   return chrome
 }
 
@@ -132,7 +129,7 @@ export function readWindowChrome(theme: Theme): WindowChrome {
  * Keeps the desktop caption buttons on the colour the page paints under them.
  * Runs when the theme or `surface` (a key for whatever decides what sits under
  * the title bar) changes, never per render. Must be called after the hooks
- * that apply the theme, accent, backdrop and glass to the document.
+ * that apply the theme, accent and backdrop to the document.
  *
  * The page is read once, in the animation frame that paints the change, so
  * the caption still turns with the page. Reading inside the commit as well
@@ -164,8 +161,7 @@ export function useWindowChrome(theme: Theme, surface: string): void {
     })
     observer.observe(document.documentElement, {
       attributes: true,
-      // The sidebar glass turning on or off changes whether the window is see-through.
-      attributeFilter: ['data-app-bg', 'data-glass'],
+      attributeFilter: ['data-app-bg'],
     })
     return () => {
       observer.disconnect()
