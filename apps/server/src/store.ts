@@ -366,21 +366,34 @@ function searchRowIdPage(rowIds: SearchRowIds, start: number, end: number): numb
   return Array.from(rowIds.subarray(start, end))
 }
 
-const LIFECYCLE_INDEXES = `
-CREATE INDEX IF NOT EXISTS threads_due_snooze
-  ON threads (wake_at)
-  WHERE closed_at IS NULL AND lifecycle_state = 'snoozed' AND ephemeral = 0;
-CREATE INDEX IF NOT EXISTS threads_inactive
-  ON threads (last_active_at)
-  WHERE closed_at IS NULL AND lifecycle_state = 'active' AND ephemeral = 0 AND keep_active = 0;
-`
-
-/** Runs after the column migration, which an older database needs first. */
-const OWNED_THREAD_INDEX = `
-CREATE INDEX IF NOT EXISTS threads_by_owner
-  ON threads (owner_thread_id)
-  WHERE owner_thread_id IS NOT NULL;
-`
+/** Built after the column migrations. Missing lookup indexes only affect query speed. */
+const OPTIONAL_INDEXES = [
+  'provider_history_event_seq ON provider_history_events (event_seq)',
+  'usage_events_thread_seq ON usage_events (thread_id, event_seq)',
+  'usage_events_at ON usage_events (at)',
+  'inbox_events_thread_seq ON inbox_events (thread_id, event_seq)',
+  'user_submission_items_event_seq ON user_submission_items (event_seq)',
+  'turn_diff_events_thread_turn_seq ON turn_diff_events (thread_id, turn_id, event_seq DESC)',
+  `recovery_lifecycles_open ON recovery_lifecycles (started_seq)
+    WHERE started_seq IS NOT NULL AND terminal_seq IS NULL`,
+  // Event deletion checks each referencing column once per deleted row.
+  'recovery_lifecycles_started_seq ON recovery_lifecycles (started_seq)',
+  'recovery_lifecycles_terminal_seq ON recovery_lifecycles (terminal_seq)',
+  'recovery_errors_event_seq ON recovery_errors (event_seq)',
+  'checkpoints_by_thread ON checkpoints (thread_id, seq)',
+  'events_by_thread ON events (thread_id, seq)',
+  'queued_turn_events_by_thread ON queued_turn_events (thread_id, seq)',
+  'queued_turns_by_thread ON queued_turns (thread_id, state, position)',
+  'threads_by_project ON threads (project_path)',
+  `threads_due_snooze ON threads (wake_at)
+    WHERE closed_at IS NULL AND lifecycle_state = 'snoozed' AND ephemeral = 0`,
+  `threads_inactive ON threads (last_active_at)
+    WHERE closed_at IS NULL AND lifecycle_state = 'active' AND ephemeral = 0 AND keep_active = 0`,
+  `threads_by_owner ON threads (owner_thread_id)
+    WHERE owner_thread_id IS NOT NULL`,
+  'subagent_runs_by_parent ON subagent_runs (parent_thread_id, created_at)',
+  'subagent_runs_by_thread ON subagent_runs (thread_id) WHERE thread_id IS NOT NULL',
+]
 
 const SESSION_SEARCH_TABLE = `
 CREATE VIRTUAL TABLE IF NOT EXISTS session_search USING fts5 (
@@ -459,7 +472,6 @@ CREATE TABLE IF NOT EXISTS provider_history_events (
   active INTEGER NOT NULL DEFAULT 1,
   PRIMARY KEY (thread_id, event_seq)
 );
-CREATE INDEX IF NOT EXISTS provider_history_event_seq ON provider_history_events (event_seq);
 
 -- What a history source last listed for one saved transcript, so a restart does
 -- not read every transcript again. Locator and revision are opaque source keys;
@@ -488,9 +500,6 @@ CREATE TABLE IF NOT EXISTS usage_events (
   payload   TEXT NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS usage_events_thread_seq ON usage_events (thread_id, event_seq);
-CREATE INDEX IF NOT EXISTS usage_events_at ON usage_events (at);
-
 -- Copy provenance survives rebuilding the generated usage index.
 CREATE TABLE IF NOT EXISTS usage_log_copies (
   path TEXT NOT NULL, identity TEXT NOT NULL,
@@ -504,24 +513,18 @@ CREATE TABLE IF NOT EXISTS inbox_events (
   payload   TEXT NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS inbox_events_thread_seq ON inbox_events (thread_id, event_seq);
-
 CREATE TABLE IF NOT EXISTS user_submission_items (
   thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
   item_id   TEXT NOT NULL,
   event_seq INTEGER NOT NULL REFERENCES events(seq) ON DELETE CASCADE,
   PRIMARY KEY (thread_id, item_id)
 );
-CREATE INDEX IF NOT EXISTS user_submission_items_event_seq ON user_submission_items (event_seq);
 
 CREATE TABLE IF NOT EXISTS turn_diff_events (
   event_seq INTEGER PRIMARY KEY REFERENCES events(seq) ON DELETE CASCADE,
   thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
   turn_id   TEXT NOT NULL
 );
-
-CREATE INDEX IF NOT EXISTS turn_diff_events_thread_turn_seq
-  ON turn_diff_events (thread_id, turn_id, event_seq DESC);
 
 CREATE TABLE IF NOT EXISTS recovery_lifecycles (
   thread_id     TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
@@ -533,21 +536,10 @@ CREATE TABLE IF NOT EXISTS recovery_lifecycles (
   PRIMARY KEY (thread_id, lifecycle_key)
 );
 
-CREATE INDEX IF NOT EXISTS recovery_lifecycles_open
-  ON recovery_lifecycles (started_seq)
-  WHERE started_seq IS NOT NULL AND terminal_seq IS NULL;
-
--- Deleting an events row checks every table that references it. Without an
--- index on the referencing column that check scans the whole table once per
--- deleted row, which made deleting a long chat take minutes.
-CREATE INDEX IF NOT EXISTS recovery_lifecycles_started_seq ON recovery_lifecycles (started_seq);
-CREATE INDEX IF NOT EXISTS recovery_lifecycles_terminal_seq ON recovery_lifecycles (terminal_seq);
-
 CREATE TABLE IF NOT EXISTS recovery_errors (
   thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
   event_seq INTEGER NOT NULL REFERENCES events(seq) ON DELETE CASCADE
 );
-CREATE INDEX IF NOT EXISTS recovery_errors_event_seq ON recovery_errors (event_seq);
 
 CREATE TABLE IF NOT EXISTS queued_turn_events (
   seq       INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -692,16 +684,9 @@ CREATE TABLE IF NOT EXISTS provider_account_snapshots (
   PRIMARY KEY (provider, id, kind)
 ) WITHOUT ROWID;
 
-CREATE INDEX IF NOT EXISTS checkpoints_by_thread ON checkpoints (thread_id, seq);
-CREATE INDEX IF NOT EXISTS events_by_thread ON events (thread_id, seq);
-CREATE INDEX IF NOT EXISTS queued_turn_events_by_thread
-  ON queued_turn_events (thread_id, seq);
-CREATE INDEX IF NOT EXISTS queued_turns_by_thread
-  ON queued_turns (thread_id, state, position);
 CREATE UNIQUE INDEX IF NOT EXISTS queued_turn_submission_id
   ON queued_turns (thread_id, client_submission_id)
   WHERE client_submission_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS threads_by_project ON threads (project_path);
 `
 
 /**
@@ -1349,9 +1334,18 @@ export class Store {
       `DELETE FROM queued_turns WHERE thread_id = ?`,
     )
     this.#migrate()
-    this.#db.exec(LIFECYCLE_INDEXES)
-    this.#db.exec(OWNED_THREAD_INDEX)
     this.subagents = new SubagentRunTable(this.#db)
+    let warned = false
+    for (const index of OPTIONAL_INDEXES) {
+      try {
+        this.#db.exec(`CREATE INDEX IF NOT EXISTS ${index}`)
+      } catch (error) {
+        if (!warned) {
+          console.warn('[store] could not build optional indexes; will retry on next open', error)
+          warned = true
+        }
+      }
+    }
     this.#insertProject = this.#db.prepare(
       `INSERT INTO projects (path, name, pinned, created_at) VALUES (?, ?, 0, ?)
        ON CONFLICT (path) DO NOTHING`,

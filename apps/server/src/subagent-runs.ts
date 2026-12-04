@@ -97,10 +97,6 @@ CREATE TABLE IF NOT EXISTS subagent_runs (
   follow_up        TEXT,
   UNIQUE (parent_thread_id, short_id)
 );
-CREATE INDEX IF NOT EXISTS subagent_runs_by_parent
-  ON subagent_runs (parent_thread_id, created_at);
-CREATE INDEX IF NOT EXISTS subagent_runs_by_thread
-  ON subagent_runs (thread_id) WHERE thread_id IS NOT NULL;
 `
 
 const STATES = new Set<string>([
