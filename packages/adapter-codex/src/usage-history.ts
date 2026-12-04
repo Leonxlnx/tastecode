@@ -90,12 +90,6 @@ const CODEX_LOG_PARSER: UsageLogParser<LocalUsageRecord, CodexLogState> = {
     }
   },
   line: parseCodexLine,
-  skipCopied: (state) => {
-    const hasUsage = state.entries.size > 0 || state.legacySubagentEntries.size > 0
-    state.entries.clear()
-    state.legacySubagentEntries.clear()
-    return hasUsage
-  },
   finish: (state) => {
     // Buffered subagent usage counts only while no communication marker
     // follows; a marker later in the file withdraws it, so such a read cannot

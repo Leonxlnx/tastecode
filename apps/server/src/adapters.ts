@@ -895,7 +895,6 @@ function codexRuntime(
     options: StartOptions,
     threadId?: string,
     from?: SavedSession,
-    onCopy?: ReportUsageCopy<LocalUsageRecord>,
   ) => {
     const harness = harnessFor('codex', options.agent, resolveHarness)
     // A harness runs with a sign-in of its own, apart from the account folders.
@@ -922,7 +921,6 @@ function codexRuntime(
           workspacePath,
           { threadId: from.providerSessionId, accountHome: from.accountHome },
           options,
-          onCopy,
         )
       }
       if (threadId === undefined) return adapter.startThread(workspacePath, options)
@@ -937,8 +935,7 @@ function codexRuntime(
     start: open,
     resume: async (threadId, workspacePath, options) =>
       mapProviderSession(threadId, await open(workspacePath, options, threadId)),
-    fork: (workspacePath, from, options, onCopy) =>
-      open(workspacePath, options, undefined, from, onCopy),
+    fork: (workspacePath, from, options) => open(workspacePath, options, undefined, from),
     async listModels(agent) {
       const harness = harnessFor('codex', agent, resolveHarness)
       const { CodexAdapter } = await loadCodexAdapter()

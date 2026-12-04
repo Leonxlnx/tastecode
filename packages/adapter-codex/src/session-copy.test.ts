@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -51,17 +51,9 @@ describe('carrying a Codex thread to another home', () => {
     const parent = saveRollout(from, '2026/10/20', PARENT)
     const child = saveRollout(from, '2026/10/21', CHILD, PARENT)
 
-    const report = vi.fn()
-    expect(await copyCodexThread(CHILD, from, to, report)).toEqual([CHILD, PARENT])
+    expect(await copyCodexThread(CHILD, from, to)).toEqual([CHILD, PARENT])
     for (const file of [parent, child]) {
       const copy = path.join(to, path.relative(from, file))
-      expect(report).toHaveBeenCalledWith(
-        expect.objectContaining({
-          path: copy,
-          position: expect.objectContaining({ offset: statSync(file).size }),
-        }),
-        undefined,
-      )
       expect(readFileSync(copy, 'utf8')).toBe(readFileSync(file, 'utf8'))
     }
   })
