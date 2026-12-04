@@ -1349,6 +1349,11 @@ if (ownsSingleInstance) {
       waitingForServerShutdown = true
       appIsQuitting = true
       previewCaptures.cancelAll()
+      // The window goes first: stopping the server can take seconds, and a
+      // window left up drops to "Reconnecting" meanwhile. Its state is read
+      // while it is still on screen; the final quit's save is then a no-op.
+      mainWindowStatePersistence?.saveAndStop()
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide()
       const supervisor = serverSupervisor
       serverSupervisor = undefined
       const finishQuit = () => {

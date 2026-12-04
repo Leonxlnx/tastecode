@@ -14,6 +14,7 @@ function fixture(
   status = 'preparing',
   serverSupervisor?: { stop: () => Promise<void> },
   runningAgents = 0,
+  mainWindow?: { isDestroyed: () => boolean; hide: () => void },
 ) {
   const events: Array<{ preventDefault: ReturnType<typeof vi.fn> }> = []
   const app = Object.assign(new EventEmitter(), {
@@ -37,6 +38,7 @@ function fixture(
     appIsQuitting: false,
     previewCaptures: { cancelAll: vi.fn() },
     mainWindowStatePersistence: { saveAndStop: vi.fn() },
+    mainWindow,
     Promise,
   }
   vm.runInNewContext(main.slice(start, end), context)
@@ -124,7 +126,55 @@ describe('quit during an app update', () => {
     expect(events).toHaveLength(3)
     expect(events[2]!.preventDefault).not.toHaveBeenCalled()
     expect(context.waitingForServerShutdown).toBe(false)
-    expect(mainWindowStatePersistence.saveAndStop).toHaveBeenCalledOnce()
+    // Saved before the server stopped; the final quit's call is a no-op in the real persistence.
+    expect(mainWindowStatePersistence.saveAndStop).toHaveBeenCalledTimes(2)
+  })
+
+  it('hides the window, after saving its state, before the server stops', async () => {
+    const calls: string[] = []
+    const stop = vi.fn(() => {
+      calls.push('server')
+      return new Promise<void>(() => {})
+    })
+    const window = {
+      isDestroyed: () => false,
+      hide: vi.fn(() => {
+        calls.push('hide')
+      }),
+    }
+    const { app, events, mainWindowStatePersistence } = fixture(
+      () => {},
+      'idle',
+      { stop },
+      0,
+      window,
+    )
+    mainWindowStatePersistence.saveAndStop.mockImplementation(() => {
+      calls.push('save')
+    })
+    app.quit()
+    // At once, not after the server: a stop that never settles still leaves no window up.
+    expect(calls).toEqual(['save', 'hide'])
+    await flush()
+    expect(calls).toEqual(['save', 'hide', 'server'])
+    expect(events).toHaveLength(1)
+    app.quit()
+    expect(window.hide).toHaveBeenCalledOnce()
+  })
+
+  it('quits without a window to hide', async () => {
+    const stop = vi.fn(async () => {})
+    const destroyed = { isDestroyed: () => true, hide: vi.fn() }
+    const closed = fixture(() => {}, 'idle', { stop }, 0, destroyed)
+    expect(() => closed.app.quit()).not.toThrow()
+    expect(destroyed.hide).not.toHaveBeenCalled()
+    await flush()
+    expect(closed.events).toHaveLength(2)
+
+    const none = fixture(() => {}, 'idle', { stop: vi.fn(async () => {}) })
+    expect(() => none.app.quit()).not.toThrow()
+    await flush()
+    expect(none.events).toHaveLength(2)
   })
 
   it('tells the updater whether agents ran before the server stops them', async () => {
@@ -148,21 +198,29 @@ describe('quit during an app update', () => {
     expect(idle.appUpdater.prepareForQuit).toHaveBeenCalledWith(false)
   })
 
-  it('detaches an update before waiting for server shutdown', async () => {
+  it('detaches an update before hiding the window and waiting for server shutdown', async () => {
     const calls: string[] = []
     const stop = vi.fn(async () => {
       calls.push('server')
     })
+    const window = {
+      isDestroyed: () => false,
+      hide: () => {
+        calls.push('hide')
+      },
+    }
     const { app, events } = fixture(
       async () => {
         calls.push('update')
       },
       'preparing',
       { stop },
+      0,
+      window,
     )
     app.quit()
     await flush()
-    expect(calls).toEqual(['update', 'server'])
+    expect(calls).toEqual(['update', 'hide', 'server'])
     expect(events).toHaveLength(3)
     expect(events[2]!.preventDefault).not.toHaveBeenCalled()
   })
