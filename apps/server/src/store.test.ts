@@ -418,6 +418,20 @@ describe('provider roster', () => {
   })
 })
 
+describe('composer defaults', () => {
+  it('is null until a desktop saves one, and keeps the latest selection', () => {
+    expect(store.composerDefaults()).toBeNull()
+    const selection = {
+      provider: 'claude-code' as const,
+      model: 'claude-opus-5-5',
+      effort: 'xhigh',
+      approval: 'full' as const,
+    }
+    store.setComposerDefaults(selection)
+    expect(store.composerDefaults()).toEqual(selection)
+  })
+})
+
 describe('durable queued turns', () => {
   const queued = (id: string, text = 'Repeat this.') => ({
     id,

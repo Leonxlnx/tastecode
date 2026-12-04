@@ -696,6 +696,9 @@ function antigravityRuntime(
           // Print mode decides permissions from the launch switches; there is
           // no mid-turn callback to answer.
           respondToApproval: () => {},
+          // agy's conversation id, so its saved conversation is linked to this
+          // chat rather than imported as another.
+          onProviderSessionId: (listener) => adapter.on('providerSessionId', listener),
           dispose: () => adapter.dispose(),
           on: (event: 'event' | 'log', listener: never) => adapter.on(event, listener),
         },
