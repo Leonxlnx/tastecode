@@ -262,6 +262,20 @@ function SessionSearchComponent(props: {
     if (provider && !availableProviders.some((entry) => entry.id === provider)) setProvider('')
   }, [availableProviders, provider])
 
+  // A project removed while search is open (in another window, for one) takes its filter with
+  // it: the picker no longer lists it, and nothing would match under it. A path that has not
+  // been listed yet is left alone.
+  const listedProjectFilter = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!projectPath) return
+    if (props.projects.some((project) => project.path === projectPath)) {
+      listedProjectFilter.current = projectPath
+    } else if (listedProjectFilter.current === projectPath) {
+      listedProjectFilter.current = undefined
+      setProjectPath('')
+    }
+  }, [projectPath, props.projects])
+
   useEffect(() => {
     const current = ++revision.current
     setError(undefined)
