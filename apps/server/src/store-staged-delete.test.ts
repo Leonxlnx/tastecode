@@ -1,0 +1,493 @@
+import type { DomainEvent } from '@harness/contracts'
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { DatabaseSync } from './sqlite.js'
+import { Store } from './store.js'
+import { THREAD_DELETE_TURN_BUDGET, ThreadDeletes } from './thread-deletes.js'
+
+const NOW = 1_800_000_000_000
+const DELETED = ['gone', 'imported']
+const GONE_TURNS = 60
+
+const roots: string[] = []
+beforeEach(() => {
+  // Deletes stamp when a chat left its session; every copy gets the same time.
+  vi.spyOn(Date, 'now').mockReturnValue(NOW)
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+  for (const root of roots.splice(0))
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+})
+
+function folder() {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'harness-staged-delete-'))
+  roots.push(root)
+  return root
+}
+
+function turn(threadId: string, n: number, open = false, answer = 0): DomainEvent[] {
+  const turnId = `${threadId}-turn-${n}`
+  const item = (id: string, extra: object) =>
+    ({ id: `${turnId}-${id}`, turnId, createdAt: n, ...extra }) as never
+  const events: DomainEvent[] = [
+    { type: 'turn.started', turn: { id: turnId, threadId, status: 'running', createdAt: n } },
+    {
+      type: 'item.completed',
+      item: item('user', { type: 'message', role: 'user', status: 'completed', text: `ask ${n}` }),
+    },
+    {
+      type: 'item.started',
+      item: item('command', { type: 'command', status: 'started', command: 'pnpm test' }),
+    },
+  ]
+  if (open) return events
+  events.push(
+    {
+      type: 'item.completed',
+      item: item('command', { type: 'command', status: 'completed', command: 'pnpm test' }),
+    },
+    {
+      type: 'item.completed',
+      item: item('answer', {
+        type: 'message',
+        role: 'assistant',
+        status: 'completed',
+        text: `searchable answer ${threadId} ${n}${' word'.repeat(answer / 5)}`,
+      }),
+    },
+    {
+      type: 'usage.updated',
+      usage: {
+        inputTokens: 10 + n,
+        cachedInputTokens: 0,
+        outputTokens: n,
+        reasoningTokens: 0,
+        totalTokens: 10 + 2 * n,
+        costUsd: 0.01,
+      },
+    },
+    { type: 'turn.completed', turnId, status: 'completed' } as DomainEvent,
+  )
+  return events
+}
+
+function chat(store: Store, id: string, turns: number) {
+  const records: Array<{ threadId: string; event: DomainEvent }> = []
+  for (let n = 0; n < turns; n++)
+    for (const event of turn(id, n)) records.push({ threadId: id, event })
+  store.appendBatchWithSerializedEvents(records)
+}
+
+/**
+ * A neighbour that survives, a long chat with three sub-agent chats and a row
+ * in every table that names a chat, an imported chat, a search row no event
+ * names and a neighbour's row that points at a deleted event.
+ */
+function seed(location: string, root: string, turns = GONE_TURNS) {
+  const store = new Store(location)
+  store.addProject(root)
+  for (const id of ['keep', 'gone']) {
+    store.addThread({ id, projectPath: root, provider: 'codex', title: id })
+    chat(store, id, id === 'gone' ? turns : 4)
+    for (const event of turn(id, 99, true)) store.append(id, event)
+    store.append(id, {
+      type: 'approval.requested',
+      request: { id: `${id}-approval`, kind: 'command', createdAt: 3 },
+    })
+    store.append(id, { type: 'diff.updated', turnId: `${id}-turn-99`, diff: 'patch' })
+    store.append(id, { type: 'thread.error', threadId: id, message: 'failed' })
+    store.addCheckpoint({ threadId: id, seq: 2, commit: `${id}-commit`, label: 'before' })
+    store.setDiffDecision(id, `${id}-target`, 'accept')
+    store.setDesignRun(id, { prompt: id })
+    store.setThreadSettings(id, { model: `${id}-model` })
+    store.setThreadApproval(id, 'full')
+    store.saveThreadRuntimeState(id, { cursor: id })
+    store.enqueueQueuedTurn({
+      id: `${id}-queued`,
+      threadId: id,
+      clientSubmissionId: `${id}-queued`,
+      text: 'later',
+      attachments: [],
+      options: {},
+      createdAt: 5,
+    })
+    const entries = store.history(id)
+    store.saveReplaySnapshot(id, entries.at(-1)!.seq, entries)
+  }
+  for (let agent = 1; agent <= 3; agent++) {
+    const id = `gone-agent-${agent}`
+    store.addThread({
+      id,
+      projectPath: root,
+      provider: 'codex',
+      title: id,
+      ownerThreadId: 'gone',
+    })
+    chat(store, id, 2)
+    store.subagents.add({
+      itemId: `run-${agent}`,
+      parentThreadId: 'gone',
+      shortId: `a${agent}`,
+      turnId: 'gone-turn-0',
+      threadId: id,
+      provider: 'codex',
+      task: 'help',
+      state: 'completed',
+      snapshot: { id: `a${agent}`, state: 'completed', threadId: id, provider: 'codex' },
+      createdAt: agent,
+    })
+  }
+  const session = {
+    id: 'session-imported',
+    workspacePath: root,
+    title: 'imported',
+    createdAt: 1,
+    updatedAt: 2,
+    revision: 'r1',
+  }
+  store.addProviderThread('imported', 'codex', session)
+  store.saveProviderHistory('codex', 'imported', session)
+  store.mergeProviderHistory(
+    'imported',
+    'r1',
+    [...turn('imported', 0), ...turn('imported', 1)].map((event, i) => ({ key: `k${i}`, event })),
+  )
+  store.close()
+  const raw = new DatabaseSync(location)
+  raw.exec('PRAGMA foreign_keys = ON')
+  // A search row whose event is gone: the delete must still remove it.
+  raw
+    .prepare(
+      `INSERT INTO session_search (rowid, thread_id, event_seq, turn_id, created_at, text)
+       VALUES (10000000, 'gone', 10000000, 'gone-turn-0', 1, 'searchable orphan')`,
+    )
+    .run()
+  // A neighbour's open lifecycle that started on a deleted event loses that start.
+  raw
+    .prepare(
+      `UPDATE recovery_lifecycles SET started_seq = (SELECT MIN(seq) FROM events WHERE thread_id = 'gone')
+       WHERE thread_id = 'keep' AND terminal_seq IS NULL AND started_seq IS NOT NULL
+         AND lifecycle_key = (SELECT MIN(lifecycle_key) FROM recovery_lifecycles
+                              WHERE thread_id = 'keep' AND terminal_seq IS NULL
+                                AND started_seq IS NOT NULL)`,
+    )
+    .run()
+  raw.close()
+}
+
+/**
+ * Every table, rows sorted. The search index is compared by what it holds,
+ * every token of every row, after its own check against the content: its
+ * segments, their ids and its structure record follow the transactions that
+ * wrote it.
+ */
+function contents(location: string) {
+  const db = new DatabaseSync(location)
+  db.exec(`INSERT INTO session_search (session_search, rank) VALUES ('integrity-check', 1)`)
+  db.exec(`CREATE VIRTUAL TABLE temp.search_tokens USING fts5vocab(main, session_search, instance)`)
+  const tables = (
+    db
+      .prepare(
+        `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+         AND name NOT IN ('session_search', 'session_search_data', 'session_search_idx')`,
+      )
+      .all() as Array<{ name: string }>
+  ).map(({ name }) => name)
+  const rows = (sql: string) =>
+    (db.prepare(sql).all() as object[])
+      .map((row) =>
+        JSON.stringify(row, (_, value) => (value instanceof Uint8Array ? [...value] : value)),
+      )
+      .sort()
+  const result = Object.fromEntries(
+    tables.sort().map((name) => [name, rows(`SELECT * FROM "${name}"`)]),
+  )
+  result['search tokens'] = rows(`SELECT * FROM temp.search_tokens`)
+  db.close()
+  return result
+}
+
+function count(location: string, sql: string): number {
+  const db = new DatabaseSync(location)
+  try {
+    return Number((db.prepare(sql).get() as { n: number }).n)
+  } finally {
+    db.close()
+  }
+}
+
+/** One copy deleted in one transaction per chat, as before; returns its contents. */
+function deletedAtOnce(seeded: string, root: string) {
+  const location = path.join(root, 'at-once.db')
+  copyFileSync(seeded, location)
+  const store = new Store(location)
+  for (const id of DELETED) store.deleteThread(id, { keepSessionOut: true })
+  store.close()
+  return contents(location)
+}
+
+function prepare(turns?: number) {
+  const root = folder()
+  const seeded = path.join(root, 'seeded.db')
+  seed(seeded, root, turns)
+  const location = path.join(root, 'staged.db')
+  copyFileSync(seeded, location)
+  return { root, seeded, location }
+}
+
+/** Turns of at most `budget` cost units, so a small chat takes many of them. */
+function smallTurns(budget: number) {
+  const runTurn = ThreadDeletes.prototype.runTurn
+  return vi.spyOn(ThreadDeletes.prototype, 'runTurn').mockImplementation(function (
+    this: ThreadDeletes,
+  ) {
+    return runTurn.call(this, budget)
+  })
+}
+
+it('deletes chats in bounded batches to the end state of one transaction', async () => {
+  const { root, seeded, location } = prepare()
+  const turns = smallTurns(40)
+  const store = new Store(location)
+  const before = count(location, `SELECT count(*) AS n FROM events WHERE thread_id = 'gone'`)
+  for (const id of DELETED) store.beginThreadDelete(id, { keepSessionOut: true })
+  await store.finishThreadDeletes()
+  store.close()
+
+  // 40 units remove ten events a turn: the long chat alone takes dozens.
+  expect(before).toBeGreaterThan(400)
+  expect(turns.mock.calls.length).toBeGreaterThan(before / 10)
+  const after = contents(location)
+  expect(after).toEqual(deletedAtOnce(seeded, root))
+  expect(after.threads!.map((row) => JSON.parse(row).id).sort()).toEqual(['keep'])
+  expect(after.thread_deletions).toEqual([])
+  expect(after.left_provider_sessions).toHaveLength(2)
+})
+
+it('hides a deleted chat from every reader from the first transaction on', () => {
+  const { root, seeded, location } = prepare()
+  const reference = path.join(root, 'reference.db')
+  copyFileSync(seeded, reference)
+  const atOnce = new Store(reference)
+  for (const id of DELETED) atOnce.deleteThread(id, { keepSessionOut: true })
+  let staged = new Store(location)
+  for (const id of DELETED) staged.beginThreadDelete(id, { keepSessionOut: true })
+  expect(
+    count(location, `SELECT count(*) AS n FROM events WHERE thread_id = 'gone'`),
+  ).toBeGreaterThan(0)
+
+  const read = (store: Store, archive: string) => {
+    store.exportHistory(path.join(root, archive))
+    const gone = ['gone', 'gone-agent-1', 'imported'].map((id) => ({
+      thread: store.thread(id),
+      history: store.history(id),
+      rows: store.historyRowsBefore(id, Number.MAX_SAFE_INTEGER, { limit: 50 }),
+      carry: store.historyCarryBefore(id, Number.MAX_SAFE_INTEGER),
+      indexed: store.historyIndexed(id),
+      keys: store.historyKeyFirstSeqs(id, [`i:${id}-turn-0-user`, `t:${id}-turn-0`]),
+      local: store.localHistory(id),
+      lastSeq: store.lastSeq(id),
+      replay: store.replaySnapshotBase(id),
+      tail: store.tailReplaySnapshotForResponse(id),
+      item: store.itemSnapshot(id, `${id}-turn-0-user`),
+      checkpoints: store.checkpoints(id),
+      diff: store.turnDiff(id, `${id}-turn-99`),
+      decision: store.diffDecision(id, `${id}-target`),
+      completed: store.threadHasCompletedTurn(id),
+      changed: store.providerHistoryChangedAfter(id, 0),
+      queued: store.queuedTurns(id),
+      settings: store.threadSettings(id),
+      approval: store.threadApproval(id),
+      runtime: store.threadRuntimeState(id),
+      design: store.designRun(id),
+      runs: store.subagents.ofParent(id),
+      run: store.subagents.forThread(id),
+    }))
+    return {
+      gone,
+      threads: store.threads().map(({ id }) => id),
+      sidebar: store.sidebarThreads().map(({ id }) => id),
+      search: store.searchSessions({ query: 'searchable' }),
+      orphan: store.searchSessions({ query: 'orphan' }),
+      usage: store.usageEvents(),
+      summary: store.usageSummary('keep', 0),
+      inbox: [...store.inboxProjections().keys()],
+      queuedIds: [...store.queuedThreadIds()],
+      left: store.leftProviderSessions('codex'),
+      native: store.nativeProviderThreads('codex').map(({ id }) => id),
+      storage: { ...store.historyStorage(), databaseBytes: 0, walBytes: 0, reclaimableBytes: 0 },
+      archive: readFileSync(path.join(root, archive), 'utf8').split('\n').slice(1).sort(),
+    }
+  }
+  const expected = read(atOnce, 'at-once.jsonl')
+  expect(expected.search.results.map(({ threadId }) => threadId)).toContain('keep')
+  expect(read(staged, 'staged.jsonl')).toEqual(expected)
+  staged.close()
+
+  // The mark is durable: a restart before the rows are gone still hides them.
+  staged = new Store(location)
+  expect(read(staged, 'restarted.jsonl')).toEqual(expected)
+  // Restart recovery sees no open turn of a deleted chat either.
+  expect(staged.recoverInterruptedThreads()).toEqual(atOnce.recoverInterruptedThreads())
+  staged.close()
+  atOnce.close()
+})
+
+it('resumes a delete that a quit interrupted', async () => {
+  const { root, seeded, location } = prepare()
+  smallTurns(40)
+  let store = new Store(location)
+  for (const id of DELETED) store.beginThreadDelete(id, { keepSessionOut: true })
+  const rows = () =>
+    count(
+      location,
+      `SELECT ${['events', 'recovery_lifecycles', 'user_submission_items', 'history_keys']
+        .map((table) => `(SELECT count(*) FROM ${table} WHERE thread_id = 'gone')`)
+        .join(' + ')} AS n`,
+    )
+  const before = rows()
+  const deleting = store.finishThreadDeletes()
+  for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve))
+  store.close()
+  await expect(deleting).rejects.toThrow('The store closed before deleted chats were removed.')
+
+  const left = rows()
+  expect(left).toBeGreaterThan(0)
+  expect(left).toBeLessThan(before)
+  store = new Store(location)
+  expect(store.thread('gone')).toBeUndefined()
+  expect(store.history('gone')).toEqual([])
+  await store.finishThreadDeletes()
+  store.close()
+  expect(contents(location)).toEqual(deletedAtOnce(seeded, root))
+})
+
+it('finishes once when a chat is deleted again while its rows go', async () => {
+  const { root, seeded, location } = prepare()
+  smallTurns(40)
+  const store = new Store(location)
+  store.beginThreadDelete('gone', { keepSessionOut: true })
+  const first = store.finishThreadDeletes()
+  await new Promise((resolve) => setImmediate(resolve))
+  store.beginThreadDelete('gone', { keepSessionOut: true })
+  store.beginThreadDelete('imported', { keepSessionOut: true })
+  await Promise.all([first, store.finishThreadDeletes()])
+  store.close()
+  expect(contents(location)).toEqual(deletedAtOnce(seeded, root))
+})
+
+it('keeps the rows of a new chat that takes a deleted chat id', async () => {
+  const { location, root } = prepare()
+  smallTurns(40)
+  const store = new Store(location)
+  store.beginThreadDelete('gone', { keepSessionOut: true })
+  store.addThread({ id: 'gone', projectPath: root, provider: 'codex', title: 'again' })
+  expect(store.history('gone')).toEqual([])
+  store.append('gone', turn('gone', 0)[0]!)
+  await store.finishThreadDeletes()
+  expect(store.history('gone')).toHaveLength(1)
+  expect(store.thread('gone')?.title).toBe('again')
+  store.close()
+  expect(count(location, `SELECT count(*) AS n FROM thread_deletions`)).toBe(0)
+})
+
+it('answers other work between turns of at most one budget', async () => {
+  const { location } = prepare(500)
+  const store = new Store(location)
+  const events = (id: string) =>
+    count(location, `SELECT count(*) AS n FROM events WHERE thread_id = '${id}'`)
+  const removed: number[] = []
+  const longest = { ms: 0 }
+  const runTurn = ThreadDeletes.prototype.runTurn
+  vi.spyOn(ThreadDeletes.prototype, 'runTurn').mockImplementation(function (
+    this: ThreadDeletes,
+    budget?: number,
+  ) {
+    const before = events('gone')
+    const started = performance.now()
+    try {
+      return runTurn.call(this, budget)
+    } finally {
+      longest.ms = Math.max(longest.ms, performance.now() - started)
+      removed.push(before - events('gone'))
+    }
+  })
+  store.beginThreadDelete('gone', { keepSessionOut: true })
+  let ticks = 0
+  const ticking = setInterval(() => (ticks += 1), 0)
+  await store.finishThreadDeletes()
+  clearInterval(ticking)
+  store.close()
+
+  // An event costs four units: no turn removes more than a quarter budget of them.
+  expect(Math.max(...removed)).toBeLessThanOrEqual(THREAD_DELETE_TURN_BUDGET / 4)
+  expect(removed.filter((n) => n > 0).length).toBeGreaterThanOrEqual(3)
+  expect(ticks).toBeGreaterThanOrEqual(2)
+  // Measured 20-75 ms a turn of 1,000 events on a 500 MB library; CI gets a wide margin.
+  expect(longest.ms).toBeLessThan(250)
+})
+
+// Building the chat takes a minute or two, so it runs on request: TASTECODE_DELETE_BENCH=1.
+it.runIf(process.env['TASTECODE_DELETE_BENCH'] === '1')(
+  'deletes a 100,000-event chat without holding the event loop for 250 ms',
+  async () => {
+    const root = folder()
+    const location = path.join(root, 'long.db')
+    let store = new Store(location)
+    store.addProject(root)
+    for (const id of ['long', 'keep']) {
+      store.addThread({ id, projectPath: root, provider: 'codex', title: id })
+    }
+    let records: Array<{ threadId: string; event: DomainEvent }> = []
+    for (let n = 0, events = 0; events < 100_000; n++) {
+      for (const event of turn('long', n, false, 400 + ((n * 7919) % 4_000))) {
+        records.push({ threadId: 'long', event })
+        events += 1
+      }
+      if (records.length >= 5_000) {
+        store.appendBatchWithSerializedEvents(records)
+        records = []
+      }
+    }
+    store.appendBatchWithSerializedEvents(records)
+    chat(store, 'keep', 10)
+    store.close()
+
+    store = new Store(location)
+    const durations: number[] = []
+    const runTurn = ThreadDeletes.prototype.runTurn
+    vi.spyOn(ThreadDeletes.prototype, 'runTurn').mockImplementation(function (
+      this: ThreadDeletes,
+      budget?: number,
+    ) {
+      const started = performance.now()
+      try {
+        return runTurn.call(this, budget)
+      } finally {
+        durations.push(performance.now() - started)
+      }
+    })
+    const began = performance.now()
+    store.beginThreadDelete('long', { keepSessionOut: true })
+    const hidden = performance.now() - began
+    await store.finishThreadDeletes()
+    const total = performance.now() - began
+    store.close()
+    const longest = Math.max(...durations)
+    console.log(
+      JSON.stringify({
+        hiddenMs: hidden,
+        totalMs: total,
+        turns: durations.length,
+        longestMs: longest,
+      }),
+    )
+    expect(count(location, `SELECT count(*) AS n FROM events WHERE thread_id = 'long'`)).toBe(0)
+    expect(hidden).toBeLessThan(250)
+    expect(longest).toBeLessThan(250)
+  },
+  600_000,
+)
