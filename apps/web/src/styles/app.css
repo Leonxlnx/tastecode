@@ -2478,7 +2478,6 @@
   height: 24px;
   justify-content: center;
   padding: 0;
-  background: var(--composer-add-bg);
   border-radius: var(--r-circle);
 }
 
@@ -3277,10 +3276,10 @@
   cursor: default;
 }
 
-/* Nothing to send yet: the same disc, dimmed, so the bar keeps its one light
-   spot on the right instead of a second dark circle mirroring Add. */
+/* Nothing to send yet: the same light disc, a step softer, so the bar's one
+   light spot stays put instead of greying out. */
 .orb:disabled:not(.orb--stop) {
-  background: color-mix(in srgb, var(--composer-orb) 34%, var(--composer-surface));
+  background: color-mix(in srgb, var(--composer-orb) 88%, var(--composer-surface));
   color: var(--composer-on-orb);
 }
 
