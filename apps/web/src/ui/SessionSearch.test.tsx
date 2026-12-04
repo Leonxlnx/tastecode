@@ -49,10 +49,261 @@ const PROJECTS = [
 ]
 
 describe('cross-session search', () => {
+  it.each(['unrelated changes', 'a removed hit', 'a hit leaving the project'])(
+    'keeps the loaded pages and selection across %s',
+    async (change) => {
+      const project = PROJECTS[0]!
+      const hits = Array.from({ length: 40 }, (_, index) => ({
+        ...RESULT,
+        threadId: 'thread-' + index,
+        threadTitle: 'Chat ' + index,
+        turnId: 'turn-' + index,
+      }))
+      const sessions = hits.map((hit) => ({
+        id: hit.threadId,
+        title: hit.threadTitle,
+        provider: hit.provider,
+        createdAt: hit.createdAt,
+      }))
+      const unrelated = { ...sessions[0]!, id: 'unrelated', title: 'Unrelated' }
+      let finish!: (page: { results: SessionSearchResult[]; nextCursor: string }) => void
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce({ results: hits.slice(0, 20), nextCursor: 'second' })
+        .mockResolvedValueOnce({ results: hits.slice(20), nextCursor: 'third' })
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = resolve
+            }),
+        )
+      const props = {
+        transport: new TestTransport(request),
+        initialProjectPath: project.path,
+        onSelect: vi.fn(),
+        onClose: vi.fn(),
+      }
+      const view = render(
+        <SessionSearch
+          {...props}
+          projects={[{ ...project, sessions: [...sessions, unrelated] }]}
+        />,
+      )
+      const input = screen.getByLabelText('Search every chat')
+      fireEvent.change(input, { target: { value: 'regression' } })
+      fireEvent.click(await screen.findByRole('button', { name: 'Load more results' }))
+      const selected = await screen.findByRole('option', { name: /^Chat 37,/ })
+      fireEvent.mouseEnter(selected)
+      const changed = change === 'unrelated changes' ? sessions : sessions.slice(1)
+      view.rerender(
+        <SessionSearch
+          {...props}
+          projects={[
+            {
+              ...project,
+              sessions: [
+                { ...unrelated, title: 'Finished chat' },
+                ...changed,
+                { ...unrelated, id: 'new' },
+              ],
+            },
+            ...(change === 'a hit leaving the project'
+              ? [{ path: 'other', name: 'Other', sessions: sessions.slice(0, 1) }]
+              : []),
+          ]}
+        />,
+      )
+      expect(screen.getAllByRole('option')).toHaveLength(changed.length)
+      expect(screen.getByRole('button', { name: 'Load more results' })).toBeTruthy()
+      expect(selected.getAttribute('aria-selected')).toBe('true')
+      fireEvent.keyDown(input, { key: 'Enter' })
+      expect(props.onSelect).toHaveBeenCalledWith('thread-37', 'turn-37')
+      if (change === 'unrelated changes') {
+        await act(() => new Promise<void>((resolve) => setTimeout(resolve, 120)))
+        expect(request).toHaveBeenCalledTimes(2)
+      } else {
+        await waitFor(() => expect(request).toHaveBeenCalledTimes(3))
+        expect(request).toHaveBeenLastCalledWith('search.sessions', {
+          query: 'regression',
+          projectPath: project.path,
+          limit: 40,
+        })
+        await act(async () => finish({ results: hits.slice(1), nextCursor: 'fresh' }))
+        expect(screen.getAllByRole('option')).toHaveLength(39)
+        expect(selected.getAttribute('aria-selected')).toBe('true')
+      }
+    },
+  )
+
+  it('refreshes beyond the server page limit without losing the last loaded hit', async () => {
+    vi.useFakeTimers()
+    const hits = Array.from({ length: 121 }, (_, index) => ({
+      ...RESULT,
+      threadId: index === 0 ? 'title-thread' : `hit-${index}`,
+      threadTitle: `Chat ${index}`,
+    }))
+    let removed = false
+    const request = vi.fn((_method: string, raw: unknown) => {
+      const { limit, cursor } = raw as { limit: number; cursor?: string }
+      const start = Number(cursor ?? 0)
+      const rows = removed ? hits.slice(1) : hits
+      const end = start + limit
+      return { results: rows.slice(start, end), nextCursor: end < rows.length ? String(end) : null }
+    })
+    const props = { transport: new TestTransport(request), onSelect: vi.fn(), onClose: vi.fn() }
+    const view = render(<SessionSearch {...props} projects={PROJECTS} />)
+    const input = screen.getByLabelText('Search every chat')
+    fireEvent.change(input, { target: { value: 'needle' } })
+    await act(() => vi.advanceTimersByTimeAsync(80))
+    const more = screen.getByRole('button', { name: 'Load more results' })
+    const count = screen.getByText('20+ shown')
+    for (let page = 1; page < 6; page++) {
+      await act(async () => {
+        fireEvent.click(more)
+      })
+    }
+    expect(count.textContent).toBe('120+ shown')
+    fireEvent.keyDown(input, { key: 'End' })
+    removed = true
+    view.rerender(<SessionSearch {...props} projects={[{ ...PROJECTS[0]!, sessions: [] }]} />)
+    await act(() => vi.advanceTimersByTimeAsync(80))
+    expect(count.textContent).toBe('120 shown')
+    expect(request.mock.calls.slice(-2).map(([, params]) => params)).toEqual([
+      { query: 'needle', limit: 100 },
+      { query: 'needle', cursor: '100', limit: 20 },
+    ])
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(props.onSelect).toHaveBeenCalledWith('hit-119', RESULT.turnId)
+  })
+
+  it('invalidates an open message page when another renderer deletes the chat', async () => {
+    const chat = { ...RESULT, threadId: 'title-thread', threadTitle: 'Regression planning' }
+    let finishPage!: (page: { results: SessionSearchResult[]; nextCursor: null }) => void
+    let finishRefresh!: (page: { results: SessionSearchResult[]; nextCursor: null }) => void
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({ results: [chat], nextCursor: 'old-page' })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishPage = resolve
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishRefresh = resolve
+          }),
+      )
+    const props = { transport: new TestTransport(request), onSelect: vi.fn(), onClose: vi.fn() }
+    const view = render(<SessionSearch {...props} projects={PROJECTS} />)
+    const input = screen.getByLabelText('Search every chat')
+    fireEvent.change(input, { target: { value: 'regression' } })
+    await waitFor(() =>
+      expect(screen.getAllByRole('option', { name: /Regression planning/i })).toHaveLength(2),
+    )
+    expect(screen.getByText('2+ shown')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /more/i }))
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+    const project = PROJECTS[0]!
+    view.rerender(
+      <SessionSearch
+        {...props}
+        projects={[
+          {
+            ...project,
+            sessions: project.sessions.filter((session) => session.id !== chat.threadId),
+          },
+        ]}
+      />,
+    )
+    expect(screen.queryAllByRole('option', { name: /Regression planning/i })).toHaveLength(0)
+    expect(screen.queryByText('2+ shown')).toBeNull()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(props.onSelect).not.toHaveBeenCalled()
+    await act(async () => finishPage({ results: [chat], nextCursor: null }))
+    expect(screen.queryAllByRole('option', { name: /Regression planning/i })).toHaveLength(0)
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(3))
+    await act(async () => finishRefresh({ results: [RESULT], nextCursor: null }))
+    fireEvent.click(await screen.findByRole('option', { name: /Fix regression/ }))
+    expect(props.onSelect).toHaveBeenCalledWith(RESULT.threadId, RESULT.turnId)
+  })
+
   afterEach(() => {
     cleanup()
     vi.useRealTimers()
     vi.restoreAllMocks()
+  })
+
+  it('updates a renamed hit in place and keeps it selectable without another search', async () => {
+    const chat = { ...RESULT, threadId: 'title-thread', threadTitle: 'Regression planning' }
+    const request = vi.fn().mockResolvedValue({ results: [chat], nextCursor: null })
+    const props = { transport: new TestTransport(request), onSelect: vi.fn(), onClose: vi.fn() }
+    const view = render(<SessionSearch {...props} projects={PROJECTS} />)
+    const input = screen.getByLabelText('Search every chat')
+    fireEvent.change(input, { target: { value: 'regression' } })
+    await waitFor(() =>
+      expect(screen.getAllByRole('option', { name: /Regression planning/i })).toHaveLength(2),
+    )
+    const project = PROJECTS[0]!
+    const updated = {
+      ...project,
+      sessions: project.sessions.map((session) => ({ ...session, status: 'working' })),
+    }
+    view.rerender(<SessionSearch {...props} projects={[updated]} />)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 120))
+    })
+    expect(request).toHaveBeenCalledTimes(1)
+    view.rerender(
+      <SessionSearch
+        {...props}
+        projects={[
+          {
+            ...updated,
+            sessions: updated.sessions.map((session) =>
+              session.id === chat.threadId ? { ...session, title: 'Release notes' } : session,
+            ),
+          },
+        ]}
+      />,
+    )
+    expect(screen.queryAllByRole('option', { name: /Regression planning/i })).toHaveLength(0)
+    const renamed = screen.getByRole('option', { name: /Release notes/ })
+    fireEvent.click(renamed)
+    expect(props.onSelect).toHaveBeenCalledWith(chat.threadId, chat.turnId)
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 120)))
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores a first page that finishes after the library has changed', async () => {
+    let finishOld!: (page: { results: SessionSearchResult[]; nextCursor: null }) => void
+    const request = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishOld = resolve
+          }),
+      )
+      .mockResolvedValueOnce({ results: [RESULT], nextCursor: null })
+    const props = { transport: new TestTransport(request), onSelect: vi.fn(), onClose: vi.fn() }
+    const view = render(<SessionSearch {...props} projects={PROJECTS} />)
+    fireEvent.change(screen.getByLabelText('Search every chat'), {
+      target: { value: 'regression' },
+    })
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1))
+    view.rerender(<SessionSearch {...props} projects={[{ ...PROJECTS[0]!, sessions: [] }]} />)
+    const retained = await screen.findByRole('option', { name: /Fix regression/ })
+    await act(async () =>
+      finishOld({
+        results: [{ ...RESULT, threadId: 'title-thread', threadTitle: 'Regression planning' }],
+        nextCursor: null,
+      }),
+    )
+    expect(screen.queryAllByRole('option', { name: /Regression planning/i })).toHaveLength(0)
+    fireEvent.click(retained)
+    expect(props.onSelect).toHaveBeenCalledWith(RESULT.threadId, RESULT.turnId)
   })
 
   it('keeps the project choices while typing and refreshes them when the library changes', () => {
