@@ -1,10 +1,10 @@
 import { execFile, execFileSync } from 'node:child_process'
-import { renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { takeSnapshot } from './checkpoint.js'
-import * as cli from '@harness/proc/cli'
+import * as processes from '@harness/proc/kill'
 import * as index from './checkpoint-index.js'
 import { gitRepositoryTemplate, removeTestFolder } from './git-fixture.test-support.js'
 
@@ -157,6 +157,31 @@ it.each([
   120_000,
 )
 
+it.runIf(process.platform === 'win32')(
+  'uses native Git throughout a Windows checkpoint',
+  async () => {
+    const tools = path.join(repo, '.git', 'tools')
+    mkdirSync(tools)
+    const log = path.join(tools, 'calls.txt')
+    writeFileSync(path.join(tools, 'git.cmd'), '@echo called>>"%~dp0calls.txt"\r\n@git.exe %*\r\n')
+    git('update-index', '--assume-unchanged', tracked)
+    save(tracked, 'hidden edit')
+    vi.stubEnv('PATH', tools + path.delimiter + process.env.PATH)
+    try {
+      const buffered = vi.spyOn(index, 'indexTrustsWorkingTree').mockImplementation(oldTrust)
+      const expected = await takeSnapshot(repo)
+      buffered.mockRestore()
+      expect(existsSync(log)).toBe(false)
+      const snapshot = await takeSnapshot(repo)
+      expect(snapshot).toEqual(expected)
+      expect(git('show', `${snapshot.commit}:${tracked}`)).toBe('hidden edit')
+      expect(existsSync(log)).toBe(false)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  },
+)
+
 it('handles quoted names and newlines in a real index even on Windows', async () => {
   const blob = git('rev-parse', 'HEAD:' + tracked).trim()
   const file = 'quotes " and\nnewline ü'
@@ -203,9 +228,9 @@ it('refuses a failed or timed out git even if ordinary entries were expected', a
     vi.unstubAllEnvs()
   }
   const args = ['-e', "process.stdout.write('H trusted\\0'); setInterval(() => {}, 1000)"]
-  const spawn = cli.spawnCli
+  const spawn = processes.spawnOwned
   const hung = vi
-    .spyOn(cli, 'spawnCli')
+    .spyOn(processes, 'spawnOwned')
     .mockImplementationOnce((_command, _args, options) => spawn(process.execPath, args, options))
   try {
     expect(await oldTrust(repo, 250, process.execPath, args)).toBe(false)
