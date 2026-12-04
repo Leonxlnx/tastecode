@@ -347,6 +347,25 @@ export const CLAUDE_MODELS: Model[] = [...CURRENT_CLAUDE_MODELS, ...OLDER_CLAUDE
  */
 const lastDiscoveredClaudeModels = new Map<string, Model[]>()
 
+/**
+ * The latest running total (`total_cost_usd`) per Claude session, for this process. A query
+ * that resumes or forks a session "continues from the total its transcript saved, so the
+ * first result already carries the earlier turns" (sdk.d.ts, SDKResultSuccess). The adapter
+ * goes with its query whenever an idle chat's Claude process is released, so the total a
+ * resumed query counts from lives here.
+ */
+const lastClaudeSessionCosts = new Map<string, number>()
+const CLAUDE_SESSION_COSTS_KEPT = 1_000
+
+function rememberClaudeSessionCost(sessionId: string, total: number): void {
+  lastClaudeSessionCosts.delete(sessionId)
+  lastClaudeSessionCosts.set(sessionId, total)
+  for (const oldest of lastClaudeSessionCosts.keys()) {
+    if (lastClaudeSessionCosts.size <= CLAUDE_SESSION_COSTS_KEPT) break
+    lastClaudeSessionCosts.delete(oldest)
+  }
+}
+
 function claudeModel(
   id: string,
   displayName: string,
@@ -645,8 +664,11 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         accepted?: boolean
       }
     | undefined
-  /** The SDK's `total_cost_usd` is a running total for the current query. */
-  #queryCostUsd = 0
+  /**
+   * The SDK's `total_cost_usd` is a running total for the current query. Undefined: a resumed
+   * query whose earlier total is not known, so its first total carries an unknown past.
+   */
+  #queryCostUsd: number | undefined = 0
   /** What the main chain's latest request held in context, or 0 before the first one. */
   #contextTokens = 0
   #disposed = false
@@ -760,6 +782,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       { configDir: this.#configDir, sessionId, cwd: workspacePath },
     )
     if (!copy) throw new Error('Claude Code has no saved conversation to carry on.')
+    // The copy carries the source's total on, as a resumed session does.
+    const carried = lastClaudeSessionCosts.get(source)
+    if (carried !== undefined) rememberClaudeSessionCost(sessionId, carried)
     try {
       await this.#openSession(threadId, sessionId, workspacePath, options, 'fork')
     } catch (error) {
@@ -1329,7 +1354,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
           const generation = ++this.#queryGeneration
           this.#promptQueue = promptQueue
           this.#query = query
-          this.#queryCostUsd = 0
+          this.#queryCostUsd = resume ? lastClaudeSessionCosts.get(resume) : 0
           void this.#consume(query, generation)
           await query.initializationResult()
           if (bootstrap) {
@@ -1590,9 +1615,14 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       this.#resumeOnRestart = true
       // Usage tokens are per turn, but the cost is the query's running total: report only
       // this turn's share so the store can sum turns. A drop means the SDK started over.
+      // A zeroed total (a crash or startup error) says nothing about the running total.
       const total = message.total_cost_usd
-      const costUsd = total < this.#queryCostUsd ? total : total - this.#queryCostUsd
-      this.#queryCostUsd = total
+      const base = this.#queryCostUsd
+      const costUsd = !(total > 0) || base === undefined ? 0 : total < base ? total : total - base
+      if (total > 0) {
+        this.#queryCostUsd = total
+        if (this.#sessionId) rememberClaudeSessionCost(this.#sessionId, total)
+      }
       const usage = toUsage(message.usage, costUsd)
       if (usage) {
         this.emit('event', {

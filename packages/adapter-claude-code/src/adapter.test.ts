@@ -1833,6 +1833,118 @@ describe('Claude Agent SDK session', () => {
     }
   })
 
+  describe('the cost of a session that carries on in a new process', () => {
+    /** A result whose running total is `total`, from the session `sessionId`. */
+    const result = (sessionId: string, total: number, isError = false) =>
+      ({
+        ...(resultMessage(isError) as object),
+        total_cost_usd: total,
+        session_id: sessionId,
+      }) as SDKMessage
+    const costs = (events: DomainEvent[]) =>
+      events.flatMap((event) =>
+        event.type === 'usage.updated' && event.usage.contextWindow === undefined
+          ? [event.usage]
+          : [],
+      )
+    const adapters: ClaudeCodeAdapter[] = []
+    afterEach(async () => {
+      await Promise.all(adapters.splice(0).map((adapter) => adapter.dispose()))
+    })
+    /** Its own config folder, so a resume reads no real transcript. */
+    const open = () => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({
+        createQuery: fake.createQuery,
+        accountHome: mkdtempSync(path.join(tmpdir(), 'harness-claude-account-')),
+      })
+      adapters.push(adapter)
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      /** One turn that ends with `result`. */
+      const turn = async (threadId: string, message: SDKMessage) => {
+        await adapter.sendTurn(threadId, 'Work')
+        fake.queries.at(-1)!.emitMessage(message)
+        await tick()
+      }
+      return { adapter, events, turn }
+    }
+
+    it('books none of the earlier turns a resumed session reports in its first result', async () => {
+      const sessionId = crypto.randomUUID()
+      const { adapter, events, turn } = open()
+      const thread = await adapter.resumeThread(`claude-${sessionId}`, '/repo')
+      // Claude Code restored this conversation's running total, which TasteCode never saw.
+      await turn(thread.id, result(sessionId, 204.3))
+      await turn(thread.id, result(sessionId, 204.5))
+
+      expect(costs(events).map((usage) => usage.costUsd?.toFixed(2))).toEqual(['0.00', '0.20'])
+      // Its tokens still count.
+      expect(costs(events)[0]).toMatchObject({ inputTokens: 1, outputTokens: 1 })
+    })
+
+    it('counts on from the total the previous process of the session reached', async () => {
+      const first = open()
+      const thread = await first.adapter.startThread('/repo')
+      const sessionId = thread.id.slice('claude-'.length)
+      await first.turn(thread.id, result(sessionId, 0.1))
+      await first.turn(thread.id, result(sessionId, 0.25))
+      // The idle chat's process is released, and its next prompt resumes it.
+      await first.adapter.dispose()
+
+      const next = open()
+      await next.adapter.resumeThread(thread.id, '/repo')
+      await next.turn(thread.id, result(sessionId, 0.3))
+      expect(costs(next.events).map((usage) => usage.costUsd?.toFixed(2))).toEqual(['0.05'])
+    })
+
+    it('counts on from the total of the session a fork copies', async () => {
+      const source = crypto.randomUUID()
+      const from = mkdtempSync(path.join(tmpdir(), 'harness-claude-saved-'))
+      mkdirSync(path.join(from, 'projects', '-elsewhere'), { recursive: true })
+      writeFileSync(
+        path.join(from, 'projects', '-elsewhere', `${source}.jsonl`),
+        `${JSON.stringify({ type: 'user', uuid: 'u1', sessionId: source, message: { role: 'user', content: 'PLUM-42' } })}\n`,
+      )
+      const before = open()
+      await before.adapter.resumeThread(`claude-${source}`, '/repo')
+      await before.turn(`claude-${source}`, result(source, 1))
+      await before.turn(`claude-${source}`, result(source, 2))
+      await before.adapter.dispose()
+
+      // The chat moves to another account, which carries on a copy of the session.
+      const accountHome = mkdtempSync(path.join(tmpdir(), 'harness-claude-account-'))
+      const fake = harness()
+      const moved = new ClaudeCodeAdapter({ createQuery: fake.createQuery, accountHome })
+      adapters.push(moved)
+      const events: DomainEvent[] = []
+      moved.on('event', (event) => events.push(event))
+      const thread = await moved.forkThread('/repo', {
+        threadId: `claude-${source}`,
+        accountHome: from,
+      })
+      await moved.sendTurn(thread.id, 'Work')
+      fake.queries[0]!.emitMessage(result(thread.id.slice('claude-'.length), 2.5))
+      await tick()
+      expect(costs(events).map((usage) => usage.costUsd?.toFixed(2))).toEqual(['0.50'])
+    })
+
+    it('does not let a zeroed result restart the count', async () => {
+      const { adapter, events, turn } = open()
+      const thread = await adapter.startThread('/repo')
+      const sessionId = thread.id.slice('claude-'.length)
+      await turn(thread.id, result(sessionId, 0.1))
+      // A crash or startup error may report a zeroed total.
+      await turn(thread.id, result(sessionId, 0, true))
+      await turn(thread.id, result(sessionId, 0.25))
+      expect(costs(events).map((usage) => usage.costUsd?.toFixed(2))).toEqual([
+        '0.10',
+        '0.00',
+        '0.15',
+      ])
+    })
+  })
+
   it('reports what the main chain holds in context after each turn', async () => {
     const fake = harness()
     const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
