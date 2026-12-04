@@ -13255,6 +13255,62 @@ describe('sidebar chat ordering', () => {
     })
   })
 
+  it('keeps the chat order a second window saved for another project', async () => {
+    serverProjects = [
+      serverProject('/work/p', 'P', [
+        { id: 'p1', title: 'P one' },
+        { id: 'p2', title: 'P two' },
+      ]),
+      serverProject('/work/q', 'Q', [
+        { id: 'q1', title: 'Q one' },
+        { id: 'q2', title: 'Q two' },
+      ]),
+    ]
+    const saved = () =>
+      SessionOrderSchema.parse(
+        JSON.parse(localStorage.getItem('harness.sessionOrder.dragged') ?? '{}'),
+      )
+    const drop = async (view: HTMLElement, project: string, source: string, target: string) => {
+      // Only the project in front starts unfolded.
+      await within(view).findByRole('button', { name: chatRowName('P one') })
+      if (!within(view).queryByRole('button', { name: chatRowName(source) }))
+        fireEvent.click(within(view).getByRole('button', { name: project }))
+      const row = async (title: string) =>
+        (await within(view).findByRole('button', { name: chatRowName(title) })).closest('li')!
+      dragRow(await row(source), await row(target), 'before')
+    }
+    const listed = () =>
+      sidebarProps().projects.map((project) => project.sessions.map(({ id }) => id))
+
+    // Two windows of one app share the saved order and nothing else.
+    const first = render(<App />)
+    const second = render(<App />)
+    await drop(first.container, 'P', 'P two', 'P one')
+    await waitFor(() => expect(saved()).toEqual({ '/work/p': ['p2', 'p1'] }))
+    await drop(second.container, 'Q', 'Q two', 'Q one')
+
+    await waitFor(() =>
+      expect(saved()).toEqual({ '/work/p': ['p2', 'p1'], '/work/q': ['q2', 'q1'] }),
+    )
+    // A status change keeps the order and writes nothing.
+    emitThreadEvent('q1', {
+      type: 'turn.started',
+      turn: { id: 'turn-q', threadId: 'q1', status: 'running', createdAt: 1 },
+    })
+    expect(saved()).toEqual({ '/work/p': ['p2', 'p1'], '/work/q': ['q2', 'q1'] })
+
+    // A window opened later lists both projects as they were arranged.
+    cleanup()
+    shellRenders.sidebar.mockClear()
+    const later = render(<App />)
+    await within(later.container).findByRole('button', { name: chatRowName('P two') })
+    expect(listed()).toEqual([
+      ['p2', 'p1'],
+      ['q2', 'q1'],
+    ])
+    expect(saved()).toEqual({ '/work/p': ['p2', 'p1'], '/work/q': ['q2', 'q1'] })
+  })
+
   it('drops a chat exactly where it was dropped beside a done chat', async () => {
     serverProjects = [
       serverProject('/work/project', 'project', [

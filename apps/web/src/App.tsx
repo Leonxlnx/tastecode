@@ -853,6 +853,8 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   // Other projects follow the server's newest-first order, so chats imported
   // later from another provider land by date instead of below a saved snapshot.
   const [draggedSessionOrder] = useState(() => new Set(Object.keys(loadSessionOrder())))
+  // Per window, like the set above: what this window last wrote of its own projects.
+  const [serializeSessionOrder] = useState(createSessionOrderSerializer)
   const projectChoiceProjector = useMemo(createProjectChoiceProjector, [])
   const projectChoices = useMemo(
     () => projectChoiceProjector(projects),
@@ -4423,9 +4425,9 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   useEffect(() => {
     if (projects.length > 0) {
       saveProjectOrder(projects)
-      saveSessionOrder(projects, draggedSessionOrder)
+      saveSessionOrder(projects, draggedSessionOrder, serializeSessionOrder)
     }
-  }, [projects, draggedSessionOrder])
+  }, [projects, draggedSessionOrder, serializeSessionOrder])
 
   usePersistedSettingChange(MODEL_KEY, modelId || undefined)
 
@@ -9456,10 +9458,19 @@ function loadSessionOrder() {
   return parseStoredSessionOrder(readSetting(SESSION_ORDER_KEY))
 }
 
-const serializeSessionOrder = createSessionOrderSerializer()
-
-function saveSessionOrder(projects: Project[], dragged: ReadonlySet<string>): void {
-  const serialized = serializeSessionOrder(projects.filter((project) => dragged.has(project.path)))
+/**
+ * Every window of the app saves under one key. The order stored for a project this
+ * window did not reorder is another window's and is kept as read at the write.
+ */
+function saveSessionOrder(
+  projects: Project[],
+  dragged: ReadonlySet<string>,
+  serialize: ReturnType<typeof createSessionOrderSerializer>,
+): void {
+  const serialized = serialize(
+    projects.filter((project) => dragged.has(project.path)),
+    loadSessionOrder,
+  )
   if (serialized === undefined) return
   writeSetting(SESSION_ORDER_KEY, serialized)
 }
