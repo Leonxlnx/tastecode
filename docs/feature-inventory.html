@@ -3067,15 +3067,17 @@
                   stored sign-in first and counts only the new connection, through an open chat or,
                   without one, a prompt-less Claude process that ends with the sign-in (10-minute
                   limit); sign out through the open chat or claude mcp logout; reconnect restarts
-                  the connection in the project's open chats; Remove runs claude mcp remove and is
-                  absent for plugin servers, claude.ai connectors and managed ones; a claude.ai
-                  connector cannot be signed in from TasteCode. Codex: sign in again through its
-                  app-server, sign out with codex mcp logout, remove with codex mcp remove (only
-                  servers in the user's own config.toml; others answer Codex's own reason), no
-                  reconnect. Removing an inherited server asks first, since it leaves the provider's
-                  settings for every project and outside TasteCode too; after any of these the list
-                  shows Checking &lt;provider&gt; MCP servers… until the provider's refreshed answer
-                  arrives. Grok and OpenCode offer none of these yet</span
+                  the connection in the project's open chats; Remove runs claude mcp remove for
+                  user/project/local servers, adds plugin servers to deniedMcpServers in Claude
+                  Code's settings.json, and is absent for claude.ai connectors and managed ones;
+                  unconfigured HTTP/SSE servers with no URL do not offer OAuth sign-in or sign-out,
+                  and a claude.ai connector cannot be signed in from TasteCode. Codex: sign in again
+                  through its app-server, sign out with codex mcp logout, remove with codex mcp
+                  remove (only servers in the user's own config.toml; others answer Codex's own
+                  reason), no reconnect. Removing an inherited server asks first, since it leaves
+                  the provider's settings for every project and outside TasteCode too; after any of
+                  these the list shows Checking &lt;provider&gt; MCP servers… until the provider's
+                  refreshed answer arrives. Grok and OpenCode offer none of these yet</span
                 ></span
               ></label
             >
