@@ -15,6 +15,7 @@ import {
   type LiveMarkdownOperation,
 } from './live-markdown.js'
 import { applyCodeWrap } from '../code-wrap.js'
+import { preloadWhenIdle } from '../idle-preload.js'
 import { isInlineFileReference } from './file-reference.js'
 import { mayHaveDollarMath, mayRenderMath } from './math-delimiters.js'
 import { REVEAL_PENDING_ATTRIBUTE, revealClock, type RevealCursor } from './reveal-clock.js'
@@ -34,7 +35,11 @@ let completedMarkdownModule: CompletedMarkdownModule | undefined
 let completedMarkdownLoad: Promise<CompletedMarkdownModule> | undefined
 const loadCompletedMarkdown = (): Promise<CompletedMarkdownModule> =>
   (completedMarkdownLoad ??= import('./RichMarkdown.js').then(
-    (module) => (completedMarkdownModule = module),
+    (module) => {
+      completedMarkdownModule = module
+      if (!mathLoad) preloadWhenIdle(loadMathPlugins)
+      return module
+    },
     (cause: unknown) => {
       completedMarkdownLoad = undefined
       throw cause

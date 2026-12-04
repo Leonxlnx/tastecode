@@ -11,7 +11,7 @@ vi.mock('@streamdown/math', async (importOriginal) => {
 
 afterEach(cleanup)
 
-it('loads the math plugin only when a rich reply can use it', async () => {
+it('loads math on demand when a formula arrives before idle', async () => {
   const view = render(<Markdown text={'- one\n- two'} />)
   await act(() => vi.dynamicImportSettled())
   await waitFor(() => {
