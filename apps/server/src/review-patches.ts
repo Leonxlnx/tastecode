@@ -1,7 +1,6 @@
 type RunGit = (cwd: string, args: string[]) => Promise<string>
 
 const patchOptions = [
-  '--binary',
   '--no-color',
   '--no-ext-diff',
   '--no-textconv',
@@ -17,10 +16,12 @@ export function readFilePatch(
   base: string,
   commit: string,
   file: { path: string; previousPath?: string | undefined },
+  binary = true,
 ): Promise<string> {
   const paths = file.previousPath ? [file.previousPath, file.path] : [file.path]
   return git(cwd, [
     'diff',
+    ...(binary ? ['--binary'] : []),
     ...patchOptions,
     base,
     commit,
@@ -37,6 +38,7 @@ export async function readReviewPatches(
   base: string,
   commit: string,
   scope: string,
+  binary = true,
 ): Promise<Map<string, string>> {
   // The legacy pathspecs can select different names when the environment overrides their magic.
   if (process.env.GIT_LITERAL_PATHSPECS || process.env.GIT_ICASE_PATHSPECS) return new Map()
@@ -44,6 +46,7 @@ export async function readReviewPatches(
   try {
     output = await git(cwd, [
       'diff',
+      ...(binary ? ['--binary'] : []),
       ...patchOptions,
       '--raw',
       '-z',

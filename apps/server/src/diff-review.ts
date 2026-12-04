@@ -118,9 +118,12 @@ export async function parseReviewFiles(
   scope = '.',
 ): Promise<ParsedFile[]> {
   const files = await changedFiles(repoPath, base, commit, scope)
+  // Only a Review with decisions can reject a file and needs the payload that restores it.
+  // The read-only workspace Review shows a binary change as a label, so Git summarizes it.
+  const binary = store !== undefined
   const patches =
     files.length > 1
-      ? await readReviewPatches(git, repoPath, base, commit, scope)
+      ? await readReviewPatches(git, repoPath, base, commit, scope, binary)
       : new Map<string, string>()
   // Bound concurrent Git processes when several paths require the individual reader.
   const parsed: ParsedFile[] = []
@@ -132,7 +135,8 @@ export async function parseReviewFiles(
   async function parseFile(
     file: Awaited<ReturnType<typeof changedFiles>>[number],
   ): Promise<ParsedFile> {
-    const patch = patches.get(file.path) ?? (await readFilePatch(git, repoPath, base, commit, file))
+    const patch =
+      patches.get(file.path) ?? (await readFilePatch(git, repoPath, base, commit, file, binary))
     const hunks = parseHunks(file.path, patch, file.status === 'renamed')
     const targetId = digest(`file\0${file.path}\0${patch}`)
     const value: DiffFile = {
