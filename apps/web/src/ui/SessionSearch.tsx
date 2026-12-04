@@ -139,22 +139,31 @@ function SessionSearchComponent(props: {
   // Typing one more character searches only the previous matches.
   const searchTitles = useMemo(createSessionTitleSearcher, [])
 
+  // The project list is replaced on every chat status change. The choices depend only on
+  // each project's path and name, in order, so they are kept while those are the same.
+  const projectChoices = useRef<{ value: string; label: string }[]>([])
+  const projectOptions = useMemo(() => {
+    if (!sameProjectChoices(projectChoices.current, props.projects)) {
+      projectChoices.current = [
+        { value: '', label: 'All projects' },
+        ...props.projects.map((project) => ({
+          value: project.path,
+          label: projectLabel(project),
+        })),
+      ]
+    }
+    return projectChoices.current
+  }, [props.projects])
   const projectFilter = useMemo(
     () => (
       <AppSelect
         ariaLabel="Project"
         value={projectPath}
         onChange={setProjectPath}
-        options={[
-          { value: '', label: 'All projects' },
-          ...props.projects.map((project) => ({
-            value: project.path,
-            label: project.name ?? basename(project.path),
-          })),
-        ]}
+        options={projectOptions}
       />
     ),
-    [projectPath, props.projects],
+    [projectPath, projectOptions],
   )
 
   const availableProviders = useMemo(() => {
@@ -608,6 +617,24 @@ function focusableElements(dialog: HTMLElement): HTMLElement[] {
 
 function basename(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
+}
+
+function projectLabel(project: SessionSearchProject): string {
+  return project.name ?? basename(project.path)
+}
+
+/** Whether the choices already list exactly these projects, by path and name, in this order. */
+function sameProjectChoices(
+  choices: readonly { value: string; label: string }[],
+  projects: readonly SessionSearchProject[],
+): boolean {
+  if (choices.length !== projects.length + 1) return false
+  for (let index = 0; index < projects.length; index += 1) {
+    const choice = choices[index + 1]!
+    const project = projects[index]!
+    if (choice.value !== project.path || choice.label !== projectLabel(project)) return false
+  }
+  return true
 }
 
 function contentResultKey(
