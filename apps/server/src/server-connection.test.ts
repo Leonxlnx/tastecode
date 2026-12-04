@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { connect, createServer, Server, type Socket } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -14,6 +14,12 @@ import { startServer } from './server.js'
 const state = vi.hoisted(() => ({
   servers: [] as WebSocketServer[],
   projects: [] as Array<{ path: string }>,
+  tasteProfileEnabled: true,
+  /** The profile each started server gave its orchestrator, which agents save facts through. */
+  tasteProfiles: [] as Array<{
+    rememberAboutUser(fact: unknown): unknown
+    rememberAboutProject(projectPath: string, fact: unknown): unknown
+  }>,
   threads: new Map<
     string,
     { projectPath: string; worktreePath?: string; provider?: string; accountId?: string }
@@ -86,6 +92,15 @@ vi.mock('./store.js', () => ({
     projects() {
       state.handled.push('projects.list')
       return state.projects
+    }
+    project(projectPath: string) {
+      return state.projects.find((project) => project.path === projectPath)
+    }
+    tasteProfileEnabled() {
+      return state.tasteProfileEnabled
+    }
+    setTasteProfileEnabled(enabled: boolean) {
+      state.tasteProfileEnabled = enabled
     }
     thread(id: string) {
       return state.threads.get(id)
@@ -174,6 +189,9 @@ vi.mock('./store.js', () => ({
 vi.mock('./orchestrator.js', () => ({
   resolveWorkspacePath: (workspace: string) => workspace,
   Orchestrator: class {
+    constructor(_store: unknown, options: { tasteProfile: (typeof state.tasteProfiles)[number] }) {
+      state.tasteProfiles.push(options.tasteProfile)
+    }
     async protectStoredCheckpoints() {}
     refreshLifecycle() {}
     async recoverWorktrees() {
@@ -482,6 +500,8 @@ afterEach(async () => {
   state.credentials.clear()
   state.renamed.length = 0
   state.settings.clear()
+  state.tasteProfileEnabled = true
+  state.tasteProfiles.length = 0
   state.approvals.clear()
   state.hiddenModels = []
   state.providerRoster = null
@@ -1990,6 +2010,267 @@ describe('chat deletes', () => {
       'store.deleteThread(t, {"keepSessionOut":true})',
       'orchestrator.forgetDeletedThread(t)',
     ])
+  })
+})
+
+describe('taste profile routes', () => {
+  // A server on an in-memory store keeps the profile in a temporary folder of its own,
+  // never the user's data folder, and removes it when it closes.
+  const memoryFolders = async () =>
+    (await readdir(os.tmpdir())).filter((name) => name.startsWith('tastecode-taste-memory-'))
+
+  /** One client: its answers by request, and the pushes it was sent meanwhile. */
+  async function connect(port: number) {
+    const client = new WebSocket(`ws://127.0.0.1:${port}`)
+    const pushes: Array<{ channel: string; data: unknown }> = []
+    const waiting = new Map<string, (message: Record<string, unknown>) => void>()
+    client.on('message', (raw) => {
+      const message = JSON.parse(String(raw)) as Record<string, unknown>
+      if (typeof message['channel'] === 'string') {
+        pushes.push({ channel: message['channel'], data: message['data'] })
+      } else if (typeof message['id'] === 'string') {
+        waiting.get(message['id'])?.(message)
+      }
+    })
+    await once(client, 'open')
+    let serial = 0
+    const ask = (method: string, params: unknown) =>
+      new Promise<Record<string, unknown>>((resolve) => {
+        const id = `taste-${(serial += 1)}`
+        waiting.set(id, resolve)
+        client.send(JSON.stringify({ id, method, params }))
+      })
+    return { ask, pushes, close: () => client.terminate() }
+  }
+  const tasteChanges = (pushes: Array<{ channel: string; data: unknown }>) =>
+    pushes.filter((push) => push.channel === 'taste.changed').map((push) => push.data)
+
+  it('reads, edits and switches the profile, and tells other clients without the text', async () => {
+    const { port } = await listen()
+    const editor = await connect(port)
+    const watcher = await connect(port)
+    try {
+      expect((await editor.ask('taste.profile', {}))['result']).toEqual({
+        enabled: true,
+        text: '',
+        facts: [],
+        promptWords: 0,
+      })
+      expect(
+        (await editor.ask('taste.updateProfile', { text: 'Dark, quiet, flat controls.' }))[
+          'result'
+        ],
+      ).toEqual({ enabled: true, text: 'Dark, quiet, flat controls.', facts: [], promptWords: 4 })
+      // The switch alone, twice: the second changes nothing and announces nothing.
+      expect((await editor.ask('taste.updateProfile', { enabled: false }))['result']).toMatchObject(
+        { enabled: false, text: 'Dark, quiet, flat controls.' },
+      )
+      expect(state.tasteProfileEnabled).toBe(false)
+      expect((await watcher.ask('taste.profile', {}))['result']).toMatchObject({
+        enabled: false,
+        text: 'Dark, quiet, flat controls.',
+      })
+      expect(tasteChanges(watcher.pushes)).toEqual([{}, {}])
+      expect((await editor.ask('taste.updateProfile', { enabled: false }))['result']).toMatchObject(
+        {
+          enabled: false,
+        },
+      )
+      expect(tasteChanges(watcher.pushes)).toEqual([{}, {}])
+      expect(JSON.stringify(watcher.pushes)).not.toContain('quiet')
+    } finally {
+      editor.close()
+      watcher.close()
+    }
+  })
+
+  it('keeps design notes per project and only for a project it knows', async () => {
+    const shop = path.join(os.tmpdir(), 'taste-routes', 'shop')
+    const admin = path.join(os.tmpdir(), 'taste-routes', 'admin')
+    state.projects.push({ path: shop })
+    const { port } = await listen()
+    const client = await connect(port)
+    try {
+      expect(
+        (await client.ask('taste.updateProject', { projectPath: shop, text: 'Teal on sand.' }))[
+          'result'
+        ],
+      ).toEqual({ projectPath: shop, text: 'Teal on sand.', facts: [], promptWords: 3 })
+      expect((await client.ask('taste.project', { projectPath: admin }))['result']).toEqual({
+        projectPath: admin,
+        text: '',
+        facts: [],
+        promptWords: 0,
+      })
+      expect(
+        await client.ask('taste.updateProject', { projectPath: admin, text: 'Anything.' }),
+      ).toMatchObject({ error: { message: 'Unknown project.' } })
+      expect(
+        await client.ask('taste.forgetProjectFact', { projectPath: admin, id: 'a' }),
+      ).toMatchObject({ error: { message: 'Unknown project.' } })
+      expect((await client.ask('taste.profile', {}))['result']).toMatchObject({ text: '' })
+      expect(tasteChanges(client.pushes)).toEqual([{ projectPath: shop }])
+    } finally {
+      client.close()
+    }
+  })
+
+  it('forgets a saved fact by id and ignores an id it does not know', async () => {
+    const shop = path.join(os.tmpdir(), 'taste-routes', 'shop')
+    state.projects.push({ path: shop })
+    const { port } = await listen()
+    const taste = state.tasteProfiles.at(-1)!
+    taste.rememberAboutUser('Prefers dark UIs')
+    taste.rememberAboutProject(shop, 'Uses Inter at 15/24 for body text')
+    const client = await connect(port)
+    try {
+      const profile = (await client.ask('taste.profile', {}))['result'] as {
+        facts: Array<{ id: string; text: string; date: string }>
+      }
+      expect(profile.facts).toEqual([
+        {
+          id: expect.any(String),
+          text: 'Prefers dark UIs',
+          date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+        },
+      ])
+      expect((await client.ask('taste.forgetFact', { id: 'unknown' }))['result']).toMatchObject({
+        facts: profile.facts,
+      })
+      expect(
+        (await client.ask('taste.forgetFact', { id: profile.facts[0]!.id }))['result'],
+      ).toMatchObject({ facts: [] })
+
+      const design = (await client.ask('taste.project', { projectPath: shop }))['result'] as {
+        facts: Array<{ id: string }>
+      }
+      expect(design.facts).toHaveLength(1)
+      expect(
+        (
+          await client.ask('taste.forgetProjectFact', {
+            projectPath: shop,
+            id: design.facts[0]!.id,
+          })
+        )['result'],
+      ).toEqual({ projectPath: shop, text: '', facts: [], promptWords: 0 })
+    } finally {
+      client.close()
+    }
+  })
+
+  it('refuses malformed requests as invalid, names the field, and changes nothing', async () => {
+    const { port } = await listen()
+    const client = await connect(port)
+    try {
+      // The control: the same methods answer when asked properly, so a refusal below
+      // is about the parameters and not about a method the server does not have.
+      expect(await client.ask('taste.profile', {})).toHaveProperty('result')
+      expect(await client.ask('taste.project', { projectPath: 'p' })).toHaveProperty('result')
+      for (const [method, params, field] of [
+        ['taste.updateProfile', { text: 7 }, 'text'],
+        ['taste.updateProfile', { text: 'x'.repeat(40_001) }, 'text'],
+        ['taste.updateProfile', {}, '(root)'],
+        ['taste.updateProfile', { enable: false }, '(root)'],
+        ['taste.profile', { extra: 1 }, '(root)'],
+        ['taste.forgetFact', {}, 'id'],
+        ['taste.forgetFact', { id: 'i'.repeat(65) }, 'id'],
+        ['taste.project', { projectPath: '' }, 'projectPath'],
+        ['taste.updateProject', { projectPath: 'p' }, 'text'],
+        ['taste.forgetProjectFact', { projectPath: 'p' }, 'id'],
+      ] as const) {
+        const reply = (await client.ask(method, params)) as {
+          error?: { message: string; detail?: string }
+        }
+        expect(reply.error?.message, method).toBe(`invalid params for ${method}`)
+        expect(JSON.stringify(reply.error), `${method} ${field}`).toContain(`${field}: `)
+      }
+      expect(state.tasteProfileEnabled).toBe(true)
+      expect(tasteChanges(client.pushes)).toEqual([])
+    } finally {
+      client.close()
+    }
+  })
+
+  it('keeps a removed project’s notes from whoever names its path, and from a stale delete', async () => {
+    const shop = path.join(os.tmpdir(), 'taste-routes', 'shop')
+    state.projects.push({ path: shop })
+    const { port } = await listen()
+    const taste = state.tasteProfiles.at(-1)!
+    taste.rememberAboutProject(shop, 'Uses Inter at 15/24 for body text')
+    const client = await connect(port)
+    try {
+      const design = (await client.ask('taste.project', { projectPath: shop }))['result'] as {
+        facts: Array<{ id: string }>
+      }
+      expect(design.facts).toHaveLength(1)
+      // The project is removed from the app; its file stays on disk.
+      state.projects.length = 0
+      expect((await client.ask('taste.project', { projectPath: shop }))['result']).toEqual({
+        projectPath: shop,
+        text: '',
+        facts: [],
+        promptWords: 0,
+      })
+      expect(
+        await client.ask('taste.forgetProjectFact', {
+          projectPath: shop,
+          id: design.facts[0]!.id,
+        }),
+      ).toMatchObject({ error: { message: 'Unknown project.' } })
+      // Added again, the notes are there, untouched by the stale delete.
+      state.projects.push({ path: shop })
+      expect((await client.ask('taste.project', { projectPath: shop }))['result']).toMatchObject({
+        facts: [{ text: 'Uses Inter at 15/24 for body text' }],
+      })
+    } finally {
+      client.close()
+    }
+  })
+
+  it('keeps no design notes for a folder made for a chat without a project', async () => {
+    const config = await mkdtemp(path.join(os.tmpdir(), 'harness-taste-config-'))
+    temporary.push(config)
+    vi.stubEnv('HARNESS_CONFIG_DIR', config)
+    const chatFolder = path.join(config, 'threads', '2026-12-04-chat')
+    state.projects.push({ path: chatFolder })
+    const { port } = await listen()
+    const client = await connect(port)
+    try {
+      expect(
+        await client.ask('taste.updateProject', { projectPath: chatFolder, text: 'Anything.' }),
+      ).toMatchObject({ error: { message: 'A chat without a project has no design notes.' } })
+      expect((await client.ask('taste.project', { projectPath: chatFolder }))['result']).toEqual({
+        projectPath: chatFolder,
+        text: '',
+        facts: [],
+        promptWords: 0,
+      })
+      expect(tasteChanges(client.pushes)).toEqual([])
+    } finally {
+      client.close()
+    }
+  })
+
+  it('gives each in-memory server a folder of its own and removes only that one', async () => {
+    const before = new Set(await memoryFolders())
+    const { port } = await listen()
+    const client = await connect(port)
+    try {
+      await client.ask('taste.updateProfile', { text: 'Mine.' })
+    } finally {
+      client.close()
+    }
+    const created = (await memoryFolders()).filter((name) => !before.has(name))
+    expect(created).toHaveLength(1)
+    // Another server's folder, as a second fixture would have.
+    const other = await mkdtemp(path.join(os.tmpdir(), 'tastecode-taste-memory-other-'))
+    temporary.push(other)
+    await writeFile(path.join(other, 'profile.md'), 'Theirs.')
+    await running?.close()
+    running = undefined
+    const after = await memoryFolders()
+    expect(after).not.toContain(created[0])
+    expect(after).toContain(path.basename(other))
   })
 })
 

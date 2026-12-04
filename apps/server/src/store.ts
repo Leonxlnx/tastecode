@@ -82,6 +82,8 @@ const HIDDEN_MODELS_SETTING = 'hidden-models'
 const PROVIDER_ROSTER_SETTING = 'provider-roster'
 const COMPOSER_DEFAULTS_SETTING = 'composer-defaults'
 const SUBAGENT_OTHER_PROVIDERS_SETTING = 'subagent-other-providers'
+/** Written only once the user turns the taste profile off or back on; absent counts as on. */
+const TASTE_PROFILE_SETTING = 'taste-profile'
 const LIMIT_SNAPSHOT_SETTING = 'limit-snapshot'
 const AUTOMATIC_BACKGROUND_MODEL_PREFERENCE: BackgroundModelPreference = Object.freeze({
   mode: 'automatic',
@@ -2759,6 +2761,18 @@ export class Store {
   setSubagentOtherProviders(allowed: boolean): SubagentSettings {
     this.#writeAppSetting.run(SUBAGENT_OTHER_PROVIDERS_SETTING, String(allowed))
     return { otherProviders: allowed }
+  }
+
+  /**
+   * Whether agents get the taste profile and the tools that add to it. Only
+   * the switch lives here: the profile's text stays out of the database.
+   */
+  tasteProfileEnabled(): boolean {
+    return sqliteRow<StringValueRow>(this.#readAppSetting, TASTE_PROFILE_SETTING)?.value !== 'false'
+  }
+
+  setTasteProfileEnabled(enabled: boolean): void {
+    this.#writeAppSetting.run(TASTE_PROFILE_SETTING, String(enabled))
   }
 
   /** The desktop's provider roster; null until a desktop saved one. */

@@ -139,6 +139,7 @@ import {
   type AgentToolsGrant,
   type BrowserToolsBroker,
 } from './agent-tools-mcp.js'
+import type { TasteProfileStore } from './taste-profile.js'
 import {
   SUBAGENT_INSTRUCTIONS,
   SubagentBroker,
@@ -482,6 +483,7 @@ export class Orchestrator {
   #agentTools: AgentToolsEndpoint | undefined
   /** Optional local iOS/Android simulator MCP bridge. */
   #simulatorAgent: SimulatorAgentBridge | undefined
+  #tasteProfile: TasteProfileStore | undefined
   /** Each parent chat's token for the agent tools, kept while it exists. */
   #agentToolGrants = new Map<string, AgentToolsGrant>()
   #activeTurns = new Set<string>()
@@ -654,6 +656,11 @@ export class Orchestrator {
       agentTools?: boolean
       /** Runs agent browser commands; without it the browser tools are not offered. */
       browserTools?: BrowserToolsBroker
+      /**
+       * The user's taste profile and the projects' design notes. Without it no
+       * session is told any of it and the tools that save facts are not offered.
+       */
+      tasteProfile?: TasteProfileStore
       onQueue?: (threadId: string, state: QueueState) => void
       onLog: (line: string) => void
       /** `accountId` is absent for the default account. */
@@ -761,8 +768,29 @@ export class Orchestrator {
       },
       interruptParent: (parentThreadId) => this.interrupt(parentThreadId),
     })
+    const taste = handlers.tasteProfile
+    this.#tasteProfile = taste
     this.#agentTools = handlers.agentTools
-      ? new AgentToolsEndpoint(this.#subagents, handlers.browserTools)
+      ? new AgentToolsEndpoint(
+          this.#subagents,
+          handlers.browserTools,
+          taste && {
+            offered: ({ threadId, projectPath }) => {
+              const folder =
+                projectPath ?? (threadId ? this.#store.thread(threadId)?.projectPath : undefined)
+              const user = taste.enabled()
+              return { user, project: user && folder !== undefined && taste.isProject(folder) }
+            },
+            rememberAboutUser: (_caller, fact) => taste.rememberAboutUser(fact),
+            // The project is the calling chat's, never one the agent names.
+            rememberAboutProject: (caller, fact) => {
+              const thread = this.#store.thread(caller.threadId)
+              return thread
+                ? taste.rememberAboutProject(thread.projectPath, fact)
+                : { ok: false, text: 'This chat has no project to remember it for.' }
+            },
+          },
+        )
       : undefined
     this.#onQueue = handlers.onQueue ?? (() => {})
     this.#onLog = handlers.onLog
@@ -1534,13 +1562,23 @@ export class Orchestrator {
   /**
    * The instructions a session starts with: reply style, then the default
    * skills (as a plugin where the provider loads them itself, as a short
-   * catalog everywhere else), then any instructions of the caller. Side work
-   * that is not a chat of its own leaves the skills out.
+   * catalog everywhere else), then any instructions of the caller, then the
+   * user's taste profile with the design notes of `taste.projectPath`. Side
+   * work that is not a chat of its own leaves the skills out, and work that is
+   * not the user's conversation at all passes no `taste`.
    */
   #sessionStart(
     provider: ProviderId,
     instructions?: string,
-    { skills = true, threadId }: { skills?: boolean; threadId?: string | undefined } = {},
+    {
+      skills = true,
+      threadId,
+      taste,
+    }: {
+      skills?: boolean
+      threadId?: string | undefined
+      taste?: { projectPath: string; tools: boolean } | undefined
+    } = {},
   ): Pick<StartOptions, 'instructions' | 'skillPlugin'> {
     const bundled = skills ? this.#bundledSkills() : undefined
     const native = this.#controls.forProvider(provider).capabilities.defaultSkillsPlugin
@@ -1553,10 +1591,27 @@ export class Orchestrator {
         : undefined
     return {
       instructions: composeInstructions(
-        [catalog, instructions?.trim(), simulatorInstructions].filter(Boolean).join('\n\n'),
+        [
+          catalog,
+          instructions?.trim(),
+          simulatorInstructions,
+          taste && this.#tasteInstructions(taste.projectPath, taste.tools),
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
       ),
       ...(bundled?.skills.length && native ? { skillPlugin: bundled.root } : {}),
     }
+  }
+
+  /**
+   * The taste profile and one project's design notes as a session reads them;
+   * empty when there is no profile, it is off, or it says nothing. Every
+   * provider gets the text. `tools` adds the line about the tools that save
+   * facts, for sessions that are offered them.
+   */
+  #tasteInstructions(projectPath: string, tools: boolean): string {
+    return this.#tasteProfile?.instructions(projectPath, { tools }) ?? ''
   }
 
   async setSkillEnabled(
@@ -1806,6 +1861,8 @@ export class Orchestrator {
     provider: ProviderId,
     threadId: string | undefined,
     mcp: StartOptions,
+    /** The folder a chat that does not exist yet starts in. */
+    projectPath?: string,
   ): Promise<{ options: StartOptions; grant?: AgentToolsGrant }> {
     const endpoint = this.#agentTools
     if (!endpoint || !PROVIDER_CAPABILITIES[provider].agentTools) return { options: mcp }
@@ -1816,7 +1873,8 @@ export class Orchestrator {
       this.#onLog(`[agent-tools] not offered: ${errorMessage(error)}`)
       return { options: mcp }
     }
-    const grant = (threadId && this.#agentToolGrants.get(threadId)) || endpoint.grant()
+    const grant =
+      (threadId && this.#agentToolGrants.get(threadId)) || endpoint.grant({ projectPath })
     if (threadId) {
       grant.bind(threadId)
       this.#agentToolGrants.set(threadId, grant)
@@ -2211,7 +2269,13 @@ export class Orchestrator {
         ...(target.effort ? { effort: target.effort } : {}),
         ...(target.serviceTier ? { serviceTier: target.serviceTier } : {}),
         ...(approval ? { approval } : {}),
-        ...this.#sessionStart(target.provider, undefined, { threadId }),
+        ...this.#sessionStart(target.provider, undefined, {
+          threadId,
+          taste: {
+            projectPath: stored.projectPath,
+            tools: this.#offersAgentTools(target.provider),
+          },
+        }),
         ...(this.#offersAgentTools(target.provider)
           ? (
               await this.#agentToolsOptions(
@@ -2398,7 +2462,7 @@ export class Orchestrator {
     // Awaited only when offered, so other starts keep their timing.
     const agentTools =
       !options.ephemeral && this.#offersAgentTools(provider)
-        ? await this.#agentToolsOptions(provider, undefined, mcp)
+        ? await this.#agentToolsOptions(provider, undefined, mcp, workspacePath)
         : { options: mcp, grant: undefined }
     try {
       const thread = await this.#launchThread(
@@ -2459,6 +2523,9 @@ export class Orchestrator {
       ...this.#sessionStart(provider, options.instructions, {
         skills: !options.ephemeral,
         threadId: simulatorThreadKey,
+        taste: options.ephemeral
+          ? undefined
+          : { projectPath: workspacePath, tools: this.#offersAgentTools(provider) },
       }),
       ...mcpOptions,
       ...this.#contextRuntimeOptions(provider, options.agent, accountId),
@@ -2638,6 +2705,8 @@ export class Orchestrator {
       ...this.#sessionStart(provider, sideChatInstructionsFromReplay(parentHistory), {
         skills: false,
         threadId: parentThreadId,
+        // A side chat is the user's conversation too, but has no agent tools.
+        taste: { projectPath: storedParent.projectPath, tools: false },
       }),
       ...this.#mcpRuntimeOptions(provider, storedParent.projectPath, parentThreadId),
       ...this.#contextRuntimeOptions(provider, storedParent.agent, storedParent.accountId),
@@ -2787,7 +2856,11 @@ export class Orchestrator {
       approval,
       ...(spec.model ? { model: spec.model } : {}),
       ...(spec.effort ? { effort: spec.effort } : {}),
-      instructions: composeInstructions(SUBAGENT_INSTRUCTIONS),
+      instructions: composeInstructions(
+        [SUBAGENT_INSTRUCTIONS, this.#tasteInstructions(storedParent.projectPath, false)]
+          .filter(Boolean)
+          .join('\n\n'),
+      ),
       ...this.#mcpRuntimeOptions(spec.provider, storedParent.projectPath),
       ...this.#contextRuntimeOptions(spec.provider, undefined, accountId),
     }
@@ -5713,6 +5786,10 @@ export class Orchestrator {
     const sessionStart = this.#sessionStart(stored.provider, undefined, {
       skills: !stored.ephemeral,
       threadId: stored.ephemeral ? undefined : threadId,
+      taste: {
+        projectPath: stored.projectPath,
+        tools: !stored.ephemeral && this.#offersAgentTools(stored.provider),
+      },
     })
     let freshSessionId: string | undefined
     // The provider has no saved conversation for this chat's session. With no turn ever
