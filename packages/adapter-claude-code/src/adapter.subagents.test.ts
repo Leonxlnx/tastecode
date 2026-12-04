@@ -447,7 +447,9 @@ describe('Claude background work', () => {
   /** The run Claude starts by itself once the background agent has reported. */
   const ownRun = () => captured.slice(firstResult() + 1)
   /** The live task list as claude 2.1.296 sends it, here for a background shell. */
-  const backgroundTasks = (...tasks: Array<{ task_id: string; ambient?: boolean }>) =>
+  const backgroundTasks = (
+    ...tasks: Array<{ task_id: string; description?: string; ambient?: boolean }>
+  ) =>
     ({
       type: 'system',
       subtype: 'background_tasks_changed',
@@ -515,6 +517,47 @@ describe('Claude background work', () => {
     expect(adapter.hasBackgroundWork()).toBe(false)
     await replay([backgroundTasks({ task_id: 'watch', ambient: true }, { task_id: 'check' })])
     expect(adapter.hasBackgroundWork()).toBe(true)
+  })
+
+  it.each(['disconnect', 'dispose', 'effort change'] as const)(
+    'reports only the latest non-ambient tasks lost on %s',
+    async (end) => {
+      const { adapter, query, threadId, replay } = await session()
+      const lost = vi.fn()
+      adapter.on('backgroundTasksLost', lost)
+      await replay([
+        backgroundTasks({ task_id: 'done' }),
+        backgroundTasks(
+          { task_id: 'read', description: 'Read notes' },
+          { task_id: 'check' },
+          { task_id: 'watcher', ambient: true },
+        ),
+        captured[firstResult()]!,
+      ])
+      expect(lost).not.toHaveBeenCalled()
+      if (end === 'disconnect') query().close()
+      else if (end === 'dispose') await adapter.dispose()
+      else {
+        const oldQuery = query()
+        await adapter.prepareTurn(threadId, { effort: 'high' })
+        expect(query()).not.toBe(oldQuery)
+        const prepared = query()
+        await adapter.sendTurn(threadId, 'Continue', [], { effort: 'high' })
+        expect(query()).toBe(prepared)
+      }
+      await tick()
+      await adapter.dispose()
+      expect(lost.mock.calls).toEqual([[['Read notes', 'Consistency check']]])
+    },
+  )
+
+  it('reports no loss when background tasks finished before the process ended', async () => {
+    const { adapter, replay } = await session()
+    const lost = vi.fn()
+    adapter.on('backgroundTasksLost', lost)
+    await replay([backgroundTasks({ task_id: 'check' }), backgroundTasks()])
+    await adapter.dispose()
+    expect(lost).not.toHaveBeenCalled()
   })
 
   it('ends background work with the process that ran it', async () => {
