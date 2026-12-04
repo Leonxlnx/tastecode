@@ -1137,4 +1137,20 @@ describe('Transport', () => {
     expect(order).toEqual([])
     transport.close()
   })
+
+  it('announces a request that times out like an answer', async () => {
+    const order: string[] = []
+    const transport = new Transport('ws://test')
+    transport.beforeAnswer(() => order.push('before answer'))
+    transport.connect()
+    FakeSocket.instances[0]!.open()
+    const silent = transport
+      .request('thread.queue', { threadId: 'thread-1' })
+      .catch(() => order.push('timeout'))
+    await vi.advanceTimersByTimeAsync(TRANSPORT_LIMITS.requestTimeoutMs)
+    await silent
+    // The handshake request times out as well; what counts is the order around this one.
+    expect(order.slice(0, order.indexOf('timeout'))).toContain('before answer')
+    transport.close()
+  })
 })

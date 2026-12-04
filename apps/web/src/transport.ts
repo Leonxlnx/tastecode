@@ -446,6 +446,7 @@ class WebSocketTransport implements Transport {
           const message = sent
             ? 'The server did not reply. The operation may have completed; refresh before trying again.'
             : 'The request expired before it could be sent. Try again when connected.'
+          this.#announceAnswer()
           reject(sent ? new IndeterminateRequestError(message) : new Error(message))
           if (sent && !this.#closedByUs) this.#restartSocket()
         }, TRANSPORT_LIMITS.requestTimeoutMs),
