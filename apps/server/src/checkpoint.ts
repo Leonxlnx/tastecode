@@ -851,11 +851,7 @@ function gitWithin(
   })
 }
 
-async function git(
-  cwd: string,
-  args: string[],
-  { untrimmed = false }: { untrimmed?: boolean } = {},
-): Promise<string | undefined> {
+async function git(cwd: string, args: string[]): Promise<string | undefined> {
   try {
     const { stdout } = await run('git', args, {
       cwd,
@@ -863,7 +859,7 @@ async function git(
       timeout: GIT_TIMEOUT_MS,
       maxBuffer: GIT_MAX_BUFFER,
     })
-    return untrimmed || args.includes('-z') ? stdout : stdout.trim()
+    return args.includes('-z') ? stdout : stdout.trim()
   } catch {
     return undefined
   }
