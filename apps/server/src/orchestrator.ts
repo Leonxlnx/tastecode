@@ -2089,10 +2089,10 @@ export class Orchestrator {
   ): Promise<{ thread: Thread; session: AgentSession } | undefined> {
     if (!saved || !runtime.fork) return undefined
     try {
-      return await runtime.fork(workspacePath, saved, options, async (copy, previous) => {
+      return await runtime.fork(workspacePath, saved, options, (copy) => {
         // Bookkeeping never costs the carried session; at worst the copy counts twice.
         try {
-          await this.#store.recordUsageLogCopy(copy, previous)
+          this.#store.recordUsageLogCopy(copy)
         } catch (error) {
           this.#onLog(`[usage] copy not recorded: ${errorMessage(error)}`)
         }

@@ -9,7 +9,6 @@ import type {
   CustomHarnessVerification,
   CustomHarnessVerificationCheck,
   DomainEvent,
-  LocalUsageRecord,
   McpServer,
   McpServerConfig,
   Model,
@@ -200,7 +199,7 @@ export type ProviderRuntime = {
     workspacePath: string,
     from: SavedSession,
     options: StartOptions,
-    onCopy?: ReportUsageCopy<LocalUsageRecord>,
+    onCopy?: ReportUsageCopy,
   ): Promise<{ thread: Thread; session: AgentSession }>
   /**
    * `read.refresh`: the caller keeps an earlier list if this read fails.

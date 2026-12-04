@@ -5,7 +5,6 @@ import { mkdir, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { finished } from 'node:stream/promises'
-import type { LocalUsageRecord } from '@harness/contracts'
 import { usageLogCopy, type ReportUsageCopy } from '@harness/proc/usage-log'
 import { findClaudeSessionFile } from './history.js'
 
@@ -44,7 +43,7 @@ export async function copyClaudeSession(
   sessionId: string,
   from: string,
   to: { configDir: string; sessionId: string; cwd: string },
-  onCopy?: ReportUsageCopy<LocalUsageRecord>,
+  onCopy?: ReportUsageCopy,
 ): Promise<string | undefined> {
   const source = await findClaudeSessionFile(sessionId, { configDir: from })
   if (!source) return undefined

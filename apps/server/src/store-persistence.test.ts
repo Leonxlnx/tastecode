@@ -108,7 +108,7 @@ describe('opening a database without room for new indexes', () => {
     }
   })
 
-  it('opens saved chats without the usage copy table and creates it on the next start', async () => {
+  it('opens saved chats without the usage copy table and creates it on the next start', () => {
     const location = missingIndexes([])
     const raw = new DatabaseSync(location)
     try {
@@ -129,20 +129,18 @@ describe('opening a database without room for new indexes', () => {
         .get() !== undefined
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      let recorded: Promise<void> | undefined
       withPageLimit(location, (opened, db) => {
         expect(opened.history('thread').map(({ event }) => event)).toEqual([message('saved reply')])
         expect(table(db)).toBe(false)
         expect(opened.usageLogCopies()).toEqual([])
-        recorded = opened.recordUsageLogCopy(copy)
+        opened.recordUsageLogCopy(copy)
         opened.forgetUsageLogCopy(copy)
         expect(warn).toHaveBeenCalledTimes(1)
       })
-      await expect(recorded).resolves.toBeUndefined()
 
       const reopened = new Store(location)
       stores.push(reopened)
-      await reopened.recordUsageLogCopy(copy)
+      reopened.recordUsageLogCopy(copy)
       expect(reopened.usageLogCopies().map(({ identity }) => identity)).toEqual([copy.identity])
       expect(warn).toHaveBeenCalledTimes(1)
     } finally {

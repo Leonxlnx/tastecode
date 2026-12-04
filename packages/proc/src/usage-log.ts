@@ -17,14 +17,7 @@ export type UsageLogPosition = { offset: number; head: string; tail: string }
 
 /** The bytes published by an account move. File identity survives the atomic rename. */
 export type UsageLogCopy = { path: string; identity: string; position: UsageLogPosition }
-/** An existing destination can already own part of the rollout coming back to it. */
-export type ReplacedUsageLog<Entry> = UsageLogCopy & {
-  read: (checkpoint?: UsageCheckpoint) => Promise<UsageLogRead<Entry>>
-}
-export type ReportUsageCopy<Entry> = (
-  copy: UsageLogCopy,
-  previous?: ReplacedUsageLog<Entry>,
-) => void | Promise<void>
+export type ReportUsageCopy = (copy: UsageLogCopy) => void | Promise<void>
 
 /** Key a path the same way as archive discovery on each platform. */
 export function usageCopyPath(file: string): string {

@@ -17,7 +17,6 @@ import type {
   Capabilities,
   DomainEvent,
   Item,
-  LocalUsageRecord,
   McpServer,
   McpServerConfig,
   Model,
@@ -750,7 +749,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     workspacePath: string,
     from: { threadId: string; accountHome?: string | undefined },
     options: ClaudeStartOptions = {},
-    onCopy?: ReportUsageCopy<LocalUsageRecord>,
+    onCopy?: ReportUsageCopy,
   ): Promise<Thread> {
     const sessionId = crypto.randomUUID()
     const threadId = `claude-${sessionId}`

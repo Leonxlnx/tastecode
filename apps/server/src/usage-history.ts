@@ -29,7 +29,7 @@ import {
 } from '@harness/contracts'
 import { modelRate, priceEntry, type ModelRate } from './model-prices.js'
 import { providerOffered } from './provider-edition.js'
-import type { Store, StoredUsageEvent, StoredUsageLogCopy } from './store.js'
+import type { Store, StoredUsageEvent } from './store.js'
 
 const CACHE_VERSION = 8
 /**
@@ -168,7 +168,7 @@ export type UsageFileFingerprint = Pick<
 export type UsageScanRequest = {
   sources: UsageSourceRoot[]
   indexed: UsageFileFingerprint[]
-  copies?: StoredUsageLogCopy[]
+  copies?: UsageLogCopy[]
 }
 
 /** A file parsed in a scan. `appended` entries add to the indexed ones instead of replacing them. */
@@ -483,7 +483,7 @@ export class UsageHistoryService {
   }
 
   /** Copy boundaries for a scan. Without them a moved transcript counts twice, as before. */
-  #copies(): StoredUsageLogCopy[] | undefined {
+  #copies(): UsageLogCopy[] | undefined {
     try {
       return this.#copyIndex?.usageLogCopies()
     } catch {
@@ -896,7 +896,7 @@ export async function runUsageHistoryScan(
 async function parseUsageFile(
   file: UsageFile,
   prior: UsageFileFingerprint | undefined,
-  copy: StoredUsageLogCopy | undefined,
+  copy: UsageLogCopy | undefined,
 ): Promise<ParsedUsageFile> {
   const fingerprint = {
     path: file.path,
@@ -940,11 +940,7 @@ async function parseUsageFile(
           hasCopiedUsage: Boolean(read.copiedUsage ?? (appended && prior?.hasCopiedUsage)),
         }
       : {}),
-    entries: compactUsageRecords(
-      copy?.retained && read.appended && !appended
-        ? [...copy.retained, ...read.entries]
-        : read.entries,
-    ),
+    entries: compactUsageRecords(read.entries),
     appended,
     ...(read.checkpoint ? { checkpoint: read.checkpoint } : {}),
   }

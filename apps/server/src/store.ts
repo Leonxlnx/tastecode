@@ -33,7 +33,6 @@ import type {
   DomainEvent,
   Item,
   JsonValue,
-  LocalUsageRecord,
   ProviderContextSettingsMap,
   ProviderId,
   ProviderHistorySession,
@@ -45,13 +44,7 @@ import type {
   ThreadSettings,
   Usage,
 } from '@harness/contracts'
-import {
-  copiedUsageCheckpoint,
-  sameUsagePosition,
-  usageCopyPath,
-  type ReplacedUsageLog,
-  type UsageLogCopy,
-} from '@harness/proc/usage-log'
+import { usageCopyPath, type UsageLogCopy } from '@harness/proc/usage-log'
 import { z } from 'zod'
 import type { TurnOptions } from './adapters.js'
 import { canonicalDataPath } from './data-lease.js'
@@ -214,8 +207,6 @@ export type StoredCheckpoint = {
   label: string
   createdAt: number
 }
-
-export type StoredUsageLogCopy = UsageLogCopy & { retained?: LocalUsageRecord[] }
 
 export type StoredUsageEvent = {
   threadId: string
@@ -402,7 +393,7 @@ const OPTIONAL_INDEXES = [
  */
 const USAGE_LOG_COPIES = `CREATE TABLE IF NOT EXISTS usage_log_copies (
   path TEXT NOT NULL, identity TEXT NOT NULL,
-  offset INTEGER NOT NULL, head TEXT NOT NULL, tail TEXT NOT NULL, retained TEXT,
+  offset INTEGER NOT NULL, head TEXT NOT NULL, tail TEXT NOT NULL,
   PRIMARY KEY (path, identity)
 ) WITHOUT ROWID`
 
@@ -4590,44 +4581,17 @@ export class Store {
     }
   }
 
-  async recordUsageLogCopy(
-    copy: UsageLogCopy,
-    previous?: ReplacedUsageLog<LocalUsageRecord>,
-  ): Promise<void> {
+  recordUsageLogCopy(copy: UsageLogCopy): void {
     if (!this.#hasUsageLogCopies) return
-    let { position } = copy
-    let retained: LocalUsageRecord[] | undefined
-    if (previous) {
-      const indexed = this.usageLogCopies(previous)[0]
-      // An unchanged ancestor on a return move keeps its original attribution.
-      if (sameUsagePosition(previous.position, position)) {
-        if (!indexed) return
-        position = indexed.position
-        retained = indexed.retained
-      } else {
-        // A longer rollout coming back must keep the usage already earned here.
-        const earlier = await previous.read(indexed && copiedUsageCheckpoint(indexed))
-        retained =
-          earlier.appended && indexed?.retained
-            ? [...indexed.retained, ...earlier.entries]
-            : earlier.entries
-      }
-    }
+    const { position } = copy
     this.#db
       .prepare(
-        'INSERT OR REPLACE INTO usage_log_copies (path, identity, offset, head, tail, retained) VALUES (?, ?, ?, ?, ?, ?)',
+        'INSERT OR REPLACE INTO usage_log_copies (path, identity, offset, head, tail) VALUES (?, ?, ?, ?, ?)',
       )
-      .run(
-        usageCopyPath(copy.path),
-        copy.identity,
-        position.offset,
-        position.head,
-        position.tail,
-        retained?.length ? JSON.stringify(retained) : null,
-      )
+      .run(usageCopyPath(copy.path), copy.identity, position.offset, position.head, position.tail)
   }
 
-  usageLogCopies(file?: UsageLogCopy): StoredUsageLogCopy[] {
+  usageLogCopies(): UsageLogCopy[] {
     if (!this.#hasUsageLogCopies) return []
     const rows = sqliteRows<{
       path: string
@@ -4635,20 +4599,8 @@ export class Store {
       offset: number
       head: string
       tail: string
-      retained: string | null
-    }>(
-      this.#db.prepare(
-        'SELECT path, identity, offset, head, tail, retained FROM usage_log_copies' +
-          (file ? ' WHERE path = ? AND identity = ?' : ''),
-      ),
-      ...(file ? [usageCopyPath(file.path), file.identity] : []),
-    )
-    return rows.map(({ path, identity, retained, ...position }) => ({
-      path,
-      identity,
-      position,
-      ...(retained ? { retained: JSON.parse(retained) as LocalUsageRecord[] } : {}),
-    }))
+    }>(this.#db.prepare('SELECT path, identity, offset, head, tail FROM usage_log_copies'))
+    return rows.map(({ path, identity, ...position }) => ({ path, identity, position }))
   }
 
   forgetUsageLogCopy({ path, identity, position }: UsageLogCopy): void {
