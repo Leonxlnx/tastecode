@@ -210,12 +210,13 @@
   /* The prompt bar and everything docked to it share one outer corner. Its
      round 28px controls sit 8px inside it, so 20px keeps the curves concentric. */
   --r-composer: var(--r-2xl);
-  /* Every popup takes the prompt bar's corner, so a menu opened over the bar
-     does not sit a tighter curve inside a rounder one. Its rows sit 4px in
-     (3px padding plus the 1px border), so 16px keeps them concentric; a 26px
-     row renders that as a full round end. */
+  /* Corners scale with size the way the prompt bar's do: its 24px chips sit at
+     8px, about a third of their height, and the bar itself stops at 20px. A
+     popup is as large as the bar, so it takes the bar's 20px; a fixed 12px
+     made a menu opened over the bar look tighter than the bar behind it. Its
+     22-30px rows keep md, the same third of their height as the bar's chips. */
   --r-popup: var(--r-2xl);
-  --r-popup-item: calc(var(--r-popup) - 4px);
+  --r-popup-item: var(--r-md);
   --r-pill: 999px;
   --r-circle: 50%;
 

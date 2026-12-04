@@ -2062,8 +2062,7 @@
   padding: 3px 5px;
   background: transparent;
   border: 0;
-  /* Round like the prompt bar's own controls and the rows of the menus these open. */
-  border-radius: var(--r-pill);
+  border-radius: var(--r-md);
   color: var(--text-2);
   cursor: pointer;
   font: inherit;
@@ -2075,7 +2074,7 @@
 }
 
 .menutrigger.shelf-control {
-  border-radius: var(--r-pill);
+  border-radius: var(--r-md);
 }
 
 .shelf-control--mode {
