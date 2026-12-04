@@ -10639,6 +10639,103 @@ describe('new chats', () => {
     })
   })
 
+  describe('Undo during a project-wide delete', () => {
+    /** Unsaved-work checks answered by the test, by chat. */
+    function holdChecks(...held: string[]) {
+      const request = transport.request.getMockImplementation()!
+      const answer = new Map<string, () => void>()
+      transport.request.mockImplementation((method, params) => {
+        if (method !== 'thread.unsavedWork') return request(method, params)
+        const { threadId } = methods[method].params.parse(params)
+        if (!held.includes(threadId)) return request(method, params)
+        return new Promise((resolve) =>
+          answer.set(threadId, () => resolve({ isolated: false, uncommitted: false })),
+        )
+      })
+      return answer
+    }
+    /** Runs the ten-second Undo window in one. */
+    function shortUndoWindow() {
+      const nativeTimeout = globalThis.setTimeout
+      vi.spyOn(globalThis, 'setTimeout').mockImplementation(
+        (...args: Parameters<typeof setTimeout>) => {
+          if (args[1] === 10_000) args[1] = 1_000
+          return nativeTimeout(...args)
+        },
+      )
+      return () => act(async () => new Promise((resolve) => nativeTimeout(resolve, 1_050)))
+    }
+    const chat = (id: string, title: string) => ({ id, title, running: false })
+    const deleted = () =>
+      transport.request.mock.calls
+        .filter(([method]) => method === 'thread.delete')
+        .map(([, params]) => (params as { threadId: string }).threadId)
+
+    beforeEach(() => {
+      serverProjects = [
+        serverProject('/work/project', 'project', [
+          chat('x', 'X chat'),
+          chat('y', 'Y chat'),
+          chat('z', 'Z chat'),
+        ]),
+      ]
+    })
+
+    it('keeps the chats that were still being checked', async () => {
+      const afterUndoWindow = shortUndoWindow()
+      const answer = holdChecks('y')
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('X chat') })
+
+      act(() => sidebarProps().onArchiveProject(['x', 'y', 'z']))
+      fireEvent.click(await screen.findByRole('button', { name: 'Undo' }))
+      expect(await screen.findByRole('button', { name: chatRowName('X chat') })).toBeTruthy()
+      await act(async () => answer.get('y')!())
+      await afterUndoWindow()
+
+      expect(screen.queryByText('Chat deleted')).toBeNull()
+      expect(sessionTitles()).toEqual(['X chat', 'Y chat', 'Z chat'])
+      expect(deleted()).toEqual([])
+      expect(rpcCount('thread.unsavedWork')).toBe(2)
+    })
+
+    it('deletes every chat when Undo is not pressed', async () => {
+      const afterUndoWindow = shortUndoWindow()
+      const answer = holdChecks('y')
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('X chat') })
+
+      act(() => sidebarProps().onArchiveProject(['x', 'y', 'z']))
+      await screen.findByRole('button', { name: 'Undo' })
+      await act(async () => answer.get('y')!())
+      await waitFor(() => expect(sessionTitles()).toEqual([]))
+      await afterUndoWindow()
+
+      await waitFor(() => expect(deleted().sort()).toEqual(['x', 'y', 'z']))
+    })
+
+    it('leaves a later, separate delete alone', async () => {
+      const afterUndoWindow = shortUndoWindow()
+      const answer = holdChecks('y', 'z')
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('X chat') })
+
+      // A project-wide delete of one chat is undone; the chat deleted on its own meanwhile
+      // was not part of it and still goes.
+      act(() => sidebarProps().onArchiveProject(['x', 'y']))
+      await screen.findByRole('button', { name: 'Undo' })
+      act(() => sidebarProps().onDeleteSession('z'))
+      fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+      await act(async () => answer.get('z')!())
+      await act(async () => answer.get('y')!())
+      await waitFor(() => expect(sessionTitles()).toEqual(['X chat', 'Y chat']))
+      await afterUndoWindow()
+
+      await waitFor(() => expect(deleted()).toEqual(['z']))
+      expect(sessionTitles()).toEqual(['X chat', 'Y chat'])
+    })
+  })
+
   it('persists chat pinning from the sidebar menu', async () => {
     serverProjects = [
       {
