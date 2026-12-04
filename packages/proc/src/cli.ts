@@ -382,8 +382,6 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\node_
 function codexNativeTarget(
   environment: NodeJS.ProcessEnv,
 ): { executable: string; env: NodeJS.ProcessEnv } | undefined {
-  const direct = resolveWindowsExecutable('codex.exe', environment)
-  if (direct) return { executable: direct, env: environment }
   const arch = process.arch
   if (arch !== 'x64' && arch !== 'arm64') return undefined
   const shim = resolveWindowsExecutable('codex', environment)

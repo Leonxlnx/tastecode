@@ -128,13 +128,29 @@ describe.runIf(process.platform === 'win32')('npm native shim target', () => {
     ])
   })
 
-  it('prefers a standalone Codex executable even after the shim on PATH', async () => {
-    const { folder } = await npmFolder({ 'codex.cmd': NODE_SHIM, 'standalone/codex.exe': 'MZ' })
+  it('starts the Codex that comes first on PATH, as a terminal would', async () => {
+    const triple = process.arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc'
+    const vendor = `node_modules/@openai/codex/vendor/${triple}/bin/codex.exe`
+    const { folder } = await npmFolder({
+      'codex.cmd': NODE_SHIM,
+      'node_modules/@openai/codex/bin/codex.js': '',
+      [vendor]: 'MZ',
+      'standalone/codex.exe': 'MZ',
+    })
     const dir = path.join(folder, 'standalone')
-    const env = { Path: [folder, dir].join(path.delimiter) }
+
+    spawnCli('codex', [], {
+      env: { Path: [folder, dir].join(path.delimiter) },
+      replaceEnv: true,
+      nativeShim: 'codex',
+    })
+    expect(vi.mocked(spawnOwned).mock.lastCall?.[0]).toBe(path.join(folder, vendor))
+
+    invalidateCommandCache()
+    const env = { Path: [dir, folder].join(path.delimiter) }
     spawnCli('codex', [], { env, replaceEnv: true, nativeShim: 'codex' })
     expect(vi.mocked(spawnOwned).mock.lastCall).toEqual([
-      path.join(dir, 'codex.exe'),
+      path.join(dir, 'codex.EXE'),
       [],
       expect.objectContaining({ env }),
     ])
