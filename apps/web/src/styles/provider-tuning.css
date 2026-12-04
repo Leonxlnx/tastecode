@@ -1,9 +1,7 @@
-/* A provider's defaults hang off its mark as a small schematic: one trunk
-   drops from the mark and each setting branches off it, so every value reads
-   as wired to the provider it belongs to. Each branch is a settings sub-row
-   (settings-system.css): a name, the shared leader and exactly one value; the
-   controls that change a value open from it, so the page stays as quiet as a
-   list. Only the trunk and branches are drawn here. */
+/* A provider's defaults sit in its card, under its account: each is a settings
+   sub-row (settings-system.css) read as a line of a list, its quiet name in
+   one column and its one value starting in the next, so the values line up
+   under each other. The controls that change a value open from it. */
 @property --tune-leader {
   syntax: '<color>';
   inherits: true;
@@ -11,51 +9,33 @@
 }
 
 .provider-tune {
-  --tune-wire: var(--line-strong);
-  /* The trunk starts under the centre of the 18px provider mark. */
-  margin: -9px 0 16px 8px;
+  /* The names start under the provider's, past its 18px mark. */
+  padding: 0 var(--set-inset) 4px calc(var(--set-inset) + 28px);
 }
 
 .provider-tune__rows {
   position: relative;
 }
 
-.provider-tune__row {
+.settings .provider-tune__row {
   position: relative;
-  padding-left: 26px;
+  grid-template-columns: 76px minmax(0, 1fr);
   /* All rows open together: one reveal, not a cascade. */
   animation: provider-tune-row var(--dur-slow) var(--ease-out) both;
 }
 
-/* Trunk through the row, and the branch out to its name. */
-.provider-tune__row::before {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  border-left: 1px solid var(--tune-wire);
-  content: '';
-}
-
-.provider-tune__row::after {
-  position: absolute;
-  top: 50%;
-  left: 0;
-  width: 17px;
-  border-top: 1px solid var(--tune-wire);
-  content: '';
-}
-
-/* The last branch turns the trunk's corner instead of crossing it. */
-.provider-tune__row:last-child::before {
-  bottom: calc(50% - 1px);
-  width: 17px;
-  border-bottom: 1px solid var(--tune-wire);
-  border-bottom-left-radius: var(--r-md);
-}
-
-.provider-tune__row:last-child::after {
+.settings .provider-tune__row > .set-leader {
   display: none;
+}
+
+.settings .provider-tune__row > .set-subrow__value {
+  justify-content: flex-start;
+}
+
+/* The chip's words, not its fill, start on the values' line. */
+.settings .provider-tune__row .menuwrap:has(> .menutrigger.set-select--inline) {
+  margin-right: 0;
+  margin-left: -8px;
 }
 
 @keyframes provider-tune-row {
@@ -88,7 +68,7 @@
 
 /* Nothing chosen: the value is what happens anyway, so it steps back. */
 .tune-value[data-quiet] .tune-value__text {
-  color: var(--text-2);
+  color: var(--text-3);
 }
 
 .tune-value__icon {
@@ -143,19 +123,19 @@
 .provider-tune__unavailable {
   color: var(--text-3);
   cursor: default;
-  font-size: var(--t-sm);
+  font-size: var(--set-type);
 }
 
 .provider-tune__error {
-  margin: 4px 0 0 26px;
+  margin: 4px 0 0;
   color: var(--error);
-  font-size: var(--t-xs);
+  font-size: var(--set-fine);
   line-height: 1.5;
 }
 
 /* ---------- pictures inside a closed value ---------- */
 
-/* The panel's effort ladder in miniature. */
+/* The effort ladder in miniature, lit up to the pinned level. */
 .effort-glyph {
   display: flex;
   align-items: flex-end;
@@ -172,10 +152,6 @@
 }
 
 .effort-glyph > span[data-lit] {
-  background: var(--text-2);
-}
-
-.effort-glyph[data-pinned] > span[data-lit] {
   background: var(--text);
 }
 
@@ -292,69 +268,6 @@
 .tune-panel__reset:focus-visible {
   outline: var(--focus-ring);
   outline-offset: var(--focus-ring-offset);
-}
-
-/* ---------- reasoning: a rising ladder ---------- */
-
-.effort-ladder {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 30px;
-  padding: 2px 4px 2px 8px;
-}
-
-.effort-ladder .tune-panel__readout {
-  margin-left: auto;
-  color: var(--text-2);
-}
-
-.effort-ladder[data-pinned] .tune-panel__readout {
-  color: var(--text);
-}
-
-.effort-ladder__steps {
-  display: flex;
-  align-items: stretch;
-  height: 26px;
-}
-
-.effort-ladder__step {
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  width: 11px;
-  padding: 0 0 5px;
-  background: none;
-  border: 0;
-  border-radius: var(--r-sm);
-  cursor: pointer;
-}
-
-.effort-ladder__step::before {
-  width: 4px;
-  height: calc(4px + var(--step, 1) * 11px);
-  background: color-mix(in srgb, var(--text-3) 50%, transparent);
-  border-radius: var(--r-xs);
-  content: '';
-  transition: background-color var(--dur-fast) var(--ease-out);
-}
-
-.effort-ladder__step[data-lit]::before {
-  background: var(--text-2);
-}
-
-.effort-ladder[data-pinned] .effort-ladder__step[data-lit]::before {
-  background: var(--text);
-}
-
-.effort-ladder[data-previewing] .effort-ladder__step[data-lit]::before {
-  background: color-mix(in srgb, var(--text) 70%, transparent);
-}
-
-.effort-ladder__step:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-ring-inset);
 }
 
 /* ---------- context: the window drawn as a ruler ---------- */

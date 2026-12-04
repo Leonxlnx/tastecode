@@ -166,7 +166,8 @@ describe('provider defaults at a glance', () => {
         .getAllByRole('button')
         .map((button) => button.getAttribute('aria-label')),
     ).toEqual([
-      'Claude Code default model: Opus, High',
+      'Claude Code default model: Opus',
+      'Claude Code default effort: High',
       'Claude Code default access: Auto-review',
       'Claude Code context: Compacts at 93%',
     ])
@@ -187,30 +188,30 @@ describe('provider defaults at a glance', () => {
     // Settings sub-rows on the shared leader, each wired to the mark.
     expect(
       Array.from(defaults.querySelectorAll('.set-subrow__name'), (label) => label.textContent),
-    ).toEqual(['Model', 'Access', 'Context'])
+    ).toEqual(['Model', 'Effort', 'Access', 'Context'])
     for (const row of defaults.querySelectorAll('.provider-tune__row')) {
       expect(row.classList.contains('set-subrow')).toBe(true)
       expect(row.querySelector(':scope > .set-leader')?.getAttribute('aria-hidden')).toBe('true')
     }
-    expect(defaults.querySelectorAll('.tune-skeleton')).toHaveLength(3)
+    expect(defaults.querySelectorAll('.tune-skeleton')).toHaveLength(4)
 
     rerender({ pending: false })
     expect(defaults.hasAttribute('aria-busy')).toBe(false)
     expect(defaults.querySelector('.tune-skeleton')).toBeNull()
-    expect(within(defaults).getAllByRole('button')).toHaveLength(3)
+    expect(within(defaults).getAllByRole('button')).toHaveLength(4)
   })
 
   it('draws the frame of the defaults before any provider is known', () => {
     const { container } = render(<ProviderTuningSkeleton />)
     const frame = container.querySelector('.provider-tune')!
     expect(frame.getAttribute('aria-hidden')).toBe('true')
-    expect(frame.textContent).toBe('ModelLoadingAccessLoadingContextLoading')
-    expect(frame.querySelectorAll('.skeleton')).toHaveLength(3)
+    expect(frame.textContent).toBe('ModelLoadingEffortLoadingAccessLoadingContextLoading')
+    expect(frame.querySelectorAll('.skeleton')).toHaveLength(4)
   })
 })
 
 describe('provider default model', () => {
-  it('pins a model, carries an effort the next model offers, and returns to the last used', () => {
+  it('pins a model, keeps the pinned effort across models, and returns to the last used', () => {
     const { props, rerender } = renderTuning()
     expect(trigger('Claude Code default model').textContent).toBe('Last used')
 
@@ -220,26 +221,26 @@ describe('provider default model', () => {
     expect(document.getElementById(lastUsed.getAttribute('aria-describedby')!)?.textContent).toBe(
       'New chats keep the model you used last',
     )
-    expect(within(panel).queryByRole('radiogroup')).toBeNull()
 
     fireEvent.click(within(panel).getByRole('button', { name: 'Opus' }))
     expect(props.onPinnedChange).toHaveBeenLastCalledWith({ model: 'opus' })
-
-    // A model with effort levels keeps the panel open for them.
-    rerender({ pinned: { model: 'opus', effort: 'high' } })
-    panel = screen.getByRole('dialog', { name: 'Claude Code default model' })
-    expect(within(panel).getByRole('radiogroup', { name: 'Claude Code default reasoning' }))
-    fireEvent.click(within(panel).getByRole('button', { name: 'Sonnet' }))
-    expect(props.onPinnedChange).toHaveBeenLastCalledWith({ model: 'sonnet', effort: 'high' })
-
-    fireEvent.click(within(panel).getByRole('button', { name: 'Haiku' }))
-    expect(props.onPinnedChange).toHaveBeenLastCalledWith({ model: 'haiku' })
     expect(screen.queryByRole('dialog')).toBeNull()
+
+    rerender({ pinned: { model: 'opus', effort: 'high' } })
+    panel = openPanel('Claude Code default model')
+    fireEvent.click(within(panel).getByRole('button', { name: 'Haiku' }))
+    // Haiku has no effort levels; the pin stays for the next model that does.
+    expect(props.onPinnedChange).toHaveBeenLastCalledWith({ model: 'haiku', effort: 'high' })
 
     panel = openPanel('Claude Code default model')
     fireEvent.click(within(panel).getByRole('button', { name: 'Last used' }))
-    expect(props.onPinnedChange).toHaveBeenLastCalledWith(undefined)
+    expect(props.onPinnedChange).toHaveBeenLastCalledWith({ effort: 'high' })
     expect(screen.queryByRole('dialog')).toBeNull()
+
+    rerender({ pinned: { model: 'opus' } })
+    panel = openPanel('Claude Code default model')
+    fireEvent.click(within(panel).getByRole('button', { name: 'Last used' }))
+    expect(props.onPinnedChange).toHaveBeenLastCalledWith(undefined)
   })
 
   it('names a pin the picker no longer offers instead of hiding it', () => {
@@ -249,26 +250,88 @@ describe('provider default model', () => {
     const stale = within(panel).getByRole('button', { name: 'Opus 4 (unavailable)' })
     expect(stale.hasAttribute('disabled')).toBe(true)
     expect(stale.getAttribute('aria-pressed')).toBe('true')
-    expect(within(panel).queryByRole('radiogroup')).toBeNull()
+  })
+})
+
+describe('provider default effort', () => {
+  const codexModels = modelsFor('codex', [
+    model('gpt-mini', 'GPT Mini', ['low', 'medium', 'high']),
+    model('gpt-pro', 'GPT Pro', ['minimal', 'low', 'medium', 'high', 'xhigh']),
+  ])
+
+  it('starts on the last used effort and pins one under any model', () => {
+    const { props, rerender } = renderTuning({ models: codexModels })
+    const closed = trigger('Claude Code default effort')
+    expect(closed.textContent).toBe('Last used')
+    expect(closed.querySelector('.effort-glyph')).toBeNull()
+
+    const panel = openPanel('Claude Code default effort')
+    const lastUsed = within(panel).getByRole('button', { name: 'Last used' })
+    expect(lastUsed.getAttribute('aria-pressed')).toBe('true')
+    expect(document.getElementById(lastUsed.getAttribute('aria-describedby')!)?.textContent).toBe(
+      'New chats keep the effort you used last',
+    )
+    // The last used model could be either, so every level either offers is there.
+    expect(
+      within(panel)
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label')),
+    ).toEqual(['Last used', 'Minimal', 'Low', 'Medium', 'High', 'Extra High'])
+
+    fireEvent.click(within(panel).getByRole('button', { name: 'Extra High' }))
+    expect(props.onPinnedChange).toHaveBeenLastCalledWith({ effort: 'xhigh' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    rerender({ pinned: { effort: 'xhigh' } })
+    expect(trigger('Claude Code default effort').getAttribute('aria-label')).toBe(
+      'Claude Code default effort: Extra High',
+    )
+    expect(trigger('Claude Code default model').textContent).toBe('Last used')
+    expect(
+      trigger('Claude Code default effort').querySelectorAll('.effort-glyph > [data-lit]'),
+    ).toHaveLength(5)
+
+    fireEvent.click(
+      within(openPanel('Claude Code default effort')).getByRole('button', { name: 'Last used' }),
+    )
+    expect(props.onPinnedChange).toHaveBeenLastCalledWith(undefined)
   })
 
-  it('draws the effort beside the model and sets it on the ladder by click and by arrow keys', () => {
-    const { props } = renderTuning({ pinned: { model: 'opus' } })
-    const closed = trigger('Claude Code default model')
-    expect(closed.getAttribute('aria-label')).toBe('Claude Code default model: Opus, Medium')
-    expect(closed.querySelectorAll('.effort-glyph > [data-lit]')).toHaveLength(2)
+  it("offers the pinned model's own levels and shows where a pin it lacks lands", () => {
+    const { props } = renderTuning({
+      models: codexModels,
+      pinned: { model: 'gpt-mini', effort: 'xhigh' },
+    })
+    expect(trigger('Claude Code default effort').textContent).toBe('High')
 
-    const panel = openPanel('Claude Code default model')
-    const ladder = within(panel).getByRole('radiogroup', { name: 'Claude Code default reasoning' })
-    const medium = within(ladder).getByRole('radio', { name: 'Medium' })
-    expect(medium.getAttribute('aria-checked')).toBe('true')
-    expect(ladder.parentElement?.textContent).toBe('EffortMedium · default')
+    const panel = openPanel('Claude Code default effort')
+    expect(
+      within(panel)
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label')),
+    ).toEqual(['Last used', 'Low', 'Medium', 'High'])
+    expect(within(panel).getByRole('button', { name: 'High' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    )
 
-    fireEvent.click(within(ladder).getByRole('radio', { name: 'High' }))
-    expect(props.onPinnedChange).toHaveBeenLastCalledWith({ model: 'opus', effort: 'high' })
+    fireEvent.click(within(panel).getByRole('button', { name: 'Low' }))
+    expect(props.onPinnedChange).toHaveBeenLastCalledWith({ model: 'gpt-mini', effort: 'low' })
 
-    fireEvent.keyDown(medium, { key: 'ArrowLeft' })
-    expect(props.onPinnedChange).toHaveBeenLastCalledWith({ model: 'opus', effort: 'low' })
+    fireEvent.click(
+      within(openPanel('Claude Code default effort')).getByRole('button', { name: 'Last used' }),
+    )
+    expect(props.onPinnedChange).toHaveBeenLastCalledWith({ model: 'gpt-mini' })
+  })
+
+  it('has no row where the models offer no effort levels', () => {
+    const { rerender } = renderTuning({ pinned: { model: 'haiku', effort: 'high' } })
+    const defaults = screen.getByRole('group', { name: 'Claude Code defaults' })
+    expect(
+      Array.from(defaults.querySelectorAll('.set-subrow__name'), (label) => label.textContent),
+    ).toEqual(['Model', 'Access', 'Context'])
+
+    rerender({ pinned: undefined, models: modelsFor('claude-code', [model('haiku', 'Haiku')]) })
+    expect(screen.queryByRole('button', { name: /^Claude Code default effort: / })).toBeNull()
   })
 })
 
@@ -502,7 +565,7 @@ describe('provider runtime', () => {
     const defaults = screen.getByRole('group', { name: 'Claude Code defaults' })
     expect(
       Array.from(defaults.querySelectorAll('.set-subrow__name'), (label) => label.textContent),
-    ).toEqual(['Model', 'Access', 'Context', 'Runtime'])
+    ).toEqual(['Model', 'Effort', 'Access', 'Context', 'Runtime'])
     expect(trigger('Claude Code runtime').textContent).toBe('Agent SDK')
     expect(trigger('Claude Code runtime').querySelector('[data-quiet]')).not.toBeNull()
 

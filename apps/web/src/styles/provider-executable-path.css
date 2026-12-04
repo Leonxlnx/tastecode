@@ -1,17 +1,56 @@
+/* The path to a provider's executable: the card's last line, folded until it
+   is asked for. Its name starts under the provider's, as the defaults do. */
 .provider-executable {
-  /* Lines up with the names of the settings rows above it. */
-  margin: 0 0 12px 34px;
+  padding: 0 var(--set-inset) 2px calc(var(--set-inset) + 28px);
   color: var(--text-3);
-  font-size: var(--t-xs);
+  font-size: var(--set-type);
+}
+
+/* After the further accounts, the line belongs to the whole card again. */
+.provider-accounts + .provider-executable {
+  margin-top: 4px;
+  background: linear-gradient(var(--set-rule), var(--set-rule)) var(--set-inset) 0 /
+    calc(100% - 2 * var(--set-inset)) 1px no-repeat;
 }
 
 .provider-executable summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   width: fit-content;
+  min-height: 28px;
+  border-radius: var(--r-xs);
   cursor: pointer;
+  list-style: none;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.provider-executable summary::-webkit-details-marker {
+  display: none;
+}
+
+/* A chevron after the words, turning as the line opens. */
+.provider-executable summary::after {
+  width: 5px;
+  height: 5px;
+  border-right: 1.25px solid currentColor;
+  border-bottom: 1.25px solid currentColor;
+  content: '';
+  rotate: -45deg;
+  transition: rotate var(--dur-fast) var(--ease-out);
+}
+
+.provider-executable[open] summary::after {
+  rotate: 45deg;
+}
+
+.provider-executable summary:hover {
+  color: var(--text-2);
 }
 
 .provider-executable p {
-  margin: 8px 0;
+  margin: 2px 0 8px;
+  font-size: var(--set-fine);
 }
 
 .provider-executable__form {

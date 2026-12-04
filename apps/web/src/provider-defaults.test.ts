@@ -31,17 +31,21 @@ describe('provider default storage', () => {
     expect(localStorage.getItem(PROVIDER_DEFAULTS_KEY)).toBeNull()
   })
 
-  it('keeps only entries that name a known provider and a model', () => {
+  it('keeps only entries that name a known provider and a model or an effort', () => {
     localStorage.setItem(
       PROVIDER_DEFAULTS_KEY,
       JSON.stringify({
         codex: { model: 'gpt-6', effort: '' },
-        'claude-code': { model: '' },
+        'claude-code': { model: '', effort: '' },
         grok: 'grok-5',
+        cursor: { effort: 'high' },
         unknown: { model: 'x' },
       }),
     )
-    expect(readProviderDefaults()).toEqual({ codex: { model: 'gpt-6' } })
+    expect(readProviderDefaults()).toEqual({
+      codex: { model: 'gpt-6' },
+      cursor: { effort: 'high' },
+    })
   })
 
   it('reads unreadable storage as no pins', () => {
@@ -80,6 +84,7 @@ describe('pinnable models', () => {
       pinnedModelChoice(all, 'codex', { model: 'gpt-5.5' }, new Set([codexModels[1]!.key])),
     ).toBeUndefined()
     expect(pinnedModelChoice(all, 'codex', undefined)).toBeUndefined()
+    expect(pinnedModelChoice(all, 'codex', { effort: 'high' })).toBeUndefined()
   })
 })
 

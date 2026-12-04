@@ -1,4 +1,4 @@
-import type { DomainEvent, ProviderHistorySession, Turn } from '@harness/contracts'
+import type { DomainEvent, Item, ProviderHistorySession, Turn } from '@harness/contracts'
 import { object, timestamp } from './history-values.js'
 import { historyItem, responseItem, type HistoryItem } from './history-items.js'
 import { turnDiff } from './turn-diff.js'
@@ -27,6 +27,14 @@ export function parseCodexHistory(
   records: ReadonlyArray<{ index: number; record: RecordValue }>,
   session: ProviderHistorySession,
 ): DomainEvent[] {
+  const parser = codexHistoryParser(session)
+  for (const { index, record } of records) parser.add(index, record)
+  return parser.events()
+}
+
+/** State shared by whole-rollout reads and repeated projections of a growing child. */
+export function codexHistoryParser(session: ProviderHistorySession) {
+  let projected: WeakMap<SavedTurn, Item[]> | undefined
   const turns: SavedTurn[] = []
   const nativeTurns = new Map<string, SavedTurn>()
   /**
@@ -47,6 +55,7 @@ export function parseCodexHistory(
     if (current && !nativeId) return current
     if (current && !current.status) {
       if (nativeId && current.id.startsWith(`${session.id}:turn:`)) {
+        projected?.delete(current)
         current.id = nativeId
         nativeTurns.set(nativeId, current)
       }
@@ -58,7 +67,7 @@ export function parseCodexHistory(
     return current
   }
 
-  records.forEach(({ record, index }) => {
+  function add(index: number, record: RecordValue): void {
     const payload = object(record.payload)
     const createdAt = timestamp(record.timestamp, session.createdAt)
     if (
@@ -111,14 +120,34 @@ export function parseCodexHistory(
       (payload.type === 'user_message' || (payload.type === 'message' && payload.role === 'user'))
     )
       current = undefined
-    turn(kind === 'rich' ? payload.turn_id : undefined, createdAt).entries.push({
+    const saved = turn(kind === 'rich' ? payload.turn_id : undefined, createdAt)
+    projected?.delete(saved)
+    saved.entries.push({
       payload: entry,
       index,
       kind,
       createdAt: timestamp(payload.started_at_ms, createdAt),
     })
-  })
+  }
 
+  return {
+    add,
+    events: () => historyEvents(turns, session),
+    items: () => {
+      const cache = (projected ??= new WeakMap<SavedTurn, Item[]>())
+      return turns.flatMap((saved) => {
+        let items = cache.get(saved)
+        if (!items) {
+          items = turnItems(saved, session.workspacePath).map(({ item }) => item)
+          cache.set(saved, items)
+        }
+        return items
+      })
+    },
+  }
+}
+
+function historyEvents(turns: SavedTurn[], session: ProviderHistorySession): DomainEvent[] {
   const events: DomainEvent[] = [
     {
       type: 'thread.started',
@@ -270,13 +299,16 @@ function turnItems(turn: SavedTurn, root: string): HistoryItem[] {
     const occurrences = new Map<string, number>()
     for (const result of mapped.filter((entry) => entry.kind === kind)) {
       const { item } = result
-      const dedup = item.type === 'message' || item.type === 'reasoning'
+      if (item.type !== 'message' && item.type !== 'reasoning') {
+        accepted.push(result)
+        continue
+      }
       const key = `${item.type}:${item.role ?? ''}:${item.text ?? ''}`
       // A reasoning item also counts once for each part, so its part events match it.
       const keys = [key, ...(result.parts ?? []).map((part) => `${item.type}::${part}`)]
       const occurrence = (occurrences.get(key) ?? 0) + 1
       for (const each of keys) occurrences.set(each, (occurrences.get(each) ?? 0) + 1)
-      if (dedup && occurrence <= (counts.get(key) ?? 0)) {
+      if (occurrence <= (counts.get(key) ?? 0)) {
         const original = acceptedByContent.get(key)?.[occurrence - 1]
         if (original) original.index = Math.min(original.index, result.index)
         continue

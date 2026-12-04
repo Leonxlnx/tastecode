@@ -1,23 +1,20 @@
-import {
-  desktopWindowMaterialSupport,
-  isDesktop,
-  type WindowMaterial,
-  type WindowMaterialSupport,
-} from './bridge.js'
+import { desktopWindowMaterialSupport, isDesktop, type WindowMaterialSupport } from './bridge.js'
 
 /**
- * Settings › Appearance › Window background: what the window shows behind
- * the sidebar and the chat. One choice for light and dark alike; every
- * option keeps the panes it shows through readable in both.
+ * Settings › Appearance › Window background: native window translucency plus
+ * optional custom backgrounds behind the sidebar and the chat. One choice for
+ * light and dark alike; every option keeps the panes it shows through readable
+ * in both.
  *
- * - none: today's look, and the default.
- * - transparent: the OS backdrop (Windows 11 Acrylic or Mica, macOS
- *   vibrancy). Where the OS cannot draw one the look stays unchanged.
+ * - translucent (on by default): the OS backdrop (macOS under-window vibrancy,
+ *   Windows 11 acrylic) shows through the sidebar and main pane at two distinct
+ *   tints whenever Style is None. Where the OS cannot draw one the window stays
+ *   solid.
  * - image: a local picture, resized, blurred and dimmed behind the panes;
  *   how much of each is set with Dim and Blur.
  * - effect: an ordered dither or a halftone pattern, faded by Dim.
  */
-export type AppBackgroundMode = 'none' | 'transparent' | 'image' | 'effect'
+export type AppBackgroundMode = 'none' | 'image' | 'effect'
 export type AppBackgroundEffect = 'dither' | 'halftone'
 
 export const DEFAULT_APP_BACKGROUND_EFFECT: AppBackgroundEffect = 'dither'
@@ -30,10 +27,10 @@ const RETIRED_EFFECTS = new Set(['glow', 'aurora'])
 const DROPPED_EFFECTS = new Set(['dots', 'grain'])
 
 export type AppBackground = {
+  /** Native OS blur behind the window when no custom image or effect is active. */
+  translucent: boolean
   mode: AppBackgroundMode
   effect: AppBackgroundEffect
-  /** The Windows 11 backdrop Transparent asks for. */
-  material: WindowMaterial
   /** Changes whenever another image is stored; undefined while none is. */
   image: string | undefined
   /**
@@ -52,15 +49,15 @@ export const MAX_APP_BACKGROUND_DIM = 100
 export const DEFAULT_APP_BACKGROUND_BLUR = 14
 export const MAX_APP_BACKGROUND_BLUR = 40
 
+export const APP_TRANSLUCENT_KEY = 'harness.windowTranslucency'
 export const APP_BACKGROUND_KEY = 'harness.appBackground'
 export const APP_BACKGROUND_EFFECT_KEY = 'harness.appBackground.effect'
-export const APP_BACKGROUND_MATERIAL_KEY = 'harness.appBackground.material'
 export const APP_BACKGROUND_IMAGE_KEY = 'harness.appBackground.image'
 export const APP_BACKGROUND_DIM_KEY = 'harness.appBackground.dim'
 export const APP_BACKGROUND_BLUR_KEY = 'harness.appBackground.blur'
 const CHANGE_EVENT = 'harness:appBackground'
 
-const MODES = new Set<AppBackgroundMode>(['none', 'transparent', 'image', 'effect'])
+const MODES = new Set<AppBackgroundMode>(['none', 'image', 'effect'])
 const EFFECTS = new Set<AppBackgroundEffect>(['dither', 'halftone'])
 const IMAGE_REVISION = /^[a-z0-9-]{1,64}$/i
 
@@ -106,10 +103,17 @@ export function clampLevel(value: number, max: number): number {
   return Math.min(max, Math.max(0, Math.round(value)))
 }
 
+/** Whether the native OS backdrop should show through the window right now. */
+export function isWindowTranslucent(
+  background: Pick<AppBackground, 'mode' | 'translucent'>,
+): boolean {
+  return background.mode === 'none' && background.translucent
+}
+
 export function parseAppBackground(values: {
+  translucent?: string | null
   mode: string | null
   effect: string | null
-  material: string | null
   image: string | null
   dim?: string | null
   blur?: string | null
@@ -121,11 +125,11 @@ export function parseAppBackground(values: {
     : 'none'
   const dropped = values.effect !== null && DROPPED_EFFECTS.has(values.effect)
   return {
+    translucent: values.translucent !== 'off',
     mode: dropped && mode === 'effect' ? 'none' : mode,
     effect: EFFECTS.has(values.effect as AppBackgroundEffect)
       ? (values.effect as AppBackgroundEffect)
       : DEFAULT_APP_BACKGROUND_EFFECT,
-    material: values.material === 'mica' ? 'mica' : 'acrylic',
     image,
     dim: parseLevel(values.dim, MAX_APP_BACKGROUND_DIM, DEFAULT_APP_BACKGROUND_DIM),
     blur: parseLevel(values.blur, MAX_APP_BACKGROUND_BLUR, DEFAULT_APP_BACKGROUND_BLUR),
@@ -134,6 +138,12 @@ export function parseAppBackground(values: {
 
 export function readAppBackground(): AppBackground {
   if (snapshot) return snapshot
+  const storedMode = readStored(APP_BACKGROUND_KEY)
+  // Older builds stored 'transparent' as a background mode; translucency is now
+  // its own on/off switch (on by default), so migrate cleanly to None.
+  if (storedMode === 'transparent') {
+    writeStored(APP_BACKGROUND_KEY, 'none')
+  }
   const effect = readStored(APP_BACKGROUND_EFFECT_KEY)
   // Glow and Aurora were replaced; whoever picked one gets the new default,
   // stored so the old value is not read again.
@@ -147,9 +157,9 @@ export function readAppBackground(): AppBackground {
     writeStored(APP_BACKGROUND_EFFECT_KEY, undefined)
   }
   snapshot = parseAppBackground({
+    translucent: readStored(APP_TRANSLUCENT_KEY),
     mode: readStored(APP_BACKGROUND_KEY),
     effect: readStored(APP_BACKGROUND_EFFECT_KEY),
-    material: readStored(APP_BACKGROUND_MATERIAL_KEY),
     image: readStored(APP_BACKGROUND_IMAGE_KEY),
     dim: readStored(APP_BACKGROUND_DIM_KEY),
     blur: readStored(APP_BACKGROUND_BLUR_KEY),
@@ -163,18 +173,20 @@ export function writeAppBackground(updates: Partial<AppBackground>): void {
   next.dim = clampLevel(next.dim, MAX_APP_BACKGROUND_DIM)
   next.blur = clampLevel(next.blur, MAX_APP_BACKGROUND_BLUR)
   if (
+    next.translucent === current.translucent &&
     next.mode === current.mode &&
     next.effect === current.effect &&
-    next.material === current.material &&
     next.image === current.image &&
     next.dim === current.dim &&
     next.blur === current.blur
   ) {
     return
   }
+  if (next.translucent !== current.translucent) {
+    writeStored(APP_TRANSLUCENT_KEY, next.translucent ? 'on' : 'off')
+  }
   if (next.mode !== current.mode) writeStored(APP_BACKGROUND_KEY, next.mode)
   if (next.effect !== current.effect) writeStored(APP_BACKGROUND_EFFECT_KEY, next.effect)
-  if (next.material !== current.material) writeStored(APP_BACKGROUND_MATERIAL_KEY, next.material)
   if (next.image !== current.image) writeStored(APP_BACKGROUND_IMAGE_KEY, next.image)
   if (next.dim !== current.dim) writeStored(APP_BACKGROUND_DIM_KEY, String(next.dim))
   if (next.blur !== current.blur) writeStored(APP_BACKGROUND_BLUR_KEY, String(next.blur))

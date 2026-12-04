@@ -423,6 +423,31 @@ export function resolveReasoningEffort(input: {
   return defaultReasoningEffort(input.nextModel)
 }
 
+/**
+ * Every effort level the models offer, from low to high, for a choice that
+ * is not tied to one model. Two names for one level ("xhigh", "extra-high")
+ * count once, under the name met first; a level without a known rank follows
+ * the ranked ones in catalog order.
+ */
+export function reasoningEffortLadder(models: readonly Model[]): string[] {
+  const ranked = new Map<number, string>()
+  const unranked: string[] = []
+  for (const model of models) {
+    for (const effort of model.reasoningEfforts) {
+      const rank = reasoningEffortRank(effort)
+      if (rank === undefined) {
+        if (!unranked.includes(effort)) unranked.push(effort)
+      } else if (!ranked.has(rank)) {
+        ranked.set(rank, effort)
+      }
+    }
+  }
+  return [
+    ...[...ranked.entries()].sort(([a], [b]) => a - b).map(([, effort]) => effort),
+    ...unranked,
+  ]
+}
+
 export function sourceKey(input: {
   provider: ProviderId
   connectionId?: string | undefined
