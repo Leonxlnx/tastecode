@@ -372,6 +372,8 @@ export function startServer(
       // Says what changed, never the text: clients that show it read it again.
       onChanged: (projectPath) =>
         push.broadcast('taste.changed', projectPath === undefined ? {} : { projectPath }),
+      // A chat started without a project lives in a folder of its own, which has no design.
+      isProject: (projectPath) => !isChatFolder(chatFoldersRoot(), projectPath),
     },
   )
   const orchestrator = new Orchestrator(store, {

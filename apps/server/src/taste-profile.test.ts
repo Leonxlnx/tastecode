@@ -520,6 +520,28 @@ describe('TasteProfileStore', () => {
     expect(() => store.profile()).toThrow(/not a file/)
   })
 
+  it('keeps no design notes for a chat that has no project', () => {
+    const directory = temporary()
+    const chatFolder = path.join(os.tmpdir(), 'taste-fixture', 'chats', '2026-12-04')
+    const store = new TasteProfileStore(directory, {
+      enabled: () => true,
+      setEnabled: () => {},
+      isProject: (projectPath) => projectPath !== chatFolder,
+    })
+    store.updateProfile({ text: 'Global taste.' })
+    expect(store.rememberAboutProject(chatFolder, 'Uses Inter')).toEqual({
+      ok: false,
+      text: 'This chat has no project. Use remember_about_user for a fact about the user.',
+    })
+    const told = store.instructions(chatFolder, { tools: true })
+    expect(told).toContain('Global taste.')
+    expect(told).toContain('remember_about_user')
+    expect(told).not.toContain('remember_about_project')
+    expect(told).not.toContain('<project_design>')
+    expect(existsSync(path.join(directory, PROJECT_DESIGN_DIRECTORY))).toBe(false)
+    expect(store.instructions(projectA, { tools: true })).toContain('remember_about_project')
+  })
+
   it('says so and leaves no litter when the file cannot be replaced', () => {
     const { store, directory } = open()
     store.updateProject(projectA, 'Brand: teal.')
