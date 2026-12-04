@@ -4,9 +4,17 @@ import type { MethodName, ProjectDesign, TasteFact, TasteProfile } from '@harnes
 import { afterEach, describe, expect, it } from 'vitest'
 import { TestTransport } from '../test-transport.js'
 import type { Transport } from '../transport.js'
-import { TasteProfileSettings, factDay, type TasteProject } from './TasteProfileSettings.js'
+import {
+  TasteProfileSettings,
+  clearTasteDrafts,
+  factDay,
+  type TasteProject,
+} from './TasteProfileSettings.js'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  clearTasteDrafts()
+})
 
 const SHOP = 'C:\\work\\shop'
 const ADMIN = 'C:\\work\\admin'
@@ -20,6 +28,8 @@ const fact = (id: string, text: string, date = '2026-12-04'): TasteFact => ({ id
 const words = (text: string, facts: TasteFact[]) =>
   [text, ...facts.map((entry) => entry.text)].join(' ').match(/\S+/g)?.length ?? 0
 
+type Deferred = { resolve: () => void; reject: (error: Error) => void }
+
 /** A server's worth of taste state, answering the way the real one does. */
 function tasteServer(
   start: {
@@ -32,28 +42,36 @@ function tasteServer(
     enabled: start.profile?.enabled ?? true,
     text: start.profile?.text ?? '',
     facts: start.profile?.facts ?? [],
-    designs: new Map<string, { text: string; facts: TasteFact[] }>(
+    error: start.profile?.error,
+    designs: new Map<string, { text: string; facts: TasteFact[]; error?: string }>(
       Object.entries(start.designs ?? {}).map(([path, design]) => [
         path,
-        { text: design.text ?? '', facts: design.facts ?? [] },
+        {
+          text: design.text ?? '',
+          facts: design.facts ?? [],
+          ...(design.error ? { error: design.error } : {}),
+        },
       ]),
     ),
     fail: { ...start.fail },
+    /** Requests that wait here before they answer, by method; a test lets each one go. */
+    hold: new Set<MethodName>(),
+    held: [] as Array<Deferred & { method: MethodName; params: Record<string, unknown> }>,
   }
   const profile = (): TasteProfile => ({
     enabled: state.enabled,
-    text: state.text,
-    facts: state.facts,
-    promptWords: words(state.text, state.facts),
+    text: state.error ? '' : state.text,
+    facts: state.error ? [] : state.facts,
+    promptWords: state.error ? 0 : words(state.text, state.facts),
+    ...(state.error ? { error: state.error } : {}),
   })
   const design = (projectPath: string): ProjectDesign => {
     const kept = state.designs.get(projectPath) ?? { text: '', facts: [] }
     return { projectPath, ...kept, promptWords: words(kept.text, kept.facts) }
   }
-  const transport = new TestTransport((method, raw) => {
+  const answer = (method: MethodName, params: Record<string, string | boolean | undefined>) => {
     const failure = state.fail[method]
     if (failure) throw new Error(failure)
-    const params = raw as Record<string, string | boolean | undefined>
     const kept = () => {
       const path = String(params['projectPath'])
       const entry = state.designs.get(path) ?? { text: '', facts: [] }
@@ -83,10 +101,34 @@ function tasteServer(
       default:
         throw new Error(`unexpected ${method}`)
     }
+  }
+  const transport = new TestTransport(async (method, raw) => {
+    const params = raw as Record<string, string | boolean | undefined>
+    if (state.hold.has(method)) {
+      await new Promise<void>((resolve, reject) =>
+        state.held.push({ method, params, resolve, reject }),
+      )
+    }
+    return answer(method, params)
   })
   const sent = (method: MethodName) =>
     transport.requests.filter((request) => request.method === method).map(({ params }) => params)
-  return { transport, state, sent }
+  /** Lets the oldest held request for `method` (and `projectPath`) answer. */
+  const release = async (method: MethodName, projectPath?: string, error?: Error) => {
+    const index = state.held.findIndex(
+      (entry) =>
+        entry.method === method &&
+        (projectPath === undefined || entry.params['projectPath'] === projectPath),
+    )
+    if (index < 0) throw new Error(`nothing held for ${method}`)
+    const [entry] = state.held.splice(index, 1)
+    await act(async () => {
+      if (error) entry!.reject(error)
+      else entry!.resolve()
+      await Promise.resolve()
+    })
+  }
+  return { transport, state, sent, release }
 }
 
 const taste = () => screen.getByRole('region', { name: 'Taste' })
@@ -94,6 +136,10 @@ const projectDesign = () => screen.getByRole('region', { name: 'Project design' 
 const aboutYou = () => screen.findByLabelText<HTMLTextAreaElement>(/^About you/)
 const designNotes = () => screen.findByLabelText<HTMLTextAreaElement>(/^Design notes/)
 const save = (region: HTMLElement) => within(region).getByRole('button', { name: 'Save' })
+const chooseProject = (name: string) => {
+  fireEvent.click(within(projectDesign()).getByRole('combobox', { name: 'Project' }))
+  fireEvent.click(screen.getByRole('option', { name }))
+}
 
 describe('taste profile settings', () => {
   it('shows the profile: the switch, the user text, the saved facts and what a chat gets', async () => {
@@ -106,20 +152,22 @@ describe('taste profile settings', () => {
     render(<TasteProfileSettings transport={server.transport} projects={PROJECTS} />)
 
     expect(screen.getByText('Loading taste profile…')).toBeTruthy()
-    expect((await aboutYou()).value).toBe('Dark, quiet, flat controls.')
+    const field = await aboutYou()
+    expect(field.value).toBe('Dark, quiet, flat controls.')
     const region = taste()
     expect(
       within(region)
         .getByRole('switch', { name: 'Use taste profile' })
         .getAttribute('aria-checked'),
     ).toBe('true')
-    expect(within(region).getByText(/save what they learn/)).toBeTruthy()
-    expect(
-      within(region).getByText('Each chat gets about 10 words of this, saved facts included.'),
-    ).toBeTruthy()
+    expect(within(region).getByText(/^Chats you start from now on read your taste/)).toBeTruthy()
+    const hint = within(region).getByText(
+      'A new chat gets about 10 words of this, saved facts included.',
+    )
+    // The hint describes the field for assistive technology.
+    expect(field.getAttribute('aria-describedby')).toBe(hint.id)
     const rows = Array.from(region.querySelectorAll('.set-row__name'), (row) => row.textContent)
     expect(rows).toEqual(['Use taste profile', 'Uses pnpm, never npm', 'Prefers Inter'])
-    expect(within(region).getByText(factDay('2026-11-30'))).toBeTruthy()
     // Nothing is saved until the text changes.
     expect(save(region).hasAttribute('disabled')).toBe(true)
   })
@@ -130,7 +178,7 @@ describe('taste profile settings', () => {
     expect((await aboutYou()).value).toBe('')
     expect(within(taste()).getByText('Nothing goes to chats yet.')).toBeTruthy()
     expect(
-      within(taste()).getByText(/^Nothing yet\. Agents save short facts about you/),
+      within(taste()).getByText(/^Nothing yet\. Agents save short facts about your taste/),
     ).toBeTruthy()
     expect(
       within(projectDesign()).getByText('Add a project to keep design notes for it.'),
@@ -149,40 +197,84 @@ describe('taste profile settings', () => {
     expect(server.sent('taste.updateProfile')).toEqual([{ text: '  I like Inter.  ' }])
     expect(save(taste()).hasAttribute('disabled')).toBe(true)
     expect(
-      within(taste()).getByText('Each chat gets about 3 words of this, saved facts included.'),
+      within(taste()).getByText('A new chat gets about 3 words of this, saved facts included.'),
     ).toBeTruthy()
+  })
+
+  it('settles a save that the server tidied back to what was already saved', async () => {
+    const server = tasteServer({ profile: { text: 'Flat.' } })
+    render(<TasteProfileSettings transport={server.transport} projects={[]} />)
+    const field = await aboutYou()
+    fireEvent.change(field, { target: { value: 'Flat. ' } })
+    expect(save(taste()).hasAttribute('disabled')).toBe(false)
+    fireEvent.click(save(taste()))
+    // The kept text equals the old one, so nothing else would bring the field back.
+    await waitFor(() => expect(field.value).toBe('Flat.'))
+    expect(save(taste()).hasAttribute('disabled')).toBe(true)
+    expect(server.sent('taste.updateProfile')).toEqual([{ text: 'Flat. ' }])
+  })
+
+  it('keeps what the user typed while a save was on its way', async () => {
+    const server = tasteServer({ profile: { text: 'Old.' } })
+    render(<TasteProfileSettings transport={server.transport} projects={[]} />)
+    const field = await aboutYou()
+    server.state.hold.add('taste.updateProfile')
+    fireEvent.change(field, { target: { value: 'First thought.' } })
+    fireEvent.click(save(taste()))
+    await waitFor(() => expect(server.state.held).toHaveLength(1))
+    fireEvent.change(field, { target: { value: 'First thought. And a second.' } })
+    await server.release('taste.updateProfile')
+    await waitFor(() => expect(save(taste()).textContent).toBe('Save'))
+    expect(field.value).toBe('First thought. And a second.')
+    expect(save(taste()).hasAttribute('disabled')).toBe(false)
   })
 
   it('keeps the draft and says why when a save fails', async () => {
     const server = tasteServer({
       profile: { text: 'Old.' },
-      fail: { 'taste.updateProfile': 'profile.md is larger than 512 KB.' },
+      fail: { 'taste.updateProfile': 'Could not write profile.md.' },
     })
     render(<TasteProfileSettings transport={server.transport} projects={[]} />)
     const field = await aboutYou()
     fireEvent.change(field, { target: { value: 'New words.' } })
     fireEvent.click(save(taste()))
-    expect((await screen.findByRole('alert')).textContent).toContain('larger than 512 KB')
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not write profile.md.')
     expect(field.value).toBe('New words.')
     expect(save(taste()).hasAttribute('disabled')).toBe(false)
-    // A change from elsewhere does not take the unsaved words away.
+    // A change from elsewhere arrives and is shown, but does not take the unsaved words away.
     server.state.fail = {}
     server.state.text = 'Edited in another window.'
+    server.state.facts = [fact('n', 'Arrived with the refresh')]
     act(() => server.transport.emit('taste.changed', {}))
-    await waitFor(() => expect(server.sent('taste.profile')).toHaveLength(2))
+    expect(await within(taste()).findByText('Arrived with the refresh')).toBeTruthy()
     expect(field.value).toBe('New words.')
   })
 
-  it('deletes one saved fact', async () => {
+  it('deletes one saved fact and hands the keyboard to the one that takes its place', async () => {
     const server = tasteServer({
-      profile: { facts: [fact('a', 'Uses pnpm, never npm'), fact('b', 'Prefers Inter')] },
+      profile: {
+        facts: [fact('a', 'Uses pnpm, never npm'), fact('b', 'Prefers Inter'), fact('c', 'Flat')],
+      },
     })
     render(<TasteProfileSettings transport={server.transport} projects={[]} />)
-    await aboutYou()
-    fireEvent.click(within(taste()).getByRole('button', { name: 'Delete: Uses pnpm, never npm' }))
-    await waitFor(() => expect(within(taste()).queryByText('Uses pnpm, never npm')).toBeNull())
-    expect(server.sent('taste.forgetFact')).toEqual([{ id: 'a' }])
-    expect(within(taste()).getByText('Prefers Inter')).toBeTruthy()
+    const field = await aboutYou()
+    const remove = (text: string) =>
+      within(taste()).getByRole('button', { name: `Delete: ${text}` })
+    remove('Prefers Inter').focus()
+    fireEvent.click(remove('Prefers Inter'))
+    await waitFor(() => expect(within(taste()).queryByText('Prefers Inter')).toBeNull())
+    expect(server.sent('taste.forgetFact')).toEqual([{ id: 'b' }])
+    expect(document.activeElement).toBe(remove('Flat'))
+    // The last in the list: the one before it.
+    fireEvent.click(remove('Flat'))
+    await waitFor(() => expect(within(taste()).queryByText('Flat')).toBeNull())
+    expect(document.activeElement).toBe(remove('Uses pnpm, never npm'))
+    // None left: the text above the list.
+    fireEvent.click(remove('Uses pnpm, never npm'))
+    await waitFor(() =>
+      expect(within(taste()).queryAllByRole('button', { name: /^Delete: / })).toEqual([]),
+    )
+    expect(document.activeElement).toBe(field)
   })
 
   it('turns the whole profile off and on again, keeping the text', async () => {
@@ -193,16 +285,46 @@ describe('taste profile settings', () => {
     fireEvent.click(toggle)
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'))
     expect(server.sent('taste.updateProfile')).toEqual([{ enabled: false }])
-    expect(within(taste()).getByText(/Agents get none of it and cannot add to it/)).toBeTruthy()
-    // What a chat gets is no longer a word count: it is nothing.
+    // Honest about its reach: new chats, not the ones already open.
     expect(
-      within(taste()).getByText('Chats get none of this while the taste profile is off.'),
+      within(taste()).getByText(
+        'Chats you start from now on get none of it, and agents cannot add to it. A chat that is already open keeps what it was told. Your notes stay here.',
+      ),
     ).toBeTruthy()
-    expect(within(taste()).queryByText(/Each chat gets about/)).toBeNull()
+    expect(
+      within(taste()).getByText('New chats get none of this while the taste profile is off.'),
+    ).toBeTruthy()
+    expect(within(taste()).queryByText(/A new chat gets about/)).toBeNull()
     expect((await aboutYou()).value).toBe('Dark, quiet, flat controls.')
     fireEvent.click(toggle)
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'))
     expect(server.sent('taste.updateProfile')).toEqual([{ enabled: false }, { enabled: true }])
+  })
+
+  it('keeps the switch usable when the file behind the profile is broken', async () => {
+    const server = tasteServer({
+      profile: { error: 'profile.md is larger than 512 KB. Shorten it in a text editor first.' },
+      designs: { [SHOP]: { text: 'Teal on sand.' } },
+    })
+    render(
+      <TasteProfileSettings transport={server.transport} projects={PROJECTS} projectPath={SHOP} />,
+    )
+    expect((await within(taste()).findByRole('alert')).textContent).toBe(
+      'profile.md is larger than 512 KB. Shorten it in a text editor first.',
+    )
+    // No editor that could overwrite the file, but the switch and the project's notes.
+    expect(screen.queryByLabelText(/^About you/)).toBeNull()
+    expect((await designNotes()).value).toBe('Teal on sand.')
+    const toggle = within(taste()).getByRole('switch', { name: 'Use taste profile' })
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(toggle)
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'))
+    expect(server.sent('taste.updateProfile')).toEqual([{ enabled: false }])
+    expect(
+      within(projectDesign()).getByText(
+        'New chats get none of this while the taste profile is off.',
+      ),
+    ).toBeTruthy()
   })
 
   it('shows a fact an agent saved while the page is open', async () => {
@@ -214,11 +336,40 @@ describe('taste profile settings', () => {
     expect(await within(taste()).findByText('Prefers dark UIs')).toBeTruthy()
   })
 
-  it('shows the error when the profile cannot be read', async () => {
-    const server = tasteServer({ fail: { 'taste.profile': 'profile.md is not a file.' } })
+  it('does not let an older reply replace a newer one', async () => {
+    const server = tasteServer({ profile: { facts: [fact('a', 'First')] } })
     render(<TasteProfileSettings transport={server.transport} projects={[]} />)
-    expect((await screen.findByRole('alert')).textContent).toBe('profile.md is not a file.')
+    await aboutYou()
+    // Two refreshes; the second one answers first.
+    server.state.hold.add('taste.profile')
+    act(() => server.transport.emit('taste.changed', {}))
+    act(() => server.transport.emit('taste.changed', {}))
+    await waitFor(() => expect(server.state.held).toHaveLength(2))
+    const [older, newer] = server.state.held.splice(0)
+    server.state.facts = [fact('b', 'Newest')]
+    await act(async () => {
+      newer!.resolve()
+      await Promise.resolve()
+    })
+    expect(await within(taste()).findByText('Newest')).toBeTruthy()
+    // The older request now reads a state the test moves back, as a slow reply would carry.
+    server.state.facts = [fact('a', 'First')]
+    await act(async () => {
+      older!.resolve()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(within(taste()).getByText('Newest')).toBeTruthy()
+    expect(within(taste()).queryByText('First')).toBeNull()
+  })
+
+  it('shows the error when the profile cannot be reached', async () => {
+    const server = tasteServer({ fail: { 'taste.profile': 'The server did not answer.' } })
+    render(<TasteProfileSettings transport={server.transport} projects={PROJECTS} />)
+    expect((await screen.findByRole('alert')).textContent).toBe('The server did not answer.')
     expect(screen.queryByLabelText(/^About you/)).toBeNull()
+    // The project part waits for the profile: one failure, not two.
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(server.sent('taste.project')).toEqual([])
   })
 })
 
@@ -246,18 +397,34 @@ describe('a server that does not answer as expected', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('shows the failure and nothing else when the server does not know the method', async () => {
-    render(
+  it('leaves nothing, and asks once, when the server is from before the feature', async () => {
+    const asked: string[] = []
+    const view = render(
       <TasteProfileSettings
-        transport={answering(() => Promise.reject(new Error('Unknown method: taste.profile')))}
+        transport={answering((method) => {
+          asked.push(method)
+          return Promise.reject(new Error(`unknown method: ${method}`))
+        })}
         projects={PROJECTS}
+        projectPath={SHOP}
       />,
     )
-    expect((await screen.findAllByRole('alert'))[0]!.textContent).toBe(
-      'Unknown method: taste.profile',
-    )
-    expect(screen.queryByLabelText(/^About you/)).toBeNull()
-    expect(screen.queryByLabelText(/^Design notes/)).toBeNull()
+    await waitFor(() => expect(view.container.textContent).toBe(''))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(asked).toEqual(['taste.profile'])
+  })
+
+  it('shows the feature once a server that knows it is connected', async () => {
+    const server = tasteServer({
+      profile: { text: 'Dark.' },
+      fail: { 'taste.profile': 'unknown method: taste.profile' },
+    })
+    const view = render(<TasteProfileSettings transport={server.transport} projects={[]} />)
+    await waitFor(() => expect(server.sent('taste.profile')).toHaveLength(1))
+    await waitFor(() => expect(view.container.textContent).toBe(''))
+    server.state.fail = {}
+    act(() => server.transport.emitState('open'))
+    expect((await aboutYou()).value).toBe('Dark.')
   })
 
   it('does not throw when the request itself throws', async () => {
@@ -269,7 +436,7 @@ describe('a server that does not answer as expected', () => {
         projects={PROJECTS}
       />,
     )
-    expect((await screen.findAllByRole('alert'))[0]!.textContent).toBe('socket closed')
+    expect((await screen.findByRole('alert')).textContent).toBe('socket closed')
   })
 
   it('keeps the profile and says so when only the design notes come back malformed', async () => {
@@ -322,7 +489,7 @@ describe('project design settings', () => {
     expect(within(region).getByText('Uses Inter at 13/20 in tables')).toBeTruthy()
     expect(
       within(region).getByText(
-        'Each chat in this project gets about 8 words of this, saved facts included.',
+        'A new chat in this project gets about 8 words of this, saved facts included.',
       ),
     ).toBeTruthy()
 
@@ -333,14 +500,39 @@ describe('project design settings', () => {
     ])
   })
 
+  it('tells two projects of the same name apart by where they are', async () => {
+    const first = 'C:\\clients\\acme\\shop'
+    const second = 'C:\\clients\\zenith\\shop'
+    const server = tasteServer({
+      designs: { [first]: { text: 'Acme red.' }, [second]: { text: 'Zenith blue.' } },
+    })
+    render(
+      <TasteProfileSettings
+        transport={server.transport}
+        projects={[{ path: first }, { path: second }, { path: ADMIN }]}
+        projectPath={first}
+      />,
+    )
+    expect((await designNotes()).value).toBe('Acme red.')
+    const select = within(projectDesign()).getByRole('combobox', { name: 'Project' })
+    expect(select.textContent).toBe(`shop · ${first}`)
+    fireEvent.click(select)
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+      `shop · ${first}`,
+      `shop · ${second}`,
+      'admin',
+    ])
+    fireEvent.click(screen.getByRole('option', { name: `shop · ${second}` }))
+    await waitFor(async () => expect((await designNotes()).value).toBe('Zenith blue.'))
+  })
+
   it('starts on the first project when none is in use, and switches to another', async () => {
     const server = tasteServer({
       designs: { [SHOP]: { text: 'Teal on sand.' }, [ADMIN]: { text: 'Dense tables.' } },
     })
     render(<TasteProfileSettings transport={server.transport} projects={PROJECTS} />)
     expect((await designNotes()).value).toBe('Teal on sand.')
-    fireEvent.click(within(projectDesign()).getByRole('combobox', { name: 'Project' }))
-    fireEvent.click(screen.getByRole('option', { name: 'admin' }))
+    chooseProject('admin')
     await waitFor(async () => expect((await designNotes()).value).toBe('Dense tables.'))
     expect(server.sent('taste.project')).toEqual([{ projectPath: SHOP }, { projectPath: ADMIN }])
   })
@@ -375,6 +567,142 @@ describe('project design settings', () => {
     expect(server.state.text).toBe('')
   })
 
+  it('keeps an unsaved draft per project across a switch, and sends it to its own project', async () => {
+    const server = tasteServer({
+      designs: { [SHOP]: { text: 'Teal on sand.' }, [ADMIN]: { text: 'Dense tables.' } },
+    })
+    render(
+      <TasteProfileSettings transport={server.transport} projects={PROJECTS} projectPath={SHOP} />,
+    )
+    fireEvent.change(await designNotes(), { target: { value: 'Teal on sand. And coral.' } })
+    chooseProject('admin')
+    await waitFor(async () => expect((await designNotes()).value).toBe('Dense tables.'))
+    expect(save(projectDesign()).hasAttribute('disabled')).toBe(true)
+    fireEvent.change(await designNotes(), { target: { value: 'Dense tables, zebra rows.' } })
+    chooseProject('Shop')
+    await waitFor(async () => expect((await designNotes()).value).toBe('Teal on sand. And coral.'))
+    fireEvent.click(save(projectDesign()))
+    await waitFor(() =>
+      expect(server.sent('taste.updateProject')).toEqual([
+        { projectPath: SHOP, text: 'Teal on sand. And coral.' },
+      ]),
+    )
+    chooseProject('admin')
+    await waitFor(async () => expect((await designNotes()).value).toBe('Dense tables, zebra rows.'))
+    expect(server.state.designs.get(ADMIN)?.text).toBe('Dense tables.')
+  })
+
+  it('keeps unsaved drafts when Settings moves to another tab and back, and when a project goes', async () => {
+    const server = tasteServer({
+      profile: { text: 'Dark.' },
+      designs: { [SHOP]: { text: 'Teal on sand.' } },
+    })
+    const page = (projects: TasteProject[]) => (
+      <TasteProfileSettings transport={server.transport} projects={projects} projectPath={SHOP} />
+    )
+    const first = render(page(PROJECTS))
+    fireEvent.change(await aboutYou(), { target: { value: 'Dark. Quiet.' } })
+    fireEvent.change(await designNotes(), { target: { value: 'Teal on sand. Coral.' } })
+    // Another tab: the page is gone.
+    first.unmount()
+    const second = render(page(PROJECTS))
+    expect((await aboutYou()).value).toBe('Dark. Quiet.')
+    expect((await designNotes()).value).toBe('Teal on sand. Coral.')
+    expect(save(taste()).hasAttribute('disabled')).toBe(false)
+    // The project is removed while its draft is open: the other project is shown, nothing is sent.
+    second.rerender(page(PROJECTS.filter((project) => project.path !== SHOP)))
+    await waitFor(async () => expect((await designNotes()).value).toBe(''))
+    expect(within(projectDesign()).getByRole('combobox', { name: 'Project' }).textContent).toBe(
+      'admin',
+    )
+    second.rerender(page(PROJECTS))
+    await waitFor(async () => expect((await designNotes()).value).toBe('Teal on sand. Coral.'))
+    expect(server.sent('taste.updateProject')).toEqual([])
+    expect(server.sent('taste.updateProfile')).toEqual([])
+  })
+
+  it.each(['the save answers first', 'the other project loads first'])(
+    'keeps the project on screen editable when a save for the one before answers late (%s)',
+    async (order) => {
+      const server = tasteServer({
+        designs: { [SHOP]: { text: 'Teal on sand.' }, [ADMIN]: { text: 'Dense tables.' } },
+      })
+      render(
+        <TasteProfileSettings
+          transport={server.transport}
+          projects={PROJECTS}
+          projectPath={SHOP}
+        />,
+      )
+      fireEvent.change(await designNotes(), { target: { value: 'Teal and coral.' } })
+      server.state.hold.add('taste.updateProject')
+      server.state.hold.add('taste.project')
+      fireEvent.click(save(projectDesign()))
+      await waitFor(() => expect(server.state.held).toHaveLength(1))
+      chooseProject('admin')
+      await waitFor(() => expect(server.state.held).toHaveLength(2))
+      if (order === 'the save answers first') {
+        await server.release('taste.updateProject', SHOP)
+        await server.release('taste.project', ADMIN)
+      } else {
+        await server.release('taste.project', ADMIN)
+        await server.release('taste.updateProject', SHOP)
+      }
+      // Admin is shown, with its own text, and can be edited; Shop got Shop's text.
+      const field = await designNotes()
+      expect(field.value).toBe('Dense tables.')
+      expect(screen.queryByText('Loading design notes…')).toBeNull()
+      expect(server.state.designs.get(SHOP)?.text).toBe('Teal and coral.')
+      expect(server.state.designs.get(ADMIN)?.text).toBe('Dense tables.')
+      fireEvent.change(field, { target: { value: 'Dense tables, zebra.' } })
+      server.state.hold.clear()
+      fireEvent.click(save(projectDesign()))
+      await waitFor(() =>
+        expect(server.state.designs.get(ADMIN)?.text).toBe('Dense tables, zebra.'),
+      )
+      expect(server.sent('taste.updateProject')).toEqual([
+        { projectPath: SHOP, text: 'Teal and coral.' },
+        { projectPath: ADMIN, text: 'Dense tables, zebra.' },
+      ])
+    },
+  )
+
+  it('does not show a late failure of one project against another', async () => {
+    const server = tasteServer({
+      designs: { [SHOP]: { text: 'Teal on sand.' }, [ADMIN]: { text: 'Dense tables.' } },
+    })
+    render(
+      <TasteProfileSettings transport={server.transport} projects={PROJECTS} projectPath={SHOP} />,
+    )
+    fireEvent.change(await designNotes(), { target: { value: 'Teal and coral.' } })
+    server.state.hold.add('taste.updateProject')
+    fireEvent.click(save(projectDesign()))
+    await waitFor(() => expect(server.state.held).toHaveLength(1))
+    chooseProject('admin')
+    await waitFor(async () => expect((await designNotes()).value).toBe('Dense tables.'))
+    await server.release('taste.updateProject', SHOP, new Error('Could not write shop.md.'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect((await designNotes()).value).toBe('Dense tables.')
+    // The draft that could not be saved is still Shop's.
+    chooseProject('Shop')
+    await waitFor(async () => expect((await designNotes()).value).toBe('Teal and coral.'))
+  })
+
+  it('shows why a project’s file cannot be used, and no editor that would overwrite it', async () => {
+    const server = tasteServer({
+      designs: { [SHOP]: { error: 'shop-0123456789abcdef.md is not a file.' } },
+    })
+    render(
+      <TasteProfileSettings transport={server.transport} projects={PROJECTS} projectPath={SHOP} />,
+    )
+    await aboutYou()
+    expect((await within(projectDesign()).findByRole('alert')).textContent).toBe(
+      'shop-0123456789abcdef.md is not a file.',
+    )
+    expect(screen.queryByLabelText(/^Design notes/)).toBeNull()
+  })
+
   it('says a project’s chats get nothing while the profile is off', async () => {
     const server = tasteServer({
       profile: { enabled: false },
@@ -384,11 +712,12 @@ describe('project design settings', () => {
       <TasteProfileSettings transport={server.transport} projects={PROJECTS} projectPath={SHOP} />,
     )
     expect((await designNotes()).value).toBe('Teal on sand.')
-    await aboutYou()
     expect(
-      within(projectDesign()).getByText('Chats get none of this while the taste profile is off.'),
+      within(projectDesign()).getByText(
+        'New chats get none of this while the taste profile is off.',
+      ),
     ).toBeTruthy()
-    expect(within(projectDesign()).queryByText(/Each chat in this project/)).toBeNull()
+    expect(within(projectDesign()).queryByText(/A new chat in this project/)).toBeNull()
   })
 
   it('reloads only for the project on screen when an agent saves a fact', async () => {
@@ -407,10 +736,33 @@ describe('project design settings', () => {
 })
 
 describe('factDay', () => {
-  it('reads the day as a local date and leaves an odd value as it is', () => {
-    expect(factDay('2026-12-04')).toBe(
-      new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(2026, 11, 4)),
+  // Expected values written out, not computed by the code under test.
+  const english = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium' })
+  const sameAs = (date: string, expected: Date) =>
+    expect(factDay(date)).toBe(
+      new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(expected),
     )
-    expect(factDay('someday')).toBe('someday')
+
+  it('shows the day that was saved, in the local calendar', () => {
+    expect(english.format(new Date(2026, 11, 4))).toBe('4 Dec 2026')
+    sameAs('2026-12-04', new Date(2026, 11, 4))
+    sameAs('2024-02-29', new Date(2024, 1, 29))
+    // Not the day before or after, whatever the time zone.
+    expect(factDay('2026-12-04')).not.toBe(factDay('2026-12-03'))
+    expect(factDay('2026-12-04')).not.toBe(factDay('2026-12-05'))
+    expect(factDay('2026-12-04')).toMatch(/2026/)
+    expect(factDay('2026-01-01')).toMatch(/2026/)
+    expect(factDay('2026-12-31')).toMatch(/2026/)
+  })
+
+  it('shows a value that is not a real day as it is, not as another day', () => {
+    for (const odd of ['someday', '2026-02-31', '2026-13-01', '2026-00-10', '2025-02-29', '']) {
+      expect(factDay(odd), odd).toBe(odd)
+    }
+  })
+
+  it('does not move an early year into the twentieth century', () => {
+    expect(factDay('0099-06-15')).not.toMatch(/1999/)
+    expect(factDay('0099-06-15')).toMatch(/99/)
   })
 })
