@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type {
@@ -27,6 +28,15 @@ import { claudeProjectFolder } from './session-copy.js'
 import { Store } from '../../../apps/server/src/store.js'
 import { reduce, emptyThread } from '../../../apps/web/src/thread-store.js'
 import { projectThreadItems } from '../../../apps/web/src/ui/turns.js'
+
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>()
+  return { ...fs, readFileSync: vi.fn(fs.readFileSync) }
+})
+vi.mock('node:fs/promises', async (original) => {
+  const fs = await original<typeof import('node:fs/promises')>()
+  return { ...fs, readFile: vi.fn(fs.readFile) }
+})
 
 vi.mock('./mcp-bootstrap.js', async (original) => ({
   ...(await original<typeof import('./mcp-bootstrap.js')>()),
@@ -2803,22 +2813,74 @@ describe('Claude task plan', () => {
 })
 
 describe('Claude SDK user messages', () => {
-  it('keeps long unicode and multiline prompts in the SDK message body', () => {
+  it('prepares image steers in order while another prompt can run', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const other = new ClaudeCodeAdapter({ createQuery: harness().createQuery })
+    const dir = mkdtempSync(path.join(tmpdir(), 'harness-steer-input-'))
+    const image = path.join(dir, 'frame.png')
+    writeFileSync(image, Buffer.from([1, 2, 3]))
+    let release!: (value: string) => void
+    const delayed = new Promise<string>((resolve) => {
+      release = resolve
+    })
+    try {
+      const firstThread = await adapter.startThread(dir)
+      const otherThread = await other.startThread(dir)
+      const prompts = fake.inputs[0]!.prompt[Symbol.asyncIterator]()
+      await adapter.sendTurn(firstThread.id, 'start')
+      await prompts.next()
+      const reader = vi
+        .mocked(readFile)
+        .mockClear()
+        .mockImplementationOnce(() => delayed)
+      const a = adapter.steer(firstThread.id, 'first', [image])
+      const b = adapter.steer(firstThread.id, 'second')
+      await other.sendTurn(otherThread.id, 'independent')
+      expect(vi.mocked(readFileSync).mock.calls.filter(([file]) => file === image)).toHaveLength(0)
+      expect(reader.mock.calls.filter(([file]) => file === image)).toHaveLength(1)
+      release('AQID')
+      await Promise.all([a, b])
+      expect((await prompts.next()).value?.message.content).toMatchObject([
+        { text: 'first' },
+        { source: { data: 'AQID' } },
+      ])
+      expect((await prompts.next()).value?.message.content).toMatchObject([{ text: 'second' }])
+      let finish!: (value: string) => void
+      const late = new Promise<string>((resolve) => {
+        finish = resolve
+      })
+      reader.mockImplementationOnce(() => late)
+      const abandoned = adapter.steer(firstThread.id, 'late', [image])
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      await adapter.dispose()
+      finish('AQID')
+      await expect(abandoned).rejects.toThrow()
+    } finally {
+      release('AQID')
+      await Promise.all([adapter.dispose(), other.dispose()])
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps long unicode and multiline prompts in the SDK message body', async () => {
     const text = ` Grüße 🧪\n${'x'.repeat(40_000)}`
-    expect(claudeUserMessage(text).message).toEqual({
+    expect((await claudeUserMessage(text)).message).toEqual({
       role: 'user',
       content: [{ type: 'text', text }],
     })
   })
 
-  it('embeds images and keeps other selected files readable by path', () => {
+  it('embeds images and keeps other selected files readable by path', async () => {
     const directory = mkdtempSync(path.join(tmpdir(), 'harness-claude-attachment-'))
     try {
       const image = path.join(directory, 'sample.png')
       const document = path.join(directory, 'notes.txt')
       writeFileSync(image, 'image bytes')
       writeFileSync(document, 'notes')
-      expect(claudeUserMessage('Describe these.', [image, document]).message.content).toEqual([
+      expect(
+        (await claudeUserMessage('Describe these.', [image, document])).message.content,
+      ).toEqual([
         {
           type: 'text',
           text: `Describe these.\n\nAttached file paths:\n- ${JSON.stringify(document)}`,
