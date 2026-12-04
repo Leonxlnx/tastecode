@@ -5,7 +5,11 @@ import { invalidateCommandCache, spawnCli } from '@harness/proc'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CodexAdapter } from './adapter.js'
 import { FakeCodexRpc } from './fake-rpc.test-support.js'
-import { codexVendorFiles, NPM_CODEX_SHIM } from './native-launch.test-support.js'
+import {
+  codexVendorFiles,
+  NPM_CODEX_SHIM,
+  STOCK_CODEX_LAUNCHER,
+} from './native-launch.test-support.js'
 
 const peers = vi.hoisted(() => ({
   queued: [] as FakeCodexRpc[],
@@ -164,6 +168,7 @@ describe.runIf(process.platform === 'win32')('Codex launch on Windows', () => {
     try {
       const files = {
         'codex.cmd': NPM_CODEX_SHIM,
+        'node_modules/@openai/codex/bin/codex.js': STOCK_CODEX_LAUNCHER,
         ...codexVendorFiles('node_modules/@openai/codex'),
       }
       for (const [name, content] of Object.entries(files)) {

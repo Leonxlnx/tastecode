@@ -1,11 +1,13 @@
-import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { applyDesktopPath, locateCommandSync } from '@harness/proc'
-import { commandOverride } from '@harness/proc/cli'
+import { cachedLauncherProbe, commandOverride } from '@harness/proc/cli'
 
-/** npm's cmd-shim wrapper for the Codex Node launcher, with LF line endings. */
-const NPM_CODEX_SHIM = String.raw`@ECHO off
+/** npm's batch wrapper for the Codex Node launcher, including the final CRLF. */
+const NPM_CODEX_SHIM = Buffer.from(
+  String.raw`@ECHO off
 GOTO start
 :find_dp0
 SET dp0=%~dp0
@@ -21,7 +23,32 @@ IF EXIST "%dp0%\node.exe" (
   SET PATHEXT=%PATHEXT:;.JS;=;%
 )
 
-endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\node_modules\@openai\codex\bin\codex.js" %*`
+endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\node_modules\@openai\codex\bin\codex.js" %*
+`.replaceAll('\n', '\r\n'),
+)
+
+const stockShim = cachedLauncherProbe(1024, (bytes) => bytes.equals(NPM_CODEX_SHIM))
+// Exact bytes of @openai/codex 0.166.0 bin/codex.js. Recheck its layout and
+// environment handling before recognizing another release's launcher.
+const stockLauncher = cachedLauncherProbe(
+  12 * 1024,
+  (bytes) =>
+    createHash('sha256').update(bytes).digest('hex') ===
+    'e14fc83739c13c1074b12bd1acce4010c893c7f6fbfc1593b4a31d74cabb57af',
+)
+const knownLayout = cachedLauncherProbe(4096, (bytes) => {
+  const layout = JSON.parse(bytes.toString('utf8')) as Record<string, unknown>
+  return layout['layoutVersion'] === 1 && layout['entrypoint'] === 'bin/codex.exe'
+})
+const plainPlatformPackage = cachedLauncherProbe(4096, (bytes) => {
+  const manifest: unknown = JSON.parse(bytes.toString('utf8'))
+  return (
+    manifest !== null &&
+    typeof manifest === 'object' &&
+    !Array.isArray(manifest) &&
+    !('exports' in manifest)
+  )
+})
 
 /** What to start in place of `codex`, and the environment its launcher would give it. */
 export type CodexLaunch = { executable: string; env: NodeJS.ProcessEnv }
@@ -48,11 +75,12 @@ export function codexNpmLaunch(environment: NodeJS.ProcessEnv = {}): CodexLaunch
   if (!shim || !/\.cmd$/i.test(shim)) return undefined
   const modules = path.join(path.dirname(shim), 'node_modules')
   const root = path.join(modules, '@openai', 'codex')
+  if (!stockShim(shim)) return undefined
+  const launcher = path.join(root, 'bin', 'codex.js')
   let packageRoot: string
   try {
-    const text = readFileSync(shim, 'utf8')
-    if (text.replace(/\r\n/g, '\n').trimEnd() !== NPM_CODEX_SHIM) return undefined
     packageRoot = realpathSync(root)
+    if (realpathSync(launcher).toLowerCase() !== launcher.toLowerCase()) return undefined
   } catch {
     return undefined
   }
@@ -67,12 +95,14 @@ export function codexNpmLaunch(environment: NodeJS.ProcessEnv = {}): CodexLaunch
   )
     return undefined
   const triple = arch === 'x64' ? 'x86_64-pc-windows-msvc' : 'aarch64-pc-windows-msvc'
-  const layout = path.join(vendorRoot(root, `@openai/codex-win32-${arch}`), triple)
+  const vendor = vendorRoot(launcher, root, `@openai/codex-win32-${arch}`)
+  if (!vendor) return undefined
+  const layout = path.join(vendor, triple)
   // The variables above are those of the launcher for layout 1. Another layout
   // can need more of them, so its own launcher starts it.
-  if (!isKnownLayout(path.join(layout, 'codex-package.json'))) return undefined
+  if (!knownLayout(path.join(layout, 'codex-package.json'))) return undefined
   const executable = path.join(layout, 'bin', 'codex.exe')
-  if (!isFile(executable)) return undefined
+  if (!stockLauncher(launcher, executable)) return undefined
   for (const key of Object.keys(env)) {
     if (/^CODEX_MANAGED_(?:BY_(?:NPM|BUN|PNPM|VITE_PLUS)|PACKAGE_ROOT)$/i.test(key)) delete env[key]
   }
@@ -85,21 +115,26 @@ export function codexNpmLaunch(environment: NodeJS.ProcessEnv = {}): CodexLaunch
  * Where `bin/codex.js` takes its binaries from: the platform package Node
  * resolves from the launcher itself, else the package's own vendor folder.
  */
-function vendorRoot(root: string, platformPackage: string): string {
+function vendorRoot(launcher: string, root: string, platformPackage: string): string | undefined {
   try {
-    const launcher = createRequire(path.join(root, 'bin', 'codex.js'))
-    return path.join(path.dirname(launcher.resolve(`${platformPackage}/package.json`)), 'vendor')
-  } catch {
+    // Node caches require.resolve results for the life of this server. Walk its
+    // search paths afresh, deferring exports maps and links to the real launcher.
+    const folders = createRequire(launcher).resolve.paths(platformPackage)
+    if (!folders) return undefined
+    for (const folder of folders) {
+      const candidate = path.join(folder, platformPackage)
+      if (!statSync(candidate, { throwIfNoEntry: false })) continue
+      const manifest = path.join(candidate, 'package.json')
+      if (
+        !plainPlatformPackage(manifest) ||
+        realpathSync(manifest).toLowerCase() !== manifest.toLowerCase()
+      )
+        return undefined
+      return path.join(candidate, 'vendor')
+    }
     return path.join(root, 'vendor')
-  }
-}
-
-function isKnownLayout(file: string): boolean {
-  try {
-    const layout = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
-    return layout['layoutVersion'] === 1 && layout['entrypoint'] === 'bin/codex.exe'
   } catch {
-    return false
+    return undefined
   }
 }
 

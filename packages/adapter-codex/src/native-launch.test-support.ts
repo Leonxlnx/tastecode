@@ -1,3 +1,10 @@
+import { readFileSync } from 'node:fs'
+
+const launcher = JSON.parse(
+  readFileSync(new URL('./fixtures/codex-launcher-0.166.0.json', import.meta.url), 'utf8'),
+) as { lines: string[] }
+export const STOCK_CODEX_LAUNCHER = launcher.lines.join('\n')
+
 /** npm 10/11 cmd-shim output for @openai/codex, whose bin is a Node launcher. */
 export const NPM_CODEX_SHIM = [
   '@ECHO off',
