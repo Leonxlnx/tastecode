@@ -155,8 +155,11 @@ vi.mock('./store.js', () => ({
     renameThread(threadId: string) {
       state.renamed.push(threadId)
     }
-    deleteThread(threadId: string, options?: { keepSessionOut?: boolean }) {
-      state.handled.push(`store.deleteThread(${threadId}, ${JSON.stringify(options)})`)
+    beginThreadDelete(threadId: string, options?: { keepSessionOut?: boolean }) {
+      state.handled.push(`store.beginThreadDelete(${threadId}, ${JSON.stringify(options)})`)
+    }
+    async finishThreadDeletes() {
+      state.handled.push('store.finishThreadDeletes()')
     }
     close() {}
   },
@@ -1918,10 +1921,13 @@ describe('chat deletes', () => {
       id: 'delete',
       result: {},
     })
-    expect(state.handled.filter((entry) => /^(orchestrator|store)\./.test(entry))).toEqual([
+    const calls = state.handled.filter((entry) => /^(orchestrator|store)\./.test(entry))
+    // Background startup work also finishes deletes a quit left; it may come first.
+    expect(calls.slice(calls.indexOf('orchestrator.close(t)'))).toEqual([
       'orchestrator.close(t)',
-      'store.deleteThread(t, {"keepSessionOut":true})',
+      'store.beginThreadDelete(t, {"keepSessionOut":true})',
       'orchestrator.forgetDeletedThread(t)',
+      'store.finishThreadDeletes()',
     ])
   })
 })

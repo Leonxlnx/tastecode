@@ -651,6 +651,10 @@ export function startServer(
     // are gone. Clearing that up at startup means the next session on that path
     // starts instead of failing with a message about our own leftovers.
     void orchestrator.recoverWorktrees().catch(() => undefined)
+    // Chats deleted before a quit or crash are already hidden; their rows go now.
+    void store.finishThreadDeletes().catch((error: unknown) => {
+      if (!historyClosing) console.error(`[server] deleting chats failed: ${messageOf(error)}`)
+    })
   }
 
   /** Import outside changes before a history read, without holding a native chat on the first scan. */
@@ -1630,9 +1634,12 @@ export function startServer(
         // Closing ends a running turn, so nothing the provider still writes can
         // land in the chat; its saved session is kept out of history imports.
         await orchestrator.close(p.threadId)
-        store.deleteThread(p.threadId, { keepSessionOut: true })
+        store.beginThreadDelete(p.threadId, { keepSessionOut: true })
         orchestrator.forgetDeletedThread(p.threadId)
         lifecycleScheduler.changed()
+        // The chat is gone for every reader. A long one's rows go in small
+        // transactions, and other requests are answered between them.
+        await store.finishThreadDeletes()
         return {}
       }
 
