@@ -395,6 +395,17 @@ const OPTIONAL_INDEXES = [
   'subagent_runs_by_thread ON subagent_runs (thread_id) WHERE thread_id IS NOT NULL',
 ]
 
+/**
+ * Copy provenance, which survives rebuilding the generated usage index. Created
+ * with the optional indexes: without it a moved transcript counts twice, as it
+ * did before the table existed, and the store still opens on a full disk.
+ */
+const USAGE_LOG_COPIES = `CREATE TABLE IF NOT EXISTS usage_log_copies (
+  path TEXT NOT NULL, identity TEXT NOT NULL,
+  offset INTEGER NOT NULL, head TEXT NOT NULL, tail TEXT NOT NULL, retained TEXT,
+  PRIMARY KEY (path, identity)
+) WITHOUT ROWID`
+
 const SESSION_SEARCH_TABLE = `
 CREATE VIRTUAL TABLE IF NOT EXISTS session_search USING fts5 (
   thread_id UNINDEXED,
@@ -499,13 +510,6 @@ CREATE TABLE IF NOT EXISTS usage_events (
   at        INTEGER NOT NULL,
   payload   TEXT NOT NULL
 );
-
--- Copy provenance survives rebuilding the generated usage index.
-CREATE TABLE IF NOT EXISTS usage_log_copies (
-  path TEXT NOT NULL, identity TEXT NOT NULL,
-  offset INTEGER NOT NULL, head TEXT NOT NULL, tail TEXT NOT NULL, retained TEXT,
-  PRIMARY KEY (path, identity)
-) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS inbox_events (
   event_seq INTEGER PRIMARY KEY REFERENCES events(seq) ON DELETE CASCADE,
@@ -959,6 +963,8 @@ export class Store {
   readonly checkpointNamespace: string
   readonly location: string
   #db: DatabaseSync
+  /** False until a start could create usage_log_copies; see USAGE_LOG_COPIES. */
+  #hasUsageLogCopies: boolean
   #insertEvent: StatementSync
   #insertSearchEntry: StatementSync
   #insertUsageEvent: StatementSync
@@ -1336,16 +1342,20 @@ export class Store {
     this.#migrate()
     this.subagents = new SubagentRunTable(this.#db)
     let warned = false
-    for (const index of OPTIONAL_INDEXES) {
+    const optional = (sql: string): boolean => {
       try {
-        this.#db.exec(`CREATE INDEX IF NOT EXISTS ${index}`)
+        this.#db.exec(sql)
+        return true
       } catch (error) {
         if (!warned) {
           console.warn('[store] could not build optional indexes; will retry on next open', error)
           warned = true
         }
+        return false
       }
     }
+    for (const index of OPTIONAL_INDEXES) optional(`CREATE INDEX IF NOT EXISTS ${index}`)
+    this.#hasUsageLogCopies = optional(USAGE_LOG_COPIES)
     this.#insertProject = this.#db.prepare(
       `INSERT INTO projects (path, name, pinned, created_at) VALUES (?, ?, 0, ?)
        ON CONFLICT (path) DO NOTHING`,
@@ -4584,6 +4594,7 @@ export class Store {
     copy: UsageLogCopy,
     previous?: ReplacedUsageLog<LocalUsageRecord>,
   ): Promise<void> {
+    if (!this.#hasUsageLogCopies) return
     let { position } = copy
     let retained: LocalUsageRecord[] | undefined
     if (previous) {
@@ -4617,6 +4628,7 @@ export class Store {
   }
 
   usageLogCopies(file?: UsageLogCopy): StoredUsageLogCopy[] {
+    if (!this.#hasUsageLogCopies) return []
     const rows = sqliteRows<{
       path: string
       identity: string
@@ -4640,6 +4652,7 @@ export class Store {
   }
 
   forgetUsageLogCopy({ path, identity, position }: UsageLogCopy): void {
+    if (!this.#hasUsageLogCopies) return
     this.#db
       .prepare(
         'DELETE FROM usage_log_copies WHERE path = ? AND identity = ? AND offset = ? AND head = ? AND tail = ?',

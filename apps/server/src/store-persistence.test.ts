@@ -108,6 +108,46 @@ describe('opening a database without room for new indexes', () => {
     }
   })
 
+  it('opens saved chats without the usage copy table and creates it on the next start', async () => {
+    const location = missingIndexes([])
+    const raw = new DatabaseSync(location)
+    try {
+      // A database from before the table existed, on a disk that cannot grow.
+      raw.exec('DROP TABLE usage_log_copies')
+      raw.exec('VACUUM')
+    } finally {
+      raw.close()
+    }
+    const copy = {
+      path: path.join(os.tmpdir(), 'copy.jsonl'),
+      identity: '1:2:3',
+      position: { offset: 10, head: 'head', tail: 'tail' },
+    }
+    const table = (db: DatabaseSync) =>
+      db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'usage_log_copies'").get() !== undefined
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      let recorded: Promise<void> | undefined
+      withPageLimit(location, (opened, db) => {
+        expect(opened.history('thread').map(({ event }) => event)).toEqual([message('saved reply')])
+        expect(table(db)).toBe(false)
+        expect(opened.usageLogCopies()).toEqual([])
+        recorded = opened.recordUsageLogCopy(copy)
+        opened.forgetUsageLogCopy(copy)
+        expect(warn).toHaveBeenCalledTimes(1)
+      })
+      await expect(recorded).resolves.toBeUndefined()
+
+      const reopened = new Store(location)
+      stores.push(reopened)
+      await reopened.recordUsageLogCopy(copy)
+      expect(reopened.usageLogCopies().map(({ identity }) => identity)).toEqual([copy.identity])
+      expect(warn).toHaveBeenCalledTimes(1)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('requires the unique queued submission index even when the database cannot grow', () => {
     const location = missingIndexes(['queued_turn_submission_id'])
     expect(() => withPageLimit(location, () => {})).toThrow(
