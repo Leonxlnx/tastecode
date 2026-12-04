@@ -136,6 +136,7 @@ describe('cross-session search', () => {
   )
 
   it('refreshes beyond the server page limit without losing the last loaded hit', async () => {
+    vi.useFakeTimers()
     const hits = Array.from({ length: 121 }, (_, index) => ({
       ...RESULT,
       threadId: index === 0 ? 'title-thread' : `hit-${index}`,
@@ -153,15 +154,20 @@ describe('cross-session search', () => {
     const view = render(<SessionSearch {...props} projects={PROJECTS} />)
     const input = screen.getByLabelText('Search every chat')
     fireEvent.change(input, { target: { value: 'needle' } })
-    for (let count = 20; count < 120; count += 20) {
-      await screen.findByText(`${count}+ shown`)
-      fireEvent.click(screen.getByRole('button', { name: 'Load more results' }))
+    await act(() => vi.advanceTimersByTimeAsync(80))
+    const more = screen.getByRole('button', { name: 'Load more results' })
+    const count = screen.getByText('20+ shown')
+    for (let page = 1; page < 6; page++) {
+      await act(async () => {
+        fireEvent.click(more)
+      })
     }
-    await screen.findByText('120+ shown')
+    expect(count.textContent).toBe('120+ shown')
     fireEvent.keyDown(input, { key: 'End' })
     removed = true
     view.rerender(<SessionSearch {...props} projects={[{ ...PROJECTS[0]!, sessions: [] }]} />)
-    await screen.findByText('120 shown')
+    await act(() => vi.advanceTimersByTimeAsync(80))
+    expect(count.textContent).toBe('120 shown')
     expect(request.mock.calls.slice(-2).map(([, params]) => params)).toEqual([
       { query: 'needle', limit: 100 },
       { query: 'needle', cursor: '100', limit: 20 },
