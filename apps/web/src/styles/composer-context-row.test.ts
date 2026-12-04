@@ -18,6 +18,14 @@ function rule(css: string, selector: string): string {
  * the prompt card. They used to be a grey band fused to the card's top edge.
  */
 describe('new-chat context row', () => {
+  it('opens the project picker flush with the prompt card edge', () => {
+    // The shelf is inset by --chat-text-inset less the label's 6px padding.
+    expect(contextCss).toContain('padding: 0 calc(var(--chat-text-inset) - 6px);')
+    expect(rule(contextCss, '.menu.menu--project-picker')).toContain(
+      'margin-left: calc(6px - var(--chat-text-inset));',
+    )
+  })
+
   it('floats above the card with no band of its own', () => {
     const row = rule(contextCss, '.composer__shelf.composer__shelf--context')
 
