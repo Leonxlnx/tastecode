@@ -9730,6 +9730,78 @@ describe('new chats', () => {
     expect(savedChatDeletes()).toMatchObject([{ threadId: 'untouched-thread', checkout: 'keep' }])
   })
 
+  it.each(['select', 'send', 'undo', 'delete again'])(
+    'forgets a failed delete after %s and leaves it forgotten on restart',
+    async (activity) => {
+      mockDeleteLocks()
+      serverProjects[0]!.sessions.push({ id: 'sibling', title: 'Sibling chat', createdAt: 5 })
+      await openNewSession()
+      const send = composerProps().onSend
+      const request = transport.request.getMockImplementation()!
+      let fail = true
+      transport.request.mockImplementation((method, params) => {
+        if (method === 'thread.delete' && fail) {
+          fail = false
+          return Promise.reject(new Error('Connection closed.'))
+        }
+        return request(method, params)
+      })
+      await chooseChatMenuItem('New session', 'Delete chat')
+      await screen.findByText('Chat deleted')
+      act(() => window.dispatchEvent(new Event('pagehide')))
+      expect((await screen.findByRole('alert')).textContent).toBe('Connection closed.')
+      const row = await screen.findByRole('button', { name: chatRowName('New session') })
+      expect(savedChatDeletes()).toHaveLength(1)
+
+      if (activity === 'select') fireEvent.click(row)
+      else if (activity === 'send') {
+        act(() => send('Keep working', []))
+        await waitFor(() => expect(rpcCount('thread.sendTurn')).toBe(1))
+      } else {
+        await chooseChatMenuItem('New session', 'Delete chat')
+        const undo = await screen.findByRole('button', { name: 'Undo' })
+        if (activity === 'undo') fireEvent.click(undo)
+        else act(() => window.dispatchEvent(new Event('pagehide')))
+      }
+      await waitFor(() => expect(savedChatDeletes()).toHaveLength(0))
+      cleanup()
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('Sibling chat') })
+      if (activity !== 'delete again')
+        expect(sidebarProps().projects[0]?.sessions.map((session) => session.id)).toContain(
+          'untouched-thread',
+        )
+      expect(rpcCount('thread.delete')).toBe(activity === 'delete again' ? 2 : 1)
+    },
+  )
+
+  it('recovers unlocked deletes when the Web Lock request fails', async () => {
+    vi.spyOn(navigator, 'locks', 'get').mockReturnValue({
+      request: vi.fn().mockRejectedValue(new DOMException('Denied', 'SecurityError')),
+      query: async () => ({}),
+    })
+    serverProjects[0]!.sessions.push({ id: 'kept-thread', title: 'Kept chat', createdAt: 5 })
+    localStorage.setItem(
+      PENDING_CHAT_DELETES_KEY,
+      JSON.stringify([{ threadId: 'untouched-thread', checkout: 'keep' }]),
+    )
+    localStorage.setItem(
+      `${PENDING_CHAT_DELETES_KEY}:owned`,
+      JSON.stringify([
+        {
+          jobId: 'owned',
+          owner: 'tastecode:delete-owner:owned',
+          threadId: 'kept-thread',
+          checkout: 'keep',
+        },
+      ]),
+    )
+    render(<App />)
+    await waitFor(() => expect(rpcCount('thread.delete')).toBe(1))
+    await screen.findByRole('button', { name: chatRowName('Kept chat') })
+    expect(savedChatDeletes()).toMatchObject([{ threadId: 'kept-thread' }])
+  })
+
   it('retries a delete the closed connection failed once on the next start', async () => {
     await openNewSession()
     const request = transport.request.getMockImplementation()!

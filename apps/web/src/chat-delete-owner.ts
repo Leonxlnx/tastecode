@@ -30,10 +30,20 @@ export async function recoverChatDelete(
   if (locks) {
     // Legacy jobs share a journal and a lock. The caller rechecks the
     // stored intent inside it before touching an isolated checkout.
-    await locks.request(owner ?? 'tastecode:delete-legacy', { ifAvailable: true }, (lock) =>
-      lock ? recover() : undefined,
-    )
-  } else if (!owner) {
+    let granted = false
+    try {
+      await locks.request(owner ?? 'tastecode:delete-legacy', { ifAvailable: true }, (lock) => {
+        if (!lock) return
+        granted = true
+        return recover()
+      })
+      return
+    } catch (error) {
+      // Only a failure to acquire falls back. Never repeat a failed delete.
+      if (granted) throw error
+    }
+  }
+  if (!owner) {
     // Without cross-window locks only jobs already past Undo are recoverable.
     await recover()
   }

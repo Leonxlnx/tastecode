@@ -1306,12 +1306,14 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       for (const owner of owners.values()) owner.release()
     }
   }, [])
-  const forgetOwnedDelete = useCallback((id: string) => {
+  const cancelSavedDeletes = useCallback((id: string) => {
     const owner = ownedDeletes.current.get(id)
-    if (!owner) return
-    forgetPendingChatDelete(owner.job)
-    owner.release()
-    ownedDeletes.current.delete(id)
+    if (owner) {
+      forgetPendingChatDelete(owner.job)
+      owner.release()
+      ownedDeletes.current.delete(id)
+    }
+    void forgetUnclaimedChatDeletes(id)
   }, [])
   const [interruptedDeletes, setInterruptedDeletes] = useState(readPendingChatDeletes)
   const archivingIds = useMemo(
@@ -1321,10 +1323,10 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const cancelArchive = useCallback(
     (id: string) => {
       if (!cancelQueuedArchive(id)) return false
-      forgetOwnedDelete(id)
+      cancelSavedDeletes(id)
       return true
     },
-    [cancelQueuedArchive, forgetOwnedDelete],
+    [cancelQueuedArchive, cancelSavedDeletes],
   )
   const archiveProjects = useMemo(
     () => withoutHiddenSessions(projects, archivingIds),
@@ -6435,6 +6437,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         }
         await deleteSession(threadId)
         forgetPendingChatDelete(pending)
+        await forgetUnclaimedChatDeletes(threadId)
       } catch (error) {
         reportError(error instanceof Error ? error.message : String(error))
         await refreshProjects().catch(() => undefined)
@@ -6494,10 +6497,10 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
 
   const undoArchive = useCallback(() => {
     const ids = undoQueuedArchives()
-    ids.forEach(forgetOwnedDelete)
+    ids.forEach(cancelSavedDeletes)
     const id = ids.at(-1)
     if (id) void selectSession(id)
-  }, [selectSession, undoQueuedArchives, forgetOwnedDelete])
+  }, [selectSession, undoQueuedArchives, cancelSavedDeletes])
 
   const interruptedDeletesRun = useRef(false)
   useEffect(() => {
@@ -6505,15 +6508,20 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     interruptedDeletesRun.current = true
     void (async () => {
       for (const pending of interruptedDeletes) {
-        await recoverChatDelete(pending.owner, async () => {
-          if (!hasPendingChatDelete(pending)) return
-          if (findSession(projectsRef.current, pending.threadId)) await commitChatDelete(pending)
-          forgetPendingChatDelete(pending)
-        })
-        setInterruptedDeletes((current) => current.filter((entry) => entry !== pending))
+        try {
+          await recoverChatDelete(pending.owner, async () => {
+            if (!hasPendingChatDelete(pending)) return
+            if (findSession(projectsRef.current, pending.threadId)) await commitChatDelete(pending)
+            forgetPendingChatDelete(pending)
+          })
+        } catch (error) {
+          reportError(error instanceof Error ? error.message : String(error))
+        } finally {
+          setInterruptedDeletes((current) => current.filter((entry) => entry !== pending))
+        }
       }
     })()
-  }, [projectsStatus, interruptedDeletes, commitChatDelete])
+  }, [projectsStatus, interruptedDeletes, commitChatDelete, reportError])
 
   const archiveSession = useCallback(
     async (id: string): Promise<'queued' | 'confirming' | 'skipped' | 'failed'> => {
@@ -9401,6 +9409,13 @@ function hasPendingChatDelete(pending: PendingChatDelete): boolean {
   return readDeleteRecords(deleteRecordKey(pending)).some((entry) =>
     samePendingChatDelete(entry, pending),
   )
+}
+
+async function forgetUnclaimedChatDeletes(threadId: string): Promise<void> {
+  for (const job of readPendingChatDeletes()) {
+    if (job.threadId === threadId)
+      await recoverChatDelete(job.owner, async () => forgetPendingChatDelete(job))
+  }
 }
 
 function forgetPendingChatDelete(pending: PendingChatDelete): void {
