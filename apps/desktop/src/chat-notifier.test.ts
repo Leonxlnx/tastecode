@@ -4,7 +4,7 @@ import { ChatNotifier, requestWindowAttention, type ChatNotifierHost } from './c
 function setup(options: { away?: boolean; platform?: NodeJS.Platform } = {}) {
   let away = options.away ?? true
   const shown: Array<{ title: string; body: string; click: () => void; close: () => void }> = []
-  const window = { isDestroyed: () => false, flashFrame: vi.fn() }
+  const window = { isDestroyed: () => false, isVisible: vi.fn(() => true), flashFrame: vi.fn() }
   const dock = { bounce: vi.fn(() => 1) }
   const host = {
     requestAttention: () => requestWindowAttention(options.platform ?? 'win32', window, dock),
@@ -47,7 +47,6 @@ describe('ChatNotifier', () => {
     expect(window.flashFrame).not.toHaveBeenCalled()
     report([waiting('b', 'approval')]) // Same count, different chat
     report([waiting('b', 'approval'), waiting('c', 'input')])
-    report([])
     expect(window.flashFrame.mock.calls).toEqual([[true]])
     setAway(false)
     notifier.windowFocused()
@@ -57,8 +56,31 @@ describe('ChatNotifier', () => {
     expect(window.flashFrame.mock.calls).toEqual([[true], [false]])
   })
 
+  it.each(['win32', 'linux'] as const)('leaves a hidden %s window in the tray', (platform) => {
+    const { host, window } = setup({ platform })
+    window.isVisible.mockReturnValue(false)
+    expect(host.requestAttention()).toBeUndefined()
+    expect(window.flashFrame).not.toHaveBeenCalled()
+  })
+
+  it('stops flashing when the last waiting chat clears while away', () => {
+    const { notifier, window } = setup()
+    const report = (chats: ReturnType<typeof working>[]) =>
+      notifier.report({ mode: 'needs-you', chats })
+    report([])
+    report([waiting('a', 'input'), waiting('b', 'approval')])
+    report([waiting('a', 'failed'), waiting('b', 'approval')])
+    expect(window.flashFrame.mock.calls).toEqual([[true]])
+    report([waiting('a', 'failed')])
+    expect(window.flashFrame.mock.calls).toEqual([[true], [false]])
+    report([waiting('b', 'approval')])
+    report([])
+    expect(window.flashFrame.mock.calls).toEqual([[true], [false], [true], [false]])
+  })
+
   it('bounces the Dock once when a chat starts waiting', () => {
     const { notifier, dock, window } = setup({ platform: 'darwin' })
+    window.isVisible.mockReturnValue(false)
     const report = (chats: ReturnType<typeof working>[]) =>
       notifier.report({ mode: 'needs-you-or-finished', chats })
     report([working('a')])

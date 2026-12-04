@@ -8,10 +8,11 @@ import {
 /** A notification the OS is showing or keeps in its notification centre. */
 export type ShownNotification = { close: () => void }
 
-/** macOS bounces once and stops on activation. Windows and Linux flash until focus. */
+/** macOS requests one bounce. Windows and Linux can stop a visible window's flash. */
 export function requestWindowAttention(
   platform: NodeJS.Platform,
-  window: { isDestroyed(): boolean; flashFrame(on: boolean): void } | undefined,
+  window:
+    { isDestroyed(): boolean; isVisible(): boolean; flashFrame(on: boolean): void } | undefined,
   dock: { bounce(type: 'informational'): number } | undefined,
 ): (() => void) | undefined {
   if (!window || window.isDestroyed()) return
@@ -19,6 +20,7 @@ export function requestWindowAttention(
     dock?.bounce('informational')
     return
   }
+  if (!window.isVisible()) return
   window.flashFrame(true)
   return () => {
     if (!window.isDestroyed()) window.flashFrame(false)
@@ -62,11 +64,16 @@ export class ChatNotifier {
     if (!report) return
     const change = this.#attention.report(report, this.#host.isAway())
     for (const chatId of change.stale) this.#close(chatId)
-    if (report.mode === 'off') {
-      this.#closeAll()
+    if (report.mode === 'off') this.#closeAll()
+    if (change.requestAttention) {
+      this.#stopFlash ??= this.#host.requestAttention()
+    } else if (
+      this.#stopFlash &&
+      (report.mode === 'off' ||
+        !report.chats.some((chat) => chat.state === 'approval' || chat.state === 'input'))
+    ) {
       this.#stopFlashing()
     }
-    if (change.requestAttention) this.#stopFlash ??= this.#host.requestAttention()
     for (const notification of change.notify) this.#show(notification)
     this.#setBadge(change.badge)
   }
