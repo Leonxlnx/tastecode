@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ProviderId, SessionSearchResult } from '@harness/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { TestTransport } from '../test-transport.js'
+import { TestTransport, type TestRequestResolver } from '../test-transport.js'
 import { SessionSearch } from './SessionSearch.js'
 
 const RESULT: SessionSearchResult = {
@@ -332,6 +332,120 @@ describe('cross-session search', () => {
     )
     fireEvent.click(screen.getByRole('combobox', { name: 'Project' }))
     expect(screen.getByRole('option', { name: 'New project' })).toBeTruthy()
+  })
+
+  describe('a page holding only chats that wait for Undo', () => {
+    const library = [
+      {
+        path: 'D:\\repo',
+        name: 'TasteCode',
+        sessions: [
+          { id: 'queued', title: 'Queued for deletion', provider: 'codex' as const, createdAt: 1 },
+          { id: 'kept', title: 'Kept chat', provider: 'codex' as const, createdAt: 2 },
+        ],
+      },
+    ]
+    const hit = (threadId: string, index: number): SessionSearchResult => ({
+      ...RESULT,
+      threadId,
+      threadTitle: threadId === 'kept' ? 'Kept chat' : 'Queued for deletion',
+      turnId: `turn-${threadId}-${index}`,
+    })
+    const hiddenPage = Array.from({ length: 20 }, (_, index) => hit('queued', index))
+    const open = (request: TestRequestResolver, hiddenThreadIds = ['queued']) => {
+      render(
+        <SessionSearch
+          transport={new TestTransport(request)}
+          projects={library}
+          hiddenThreadIds={hiddenThreadIds}
+          onSelect={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      )
+      fireEvent.change(screen.getByLabelText('Search every chat'), { target: { value: 'needle' } })
+    }
+    const quiet = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 150)))
+
+    it('reads on to the first chat that shows instead of reporting no matches', async () => {
+      let finish!: (page: { results: SessionSearchResult[]; nextCursor: null }) => void
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce({ results: hiddenPage, nextCursor: 'second' })
+        .mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+      open(request)
+
+      await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+      expect(request).toHaveBeenLastCalledWith('search.sessions', {
+        query: 'needle',
+        cursor: 'second',
+        limit: 100,
+      })
+      expect(screen.queryByText('No matches found.')).toBeNull()
+      await act(async () =>
+        finish({ results: [hit('queued', 20), hit('kept', 0)], nextCursor: null }),
+      )
+
+      expect(screen.getAllByRole('option').map((row) => row.getAttribute('aria-label'))).toEqual([
+        'Kept chat, TasteCode, Codex',
+      ])
+      expect(screen.queryByText('No matches found.')).toBeNull()
+      expect(screen.getByText('1 shown')).toBeTruthy()
+      await quiet()
+      expect(request).toHaveBeenCalledTimes(2)
+    })
+
+    it('reports no matches once every page is read and none of it shows', async () => {
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce({ results: hiddenPage, nextCursor: 'second' })
+        .mockResolvedValueOnce({ results: hiddenPage.slice(0, 3), nextCursor: 'third' })
+        .mockResolvedValueOnce({ results: hiddenPage.slice(3, 5), nextCursor: null })
+      open(request)
+
+      expect((await screen.findByText('No matches found.')).getAttribute('role')).toBe('status')
+      expect(request).toHaveBeenCalledTimes(3)
+      expect(screen.queryByRole('button', { name: 'Load more results' })).toBeNull()
+    })
+
+    it('stops at a failed page and at a cursor the server repeats', async () => {
+      const failing = vi
+        .fn()
+        .mockResolvedValueOnce({ results: hiddenPage, nextCursor: 'second' })
+        .mockRejectedValueOnce(new Error('Search is busy'))
+      open(failing)
+      expect((await screen.findByRole('alert')).textContent).toContain('Search is busy')
+      await quiet()
+      expect(failing).toHaveBeenCalledTimes(2)
+      expect(screen.queryByText('No matches found.')).toBeNull()
+      cleanup()
+
+      const repeating = vi.fn().mockResolvedValue({ results: hiddenPage, nextCursor: 'second' })
+      open(repeating)
+      await waitFor(() => expect(repeating).toHaveBeenCalledTimes(2))
+      await quiet()
+      expect(repeating).toHaveBeenCalledTimes(2)
+      expect(screen.queryByText('No matches found.')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Load more results' })).toBeTruthy()
+    })
+
+    it('leaves later pages to the reader when a row already shows', async () => {
+      const mixed = vi
+        .fn()
+        .mockResolvedValue({ results: [...hiddenPage, hit('kept', 0)], nextCursor: 'second' })
+      open(mixed)
+      await screen.findByRole('option', { name: /^Kept chat,/ })
+      await quiet()
+      expect(mixed).toHaveBeenCalledTimes(1)
+      expect(screen.getByText('1+ shown')).toBeTruthy()
+      cleanup()
+
+      // Nothing hidden and nothing found: the plain empty answer, with no further request.
+      const empty = vi.fn().mockResolvedValue({ results: [], nextCursor: null })
+      open(empty, [])
+      await screen.findByText('No matches found.')
+      await quiet()
+      expect(empty).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('contains forward and reverse Tab navigation inside the modal', () => {

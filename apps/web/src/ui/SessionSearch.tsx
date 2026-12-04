@@ -264,6 +264,7 @@ function SessionSearchComponent(props: {
 
   useEffect(() => {
     const current = ++revision.current
+    readOnFrom.current = undefined
     setError(undefined)
     setLoadingMore(false)
     if (!term || !searchable) {
@@ -341,7 +342,7 @@ function SessionSearchComponent(props: {
       ?.scrollIntoView?.({ block: 'nearest' })
   }, [displayResults.length, selected])
 
-  const loadMore = async () => {
+  const loadMore = async (limit = 20) => {
     if (!nextCursor || loadingMore || searching) return
     const libraryAtRequest = library
     const current = revision.current
@@ -351,7 +352,7 @@ function SessionSearchComponent(props: {
       const page = await props.transport.request('search.sessions', {
         query: term,
         cursor: nextCursor,
-        limit: 20,
+        limit,
         ...(projectPath ? { projectPath } : {}),
         ...(provider || undefined ? { provider: provider || undefined } : {}),
       })
@@ -374,6 +375,20 @@ function SessionSearchComponent(props: {
       if (revision.current === current) setLoadingMore(false)
     }
   }
+
+  // A page can hold nothing but chats that wait for Undo. More results follow it, so nothing
+  // is claimed about them yet: the next pages are read until a row shows or the results end.
+  // Each cursor is read on from once, so a server repeating a cursor cannot loop.
+  const readOnFrom = useRef<string | undefined>(undefined)
+  const readOn = useRef(loadMore)
+  readOn.current = loadMore
+  const nothingShown = displayResults.length === 0
+  useEffect(() => {
+    if (!nothingShown || !nextCursor || searching || loadingMore || error) return
+    if (readOnFrom.current === nextCursor) return
+    readOnFrom.current = nextCursor
+    void readOn.current(100)
+  }, [nothingShown, nextCursor, searching, loadingMore, error])
 
   const choose = (result: DisplaySearchResult | undefined) => {
     if (!result) return
@@ -553,7 +568,7 @@ function SessionSearchComponent(props: {
                 )
               })}
               {searching && displayResults.length === 0 ? <SessionSearchSkeleton /> : null}
-              {!searching && !error && displayResults.length === 0 ? (
+              {!searching && !loadingMore && !error && !nextCursor && nothingShown ? (
                 <p className="command-palette__empty" role="status">
                   No matches found.
                 </p>
