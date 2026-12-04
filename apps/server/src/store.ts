@@ -4858,27 +4858,6 @@ export class Store {
 
     let today = emptyUsage()
     {
-      // Seed each thread with its last running total before the window, so a
-      // running-total provider's first in-window increment is a diff, not the
-      // whole session so far. A context reading can follow the total, so it
-      // must not be the seed. The LIKE prefilter matches the serialized flag;
-      // the parse below still decides.
-      const previous = new Map<string, UsageTotal>()
-      const seeds = sqliteRows<ThreadPayloadRow>(
-        this.#db.prepare(
-          `SELECT thread_id, payload FROM (
-             SELECT thread_id, payload,
-               ROW_NUMBER() OVER (PARTITION BY thread_id ORDER BY at DESC, event_seq DESC) AS position
-             FROM usage_events WHERE at < ? AND payload LIKE '%"cumulative":true%'
-           ) WHERE position = 1`,
-        ),
-        since,
-      )
-      for (const seed of seeds) {
-        const usage = parseUsage(seed.payload, seed.thread_id)
-        if (usage?.cumulative) previous.set(seed.thread_id, usage.total)
-      }
-
       const rows = sqliteRows<ThreadPayloadRow & { provider: string }>(
         this.#db.prepare(
           `SELECT u.thread_id, u.payload, t.provider
@@ -4888,16 +4867,52 @@ export class Store {
         ),
         since,
       )
+      const samples: Array<{ threadId: string; sample: UsageSample }> = []
+      const runningTotals = new Set<string>()
       for (const row of rows) {
         const provider = toProviderId(row.provider)
         if (provider !== undefined && !counted(provider)) continue
         const sample = parseUsage(row.payload, row.thread_id)
         if (!sample) continue
+        samples.push({ threadId: row.thread_id, sample })
+        if (sample.cumulative) runningTotals.add(row.thread_id)
+      }
+
+      // Seed each thread with its last running total before the window, so a
+      // running-total provider's first in-window increment is a diff, not the
+      // whole session so far. A context reading can follow the total, so it
+      // must not be the seed. The LIKE prefilter matches the serialized flag;
+      // the parse below still decides. Only a thread with a running total in
+      // the window uses its seed, and `+at` keeps SQLite on the thread index
+      // rather than walking every older row of the library by time.
+      const previous = new Map<string, UsageTotal>()
+      const seeds =
+        runningTotals.size === 0
+          ? []
+          : sqliteRows<ThreadPayloadRow>(
+              this.#db.prepare(
+                `SELECT thread_id, payload FROM (
+                   SELECT thread_id, payload,
+                     ROW_NUMBER() OVER (PARTITION BY thread_id ORDER BY at DESC, event_seq DESC) AS position
+                   FROM usage_events
+                   WHERE thread_id IN (SELECT value FROM json_each(?))
+                     AND +at < ? AND payload LIKE '%"cumulative":true%'
+                 ) WHERE position = 1`,
+              ),
+              JSON.stringify([...runningTotals]),
+              since,
+            )
+      for (const seed of seeds) {
+        const usage = parseUsage(seed.payload, seed.thread_id)
+        if (usage?.cumulative) previous.set(seed.thread_id, usage.total)
+      }
+
+      for (const { threadId, sample } of samples) {
         const current = sample.total
         const increment = sample.cumulative
-          ? usageIncrement(current, previous.get(row.thread_id))
+          ? usageIncrement(current, previous.get(threadId))
           : current
-        if (sample.cumulative) previous.set(row.thread_id, current)
+        if (sample.cumulative) previous.set(threadId, current)
         today = addUsage(today, increment)
       }
     }

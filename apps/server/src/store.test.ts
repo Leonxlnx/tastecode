@@ -3145,6 +3145,51 @@ describe('usage totals', () => {
     }
   })
 
+  it('seeds the day only for threads with a running total today', () => {
+    vi.useFakeTimers()
+    const statement = Object.getPrototypeOf(new DatabaseSync(':memory:').prepare('SELECT 1')) as {
+      all: () => unknown[]
+    }
+    const all = vi.spyOn(statement, 'all')
+    try {
+      store.addProject('/repo')
+      for (const id of ['one', 'two', 'idle'])
+        store.addThread({ id, projectPath: '/repo', provider: 'codex', title: id })
+      store.addThread({ id: 'claude', projectPath: '/repo', provider: 'claude-code', title: 'C' })
+      vi.setSystemTime(new Date('2026-07-30T22:00:00'))
+      store.append('idle', usage(500, undefined, true))
+      store.append('one', usage(100, undefined, true))
+      store.append('two', usage(30, undefined, true))
+      vi.setSystemTime(new Date('2026-07-30T23:50:00'))
+      store.append('one', usage(120, undefined, true))
+      store.append('idle', usage(700, undefined, true))
+      // Two at the same moment: the later one is the running total.
+      store.append('two', usage(40, undefined, true))
+      store.append('two', usage(45, undefined, true))
+      store.append('claude', usage(5))
+      vi.setSystemTime(new Date('2026-07-31T00:10:00'))
+      store.append('one', usage(160, undefined, true))
+      store.append('two', usage(60, undefined, true))
+      store.append('claude', usage(25))
+      all.mockClear()
+
+      expect(store.usageSummary('one', new Date('2026-07-31T00:00:00').getTime())).toEqual({
+        session: expect.objectContaining({ totalTokens: 160 }),
+        today: expect.objectContaining({ totalTokens: 40 + 15 + 25 }),
+      })
+      const seeds = all.mock.contexts.flatMap((context, index) =>
+        (context as { sourceSQL: string }).sourceSQL.includes('ROW_NUMBER')
+          ? (all.mock.results[index]!.value as unknown[])
+          : [],
+      )
+      // The idle chat's older running total is never needed for today's sum.
+      expect(seeds).toHaveLength(2)
+    } finally {
+      all.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
   it('adds per-turn Claude usage and provider-reported cost', () => {
     store.addProject('/repo')
     store.addThread({ id: 'one', projectPath: '/repo', provider: 'claude-code', title: 'One' })
