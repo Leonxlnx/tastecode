@@ -91,6 +91,22 @@ export const STATIC_SETTINGS: SettingsSearchEntry[] = [
     title: 'Profile identity',
     keywords: 'name avatar photo picture',
   },
+  {
+    id: 'taste-profile',
+    section: 'profile',
+    title: 'Use taste profile',
+    description:
+      'What agents know about you and how you like things, and the facts they saved. Every chat reads it.',
+    keywords: 'taste memory remember learned facts about you preferences design style',
+  },
+  {
+    id: 'taste-project',
+    section: 'profile',
+    title: 'Project design',
+    description:
+      'A project’s brand, palette, type, components and things to avoid. Only chats in that project read it.',
+    keywords: 'taste design notes brand palette colours colors fonts typography components',
+  },
   { id: 'theme', section: 'appearance', title: 'Theme', keywords: 'dark mode light system' },
   {
     id: 'font-smoothing',
