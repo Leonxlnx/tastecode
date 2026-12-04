@@ -690,3 +690,38 @@ it('removes every table that names a chat, in the hide or in a step', () => {
   const covered = new Set([...THREAD_ROW_TABLES, ...THREAD_DELETE_STEP_TABLES])
   expect(naming.filter((table) => !covered.has(table))).toEqual([])
 })
+
+it('rebuilds a missing usage index around a delete that a quit interrupted', () => {
+  const root = folder()
+  const location = path.join(root, 'tastecode.db')
+  const store = new Store(location)
+  store.addProject(root)
+  for (const id of ['live', 'gone']) {
+    store.addThread({ id, projectPath: root, provider: 'codex', title: id })
+    for (const event of turn(id, 1)) store.append(id, event)
+  }
+  // Marked and its chat row gone, but its events still on disk when the app quits.
+  store.beginThreadDelete('gone')
+  store.close()
+  const raw = new DatabaseSync(location)
+  try {
+    raw.prepare('DELETE FROM schema_migrations WHERE name = ?').run('usage_events_v1')
+  } finally {
+    raw.close()
+  }
+
+  const reopened = new Store(location)
+  reopened.close()
+
+  const check = new DatabaseSync(location)
+  try {
+    expect(check.prepare('SELECT thread_id FROM usage_events').all()).toEqual([
+      { thread_id: 'live' },
+    ])
+    expect(
+      check.prepare(`SELECT name FROM schema_migrations WHERE name = 'usage_events_v1'`).all(),
+    ).toEqual([{ name: 'usage_events_v1' }])
+  } finally {
+    check.close()
+  }
+})

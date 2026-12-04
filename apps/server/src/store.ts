@@ -389,6 +389,9 @@ const OPTIONAL_INDEXES = [
   'subagent_runs_by_thread ON subagent_runs (thread_id) WHERE thread_id IS NOT NULL',
 ]
 
+/** Events read per query while derived indexes are rebuilt. */
+const REBUILD_BATCH = 5000
+
 const SESSION_SEARCH_TABLE = `
 CREATE VIRTUAL TABLE IF NOT EXISTS session_search USING fts5 (
   thread_id UNINDEXED,
@@ -4650,6 +4653,7 @@ export class Store {
     const saveMigration = this.#db.prepare(
       `INSERT OR REPLACE INTO schema_migrations (name) VALUES (?)`,
     )
+    let staged = false
     this.#db.exec('BEGIN IMMEDIATE')
     try {
       // Deleting every full-text row first tokenizes all of them again to
@@ -4662,20 +4666,31 @@ export class Store {
       if (rebuild.recovery) {
         this.#db.exec(`DELETE FROM recovery_lifecycles; DELETE FROM recovery_errors`)
       }
-      // Retired imported copies stay out of every index. Collected once: as a
-      // subquery of the batch below, provider_history_events was scanned again
-      // for every batch. Nothing in this transaction changes which are retired.
-      this.#db.exec(`CREATE TEMP TABLE rebuild_inactive_events (seq INTEGER PRIMARY KEY);
-        INSERT OR IGNORE INTO rebuild_inactive_events
-          SELECT event_seq FROM provider_history_events WHERE active = 0`)
-      const batch = this.#db.prepare(
-        `SELECT seq, thread_id, at, payload FROM events
-         WHERE seq > ?
-           AND json_extract(CASE WHEN json_valid(payload) THEN payload END, '$.type') IN (${placeholders})
-           AND seq NOT IN (SELECT seq FROM rebuild_inactive_events)
-           ${deleted}
-         ORDER BY seq LIMIT 5000`,
-      )
+      // Retired imported copies stay out of every index. The first batch reads them
+      // as a subquery, which costs nothing when no event matches. If more batches
+      // follow, they are copied once into a temporary table keyed by sequence:
+      // as a subquery, provider_history_events was scanned again for every batch.
+      // Nothing in this transaction changes which are retired.
+      const read = (inactive: string) =>
+        this.#db.prepare(
+          `SELECT seq, thread_id, at, payload FROM events
+           WHERE seq > ?
+             AND json_extract(CASE WHEN json_valid(payload) THEN payload END, '$.type') IN (${placeholders})
+             AND seq NOT IN (${inactive})
+             ${deleted}
+           ORDER BY seq LIMIT ${REBUILD_BATCH}`,
+        )
+      let batch = read('SELECT event_seq FROM provider_history_events WHERE active = 0')
+      const stageInactive = () => {
+        // Only integer keys can equal an event sequence, and only they fit a rowid.
+        // A malformed key another writer left is skipped, as the subquery skips it.
+        this.#db.exec(`CREATE TEMP TABLE rebuild_inactive_events (seq INTEGER PRIMARY KEY);
+          INSERT OR IGNORE INTO rebuild_inactive_events
+            SELECT event_seq FROM provider_history_events
+            WHERE active = 0 AND typeof(event_seq) = 'integer'`)
+        staged = true
+        return read('SELECT seq FROM rebuild_inactive_events')
+      }
 
       let cursor = 0
       for (;;) {
@@ -4711,6 +4726,8 @@ export class Store {
           }
         }
         cursor = Number(rows.at(-1)?.seq ?? cursor)
+        if (rows.length < REBUILD_BATCH) break
+        if (!staged) batch = stageInactive()
       }
 
       if (rebuild.search) {
@@ -4727,7 +4744,7 @@ export class Store {
       this.#db.exec('ROLLBACK')
       throw error
     } finally {
-      this.#db.exec('DROP TABLE IF EXISTS temp.rebuild_inactive_events')
+      if (staged) this.#db.exec('DROP TABLE IF EXISTS temp.rebuild_inactive_events')
     }
   }
 

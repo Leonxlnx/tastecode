@@ -403,31 +403,112 @@ describe('rebuilding derived indexes', () => {
     return location
   }
 
-  it('leaves retired imported copies out without rescanning them per batch', () => {
-    const location = retire()
+  /** Spies on the rebuild while a store opens: temp tables built and plans of its batch reads. */
+  function openWatched(location: string) {
     const plans: string[] = []
-    const original = DatabaseSync.prototype.prepare
-    const prepare = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+    const staged: string[] = []
+    const prepare = DatabaseSync.prototype.prepare
+    const exec = DatabaseSync.prototype.exec
+    const prepares = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
       this: InstanceType<typeof DatabaseSync>,
       sql: string,
     ) {
       if (/FROM events\s+WHERE seq > \?/.test(sql)) {
-        const plan = original.call(this, `EXPLAIN QUERY PLAN ${sql}`)
-        const rows = plan.all() as Array<{ detail: string }>
+        const rows = prepare.call(this, `EXPLAIN QUERY PLAN ${sql}`).all() as Array<{
+          detail: string
+        }>
         plans.push(rows.map((row) => row.detail).join('\n'))
       }
-      return original.call(this, sql)
+      return prepare.call(this, sql)
     })
-    let rebuilt: Store
+    const execs = vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (
+      this: InstanceType<typeof DatabaseSync>,
+      sql: string,
+    ) {
+      if (/CREATE TEMP TABLE/.test(sql)) staged.push(sql)
+      return exec.call(this, sql)
+    })
+    let opened: Store
     try {
-      rebuilt = new Store(location)
+      opened = new Store(location)
     } finally {
-      prepare.mockRestore()
+      prepares.mockRestore()
+      execs.mockRestore()
     }
-    stores.push(rebuilt)
+    stores.push(opened)
+    return { opened, plans, staged }
+  }
+
+  /** More usage events than one batch holds; every third one a retired imported copy. */
+  function manyUsageEvents(extraRetired: Array<string | number> = []) {
+    const { store, location } = setup()
+    store.close()
+    stores.splice(stores.indexOf(store), 1)
+    const raw = new DatabaseSync(location)
+    const kept: number[] = []
+    try {
+      raw.exec('PRAGMA foreign_keys = OFF')
+      raw.exec('BEGIN')
+      const event = raw.prepare(
+        `INSERT INTO events (thread_id, at, payload) VALUES ('thread', ?, ?)`,
+      )
+      const link = raw.prepare(
+        `INSERT INTO provider_history_events (thread_id, event_key, event_seq, active)
+         VALUES ('thread', ?, ?, ?)`,
+      )
+      for (let n = 0; n < 12_000; n += 1) {
+        const usage = { inputTokens: n, cachedInputTokens: 0, outputTokens: 1, reasoningTokens: 0 }
+        const payload = JSON.stringify({
+          type: 'usage.updated',
+          usage: { ...usage, totalTokens: n + 1 },
+        })
+        const seq = Number(event.run(n + 1, payload).lastInsertRowid)
+        if (n % 3 === 0) link.run(`retired-${n}`, seq, 0)
+        else kept.push(seq)
+      }
+      for (const key of extraRetired) link.run(`malformed-${key}`, key, 0)
+      raw.exec('COMMIT')
+      raw.prepare(`DELETE FROM schema_migrations WHERE name = ?`).run('usage_events_v1')
+    } finally {
+      raw.close()
+    }
+    const indexed = () => {
+      const db = new DatabaseSync(location)
+      try {
+        const rows = db.prepare('SELECT event_seq FROM usage_events ORDER BY event_seq').all()
+        const marker = db
+          .prepare(`SELECT 1 FROM schema_migrations WHERE name = 'usage_events_v1'`)
+          .get()
+        return { seqs: rows.map((row) => Number(row.event_seq)), marker: marker !== undefined }
+      } finally {
+        db.close()
+      }
+    }
+    return { location, kept, indexed }
+  }
+
+  it('reads a rebuild that fits one batch without staging retired events', () => {
+    const { opened, plans, staged } = openWatched(retire())
+    expect(staged).toEqual([])
     expect(plans).toHaveLength(1)
-    expect(plans[0]).not.toMatch(/provider_history_events/)
-    const found = (query: string) => rebuilt.searchSessions({ query }).results.length
+    const found = (query: string) => opened.searchSessions({ query }).results.length
     expect([found('retiredword'), found('visibleword'), found('localword')]).toEqual([0, 1, 1])
+  })
+
+  it('stages retired events once when the rebuild needs more batches', () => {
+    const { location, kept, indexed } = manyUsageEvents()
+    const { plans, staged } = openWatched(location)
+    expect(staged).toHaveLength(1)
+    // The first batch reads like before; the batches after it use the staged copy.
+    expect(plans).toHaveLength(2)
+    expect(plans[0]).toMatch(/provider_history_events/)
+    expect(plans[1]).not.toMatch(/provider_history_events/)
+    expect(indexed()).toEqual({ seqs: kept, marker: true })
+  })
+
+  it('rebuilds past a retired mapping whose key is not an event number', () => {
+    const { location, kept, indexed } = manyUsageEvents(['unlinked', 2.5])
+    openWatched(location)
+    expect(indexed()).toEqual({ seqs: kept, marker: true })
   })
 })
