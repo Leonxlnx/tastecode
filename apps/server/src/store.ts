@@ -3128,8 +3128,8 @@ export class Store {
       // The archive is flushed to disk while the transaction still holds the
       // selected state. A failed write cannot erase even one conversation.
       this.#writeHistoryArchive(archive, ids)
+      this.#deleteSearchRows(ids)
       for (const id of ids) {
-        this.#db.prepare('DELETE FROM session_search WHERE thread_id = ?').run(id)
         for (const table of [
           'events',
           'checkpoints',
