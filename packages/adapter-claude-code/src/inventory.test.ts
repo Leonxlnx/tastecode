@@ -165,6 +165,7 @@ describe('Claude Code MCP servers', () => {
       enabled: true,
       auth: { status: 'not_required' },
       startup: { state: 'ready' },
+      removable: false,
       tools: [
         { name: 'search_docs', inputSchema: {} },
         { name: 'write_page', inputSchema: {} },
@@ -207,6 +208,47 @@ describe('Claude Code MCP servers', () => {
     })
   })
 
+  it('marks the servers Claude signs in to and the ones it can remove', () => {
+    const http = { name: 'docs', config: { type: 'http' as const, url: 'https://docs.test/mcp' } }
+    const user = mapClaudeMcpServer({ ...http, status: 'connected', scope: 'user' })
+    expect([user.oauth, user.removable]).toEqual([true, true])
+    expect(mapClaudeMcpServer({ ...http, status: 'connected', scope: 'project' }).removable).toBe(
+      true,
+    )
+    expect(mapClaudeMcpServer({ ...http, status: 'connected', scope: 'local' }).removable).toBe(
+      true,
+    )
+    for (const scope of ['managed', 'claudeai', 'dynamic', undefined]) {
+      expect(mapClaudeMcpServer({ ...http, status: 'connected', scope }).removable).toBe(false)
+    }
+    const sse = mapClaudeMcpServer({
+      name: 'events',
+      status: 'needs-auth',
+      scope: 'user',
+      config: { type: 'sse', url: 'https://events.test/sse' },
+    })
+    expect(sse.oauth).toBe(true)
+    const stdio = mapClaudeMcpServer({
+      name: 'files',
+      status: 'connected',
+      scope: 'user',
+      config: { type: 'stdio', command: 'files-mcp' },
+    })
+    expect(stdio.oauth).toBeUndefined()
+    // A connector signs in on claude.ai, and a plugin's server belongs to the plugin.
+    const connector = mapClaudeMcpServer({
+      name: 'claude.ai Gmail',
+      status: 'needs-auth',
+      scope: 'claudeai',
+      config: { type: 'claudeai-proxy', url: 'https://mcp-proxy.test/x', id: 'mcpsrv_1' },
+    })
+    expect([connector.oauth, connector.removable]).toEqual([false, false])
+    expect(
+      mapClaudeMcpServer({ ...http, name: 'plugin:acme:docs', status: 'connected', scope: 'user' })
+        .removable,
+    ).toBe(false)
+  })
+
   it('keeps one row per name', () => {
     const servers = mapClaudeMcpServers([
       { name: 'docs', status: 'connected' },
@@ -215,16 +257,19 @@ describe('Claude Code MCP servers', () => {
     expect(servers.map((server) => server.startup)).toEqual([{ state: 'ready' }])
   })
 
-  it('declares inherited servers read-only', () => {
+  it('manages inherited servers the way Claude does, without hiding one per project', () => {
     expect(McpCapabilitiesSchema.parse(CLAUDE_MCP_CAPABILITIES)).toEqual({
       inventory: true,
       add: true,
       update: true,
       remove: true,
       reload: false,
-      startOAuth: false,
+      startOAuth: true,
       cancelOAuth: false,
       hideInherited: false,
+      signOut: true,
+      reconnect: true,
+      removeInherited: true,
     })
   })
 })

@@ -138,6 +138,25 @@ function sourceLabel(scope: string | undefined, plugin: string | undefined): str
   }
 }
 
+/**
+ * The scopes `claude mcp remove` edits: the user's settings, the project's
+ * `.mcp.json` and the local project settings. Plugins, claude.ai connectors,
+ * managed servers and the ones TasteCode passes in are not Claude's to remove.
+ */
+const REMOVABLE_SCOPES = new Set(['user', 'project', 'local'])
+
+/**
+ * `mcp_authenticate` signs in to HTTP and SSE servers and waits for the
+ * browser's redirect. A claude.ai connector is connected on claude.ai and
+ * loads only in sessions that start after it, so there is nothing to wait for.
+ */
+function oauthHint(status: McpServerStatus) {
+  const type = status.config?.type
+  if (type === 'http' || type === 'sse') return { oauth: true }
+  if (type === 'claudeai-proxy') return { oauth: false }
+  return {}
+}
+
 function startup(status: McpServerStatus, redact: (text: string) => string): McpStartupStatus {
   switch (status.status) {
     case 'connected':
@@ -183,6 +202,9 @@ export function mapClaudeMcpServer(
         ? { status: 'sign_in_required', method: 'oauth' }
         : { status: 'not_required' },
     startup: startup(status, redact),
+    // The status list says only whether a sign-in is missing, not whether one is stored.
+    ...oauthHint(status),
+    removable: !plugin && REMOVABLE_SCOPES.has(status.scope ?? ''),
     // The status list carries no input schemas.
     tools: (status.tools ?? []).flatMap((tool) =>
       typeof tool.name === 'string' && tool.name
