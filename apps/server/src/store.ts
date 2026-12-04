@@ -3661,9 +3661,10 @@ export class Store {
       this.#db.exec('COMMIT')
       return result
     } catch (error) {
-      this.#db.exec('ROLLBACK')
       // A rolled-back delta took its index rows with it.
       this.#historyDeltaRuns.clear()
+      // SQLite may have rolled the transaction back itself (a full disk, an I/O error).
+      if (this.#db.isTransaction) this.#db.exec('ROLLBACK')
       throw error
     }
   }
@@ -3793,13 +3794,13 @@ export class Store {
       this.#db.exec('COMMIT')
       return recovered
     } catch (error) {
-      this.#db.exec('ROLLBACK')
       // The append/touch calls above also wrote to in-memory caches and the
       // search revision; a database rollback does not undo those.
+      this.#historyDeltaRuns.clear()
+      if (this.#db.isTransaction) this.#db.exec('ROLLBACK')
       this.#threadCache.clear()
       this.#invalidateSidebarThreads()
       this.#searchRevision += 1
-      this.#historyDeltaRuns.clear()
       throw error
     }
   }

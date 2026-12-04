@@ -24,6 +24,17 @@ function newStore(location = ':memory:'): Store {
   return store
 }
 
+/** A store and its own connection, for triggers only that connection sees. */
+function storeWithHandle(location: string) {
+  const exec = vi.spyOn(DatabaseSync.prototype, 'exec')
+  try {
+    const store = newStore(location)
+    return { store, db: exec.mock.contexts[0] as DatabaseSync }
+  } finally {
+    exec.mockRestore()
+  }
+}
+
 function fileLocation(): string {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'harness-history-tail-'))
   directories.push(directory)
@@ -580,6 +591,49 @@ describe('the history index', () => {
       ]),
     )
     store.close()
+  })
+
+  it('indexes interleaved items again after SQLite rolled a window back by itself', () => {
+    const location = fileLocation()
+    const { store, db } = storeWithHandle(location)
+    const turn = store.append(THREAD, started('turn'))
+    const delta = (itemId: string): DomainEvent => ({
+      type: 'item.delta',
+      turnId: 'turn',
+      itemId,
+      textDelta: itemId,
+    })
+    // SQLite rolls a whole transaction back itself on a full disk or an I/O error.
+    db.exec(
+      `CREATE TEMP TRIGGER fail_window BEFORE INSERT ON main.usage_events
+       BEGIN SELECT RAISE(ROLLBACK, 'database or disk is full'); END`,
+    )
+    expect(() =>
+      store.appendBatchWithSerializedEvents(
+        [delta('a'), delta('b'), usage(1)].map((event) => ({ threadId: THREAD, event })),
+      ),
+    ).toThrow('database or disk is full')
+    db.exec('DROP TRIGGER fail_window')
+    const a = store.append(THREAD, delta('a'))
+    const b = store.append(THREAD, delta('b'))
+    const indexed = (reader: Store) => ({
+      rows: reader.history(THREAD).map(({ seq }) => seq),
+      keys: reader.historyKeyFirstSeqs(THREAD, ['t:turn', 'i:a', 'i:b']),
+    })
+    const expected = {
+      rows: [turn, a, b],
+      keys: new Map([
+        ['t:turn', turn],
+        ['i:a', a],
+        ['i:b', b],
+      ]),
+    }
+
+    expect(indexed(store)).toEqual(expected)
+    store.close()
+    const reopened = new Store(location)
+    expect(indexed(reopened)).toEqual(expected)
+    reopened.close()
   })
 
   it('indexes the next deltas of interleaved items after a rolled back window', () => {
