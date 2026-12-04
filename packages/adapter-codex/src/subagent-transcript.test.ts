@@ -1,10 +1,26 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import {
+  appendFile,
+  mkdtemp,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ItemSchema, type Item, type ProviderHistorySession } from '@harness/contracts'
 import { createCodexHistorySource } from './history.js'
+
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>()
+  return { ...fs, createReadStream: vi.fn(fs.createReadStream) }
+})
 
 // Shapes from a codex 0.166 multi-agent v2 rollout of a spawned subagent, texts replaced:
 // its own session_meta, then a copy of the parent's, the parent's history up to the spawn,
@@ -280,6 +296,91 @@ describe('a Codex subagent’s own transcript', () => {
     const second = await transcript(root)
     expect(second.slice(0, first.length)).toEqual(first)
     expect(second.at(-1)).toMatchObject({ role: 'user', text: 'Now the second line.' })
+  })
+
+  it('reuses child parser state only after verifying the complete previous prefix', async () => {
+    const inherited = Array.from({ length: 256 }, () =>
+      line(1, 'event_msg', {
+        type: 'agent_message',
+        message: 'discard-parent-marker' + 'p'.repeat(256),
+      }),
+    )
+    const seed = [rollout()[0], ...inherited, ...rollout().slice(6)]
+    const { root, file } = await home(seed)
+    const source = () => transcript(root)
+    const original = await source()
+    const reads = vi.mocked(createReadStream).mockClear()
+    const parse = vi.spyOn(JSON, 'parse')
+    let fileBytes = 0
+    let repeats = 0
+    try {
+      for (let i = 0; i < 4; i++) {
+        await appendFile(
+          file,
+          JSON.stringify({
+            type: 'event_msg',
+            payload: { type: 'agent_message', message: 'child-' + i },
+          }) + '\r\n',
+        )
+        fileBytes += (await stat(file)).size
+        expect((await source()).at(-1)?.text).toBe('child-' + i)
+      }
+      repeats = parse.mock.calls.filter(([text]) => text.includes('discard-parent-marker')).length
+    } finally {
+      parse.mockRestore()
+    }
+    const readBytes = reads.mock.results.reduce(
+      (sum, result) => sum + (result.type === 'return' ? result.value.bytesRead : 0),
+      0,
+    )
+    expect(
+      repeats,
+      `four polls delivered ${readBytes} bytes for ${fileBytes} total snapshot bytes`,
+    ).toBe(0)
+    expect(readBytes).toBe(fileBytes)
+
+    const last = JSON.stringify(
+      line(400, 'event_msg', { type: 'agent_message', message: 'torn €' }),
+    )
+    const bytes = Buffer.from(last)
+    const split = bytes.indexOf(Buffer.from('€')) + 1
+    await appendFile(file, bytes.subarray(0, split))
+    expect((await source()).at(-1)?.text).toBe('child-3')
+    await appendFile(file, bytes.subarray(split))
+    expect((await source()).at(-1)?.text).toBe('torn €')
+    await appendFile(file, '\r\n')
+    const compareCold = async () => {
+      const cold = await home([])
+      await writeFile(cold.file, await readFile(file))
+      expect(await source()).toEqual(await transcript(cold.root))
+    }
+    await compareCold()
+    // Both the head and the old seam can survive a rewrite from zero. Make an inherited
+    // item eligible by changing its explicit ordinal deep inside those matching bytes.
+    const all = await readFile(file, 'utf8')
+    const target = all.indexOf('"ordinal":1', 8192)
+    const changed = all.slice(0, target) + all.slice(target).replace('"ordinal":1', '"ordinal":9')
+    await writeFile(file, changed + last + '\n')
+    await compareCold()
+    expect((await source()).some((item) => item.text?.includes('discard-parent-marker'))).toBe(true)
+    const replacement = await home(rollout({ type: 'input_text', text: 'replacement prompt' }))
+    await rename(replacement.file, file)
+    await compareCold()
+    expect((await source())[0]?.text).not.toBe(original[0]?.text)
+    await writeFile(file, '{}\n')
+    expect(await source()).toEqual([])
+  })
+
+  it('detects a same-size replacement with the same modification time', async () => {
+    const first = await home(rollout({ type: 'input_text', text: 'first!' }))
+    const second = await home(rollout({ type: 'input_text', text: 'second' }))
+    const fixed = new Date(at)
+    await utimes(first.file, fixed, fixed)
+    await utimes(second.file, fixed, fixed)
+    expect((await stat(first.file)).size).toBe((await stat(second.file)).size)
+    expect((await transcript(first.root))[0]?.text).toBe('first!')
+    await rename(second.file, first.file)
+    expect((await transcript(first.root))[0]?.text).toBe('second')
   })
 
   it('replaces a screenshot’s inline data with a short note', async () => {

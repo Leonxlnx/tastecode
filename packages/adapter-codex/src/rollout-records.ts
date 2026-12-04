@@ -41,8 +41,27 @@ export async function transcriptRecords(
   localTurnIds?: ReadonlySet<string>,
 ): Promise<Array<{ index: number; record: JsonObject }>> {
   const records: Array<{ index: number; record: JsonObject }> = []
+  try {
+    await scanTranscriptRecords(file, localTurnIds, 0, (index, record) =>
+      records.push({ index, record }),
+    )
+  } catch {
+    /* Missing and concurrently removed history files are normal. */
+  }
+  return records
+}
+
+type ScanRange = { start: number; end: number; observe: (chunk: Buffer) => void }
+
+/** Read a snapshot ending at an inclusive byte offset, starting at a complete record boundary. */
+export async function scanTranscriptRecords(
+  file: string,
+  localTurnIds: ReadonlySet<string> | undefined,
+  index: number,
+  visit: (index: number, record: JsonObject, length: number) => void,
+  range?: ScanRange,
+): Promise<number> {
   const turns = currentTurn(localTurnIds)
-  let index = 0
   const wanted = (prefix: string): boolean => {
     const match = RECORD_PREFIX.exec(prefix)
     if (!match) return true
@@ -56,17 +75,13 @@ export async function transcriptRecords(
     index += 1
     return false
   }
-  try {
-    for await (const line of rolloutLines(file, keep)) {
-      const record = parseRecord(line)
-      if (!record) continue
-      records.push({ index: index++, record })
-      turns.observe(record)
-    }
-  } catch {
-    /* Missing and concurrently removed history files are normal. */
+  for await (const line of rolloutLines(file, keep, range)) {
+    const record = parseRecord(line)
+    if (!record) continue
+    visit(index++, record, line.length)
+    turns.observe(record)
   }
-  return records
+  return index
 }
 
 /**
@@ -120,6 +135,7 @@ function currentTurn(localTurnIds: ReadonlySet<string> | undefined) {
 async function* rolloutLines(
   file: string,
   keep: (prefix: string) => boolean,
+  range?: ScanRange,
 ): AsyncGenerator<Buffer> {
   let parts: Buffer[] = []
   let length = 0
@@ -127,10 +143,14 @@ async function* rolloutLines(
   const decide = () => {
     kept = keep(Buffer.concat(parts, Math.min(length, PREFIX_BYTES)).toString('latin1'))
   }
-  const input = createReadStream(file, { highWaterMark: 1024 * 1024 })
+  const input = createReadStream(file, {
+    highWaterMark: 1024 * 1024,
+    ...(range && { start: range.start, end: range.end }),
+  })
   try {
     for await (const chunk of input) {
       if (!Buffer.isBuffer(chunk)) continue
+      range?.observe(chunk)
       let start = 0
       while (start < chunk.length) {
         const newline = chunk.indexOf(LINE_FEED, start)
