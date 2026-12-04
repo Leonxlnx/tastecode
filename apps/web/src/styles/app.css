@@ -2062,7 +2062,8 @@
   padding: 3px 5px;
   background: transparent;
   border: 0;
-  border-radius: var(--r-md);
+  /* Round like the prompt bar's own controls and the rows of the menus these open. */
+  border-radius: var(--r-pill);
   color: var(--text-2);
   cursor: pointer;
   font: inherit;
@@ -2074,7 +2075,7 @@
 }
 
 .menutrigger.shelf-control {
-  border-radius: var(--r-md);
+  border-radius: var(--r-pill);
 }
 
 .shelf-control--mode {
@@ -2694,7 +2695,7 @@
 .menu--compact {
   gap: 0;
   padding: 3px;
-  border-radius: var(--r-lg);
+  border-radius: var(--r-popup);
 }
 
 .menu--permissions {
@@ -2704,7 +2705,7 @@
 
 .menu--compact .menu__item {
   padding: 4px 7px;
-  border-radius: var(--r-md);
+  border-radius: var(--r-popup-item);
 }
 
 .menu--settings .menu__item {
@@ -2901,8 +2902,6 @@
 }
 
 .app-select__listbox {
-  --r-popup: var(--r-lg);
-
   position: fixed;
   z-index: 90;
   display: grid;
