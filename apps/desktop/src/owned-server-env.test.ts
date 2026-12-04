@@ -137,11 +137,8 @@ describe('packagedEditionReader', () => {
     expect(read).toHaveBeenCalledOnce()
   })
 
-  it('keeps the release answer for missing or malformed metadata, also read once', () => {
+  it('keeps the release answer for malformed metadata it could read, read once', () => {
     const reads = [
-      () => {
-        throw new Error('ENOENT: no such file')
-      },
       () => '{not json',
       () => 'null',
       () => JSON.stringify({ tastecodeEdition: 'nightly' }),
@@ -153,5 +150,29 @@ describe('packagedEditionReader', () => {
       expect([edition(), edition()]).toEqual(['release', 'release'])
       expect(read).toHaveBeenCalledOnce()
     }
+  })
+
+  it('answers release for a read that fails and reads again at the next use', () => {
+    let fail = true
+    const read = vi.fn(() => {
+      if (fail) {
+        fail = false
+        throw new Error('EIO: i/o error')
+      }
+      return JSON.stringify({ tastecodeEdition: 'dev' })
+    })
+    const edition = packagedEditionReader(read)
+    // The updater's read fails; the server environment and the preload still get dev.
+    expect([edition(), edition(), edition()]).toEqual(['release', 'dev', 'dev'])
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads again at every use while the file cannot be read', () => {
+    const read = vi.fn((): string => {
+      throw new Error('ENOENT: no such file')
+    })
+    const edition = packagedEditionReader(read)
+    expect([edition(), edition(), edition()]).toEqual(['release', 'release', 'release'])
+    expect(read).toHaveBeenCalledTimes(3)
   })
 })

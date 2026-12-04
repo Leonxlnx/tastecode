@@ -74,16 +74,24 @@ export function packagedEdition(packageJson: { tastecodeEdition?: unknown }): Bu
 }
 
 /**
- * Reads the packaged build's edition once. The package.json inside app.asar cannot
- * change while the app runs, and three startup steps ask for it before the first
- * window, so later calls reuse the first answer, the release fallback included.
+ * Reads the packaged build's edition once it could be read. The package.json inside
+ * app.asar cannot change while the app runs, and three startup steps ask for it
+ * before the first window, so the answer from its contents is kept, malformed
+ * contents' release included. A read that fails answers release for that use only
+ * and is tried again at the next, as each use read the file before.
  */
 export function packagedEditionReader(readPackageJson: () => string): () => BuildEdition {
   let edition: BuildEdition | undefined
   return () => {
     if (edition) return edition
+    let text: string
     try {
-      edition = packagedEdition(JSON.parse(readPackageJson()))
+      text = readPackageJson()
+    } catch {
+      return 'release'
+    }
+    try {
+      edition = packagedEdition(JSON.parse(text))
     } catch {
       edition = 'release'
     }
