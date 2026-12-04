@@ -2089,7 +2089,9 @@ export class Orchestrator {
   ): Promise<{ thread: Thread; session: AgentSession } | undefined> {
     if (!saved || !runtime.fork) return undefined
     try {
-      return await runtime.fork(workspacePath, saved, options)
+      return await runtime.fork(workspacePath, saved, options, (copy, previous) =>
+        this.#store.recordUsageLogCopy(copy, previous),
+      )
     } catch (error) {
       if (error instanceof StartupCleanupError) throw error
       this.#onLog(`[carry] the conversation goes as text instead: ${errorMessage(error)}`)

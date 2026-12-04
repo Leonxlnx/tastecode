@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   utimesSync,
@@ -20,7 +21,9 @@ import {
 } from '@harness/contracts'
 import { afterEach, describe, expect, it } from 'vitest'
 import { takeEdition } from './provider-edition.js'
-import type { StoredUsageEvent } from './store.js'
+import { copyCodexThread } from '../../../packages/adapter-codex/src/session-copy.js'
+import { copyClaudeSession } from '../../../packages/adapter-claude-code/src/session-copy.js'
+import { Store, type StoredUsageEvent } from './store.js'
 import {
   type CachedUsageFile,
   loadUsageCache,
@@ -1380,6 +1383,142 @@ describe('local usage history', () => {
 })
 
 describe('usage history of provider accounts', () => {
+  it('counts a moved Claude transcript once and assigns later usage to its new account', async () => {
+    const root = temporaryDirectory()
+    const sourceHome = path.join(root, 'first')
+    const targetHome = path.join(root, 'second')
+    const sourceId = '20eeed6d-2b47-4791-af24-d190603cca31'
+    const targetId = '8d333c4c-9f48-454f-9973-76f7f5a1a1e8'
+    const project = path.join(sourceHome, 'projects', 'example')
+    mkdirSync(project, { recursive: true })
+    const record = (sessionId: string, id: string, input: number) =>
+      claudeAssistantRecord({ sessionId, id, input, output: 0, model: 'claude-sonnet-4-5' })
+    writeJsonLines(path.join(project, `${sourceId}.jsonl`), [
+      record(sourceId, 'first', 100),
+      record(sourceId, 'second', 200),
+    ])
+    const store = new Store(':memory:')
+    const service = usageService({
+      cacheFile: path.join(root, 'usage.json'),
+      sourceRoots: { 'claude-code': path.dirname(project), codex: path.join(root, 'missing') },
+      // Stored turn events follow the chat's current account on a move.
+      harnessUsage: () => [
+        {
+          provider: 'claude-code',
+          threadId: 'moved',
+          accountId: 'work',
+          at: Date.parse('2026-08-08T10:00:00Z'),
+          usage: {
+            inputTokens: 300,
+            cachedInputTokens: 0,
+            outputTokens: 0,
+            reasoningTokens: 0,
+            totalTokens: 300,
+          },
+        },
+      ],
+      accountHomes: () => [{ provider: 'claude-code', accountId: 'work', home: targetHome }],
+      copyIndex: store,
+      now: () => new Date('2026-08-08T12:00:00Z'),
+    })
+    try {
+      const copy = await copyClaudeSession(
+        sourceId,
+        sourceHome,
+        { configDir: targetHome, sessionId: targetId, cwd: root },
+        (log) => store.recordUsageLogCopy(log),
+      )
+      expect(copy).toBeDefined()
+      expect((await settledHistory(service, '7d')).totals.processedTokens).toBe(300)
+      appendFileSync(
+        copy!,
+        `${JSON.stringify(record(targetId, 'second', 220))}\n${JSON.stringify(record(targetId, 'third', 50))}\n`,
+      )
+      expect((await settledHistory(service, '7d', true)).totals.processedTokens).toBe(370)
+      expect(
+        (await service.history('7d', false, { provider: 'claude-code', accountId: 'work' })).totals
+          .processedTokens,
+      ).toBe(70)
+      // In-place replacement invalidates the seed even if this cache is rebuilt later.
+      writeJsonLines(copy!, [record(targetId, 'rewritten', 90)])
+      expect((await settledHistory(service, '7d', true)).totals.processedTokens).toBe(390)
+      expect(store.usageLogCopies()).toEqual([])
+    } finally {
+      service.dispose()
+      store.close()
+    }
+  })
+
+  it('keeps Codex cumulative usage on the account that earned it through two moves', async () => {
+    const root = temporaryDirectory()
+    const first = path.join(root, 'first')
+    const second = path.join(root, 'second')
+    const third = path.join(root, 'third')
+    const id = '01a15b8f-02d0-7013-abe3-32abbee86ce1'
+    const rollout = path.join('sessions', `rollout-2026-08-08-${id}.jsonl`)
+    writeCodexRollout(path.join(first, rollout), id, 100)
+    const store = new Store(':memory:')
+    const report = store.recordUsageLogCopy.bind(store)
+    const service = usageService({
+      cacheFile: path.join(root, 'usage.json'),
+      sourceRoots: {
+        codex: path.join(first, 'sessions'),
+        'claude-code': path.join(root, 'missing'),
+      },
+      accountHomes: () =>
+        [second, third].map((home) => ({
+          provider: 'codex',
+          accountId: path.basename(home),
+          home,
+        })),
+      copyIndex: store,
+      now: () => new Date('2026-08-08T12:00:00Z'),
+    })
+    const append = (home: string, input: number) =>
+      appendFileSync(
+        path.join(home, rollout),
+        JSON.stringify(
+          codexTokenRecord('2026-08-08T10:00:00Z', { input_tokens: input, output_tokens: 10 }),
+        ) + '\n',
+      )
+    try {
+      await copyCodexThread(id, first, second, report)
+      // Carrying an identical ancestor home must retain its original usage.
+      await copyCodexThread(id, second, first, report)
+      append(second, 150)
+      await copyCodexThread(id, second, third, report)
+      append(third, 175)
+      expect((await settledHistory(service, '7d')).totals.processedTokens).toBe(185)
+      expect(
+        (await service.history('7d', false, { provider: 'codex', accountId: 'second' })).totals
+          .processedTokens,
+      ).toBe(50)
+      expect(
+        (await service.history('7d', false, { provider: 'codex', accountId: 'third' })).totals
+          .processedTokens,
+      ).toBe(25)
+
+      await copyCodexThread(id, third, first, report)
+      expect((await settledHistory(service, '7d', true)).totals.processedTokens).toBe(185)
+
+      // Reset discards generated checkpoints. The original boundary survives.
+      await service.resetAndRefresh()
+      await service.waitForRefresh()
+      expect((await service.history('7d')).totals.processedTokens).toBe(185)
+      // A replacement can have the same size, time and contents as the copy.
+      const copy = path.join(third, rollout)
+      const prior = statSync(copy)
+      const replacement = path.join(third, 'replacement')
+      writeFileSync(replacement, readFileSync(copy))
+      utimesSync(replacement, prior.atime, prior.mtime)
+      renameSync(replacement, copy)
+      expect((await settledHistory(service, '7d', true)).totals.processedTokens).toBe(345)
+    } finally {
+      service.dispose()
+      store.close()
+    }
+  })
+
   it("reads every account's own folder beside the default one", async () => {
     const root = temporaryDirectory()
     const codexRoot = path.join(root, 'codex', 'sessions')

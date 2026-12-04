@@ -9,6 +9,7 @@ import type {
   CustomHarnessVerification,
   CustomHarnessVerificationCheck,
   DomainEvent,
+  LocalUsageRecord,
   McpServer,
   McpServerConfig,
   Model,
@@ -25,6 +26,7 @@ import {
   resolveCustomHarnessLaunch,
   runCustomHarness,
 } from './custom-harness-launch.js'
+import type { ReportUsageCopy } from '@harness/proc/usage-log'
 import type { ModelListRead } from './model-list-cache.js'
 import { retryableLazy } from './retryable-lazy.js'
 import { mapProviderSession, StartupCleanupError } from './provider-session.js'
@@ -198,6 +200,7 @@ export type ProviderRuntime = {
     workspacePath: string,
     from: SavedSession,
     options: StartOptions,
+    onCopy?: ReportUsageCopy<LocalUsageRecord>,
   ): Promise<{ thread: Thread; session: AgentSession }>
   /**
    * `read.refresh`: the caller keeps an earlier list if this read fails.
@@ -892,6 +895,7 @@ function codexRuntime(
     options: StartOptions,
     threadId?: string,
     from?: SavedSession,
+    onCopy?: ReportUsageCopy<LocalUsageRecord>,
   ) => {
     const harness = harnessFor('codex', options.agent, resolveHarness)
     // A harness runs with a sign-in of its own, apart from the account folders.
@@ -918,6 +922,7 @@ function codexRuntime(
           workspacePath,
           { threadId: from.providerSessionId, accountHome: from.accountHome },
           options,
+          onCopy,
         )
       }
       if (threadId === undefined) return adapter.startThread(workspacePath, options)
@@ -932,7 +937,8 @@ function codexRuntime(
     start: open,
     resume: async (threadId, workspacePath, options) =>
       mapProviderSession(threadId, await open(workspacePath, options, threadId)),
-    fork: (workspacePath, from, options) => open(workspacePath, options, undefined, from),
+    fork: (workspacePath, from, options, onCopy) =>
+      open(workspacePath, options, undefined, from, onCopy),
     async listModels(agent) {
       const harness = harnessFor('codex', agent, resolveHarness)
       const { CodexAdapter } = await loadCodexAdapter()
@@ -1100,7 +1106,7 @@ function claudeRuntime(
         }),
       )
     },
-    async fork(workspacePath, from, options) {
+    async fork(workspacePath, from, options, onCopy) {
       // A harness runs with a sign-in of its own, apart from the account folders.
       const harness = harnessFor('claude-code', options.agent, resolveHarness)
       if (harness) throw new Error(`${harness.displayName} cannot carry a session on.`)
@@ -1119,6 +1125,7 @@ function claudeRuntime(
             context: options.context,
             plugins: options.skillPlugin ? [options.skillPlugin] : undefined,
           },
+          onCopy,
         ),
       )
     },

@@ -6,7 +6,13 @@ import { CODEX_USAGE_HISTORY } from '@harness/adapter-codex/usage-history'
 import { GROK_USAGE_HISTORY } from '@harness/adapter-grok/usage-history'
 import { OPENCODE_USAGE_HISTORY } from '@harness/adapter-opencode/usage-history'
 import type { UsageArchiveFile, UsageHistorySource } from '@harness/proc/usage-archive'
-import { isUsageCheckpoint, type UsageCheckpoint } from '@harness/proc/usage-log'
+import {
+  copiedUsageCheckpoint,
+  usageCopyPath,
+  isUsageCheckpoint,
+  type UsageCheckpoint,
+  type UsageLogCopy,
+} from '@harness/proc/usage-log'
 import {
   AccountIdSchema,
   DEFAULT_ACCOUNT_ID,
@@ -23,7 +29,7 @@ import {
 } from '@harness/contracts'
 import { modelRate, priceEntry, type ModelRate } from './model-prices.js'
 import { providerOffered } from './provider-edition.js'
-import type { StoredUsageEvent } from './store.js'
+import type { Store, StoredUsageEvent, StoredUsageLogCopy } from './store.js'
 
 const CACHE_VERSION = 8
 /**
@@ -89,6 +95,10 @@ export type CachedUsageFile = {
   entries: LocalUsageRecord[]
   /** Where the last read of an append-only log stopped, so the next one reads only what follows. */
   checkpoint?: UsageCheckpoint
+  /** The move that excluded this file's copied prefix from its entries. */
+  copyIdentity?: string
+  copyCtimeMs?: number
+  hasCopiedUsage?: boolean
 }
 
 export type UsageCache = {
@@ -144,12 +154,21 @@ export type UsageScanProgress = {
  */
 export type UsageFileFingerprint = Pick<
   CachedUsageFile,
-  'path' | 'provider' | 'accountId' | 'mtimeMs' | 'size' | 'checkpoint'
+  | 'path'
+  | 'provider'
+  | 'accountId'
+  | 'mtimeMs'
+  | 'size'
+  | 'checkpoint'
+  | 'copyIdentity'
+  | 'copyCtimeMs'
+  | 'hasCopiedUsage'
 >
 
 export type UsageScanRequest = {
   sources: UsageSourceRoot[]
   indexed: UsageFileFingerprint[]
+  copies?: StoredUsageLogCopy[]
 }
 
 /** A file parsed in a scan. `appended` entries add to the indexed ones instead of replacing them. */
@@ -160,6 +179,7 @@ export type UsageScanResult = {
   paths: string[]
   /** The files parsed in this scan. Any other path keeps the entries already indexed for it. */
   files: ParsedUsageFile[]
+  discardedCopies?: UsageLogCopy[]
   sources: SourceState[]
   warnings: string[]
 }
@@ -177,6 +197,7 @@ export type UsageCacheLoader = (filePath: string, signal: AbortSignal) => Promis
 
 type UsageHistoryOptions = {
   cacheFile: string
+  copyIndex?: Pick<Store, 'usageLogCopies' | 'forgetUsageLogCopy'>
   /** Archive locations by provider in place of each adapter's default; tests use fixtures. */
   sourceRoots?: Partial<Record<ProviderId, string>>
   /**
@@ -244,6 +265,7 @@ const emptyTotals = (): UsageHistoryTotals => ({
  * append-only log only from where its last read stopped.
  */
 export class UsageHistoryService {
+  readonly #copyIndex: UsageHistoryOptions['copyIndex']
   readonly #cacheFile: string
   readonly #sourceRoots: UsageSourceRoot[]
   readonly #accountHomes: () => readonly UsageAccountHome[]
@@ -277,6 +299,7 @@ export class UsageHistoryService {
   }
 
   constructor(options: UsageHistoryOptions) {
+    this.#copyIndex = options.copyIndex
     this.#cacheFile = options.cacheFile
     this.#sourceRoots = LOCAL_USAGE_SOURCES.map((source) => ({
       provider: source.provider,
@@ -389,12 +412,20 @@ export class UsageHistoryService {
     // re-read from disk by the worker and cloned back after every scan.
     const request: UsageScanRequest = {
       sources: this.#roots(),
+      ...(this.#copyIndex ? { copies: this.#copyIndex.usageLogCopies() } : {}),
       indexed: base.files.map((file) => ({
         path: file.path,
         provider: file.provider,
         ...(file.accountId === undefined ? {} : { accountId: file.accountId }),
         mtimeMs: file.mtimeMs,
         size: file.size,
+        ...(file.copyIdentity
+          ? {
+              copyIdentity: file.copyIdentity,
+              copyCtimeMs: file.copyCtimeMs!,
+              hasCopiedUsage: Boolean(file.hasCopiedUsage),
+            }
+          : {}),
         ...(file.checkpoint && keepsCheckpoint(file, generatedAt)
           ? { checkpoint: file.checkpoint }
           : {}),
@@ -461,6 +492,7 @@ export class UsageHistoryService {
     unscanned: ReadonlySet<ProviderId>,
   ): Promise<void> {
     if (this.#cache !== base) return
+    for (const copy of result.discardedCopies ?? []) this.#copyIndex?.forgetUsageLogCopy(copy)
     const cache = mergeScan(base, result, generatedAt, unscanned)
     if (cache !== base) {
       this.#cache = cache
@@ -554,7 +586,7 @@ export class UsageHistoryService {
     // By provider, so no key string is built for each of thousands of files.
     const richAccounts = new Map<ProviderId, Set<AccountId>>()
     for (const file of files) {
-      if (file.entries.length === 0) continue
+      if (file.entries.length === 0 && !file.hasCopiedUsage) continue
       let accounts = richAccounts.get(file.provider)
       if (!accounts) richAccounts.set(file.provider, (accounts = new Set()))
       accounts.add(file.accountId ?? DEFAULT_ACCOUNT_ID)
@@ -793,13 +825,19 @@ export async function runUsageHistoryScan(
 ): Promise<UsageScanResult> {
   const { files, sources } = await discoverUsageSources(request.sources)
   const indexed = new Map(request.indexed.map((file) => [file.path, file]))
+  const copyKey = (file: { path: string; identity?: string }) =>
+    `${usageCopyPath(file.path)}\0${file.identity}`
+  const copies = new Map(request.copies?.map((copy) => [copyKey(copy), copy]))
+  const discardedCopies: UsageLogCopy[] = []
   const changed = files.filter((file) => {
     const prior = indexed.get(file.path)
     return !(
       prior?.provider === file.provider &&
       prior.accountId === file.accountId &&
       prior.mtimeMs === file.mtimeMs &&
-      prior.size === file.size
+      prior.size === file.size &&
+      prior.copyIdentity === copies.get(copyKey(file))?.identity &&
+      (!prior.copyIdentity || prior.copyCtimeMs === file.ctimeMs)
     )
   })
 
@@ -810,7 +848,15 @@ export async function runUsageHistoryScan(
   reportProgress()
   await mapWithConcurrency(changed, PARSE_CONCURRENCY, async (file) => {
     try {
-      parsed.push(await parseUsageFile(file, indexed.get(file.path)))
+      const copy = copies.get(copyKey(file))
+      const prior = indexed.get(file.path)
+      const update = await parseUsageFile(file, prior, copy)
+      if (copy && !update.copyIdentity) discardedCopies.push(copy)
+      if (prior?.copyIdentity && prior.copyIdentity !== file.identity) {
+        const replaced = copies.get(copyKey({ path: file.path, identity: prior.copyIdentity }))
+        if (replaced) discardedCopies.push(replaced)
+      }
+      parsed.push(update)
     } catch {
       // The indexed entries, if any, stay until the file can be read again.
       failedFiles += 1
@@ -826,13 +872,20 @@ export async function runUsageHistoryScan(
           `${failedFiles.toLocaleString()} history ${failedFiles === 1 ? 'file could' : 'files could'} not be read.`,
         ]
       : []
-  return { paths: files.map((file) => file.path), files: parsed, sources, warnings }
+  return {
+    paths: files.map((file) => file.path),
+    files: parsed,
+    sources,
+    warnings,
+    ...(discardedCopies.length ? { discardedCopies } : {}),
+  }
 }
 
 /** Reads a log on from the checkpoint the index holds for it, or a whole file otherwise. */
 async function parseUsageFile(
   file: UsageFile,
   prior: UsageFileFingerprint | undefined,
+  copy: StoredUsageLogCopy | undefined,
 ): Promise<ParsedUsageFile> {
   const fingerprint = {
     path: file.path,
@@ -850,14 +903,38 @@ async function parseUsageFile(
   }
   // A file that now belongs to another account is read again in full.
   const checkpoint =
-    prior?.provider === file.provider && prior.accountId === file.accountId
+    prior?.provider === file.provider &&
+    prior.accountId === file.accountId &&
+    prior.copyIdentity === copy?.identity
       ? prior.checkpoint
       : undefined
-  const read = await file.readFrom(file.path, checkpoint)
+  // A new copy can already be indexed by a scan racing the move. Replace any
+  // such entries. On a cold scan, or after ordinary checkpoints expire, the
+  // durable copy boundary reconstructs the parser's state in the worker.
+  let read = await file.readFrom(
+    file.path,
+    copy ? copiedUsageCheckpoint(copy, checkpoint) : checkpoint,
+  )
+  let appended = Boolean(checkpoint && read.appended)
+  if (copy && checkpoint && !read.appended) {
+    read = await file.readFrom(file.path, copiedUsageCheckpoint(copy))
+    appended = false
+  }
   return {
     ...fingerprint,
-    entries: compactUsageRecords(read.entries),
-    appended: read.appended,
+    ...(copy && read.appended
+      ? {
+          copyIdentity: copy.identity,
+          copyCtimeMs: file.ctimeMs!,
+          hasCopiedUsage: Boolean(read.copiedUsage ?? (appended && prior?.hasCopiedUsage)),
+        }
+      : {}),
+    entries: compactUsageRecords(
+      copy?.retained && read.appended && !appended
+        ? [...copy.retained, ...read.entries]
+        : read.entries,
+    ),
+    appended,
     ...(read.checkpoint ? { checkpoint: read.checkpoint } : {}),
   }
 }
@@ -1257,7 +1334,7 @@ async function discoverUsageSources(
   const files = discovered
     .flatMap((source) => source.files)
     .filter((file) => {
-      const key = process.platform === 'linux' ? file.path : file.path.toLowerCase()
+      const key = usageCopyPath(file.path)
       if (seen.has(key)) return false
       seen.add(key)
       return true

@@ -352,6 +352,7 @@ export function startServer(
               : [{ provider, accountId: id, home }],
           )
         },
+        copyIndex: store,
         harnessUsage: () => store.usageEvents(),
       })
       if (usageHistoryClosing) service.dispose()

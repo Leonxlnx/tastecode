@@ -33,6 +33,7 @@ import type {
   DomainEvent,
   Item,
   JsonValue,
+  LocalUsageRecord,
   ProviderContextSettingsMap,
   ProviderId,
   ProviderHistorySession,
@@ -44,6 +45,13 @@ import type {
   ThreadSettings,
   Usage,
 } from '@harness/contracts'
+import {
+  copiedUsageCheckpoint,
+  sameUsagePosition,
+  usageCopyPath,
+  type ReplacedUsageLog,
+  type UsageLogCopy,
+} from '@harness/proc/usage-log'
 import { z } from 'zod'
 import type { TurnOptions } from './adapters.js'
 import { canonicalDataPath } from './data-lease.js'
@@ -206,6 +214,8 @@ export type StoredCheckpoint = {
   label: string
   createdAt: number
 }
+
+export type StoredUsageLogCopy = UsageLogCopy & { retained?: LocalUsageRecord[] }
 
 export type StoredUsageEvent = {
   threadId: string
@@ -480,6 +490,13 @@ CREATE TABLE IF NOT EXISTS usage_events (
 
 CREATE INDEX IF NOT EXISTS usage_events_thread_seq ON usage_events (thread_id, event_seq);
 CREATE INDEX IF NOT EXISTS usage_events_at ON usage_events (at);
+
+-- Copy provenance survives rebuilding the generated usage index.
+CREATE TABLE IF NOT EXISTS usage_log_copies (
+  path TEXT NOT NULL, identity TEXT NOT NULL,
+  offset INTEGER NOT NULL, head TEXT NOT NULL, tail TEXT NOT NULL, retained TEXT,
+  PRIMARY KEY (path, identity)
+) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS inbox_events (
   event_seq INTEGER PRIMARY KEY REFERENCES events(seq) ON DELETE CASCADE,
@@ -4567,6 +4584,73 @@ export class Store {
       if (event === undefined) continue
       this.#indexInboxEvent(Number(row.seq), row.thread_id, event, row.payload)
     }
+  }
+
+  async recordUsageLogCopy(
+    copy: UsageLogCopy,
+    previous?: ReplacedUsageLog<LocalUsageRecord>,
+  ): Promise<void> {
+    let { position } = copy
+    let retained: LocalUsageRecord[] | undefined
+    if (previous) {
+      const indexed = this.usageLogCopies(previous)[0]
+      // An unchanged ancestor on a return move keeps its original attribution.
+      if (sameUsagePosition(previous.position, position)) {
+        if (!indexed) return
+        position = indexed.position
+        retained = indexed.retained
+      } else {
+        // A longer rollout coming back must keep the usage already earned here.
+        const earlier = await previous.read(indexed && copiedUsageCheckpoint(indexed))
+        retained =
+          earlier.appended && indexed?.retained
+            ? [...indexed.retained, ...earlier.entries]
+            : earlier.entries
+      }
+    }
+    this.#db
+      .prepare(
+        'INSERT OR REPLACE INTO usage_log_copies (path, identity, offset, head, tail, retained) VALUES (?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        usageCopyPath(copy.path),
+        copy.identity,
+        position.offset,
+        position.head,
+        position.tail,
+        retained?.length ? JSON.stringify(retained) : null,
+      )
+  }
+
+  usageLogCopies(file?: UsageLogCopy): StoredUsageLogCopy[] {
+    const rows = sqliteRows<{
+      path: string
+      identity: string
+      offset: number
+      head: string
+      tail: string
+      retained: string | null
+    }>(
+      this.#db.prepare(
+        'SELECT path, identity, offset, head, tail, retained FROM usage_log_copies' +
+          (file ? ' WHERE path = ? AND identity = ?' : ''),
+      ),
+      ...(file ? [usageCopyPath(file.path), file.identity] : []),
+    )
+    return rows.map(({ path, identity, retained, ...position }) => ({
+      path,
+      identity,
+      position,
+      ...(retained ? { retained: JSON.parse(retained) as LocalUsageRecord[] } : {}),
+    }))
+  }
+
+  forgetUsageLogCopy({ path, identity, position }: UsageLogCopy): void {
+    this.#db
+      .prepare(
+        'DELETE FROM usage_log_copies WHERE path = ? AND identity = ? AND offset = ? AND head = ? AND tail = ?',
+      )
+      .run(usageCopyPath(path), identity, position.offset, position.head, position.tail)
   }
 
   /** Read indexed usage rows rather than scanning every streamed event. */
