@@ -14,7 +14,8 @@ function fixture(
   status = 'preparing',
   serverSupervisor?: { stop: () => Promise<void> },
   runningAgents = 0,
-  mainWindow?: { isDestroyed: () => boolean; hide: () => void },
+  mainWindow?: { isDestroyed: () => boolean; hide: () => void; isFullScreen?: () => boolean },
+  platform: NodeJS.Platform = 'win32',
 ) {
   const events: Array<{ preventDefault: ReturnType<typeof vi.fn> }> = []
   const app = Object.assign(new EventEmitter(), {
@@ -40,6 +41,7 @@ function fixture(
     mainWindowStatePersistence: { saveAndStop: vi.fn() },
     mainWindow,
     console: { warn: vi.fn() },
+    process: { platform },
     Promise,
   }
   vm.runInNewContext(main.slice(start, end), context)
@@ -177,6 +179,45 @@ describe('quit during an app update', () => {
     await flush()
     expect(none.events).toHaveLength(2)
   })
+
+  it.each([
+    ['darwin', true, false],
+    ['darwin', false, true],
+    ['win32', true, true],
+  ] as const)(
+    'on %s with full screen %s hides the window: %s',
+    async (platform, fullScreen, hidden) => {
+      const calls: string[] = []
+      const stop = vi.fn(async () => {
+        calls.push('server')
+      })
+      const window = {
+        isDestroyed: () => false,
+        isFullScreen: () => fullScreen,
+        hide: vi.fn(() => {
+          calls.push('hide')
+        }),
+      }
+      const { app, events, mainWindowStatePersistence } = fixture(
+        () => {},
+        'idle',
+        { stop },
+        0,
+        window,
+        platform,
+      )
+      // The final quit's call is a no-op in the real persistence.
+      mainWindowStatePersistence.saveAndStop.mockImplementationOnce(() => {
+        calls.push('save')
+      })
+      app.quit()
+      await flush()
+      // A native full-screen window on macOS stays up while the server stops, as before.
+      expect(calls).toEqual(hidden ? ['save', 'hide', 'server'] : ['save', 'server'])
+      expect(events).toHaveLength(2)
+      expect(events[1]!.preventDefault).not.toHaveBeenCalled()
+    },
+  )
 
   it.each(['save', 'hide'])(
     'still stops the server and quits when the %s fails',

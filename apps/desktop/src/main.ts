@@ -1371,7 +1371,12 @@ if (ownsSingleInstance) {
       // must never keep the app from quitting.
       try {
         mainWindowStatePersistence?.saveAndStop()
-        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide()
+        const window = mainWindow
+        if (window && !window.isDestroyed()) {
+          // Hiding a window in native full screen on macOS leaves its Space
+          // black until the app exits, so that one stays up as before.
+          if (process.platform !== 'darwin' || !window.isFullScreen()) window.hide()
+        }
       } catch (error) {
         console.warn('[desktop] could not hide the window before quitting', error)
       }
