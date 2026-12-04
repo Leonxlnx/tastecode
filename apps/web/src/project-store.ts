@@ -318,6 +318,40 @@ export function removeSession(projects: Project[], threadId: string): Project[] 
   return next
 }
 
+/** A rename or pin made in this window that the server has not answered yet. */
+export type SessionEdit = { title?: string | undefined; pinned?: boolean | undefined }
+
+/**
+ * A server list with the renames and pins this window is still saving. A list
+ * the server read before such an edit can arrive after it, and would put the
+ * old title or pin back until the next list. Returns the same list when it
+ * already agrees with every edit.
+ */
+export function withSessionEdits(
+  snapshot: ServerProject[],
+  edits: ReadonlyMap<string, SessionEdit>,
+): ServerProject[] {
+  if (edits.size === 0) return snapshot
+  let changed = false
+  const projects = snapshot.map((project) => {
+    let sessions: ServerSession[] | undefined
+    for (let index = 0; index < project.sessions.length; index += 1) {
+      const session = project.sessions[index]!
+      const edit = edits.get(session.id)
+      if (!edit) continue
+      const title = edit.title ?? session.title
+      const pinned = edit.pinned ?? session.pinned ?? false
+      if (title === session.title && pinned === (session.pinned ?? false)) continue
+      sessions ??= [...project.sessions]
+      sessions[index] = { ...session, title, pinned }
+    }
+    if (!sessions) return project
+    changed = true
+    return { ...project, sessions }
+  })
+  return changed ? projects : snapshot
+}
+
 /**
  * A server list without the chats this window deleted. A list the server read
  * before a delete can arrive after it, and must not bring the chat back. Thread
