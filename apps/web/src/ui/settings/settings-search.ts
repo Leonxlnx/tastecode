@@ -10,7 +10,6 @@ export type SearchContext = {
   fontSmoothing: boolean
   backgroundMode: string
   backgroundImage: boolean
-  material: boolean
   backgroundEffort: boolean
   backgroundSpeed: boolean
 }
@@ -93,6 +92,18 @@ export const STATIC_SETTINGS: SettingsSearchEntry[] = [
   },
   { id: 'theme', section: 'appearance', title: 'Theme', keywords: 'dark mode light system' },
   {
+    id: 'code-font',
+    section: 'appearance',
+    title: 'Code font',
+    keywords: 'monospace mono font typography editor',
+  },
+  {
+    id: 'font-size',
+    section: 'appearance',
+    title: 'Font size',
+    keywords: 'text size px pixels scale typography small large',
+  },
+  {
     id: 'font-smoothing',
     section: 'appearance',
     title: 'Font smoothing',
@@ -107,16 +118,16 @@ export const STATIC_SETTINGS: SettingsSearchEntry[] = [
     visible: (c) => c.haptics,
   },
   {
+    id: 'window-translucency',
+    section: 'appearance',
+    title: 'Translucent window',
+    keywords: 'transparent glass vibrancy blur material opacity',
+  },
+  {
     id: 'window-style',
     section: 'appearance',
     title: 'Window background style',
-    keywords: 'transparent image effect',
-  },
-  {
-    id: 'window-material',
-    section: 'appearance',
-    title: 'Window material',
-    visible: (c) => c.backgroundMode === 'transparent' && c.material,
+    keywords: 'image effect',
   },
   {
     id: 'window-image',
@@ -257,12 +268,6 @@ export const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
       section: 'appearance' as const,
       title: `${label} interface font`,
       keywords: 'typography',
-    },
-    {
-      id: `appearance:${mode}:sidebar-translucency`,
-      section: 'appearance' as const,
-      title: `${label} sidebar translucency`,
-      keywords: 'glass opacity',
     },
   ]),
   ...KEYBINDING_DEFINITIONS.map((definition) => ({

@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { installAppUpdate, reportRunningAgents } from './bridge.js'
+import { installAppUpdate, reportRunningAgents, reportWorkingAgents } from './bridge.js'
 import type { Transport } from './transport.js'
 import type { Project, Session } from './ui/Sidebar.js'
 
@@ -110,6 +110,31 @@ export function runningChatCount(projects: readonly Project[]): number {
   const ids = new Set<string>()
   for (const project of projects) for (const id of runningIds(project)) ids.add(id)
   return ids.size
+}
+
+/**
+ * Running chats whose agent is at work: not the ones waiting on an approval or
+ * a question. Those keep the update from installing, but not the computer
+ * awake; nothing computes until the user answers, and the question is still
+ * there after the computer wakes.
+ */
+export function workingChatCount(projects: readonly Project[]): number {
+  const ids = new Set<string>()
+  for (const project of projects) for (const id of workingIds(project)) ids.add(id)
+  return ids.size
+}
+
+const WORKING = new Set<Session['status']>(['starting', 'working'])
+const projectWorking = new WeakMap<Project, string[]>()
+
+function workingIds(project: Project): string[] {
+  const cached = projectWorking.get(project)
+  if (cached) return cached
+  const ids = project.sessions
+    .filter((session) => WORKING.has(session.status))
+    .map((session) => session.id)
+  projectWorking.set(project, ids)
+  return ids
 }
 
 /** Running chats in the server's own list; `running` is its turn state. */
@@ -316,6 +341,8 @@ export function useAppUpdateInstallGate(
     reportRunningChats(running)
     // The desktop shell installs nothing on a quit that begins while one runs.
     reportRunningAgents(running)
+    // And keeps the computer awake while an agent works.
+    reportWorkingAgents(workingChatCount(projects))
   }, [projects, loaded])
 }
 
