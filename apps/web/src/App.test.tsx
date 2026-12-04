@@ -12750,8 +12750,6 @@ describe('new chats', () => {
           name: 'GPT-5.6 Mini',
         }),
       )
-      // A model with effort levels keeps its panel open for them.
-      fireEvent.click(model)
       fireEvent.click(within(defaults).getByRole('button', { name: /^Codex default access: / }))
       fireEvent.click(
         within(screen.getByRole('menu', { name: 'Codex default access' })).getByRole(
@@ -12766,6 +12764,7 @@ describe('new chats', () => {
       await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull())
 
       send('Use the new defaults')
+      // No effort pinned: the current one carries over instead of the model's own default.
       await waitFor(() =>
         expect(transport.request).toHaveBeenCalledWith(
           'thread.start',
@@ -12773,8 +12772,25 @@ describe('new chats', () => {
             provider: 'codex',
             approval: 'ask',
             model: 'gpt-5.6-mini',
-            effort: 'low',
+            effort: 'medium',
           }),
+        ),
+      )
+    })
+
+    it('starts a new chat on the last used model at the pinned effort, or the nearest it offers', async () => {
+      localStorage.setItem('harness.providerDefaults', JSON.stringify({ codex: { effort: 'max' } }))
+      render(<App />)
+      await waitForCatalog()
+
+      const actions = document.querySelector<HTMLElement>('.rail__actions')!
+      fireEvent.click(within(actions).getByRole('button', { name: 'New chat' }))
+      send('Use the pinned effort')
+
+      await waitFor(() =>
+        expect(transport.request).toHaveBeenCalledWith(
+          'thread.start',
+          expect.objectContaining({ provider: 'codex', model: 'gpt-6.1-sol', effort: 'high' }),
         ),
       )
     })

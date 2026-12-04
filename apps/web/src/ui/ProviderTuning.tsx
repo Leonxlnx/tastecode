@@ -28,7 +28,11 @@ import type {
   ProviderRuntimeSettings,
   ProviderStatus,
 } from '@harness/contracts'
-import type { ModelChoice } from '../model-catalog.js'
+import {
+  reasoningEffortLadder,
+  resolveReasoningEffort,
+  type ModelChoice,
+} from '../model-catalog.js'
 import type { ProviderDefault } from '../provider-defaults.js'
 import type { Transport } from '../transport.js'
 import { APPROVAL_MODES } from './approval-modes.js'
@@ -563,6 +567,7 @@ export function ProviderTuning(props: {
   const pending = props.pending === true
   const runtimes = props.provider.capabilities?.runtimes ?? []
   const runtime = props.runtime && runtimes.length > 1 ? props.runtime : undefined
+  const efforts = effortChoices(props.models, props.pinned)
 
   return (
     <div
@@ -588,6 +593,24 @@ export function ProviderTuning(props: {
             />
           )}
         </TuneRow>
+        {efforts.length > 0 ? (
+          <TuneRow
+            searchId={tuningSearchId(id, name, TUNING_LABELS.effort)}
+            label={TUNING_LABELS.effort}
+          >
+            {pending ? (
+              <ValueSkeleton width={VALUE_SKELETON_WIDTHS.effort} />
+            ) : (
+              <EffortDefault
+                name={name}
+                models={props.models}
+                efforts={efforts}
+                pinned={props.pinned}
+                onPinnedChange={props.onPinnedChange}
+              />
+            )}
+          </TuneRow>
+        ) : null}
         <TuneRow
           searchId={tuningSearchId(id, name, TUNING_LABELS.access)}
           label={TUNING_LABELS.access}
@@ -664,6 +687,9 @@ export function ProviderTuningSkeleton() {
         <TuneRow label="Model">
           <ValueSkeleton width={VALUE_SKELETON_WIDTHS.model} />
         </TuneRow>
+        <TuneRow label="Effort">
+          <ValueSkeleton width={VALUE_SKELETON_WIDTHS.effort} />
+        </TuneRow>
         <TuneRow label="Access">
           <ValueSkeleton width={VALUE_SKELETON_WIDTHS.access} />
         </TuneRow>
@@ -687,7 +713,13 @@ function TuneRow(props: { label: string; searchId?: string; children: ReactNode 
 }
 
 /** Close to the widths of the values they stand in for, so the fill-in barely moves. */
-const VALUE_SKELETON_WIDTHS = { model: 64, access: 82, context: 108, runtime: 70 } as const
+const VALUE_SKELETON_WIDTHS = {
+  model: 64,
+  effort: 58,
+  access: 82,
+  context: 108,
+  runtime: 70,
+} as const
 
 function ValueSkeleton(props: { width: number }) {
   return (
@@ -764,44 +796,26 @@ function ModelDefault(props: {
   onPinnedChange: (pin: ProviderDefault | undefined) => void
 }) {
   const { pinned } = props
-  const pinnedChoice = pinned
-    ? props.models.find((choice) => choice.model.id === pinned.model)
-    : undefined
-  const efforts = pinnedChoice?.model.reasoningEfforts ?? []
-  const effort = pinnedChoice
-    ? (pinned?.effort ?? pinnedChoice.model.defaultReasoningEffort ?? efforts[0])
-    : undefined
-  const effortLabel = efforts.length > 0 && effort ? getFriendlyEffortLabel(effort) : undefined
+  const pinnedChoice = pinnedModel(props.models, pinned)
   const unavailable =
-    pinned && !pinnedChoice
+    pinned?.model !== undefined && !pinnedChoice
       ? `${formatModelName(props.pinnedName ?? pinned.model)} (unavailable)`
       : undefined
   const value =
     (pinnedChoice && formatModelName(pinnedChoice.model.displayName)) ?? unavailable ?? 'Last used'
 
-  const pin = (choice: ModelChoice) => {
-    const kept = pinned?.effort
-    props.onPinnedChange({
-      model: choice.model.id,
-      ...(kept && choice.model.reasoningEfforts.includes(kept) ? { effort: kept } : {}),
-    })
-  }
-
   return (
     <Menu
       align="right"
       drop="down"
-      label={`${props.name} default model: ${value}${effortLabel ? `, ${effortLabel}` : ''}`}
+      label={`${props.name} default model: ${value}`}
       triggerClassName="provider-tune__trigger set-select--inline"
       panelRole="dialog"
       panelLabel={`${props.name} default model`}
       panelClassName="menu--compact provider-tune__menu"
       trigger={(open) => (
-        <TuneValue open={open} quiet={!pinned}>
+        <TuneValue open={open} quiet={pinned?.model === undefined}>
           <span className="tune-value__text">{value}</span>
-          {pinnedChoice && effortLabel ? (
-            <EffortGlyph efforts={efforts} value={effort} pinned={pinned?.effort !== undefined} />
-          ) : null}
         </TuneValue>
       )}
     >
@@ -810,9 +824,9 @@ function ModelDefault(props: {
           <PanelChoice
             title="Last used"
             detail="New chats keep the model you used last"
-            selected={!pinned}
+            selected={pinned?.model === undefined}
             onClick={() => {
-              if (pinned) props.onPinnedChange(undefined)
+              if (pinned?.model !== undefined) props.onPinnedChange(withPin(pinned, 'model'))
               close()
             }}
           />
@@ -829,39 +843,124 @@ function ModelDefault(props: {
               title={formatModelName(choice.model.displayName)}
               selected={choice === pinnedChoice}
               onClick={() => {
-                if (choice !== pinnedChoice) pin(choice)
-                // A model with effort levels keeps the panel open for them.
-                if (choice.model.reasoningEfforts.length === 0) close()
+                if (choice !== pinnedChoice) {
+                  props.onPinnedChange(withPin(pinned, 'model', choice.model.id))
+                }
+                close()
               }}
             />
           ))}
-          {pinnedChoice && efforts.length > 0 ? (
-            <>
-              <div className="menu__rule" />
-              <EffortLadder
-                ariaLabel={`${props.name} default reasoning`}
-                efforts={efforts}
-                value={effort}
-                pinned={pinned?.effort !== undefined}
-                onChange={(next) => {
-                  if (next === pinned?.effort) return
-                  props.onPinnedChange({ model: pinnedChoice.model.id, effort: next })
-                }}
-              />
-            </>
-          ) : null}
         </>
       )}
     </Menu>
   )
 }
 
-/** The effort ladder in miniature, so a closed row shows the level without a word. */
-function EffortGlyph(props: { efforts: string[]; value: string | undefined; pinned: boolean }) {
-  const count = props.efforts.length
-  const level = Math.max(0, props.value ? props.efforts.indexOf(props.value) : 0)
+/** The pinned model, when the picker still offers it. */
+function pinnedModel(models: ModelChoice[], pinned: ProviderDefault | undefined) {
+  return pinned?.model === undefined
+    ? undefined
+    : models.find((choice) => choice.model.id === pinned.model)
+}
+
+/** The pin with one half set or, without a value, cleared; no pin once both are clear. */
+function withPin(
+  pinned: ProviderDefault | undefined,
+  key: keyof ProviderDefault,
+  value?: string,
+): ProviderDefault | undefined {
+  const next: ProviderDefault = { ...pinned }
+  if (value === undefined) delete next[key]
+  else next[key] = value
+  return next.model === undefined && next.effort === undefined ? undefined : next
+}
+
+/**
+ * The levels the effort row offers: the pinned model's own, else every level
+ * the provider's models offer, since the last used model could be any of them.
+ */
+function effortChoices(models: ModelChoice[], pinned: ProviderDefault | undefined): string[] {
+  const pinnedChoice = pinnedModel(models, pinned)
+  return pinnedChoice
+    ? pinnedChoice.model.reasoningEfforts
+    : reasoningEffortLadder(models.map((choice) => choice.model))
+}
+
+/**
+ * The effort a new chat starts with. A pinned effort the pinned model does not
+ * offer is shown as the level it becomes on that model, which is what the chat gets.
+ */
+function EffortDefault(props: {
+  name: string
+  models: ModelChoice[]
+  efforts: string[]
+  pinned: ProviderDefault | undefined
+  onPinnedChange: (pin: ProviderDefault | undefined) => void
+}) {
+  const { pinned, efforts } = props
+  const pinnedChoice = pinnedModel(props.models, pinned)
+  const effort =
+    pinned?.effort === undefined
+      ? undefined
+      : pinnedChoice && !efforts.includes(pinned.effort)
+        ? resolveReasoningEffort({ currentEffort: pinned.effort, nextModel: pinnedChoice.model })
+        : pinned.effort
+  const value = effort ? getFriendlyEffortLabel(effort) : 'Last used'
+
   return (
-    <span className="effort-glyph" data-pinned={props.pinned || undefined} aria-hidden>
+    <Menu
+      align="right"
+      drop="down"
+      label={`${props.name} default effort: ${value}`}
+      triggerClassName="provider-tune__trigger set-select--inline"
+      panelRole="dialog"
+      panelLabel={`${props.name} default effort`}
+      panelClassName="menu--compact provider-tune__menu"
+      trigger={(open) => (
+        <TuneValue open={open} quiet={!effort}>
+          <span className="tune-value__text">{value}</span>
+          {effort ? <EffortGlyph efforts={efforts} value={effort} /> : null}
+        </TuneValue>
+      )}
+    >
+      {(close) => (
+        <>
+          <PanelChoice
+            title="Last used"
+            detail="New chats keep the effort you used last"
+            selected={!effort}
+            onClick={() => {
+              if (pinned?.effort !== undefined) props.onPinnedChange(withPin(pinned, 'effort'))
+              close()
+            }}
+          />
+          <div className="menu__rule" />
+          <p className="menu__group">Always start with</p>
+          {efforts.map((level) => (
+            <PanelChoice
+              key={level}
+              title={getFriendlyEffortLabel(level)}
+              selected={level === effort}
+              onClick={() => {
+                if (level !== pinned?.effort) {
+                  props.onPinnedChange(withPin(pinned, 'effort', level))
+                }
+                close()
+              }}
+            />
+          ))}
+        </>
+      )}
+    </Menu>
+  )
+}
+
+/** The effort ladder in miniature, so a closed row shows the level at a glance. */
+function EffortGlyph(props: { efforts: string[]; value: string }) {
+  const count = props.efforts.length
+  const level = Math.max(0, props.efforts.indexOf(props.value))
+  return (
+    <span className="effort-glyph" aria-hidden>
       {props.efforts.map((effort, index) => (
         <span
           key={effort}
@@ -870,81 +969,6 @@ function EffortGlyph(props: { efforts: string[]; value: string | undefined; pinn
         />
       ))}
     </span>
-  )
-}
-
-/** Effort is ordinal, so it reads as a rising ladder rather than a list of words. */
-function EffortLadder(props: {
-  ariaLabel: string
-  efforts: string[]
-  value: string | undefined
-  pinned: boolean
-  onChange: (effort: string) => void
-}) {
-  const [preview, setPreview] = useState<number>()
-  const steps = useRef<Array<HTMLButtonElement | null>>([])
-  const count = props.efforts.length
-  const selected = Math.max(0, props.value ? props.efforts.indexOf(props.value) : 0)
-  const shown = preview ?? selected
-
-  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
-    let next: number
-    if (event.key === 'ArrowRight' || event.key === 'ArrowUp') next = Math.min(count - 1, index + 1)
-    else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') next = Math.max(0, index - 1)
-    else if (event.key === 'Home') next = 0
-    else if (event.key === 'End') next = count - 1
-    else return
-    event.preventDefault()
-    const effort = props.efforts[next]
-    if (!effort) return
-    steps.current[next]?.focus()
-    props.onChange(effort)
-  }
-
-  return (
-    <div
-      className="effort-ladder"
-      data-pinned={props.pinned || undefined}
-      data-previewing={preview !== undefined || undefined}
-    >
-      <span className="tune-panel__title">Effort</span>
-      {/* Left of the steps, so a longer name grows away from them instead of moving them. */}
-      <span className="tune-panel__readout" aria-hidden>
-        {getFriendlyEffortLabel(props.efforts[shown])}
-        {!props.pinned && preview === undefined ? (
-          <span className="tune-panel__quiet"> · default</span>
-        ) : null}
-      </span>
-      <div
-        className="effort-ladder__steps"
-        role="radiogroup"
-        aria-label={props.ariaLabel}
-        onPointerLeave={() => setPreview(undefined)}
-      >
-        {props.efforts.map((effort, index) => (
-          <button
-            key={effort}
-            ref={(element) => {
-              steps.current[index] = element
-            }}
-            className="effort-ladder__step"
-            type="button"
-            role="radio"
-            aria-checked={index === selected}
-            aria-label={getFriendlyEffortLabel(effort)}
-            tabIndex={index === selected ? 0 : -1}
-            data-lit={index <= shown || undefined}
-            style={{ '--step': count > 1 ? index / (count - 1) : 1 } as CSSProperties}
-            onPointerEnter={() => setPreview(index)}
-            onClick={() => {
-              setPreview(undefined)
-              props.onChange(effort)
-            }}
-            onKeyDown={(event) => onKeyDown(event, index)}
-          />
-        ))}
-      </div>
-    </div>
   )
 }
 
