@@ -179,6 +179,8 @@ const ANSWER_LIMIT_CHARS = 1024 * 1024
 export type AntigravityAdapterEvents = {
   event: [DomainEvent]
   log: [string]
+  /** agy's conversation id, once its first turn names it. */
+  providerSessionId: [string]
 }
 
 type SpawnFn = AgySpawn
@@ -317,7 +319,11 @@ export class AntigravityAdapter extends EventEmitter<AntigravityAdapterEvents> {
         if (terminal) return
         const frame = AgyFrameSchema.parse(value)
         if (frame.event === 'init' && frame.conversation_id) {
-          this.#conversationId = frame.conversation_id
+          if (frame.conversation_id !== this.#conversationId) {
+            this.#conversationId = frame.conversation_id
+            // The server keeps it, so the saved conversation is known as this chat's own.
+            this.emit('providerSessionId', frame.conversation_id)
+          }
           return
         }
         if (frame.event === 'step_update' && frame.step_update?.step_type === 'agent_response') {
