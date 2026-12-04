@@ -545,6 +545,14 @@ function harness(
 }
 
 describe('deleted chat path ownership', () => {
+  beforeEach(() => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'harness-chat-lifetime-'))
+    mcpConfigDirectories.push(directory)
+    vi.stubEnv('HARNESS_CONFIG_DIR', directory)
+    vi.stubEnv('HARNESS_DATA_DIR', directory)
+    onTestFinished(() => vi.unstubAllEnvs())
+  })
+
   it.each([true, false])(
     'keeps overlapping edit attribution with shared path = %s',
     async (same) => {
@@ -590,55 +598,71 @@ describe('deleted chat path ownership', () => {
     },
   )
 
-  it('releases the last writing turn of every deleted chat', async () => {
-    const { orchestrator, sessions, store } = harness()
-    const paths: WeakRef<Set<unknown>>[] = []
-    try {
-      for (let i = 0; i < 5; i++) {
-        const { id } = await orchestrator.startThread('codex', '/repo')
-        const session = sessions[i]!
-        const turnId = session.id + '-turn'
-        const marker = `owned-${i}-0.txt`
-        const add = Set.prototype.add
-        try {
-          Set.prototype.add = function (value) {
-            if (value === marker) paths.push(new WeakRef(this))
-            return add.call(this, value)
-          }
-          for (let j = 0; j < 100; j++) {
-            const file = `owned-${i}-${j}.txt`
-            session.emit({
-              type: 'item.completed',
-              item: {
-                id: file,
-                turnId,
-                type: 'file_change',
-                status: 'completed',
-                path: file,
-                createdAt: 1,
-              },
+  it.each(['chat', 'completed child', 'unfinished child'] as const)(
+    'releases file paths on deletion of the %s',
+    async (kind) => {
+      const { orchestrator, sessions, store } = harness()
+      const paths: WeakRef<Set<unknown>>[] = []
+      try {
+        for (let i = 0; i < 5; i++) {
+          const { id } = await orchestrator.startThread('codex', '/repo')
+          if (kind !== 'chat') {
+            const childId = `owned-child-${i}`
+            store.addThread({
+              id: childId,
+              ownerThreadId: id,
+              projectPath: '/repo',
+              provider: 'codex',
+              title: 'Child',
+              ephemeral: true,
             })
+            await orchestrator.setThreadApproval(childId, 'ask')
           }
-        } finally {
-          Set.prototype.add = add
+          const session = sessions.at(-1)!
+          const turnId = session.id + '-turn'
+          const marker = `owned-${i}-0.txt`
+          const add = Set.prototype.add
+          try {
+            Set.prototype.add = function (value) {
+              if (value === marker) paths.push(new WeakRef(this))
+              return add.call(this, value)
+            }
+            for (let j = 0; j < 100; j++) {
+              const file = `owned-${i}-${j}.txt`
+              session.emit({
+                type: 'item.completed',
+                item: {
+                  id: file,
+                  turnId,
+                  type: 'file_change',
+                  status: 'completed',
+                  path: file,
+                  createdAt: 1,
+                },
+              })
+            }
+          } finally {
+            Set.prototype.add = add
+          }
+          if (kind !== 'unfinished child')
+            session.emit({ type: 'turn.completed', turnId, status: 'completed' })
+          await orchestrator.close(id)
+          store.beginThreadDelete(id)
+          orchestrator.forgetDeletedThread(id)
         }
-        session.emit({ type: 'turn.completed', turnId, status: 'completed' })
-        await orchestrator.close(id)
-        store.beginThreadDelete(id)
-        orchestrator.forgetDeletedThread(id)
+        expect(paths).toHaveLength(5)
+        setFlagsFromString('--expose_gc')
+        const collect = runInNewContext('gc') as () => void
+        setFlagsFromString('--noexpose_gc')
+        await new Promise<void>((resolve) => setImmediate(resolve))
+        collect()
+        expect(paths.reduce((count, ref) => count + (ref.deref()?.size ?? 0), 0)).toBe(0)
+      } finally {
+        await orchestrator.disposeAll()
+        store.close()
       }
-      expect(paths).toHaveLength(5)
-      setFlagsFromString('--expose_gc')
-      const collect = runInNewContext('gc') as () => void
-      setFlagsFromString('--noexpose_gc')
-      await new Promise<void>((resolve) => setImmediate(resolve))
-      collect()
-      expect(paths.reduce((count, ref) => count + (ref.deref()?.size ?? 0), 0)).toBe(0)
-    } finally {
-      await orchestrator.disposeAll()
-      store.close()
-    }
-  })
+    },
+  )
 })
 
 describe('queue steering capability lifecycle', () => {
