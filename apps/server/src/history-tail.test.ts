@@ -24,7 +24,7 @@ function newStore(location = ':memory:'): Store {
   return store
 }
 
-/** A store and its own connection, for triggers only that connection sees. */
+/** A store and its own connection, for writes only a test makes. */
 function storeWithHandle(location: string) {
   const exec = vi.spyOn(DatabaseSync.prototype, 'exec')
   try {
