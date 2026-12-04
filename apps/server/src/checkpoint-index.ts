@@ -41,6 +41,13 @@ export async function indexTrustsWorkingTree(cwd: string, timeout = 20_000): Pro
       const fail = () => {
         if (failed) return
         failed = true
+        clearTimeout(timer)
+        // A descendant can keep pipes open after Git exits. Release our ends before cleanup.
+        child.stdout.removeAllListeners('data')
+        child.stderr.removeAllListeners('data')
+        child.stdin.destroy()
+        child.stdout.destroy()
+        child.stderr.destroy()
         void killTree(child).then(
           () => resolve(false),
           () => resolve(false),
@@ -60,12 +67,10 @@ export async function indexTrustsWorkingTree(cwd: string, timeout = 20_000): Pro
       })
       child.stdout.once('error', fail)
       child.stderr.once('error', fail)
-      child.once('error', () => {
-        failed = true
-      })
+      child.once('error', fail)
       child.once('close', (code) => {
         clearTimeout(timer)
-        resolve(!failed && code === 0 && flags.trusted())
+        if (!failed) resolve(code === 0 && flags.trusted())
       })
     })
   } catch {
