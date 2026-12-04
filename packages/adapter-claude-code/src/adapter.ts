@@ -59,6 +59,7 @@ import {
 import { mapClaudeRateLimitEvent, type ProviderLimit } from './limits.js'
 import { PERMISSION_MODE } from './permission-mode.js'
 import { ClaudeSubagents } from './subagents.js'
+import { nextCronFire, parseCron, type CronMatch } from './cron.js'
 
 export { CLAUDE_CAPABILITIES } from './capabilities.js'
 
@@ -134,10 +135,21 @@ const ScheduleWakeupResultSchema = z.object({
   scheduledFor: z.number().optional(),
   stopped: z.boolean().optional(),
 })
+const CronCreateInputSchema = z.object({
+  cron: z.string(),
+  recurring: z.boolean().optional(),
+})
 const CronCreateResultSchema = z.object({
   id: z.string().min(1),
+  recurring: z.boolean().optional(),
   nextFireAt: z.number().optional(),
 })
+/** A recurring task fires "until deleted or auto-expired after 7 days" (CronCreateInput). */
+const CRON_EXPIRY_MS = 7 * DAY_MS
+
+/** A recurring task's expression, the CLI's offset past each match, and when it expires. */
+type CronRepeat = { matches: CronMatch; offset: number; until: number }
+type WakeChange = { key: string; at: number | undefined; repeat?: CronRepeat }
 const CronDeleteResultSchema = z.object({
   id: z.string().optional(),
   endedLoopWakeup: z.boolean().optional(),
@@ -145,29 +157,50 @@ const CronDeleteResultSchema = z.object({
 const CronDeleteInputSchema = z.object({ id: z.string() })
 
 /**
- * What a call did to the session's wake-ups, read from its structured result, never guessed
- * from its input: `ScheduleWakeup` sets the dynamic loop's next one (`scheduledFor`) or ends
- * the loop (`stopped`); `CronCreate` adds a scheduled task's next fire (`nextFireAt`, which
- * newer CLIs report: SDK 0.3.325 types it, 0.3.296 does not); `CronDelete` drops one, and
- * the loop's with it when it says so. A time of `undefined` is a wake-up gone.
+ * What a call did to the session's wake-ups, read from its result: `ScheduleWakeup` sets the
+ * dynamic loop's next one (`scheduledFor`) or ends the loop (`stopped`); `CronCreate` adds a
+ * scheduled task, due at the `nextFireAt` newer CLIs report (SDK 0.3.325 types it, 0.3.296
+ * does not) or else at the next match of its cron expression, and again at each later match
+ * while a recurring one lives; `CronDelete` drops one, and the loop's with it when it says so.
+ * A time of `undefined` is a wake-up gone.
  */
 function claudeWakeChanges(
   name: string,
   input: unknown,
   result: unknown,
-): Array<[string, number | undefined]> {
+  now: number,
+): WakeChange[] {
   const time = (value: number | undefined) =>
     value !== undefined && Number.isFinite(value) && value > 0 ? value : undefined
   if (name === 'ScheduleWakeup') {
     const parsed = ScheduleWakeupResultSchema.safeParse(result)
     if (!parsed.success) return []
-    if (parsed.data.stopped === true) return [['loop', undefined]]
+    if (parsed.data.stopped === true) return [{ key: 'loop', at: undefined }]
     const at = time(parsed.data.scheduledFor)
-    return at === undefined ? [] : [['loop', at]]
+    return at === undefined ? [] : [{ key: 'loop', at }]
   }
   if (name === 'CronCreate') {
     const parsed = CronCreateResultSchema.safeParse(result)
-    return parsed.success ? [[`cron:${parsed.data.id}`, time(parsed.data.nextFireAt)]] : []
+    if (!parsed.success) return []
+    const key = `cron:${parsed.data.id}`
+    const reported = time(parsed.data.nextFireAt)
+    const cron = CronCreateInputSchema.safeParse(input)
+    const matches = cron.success ? parseCron(cron.data.cron) : undefined
+    // An expression this cannot read leaves only the time the CLI reported, as before.
+    if (!cron.success || !matches) return [{ key, at: reported }]
+    const until = now + CRON_EXPIRY_MS
+    const computed = nextCronFire(matches, now, until)
+    // A reported time includes "the scheduler's per-job offset"; later fires keep it.
+    const offset =
+      reported !== undefined &&
+      computed !== undefined &&
+      reported >= computed &&
+      reported - computed < WAKE_HOLD_MS
+        ? reported - computed
+        : 0
+    const at = reported ?? computed
+    const recurring = parsed.data.recurring ?? cron.data.recurring ?? true
+    return [{ key, at, ...(recurring ? { repeat: { matches, offset, until } } : {}) }]
   }
   if (name === 'CronDelete') {
     const parsed = CronDeleteResultSchema.safeParse(result)
@@ -177,10 +210,10 @@ function claudeWakeChanges(
     if (!id) return []
     return parsed.success && parsed.data.endedLoopWakeup === true
       ? [
-          [`cron:${id}`, undefined],
-          ['loop', undefined],
+          { key: `cron:${id}`, at: undefined },
+          { key: 'loop', at: undefined },
         ]
-      : [[`cron:${id}`, undefined]]
+      : [{ key: `cron:${id}`, at: undefined }]
   }
   return []
 }
@@ -734,6 +767,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
    * Code keeps them in the process: an in-memory cron "dies when this Claude session ends".
    */
   readonly #wakes = new Map<string, number>()
+  /** The recurring ones among them, which are due again after each fire. */
+  readonly #cronRepeats = new Map<string, CronRepeat>()
   /** A wake-up is due within the hour, so the process holds work. */
   #wakeHeld = false
   #wakeTimer: ReturnType<typeof setTimeout> | undefined
@@ -1223,6 +1258,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#changeBackgroundWork(() => {
       this.#backgroundWork = false
       this.#wakes.clear()
+      this.#cronRepeats.clear()
       clearTimeout(this.#wakeTimer)
       this.#wakeTimer = undefined
       this.#wakeHeld = false
@@ -1246,8 +1282,26 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     const now = Date.now()
     let next: number | undefined
     for (const [key, at] of this.#wakes) {
-      if (at + WAKE_GRACE_MS <= now) this.#wakes.delete(key)
-      else next = Math.min(next ?? at, at)
+      let due: number | undefined = at
+      if (at + WAKE_GRACE_MS <= now) {
+        // Past: a recurring task is due again at its next match, until it expires.
+        const repeat = this.#cronRepeats.get(key)
+        due = repeat
+          ? nextCronFire(
+              repeat.matches,
+              Math.max(at, now - WAKE_GRACE_MS),
+              repeat.until,
+              repeat.offset,
+            )
+          : undefined
+        if (due === undefined) {
+          this.#wakes.delete(key)
+          this.#cronRepeats.delete(key)
+          continue
+        }
+        this.#wakes.set(key, due)
+      }
+      next = Math.min(next ?? due, due)
     }
     const held = next !== undefined && next - now <= WAKE_HOLD_MS
     if (next !== undefined) {
@@ -1269,16 +1323,20 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     if (!block?.tool_use_id || !call) return
     this.#pendingWakeTools.delete(block.tool_use_id)
     if (block.is_error) return
-    const changes = claudeWakeChanges(call.name, call.input, event.tool_use_result)
+    const changes = claudeWakeChanges(call.name, call.input, event.tool_use_result, Date.now())
     if (changes.length === 0) return
-    for (const [key, at] of changes) {
+    for (const { key, at, repeat } of changes) {
       this.#wakes.delete(key)
-      if (at !== undefined) this.#wakes.set(key, at)
+      this.#cronRepeats.delete(key)
+      if (at === undefined) continue
+      this.#wakes.set(key, at)
+      if (repeat) this.#cronRepeats.set(key, repeat)
     }
     // A chat that schedules many keeps the newest few.
     for (const key of this.#wakes.keys()) {
       if (this.#wakes.size <= 32) break
       this.#wakes.delete(key)
+      this.#cronRepeats.delete(key)
     }
     this.#holdForWakes()
   }

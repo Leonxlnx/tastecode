@@ -3058,9 +3058,14 @@ describe('Claude scheduled wake-ups', () => {
     vi.useRealTimers()
   })
 
-  /** A session whose turns each make one call and get `result` back, as /loop does. */
+  /** A local time on Friday 4 December 2026. */
+  const at = (hours: number, minutes: number, day = 4) =>
+    new Date(2026, 11, day, hours, minutes).getTime()
+
+  /** A session whose turns each make one call and get `result` back, as /loop does. At 12:03. */
   async function looping() {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    vi.setSystemTime(at(12, 3))
     const fake = harness()
     const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
     adapters.push(adapter)
@@ -3135,28 +3140,99 @@ describe('Claude scheduled wake-ups', () => {
 
   it('holds for a scheduled task only in the hour before it fires', async () => {
     const { adapter, changes, call } = await looping()
-    const input = { cron: '0 21 * * *', prompt: 'check again', recurring: false }
-    // A CLI that does not report the next fire gives nothing to hold for.
-    await call('cron-0', 'CronCreate', input, {
-      id: 'c0',
-      humanSchedule: 'at 9pm',
-      recurring: false,
-    })
+    await call(
+      'cron-1',
+      'CronCreate',
+      { cron: '0 15 * * *', prompt: 'check again', recurring: false },
+      { id: 'c1', humanSchedule: 'at 3pm', recurring: false, nextFireAt: at(15, 0) },
+    )
     expect(adapter.hasBackgroundWork()).toBe(false)
-
-    await call('cron-1', 'CronCreate', input, {
-      id: 'c1',
-      humanSchedule: 'at 9pm',
-      recurring: false,
-      nextFireAt: Date.now() + 3 * 60 * MINUTE,
-    })
-    expect(adapter.hasBackgroundWork()).toBe(false)
-    await vi.advanceTimersByTimeAsync(2 * 60 * MINUTE - 1)
+    await vi.advanceTimersByTimeAsync(at(14, 0) - Date.now() - 1)
     expect(adapter.hasBackgroundWork()).toBe(false)
     await vi.advanceTimersByTimeAsync(1)
     expect(adapter.hasBackgroundWork()).toBe(true)
 
     await call('cron-2', 'CronDelete', { id: 'c1' }, { id: 'c1' })
+    expect(adapter.hasBackgroundWork()).toBe(false)
+    expect(changes).toEqual([true, false])
+  })
+
+  it('holds a recurring task from its cron expression, again after each fire', async () => {
+    const { adapter, changes, call } = await looping()
+    // `/loop 5m check CI`, on a CLI that does not report the next fire.
+    await call(
+      'cron-1',
+      'CronCreate',
+      { cron: '*/5 * * * *', prompt: 'check CI', recurring: true },
+      { id: 'c1', humanSchedule: 'every 5 minutes', recurring: true },
+    )
+    expect(adapter.hasBackgroundWork()).toBe(true)
+    await vi.advanceTimersByTimeAsync(2 * MINUTE)
+    expect(adapter.hasBackgroundWork()).toBe(true)
+    // 12:05 has passed; 12:10 is next.
+    await vi.advanceTimersByTimeAsync(4 * MINUTE)
+    expect(adapter.hasBackgroundWork()).toBe(true)
+    await vi.advanceTimersByTimeAsync(3 * 60 * MINUTE)
+    expect(adapter.hasBackgroundWork()).toBe(true)
+    expect(changes).toEqual([true])
+
+    await call('cron-2', 'CronDelete', { id: 'c1' }, { id: 'c1' })
+    expect(adapter.hasBackgroundWork()).toBe(false)
+    expect(changes).toEqual([true, false])
+  })
+
+  it('lets a recurring task go when it expires after seven days', async () => {
+    const { adapter, changes, call } = await looping()
+    await call(
+      'cron-1',
+      'CronCreate',
+      { cron: '0 * * * *', prompt: 'check CI', recurring: true },
+      { id: 'c1', humanSchedule: 'hourly', recurring: true },
+    )
+    expect(adapter.hasBackgroundWork()).toBe(true)
+    await vi.advanceTimersByTimeAsync(7 * 24 * 60 * MINUTE - 2 * 60 * MINUTE)
+    expect(adapter.hasBackgroundWork()).toBe(true)
+    await vi.advanceTimersByTimeAsync(2 * 60 * MINUTE)
+    expect(adapter.hasBackgroundWork()).toBe(false)
+    expect(changes).toEqual([true, false])
+  })
+
+  it("finds a one-shot task's time from its expression and does not repeat it", async () => {
+    const { adapter, changes, call } = await looping()
+    await call(
+      'cron-1',
+      'CronCreate',
+      { cron: '30 14 * * *', prompt: 'check again', recurring: false },
+      { id: 'c1', humanSchedule: 'at 2:30pm', recurring: false },
+    )
+    expect(adapter.hasBackgroundWork()).toBe(false)
+    await vi.advanceTimersByTimeAsync(at(13, 30) - Date.now())
+    expect(adapter.hasBackgroundWork()).toBe(true)
+    await vi.advanceTimersByTimeAsync(at(14, 32) - Date.now())
+    expect(adapter.hasBackgroundWork()).toBe(false)
+    await vi.advanceTimersByTimeAsync(24 * 60 * MINUTE)
+    expect(changes).toEqual([true, false])
+  })
+
+  it('keeps to the reported time when it cannot read the expression', async () => {
+    const { adapter, changes, call } = await looping()
+    // Nothing reported, nothing read: nothing to hold for.
+    await call(
+      'cron-1',
+      'CronCreate',
+      { cron: '0 9 * * MON', prompt: 'check', recurring: true },
+      { id: 'c1', humanSchedule: 'Mondays at 9am', recurring: true },
+    )
+    expect(adapter.hasBackgroundWork()).toBe(false)
+    // Reported: held until two minutes past it, and not again.
+    await call(
+      'cron-2',
+      'CronCreate',
+      { cron: '@hourly', prompt: 'check', recurring: true },
+      { id: 'c2', humanSchedule: 'hourly', recurring: true, nextFireAt: at(13, 0) },
+    )
+    expect(adapter.hasBackgroundWork()).toBe(true)
+    await vi.advanceTimersByTimeAsync(at(13, 2) - Date.now())
     expect(adapter.hasBackgroundWork()).toBe(false)
     expect(changes).toEqual([true, false])
   })
