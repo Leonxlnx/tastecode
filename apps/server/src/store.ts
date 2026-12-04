@@ -1031,6 +1031,7 @@ export class Store {
   #queuedThreadIdsCache: Set<string> | undefined
   /** `null` is a retained miss; `undefined` means the key was never cached. */
   #threadCache = new Map<string, StoredThread | null>()
+  #threadRunFlags = { started: new Set<string>(), fallbackTitled: new Set<string>() }
   #sidebarThreadsCache: StoredSidebarThread[] | undefined
   #sidebarThreadIndexes: Map<string, number> | undefined
   #sidebarThreadUpdateBatchDepth = 0
@@ -1656,6 +1657,8 @@ export class Store {
 
   close(): void {
     this.#closed = true
+    this.#threadRunFlags.started.clear()
+    this.#threadRunFlags.fallbackTitled.clear()
     this.#searchSnapshots.clear()
     clearTimeout(this.#replaySnapshotWrite)
     this.#replaySnapshotWrite = undefined
@@ -1914,6 +1917,15 @@ export class Store {
       const { worktreeBranch: _worktreeBranch, ...updated } = thread
       return updated
     })
+  }
+
+  /** Session-local decisions belong to a durable row, including while its runtime is closed. */
+  threadMarkedThisRun(id: string, flag: 'started' | 'fallbackTitled'): boolean {
+    return this.#threadRunFlags[flag].has(id)
+  }
+
+  markThreadThisRun(id: string, flag: 'started' | 'fallbackTitled'): void {
+    if (this.thread(id)) this.#threadRunFlags[flag].add(id)
   }
 
   thread(id: string): StoredThread | undefined {
@@ -3025,6 +3037,10 @@ export class Store {
   }
 
   #cacheThread(id: string, thread: StoredThread | undefined): void {
+    if (!thread) {
+      this.#threadRunFlags.started.delete(id)
+      this.#threadRunFlags.fallbackTitled.delete(id)
+    }
     if (!this.#threadCache.has(id) && this.#threadCache.size >= THREAD_CACHE_LIMIT) {
       const oldestId = this.#threadCache.keys().next().value
       if (oldestId !== undefined) this.#threadCache.delete(oldestId)
