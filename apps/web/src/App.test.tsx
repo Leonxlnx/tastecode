@@ -7552,6 +7552,88 @@ describe('new chats', () => {
     expect(sidebarProps().projects[0]?.sessions.map(({ id }) => id)).toEqual(['thread-1'])
   })
 
+  it('lists a starting chat once while a permission change made during the start is saved', async () => {
+    serverProjects = [
+      { path: '/work/project', name: 'project', pinned: false, createdAt: 0, sessions: [] },
+    ]
+    const request = transport.request.getMockImplementation()!
+    let releaseStart!: () => void
+    let releaseApproval!: () => void
+    const startGate = new Promise<void>((resolve) => (releaseStart = resolve))
+    const approvalGate = new Promise<void>((resolve) => (releaseApproval = resolve))
+    transport.request.mockImplementation(async (method: string, params: unknown) => {
+      // The server records the chat at once; its reply is what the test holds.
+      const result = request(method, params)
+      if (method === 'thread.start') await startGate
+      if (method === 'thread.setApproval') await approvalGate
+      return result
+    })
+    const listedIds = () =>
+      sidebarProps().projects.flatMap((project) => project.sessions.map(({ id }) => id))
+    const refresh = async () => {
+      const listed = rpcCount('projects.list')
+      act(() => transport.listeners.get('providerHistory.changed')?.({ threadIds: [] }))
+      await waitFor(() => expect(rpcCount('projects.list')).toBe(listed + 1))
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+    }
+
+    render(<App />)
+    await screen.findByPlaceholderText('Do anything')
+    submitTurn('Investigate flaky checkout cleanup')
+    await waitFor(() => expect(sidebarProps().activeSessionId).toMatch(/^pending:/))
+    const provisional = sidebarProps().activeSessionId!
+    act(() =>
+      composerProps().onApprovalChange(composerProps().approval === 'full' ? 'ask' : 'full'),
+    )
+    await act(async () => releaseStart())
+    await waitFor(() => expect(rpcCount('thread.setApproval')).toBe(1))
+
+    // The start has answered, the permission is on its way, and another client's chat arrives.
+    serverProjects[0]!.sessions.push({ id: 'other-chat', title: 'Another chat', createdAt: 2 })
+    await refresh()
+    expect(listedIds()).toEqual([provisional, 'other-chat'])
+    expect(sessionTitles()).toEqual(['Investigate flaky checkout cleanup', 'Another chat'])
+
+    await act(async () => releaseApproval())
+    await waitFor(() => expect(sidebarProps().activeSessionId).toBe('thread-1'))
+    await refresh()
+    expect(listedIds()).toEqual(['thread-1', 'other-chat'])
+  })
+
+  it('lists a chat once after a permission change made during its start is refused', async () => {
+    serverProjects = [
+      { path: '/work/project', name: 'project', pinned: false, createdAt: 0, sessions: [] },
+    ]
+    const request = transport.request.getMockImplementation()!
+    let releaseStart!: () => void
+    const startGate = new Promise<void>((resolve) => (releaseStart = resolve))
+    transport.request.mockImplementation(async (method: string, params: unknown) => {
+      if (method === 'thread.setApproval') throw new Error('access refused')
+      const result = request(method, params)
+      if (method === 'thread.start') await startGate
+      return result
+    })
+
+    render(<App />)
+    await screen.findByPlaceholderText('Do anything')
+    submitTurn('Investigate flaky checkout cleanup')
+    await waitFor(() => expect(sidebarProps().activeSessionId).toMatch(/^pending:/))
+    act(() =>
+      composerProps().onApprovalChange(composerProps().approval === 'full' ? 'ask' : 'full'),
+    )
+    await act(async () => releaseStart())
+    await waitFor(() => expect(sidebarProps().activeSessionId).toBe('thread-1'))
+    expect(rpcCount('thread.setApproval')).toBe(1)
+
+    const listed = rpcCount('projects.list')
+    act(() => transport.listeners.get('providerHistory.changed')?.({ threadIds: [] }))
+    await waitFor(() => expect(rpcCount('projects.list')).toBeGreaterThan(listed))
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(
+      sidebarProps().projects.flatMap((project) => project.sessions.map(({ id }) => id)),
+    ).toEqual(['thread-1'])
+  })
+
   it('does not load server history when a chat that is still starting is selected', async () => {
     serverProjects = [
       { path: '/work/project', name: 'project', pinned: false, createdAt: 0, sessions: [] },

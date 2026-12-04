@@ -1142,6 +1142,10 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       threadApprovals.current.set(activeId, activeThreadApproval)
   }, [activeId, activeThreadApproval])
   const pendingThreadApprovals = useRef(new Map<string, ApprovalMode>())
+  // Chats the server has started whose row still has its provisional id, because a
+  // permission change made during the start is saved first: provisional id to real id.
+  // A list read meanwhile has the chat under its real id; it is shown once, as that row.
+  const startedProvisionalThreads = useRef(new Map<string, string>())
   const approvalChanges = useRef(new Map<string, Promise<void>>())
   const [collapsed, setCollapsed] = useState(
     () => globalThis.matchMedia?.('(max-width: 700px)').matches ?? false,
@@ -3942,9 +3946,13 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         threadController.forget(kept)
       listedThreadIds.current = listed
     }
-    const list = withoutDeletedSessions(result.projects, deletedThreadIds.current).filter(
-      (project) => !removedProjectPaths.current.has(project.path),
-    )
+    const started = startedProvisionalThreads.current
+    const list = withoutDeletedSessions(
+      started.size > 0
+        ? withoutDeletedSessions(result.projects, new Set(started.values()))
+        : result.projects,
+      deletedThreadIds.current,
+    ).filter((project) => !removedProjectPaths.current.has(project.path))
     if (!savedSetupsShared.current) {
       savedSetupsShared.current = true
       void shareSavedSetups(
@@ -4969,6 +4977,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
           ...(selectedEffort ? { effort: selectedEffort } : {}),
           ...(isolate ? { isolate: true } : {}),
         })
+        startedProvisionalThreads.current.set(provisionalId, threadId)
         let pendingApproval = pendingThreadApprovals.current.get(provisionalId)
         while (pendingApproval && pendingApproval !== sessionApproval && !projectRemoved()) {
           try {
@@ -4985,6 +4994,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
           throw new Error('The project was removed before the chat could start.')
         }
         pendingThreadApprovals.current.delete(provisionalId)
+        startedProvisionalThreads.current.delete(provisionalId)
         const savedSelection = readThreadModelSelection(provisionalId)
         if (savedSelection) writeThreadModelSelection(threadId, savedSelection)
         removeSetting(`${MODEL_BY_THREAD_PREFIX}${provisionalId}`)
@@ -5081,6 +5091,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         return threadId
       } catch (error) {
         pendingThreadApprovals.current.delete(provisionalId)
+        startedProvisionalThreads.current.delete(provisionalId)
         const path = releaseWorkspaceStart(provisionalId)
         removeSetting(`${MODEL_BY_THREAD_PREFIX}${provisionalId}`)
         if (path) refreshWorkspaceAfterCompletion(path)
