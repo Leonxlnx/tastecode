@@ -1,6 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { readFileSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import type {
   CanUseTool,
@@ -612,39 +611,30 @@ const IMAGE_MIME_TYPES = new Map<string, ImageMediaType>([
 ])
 
 /** Build one SDK user message; prompts and file contents never travel on argv. */
-export function claudeUserMessage(
+export async function claudeUserMessage(
   text: string,
   attachments: string[] = [],
   sessionId?: string,
-): SDKUserMessage {
+): Promise<SDKUserMessage> {
   const files = attachments.filter(
     (file) => !IMAGE_MIME_TYPES.has(path.extname(file).toLowerCase()),
   )
   const prompt = withAttachedFilePaths(text, files)
 
+  const content: Exclude<SDKUserMessage['message']['content'], string> = [
+    { type: 'text', text: prompt },
+  ]
+  for (const file of attachments) {
+    const mediaType = IMAGE_MIME_TYPES.get(path.extname(file).toLowerCase())
+    if (mediaType)
+      content.push({
+        type: 'image',
+        source: { type: 'base64', media_type: mediaType, data: await readFile(file, 'base64') },
+      })
+  }
   return {
     type: 'user',
-    message: {
-      role: 'user',
-      content: [
-        { type: 'text', text: prompt },
-        ...attachments.flatMap((file) => {
-          const mediaType = IMAGE_MIME_TYPES.get(path.extname(file).toLowerCase())
-          return mediaType
-            ? [
-                {
-                  type: 'image' as const,
-                  source: {
-                    type: 'base64' as const,
-                    media_type: mediaType,
-                    data: readFileSync(file).toString('base64'),
-                  },
-                },
-              ]
-            : []
-        }),
-      ],
-    },
+    message: { role: 'user', content },
     parent_tool_use_id: null,
     uuid: crypto.randomUUID(),
     ...(sessionId ? { session_id: sessionId } : {}),
@@ -730,6 +720,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #bootstrapReady: ReturnType<typeof createClaudeMcpBootstrap> | undefined
   #redactor = new ClaudeMcpRedactor()
   #promptQueue: PromptQueue | undefined
+  #steerPreparation: Promise<void> = Promise.resolve()
+  #interruptCount = 0
   #queryGeneration = 0
   #sessionGeneration = 0
   #configuration: Promise<void> = Promise.resolve()
@@ -920,7 +912,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     attachments: string[] = [],
     options: ClaudeTurnOptions = {},
   ): Promise<string> {
-    return this.#configure(async () => this.#sendTurn(threadId, text, attachments, options))
+    const interruptCount = this.#interruptCount
+    return this.#configure(async () =>
+      this.#sendTurn(threadId, text, attachments, options, interruptCount),
+    )
   }
 
   async #sendTurn(
@@ -928,6 +923,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     text: string,
     attachments: string[],
     options: ClaudeTurnOptions,
+    interruptCount: number,
   ): Promise<string> {
     this.#assertThread(threadId)
     if (this.#activeTurnId) throw new Error('Claude already has a running turn')
@@ -944,13 +940,19 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#assertThread(threadId)
     this.#options = next
 
-    this.#requirePromptQueue().push(claudeUserMessage(text, attachments, this.#sessionId))
+    const queue = this.#requirePromptQueue()
+    const message = await claudeUserMessage(text, attachments, this.#sessionId)
+    this.#assertThread(threadId)
+    if (queue !== this.#promptQueue || interruptCount !== this.#interruptCount)
+      throw new Error('Claude prompt preparation was interrupted')
+    queue.push(message)
     return this.#startTurn()
   }
 
   #startTurn(): string {
     const turnId = `${this.#threadId}-turn-${crypto.randomUUID()}`
     this.#activeTurnId = turnId
+    this.#steerPreparation = Promise.resolve()
     this.#lastTurnId = turnId
     this.#interruptRequested = false
     this.#turnSteers.clear()
@@ -966,12 +968,26 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   async steer(threadId: string, text: string, attachments: string[] = []): Promise<void> {
     this.#assertThread(threadId)
     if (!this.#activeTurnId) throw new Error('there is no running Claude turn to steer')
-    const message = claudeUserMessage(text, attachments, this.#sessionId)
-    this.#requirePromptQueue().push({ ...message, priority: 'now' })
-    this.#turnSteers.set(message.uuid!, false)
+    const queue = this.#requirePromptQueue()
+    const turnId = this.#activeTurnId
+    const interruptCount = this.#interruptCount
+    const prepare = this.#steerPreparation.then(async () => {
+      const current = () =>
+        queue === this.#promptQueue &&
+        turnId === this.#activeTurnId &&
+        interruptCount === this.#interruptCount
+      if (!current()) throw new Error('there is no running Claude turn to steer')
+      const message = await claudeUserMessage(text, attachments, this.#sessionId)
+      if (!current()) throw new Error('there is no running Claude turn to steer')
+      queue.push({ ...message, priority: 'now' })
+      this.#turnSteers.set(message.uuid!, false)
+    })
+    this.#steerPreparation = prepare.catch(() => {})
+    return prepare
   }
 
   async interrupt(): Promise<void> {
+    this.#interruptCount++
     const turnId = this.#activeTurnId
     if (!turnId || !this.#query) return
     const query = this.#query
