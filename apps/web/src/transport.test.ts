@@ -1094,4 +1094,47 @@ describe('Transport', () => {
     await expect(pending).rejects.toThrow('127.0.0.1:5183')
     transport.close()
   })
+
+  it('announces an answer before it settles, after the pushes sent ahead of it', async () => {
+    const order: string[] = []
+    const transport = new Transport('ws://test')
+    transport.on('thread.event', () => order.push('push'))
+    const off = transport.beforeAnswer(() => order.push('before answer'))
+    transport.connect()
+    const socket = FakeSocket.instances[0]!
+    socket.open()
+    const send = (frame: unknown) => socket.onmessage?.({ data: JSON.stringify(frame) })
+    const idOf = (index: number) =>
+      RequestFrameSchema.parse(JSON.parse(userFrames(socket)[index]!)).id
+
+    // Warm the validator, so the push below is dispatched in its own task as in a running app.
+    const warm = transport.request('thread.queue', { threadId: 'thread-1' })
+    send({ id: idOf(0), result: { items: [], canSteer: false } })
+    await warm
+    order.length = 0
+
+    const answered = transport
+      .request('thread.queue', { threadId: 'thread-1' })
+      .then(() => order.push('answer'))
+    send({ channel: 'thread.event', sequence: 1, data: { ...completedThreadEvent('a'), seq: 1 } })
+    send({ id: idOf(1), result: { items: [], canSteer: false } })
+    await answered
+    expect(order).toEqual(['push', 'before answer', 'answer'])
+
+    order.length = 0
+    const refused = transport
+      .request('thread.queue', { threadId: 'thread-1' })
+      .catch(() => order.push('error'))
+    send({ id: idOf(2), error: { code: 'failed', message: 'No.' } })
+    await refused
+    expect(order).toEqual(['before answer', 'error'])
+
+    off()
+    order.length = 0
+    const quiet = transport.request('thread.queue', { threadId: 'thread-1' })
+    send({ id: idOf(3), result: { items: [], canSteer: false } })
+    await quiet
+    expect(order).toEqual([])
+    transport.close()
+  })
 })

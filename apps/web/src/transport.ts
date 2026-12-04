@@ -123,6 +123,11 @@ export interface Transport {
   onMissingServer?(listener: (reason: MissingServer | undefined) => void): () => void
   on<C extends ChannelName>(channel: C, listener: (data: DataOf<C>) => void): () => void
   request<M extends MethodName>(method: M, params: ParamsOf<M>): Promise<ResultOf<M>>
+  /**
+   * Runs right before a request settles. An owner that holds pushed state back
+   * for a frame draws it here, so an answer never overtakes the pushes sent before it.
+   */
+  beforeAnswer?(listener: () => void): () => void
 }
 
 type Pending = {
@@ -223,6 +228,7 @@ class WebSocketTransport implements Transport {
 
   #stateListeners = new Set<(s: ConnectionState) => void>()
   #sequenceGapListeners = new Set<(expected: number, received: number) => void>()
+  #answerListeners = new Set<() => void>()
   #channelListeners = new Map<string, Set<(data: unknown) => void>>()
 
   constructor(
@@ -386,6 +392,21 @@ class WebSocketTransport implements Transport {
     return () => this.#sequenceGapListeners.delete(listener)
   }
 
+  beforeAnswer(listener: () => void): () => void {
+    this.#answerListeners.add(listener)
+    return () => this.#answerListeners.delete(listener)
+  }
+
+  #announceAnswer(): void {
+    for (const listener of this.#answerListeners) {
+      try {
+        listener()
+      } catch (error) {
+        console.error('[transport] answer listener failed', error)
+      }
+    }
+  }
+
   on<C extends ChannelName>(channel: C, listener: (data: DataOf<C>) => void): () => void {
     let set = this.#channelListeners.get(channel)
     if (!set) {
@@ -409,10 +430,12 @@ class WebSocketTransport implements Transport {
       const finish = (result: ResultOf<M>) => {
         if (!this.#pending.has(id)) return
         this.#removePending(id)
+        this.#announceAnswer()
         resolve(result)
       }
       const fail = (error: Error) => {
         this.#removePending(id)
+        this.#announceAnswer()
         reject(error)
       }
       this.#pending.set(id, {
