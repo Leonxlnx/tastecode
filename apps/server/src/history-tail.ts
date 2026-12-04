@@ -56,6 +56,41 @@ export type HistoryTailSource = {
   historyCarryBefore(threadId: string, seq: number): HistoryCarry
 }
 
+/**
+ * The rows from the first one naming `turnId` on, when projecting them alone
+ * gives that turn's items as projecting the whole log would: no item in them
+ * occurs in an older row. Undefined when the index cannot vouch for that; the
+ * caller then reads the whole log.
+ */
+export function readIndexedTurnRows(
+  source: Pick<HistoryTailSource, 'historyIndexed' | 'historyRowsBefore' | 'historyKeyFirstSeqs'>,
+  threadId: string,
+  turnId: string,
+): HistoryEntry[] | undefined {
+  if (!turnId || !source.historyIndexed(threadId)) return undefined
+  const turnKey = `t:${turnId}`
+  const first = source.historyKeyFirstSeqs(threadId, [turnKey]).get(turnKey)
+  if (first === undefined) return undefined
+  const { entries } = source.historyRowsBefore(threadId, Number.MAX_SAFE_INTEGER, {
+    fromSeq: first,
+  })
+  const keys = new Set<string>()
+  for (const { event } of entries) {
+    const item = historyItemId(event)
+    if (item === undefined) continue
+    // Thread errors project as `thread-error:<n>` items, numbered across the whole log.
+    if (item.startsWith('thread-error:')) return undefined
+    keys.add(`i:${item}`)
+  }
+  const firstSeqs = source.historyKeyFirstSeqs(threadId, [...keys])
+  for (const key of keys) {
+    const seq = firstSeqs.get(key)
+    // An item that began in an older turn keeps its place and state from there.
+    if (seq === undefined || seq < first) return undefined
+  }
+  return entries
+}
+
 const FIRST_READ_ROWS = 512
 const MAX_READ_ROWS = 8_192
 

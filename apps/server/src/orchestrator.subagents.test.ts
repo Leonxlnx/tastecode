@@ -544,6 +544,79 @@ describe('prompting a sub-agent from its own chat', { timeout: 30_000 }, () => {
     await until(() => lastRow()?.state === 'completed')
   })
 
+  it("reads only the finished turn's rows for the answer of a child prompted again", async () => {
+    const h = harness()
+    const { parent, parentOptions, childSession, childId } = await runningChild(h)
+    const lastRow = () => subagentRows(h.parentEvents, parent.id).at(-1)?.subagent
+    const answer = (id: string, turnId: string, text: string): DomainEvent => ({
+      type: 'item.completed',
+      item: {
+        id,
+        turnId,
+        type: 'message',
+        role: 'assistant',
+        status: 'completed',
+        text,
+        createdAt: 0,
+      },
+    })
+    const edit = (id: string, turnId: string, file: string): DomainEvent => ({
+      type: 'item.completed',
+      item: { id, turnId, type: 'file_change', status: 'completed', path: file, createdAt: 0 },
+    })
+    const firstTurn = childSession.turnId
+    for (let index = 0; index < 60; index += 1) {
+      childSession.emit(answer(`step-${index}`, firstTurn, `Step ${index}.`))
+    }
+    childSession.emit(edit('edit-a', firstTurn, 'src/a.ts'))
+    childSession.emit({ type: 'turn.completed', turnId: firstTurn, status: 'completed' })
+    await until(() => lastRow()?.state === 'completed')
+
+    const secondTurn = `${firstTurn}-again`
+    const sendTurn = childSession.sendTurn.bind(childSession)
+    childSession.sendTurn = async (threadId, text) => {
+      await sendTurn(threadId, text)
+      return secondTurn
+    }
+    await h.orchestrator.submitTurn(childId, 'Also check src/b.ts.')
+    await until(() => childSession.sent.length === 2)
+    childSession.emit({
+      type: 'turn.started',
+      turn: { id: secondTurn, threadId: childId, status: 'running', createdAt: Date.now() },
+    })
+    await until(() => lastRow()?.state === 'running')
+    childSession.emit(edit('edit-b', secondTurn, 'src/b.ts'))
+    childSession.emit(answer('reply', secondTurn, 'Fixed b.ts too.'))
+    childSession.emit(answer('closing', secondTurn, '  '))
+    const fullReads = vi.spyOn(h.store, 'history')
+    const rangeReads = vi.spyOn(h.store, 'historyRowsBefore')
+    childSession.emit({ type: 'turn.completed', turnId: secondTurn, status: 'completed' })
+    await until(() => lastRow()?.state === 'completed')
+    const rowsRead = <T>(
+      spy: { mock: { calls: unknown[][]; results: Array<{ value: T }> } },
+      size: (value: T) => number,
+    ) =>
+      spy.mock.calls.reduce<number>(
+        (total, call, index) =>
+          call[0] === childId ? total + size(spy.mock.results[index]!.value) : total,
+        0,
+      )
+    const childRows =
+      rowsRead(fullReads, (value) => value.length) +
+      rowsRead(rangeReads, (value) => value.entries.length)
+    fullReads.mockRestore()
+    rangeReads.mockRestore()
+
+    // The first turn's 60 answers are not read again for the second one's.
+    expect(childRows).toBeGreaterThan(0)
+    expect(childRows).toBeLessThan(20)
+    await expect(
+      callTool(parentOptions, 'wait_for_agents', { timeout_seconds: 5 }),
+    ).resolves.toMatchObject({
+      agents: [{ status: 'completed', result: 'Fixed b.ts too.', changed_paths: ['src/b.ts'] }],
+    })
+  })
+
   it("streams a prompt that waited behind the child's turn on the child's channel", async () => {
     const h = harness()
     const { childSession, childId } = await runningChild(h)

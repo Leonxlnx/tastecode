@@ -5,8 +5,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DomainEvent, Item } from '@harness/contracts'
 import { readHistoryPage } from './history-page.js'
 import { compactHistoryReplay } from './history-replay.js'
-import { readIndexedNewestHistoryPage } from './history-tail.js'
+import { readIndexedNewestHistoryPage, readIndexedTurnRows } from './history-tail.js'
 import { removeTestFolder } from './git-fixture.test-support.js'
+import { projectHistoryItems } from './side-chat.js'
 import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
 
@@ -573,6 +574,84 @@ describe('the history index', () => {
       approvals: new Map(),
       userInputs: new Map(),
     })
+    store.close()
+  })
+})
+
+describe('the indexed rows of one turn', () => {
+  const turnItems = (history: ReadonlyArray<{ event: DomainEvent }>, turnId: string) =>
+    projectHistoryItems(history).filter((item) => item.turnId === turnId)
+
+  it("project to the turn's items as the whole log does", () => {
+    let answered = 0
+    let asked = 0
+    for (let seed = 1; seed <= 40; seed += 1) {
+      const store = newStore()
+      writeSession(store, seed)
+      const whole = store.history(THREAD)
+      const turnIds = new Set(
+        whole.flatMap(({ event }) => (event.type === 'turn.started' ? [event.turn.id] : [])),
+      )
+      for (const turnId of turnIds) {
+        asked += 1
+        const rows = readIndexedTurnRows(store, THREAD, turnId)
+        if (!rows) continue
+        answered += 1
+        expect(turnItems(rows, turnId), `seed ${seed}, ${turnId}`).toEqual(turnItems(whole, turnId))
+      }
+      store.close()
+    }
+    // The equivalence must come from bounded reads, not from falling back.
+    expect(answered).toBeGreaterThan(asked / 2)
+  })
+
+  it('start at the first row naming the turn', () => {
+    const store = newStore()
+    for (let index = 0; index < 3; index += 1) {
+      store.appendBatchWithSerializedEvents(
+        plainTurn(index).map((event) => ({ threadId: THREAD, event })),
+      )
+    }
+    const whole = store.history(THREAD)
+    const first = whole.findIndex(
+      ({ event }) => event.type === 'item.completed' && event.item.turnId === 'turn-2',
+    )
+
+    expect(readIndexedTurnRows(store, THREAD, 'turn-2')).toEqual(whole.slice(first))
+    expect(readIndexedTurnRows(store, THREAD, 'missing')).toBeUndefined()
+    expect(readIndexedTurnRows(store, THREAD, '')).toBeUndefined()
+    store.close()
+  })
+
+  it('are not vouched for when an item of the turn began in an older one', () => {
+    const store = newStore()
+    const item: Item = {
+      id: 'tool',
+      turnId: 'turn-0',
+      type: 'command',
+      status: 'started',
+      createdAt: 0,
+    }
+    for (const event of [
+      ...plainTurn(0, [{ type: 'item.started', item }]),
+      started('turn-1'),
+      { type: 'item.completed', item: { ...item, turnId: 'turn-1', status: 'completed' } },
+      reply('answer', 'turn-1'),
+      completed('turn-1'),
+    ] satisfies DomainEvent[])
+      store.append(THREAD, event)
+
+    expect(readIndexedTurnRows(store, THREAD, 'turn-1')).toBeUndefined()
+    store.close()
+  })
+
+  it('are not vouched for when a real item is named like a thread error', () => {
+    const store = newStore()
+    for (const event of plainTurn(0)) store.append(THREAD, event)
+    store.append(THREAD, started('turn-1'))
+    store.append(THREAD, reply('thread-error:1', 'turn-1'))
+
+    expect(readIndexedTurnRows(store, THREAD, 'turn-1')).toBeUndefined()
     store.close()
   })
 })

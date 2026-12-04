@@ -55,7 +55,7 @@ import { runtimeForLaunch, validateRuntime } from './provider-runtimes.js'
 import { currentBranch, switchWorkspaceBranch, workspaceChanges } from './workspace.js'
 import { compactHistoryReplay } from './history-replay.js'
 import { decodeHistoryCursor, readHistoryPage, type HistoryPage } from './history-page.js'
-import { readIndexedNewestHistoryPage } from './history-tail.js'
+import { readIndexedNewestHistoryPage, readIndexedTurnRows } from './history-tail.js'
 import {
   isProviderSessionMissing,
   mapProviderSession,
@@ -2855,9 +2855,10 @@ export class Orchestrator {
 
   /** What a sub-agent's turn left, read once when it ends, never per delta. */
   #subagentOutcome(threadId: string, turnId: string): SubagentOutcome {
-    const items = projectHistoryItems(this.#store.history(threadId)).filter(
-      (item) => item.turnId === turnId,
-    )
+    // A child prompted again keeps its earlier turns; the index says where this one starts.
+    const history =
+      readIndexedTurnRows(this.#store, threadId, turnId) ?? this.#store.history(threadId)
+    const items = projectHistoryItems(history).filter((item) => item.turnId === turnId)
     const answer = items.findLast(
       (item) => item.type === 'message' && item.role === 'assistant' && item.text?.trim(),
     )?.text
