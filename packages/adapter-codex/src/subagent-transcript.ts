@@ -1,8 +1,8 @@
 import { createHash, type Hash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { readdir, stat } from 'node:fs/promises'
+import { open, readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
-import type { Item, ProviderHistorySession } from '@harness/contracts'
+import type { Item } from '@harness/contracts'
 import { codexHistoryParser } from './history-transcript.js'
 import { object, timestamp } from './history-values.js'
 import { allowedFile, jsonLines, stateFiles } from './rollout-files.js'
@@ -34,6 +34,7 @@ type ChildParse = {
   parser: ReturnType<typeof codexHistoryParser>
   index: number
   retainedBytes: number
+  decodedBytes: number
   hash: Hash
 }
 type ChildRead = {
@@ -43,10 +44,13 @@ type ChildRead = {
   revision: string
   items: Item[]
   checkpoint?: ChildParse
+  skipCheckpoint?: boolean
 }
 const parsed = new Map<string, ChildRead>()
 // A child with a large copied parent can still have a small graph of its own.
 const MAX_CHILD_GRAPH_BYTES = 8 * 1024 * 1024
+// Beyond about five skipped bytes per decoded byte, scanning beats validating the prefix.
+const MIN_DECODED_FRACTION = 1 / 6
 const PARSED_LIMIT = 8
 /** "Message Type: NEW_TASK\nTask name: …\nSender: /root\nPayload:\n<the message>" */
 const PAYLOAD_MARKER = 'Payload:\n'
@@ -70,18 +74,15 @@ export async function readCodexSubagentTranscript(home: string, threadId: string
   const { identity, revision, size } = before
   const same = known?.file === file && known.identity === identity ? known : undefined
   if (same?.size === size && same.revision === revision) return [...same.items]
-  // A checkpoint is mutable. Consume it once, so overlapping polls cannot advance the same graph.
-  const prior = same && size > same.size ? same.checkpoint : undefined
-  if (same) delete same.checkpoint
   // The range ends at the original size. A later append belongs to the next poll,
   // which verifies this prefix before it reuses the parser.
   let stamp = before
-  let read = await readTranscript(file, threadId, size, prior, same?.size ?? 0)
+  let read = await readTranscript(file, threadId, size, same)
   const after = await fileStamp(file)
   if (!after) return []
   if (after.identity !== identity) {
     stamp = after
-    read = await readTranscript(file, threadId, stamp.size, undefined, 0)
+    read = await readTranscript(file, threadId, stamp.size)
     const latest = await fileStamp(file)
     if (!latest) return []
     if (latest.identity !== stamp.identity) return read.items
@@ -120,58 +121,83 @@ async function matchesPrefix(file: string, length: number, previous: Hash): Prom
   }
 }
 
+// An unterminated final row may already parse, but appending can still change its value.
+async function endsAtNewline(file: string, size: number): Promise<boolean> {
+  const handle = await open(file, 'r').catch(() => undefined)
+  if (!handle) return false
+  try {
+    const { bytesRead, buffer } = await handle.read(Buffer.alloc(1), 0, 1, size - 1)
+    return bytesRead === 1 && buffer[0] === 0x0a
+  } catch {
+    return false
+  } finally {
+    await handle.close()
+  }
+}
+
 async function readTranscript(
   file: string,
   threadId: string,
   size: number,
-  previous: ChildParse | undefined,
-  oldSize: number,
-): Promise<Pick<ChildRead, 'items' | 'checkpoint'>> {
+  same?: ChildRead,
+): Promise<Pick<ChildRead, 'items' | 'checkpoint' | 'skipCheckpoint'>> {
+  // A checkpoint is mutable. Take it before the first await so overlapping polls cannot share it.
+  const previous = same?.checkpoint
+  if (same) delete same.checkpoint
   if (!size) return { items: [] }
-  let state: ChildParse | undefined
+  const canCheckpoint = !same?.skipCheckpoint && (await endsAtNewline(file, size))
+  let resume: ChildParse | undefined
   let start = 0
-  if (previous && (await matchesPrefix(file, oldSize, previous.hash))) {
-    start = oldSize
-    state = previous
-  } else {
-    const header = await readHeader(file, threadId)
-    if (!header) return { items: [] }
-    const session: ProviderHistorySession = {
+  if (
+    canCheckpoint &&
+    same &&
+    previous &&
+    size > same.size &&
+    (await matchesPrefix(file, same.size, previous.hash))
+  ) {
+    start = same.size
+    resume = previous
+  }
+  const header = resume?.header ?? (await readHeader(file, threadId))
+  if (!header) return { items: [] }
+  const parser =
+    resume?.parser ??
+    codexHistoryParser({
       id: threadId,
       workspacePath: header.cwd,
       title: '',
       createdAt: header.createdAt,
       updatedAt: header.createdAt,
       revision: '',
-    }
-    state = {
-      header,
-      parser: codexHistoryParser(session),
-      index: 0,
-      retainedBytes: 0,
-      hash: createHash('sha256'),
-    }
-  }
-  const { header, parser, hash } = state
+    })
+  let hash = canCheckpoint ? (resume?.hash ?? createHash('sha256')) : undefined
   let last: number | undefined
   let consumed = start
-  let retainedBytes = state.retainedBytes
+  let retainedBytes = resume?.retainedBytes ?? 0
+  let decodedBytes = resume?.decodedBytes ?? 0
   let index: number | undefined
-  const added: Array<{ index: number; record: JsonObject; length: number }> = []
+  const added: Array<{ index: number; record: JsonObject }> = []
   try {
     index = await scanTranscriptRecords(
       file,
       undefined,
-      state.index,
+      resume?.index ?? 0,
       (index, record, length) => {
+        decodedBytes += length
         const ordinal = typeof record.ordinal === 'number' ? record.ordinal : index
-        if (ordinal >= header.start) added.push({ index, record, length })
+        if (ordinal < header.start) return
+        const own = ownRecord(record, header.path)
+        if (own) {
+          retainedBytes += length
+          if (retainedBytes > MAX_CHILD_GRAPH_BYTES) hash = undefined
+          added.push({ index, record: own })
+        }
       },
       {
         start,
         end: size - 1,
         observe: (chunk) => {
-          hash.update(chunk)
+          hash?.update(chunk)
           consumed += chunk.length
           last = chunk.at(-1)
         },
@@ -180,23 +206,14 @@ async function readTranscript(
   } catch {
     // Match whole-read behavior for a file removed partway through the scan.
   }
-  for (const row of added) {
-    const own = ownRecord(row.record, header.path)
-    if (own) {
-      retainedBytes += row.length
-      parser.add(row.index, own)
-    }
-  }
+  for (const row of added) parser.add(row.index, row.record)
   const items = parser.items().map(withoutInlineData)
-  // An unterminated JSON value can already be visible but can still change on the next append.
-  if (
-    index === undefined ||
-    last !== 0x0a ||
-    consumed !== size ||
-    retainedBytes > MAX_CHILD_GRAPH_BYTES
-  )
-    return { items }
-  return { items, checkpoint: { header, parser, index, retainedBytes, hash } }
+  if (index === undefined || consumed !== size) return { items }
+  if (retainedBytes > MAX_CHILD_GRAPH_BYTES || decodedBytes < size * MIN_DECODED_FRACTION) {
+    return { items, skipCheckpoint: true }
+  }
+  if (!hash || last !== 0x0a) return { items }
+  return { items, checkpoint: { header, parser, index, retainedBytes, decodedBytes, hash } }
 }
 
 async function rolloutFile(home: string, threadId: string): Promise<string | undefined> {

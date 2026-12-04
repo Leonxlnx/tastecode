@@ -1,3 +1,4 @@
+import { Hash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import {
   appendFile,
@@ -440,6 +441,69 @@ describe('a Codex subagent’s own transcript', () => {
     streams.mockClear()
     expect(await transcript(root)).toEqual(expected)
     expect(streams).not.toHaveBeenCalled()
+  })
+
+  it('skips hashing on changed polls after the child graph exceeds the checkpoint cap', async () => {
+    const { root, file } = await home([
+      ...rollout(),
+      line(16, 'event_msg', {
+        type: 'task_started',
+        turn_id: 'large-turn',
+        padding: 'x'.repeat(8 * 1024 * 1024),
+      }),
+    ])
+    await transcript(root)
+    const update = vi.spyOn(Hash.prototype, 'update')
+    try {
+      for (const ordinal of [17, 18]) {
+        const message = 'after cap ' + ordinal
+        await appendFile(
+          file,
+          JSON.stringify(line(ordinal, 'event_msg', { type: 'agent_message', message })) + '\n',
+        )
+        expect((await transcript(root)).at(-1)?.text).toBe(message)
+      }
+      expect(update.mock.calls.length).toBe(0)
+    } finally {
+      update.mockRestore()
+    }
+  })
+
+  it('skips hashing a snapshot with an unterminated final row', async () => {
+    const { root, file } = await home(rollout())
+    await transcript(root)
+    await appendFile(
+      file,
+      JSON.stringify(line(16, 'event_msg', { type: 'agent_message', message: 'tail' })),
+    )
+    const update = vi.spyOn(Hash.prototype, 'update')
+    try {
+      expect((await transcript(root)).at(-1)?.text).toBe('tail')
+      expect(update.mock.calls.length).toBe(0)
+    } finally {
+      update.mockRestore()
+    }
+  })
+
+  it('skips hashing on polls dominated by prefix-rejected compaction bytes', async () => {
+    const { root, file } = await home([
+      ...rollout(),
+      line(16, 'compacted', { message: 'x'.repeat(2 * 1024 * 1024) }),
+    ])
+    await transcript(root)
+    await appendFile(
+      file,
+      JSON.stringify(
+        line(17, 'event_msg', { type: 'agent_message', message: 'after compaction' }),
+      ) + '\n',
+    )
+    const update = vi.spyOn(Hash.prototype, 'update')
+    try {
+      expect((await transcript(root)).at(-1)?.text).toBe('after compaction')
+      expect(update.mock.calls.length).toBe(0)
+    } finally {
+      update.mockRestore()
+    }
   })
 
   it('detects a same-size replacement with the same modification time', async () => {

@@ -145,7 +145,8 @@ async function* rolloutLines(
   }
   const input = createReadStream(file, {
     highWaterMark: 1024 * 1024,
-    ...(range && { start: range.start, end: range.end }),
+    end: range?.end,
+    ...(range?.start && { start: range.start }),
   })
   try {
     for await (const chunk of input) {
