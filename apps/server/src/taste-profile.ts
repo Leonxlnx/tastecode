@@ -1,5 +1,13 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
@@ -337,7 +345,10 @@ export function compactTasteFile(file: string, budget = TASTE_PROMPT_WORDS): str
 export function tasteInstructions(input: {
   profile: string
   design: string
+  /** The session is offered the tools that save facts. */
   tools: boolean
+  /** The session works in a project, so `remember_about_project` has somewhere to save. */
+  project?: boolean
 }): string {
   const out: string[] = []
   if (input.profile) {
@@ -358,7 +369,15 @@ export function tasteInstructions(input: {
   }
   if (input.tools) {
     out.push(
-      'When you learn something lasting about the user (a preference, the language they write in, how they like answers, their tools), call remember_about_user with one short fact. When you learn something lasting about this project’s design (its palette, type, components, things to avoid), call remember_about_project. Not for details of the current task, never for secrets.',
+      [
+        'When you learn something lasting about the user (a preference, the language they write in, how they like answers, their tools), call remember_about_user with one short fact.',
+        ...(input.project === false
+          ? []
+          : [
+              'When you learn something lasting about this project’s design (its palette, type, components, things to avoid), call remember_about_project.',
+            ]),
+        'Not for details of the current task, never for secrets.',
+      ].join(' '),
     )
   }
   return out.join('\n')
@@ -399,6 +418,7 @@ export class TasteProfileStore {
   readonly #setEnabled: (enabled: boolean) => void
   readonly #onChanged: (projectPath?: string) => void
   readonly #today: () => string
+  readonly #isProject: (projectPath: string) => boolean
   #cache = new Map<string, { modified: number; size: number; text: string }>()
 
   constructor(
@@ -409,6 +429,11 @@ export class TasteProfileStore {
       setEnabled: (enabled: boolean) => void
       /** Something changed: the profile, or one project's design notes. */
       onChanged?: (projectPath?: string) => void
+      /**
+       * False for a folder that only holds a chat started without a project:
+       * such a chat has no design to keep notes about. Absent, every folder counts.
+       */
+      isProject?: (projectPath: string) => boolean
       today?: () => string
     },
   ) {
@@ -417,6 +442,7 @@ export class TasteProfileStore {
     this.#setEnabled = options.setEnabled
     this.#onChanged = options.onChanged ?? (() => {})
     this.#today = options.today ?? localDay
+    this.#isProject = options.isProject ?? (() => true)
   }
 
   enabled(): boolean {
@@ -466,6 +492,12 @@ export class TasteProfileStore {
   }
 
   rememberAboutProject(projectPath: string, fact: unknown): RememberAnswer {
+    if (!this.#isProject(projectPath)) {
+      return {
+        ok: false,
+        text: 'This chat has no project. Use remember_about_user for a fact about the user.',
+      }
+    }
     return this.#remember(this.#projectFile(projectPath), fact, projectPath)
   }
 
@@ -484,10 +516,12 @@ export class TasteProfileStore {
         return ''
       }
     }
+    const project = projectPath !== undefined && this.#isProject(projectPath)
     return tasteInstructions({
       profile: compact(this.#profileFile()),
-      design: projectPath === undefined ? '' : compact(this.#projectFile(projectPath)),
+      design: project ? compact(this.#projectFile(projectPath)) : '',
       tools: options.tools,
+      project,
     })
   }
 
@@ -533,10 +567,18 @@ export class TasteProfileStore {
     this.#cache.delete(file)
     // Nothing to keep and nothing on disk: an empty file would only be litter.
     if (!text && !existsSync(file)) return
-    mkdirSync(path.dirname(file), { recursive: true })
     const temporary = `${file}.${process.pid}.tmp`
-    writeFileSync(temporary, text, 'utf8')
-    renameSync(temporary, file)
+    try {
+      mkdirSync(path.dirname(file), { recursive: true })
+      writeFileSync(temporary, text, 'utf8')
+      renameSync(temporary, file)
+    } catch {
+      // On Windows a file another program holds open cannot be replaced.
+      rmSync(temporary, { force: true })
+      throw new Error(
+        `Could not write ${path.basename(file)}. Close it in other programs and try again.`,
+      )
+    }
   }
 
   #writeOwn(file: string, own: string): void {
