@@ -1,13 +1,46 @@
 import type { DatabaseSync, StatementSync } from './sqlite.js'
 
-const SCHEMA = `
--- Chats whose rows are still being deleted. The chat's own row goes first, so
--- nothing reads the rest; a start resumes what a quit or crash left.
-CREATE TABLE IF NOT EXISTS thread_deletions (
+/**
+ * Chats whose rows are still being deleted. The chat's own row goes first, so
+ * nothing reads the rest; a start resumes what a quit or crash left. Created in
+ * the store's optional startup step: a database that cannot grow still opens,
+ * and deletes then run as one transaction.
+ */
+export const THREAD_DELETIONS_TABLE = `CREATE TABLE IF NOT EXISTS thread_deletions (
   thread_id TEXT PRIMARY KEY,
   marked_at INTEGER NOT NULL
-) WITHOUT ROWID;
-`
+) WITHOUT ROWID`
+
+/** Rows there is one or a few of per chat; they go with the chat's own row. */
+export const THREAD_ROW_TABLES = [
+  'thread_replay_snapshots',
+  'thread_runtime_state',
+  'thread_approvals',
+  'thread_settings',
+  'recovery_errors',
+  'queued_turns',
+  'restore_undos',
+  'design_runs',
+] as const
+
+/**
+ * What the batches remove, in this order. Rows that name the chat go before its
+ * events: deleting an event then has nothing left to cascade into, and no
+ * lifecycle row is updated just before it is deleted.
+ */
+export const THREAD_DELETE_STEP_TABLES = [
+  'recovery_lifecycles',
+  'user_submission_items',
+  'usage_events',
+  'inbox_events',
+  'turn_diff_events',
+  'queued_turn_events',
+  'events',
+  'checkpoints',
+  'diff_decisions',
+  'history_keys',
+  'history_state_events',
+] as const
 
 /**
  * What one transaction may remove, in cost units (each step's `cost` per
@@ -45,16 +78,20 @@ export class ThreadDeletes {
   #pending = new Set<string>()
   #jobs: Job[] = []
   #steps: Step[]
-  #mark: StatementSync
-  #unmark: StatementSync
+  #mark: StatementSync | undefined
+  #unmark: StatementSync | undefined
+  #marked: StatementSync | undefined
   #searchEnd: StatementSync | undefined
   #searchLeftovers: StatementSync | undefined
   #deleteSearchRows: StatementSync
   #deleteThreadSearchRows: StatementSync
 
+  /** False when the table could not be created: deletes then run as one transaction. */
+  readonly available: boolean
+
   constructor(db: DatabaseSync) {
     this.#db = db
-    db.exec(SCHEMA)
+    this.available = tableExists(db, 'thread_deletions')
     const byRowid = (table: string, cost = 1): Step => {
       const statement = db.prepare(
         `DELETE FROM ${table} WHERE rowid IN
@@ -83,45 +120,26 @@ export class ThreadDeletes {
       `DELETE FROM events
        WHERE seq IN (SELECT seq FROM events WHERE thread_id = ? ORDER BY seq LIMIT ?)`,
     )
-    this.#steps = [
-      // Rows that name the chat go before its events: deleting an event then
-      // has nothing left to cascade into, and no lifecycle row is updated just
-      // before it is deleted.
-      byRowid('recovery_lifecycles', 2),
-      byRowid('user_submission_items'),
-      byRowid('usage_events'),
-      byRowid('inbox_events'),
-      byRowid('turn_diff_events'),
-      byRowid('queued_turn_events'),
-      {
-        // Its search row, eight foreign-key probes and what cascades.
-        cost: 4,
-        run: (threadId, limit) => {
-          eventSearchRows.run(threadId, limit, threadId)
-          return Number(events.run(threadId, limit).changes)
-        },
-      },
-      byRowid('checkpoints'),
-      byRowid('diff_decisions'),
-      byKey('history_keys', 'key'),
-      byKey('history_state_events', 'type, seq'),
-    ]
-    this.#mark = db.prepare(
-      `INSERT INTO thread_deletions (thread_id, marked_at) VALUES (?, ?)
-       ON CONFLICT (thread_id) DO NOTHING`,
-    )
-    this.#unmark = db.prepare(
-      `DELETE FROM thread_deletions WHERE thread_id IN (SELECT value FROM json_each(?))`,
-    )
+    this.#steps = THREAD_DELETE_STEP_TABLES.map((table) => {
+      if (table === 'events') {
+        return {
+          // Its search row, eight foreign-key probes and what cascades.
+          cost: 4,
+          run: (threadId, limit) => {
+            eventSearchRows.run(threadId, limit, threadId)
+            return Number(events.run(threadId, limit).changes)
+          },
+        }
+      }
+      if (table === 'history_keys') return byKey(table, 'key')
+      if (table === 'history_state_events') return byKey(table, 'type, seq')
+      return byRowid(table, table === 'recovery_lifecycles' ? 2 : 1)
+    })
     // The search table is a full-text table: a scan of it reads every row's
     // text and cannot start at a rowid. Its content table holds the same rows
     // under the same ids, with the chat id first, and reads in ranges. Only
     // read here; deletes go through the search table, which keeps its index.
-    const searchContent =
-      db
-        .prepare(`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?`)
-        .get('session_search_content') !== undefined
-    if (searchContent) {
+    if (tableExists(db, 'session_search_content')) {
       this.#searchEnd = db.prepare(`SELECT MAX(id) AS id FROM session_search_content`)
       this.#searchLeftovers = db.prepare(
         `SELECT id FROM session_search_content
@@ -129,13 +147,38 @@ export class ThreadDeletes {
          ORDER BY id LIMIT ?`,
       )
     }
+    // The chat id is confirmed through the search table's own column: the
+    // content table's first column is the chat id only as long as the search
+    // table declares it first.
     this.#deleteSearchRows = db.prepare(
-      `DELETE FROM session_search WHERE rowid IN (SELECT value FROM json_each(?))`,
+      `DELETE FROM session_search
+       WHERE rowid IN (SELECT value FROM json_each(?))
+         AND thread_id IN (SELECT value FROM json_each(?))`,
     )
     this.#deleteThreadSearchRows = db.prepare(
       `DELETE FROM session_search WHERE thread_id IN (SELECT value FROM json_each(?))`,
     )
-    for (const row of db.prepare(`SELECT thread_id FROM thread_deletions`).all()) {
+    if (!this.available) return
+    this.#mark = db.prepare(
+      `INSERT INTO thread_deletions (thread_id, marked_at) VALUES (?, ?)
+       ON CONFLICT (thread_id) DO NOTHING`,
+    )
+    this.#unmark = db.prepare(
+      `DELETE FROM thread_deletions WHERE thread_id IN (SELECT value FROM json_each(?))`,
+    )
+    this.#marked = db.prepare(`SELECT 1 FROM thread_deletions WHERE thread_id = ?`)
+    // A chat row under a marked id was written by a build that did not know the
+    // mark, such as an older one that imported the chat again: what is there is
+    // a live chat, and the mark must not delete it.
+    const live = `SELECT id FROM threads`
+    try {
+      db.exec(`DELETE FROM thread_deletions WHERE thread_id IN (${live})`)
+    } catch {
+      // Read past such marks below; the next start tries again.
+    }
+    for (const row of db
+      .prepare(`SELECT thread_id FROM thread_deletions WHERE thread_id NOT IN (${live})`)
+      .all()) {
       this.#pending.add(String((row as { thread_id: unknown }).thread_id))
     }
     if (this.#pending.size > 0) this.#jobs.push(newJob([...this.#pending]))
@@ -152,6 +195,7 @@ export class ThreadDeletes {
 
   /** Inside the transaction that deletes the chats' own rows. */
   mark(ids: readonly string[], at: number): void {
+    if (!this.#mark) throw new Error('chat deletes are not marked in this database')
     for (const id of ids) this.#mark.run(id, at)
   }
 
@@ -174,16 +218,17 @@ export class ThreadDeletes {
         const job = this.#jobs[0]!
         left -= this.#advance(job, left)
         if (job.index === job.ids.length && job.search === undefined && job.step < 0) {
-          this.#unmark.run(JSON.stringify(job.ids))
+          this.#unmark?.run(JSON.stringify(job.ids))
           finished.push(...job.ids)
           this.#jobs.shift()
         }
       }
       this.#db.exec('COMMIT')
     } catch (error) {
-      this.#db.exec('ROLLBACK')
-      // Every step deletes by chat id: start over from the marks.
+      // Every step deletes by chat id: start over from the marks, whatever the
+      // database kept of this turn.
       this.#jobs = this.#pending.size > 0 ? [newJob([...this.#pending])] : []
+      quietly(this.#db, 'ROLLBACK')
       throw error
     }
     for (const id of finished) this.#pending.delete(id)
@@ -195,17 +240,19 @@ export class ThreadDeletes {
    * batches must not reach that chat's rows.
    */
   finishNow(threadId: string): void {
-    if (!this.#pending.has(threadId)) return
+    // The mark on disk decides: a caller's transaction that rolled back an
+    // earlier call brought the mark and the rows back, not the memory of it.
+    if (!this.#pending.has(threadId) && this.#marked?.get(threadId) === undefined) return
     const ids = JSON.stringify([threadId])
     this.#db.exec('SAVEPOINT thread_delete_now')
     try {
       for (const step of this.#steps) step.run(threadId, -1)
       this.#deleteThreadSearchRows.run(ids)
-      this.#unmark.run(ids)
+      this.#unmark?.run(ids)
       this.#db.exec('RELEASE thread_delete_now')
     } catch (error) {
-      this.#db.exec('ROLLBACK TO thread_delete_now')
-      this.#db.exec('RELEASE thread_delete_now')
+      quietly(this.#db, 'ROLLBACK TO thread_delete_now')
+      quietly(this.#db, 'RELEASE thread_delete_now')
       throw error
     }
     this.#pending.delete(threadId)
@@ -248,7 +295,7 @@ export class ThreadDeletes {
         id: number | bigint
       }>
     ).map((row) => Number(row.id))
-    if (found.length > 0) this.#deleteSearchRows.run(JSON.stringify(found))
+    if (found.length > 0) this.#deleteSearchRows.run(JSON.stringify(found), ids)
     search.after = found.length === limit ? found.at(-1)! : until
     if (search.after >= search.end) {
       delete job.search
@@ -260,4 +307,24 @@ export class ThreadDeletes {
 
 function newJob(ids: string[]): Job {
   return { ids, index: 0, step: 0 }
+}
+
+function tableExists(db: DatabaseSync, name: string): boolean {
+  return (
+    db.prepare(`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?`).get(name) !==
+    undefined
+  )
+}
+
+/**
+ * SQLite rolls a transaction back itself on some failures (a full disk at
+ * COMMIT, an I/O error); rolling back again then fails, and that error would
+ * hide the one that matters.
+ */
+function quietly(db: DatabaseSync, sql: string): void {
+  try {
+    db.exec(sql)
+  } catch {
+    // Nothing left to roll back.
+  }
 }

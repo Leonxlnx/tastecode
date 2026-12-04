@@ -5,7 +5,12 @@ import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
-import { THREAD_DELETE_TURN_BUDGET, ThreadDeletes } from './thread-deletes.js'
+import {
+  THREAD_DELETE_STEP_TABLES,
+  THREAD_DELETE_TURN_BUDGET,
+  THREAD_ROW_TABLES,
+  ThreadDeletes,
+} from './thread-deletes.js'
 
 const NOW = 1_800_000_000_000
 const DELETED = ['gone', 'imported']
@@ -491,3 +496,197 @@ it.runIf(process.env['TASTECODE_DELETE_BENCH'] === '1')(
   },
   600_000,
 )
+
+/** The Store's own connection, for what only a connection can set. */
+function openWithHandle(location: string, beforeFirstStatement?: (db: DatabaseSync) => void) {
+  const exec = DatabaseSync.prototype.exec
+  const spy = vi.spyOn(DatabaseSync.prototype, 'exec')
+  spy.mockImplementation(function (this: DatabaseSync, sql: string) {
+    if (spy.mock.calls.length === 1) beforeFirstStatement?.(this)
+    return exec.call(this, sql)
+  })
+  try {
+    const store = new Store(location)
+    return { store, db: spy.mock.contexts[0] as DatabaseSync }
+  } catch (error) {
+    ;(spy.mock.contexts[0] as DatabaseSync | undefined)?.close()
+    throw error
+  } finally {
+    spy.mockRestore()
+  }
+}
+
+/** No free page left and none to add, as on a full disk. */
+function capPages(db: DatabaseSync) {
+  const pages = (db.prepare('PRAGMA page_count').get() as { page_count: number }).page_count
+  db.exec(`PRAGMA max_page_count = ${pages}`)
+}
+
+// SQLite rolls a whole transaction back itself on some failures (a full disk at
+// COMMIT, an I/O error); RAISE(ROLLBACK) does the same, at a chosen statement.
+it.each([
+  ['after the turn did everything but commit', 'thread_deletions'],
+  ['in the middle of a turn', 'events'],
+])('keeps the delete queue on the database when SQLite rolls a turn back %s', async (_, table) => {
+  const { root, seeded, location } = prepare()
+  const { store, db } = openWithHandle(location)
+  for (const id of DELETED) store.beginThreadDelete(id, { keepSessionOut: true })
+  db.exec(
+    `CREATE TEMP TRIGGER fail_turn BEFORE DELETE ON main.${table}
+     BEGIN SELECT RAISE(ROLLBACK, 'database or disk is full'); END`,
+  )
+  await expect(store.finishThreadDeletes()).rejects.toThrow('database or disk is full')
+  db.exec('DROP TRIGGER fail_turn')
+  await store.finishThreadDeletes()
+  store.close()
+  expect(contents(location)).toEqual(deletedAtOnce(seeded, root))
+})
+
+it('reports why a new chat could not take a deleted chat id', () => {
+  const { location, root } = prepare()
+  const { store, db } = openWithHandle(location)
+  store.beginThreadDelete('gone', { keepSessionOut: true })
+  db.exec(
+    `CREATE TEMP TRIGGER fail_turn BEFORE DELETE ON main.events
+     BEGIN SELECT RAISE(ROLLBACK, 'database or disk is full'); END`,
+  )
+  const again = { id: 'gone', projectPath: root, provider: 'codex', title: 'again' } as const
+  expect(() => store.addThread(again)).toThrow('database or disk is full')
+  db.exec('DROP TRIGGER fail_turn')
+  store.addThread(again)
+  expect(store.history('gone')).toEqual([])
+  store.close()
+})
+
+it('keeps a chat that an older build wrote under a deleted chat id', async () => {
+  const { location } = prepare()
+  let store = new Store(location)
+  store.beginThreadDelete('gone', { keepSessionOut: true })
+  store.close()
+  // What a build without the delete marks leaves when the chat is imported again.
+  const raw = new DatabaseSync(location)
+  raw.exec(`CREATE TEMP TABLE copy AS SELECT * FROM threads WHERE id = 'keep';
+            UPDATE copy SET id = 'gone', title = 'imported again';
+            INSERT INTO threads SELECT * FROM copy;`)
+  const insert = raw.prepare(`INSERT INTO events (thread_id, at, payload) VALUES ('gone', 2, ?)`)
+  const fresh = [0, 1, 2].map((n) => turn('gone', 1000 + n)[1]!)
+  for (const event of fresh) insert.run(JSON.stringify(event))
+  raw.close()
+
+  store = new Store(location)
+  expect(store.thread('gone')?.title).toBe('imported again')
+  const events = () => store.history('gone').map(({ event }) => event)
+  expect(events()).toEqual(expect.arrayContaining(fresh))
+  await store.finishThreadDeletes()
+  expect(events()).toEqual(expect.arrayContaining(fresh))
+  store.close()
+})
+
+it('finishes a deleted chat again when taking its id was rolled back', async () => {
+  const { location, root } = prepare()
+  let store = new Store(location)
+  store.beginThreadDelete('gone', { keepSessionOut: true })
+  const again = { id: 'gone', projectPath: root, provider: 'codex', title: 'again' } as const
+  expect(() =>
+    store.batchLifecycleUpdates(() => {
+      store.addThread(again)
+      throw new Error('import failed')
+    }),
+  ).toThrow('import failed')
+  store.addThread(again)
+  expect(store.history('gone')).toEqual([])
+  store.append('gone', turn('gone', 0)[0]!)
+  store.close()
+  store = new Store(location)
+  await store.finishThreadDeletes()
+  expect(store.history('gone')).toHaveLength(1)
+  store.close()
+})
+
+it('opens and deletes as one transaction when the delete marks cannot be created', async () => {
+  const { root, seeded, location } = prepare()
+  const raw = new DatabaseSync(location)
+  raw.exec('DROP TABLE thread_deletions')
+  // The derived usage index is rebuilt at this start, with the table missing.
+  raw.exec(`DELETE FROM schema_migrations WHERE name = 'usage_events_v1'`)
+  raw.exec('VACUUM')
+  raw.close()
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const { store, db } = openWithHandle(location, capPages)
+  expect(store.threads().map(({ id }) => id)).toContain('gone')
+  db.exec('PRAGMA max_page_count = 1073741823')
+  for (const id of DELETED) store.beginThreadDelete(id, { keepSessionOut: true })
+  await store.finishThreadDeletes()
+  expect(store.searchSessions({ query: 'searchable' }).results.length).toBeGreaterThan(0)
+  expect(store.historyStorage().threads).toBe(1)
+  store.exportHistory(path.join(root, 'export.jsonl'))
+  store.close()
+  warn.mockRestore()
+  const { thread_deletions: missing, ...after } = contents(location)
+  const { thread_deletions: _empty, ...expected } = deletedAtOnce(seeded, root)
+  expect(missing).toBeUndefined()
+  expect(after).toEqual(expected)
+})
+
+it('confirms the chat id of a search row before it deletes a leftover', async () => {
+  const { location } = prepare()
+  new Store(location).close()
+  const raw = new DatabaseSync(location)
+  // A search table whose first column is not the chat id.
+  raw.exec(`DROP TABLE session_search;
+            CREATE VIRTUAL TABLE session_search USING fts5 (
+              text, thread_id UNINDEXED, event_seq UNINDEXED, turn_id UNINDEXED,
+              created_at UNINDEXED);
+            INSERT INTO session_search (rowid, text, thread_id, event_seq, turn_id, created_at)
+            VALUES (20000000, 'gone', 'keep', 20000000, 'keep-turn-0', 1);`)
+  const deletes = new ThreadDeletes(raw)
+  raw.exec('BEGIN IMMEDIATE')
+  deletes.mark(['gone'], NOW)
+  raw.exec('COMMIT')
+  deletes.enqueue(['gone'])
+  while (deletes.runTurn()) {}
+  const left = raw.prepare(`SELECT thread_id FROM session_search WHERE rowid = 20000000`).get()
+  raw.close()
+  expect(left).toEqual({ thread_id: 'keep' })
+})
+
+it('searches past a deleted chat without reading its hits page by page', () => {
+  const { location } = prepare()
+  const store = new Store(location)
+  store.beginThreadDelete('gone', { keepSessionOut: true })
+  const statement = Object.getPrototypeOf(new DatabaseSync(':memory:').prepare('SELECT 1')) as {
+    all: (...args: unknown[]) => unknown
+  }
+  const all = vi.spyOn(statement, 'all')
+  // Only the deleted chat's answers name it.
+  const page = store.searchSessions({ query: 'gone', limit: 1 })
+  const pages = all.mock.contexts.filter((context) =>
+    (context as { sourceSQL: string }).sourceSQL.includes('AS page'),
+  )
+  all.mockRestore()
+  store.close()
+  expect(page).toEqual({ results: [], nextCursor: null })
+  expect(pages.length).toBeLessThanOrEqual(1)
+})
+
+it('removes every table that names a chat, in the hide or in a step', () => {
+  const { location } = prepare()
+  new Store(location).close()
+  const raw = new DatabaseSync(location)
+  const tables = (
+    raw.prepare(`SELECT name FROM sqlite_schema WHERE type = 'table'`).all() as Array<{
+      name: string
+    }>
+  ).map(({ name }) => name)
+  const naming = tables.filter((table) =>
+    (
+      raw.prepare(`SELECT "table" FROM pragma_foreign_key_list(?)`).all(table) as Array<{
+        table: string
+      }>
+    ).some((key) => key.table === 'threads'),
+  )
+  raw.close()
+  expect(naming.length).toBeGreaterThan(0)
+  const covered = new Set([...THREAD_ROW_TABLES, ...THREAD_DELETE_STEP_TABLES])
+  expect(naming.filter((table) => !covered.has(table))).toEqual([])
+})

@@ -55,7 +55,7 @@ import {
 } from './history-tail.js'
 import { DatabaseSync, type SQLInputValue, type StatementSync } from './sqlite.js'
 import { SubagentRunTable, subagentRunItem } from './subagent-runs.js'
-import { ThreadDeletes } from './thread-deletes.js'
+import { THREAD_DELETIONS_TABLE, THREAD_ROW_TABLES, ThreadDeletes } from './thread-deletes.js'
 import {
   affectsInboxProjection,
   applyInboxProjectionEvent,
@@ -1324,12 +1324,18 @@ export class Store {
     this.#migrate()
     this.subagents = new SubagentRunTable(this.#db)
     let warned = false
-    for (const index of OPTIONAL_INDEXES) {
+    for (const statement of [
+      ...OPTIONAL_INDEXES.map((index) => `CREATE INDEX IF NOT EXISTS ${index}`),
+      THREAD_DELETIONS_TABLE,
+    ]) {
       try {
-        this.#db.exec(`CREATE INDEX IF NOT EXISTS ${index}`)
+        this.#db.exec(statement)
       } catch (error) {
         if (!warned) {
-          console.warn('[store] could not build optional indexes; will retry on next open', error)
+          console.warn(
+            '[store] could not build optional indexes or tables; will retry on next open',
+            error,
+          )
           warned = true
         }
       }
@@ -1364,8 +1370,14 @@ export class Store {
        FROM threads t LEFT JOIN thread_settings s ON s.thread_id = t.id
        WHERE t.ephemeral = 0 ORDER BY t.created_at DESC`,
     )
-    for (let mask = 0; mask < 4; mask += 1) {
+    for (let mask = 0; mask < 8; mask += 1) {
+      if ((mask & 4) !== 0 && !this.#threadDeletes.available) continue
       const clauses = ['session_search MATCH ?']
+      // A deleted chat keeps its search rows until the batches reach them; a
+      // ranking that held them would walk every one page by page.
+      if ((mask & 4) !== 0) {
+        clauses.push('session_search.thread_id NOT IN (SELECT thread_id FROM thread_deletions)')
+      }
       const threadFilters: string[] = []
       // Build the small eligible-thread set once instead of probing the thread
       // primary key for every FTS match. The visible page still joins metadata.
@@ -1806,6 +1818,9 @@ export class Store {
     session: ProviderHistorySession,
     projectPath = session.workspacePath,
   ): void {
+    // Before any transaction of the import: one that rolls back must not keep
+    // the old chat's rows under the new chat.
+    this.#threadDeletes.finishNow(id)
     const thread = this.addThread({
       id,
       provider,
@@ -1838,6 +1853,8 @@ export class Store {
       providerSessionId?: string | undefined
     },
   ): void {
+    // Before any transaction of the import, as in addProviderThread.
+    this.#threadDeletes.finishNow(id)
     const thread = this.addThread({
       id,
       provider,
@@ -3099,6 +3116,12 @@ export class Store {
    * bounded batches: `finishThreadDeletes`, which a start resumes.
    */
   beginThreadDelete(id: string, options: { keepSessionOut?: boolean } = {}): void {
+    // Without the table for the marks (a database that could not grow when
+    // it opened), a delete stays one transaction.
+    if (!this.#threadDeletes.available) {
+      this.deleteThread(id, options)
+      return
+    }
     const thread = this.thread(id)
     if (thread?.worktreePath) {
       throw new Error('discard the isolated session checkout before deleting it')
@@ -3116,16 +3139,7 @@ export class Store {
         }
         this.#threadDeletes.mark(ids, Date.now())
         for (const threadId of ids) {
-          for (const table of [
-            'thread_replay_snapshots',
-            'thread_runtime_state',
-            'thread_approvals',
-            'thread_settings',
-            'recovery_errors',
-            'queued_turns',
-            'restore_undos',
-            'design_runs',
-          ]) {
+          for (const table of THREAD_ROW_TABLES) {
             this.#db.prepare(`DELETE FROM ${table} WHERE thread_id = ?`).run(threadId)
           }
           this.subagents.deleteFor(threadId)
@@ -3355,7 +3369,7 @@ export class Store {
           // A deleted chat's rows still being removed are not history any more.
           // Its provider history row stays after the delete, as it always did.
           const kept =
-            table === 'threads' || table === 'provider_history'
+            table === 'threads' || table === 'provider_history' || !this.#threadDeletes.available
               ? ''
               : ' WHERE thread_id NOT IN (SELECT thread_id FROM thread_deletions)'
           for (const row of this.#db.prepare(`SELECT * FROM ${table}${kept}`).iterate())
@@ -4284,6 +4298,7 @@ export class Store {
       filterMask |= 2
       parameters.push(options.provider)
     }
+    if (this.#threadDeletes.pending.size > 0) filterMask |= 4
 
     const now = Date.now()
     this.#pruneSearchSnapshots(now, false)
@@ -4561,12 +4576,15 @@ export class Store {
 
     const types = [...eventTypes]
     const placeholders = types.map(() => '?').join(', ')
+    const deleted = this.#threadDeletes.available
+      ? 'AND thread_id NOT IN (SELECT thread_id FROM thread_deletions)'
+      : ''
     const batch = this.#db.prepare(
       `SELECT seq, thread_id, at, payload FROM events
        WHERE seq > ?
          AND json_extract(CASE WHEN json_valid(payload) THEN payload END, '$.type') IN (${placeholders})
          AND seq NOT IN (SELECT event_seq FROM provider_history_events WHERE active = 0)
-         AND thread_id NOT IN (SELECT thread_id FROM thread_deletions)
+         ${deleted}
        ORDER BY seq LIMIT 5000`,
     )
     const saveMigration = this.#db.prepare(
