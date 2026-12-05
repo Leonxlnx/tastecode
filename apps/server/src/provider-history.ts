@@ -655,6 +655,7 @@ export class ProviderHistory {
     const provider = entry.provider
     const source = this.sources.find((source) => source.provider === provider)
     if (!source) return false
+    let behind = false
     const reading = (async () => {
       let changed = false
       while (entry && this.#needsRead(entry)) {
@@ -755,17 +756,21 @@ export class ProviderHistory {
         }
         entry = this.#byThread.get(threadId)
         // A run elsewhere can save more during every read slower than the poll gap. The
-        // poll that asked for that told the clients, whose next read loads it.
+        // poll that saw it told the clients, but a read of theirs may have joined this
+        // pass, which can predate that write: they are told again once it is done.
         if (
           entry === current &&
           current.loadedRevision === current.session.revision &&
           this.#liveReads.get(threadId)?.grown
-        )
+        ) {
+          behind = true
           break
+        }
       }
       return changed
     })().finally(() => {
       this.#reading.delete(threadId)
+      if (behind && !this.#closed) this.hooks.grew?.([threadId])
     })
     this.#reading.set(threadId, reading)
     return reading

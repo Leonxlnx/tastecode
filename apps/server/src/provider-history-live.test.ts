@@ -123,6 +123,8 @@ describe('a chat running outside TasteCode', () => {
     expect(vi.mocked(source.read).mock.calls.length).toBe(reads)
     expect(await history.load(id)).toBe(true)
     expect(vi.mocked(source.read).mock.calls.length).toBe(reads + 1)
+    // A read no poll landed on tells no one again.
+    expect(hooks.grew).toHaveBeenCalledTimes(1)
     expect(history.openTurn(id)).toBeDefined()
 
     save(transcript('Done', 'completed'))
@@ -131,6 +133,7 @@ describe('a chat running outside TasteCode', () => {
     expect(history.runningElsewhere(id)).toBe(false)
     expect(history.openTurn(id)).toBeUndefined()
     expect(ends().at(-1)).toBe('completed')
+    expect(hooks.grew).toHaveBeenCalledTimes(1)
   })
 
   it('reads a running chat nobody opens once when it starts and once when it ends', async () => {
@@ -174,6 +177,41 @@ describe('a chat running outside TasteCode', () => {
     expect(await history.load(id)).toBe(true)
     expect(source.read).toHaveBeenCalledTimes(reads + 2)
     expect(history.runningElsewhere(id)).toBe(true)
+  })
+
+  it('tells the clients again after a read that a poll saw the session grow during', async () => {
+    const { history, source, hooks, setLive, save } = setup()
+    await history.refresh()
+    setLive([{ id: 'native', fingerprint: 'a' }])
+    await history.pollLive()
+    setLive([{ id: 'native', fingerprint: 'b' }])
+    await history.pollLive()
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    vi.mocked(source.read).mockImplementationOnce(async () => {
+      await held
+      return transcript('Working on it, before the write', 'interrupted')
+    })
+    const loading = history.load(id)
+    // The CLI saves more while the read is in flight; the poll tells the clients,
+    // and a client's read joins the one in flight.
+    save(transcript('Working on it, after the write', 'interrupted'))
+    hooks.grew.mockClear()
+    setLive([{ id: 'native', fingerprint: 'c' }])
+    await history.pollLive()
+    expect(hooks.grew).toHaveBeenCalledTimes(1)
+    const joined = history.load(id)
+    release()
+    expect(await loading).toBe(true)
+    expect(await joined).toBe(true)
+    // That answer can predate the write, so the clients are told once more.
+    expect(hooks.grew).toHaveBeenCalledTimes(2)
+    expect(hooks.grew).toHaveBeenLastCalledWith([id])
+    const reads = vi.mocked(source.read).mock.calls.length
+    expect(await history.load(id)).toBe(true)
+    expect(source.read).toHaveBeenCalledTimes(reads + 1)
+    expect(await history.load(id)).toBe(false)
+    expect(source.read).toHaveBeenCalledTimes(reads + 1)
   })
 
   it('reads the end of a run that ended during a read in the same load', async () => {
