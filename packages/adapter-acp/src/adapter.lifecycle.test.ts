@@ -6,13 +6,23 @@ import type {
   ServerRequestHandler,
 } from '@harness/proc'
 import { spawnCli } from '@harness/proc'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import { AcpAdapter, type AcpRpc } from './adapter.js'
 import type { ToolKind } from './protocol.js'
+
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>()
+  return { ...fs, readFileSync: vi.fn(fs.readFileSync) }
+})
+vi.mock('node:fs/promises', async (original) => {
+  const fs = await original<typeof import('node:fs/promises')>()
+  return { ...fs, readFile: vi.fn(fs.readFile) }
+})
 
 vi.mock('@harness/proc', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@harness/proc')>()),
@@ -236,6 +246,44 @@ describe('ACP approval lifecycle', () => {
     await expect(first).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } })
     await expect(second).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'deny' } })
     await adapter.dispose()
+  })
+
+  it('reserves and cancels a turn while image bytes are pending', async () => {
+    const current = adapter()
+    const dir = mkdtempSync(join(tmpdir(), 'acp-pending-image-'))
+    const image = join(dir, 'frame.png')
+    writeFileSync(image, Buffer.from([1, 2, 3]))
+    const events: DomainEvent[] = []
+    current.on('event', (event) => events.push(event))
+    let release!: (value: string) => void
+    const delayed = new Promise<string>((resolve) => {
+      release = resolve
+    })
+    try {
+      const thread = await current.startThread(dir)
+      const reader = vi
+        .mocked(readFile)
+        .mockClear()
+        .mockImplementationOnce(() => delayed)
+      const first = current.sendTurn(thread.id, 'first', [image])
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(vi.mocked(readFileSync).mock.calls.filter(([file]) => file === image)).toHaveLength(0)
+      expect(reader.mock.calls.filter(([file]) => file === image)).toHaveLength(1)
+      await expect(current.sendTurn(thread.id, 'overlap')).rejects.toThrow('running turn')
+      await current.interrupt()
+      release('AQID')
+      await expect(first).rejects.toThrow()
+      expect(activeRpc().prompts).toEqual([])
+      expect(events.filter((event) => event.type === 'turn.started')).toEqual([])
+      await current.sendTurn(thread.id, 'retry', [image, image])
+      expect(activeRpc().prompts.at(-1)).toMatchObject({
+        prompt: [{ text: 'retry' }, { data: 'AQID' }, { data: 'AQID' }],
+      })
+    } finally {
+      release('AQID')
+      await current.dispose()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('does not start a turn when attachment preparation fails', async () => {

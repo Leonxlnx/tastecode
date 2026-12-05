@@ -291,12 +291,96 @@
           <a href="./feature-inventory.html">Inventory</a>
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
-        <span class="meta">2026-11-25 dev ecce9e04 · nightly 8a60342f · main dd8f4264</span>
+        <span class="meta">2026-12-04 dev 38ce3754 · nightly 8a60342f · main dd8f4264</span>
       </div>
     </div>
 
     <div class="wrap">
       <section id="scope">
+        <p>
+          Later December 4 on dev (38ce3754, not on nightly or main): 9 pull requests merged. The
+          default dark palette moved to a softer charcoal with updated workspace terminal ANSI
+          colors, a softer prompt bar hairline, a bare paperclip attach control and a send button
+          that stays light (#2618), the one-row prompt bar centers its right-hand controls on the
+          text line (#2619), popups and menus match the prompt bar's corner, surface, hairline and
+          shadow with the project picker aligned flush to the card edge (#2551), and notices stay in
+          the window corner while Settings is open (#2622). Each provider card in Settings now lets
+          you pin a default effort independently of the pinned model (#2555). Settings &gt; MCP
+          servers gained per-server actions (sign in again, sign out, reconnect and remove,
+          including signing in without an open chat, denying Claude plugin MCP servers in
+          settings.json, skipping OAuth hints on blank-URL placeholders, and dropping removed
+          servers from the cached list immediately while re-probing) across contracts, Claude Code
+          and Codex adapters, server and web (#2554, #2621, #2557, #2558).
+        </p>
+        <p>
+          December 4 on dev (03b5eb39, not on nightly or main): 61 pull requests merged. Review on
+          Windows shows changes in projects nested two or more folders below the Git root, Android
+          connects to the emulator it just started, interrupted chat imports can be retried, and a
+          full disk no longer blocks startup when an optional index fails (#2544 to #2547). Windows
+          checkpoints use the same Git for the index probe and close its pipes on failure (#2548,
+          #2549). Resuming a Claude chat counts only its new cost, background agents can ask for
+          approval or an answer after the turn ends, and scheduled wake-ups survive the idle timeout
+          (#2550, #2552, #2553). An imported Claude chat keeps its history if its transcript is
+          empty or torn (#2584). The Antigravity history test uses a native file URL on Windows
+          (#2559). Finished turns keep their work even after a blank reply, failed commands show
+          their status in an open group, and Find opens the finished work it matched. Deleting a
+          starting chat uses its permanent id, a lost terminal-open reply closes the shell, and a
+          late update keeps one transcript row (#2563 to #2567, #2573).
+        </p>
+        <p>
+          Deleting a 100,000-event chat used to freeze the server for 3 to 8 s. The chat now
+          disappears in under 10 ms. The server removes its rows in batches and resumes after a
+          restart (#2560). Tool bursts redraw once per frame instead of once per event (#2571).
+          Startup skips checkpoint undo data it never uses, and an empty provider listing takes 0.2
+          ms instead of 460 ms with 32,000 chats (#2576, #2577). Claude and Codex read new sub-agent
+          history as it arrives, Codex skips repeated searches for missing histories and unnecessary
+          work on tool items and usage logs, and image attachments load without blocking the server.
+          ACP builds 100 patches for 100 edits instead of 5,050, and Cursor forwards each complete
+          MCP event as it arrives (#2578 to #2583, #2589, #2590). Plain code blocks skip the syntax
+          highlighter. Agent detail, Review diffs, math rendering and the account menu load when
+          needed (#2586 to #2588, #2592, #2593). Two items streaming in turns need 2 history
+          transactions for 1,000 updates instead of 1,000 (#2602).
+        </p>
+        <p>
+          Long chats release older frames as tool output arrives or a newer history read takes over.
+          Sub-agent and notice text count toward the chat memory budget (#2594, #2595, #2599).
+          Closing a simulator view stops its stream. The server releases old usage data, finished
+          sub-agent runs, deleted chats' file paths and the operation guards for deleted chats and
+          removed projects (#2596 to #2598, #2600, #2601).
+        </p>
+        <p>
+          In the sidebar, Undo cancels the whole bulk delete, even across windows, and an open
+          search drops a chat deleted elsewhere (#2574, #2575, #2606). Projects added back elsewhere
+          reappear. Starting chats keep their names and pins and appear only once. Late reads and
+          saves from another window preserve newer names, pins and other projects' chat order. Next
+          chat follows the visible order during Stop, and search drops a removed project filter
+          (#2603 to #2605, #2607 to #2610). In the bulk-delete benchmark, hiding 2,000 chats one by
+          one took 1.6 s instead of 6.6 s. Typing an Inbox filter skips other projects' chat lists,
+          deleted ids are released, and each list keeps its grouping of chats without a project.
+          Search keeps its project choices through status changes and releases its title index when
+          cleared (#2611 to #2616).
+        </p>
+        <p>
+          On desktop, the computer stays awake while an agent works. The screen can still turn off,
+          chats waiting for you don't count, and the computer can sleep a minute after the last
+          working chat stops (#2561). Quit hides the window at once while the server stops, sparing
+          up to 8 s of "Reconnecting". A native full-screen window on macOS stays visible until exit
+          (#2562).
+        </p>
+        <p>
+          November 26 on dev (031e93e9, not on nightly or main): deleting a chat no longer blocks
+          the server for up to minutes: four columns that reference events got indexes, so a small
+          chat deletes in 0.3 s instead of 40 to 50 s on a large library (#2531). The Review pane
+          reads one combined patch instead of one git process per changed file, 4.5 s instead of
+          19.4 s for 200 files, and reuses parsed files while filtering (#2529, #2530). Session
+          diffs read their decisions in batches (#2532), the clean-checkout check before a turn no
+          longer builds a list of every tracked path (#2533), and the block split of finished
+          Markdown answers is cached (#2539). Fixed: Enter in chat search could open a result of the
+          previous query (#2540), a late feedback acknowledgement closed a newer feedback draft
+          (#2541), and Escape for an input-method candidate discarded a pull request draft (#2542).
+          Cleanup: two unused dependencies removed, stale comments corrected, module-local exports,
+          four tests without real sleeps (#2534 to #2538).
+        </p>
         <p>
           November 25 on dev (ecce9e04, not on nightly or main): performance with large libraries
           and long turns. While a tool's output streams, the other rows of its work group no longer

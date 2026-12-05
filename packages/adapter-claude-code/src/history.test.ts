@@ -610,7 +610,7 @@ describe('Claude Code saved history', { timeout: 20_000 }, () => {
   it('reads a prompt sent with a file back as its words and the file', async () => {
     // What claudeUserMessage sends for a prompt with an image and another file.
     const notes = path.join(os.tmpdir(), 'claude workspace', 'notes "v2".txt')
-    const sent = claudeUserMessage('Describe these.', [notes]).message.content
+    const sent = (await claudeUserMessage('Describe these.', [notes])).message.content
     const f = await fixture([
       row('u1', 'user', [
         ...(sent as unknown[]),

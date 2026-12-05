@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { SIMULATOR_HUB_ROUTE_PREFIX } from '@harness/contracts'
 import { WebSocket, WebSocketServer } from 'ws'
 import { MjpegStillFrameTransform } from './mjpeg-still-frame.js'
@@ -208,9 +209,14 @@ export function createSimulatorHubProxy(options: SimulatorProxyOptions) {
     if (origin !== undefined) headers['origin'] = ready.origin
 
     const controller = new AbortController()
-    const abortUpstream = () => controller.abort()
-    req.once('close', abortUpstream)
-    res.once('close', abortUpstream)
+    const onRequestClose = () => {
+      if (!req.complete) controller.abort()
+    }
+    const onResponseClose = () => {
+      if (!res.writableFinished) controller.abort()
+    }
+    req.once('close', onRequestClose)
+    res.once('close', onResponseClose)
 
     try {
       let body: Buffer | undefined
@@ -253,16 +259,12 @@ export function createSimulatorHubProxy(options: SimulatorProxyOptions) {
         return true
       }
 
-      const nodeStream = Readable.from(upstreamRes.body)
+      const nodeStream = Readable.fromWeb(upstreamRes.body)
       const contentType = upstreamRes.headers.get('content-type') ?? ''
       if (contentType.startsWith('multipart/x-mixed-replace')) {
-        const mjpeg = new MjpegStillFrameTransform()
-        nodeStream.on('error', () => mjpeg.destroy())
-        mjpeg.on('error', () => res.destroy())
-        nodeStream.pipe(mjpeg).pipe(res)
+        await pipeline(nodeStream, new MjpegStillFrameTransform(), res)
       } else {
-        nodeStream.on('error', () => res.destroy())
-        nodeStream.pipe(res)
+        await pipeline(nodeStream, res)
       }
     } catch (error) {
       if (!res.headersSent) {
@@ -274,8 +276,8 @@ export function createSimulatorHubProxy(options: SimulatorProxyOptions) {
         res.destroy()
       }
     } finally {
-      req.off('close', abortUpstream)
-      res.off('close', abortUpstream)
+      req.off('close', onRequestClose)
+      res.off('close', onResponseClose)
     }
     return true
   }

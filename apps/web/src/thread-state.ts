@@ -30,6 +30,11 @@ export type ThreadState = {
   itemVersion: number
   liveStart: number
   running: boolean
+  /**
+   * The running turn runs outside TasteCode, in the provider's CLI or app: the chat
+   * shows it working, but cannot stop it or send to it until it ends.
+   */
+  elsewhere?: true
   /** The live turn whose elapsed time and activity the UI is presenting. */
   activeTurn: { id: string; startedAt: number } | undefined
   /** Durable server-owned lifecycle boundaries used by live and replayed elapsed labels. */

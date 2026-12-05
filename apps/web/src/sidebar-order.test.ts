@@ -550,4 +550,81 @@ describe('sidebar rail cost', () => {
     expect(sidebarRail(library, 'single-7').chatSessions[0]!.session.id).toBe('single-7')
     expect(sidebarRail(library, 'p40-2').chatSessions[0]!.session.id).toBe('single-299')
   })
+
+  describe('with two lists of chats without a project', () => {
+    /** Chats without a project whose dates count how often the grouping sorts them. */
+    function looseChats(prefix: string, count: number) {
+      const reads = { dates: 0 }
+      const folders = Array.from({ length: count }, (_, index): Project => {
+        const { createdAt, ...rest } = chat(`${prefix}-${index}`, { createdAt: index })
+        const session = Object.defineProperty(rest, 'createdAt', {
+          enumerable: true,
+          get: () => {
+            reads.dates += 1
+            return createdAt
+          },
+        }) as Session
+        return { path: `/${prefix}/${index}`, chat: true, sessions: [session] }
+      })
+      return { reads, folders }
+    }
+
+    it('keeps each grouping while the other is shown in between', () => {
+      const first = looseChats('first', 300)
+      const second = looseChats('second', 300)
+      const shownFirst = sidebarRail(first.folders).chatSessions
+      const shownSecond = sidebarRail(second.folders).chatSessions
+
+      first.reads.dates = 0
+      second.reads.dates = 0
+      for (let turn = 0; turn < 10; turn += 1) {
+        expect(sidebarRail(first.folders).chatSessions).toBe(shownFirst)
+        expect(sidebarRail(second.folders).chatSessions).toBe(shownSecond)
+      }
+      // Before, each of these twenty rails sorted its 300 chats again.
+      expect(first.reads.dates + second.reads.dates).toBe(0)
+      expect(shownFirst.map(({ session }) => session.id).slice(0, 2)).toEqual([
+        'first-299',
+        'first-298',
+      ])
+    })
+
+    it('groups again when a chat is added, removed or held, and for no chats at all', () => {
+      const { folders } = looseChats('loose', 5)
+      const shown = sidebarRail(folders).chatSessions
+      const added: Project = {
+        path: '/loose/new',
+        chat: true,
+        sessions: [chat('new', { createdAt: 9 })],
+      }
+      expect(
+        sidebarRail([...folders, added]).chatSessions.map(({ session }) => session.id),
+      ).toEqual(['new', 'loose-4', 'loose-3', 'loose-2', 'loose-1', 'loose-0'])
+      expect(
+        sidebarRail(folders.slice(0, 2)).chatSessions.map(({ session }) => session.id),
+      ).toEqual(['loose-1', 'loose-0'])
+      expect(sidebarRail(folders, 'loose-1').chatSessions[0]!.session.id).toBe('loose-1')
+      expect(sidebarRail(folders).chatSessions.map(({ session }) => session.id)).toEqual(
+        shown.map(({ session }) => session.id),
+      )
+      const none = sidebarRail([project('/work', ['a'])]).chatSessions
+      expect(none).toEqual([])
+      expect(sidebarRail([project('/other', ['b'])]).chatSessions).toBe(none)
+    })
+
+    // Needs node --expose-gc; skipped in an ordinary run.
+    it.runIf(typeof globalThis.gc === 'function')(
+      'lets a dropped library be collected with its grouping',
+      async () => {
+        const held = (() => {
+          const { folders } = looseChats('dropped', 50)
+          sidebarRail(folders)
+          return new WeakRef(folders[0]!)
+        })()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        globalThis.gc!()
+        expect(held.deref()).toBeUndefined()
+      },
+    )
+  })
 })
