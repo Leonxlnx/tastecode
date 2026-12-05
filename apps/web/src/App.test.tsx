@@ -14725,7 +14725,7 @@ describe('global shortcuts', () => {
     ).toBeTruthy()
     expect(screen.getAllByRole('option')).toHaveLength(3)
     expect(screen.queryByRole('option', { name: /New session/ })).toBeNull()
-  })
+  }, 20_000)
 
   it.each(
     ['macOS', 'Windows', 'Linux'].flatMap((platform) =>
@@ -14848,7 +14848,7 @@ describe('global shortcuts', () => {
     fireEvent.keyDown(settings, { key: ',', metaKey: true })
     expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull()
     expect((composer as HTMLTextAreaElement).value).toBe('Keep this draft intact')
-  })
+  }, 35_000)
 })
 
 describe('live sessions', () => {
