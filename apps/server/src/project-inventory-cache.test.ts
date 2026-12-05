@@ -447,8 +447,12 @@ describe('project inventory cache', () => {
       await vi.advanceTimersByTimeAsync(0)
     }
     const probed = probes.length
+    changes.length = 0
 
     cache.outdateServers('/a', 'docs')
+    // A window that shows the other project's list is told to read it again;
+    // the project the removal ran in is reported by the caller, as before.
+    expect(changes).toEqual([['/b', ['mcp']]])
     // The other project keeps its list, marked as loading, until a read tells
     // whether the server went there too.
     await expect(cache.listMcpServers('/b')).resolves.toEqual({

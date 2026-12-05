@@ -174,8 +174,11 @@ export class ProjectInventoryCache {
         if (
           other !== projectPath &&
           entry.servers?.value.some((server) => server.id === removedServerId)
-        )
+        ) {
           this.outdateServers(other)
+          // A window already showing that project's list reads it again.
+          this.#options.onChanged(other, ['mcp'])
+        }
       }
     }
     if (!this.invalidate(projectPath)) return
