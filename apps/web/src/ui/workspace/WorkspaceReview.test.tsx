@@ -733,3 +733,71 @@ describe('WorkspaceReview git actions', () => {
     expect(calls('workspace.diff')).toHaveLength(2)
   })
 })
+
+describe('WorkspaceReview while hidden', () => {
+  const review = (transport: TestTransport, threadId: string, visible: boolean) => (
+    <WorkspaceReview
+      transport={transport}
+      projectPath="/repo"
+      threadId={threadId}
+      branch="feature/review"
+      theme="dark"
+      visible={visible}
+    />
+  )
+  const completeTurn = (transport: TestTransport, threadId: string) =>
+    act(() =>
+      transport.emit('thread.event', {
+        threadId,
+        event: { type: 'turn.completed', turnId: 'turn', status: 'completed' },
+      }),
+    )
+  const settle = () => act(() => vi.advanceTimersByTimeAsync(1_000))
+
+  it('reads no checkout while hidden and loads the latest chat once when shown', async () => {
+    vi.useFakeTimers()
+    const { transport } = gitCheckout({ diff: changed, checkout: lookup() })
+    const view = render(review(transport, 'thread-1', true))
+    await settle()
+    expect(transport.requests.map((request) => request.method)).toEqual([
+      'pullRequests.forCheckout',
+      'workspace.diff',
+    ])
+
+    view.rerender(review(transport, 'thread-1', false))
+    const hidden = transport.requests.length
+    completeTurn(transport, 'thread-1')
+    await settle()
+    view.rerender(review(transport, 'thread-2', false))
+    completeTurn(transport, 'thread-2')
+    await settle()
+    view.rerender(review(transport, 'thread-3', false))
+    await settle()
+    expect(transport.requests.slice(hidden)).toEqual([])
+
+    view.rerender(review(transport, 'thread-3', true))
+    await settle()
+    expect(transport.requests.slice(hidden)).toEqual([
+      {
+        method: 'pullRequests.forCheckout',
+        params: { projectPath: '/repo', threadId: 'thread-3' },
+      },
+      { method: 'workspace.diff', params: { projectPath: '/repo', threadId: 'thread-3' } },
+    ])
+    expect(screen.getByText('src/index.ts, src/new.ts')).toBeTruthy()
+  })
+
+  it('keeps its diff across hide and show when nothing changed', async () => {
+    vi.useFakeTimers()
+    const { transport } = gitCheckout({ diff: changed, checkout: lookup() })
+    const view = render(review(transport, 'thread-1', true))
+    await settle()
+    const shown = transport.requests.length
+    view.rerender(review(transport, 'thread-1', false))
+    await settle()
+    view.rerender(review(transport, 'thread-1', true))
+    await settle()
+    expect(transport.requests.slice(shown)).toEqual([])
+    expect(screen.getByText('src/index.ts, src/new.ts')).toBeTruthy()
+  })
+})

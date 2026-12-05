@@ -995,6 +995,7 @@ function WorkspaceToolSurface(props: {
         projectPath={props.projectPath}
         projectName={props.projectName}
         threadId={props.threadId}
+        active={props.active}
       />
     )
   }

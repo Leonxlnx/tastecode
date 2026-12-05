@@ -121,6 +121,30 @@ describe('following a running turn', () => {
     expect(refresh).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps a turn-end refresh that was still waiting when the tool was hidden', async () => {
+    const { refresh, hook, emit, advance } = setup()
+    emit({ type: 'turn.completed', turnId: 'turn', status: 'completed' })
+    await advance(50)
+    hook.rerender({ visible: false })
+    await advance(1_000)
+    expect(refresh).not.toHaveBeenCalled()
+    hook.rerender({ visible: true })
+    await advance(1_000)
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps an edit read that was still waiting when the tool was hidden', async () => {
+    const { refresh, live, hook, edit, advance } = setup()
+    edit()
+    await advance(100)
+    hook.rerender({ visible: false })
+    await advance(1_000)
+    expect(live).not.toHaveBeenCalled()
+    hook.rerender({ visible: true })
+    await advance(1_000)
+    expect(live.mock.calls.length + refresh.mock.calls.length).toBe(1)
+  })
+
   it('keeps the turn-end refresh for a tool that does not follow edits', async () => {
     const { refresh, live, emit, edit, advance } = setup({ visible: true, live: false })
     edit()

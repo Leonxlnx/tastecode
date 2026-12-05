@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import type { Transport } from '../../transport.js'
 
 /** A long turn's edits show at most this often while the tool is on screen. */
@@ -14,21 +14,34 @@ const LIVE_SETTLE_MS = 300
  * when it is shown again. With `onLiveChange`, a visible tool also follows
  * the turn's file edits and diff updates, at most once per LIVE_REFRESH_MS
  * and never two at a time; a turn's end still gets the full `refresh`.
+ *
+ * Returns `loaded`, a stable callback for a tool that just read everything
+ * for its current chat: nothing seen before that needs another refresh.
  */
 export function useWorkspaceRefresh(
   transport: Transport,
   threadId: string | undefined,
   refresh: () => void,
   options: { visible?: boolean; onLiveChange?: (() => Promise<unknown>) | undefined } = {},
-): void {
+): () => void {
   const visible = options.visible ?? true
   const onLiveChange = options.onLiveChange
   // Survives the re-subscription that showing or hiding the tool causes.
   const stale = useRef(false)
+  const cancelPending = useRef(() => {})
+  const loaded = useCallback(() => {
+    stale.current = false
+    cancelPending.current()
+  }, [])
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
     let liveTimer: ReturnType<typeof setTimeout> | undefined
+    cancelPending.current = () => {
+      clearTimeout(timer)
+      clearTimeout(liveTimer)
+      timer = liveTimer = undefined
+    }
     let liveRunning = false
     let livePending = false
     let lastLive = Number.NEGATIVE_INFINITY
@@ -99,10 +112,14 @@ export function useWorkspaceRefresh(
     if (visible && stale.current) schedule()
     return () => {
       disposed = true
+      // A refresh still waiting is owed: hiding the tool must not drop it.
+      if (timer !== undefined || liveTimer !== undefined || livePending) stale.current = true
       clearTimeout(timer)
       clearTimeout(liveTimer)
       offEvent()
       offState()
     }
   }, [onLiveChange, refresh, threadId, transport, visible])
+
+  return loaded
 }

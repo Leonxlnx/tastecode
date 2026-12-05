@@ -197,3 +197,32 @@ it('leaves Back to chat out of the bottom panel, which never covers the chat', (
   render(<WorkspacePanel {...props()} placement="bottom" />)
   expect(screen.queryByRole('button', { name: 'Back to chat' })).toBeNull()
 })
+
+it('lets a Files tab read nothing while another tab covers it', async () => {
+  const base = { ...props(), projectPath: '/project', threadId: 'thread-1' }
+  const listings = () =>
+    base.transport.requests.filter((request) => request.method === 'workspace.listDirectory').length
+  const view = render(
+    <WorkspacePanel {...base} externalToolRequest={{ request: 1, kind: 'files' }} />,
+  )
+  await vi.waitFor(() => expect(listings()).toBe(1))
+  view.rerender(<WorkspacePanel {...base} externalToolRequest={{ request: 2, kind: 'terminal' }} />)
+  await screen.findByRole('button', { name: 'Exit terminal' })
+
+  base.transport.emit('thread.event', {
+    threadId: 'thread-1',
+    event: { type: 'turn.completed', turnId: 'turn', status: 'completed' },
+  })
+  view.rerender(
+    <WorkspacePanel
+      {...base}
+      threadId="thread-2"
+      externalToolRequest={{ request: 2, kind: 'terminal' }}
+    />,
+  )
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  expect(listings()).toBe(1)
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Files' }))
+  await vi.waitFor(() => expect(listings()).toBe(2))
+})
