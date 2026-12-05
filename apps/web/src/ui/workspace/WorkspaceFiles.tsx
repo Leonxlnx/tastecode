@@ -198,7 +198,10 @@ export const WorkspaceFiles = memo(function WorkspaceFiles(props: {
     // A refresh repeats the same search; its results stay up until the new ones arrive.
     setSearch((current) => (current?.key === searchKey ? current : { key: searchKey }))
     const request = `${searchRevision} ${searchKey}`
-    if (!active || searched.current === request) return
+    if (searched.current === request) return
+    // Another request replaced that answer, so its query must be asked again.
+    searched.current = undefined
+    if (!active) return
     const timer = setTimeout(() => {
       void props.transport
         .request('workspace.searchFiles', {

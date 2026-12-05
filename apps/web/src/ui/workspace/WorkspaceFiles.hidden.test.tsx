@@ -133,3 +133,59 @@ it('still follows completed turns while shown', async () => {
   await settle()
   expect(calls('workspace.listDirectory', shown)).toHaveLength(1)
 })
+
+function searchingFiles() {
+  let heldAnswer: (() => void) | undefined
+  const transport = new TestTransport((method, params) => {
+    if (method === 'workspace.listDirectory') return { path: '', entries: [entry('a.ts')] }
+    if (method === 'workspace.searchFiles') {
+      const answer = { entries: [entry('needle.ts')], truncated: false }
+      if ((params as { query: string }).query !== 'needlex') return answer
+      return new Promise((resolve) => {
+        heldAnswer = () => resolve({ entries: [], truncated: false })
+      })
+    }
+    throw new Error(`Unexpected ${method}`)
+  })
+  const searches = () =>
+    transport.requests
+      .filter((request) => request.method === 'workspace.searchFiles')
+      .map((request) => (request.params as { query: string }).query)
+  render(<WorkspaceFiles transport={transport} projectPath="/project" threadId="a" active />)
+  const type = (value: string) =>
+    fireEvent.change(screen.getByRole('textbox', { name: 'Filter workspace files' }), {
+      target: { value },
+    })
+  return { searches, type, answerHeld: () => act(async () => heldAnswer?.()) }
+}
+
+it('searches again for a query whose answer a typo replaced inside the debounce', async () => {
+  vi.useFakeTimers()
+  const { searches, type } = searchingFiles()
+  await settle()
+  type('needle')
+  await settle()
+  type('needlex')
+  await act(() => vi.advanceTimersByTimeAsync(100))
+  type('needle')
+  await settle()
+  expect(searches()).toEqual(['needle', 'needle'])
+  expect(screen.queryByText('Searching files…')).toBeNull()
+  expect(screen.getByTitle('needle.ts')).toBeTruthy()
+})
+
+it('searches again for a query whose answer a typo replaced while its search ran', async () => {
+  vi.useFakeTimers()
+  const { searches, type, answerHeld } = searchingFiles()
+  await settle()
+  type('needle')
+  await settle()
+  type('needlex')
+  await settle()
+  type('needle')
+  await answerHeld()
+  await settle()
+  expect(searches()).toEqual(['needle', 'needlex', 'needle'])
+  expect(screen.queryByText('Searching files…')).toBeNull()
+  expect(screen.getByTitle('needle.ts')).toBeTruthy()
+})
