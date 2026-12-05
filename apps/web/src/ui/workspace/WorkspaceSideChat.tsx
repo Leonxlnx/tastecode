@@ -258,8 +258,8 @@ export function WorkspaceSideChat(props: {
       const start = async (): Promise<string> => {
         const afterSeq = lastSeqRef.current
         // The server purges temporary chats on restart and closes a view whose
-        // window stayed away. A reclaim only re-attaches a view it still holds;
-        // a history read cannot tell, as it answers an empty page for a gone chat.
+        // window stayed away. The reclaim decides whether the chat is still this
+        // window's: it only re-attaches a view the server still holds.
         const reclaim = existing ? lease.id?.replace(/^side-view:/, 'side-reclaim:') : undefined
         const reclaimed = reclaim
           ? await props.transport

@@ -2644,8 +2644,11 @@ describe('provider-neutral Side chat', () => {
       const store = new Store(file)
       const { orchestrator, startedIn } = harness(undefined, store)
       try {
-        // The reconnected window cannot tell from its tail read that the chat is gone.
+        // A tail read alone answers an empty page, but the thread.history route then
+        // marks the chat read, which throws for a chat without a row: the window's
+        // history read of a purged chat is rejected. Only the reclaim decides.
         expect(await orchestrator.history(child.id, lastSeq)).toEqual([])
+        expect(() => orchestrator.markThreadRead(child.id)).toThrow('thread not found')
         await expect(orchestrator.reclaimSideThread(parent.id, view, {})).rejects.toThrow(
           'Side chat view not found',
         )
@@ -2682,6 +2685,8 @@ describe('provider-neutral Side chat', () => {
       orchestrator.disconnectSideChatViews(newSocket)
       await vi.advanceTimersByTimeAsync(30_000)
       expect(sessions[1]?.disposed).toBe(true)
+      // The thread.history route rejects a read of the closed chat, as for a purged one.
+      expect(() => orchestrator.markThreadRead(child.id)).toThrow('thread not found')
       await expect(orchestrator.reclaimSideThread(parent.id, view, {})).rejects.toThrow(
         'Side chat view not found',
       )
