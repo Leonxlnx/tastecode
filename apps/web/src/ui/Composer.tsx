@@ -2373,8 +2373,17 @@ function ComposerComponent(props: {
               Array.from(e.dataTransfer.types).includes('text/plain')
             ) {
               const lines = e.dataTransfer.getData('text/plain').split(/\r?\n/)
+              // A browser drags an image as a file without a path, its URL as the text.
+              const uris = Array.from(e.dataTransfer.types).includes('text/uri-list')
+                ? e.dataTransfer
+                    .getData('text/uri-list')
+                    .split(/\r?\n/)
+                    .map((entry) => entry.trim())
+                    .filter((entry) => entry && !entry.startsWith('#'))
+                : []
               const prose = lines.filter(
                 (line) =>
+                  !uris.includes(line.trim()) &&
                   !files.some(({ file, path }) =>
                     representsDroppedFile(line.trim(), file.name, path),
                   ),
