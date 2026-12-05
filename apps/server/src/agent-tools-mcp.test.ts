@@ -361,7 +361,7 @@ describe('agent browser tools', () => {
     }
     const extra = await rpc('tools/call', {
       name: 'browser_scroll',
-      arguments: { dx: 0, dy: 10, then: 'download' },
+      arguments: { dx: 0, dy: 10, behavior: 'smooth' },
     })
     expect(extra.json.result.content[0].text).toMatch(/^Invalid arguments/)
 
