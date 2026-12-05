@@ -940,6 +940,29 @@ describe('Composer media attachments', () => {
     },
   )
 
+  it.each([
+    ['https://example.com/a/photo.png', ''],
+    ['https://example.com/a/photo.png\ncompare this', 'compare this'],
+    ['https://example.com/other.png\ncompare this', 'https://example.com/other.png\ncompare this'],
+  ])(
+    'leaves out the text that only repeats the URL of a dragged file without a path (%j)',
+    async (text, kept) => {
+      vi.stubGlobal('harness', { droppedFilePath: () => undefined })
+      renderComposer(vi.fn())
+      const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+      const uriList = '# dragged image\r\nhttps://example.com/a/photo.png\r\n'
+      fireEvent.drop(area, {
+        dataTransfer: {
+          files: [new File(['png'], 'photo.png')],
+          types: ['Files', 'text/uri-list', 'text/plain'],
+          getData: (type: string) => (type === 'text/uri-list' ? uriList : text),
+        },
+      })
+      expect(area.value).toBe(kept)
+      expect(await screen.findByRole('button', { name: 'Remove photo.png' })).toBeTruthy()
+    },
+  )
+
   it('keeps the whitespace left after removing the path line of a mixed drop', () => {
     const send = vi.fn()
     vi.stubGlobal('harness', { droppedFilePath: () => '/work/notes.txt' })
