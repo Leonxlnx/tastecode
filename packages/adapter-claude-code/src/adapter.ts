@@ -300,6 +300,13 @@ function updatedClaudeTask(
   })
 }
 
+/** An API error message's text, as the error item saved history reads it as. */
+function asApiError(event: DomainEvent): DomainEvent {
+  return event.type === 'item.completed' && event.item.type === 'message'
+    ? { ...event, item: { ...event.item, type: 'error' } }
+    : event
+}
+
 function noteClaudeTaskTools(pending: Map<string, PendingTaskTool>, event: ClaudeEvent): void {
   for (const block of event.message?.content ?? []) {
     if (block.type !== 'tool_use' || !block.id) continue
@@ -1864,7 +1871,14 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
               },
             }
           : event
-      this.#emitDomainEvents(toDomainEvents(filtered, turnId, this.#toolCalls))
+      const events = toDomainEvents(filtered, turnId, this.#toolCalls)
+      // Claude Code puts a request the API refused into a made-up assistant message
+      // that names the error; its turn then ends with a `success` result that carries
+      // no `errors`. Saved history shows that text as an error (isApiErrorMessage), and
+      // so does a live turn, unless a Stop caused it.
+      this.#emitDomainEvents(
+        message.error && !this.#interruptRequested ? events.map(asApiError) : events,
+      )
       noteClaudeTaskTools(this.#pendingTaskTools, event)
       for (const block of event.message?.content ?? []) {
         if (block.type === 'tool_use' && block.id && block.name && WAKE_TOOLS.has(block.name))

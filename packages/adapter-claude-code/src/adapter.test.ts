@@ -1590,6 +1590,55 @@ describe('Claude Agent SDK session', () => {
     adapter.dispose()
   })
 
+  it('shows a turn that ended on an API error as an error, as its saved history does', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    const thread = await adapter.startThread('/repo')
+    const turnId = await adapter.sendTurn(thread.id, 'Hello')
+    const text =
+      'API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Claude Code 2.1.278 does not support this model; version 2.1.280 or newer is required.","details":{"error_code":"claude_code_version_too_old"}}}'
+    // Claude Code answers a refused request with a synthetic assistant message that
+    // names the error, then a `success` result with is_error and the same text.
+    fake.queries[0]!.emitMessage(apiErrorMessage(text, 'invalid_request'))
+    fake.queries[0]!.emitMessage({
+      ...(resultMessage(false) as object),
+      is_error: true,
+      result: text,
+    } as SDKMessage)
+    await tick()
+
+    expect(messageTexts(events)).toEqual([])
+    expect(
+      events.flatMap((event) =>
+        event.type === 'item.completed' && event.item.type === 'error' ? [event.item] : [],
+      ),
+    ).toEqual([expect.objectContaining({ turnId, type: 'error', status: 'completed', text })])
+    expect(events.filter((event) => event.type === 'turn.completed')).toEqual([
+      { type: 'turn.completed', turnId, status: 'failed' },
+    ])
+    adapter.dispose()
+  })
+
+  it('keeps an API error that a Stop caused as the answer it was', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    const thread = await adapter.startThread('/repo')
+    const turnId = await adapter.sendTurn(thread.id, 'Hello')
+    await adapter.interrupt()
+    fake.queries[0]!.emitMessage(apiErrorMessage('API Error: Request was aborted.', 'unknown'))
+    await tick()
+
+    expect(messageTexts(events)).toEqual([{ turnId, text: 'API Error: Request was aborted.' }])
+    expect(
+      events.some((event) => event.type === 'item.completed' && event.item.type === 'error'),
+    ).toBe(false)
+    adapter.dispose()
+  })
+
   it('keeps an accepted Stop standing when a repeat Stop of the same run fails', async () => {
     const fake = harness()
     const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
@@ -3087,6 +3136,25 @@ function assistantMessage(id: string, text: string): SDKMessage {
       id,
       role: 'assistant',
       model: 'claude-opus-5',
+      type: 'message',
+      content: [{ type: 'text', text }],
+    },
+  } as unknown as SDKMessage
+}
+
+/** The assistant message Claude Code makes up for a request the API refused. */
+function apiErrorMessage(text: string, error: string): SDKMessage {
+  // SAFETY: The adapter reads only the envelope, error, message id, model and content.
+  return {
+    type: 'assistant',
+    parent_tool_use_id: null,
+    error,
+    uuid: crypto.randomUUID(),
+    session_id: 'session-1',
+    message: {
+      id: crypto.randomUUID(),
+      role: 'assistant',
+      model: '<synthetic>',
       type: 'message',
       content: [{ type: 'text', text }],
     },
