@@ -1012,6 +1012,7 @@ export class Store {
   #oldestActiveThread: StatementSync
   #inactiveThreadCandidates: StatementSync
   #readReplaySnapshotBase: StatementSync
+  #readReplaySnapshotAt: StatementSync
   #readTailReplaySnapshot: StatementSync
   #writeReplaySnapshot: StatementSync
   #pruneReplaySnapshots: StatementSync
@@ -1510,6 +1511,10 @@ export class Store {
     )
     this.#readReplaySnapshotBase = this.#db.prepare(
       `SELECT seq, payload FROM thread_replay_snapshots WHERE thread_id = ?`,
+    )
+    // A replay saved at another sequence is useless here; leave its payload unread.
+    this.#readReplaySnapshotAt = this.#db.prepare(
+      `SELECT seq, payload FROM thread_replay_snapshots WHERE thread_id = ? AND seq = ?`,
     )
     this.#readTailReplaySnapshot = this.#db.prepare(
       `SELECT snapshot.seq, snapshot.payload
@@ -4230,7 +4235,7 @@ export class Store {
       return cached.entries
     }
     this.#writeUnsavedReplaySnapshot(threadId)
-    const row = sqliteRow<ReplaySnapshotRow>(this.#readReplaySnapshotBase, threadId)
+    const row = sqliteRow<ReplaySnapshotRow>(this.#readReplaySnapshotAt, threadId, seq)
     if (!row || Number(row.seq) !== seq) return undefined
     return this.#cacheReplaySnapshot(threadId, seq, row.payload, seq === this.lastSeq(threadId))
   }
