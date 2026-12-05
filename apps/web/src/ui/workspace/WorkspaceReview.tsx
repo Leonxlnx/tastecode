@@ -128,6 +128,11 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
   // The server does not know a chat's provisional id while its first message
   // creates it; stay in the project checkout until the real id arrives.
   const threadId = props.threadId?.startsWith('pending:') ? undefined : props.threadId
+  const visible = props.visible ?? true
+  const visibleRef = useRef(visible)
+  visibleRef.current = visible
+  /** The current checkout has not been read yet. */
+  const unloaded = useRef(true)
   const [loadedDiff, setDiff] = useState<ReviewDiff>()
   const diff = loadedDiff?.data
   const view = loadedDiff?.view
@@ -380,7 +385,9 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
     setCheckout(undefined)
     diffVersion.current = undefined
     resetActions()
-    if (props.projectPath) void refresh()
+    unloaded.current = true
+    // Shown as loading until a hidden tool is shown and reads it.
+    if (props.projectPath && !visibleRef.current) setLoading(true)
     return () => {
       generation.current += 1
       checkoutGeneration.current += 1
@@ -391,10 +398,16 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
 
   const refreshAfterChange = useCallback(() => void refresh(), [refresh])
   const followTurn = useCallback(() => readDiff(true), [readDiff])
-  useWorkspaceRefresh(props.transport, threadId, refreshAfterChange, {
-    visible: props.visible ?? true,
+  const loaded = useWorkspaceRefresh(props.transport, threadId, refreshAfterChange, {
+    visible,
     onLiveChange: followTurn,
   })
+  useEffect(() => {
+    if (!visible || !unloaded.current) return
+    unloaded.current = false
+    loaded()
+    if (props.projectPath) void refresh()
+  }, [loaded, props.projectPath, refresh, visible])
 
   const fileCount = diff?.files.length ?? 0
   const git = useMemo(() => reviewGitState(checkout), [checkout])

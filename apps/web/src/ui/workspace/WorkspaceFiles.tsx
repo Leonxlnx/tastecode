@@ -83,10 +83,15 @@ export const WorkspaceFiles = memo(function WorkspaceFiles(props: {
   projectPath?: string | undefined
   projectName?: string | undefined
   threadId?: string | undefined
+  /** On screen. A hidden tool reads nothing and catches up when shown. */
+  active?: boolean | undefined
 }) {
   // The server does not know a chat's provisional id while its first message
   // creates it; stay in the project checkout until the real id arrives.
   const threadId = props.threadId?.startsWith('pending:') ? undefined : props.threadId
+  const active = props.active ?? true
+  const activeRef = useRef(active)
+  activeRef.current = active
   const [directories, setDirectories] = useState<Map<string, Entry[]>>(new Map())
   const [expanded, setExpanded] = useState<Set<string>>(new Set(['']))
   const [loadingDirectories, setLoadingDirectories] = useState<Set<string>>(new Set())
@@ -107,6 +112,8 @@ export const WorkspaceFiles = memo(function WorkspaceFiles(props: {
   const expandedRef = useRef(expanded)
   expandedRef.current = expanded
   const fileGeneration = useRef(0)
+  /** The current chat's tree has not been read yet. */
+  const unloaded = useRef(true)
 
   const context = useCallback(
     () => ({
@@ -168,7 +175,9 @@ export const WorkspaceFiles = memo(function WorkspaceFiles(props: {
     setFile(undefined)
     setLoadingFile(false)
     setError(undefined)
-    if (props.projectPath) void loadDirectory('')
+    unloaded.current = true
+    // Shown as loading until a hidden tool is shown and reads it.
+    if (props.projectPath && !activeRef.current) setLoadingDirectories(new Set(['']))
     return () => {
       directoryGeneration.current += 1
       fileGeneration.current += 1
@@ -177,14 +186,19 @@ export const WorkspaceFiles = memo(function WorkspaceFiles(props: {
 
   const query = filter.trim()
   const searchKey = JSON.stringify([props.projectPath, threadId, query])
+  /** The search and refresh whose answer is up; showing the tool again does not repeat it. */
+  const searched = useRef<string>(undefined)
   useEffect(() => {
     if (!props.projectPath || !query) {
+      searched.current = undefined
       setSearch(undefined)
       return
     }
     let cancelled = false
     // A refresh repeats the same search; its results stay up until the new ones arrive.
     setSearch((current) => (current?.key === searchKey ? current : { key: searchKey }))
+    const request = `${searchRevision} ${searchKey}`
+    if (!active || searched.current === request) return
     const timer = setTimeout(() => {
       void props.transport
         .request('workspace.searchFiles', {
@@ -193,28 +207,30 @@ export const WorkspaceFiles = memo(function WorkspaceFiles(props: {
           limit: 500,
         })
         .then((result) => {
-          if (!cancelled)
-            setSearch({
-              key: searchKey,
-              result: {
-                ...result,
-                entries: result.entries.map((entry) => ({ ...entry, name: entry.path })),
-              },
-            })
+          if (cancelled) return
+          searched.current = request
+          setSearch({
+            key: searchKey,
+            result: {
+              ...result,
+              entries: result.entries.map((entry) => ({ ...entry, name: entry.path })),
+            },
+          })
         })
         .catch((cause) => {
-          if (!cancelled)
-            setSearch({
-              key: searchKey,
-              error: cause instanceof Error ? cause.message : String(cause),
-            })
+          if (cancelled) return
+          searched.current = request
+          setSearch({
+            key: searchKey,
+            error: cause instanceof Error ? cause.message : String(cause),
+          })
         })
     }, 200)
     return () => {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [context, props.projectPath, props.transport, query, searchKey, searchRevision])
+  }, [active, context, props.projectPath, props.transport, query, searchKey, searchRevision])
   const currentSearch = search?.key === searchKey ? search : undefined
   const searchResult = currentSearch?.result
 
@@ -328,7 +344,15 @@ export const WorkspaceFiles = memo(function WorkspaceFiles(props: {
     setSearchRevision((current) => current + 1)
   }, [loadDirectory, readFile])
 
-  useWorkspaceRefresh(props.transport, threadId, refreshDirectories)
+  const loaded = useWorkspaceRefresh(props.transport, threadId, refreshDirectories, {
+    visible: active,
+  })
+  useEffect(() => {
+    if (!active || !unloaded.current) return
+    unloaded.current = false
+    loaded()
+    if (props.projectPath) void loadDirectory('')
+  }, [active, loadDirectory, loaded, props.projectPath])
 
   const rootEntries = directories.get('') ?? EMPTY_WORKSPACE_ENTRIES
   const visibleRoot = useMemo(
