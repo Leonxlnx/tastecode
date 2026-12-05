@@ -695,6 +695,59 @@ describe('shared control lifetime', () => {
     expect(createCodex).toHaveBeenCalledTimes(2)
   })
 
+  it('fails a sign-in still starting when an MCP change retires its process, so the next one starts fresh', async () => {
+    const first = new FakeCodex()
+    const started = deferred<{ loginId: string; authUrl: string }>()
+    first.startLogin.mockReturnValueOnce(started.promise)
+    first.dispose.mockImplementation(async () => {
+      started.reject(new Error('Codex control process exited'))
+    })
+    const second = new FakeCodex()
+    const created = [first, second]
+    const createCodex = vi.fn(() => created.shift()!)
+    const { registry, codex } = setup({ createCodex })
+    const signingIn = codex.startLogin!()
+    void signingIn.catch(() => undefined)
+    await flush()
+    expect(first.startLogin).toHaveBeenCalledOnce()
+
+    registry.providerMcpChanged('codex', '/project')
+    started.resolve({ loginId: 'login-1', authUrl: 'https://example.test/login' })
+    await expect(signingIn).rejects.toThrow()
+    await flush()
+    expect(first.dispose).toHaveBeenCalledOnce()
+
+    await expect(codex.startLogin!()).resolves.toEqual({
+      loginId: 'login-1',
+      authUrl: 'https://example.test/login',
+    })
+    expect(second.startLogin).toHaveBeenCalledOnce()
+  })
+
+  it('fails a browser sign-in when an MCP change retires its process, so the next one can start', async () => {
+    const { registry, codex, adapters, hooks } = setup()
+    await codex.startLogin!()
+    // The retired process is gone: nothing is left to cancel the login on.
+    adapters[0]!.cancelLogin.mockRejectedValue(new Error('adapter not started'))
+
+    registry.providerMcpChanged('codex', '/project')
+    expect(hooks.onLogin).toHaveBeenCalledExactlyOnceWith('codex', {
+      loginId: 'login-1',
+      success: false,
+      error: 'Codex sign-in stopped because its helper process exited.',
+    })
+    await flush()
+    expect(adapters[0]!.dispose).toHaveBeenCalledOnce()
+
+    await expect(codex.startLogin!()).resolves.toEqual({
+      loginId: 'login-1',
+      authUrl: 'https://example.test/login',
+    })
+    expect(adapters).toHaveLength(2)
+    expect(adapters[1]!.startLogin).toHaveBeenCalledOnce()
+    expect(adapters[0]!.cancelLogin).not.toHaveBeenCalled()
+  })
+
   it('reopens after idle cleanup and does not retain one-shot skills or MCP reads', async () => {
     const { codex, adapters, createCodex } = setup()
     await expect(codex.listSkills!('/project')).resolves.toEqual({

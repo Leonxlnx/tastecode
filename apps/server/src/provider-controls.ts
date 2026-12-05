@@ -754,6 +754,21 @@ export class ProviderControls {
     if (!PROVIDER_CAPABILITIES[provider].mcpSettingsReadAtStart || !this.#shared) return
     const shared = this.#shared
     this.#shared = undefined
+    // The browser sign-in listens on the retired process, whose events are no
+    // longer heard and which stops once its reads are done: fail it now, as
+    // disposeAll does, so the next sign-in starts on the fresh process. A start
+    // still in flight rejects when it lands.
+    const login = this.#logins.get('codex')
+    if (login) {
+      login.expired = true
+      this.#releaseLogin('codex', login)
+      if (login.loginId !== undefined)
+        this.#emitLogin('codex', {
+          loginId: login.loginId,
+          success: false,
+          error: 'Codex sign-in stopped because its helper process exited.',
+        })
+    }
     shared.retired = true
     if (shared.users === 0) void this.#stop(shared).catch(() => undefined)
   }
