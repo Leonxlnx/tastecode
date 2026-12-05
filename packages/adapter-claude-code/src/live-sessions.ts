@@ -59,7 +59,7 @@ export async function liveClaudeSessions(
               : Number.NaN
         const last = Math.max(
           written?.mtimeMs ?? 0,
-          info?.mtimeMs ?? 0,
+          Number(info?.mtimeMs ?? 0),
           Number.isFinite(recorded) ? recorded : 0,
         )
         if (now - last > CLAUDE_QUIET_MS) return
