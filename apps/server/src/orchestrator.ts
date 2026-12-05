@@ -1807,7 +1807,6 @@ export class Orchestrator {
     serverId: string,
   ): Promise<void> {
     this.#requireMcpManagement(provider)
-    assertMcpServerArgument(serverId)
     const active = this.#findProjectRuntime(
       provider,
       projectPath,
@@ -1823,6 +1822,7 @@ export class Orchestrator {
       if (!control.signOutMcpServer) {
         throw new Error(`provider "${provider}" cannot sign out of an MCP server`)
       }
+      assertMcpServerArgument(serverId)
       this.#requireProject(projectPath)
       await control.signOutMcpServer(projectPath, serverId)
     }
@@ -1839,7 +1839,6 @@ export class Orchestrator {
     serverId: string,
   ): Promise<void> {
     this.#requireMcpManagement(provider)
-    assertMcpServerArgument(serverId)
     const chats = this.#projectRuntimes(provider, projectPath).filter(
       ([, entry]) => entry.session.reconnectMcpServer !== undefined,
     )
@@ -1974,7 +1973,7 @@ export class Orchestrator {
 
   /** A provider's MCP command runs in this folder: one of TasteCode's projects, never any path. */
   #requireProject(projectPath: string): void {
-    if (!this.#store.project(projectPath)) throw new Error('Project not found')
+    if (!this.#store.project(projectPath)) throw new Error('project is not registered')
   }
 
   #requireMcpManagement(provider: ProviderId): void {

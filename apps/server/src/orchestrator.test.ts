@@ -4660,6 +4660,26 @@ describe('MCP inventory', () => {
       }
     })
 
+    it('hands an open chat a server name that starts with a dash as a name', async () => {
+      const { orchestrator, sessions } = harness()
+      try {
+        // A hand-written .mcp.json or config.toml may name a server this way.
+        const first = await orchestrator.startThread('claude-code', '/repo')
+        const second = await orchestrator.startThread('claude-code', '/repo')
+
+        await orchestrator.signOutMcpServer('claude-code', '/repo', '-docs')
+        await orchestrator.reconnectMcpServer('claude-code', '/repo', '-docs')
+
+        expect(sessions[0]!.mcpSignOuts).toEqual([{ serverId: '-docs', threadId: first.id }])
+        expect(sessions[1]!.mcpReconnects).toEqual([
+          { serverId: '-docs', threadId: second.id },
+          { serverId: '-docs', threadId: second.id },
+        ])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
     it("signs out and removes with the provider's own tool when no chat runs", async () => {
       const signOutMcpServer = vi.fn(async () => {})
       const removeInheritedMcpServer = vi.fn(async () => {})
@@ -4776,16 +4796,13 @@ describe('MCP inventory', () => {
           await expect(
             orchestrator.removeInheritedMcpServer(provider, '/repo', '-s'),
           ).rejects.toThrow('is not an MCP server name')
-          await expect(orchestrator.reconnectMcpServer(provider, '/repo', '--all')).rejects.toThrow(
-            'is not an MCP server name',
-          )
           // The command runs in this folder; one that is no project is refused.
           await expect(orchestrator.signOutMcpServer(provider, '/gone', 'docs')).rejects.toThrow(
-            'Project not found',
+            'project is not registered',
           )
           await expect(
             orchestrator.removeInheritedMcpServer(provider, '/gone', 'docs'),
-          ).rejects.toThrow('Project not found')
+          ).rejects.toThrow('project is not registered')
         }
         expect(signOutMcpServer).not.toHaveBeenCalled()
         expect(removeInheritedMcpServer).not.toHaveBeenCalled()
