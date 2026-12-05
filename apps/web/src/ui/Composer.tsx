@@ -24,7 +24,6 @@ import {
   IconFolderPlus as FolderPlus,
   IconGitBranch as GitBranch,
   IconGripVertical as GripVertical,
-  IconMessage as MessageIcon,
   IconPhoto as ImageIcon,
   IconDeviceLaptop as Laptop,
   IconPalette as Palette,
