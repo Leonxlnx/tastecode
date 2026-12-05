@@ -112,6 +112,8 @@ export function useWorkspaceRefresh(
     if (visible && stale.current) schedule()
     return () => {
       disposed = true
+      // A refresh still waiting is owed: hiding the tool must not drop it.
+      if (timer !== undefined || liveTimer !== undefined || livePending) stale.current = true
       clearTimeout(timer)
       clearTimeout(liveTimer)
       offEvent()
