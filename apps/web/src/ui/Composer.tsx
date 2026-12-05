@@ -246,6 +246,11 @@ const COMPOSER_MIN_HEIGHT = 40
 /** A new chat's card rests about three lines tall (composer-context.css holds the same floor). */
 const COMPOSER_NEW_CHAT_MIN_HEIGHT = 66
 const COMPOSER_MAX_HEIGHT = 242
+/** Every line of the composer is 20px tall, inside 10px above and below (app.css holds the same). */
+const COMPOSER_LINE_HEIGHT = 20
+/** Hard line breaks that alone make the text taller than COMPOSER_MAX_HEIGHT (11: 260px). */
+const COMPOSER_BREAKS_OVER_MAXIMUM =
+  Math.floor((COMPOSER_MAX_HEIGHT - COMPOSER_MIN_HEIGHT) / COMPOSER_LINE_HEIGHT) + 1
 /** How long the composer's width must hold still before a draft is re-measured. */
 const COMPOSER_WIDTH_SETTLE_MS = 120
 
@@ -256,6 +261,19 @@ function composerInputOnlyInserts(previous: string, next: string, event: InputEv
   }
   if (event.inputType !== 'insertText' && event.inputType !== 'insertFromPaste') return false
   return event.data !== null && next.length === previous.length + event.data.length
+}
+
+/**
+ * Whether the text's hard line breaks alone keep it over the composer's cap, wrapping aside.
+ * Stops at the first COMPOSER_BREAKS_OVER_MAXIMUM breaks.
+ */
+function composerBreaksExceedMaximum(text: string): boolean {
+  let breaks = 0
+  for (let index = text.indexOf('\n'); index !== -1; index = text.indexOf('\n', index + 1)) {
+    breaks += 1
+    if (breaks >= COMPOSER_BREAKS_OVER_MAXIMUM) return true
+  }
+  return false
 }
 const COMPOSER_RESOURCE_FAST_QUERY_LENGTH = 64
 
@@ -2778,9 +2796,16 @@ function ComposerComponent(props: {
                       e.target.setSelectionRange(repaired.caret, repaired.caret)
                       value = repaired.text
                     }
+                    // A capped box keeps its height while the text stays provably over the cap:
+                    // a backspace in a long paste would otherwise lay the draft out on every key.
                     const onlyInserts =
                       composerAtMaximumHeight.current &&
-                      composerInputOnlyInserts(textRef.current, value, e.nativeEvent as InputEvent)
+                      (composerInputOnlyInserts(
+                        textRef.current,
+                        value,
+                        e.nativeEvent as InputEvent,
+                      ) ||
+                        composerBreaksExceedMaximum(value))
                     updateText(value, false)
                     updateResourceTrigger(
                       resourceTriggerAt(value, e.target.selectionStart ?? value.length),
