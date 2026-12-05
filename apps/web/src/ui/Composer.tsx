@@ -2377,7 +2377,7 @@ function ComposerComponent(props: {
                   ),
               )
               const text = prose.join('\n')
-              if (!text || (prose.length < lines.length && !text.trim())) return
+              if (!text) return
               el.focus()
               if (document.execCommand?.('insertText', false, text)) return
               const caret = el.selectionStart + text.length
@@ -3233,8 +3233,14 @@ function basename(path: string): string {
   return parts[parts.length - 1] ?? path
 }
 
-/** Queued-prompt reorders bubble up here too; only real file drags attach. */
+/** A line of a mixed drop that only names the dropped file, bare or in one pair of quotes. */
 function representsDroppedFile(text: string, name: string, path: string | undefined): boolean {
+  if (namesDroppedFile(text, name, path)) return true
+  const quoted = /^"([^"]*)"$|^'([^']*)'$/.exec(text)
+  return quoted ? namesDroppedFile(quoted[1] ?? quoted[2] ?? '', name, path) : false
+}
+
+function namesDroppedFile(text: string, name: string, path: string | undefined): boolean {
   if (text === name || text === path) return true
   if (!path) return false
   let candidate = text
@@ -3248,11 +3254,15 @@ function representsDroppedFile(text: string, name: string, path: string | undefi
       return false
     }
   }
+  // A backslash is a separator only in Windows drive and UNC paths; on POSIX it
+  // is part of a file name, so /repo/a\b is not /repo/a/b.
+  if (!/^(?:[a-z]:[\\/]|\\\\)/i.test(path)) return candidate === path
   const normalize = (value: string) =>
     value.replaceAll('\\', '/').replace(/^[a-z](?=:\/)/i, (drive) => drive.toUpperCase())
   return normalize(candidate) === normalize(path)
 }
 
+/** Queued-prompt reorders bubble up here too; only real file drags attach. */
 function hasDroppedFiles(event: DragEvent<HTMLElement>): boolean {
   return Array.from(event.dataTransfer.types ?? []).includes('Files')
 }
