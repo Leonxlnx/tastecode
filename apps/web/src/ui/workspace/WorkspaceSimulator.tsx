@@ -1273,6 +1273,9 @@ function SimulatorStage(props: {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const clientRef = useRef<SimulatorStreamClient | null>(null)
+  // Set while the stage waits for the ticket it asked for on show or renewal. The ticket it
+  // kept while hidden is not streamed with: the fresh one would start the client again.
+  const awaitingAccess = useRef(false)
   const activePointer = useRef<{ id: number; x: number; y: number } | null>(null)
   const pressedKeysRef = useRef(new Map<string, SimulatorKeyInput>())
   const [hostSize, setHostSize] = useState({ width: 0, height: 0 })
@@ -1310,17 +1313,20 @@ function SimulatorStage(props: {
         .request('simulator.hubAccess', {})
         .then((next) => {
           if (cancelled) return
+          awaitingAccess.current = false
           setAccess(next)
           const renewInMs = Math.max(30_000, next.expiresAt - Date.now() - 60_000)
           renewTimer = setTimeout(fetchAccess, renewInMs)
         })
         .catch((cause: unknown) => {
           if (!cancelled) {
+            awaitingAccess.current = false
             setStatus('error')
             setStatusDetail(errorMessage(cause))
           }
         })
     }
+    awaitingAccess.current = true
     fetchAccess()
     return () => {
       cancelled = true
@@ -1386,6 +1392,8 @@ function SimulatorStage(props: {
     setStatusDetail(undefined)
     setMjpegUrl(null)
     setInputConnected(false)
+    // The answer changes `access` and runs this effect again.
+    if (awaitingAccess.current) return
 
     const client = createSimulatorStreamClient(
       { platform: device.platform, deviceId: device.id, access },
