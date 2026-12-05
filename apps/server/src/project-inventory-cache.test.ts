@@ -432,6 +432,95 @@ describe('project inventory cache', () => {
     })
   })
 
+  it('reads every other project that lists a removed server again, and drops it there once the read says it went', async () => {
+    const { cache, probes, changes } = setup()
+    const own: McpServer = { ...server('notes'), scope: 'project' }
+    const lists = {
+      '/a': { ...full, servers: [server('docs'), server('search')] },
+      '/b': { ...full, servers: [server('docs'), own] },
+      '/c': { ...full, servers: [server('search')] },
+    }
+    for (const [projectPath, inventory] of Object.entries(lists)) {
+      await cache.listMcpServers(projectPath)
+      await vi.advanceTimersByTimeAsync(0)
+      probes.at(-1)!.resolve(inventory)
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    const probed = probes.length
+    changes.length = 0
+
+    cache.outdateServers('/a', 'docs')
+    // A window that shows the other project's list is told to read it again;
+    // the project the removal ran in is reported by the caller, as before.
+    expect(changes).toEqual([['/b', ['mcp']]])
+    // The other project keeps its list, marked as loading, until a read tells
+    // whether the server went there too.
+    await expect(cache.listMcpServers('/b')).resolves.toEqual({
+      capabilities,
+      servers: [server('docs'), own],
+      loading: true,
+    })
+    // A project that never listed it keeps its list as it was.
+    await expect(cache.listMcpServers('/c')).resolves.toEqual({
+      capabilities,
+      servers: [server('search')],
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    // Each list that held the name is read again; the untouched one is not.
+    expect(probes.slice(probed).map(({ projectPath }) => projectPath)).toEqual(['/b'])
+
+    changes.length = 0
+    probes.at(-1)!.resolve({ ...full, servers: [own] })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(changes).toEqual([['/b', ['mcp']]])
+    await expect(cache.listMcpServers('/b')).resolves.toEqual({ capabilities, servers: [own] })
+  })
+
+  it("keeps another project's own server that shares a removed server's name", async () => {
+    const { cache, probes } = setup()
+    // Claude Code reports a project's local and .mcp.json servers as global too.
+    const lists = {
+      '/a': { ...full, servers: [server('github'), server('search')] },
+      '/b': { ...full, servers: [server('github')] },
+    }
+    for (const [projectPath, inventory] of Object.entries(lists)) {
+      await cache.listMcpServers(projectPath)
+      await vi.advanceTimersByTimeAsync(0)
+      probes.at(-1)!.resolve(inventory)
+      await vi.advanceTimersByTimeAsync(0)
+    }
+
+    // /a's own github server is removed; /b's is a different one.
+    cache.outdateServers('/a', 'github')
+    await expect(cache.listMcpServers('/a')).resolves.toEqual({
+      capabilities,
+      servers: [server('search')],
+      loading: true,
+    })
+    await expect(cache.listMcpServers('/b')).resolves.toEqual({
+      capabilities,
+      servers: [server('github')],
+      loading: true,
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(probes.at(-1)!.projectPath).toBe('/a')
+    probes.at(-1)!.resolve({ ...full, servers: [server('search')] })
+    await vi.advanceTimersByTimeAsync(0)
+    await expect(cache.listMcpServers('/b')).resolves.toEqual({
+      capabilities,
+      servers: [server('github')],
+      loading: true,
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(probes.at(-1)!.projectPath).toBe('/b')
+    probes.at(-1)!.resolve(lists['/b'])
+    await vi.advanceTimersByTimeAsync(0)
+    await expect(cache.listMcpServers('/b')).resolves.toEqual({
+      capabilities,
+      servers: [server('github')],
+    })
+  })
+
   it('refreshes again when the configuration changed during a probe', async () => {
     const { cache, probes, changes } = setup()
     expect(cache.invalidate('/unknown')).toBe(false)
