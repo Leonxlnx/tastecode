@@ -23,7 +23,18 @@ beforeEach(() => {
 afterEach(async () => {
   await Promise.all(histories.splice(0).map((history) => history.close()))
   store.close()
+  vi.restoreAllMocks()
 })
+
+/** How long a stopped turn's process may still write before its session counts as left. */
+const SETTLE_MS = 10_000
+
+/** The service's monotonic clock, which a test moves on past the settle time of a turn's end. */
+function useClock() {
+  let now = performance.now()
+  vi.spyOn(performance, 'now').mockImplementation(() => (now += 1))
+  return { advance: (ms: number) => (now += ms) }
+}
 
 const session: ProviderHistorySession = {
   id: 'native',
@@ -170,6 +181,7 @@ describe('a chat running outside TasteCode', () => {
   })
 
   it('is no outside run once TasteCode stopped its own turn, until the session changes', async () => {
+    const clock = useClock()
     const { history, hooks, setLive } = setup()
     await history.refresh()
     // TasteCode runs a turn; the provider saves it as under way and never saves its end.
@@ -180,6 +192,7 @@ describe('a chat running outside TasteCode', () => {
     hooks.isBusy.mockReturnValue(false)
     expect(await history.pollLive()).toEqual([])
     expect(history.runningElsewhere(id)).toBe(false)
+    clock.advance(SETTLE_MS)
     expect(await history.pollLive()).toEqual([])
     expect(history.runningElsewhere(id)).toBe(false)
 
@@ -190,9 +203,11 @@ describe('a chat running outside TasteCode', () => {
   })
 
   it('is no outside run after a turn TasteCode ran between two polls', async () => {
+    const clock = useClock()
     const { history, setLive } = setup()
     await history.refresh()
     history.ranHere([id])
+    clock.advance(SETTLE_MS)
     setLive([{ id: 'native', fingerprint: 'a' }])
     expect(await history.pollLive()).toEqual([])
     expect(history.runningElsewhere(id)).toBe(false)
@@ -202,6 +217,7 @@ describe('a chat running outside TasteCode', () => {
   })
 
   it('takes the fingerprint TasteCode left only from a report asked after its turn ended', async () => {
+    const clock = useClock()
     const { history, source, setLive } = setup()
     await history.refresh()
     const early = Promise.withResolvers<ProviderLiveSession[]>()
@@ -211,6 +227,7 @@ describe('a chat running outside TasteCode', () => {
     history.ranHere([id])
     early.resolve([{ id: 'native', fingerprint: 'a' }])
     await polling
+    clock.advance(SETTLE_MS)
     setLive([{ id: 'native', fingerprint: 'b' }])
     await history.pollLive()
     expect(history.runningElsewhere(id)).toBe(false)
@@ -220,6 +237,7 @@ describe('a chat running outside TasteCode', () => {
   })
 
   it('is no outside run while TasteCode works on in the background after its turn', async () => {
+    const clock = useClock()
     const { history, hooks, setLive } = setup()
     await history.refresh()
     hooks.worksInBackground.mockReturnValue(true)
@@ -230,6 +248,7 @@ describe('a chat running outside TasteCode', () => {
     expect(history.runningElsewhere(id)).toBe(false)
     // The work ended where it stood; a later change is someone else's.
     hooks.worksInBackground.mockReturnValue(false)
+    clock.advance(SETTLE_MS)
     await history.pollLive()
     expect(history.runningElsewhere(id)).toBe(false)
     setLive([{ id: 'native', fingerprint: 'c' }])
@@ -247,6 +266,26 @@ describe('a chat running outside TasteCode', () => {
     await history.pollLive()
     setLive([{ id: 'native', fingerprint: 'a' }])
     await history.pollLive()
+    expect(history.runningElsewhere(id)).toBe(true)
+  })
+
+  it('waits for a stopped turn to settle before it takes the fingerprint left', async () => {
+    const clock = useClock()
+    const { history, setLive } = setup()
+    await history.refresh()
+    history.ranHere([id])
+    setLive([{ id: 'native', fingerprint: 'a' }])
+    await history.pollLive()
+    // The stopped process writes once more before its kill lands.
+    setLive([{ id: 'native', fingerprint: 'b' }])
+    expect(await history.pollLive()).toEqual([])
+    expect(history.runningElsewhere(id)).toBe(false)
+    clock.advance(SETTLE_MS)
+    expect(await history.pollLive()).toEqual([])
+    expect(history.runningElsewhere(id)).toBe(false)
+    // Written after that: continued elsewhere.
+    setLive([{ id: 'native', fingerprint: 'c' }])
+    expect(await history.pollLive()).toEqual([id])
     expect(history.runningElsewhere(id)).toBe(true)
   })
 
@@ -356,6 +395,7 @@ describe('a Cursor chat TasteCode ran', () => {
   }
 
   it('is not running in Cursor after the user stopped it before Cursor answered', async () => {
+    const clock = useClock()
     store.addThread({ id: threadId, projectPath: process.cwd(), provider: 'cursor', title: 'Mine' })
     const { createCursorHistorySource } = await import('@harness/adapter-cursor/history')
     const source = createCursorHistorySource({ root })
@@ -372,6 +412,9 @@ describe('a Cursor chat TasteCode ran', () => {
     await history.pollLive()
     // Stopped: Cursor saves no end for a turn, so its store still shows it under way.
     busy = false
+    await history.pollLive()
+    expect(history.runningElsewhere(threadId)).toBe(false)
+    clock.advance(SETTLE_MS)
     await history.pollLive()
     expect(history.runningElsewhere(threadId)).toBe(false)
 

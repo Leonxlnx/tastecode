@@ -65,9 +65,10 @@ export class ProviderHistory {
   #openTurns = new Map<string, string>()
   /**
    * Chats TasteCode itself ran a turn in, with when it last did and the fingerprint
-   * their session had at the first poll after that. A provider that saves no end for
-   * a stopped or lost turn (Cursor never saves one; a CLI killed mid-turn) leaves the
-   * session looking like a turn under way. It runs elsewhere once that fingerprint changes.
+   * their session had at the first poll once that turn settled. A provider that saves no
+   * end for a stopped or lost turn (Cursor never saves one; a CLI killed mid-turn) leaves
+   * the session looking like a turn under way. It runs elsewhere once that fingerprint
+   * changes.
    */
   #ownTurns = new Map<string, { at: number; fingerprint?: string }>()
   /** Live sessions no listing had, each of which asked for one refresh. */
@@ -146,9 +147,11 @@ export class ProviderHistory {
   #ownLeftover(threadId: string, fingerprint: string, asked: number): boolean {
     const own = this.#ownTurns.get(threadId)
     if (!own) return false
+    // Asked before that turn ended, or so soon after that its stopped process may still be
+    // writing: Cursor reports a stopped turn's end before its process tree is gone.
+    if (asked - own.at < OWN_TURN_SETTLE_MS) return true
     if (own.fingerprint === undefined) {
-      // Asked before that turn ended: the session may still change as it ends.
-      if (own.at < asked) own.fingerprint = fingerprint
+      own.fingerprint = fingerprint
       return true
     }
     if (own.fingerprint === fingerprint) return true
@@ -931,6 +934,11 @@ export function withOpenTurn<T extends { event: DomainEvent }>(
 
 /** How close a chat's start and its saved session's first prompt are for one to be the other. */
 const UNLINKED_CHAT_MS = 2 * 60_000
+/**
+ * How long after TasteCode's own turn ended a session may still change by that turn: a
+ * stopped provider process can write once more before its process tree kill lands.
+ */
+const OWN_TURN_SETTLE_MS = 10_000
 
 /**
  * The chat TasteCode ran a saved session in, when the provider never told it the
