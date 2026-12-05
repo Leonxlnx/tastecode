@@ -1273,6 +1273,7 @@ function SimulatorStage(props: {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const clientRef = useRef<SimulatorStreamClient | null>(null)
+  const mjpegImageRef = useRef<HTMLImageElement | null>(null)
   const activePointer = useRef<{ id: number; x: number; y: number } | null>(null)
   const pressedKeysRef = useRef(new Map<string, SimulatorKeyInput>())
   const [hostSize, setHostSize] = useState({ width: 0, height: 0 })
@@ -1284,6 +1285,13 @@ function SimulatorStage(props: {
     for (const keyInput of held) {
       clientRef.current?.sendKey(keyInput, 'up')
     }
+  }, [])
+
+  // One stable ref: an inline one detaches and reattaches the image on every render,
+  // and each reattach restarts its MJPEG stream.
+  const attachMjpegImage = useCallback((image: HTMLImageElement | null) => {
+    mjpegImageRef.current = image
+    clientRef.current?.setMjpegImage(image)
   }, [])
 
   useEffect(() => {
@@ -1409,6 +1417,8 @@ function SimulatorStage(props: {
       },
     )
     clientRef.current = client
+    // A new client can fall back to MJPEG while the last client's image stays mounted.
+    if (mjpegImageRef.current) client.setMjpegImage(mjpegImageRef.current)
     client.start()
     return () => {
       releasePressedKeys()
@@ -1805,7 +1815,7 @@ function SimulatorStage(props: {
             />
             {mjpegUrl ? (
               <img
-                ref={(img) => clientRef.current?.setMjpegImage(img)}
+                ref={attachMjpegImage}
                 alt=""
                 draggable={false}
                 className="workspace-simulator__media"
