@@ -472,7 +472,7 @@ describe('project inventory cache', () => {
     await expect(cache.listMcpServers('/b')).resolves.toEqual({ capabilities, servers: [own] })
   })
 
-  it('keeps another project's own server that shares a removed server's name', async () => {
+  it("keeps another project's own server that shares a removed server's name", async () => {
     const { cache, probes } = setup()
     // Claude Code reports a project's local and .mcp.json servers as global too.
     const lists = {
@@ -499,6 +499,7 @@ describe('project inventory cache', () => {
       loading: true,
     })
     await vi.advanceTimersByTimeAsync(0)
+    expect(probes.at(-1)!.projectPath).toBe('/a')
     probes.at(-1)!.resolve({ ...full, servers: [server('search')] })
     await vi.advanceTimersByTimeAsync(0)
     await expect(cache.listMcpServers('/b')).resolves.toEqual({
@@ -507,6 +508,7 @@ describe('project inventory cache', () => {
       loading: true,
     })
     await vi.advanceTimersByTimeAsync(0)
+    expect(probes.at(-1)!.projectPath).toBe('/b')
     probes.at(-1)!.resolve(lists['/b'])
     await vi.advanceTimersByTimeAsync(0)
     await expect(cache.listMcpServers('/b')).resolves.toEqual({
