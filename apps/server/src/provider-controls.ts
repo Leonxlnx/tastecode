@@ -270,6 +270,8 @@ type ProcessEntry = {
   users: number
   /** Replaced by a fresh process; stops once its last read is done. */
   retired: boolean
+  /** Stops a replaced process whose reads take too long. */
+  retiredTimer?: ReturnType<typeof setTimeout> | undefined
 }
 type LoginEntry = {
   loginId?: string
@@ -776,11 +778,11 @@ export class ProviderControls {
     if (shared.users === 0) void this.#stop(shared).catch(() => undefined)
     else {
       // A read that never answers would keep the replaced process alive for good.
-      const timer = setTimeout(
+      shared.retiredTimer = setTimeout(
         () => void this.#stop(shared).catch(() => undefined),
         RETIRED_PROCESS_STOP_MS,
       )
-      timer.unref?.()
+      shared.retiredTimer.unref?.()
     }
   }
 
@@ -1859,6 +1861,7 @@ export class ProviderControls {
   }
 
   #stop(entry: ProcessEntry): Promise<void> {
+    clearTimeout(entry.retiredTimer)
     if (entry.stopped) return Promise.resolve()
     if (entry.stopping) return entry.stopping
     entry.closing = true
