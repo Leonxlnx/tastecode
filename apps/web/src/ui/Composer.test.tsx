@@ -879,6 +879,87 @@ describe('Composer media attachments', () => {
     expect(send).toHaveBeenCalledWith('aXYZb', ['/work/notes.txt'])
   })
 
+  it.each([
+    ['C:\\work\\notes.txt', '"C:\\work\\notes.txt"'],
+    ['C:\\work\\notes.txt', '"c:/work/notes.txt"'],
+    ['C:\\work\\notes.txt', "'file:///C:/work/notes.txt'"],
+    ['/work/notes.txt', '"/work/notes.txt"'],
+    ['/work/notes.txt', '"file:///work/notes.txt"'],
+  ])('removes a quoted path line of %s from a mixed drop (%s)', (path, line) => {
+    const send = vi.fn()
+    vi.stubGlobal('harness', { droppedFilePath: () => path })
+    renderComposer(send)
+    const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    fireEvent.drop(area, {
+      dataTransfer: {
+        files: [new File(['notes'], 'notes.txt')],
+        types: ['Files', 'text/plain'],
+        getData: () => `${line}\nsummarize this`,
+      },
+    })
+    expect(area.value).toBe('summarize this')
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(send).toHaveBeenCalledWith('summarize this', [path])
+  })
+
+  it('keeps sentences that quote the dropped file name', () => {
+    const send = vi.fn()
+    vi.stubGlobal('harness', { droppedFilePath: () => '/work/notes.txt' })
+    renderComposer(send)
+    const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    const prose = 'see "notes.txt" for details\n"notes.txt" or "notes.md"'
+    fireEvent.drop(area, {
+      dataTransfer: {
+        files: [new File(['notes'], 'notes.txt')],
+        types: ['Files', 'text/plain'],
+        getData: () => `/work/notes.txt\n${prose}`,
+      },
+    })
+    expect(area.value).toBe(prose)
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(send).toHaveBeenCalledWith(prose, ['/work/notes.txt'])
+  })
+
+  it.each(['/repo/a\\b', 'file:///repo/a%5Cb'])(
+    'keeps a POSIX line that only matches the dropped path with backslashes as separators (%s)',
+    (line) => {
+      const send = vi.fn()
+      vi.stubGlobal('harness', { droppedFilePath: () => '/repo/a/b' })
+      renderComposer(send)
+      const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+      fireEvent.drop(area, {
+        dataTransfer: {
+          files: [new File(['b'], 'b')],
+          types: ['Files', 'text/plain'],
+          getData: () => `${line}\nsummarize this`,
+        },
+      })
+      expect(area.value).toBe(`${line}\nsummarize this`)
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      expect(send).toHaveBeenCalledWith(`${line}\nsummarize this`, ['/repo/a/b'])
+    },
+  )
+
+  it('keeps the whitespace left after removing the path line of a mixed drop', () => {
+    const send = vi.fn()
+    vi.stubGlobal('harness', { droppedFilePath: () => '/work/notes.txt' })
+    renderComposer(send)
+    const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    fireEvent.change(area, { target: { value: 'one two' } })
+    area.setSelectionRange(3, 3)
+    fireEvent.drop(area, {
+      dataTransfer: {
+        files: [new File(['notes'], 'notes.txt')],
+        types: ['Files', 'text/plain'],
+        getData: () => '/work/notes.txt\n   ',
+      },
+    })
+    expect(area.value).toBe('one    two')
+    expect(area.selectionStart).toBe(6)
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(send).toHaveBeenCalledWith('one    two', ['/work/notes.txt'])
+  })
+
   it('attaches native drops larger than 25 MiB without copying them', () => {
     const onSend = vi.fn()
     const nativeLookup = vi.fn(() => '/work/large.zip')
