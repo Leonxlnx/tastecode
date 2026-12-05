@@ -4018,6 +4018,11 @@ export class Orchestrator {
     return this.#threads.has(threadId)
   }
 
+  /** Whether the agent works on after its turn ended, such as a background sub-agent. */
+  hasBackgroundWork(threadId: string): boolean {
+    return this.#backgroundWorkThreads.has(threadId)
+  }
+
   /** Whether the agent is inside a turn, rather than merely attached to the session. */
   isTurnRunning(threadId: string): boolean {
     return (
