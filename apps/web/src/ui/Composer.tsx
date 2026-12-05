@@ -1072,7 +1072,10 @@ function ComposerComponent(props: {
   const mounted = useRef(true)
   // Read once per menu update, never per keystroke while the menu is closed.
   const chipTokensInDraft = useMemo(
-    () => (resourceTrigger ? composerChipTokens(textRef.current) : NO_CHIP_TOKENS),
+    () =>
+      resourceTrigger && hasComposerChips(textRef.current)
+        ? composerChipTokens(textRef.current)
+        : NO_CHIP_TOKENS,
     [resourceTrigger],
   )
   // A side chat branches off a started chat; feedback needs this build's service.
@@ -1103,6 +1106,21 @@ function ComposerComponent(props: {
       screensAvailable,
     ],
   )
+
+  // An edit and the select event after it ask for the same text and caret; one
+  // answer keeps the open menu from rendering again for the second.
+  const lastTriggerLookup = useRef<{
+    text: string
+    caret: number
+    trigger: ComposerResourceTrigger | undefined
+  }>(undefined)
+  const resourceTriggerAt = (text: string, caret: number) => {
+    const last = lastTriggerLookup.current
+    if (last?.text === text && last.caret === caret) return last.trigger
+    const trigger = composerResourceTriggerAt(text, caret)
+    lastTriggerLookup.current = { text, caret, trigger }
+    return trigger
+  }
 
   const updateResourceTrigger = (trigger: ComposerResourceTrigger | undefined) => {
     setResourceTrigger(trigger)
@@ -2753,7 +2771,7 @@ function ComposerComponent(props: {
                       composerInputOnlyInserts(textRef.current, value, e.nativeEvent as InputEvent)
                     updateText(value, false)
                     updateResourceTrigger(
-                      composerResourceTriggerAt(value, e.target.selectionStart ?? value.length),
+                      resourceTriggerAt(value, e.target.selectionStart ?? value.length),
                     )
                     if (!onlyInserts) grow()
                   }}
@@ -2844,7 +2862,7 @@ function ComposerComponent(props: {
                       }
                     }
                     updateResourceTrigger(
-                      composerResourceTriggerAt(textRef.current, target.selectionStart ?? 0),
+                      resourceTriggerAt(textRef.current, target.selectionStart ?? 0),
                     )
                   }}
                   onCopy={(e) => copyChips(e, false)}
