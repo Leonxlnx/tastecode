@@ -1729,6 +1729,42 @@ describe('Composer prompts', () => {
     expect(onSend).toHaveBeenCalledWith('echo $HOME', [])
   })
 
+  it('does not render an open menu again for the select event after an edit', async () => {
+    // The context meter renders with the composer and reads the total each time.
+    let renders = 0
+    const usage = {
+      inputTokens: 12_000,
+      cachedInputTokens: 0,
+      outputTokens: 3_000,
+      reasoningTokens: 0,
+      contextWindow: 100_000,
+      get totalTokens() {
+        renders += 1
+        return 15_000
+      },
+    }
+    renderComposer(vi.fn(), { transport: populatedResourceTransport(), usage })
+    await screen.findByRole('img', { name: /context tokens used/ })
+    const composer = screen.getByPlaceholderText<HTMLTextAreaElement>('Do anything')
+    fireEvent.change(composer, { target: { value: 'use $', selectionStart: 5 } })
+    await screen.findByRole('option', { name: /Airtable CLI/ })
+
+    renders = 0
+    fireEvent.change(composer, { target: { value: 'use $ai', selectionStart: 7 } })
+    expect(renders).toBeGreaterThan(0)
+    renders = 0
+    fireEvent.select(composer)
+    expect(renders).toBe(0)
+
+    // A caret that moves out of the token still closes the menu.
+    composer.setSelectionRange(1, 1)
+    fireEvent.select(composer)
+    expect(composer.getAttribute('aria-expanded')).toBe('false')
+    composer.setSelectionRange(7, 7)
+    fireEvent.select(composer)
+    expect(await screen.findByRole('option', { name: /Airtable CLI/ })).toBeTruthy()
+  })
+
   it('opens the resource picker from slash and invokes the selected skill canonically', async () => {
     const onSend = vi.fn()
     renderComposer(onSend, { transport: populatedResourceTransport() })
