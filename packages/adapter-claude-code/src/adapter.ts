@@ -2231,6 +2231,20 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#emitDomainEvents(endedOnIt ? held.map(asApiError) : held)
   }
 
+  /** Takes the text of a held API error message, leaving anything else it held to settle. */
+  #takeHeldApiErrorText(): string | undefined {
+    const texts: string[] = []
+    const rest: DomainEvent[] = []
+    for (const event of this.#heldApiError ?? []) {
+      if (event.type === 'item.completed' && event.item.type === 'message' && event.item.text)
+        texts.push(event.item.text)
+      else rest.push(event)
+    }
+    if (texts.length === 0) return undefined
+    this.#heldApiError = rest.length > 0 ? rest : undefined
+    return texts.join('\n')
+  }
+
   #emitDomainEvents(events: DomainEvent[]): void {
     for (const event of events) {
       if (event.type === 'item.completed') this.#streamItems.delete(event.item.id)
@@ -2393,9 +2407,16 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       this.emit('log', message)
       return
     }
-    // The turn ended on a held API error before it ended on this.
-    this.#settleHeldApiError(!this.#interruptRequested)
-    this.emit('event', { type: 'thread.error', threadId: this.#threadId, message })
+    // The run ended on a held API error and the process went before its result: that error
+    // is the turn's one error, as saved history shows it, not the session's end after it.
+    const apiError = this.#interruptRequested ? undefined : this.#takeHeldApiErrorText()
+    this.#settleHeldApiError(false)
+    if (apiError) this.#log(`Claude Code session ended after an API error: ${message}`)
+    this.emit('event', {
+      type: 'thread.error',
+      threadId: this.#threadId,
+      message: apiError ? this.#redactor.redact(apiError) : message,
+    })
     this.#completeStreamingItems('failed', this.#interruptRequested ? 'interrupted' : 'failed')
     this.emit('event', {
       type: 'turn.completed',

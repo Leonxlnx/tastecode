@@ -1621,6 +1621,46 @@ describe('Claude Agent SDK session', () => {
   })
 
   it.each([
+    ['an API error', true, false],
+    ['an API error the user stopped', true, true],
+    ['no API error', false, false],
+  ])(
+    'shows one error when the session ends before the result of a run with %s',
+    async (_case, apiError, stopped) => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      const thread = await adapter.startThread('/repo')
+      const turnId = await adapter.sendTurn(thread.id, 'Hello')
+      const text = 'API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}'
+      if (apiError) fake.queries[0]!.emitMessage(apiErrorMessage(text, 'overloaded'))
+      await tick()
+      if (stopped) await adapter.interrupt()
+      fake.queries[0]!.close()
+      await tick()
+
+      // The run ended on the API error, so that is the turn's one error, not the session's
+      // end after it. After a Stop the turn ends as stopped; the text stays the answer it was.
+      const ended = 'Claude Code session ended before the turn completed.'
+      const error = apiError && !stopped ? text : ended
+      expect(messageTexts(events)).toEqual(stopped ? [{ turnId, text }] : [])
+      expect(events.filter((event) => event.type === 'thread.error')).toEqual([
+        expect.objectContaining({ message: error }),
+      ])
+      expect(events.filter((event) => event.type === 'turn.completed')).toEqual([
+        { type: 'turn.completed', turnId, status: stopped ? 'interrupted' : 'failed' },
+      ])
+      const state = events.reduce(reduce, emptyThread)
+      expect(state.items.filter((item) => item.type === 'error').map((item) => item.text)).toEqual([
+        error,
+      ])
+      expect(state.error?.message).toBe(error)
+      adapter.dispose()
+    },
+  )
+
+  it.each([
     ['a result that says the run succeeded', false],
     ['an answer after it', true],
   ] as const)(
