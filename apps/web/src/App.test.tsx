@@ -14719,7 +14719,10 @@ describe('global shortcuts', () => {
 
     fireEvent.keyDown(window, { key: 'p', metaKey: true })
 
-    expect(screen.getByRole('dialog', { name: 'Switch project' })).toBeTruthy()
+    // Run alone, this is the file's first palette open: it waits for the lazy module.
+    expect(
+      await screen.findByRole('dialog', { name: 'Switch project' }, { timeout: 15_000 }),
+    ).toBeTruthy()
     expect(screen.getAllByRole('option')).toHaveLength(3)
     expect(screen.queryByRole('option', { name: /New session/ })).toBeNull()
   })
@@ -14830,16 +14833,19 @@ describe('global shortcuts', () => {
     const composer = screen.getByPlaceholderText('Do anything')
     fireEvent.change(composer, { target: { value: 'Keep this draft intact' } })
 
+    // Run alone, these are the file's first palette and Settings opens: they wait for the
+    // lazy modules.
     fireEvent.keyDown(composer, { key: 'k', metaKey: true })
-    expect(screen.getByRole('dialog', { name: 'Command palette' })).toBeTruthy()
-    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Command palette' }), { key: 'Escape' })
+    const palette = await screen.findByRole(
+      'dialog',
+      { name: 'Command palette' },
+      { timeout: 15_000 },
+    )
+    fireEvent.keyDown(palette, { key: 'Escape' })
 
     fireEvent.keyDown(composer, { key: ',', metaKey: true })
-    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy()
-    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Settings' }), {
-      key: ',',
-      metaKey: true,
-    })
+    const settings = await screen.findByRole('dialog', { name: 'Settings' }, { timeout: 15_000 })
+    fireEvent.keyDown(settings, { key: ',', metaKey: true })
     expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull()
     expect((composer as HTMLTextAreaElement).value).toBe('Keep this draft intact')
   })
