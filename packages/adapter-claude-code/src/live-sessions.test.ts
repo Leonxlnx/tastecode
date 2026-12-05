@@ -87,6 +87,39 @@ describe('Claude Code sessions running in a terminal', () => {
     expect(await liveClaudeSessions(root, transcripts, Date.now() + CLAUDE_QUIET_MS)).toEqual([])
   })
 
+  it('keep a busy session listed through a long silent tool call or sub-agent', async () => {
+    const minutesAgo = (minutes: number) => (Date.now() - minutes * 60_000) / 1000
+    const root = config([
+      { pid: process.pid, sessionId: 'working', status: 'busy', cwd: '/work/site' },
+    ])
+    const record = path.join(root, 'sessions', '100.json')
+    const folder = path.join(root, 'projects', claudeProjectFolder('/work/site'))
+    mkdirSync(folder, { recursive: true })
+    const file = path.join(folder, 'working.jsonl')
+    writeFileSync(file, '{}\n')
+    const transcripts = (id: string, cwd: string | undefined) =>
+      cwd ? [path.join(root, 'projects', claudeProjectFolder(cwd), `${id}.jsonl`)] : []
+    const listed = async () => (await liveClaudeSessions(root, transcripts)).map(({ id }) => id)
+
+    // A Bash call or test run that has written nothing for ten minutes.
+    for (const written of [file, record]) utimesSync(written, minutesAgo(10), minutesAgo(10))
+    expect(await listed()).toEqual(['working'])
+    // Half an hour without a write: it counts as stopped.
+    for (const written of [file, record]) utimesSync(written, minutesAgo(31), minutesAgo(31))
+    expect(await listed()).toEqual([])
+
+    // A sub-agent writes beside the session, not into its transcript.
+    const subagents = path.join(folder, 'working', 'subagents')
+    mkdirSync(subagents, { recursive: true })
+    const agent = path.join(subagents, 'agent-x.jsonl')
+    writeFileSync(agent, '{}\n')
+    for (const written of [file, record]) utimesSync(written, minutesAgo(60), minutesAgo(60))
+    utimesSync(agent, minutesAgo(1), minutesAgo(1))
+    expect(await listed()).toEqual(['working'])
+    utimesSync(agent, minutesAgo(31), minutesAgo(31))
+    expect(await listed()).toEqual([])
+  })
+
   it('name a project folder the way Claude Code does', () => {
     expect(claudeProjectFolder('/Users/me/Developer/harness')).toBe('-Users-me-Developer-harness')
     expect(claudeProjectFolder('C:\\work\\my site')).toBe('C--work-my-site')
