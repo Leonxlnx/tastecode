@@ -157,3 +157,19 @@ it('labels a chip on one line and keeps the joiners that shape its words', () =>
   expect(browserChipLabel('\u200Bmi\u200Cxed\u2060')).toBe('mi\u200Cxed')
   expect(browserChipLabel(`${'x'.repeat(34)}\u{1F600}\u{1F600}`)).toBe(`${'x'.repeat(34)}…`)
 })
+
+it('keeps exactly the joiners and tag characters out of the control and format characters', () => {
+  const kept = (code: number) =>
+    code === 0x200c || code === 0x200d || (code >= 0xe0020 && code <= 0xe007f)
+  let keptCount = 0
+  for (let code = 0; code <= 0x10ffff; code++) {
+    const char = String.fromCodePoint(code)
+    if (!/^[\p{Cc}\p{Cf}]$/u.test(char)) continue
+    if (kept(code)) keptCount++
+    expect(browserChipLabel(`a${char}b`), `U+${code.toString(16).toUpperCase()}`).toBe(
+      kept(code) ? `a${char}b` : 'a b',
+    )
+  }
+  expect(keptCount).toBe(98)
+  expect(browserChipLabel('\u{1F468}\u200D\u{1F469}')).toBe('\u{1F468}\u200D\u{1F469}')
+})

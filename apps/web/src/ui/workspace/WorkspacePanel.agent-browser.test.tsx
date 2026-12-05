@@ -63,7 +63,7 @@ function panel(threadId = 'chat-1') {
 }
 
 it('runs a command for its chat in the agent tab and answers it', async () => {
-  const { transport, props, answers } = panel()
+  const { props, answers } = panel()
   const asked = command()
   act(() => deliverAgentBrowserEvent({ kind: 'command', command: asked }))
   expect(props.onOpen).toHaveBeenCalledOnce()
@@ -80,7 +80,7 @@ it('runs a command for its chat in the agent tab and answers it', async () => {
 })
 
 it('refuses a second command while one runs, and drops a cancelled one', async () => {
-  const { transport, answers } = panel()
+  const { answers } = panel()
   const first = command()
   act(() => deliverAgentBrowserEvent({ kind: 'command', command: first }))
   await screen.findByTestId('browser-surface')
