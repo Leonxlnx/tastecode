@@ -712,6 +712,8 @@ describe('shared control lifetime', () => {
     expect(first.startLogin).toHaveBeenCalledOnce()
 
     registry.providerMcpChanged('codex', '/project')
+    // The start answers once the change has been handled.
+    await flush()
     started.resolve({ loginId: 'login-1', authUrl: 'https://example.test/login' })
     await expect(signingIn).rejects.toThrow()
     await flush()
