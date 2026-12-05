@@ -257,11 +257,13 @@ describe('a chat running outside TasteCode', () => {
   })
 
   it('counts the next run as outside once the session TasteCode left stopped running', async () => {
+    const clock = useClock()
     const { history, setLive } = setup()
     await history.refresh()
     history.ranHere([id])
     setLive([{ id: 'native', fingerprint: 'a' }])
     await history.pollLive()
+    clock.advance(SETTLE_MS)
     setLive([])
     await history.pollLive()
     setLive([{ id: 'native', fingerprint: 'a' }])
@@ -306,6 +308,26 @@ describe('a chat running outside TasteCode', () => {
       { id: 'stranger', fingerprint: 'x' },
       { id: 'native', fingerprint: 'a' },
     ])
+    expect(await history.pollLive()).toEqual([id])
+    expect(history.runningElsewhere(id)).toBe(true)
+  })
+
+  it('keeps a stopped turn through its settle time while its session shows no run yet', async () => {
+    const clock = useClock()
+    const { history, setLive } = setup()
+    await history.refresh()
+    history.ranHere([id])
+    // The stopped process has not saved the turn yet.
+    expect(await history.pollLive()).toEqual([])
+    // It saves the prompt, then its kill lands.
+    setLive([{ id: 'native', fingerprint: 'a' }])
+    expect(await history.pollLive()).toEqual([])
+    expect(history.runningElsewhere(id)).toBe(false)
+    clock.advance(SETTLE_MS)
+    await history.pollLive()
+    expect(history.runningElsewhere(id)).toBe(false)
+    // Written after that: continued elsewhere.
+    setLive([{ id: 'native', fingerprint: 'b' }])
     expect(await history.pollLive()).toEqual([id])
     expect(history.runningElsewhere(id)).toBe(true)
   })

@@ -217,7 +217,8 @@ export class ProviderHistory {
     )
     if (this.#closed) return []
     for (const [threadId, own] of this.#ownTurns) {
-      if (reported.has(threadId) || own.at >= started) continue
+      // Not saved yet: a stopped process may still write the turn within its settle time.
+      if (reported.has(threadId) || started - own.at < OWN_TURN_SETTLE_MS) continue
       // No session showed that turn for longer than any provider counts one as running.
       if (own.fingerprint === undefined && started - own.at > OWN_TURN_UNSEEN_MS) {
         this.#ownTurns.delete(threadId)
