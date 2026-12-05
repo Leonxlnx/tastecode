@@ -266,6 +266,10 @@ type ProcessEntry = {
   closing: boolean
   stopped: boolean
   stopping?: Promise<void> | undefined
+  /** Reads using this process right now. */
+  users: number
+  /** Replaced by a fresh process; stops once its last read is done. */
+  retired: boolean
 }
 type LoginEntry = {
   loginId?: string
@@ -735,9 +739,9 @@ export class ProviderControls {
 
   /**
    * The provider's own MCP configuration or a stored sign-in changed outside a
-   * chat: what the project's list holds is stale. Codex's control process read
-   * its configuration and tokens when it started, so the next read starts a
-   * fresh one.
+   * chat: what the project's list holds is stale. A control process that read
+   * its configuration and tokens when it started (Codex's) is replaced: the next
+   * read starts a fresh one, and reads still running on the old one finish first.
    */
   providerMcpChanged(
     provider: ProviderId,
@@ -747,10 +751,11 @@ export class ProviderControls {
     const inventory = this.#projectInventories.get(provider)
     inventory?.forgetLiveServers(projectPath)
     inventory?.outdateServers(projectPath, options?.removedServerId)
-    if (provider !== 'codex' || !this.#shared) return
+    if (!PROVIDER_CAPABILITIES[provider].mcpSettingsReadAtStart || !this.#shared) return
     const shared = this.#shared
     this.#shared = undefined
-    void this.#stop(shared).catch(() => undefined)
+    shared.retired = true
+    if (shared.users === 0) void this.#stop(shared).catch(() => undefined)
   }
 
   /**
@@ -1678,6 +1683,8 @@ export class ProviderControls {
       ready: creating,
       closing: false,
       stopped: false,
+      users: 0,
+      retired: false,
     }
     this.#owned.add(entry)
     entry.ready = creating
@@ -1739,15 +1746,17 @@ export class ProviderControls {
     })
   }
 
-  async #sharedAdapter(): Promise<CodexControlAdapter> {
+  /** The shared process, counted as in use from the moment it is chosen. */
+  async #sharedEntry(): Promise<ProcessEntry> {
     const generation = this.#generation
     this.#assertOpen()
     for (const entry of this.#owned) {
       if (entry.closing) await this.#stop(entry)
     }
     this.#assertOpen(generation)
-    this.#shared ??= this.#newProcess(true)
-    return this.#shared.ready
+    const entry = (this.#shared ??= this.#newProcess(true))
+    entry.users += 1
+    return entry
   }
 
   async #withShared<T>(operation: (adapter: CodexControlAdapter) => Promise<T>): Promise<T> {
@@ -1755,13 +1764,19 @@ export class ProviderControls {
     this.#assertOpen()
     clearTimeout(this.#idleTimer)
     this.#users += 1
+    let entry: ProcessEntry | undefined
     try {
-      const adapter = await this.#sharedAdapter()
+      entry = await this.#sharedEntry()
+      const adapter = await entry.ready
       this.#assertOpen(generation)
       const result = await operation(adapter)
       this.#assertOpen(generation)
       return result
     } finally {
+      if (entry) {
+        entry.users -= 1
+        if (entry.retired && entry.users === 0) void this.#stop(entry).catch(() => undefined)
+      }
       if (generation === this.#generation) {
         this.#users -= 1
         this.#scheduleIdle()

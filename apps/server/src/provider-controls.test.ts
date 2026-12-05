@@ -650,6 +650,51 @@ describe('shared control lifetime', () => {
     expect(adapter.dispose).toHaveBeenCalledOnce()
   })
 
+  it('replaces the process after an MCP change once the reads still running on it are done', async () => {
+    const first = new FakeCodex()
+    const models = deferred<Model[]>()
+    first.listModels.mockReturnValueOnce(models.promise)
+    // A stopped process ends the requests it has not answered.
+    first.dispose.mockImplementation(async () => {
+      models.reject(new Error('Codex control process exited'))
+    })
+    const second = new FakeCodex()
+    const created = [first, second]
+    const createCodex = vi.fn(() => created.shift()!)
+    const { registry, codex } = setup({ createCodex })
+    const reading = codex.listModels!()
+    await flush()
+    expect(first.listModels).toHaveBeenCalledOnce()
+
+    // A Codex MCP server was signed out of while Settings loaded the models.
+    registry.providerMcpChanged('codex', '/project')
+    await flush()
+    expect(first.dispose).not.toHaveBeenCalled()
+    // A read from now on sees the new settings.
+    await codex.account()
+    expect(createCodex).toHaveBeenCalledTimes(2)
+    expect(second.account).toHaveBeenCalledOnce()
+
+    models.resolve([])
+    await expect(reading).resolves.toEqual([])
+    await flush()
+    expect(first.dispose).toHaveBeenCalledOnce()
+  })
+
+  it('stops an unused process at once after an MCP change, and only for Codex', async () => {
+    const { registry, codex, adapters, createCodex } = setup()
+    codex.watch('/project', ['mcp'])
+    await codex.listModels!()
+    registry.providerMcpChanged('claude-code', '/project')
+    await flush()
+    expect(adapters[0]!.dispose).not.toHaveBeenCalled()
+    registry.providerMcpChanged('codex', '/project')
+    await flush()
+    expect(adapters[0]!.dispose).toHaveBeenCalledOnce()
+    await codex.listModels!()
+    expect(createCodex).toHaveBeenCalledTimes(2)
+  })
+
   it('reopens after idle cleanup and does not retain one-shot skills or MCP reads', async () => {
     const { codex, adapters, createCodex } = setup()
     await expect(codex.listSkills!('/project')).resolves.toEqual({

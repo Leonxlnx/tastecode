@@ -13,6 +13,11 @@ export type ProviderControlCapabilities = Readonly<{
   /** The provider can list the MCP servers its own settings load (server-internal). */
   mcpInventory: boolean
   /**
+   * The provider's control process reads its MCP settings and stored MCP sign-ins once,
+   * when it starts, so a change to them outside a chat needs a fresh process (server-internal).
+   */
+  mcpSettingsReadAtStart?: boolean
+  /**
    * A chat on this provider gets TasteCode's agent tools, served as the MCP
    * server `tastecode`, and can start sub-agents on other providers
    * (server-internal).
@@ -170,6 +175,8 @@ export const PROVIDER_CAPABILITIES = {
     managedMcp: true,
     inheritedMcp: true,
     mcpInventory: true,
+    // The app server answers MCP status from what it loaded when it started.
+    mcpSettingsReadAtStart: true,
     agentTools: true,
     nativeSkills: true,
     agentsSkillsDir: true,
