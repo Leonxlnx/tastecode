@@ -325,6 +325,30 @@ describe('a chat running outside TasteCode', () => {
     expect(history.runningElsewhere('claude-own')).toBe(true)
   })
 
+  it('forgets a turn no session showed for half an hour, before a CLI runs its chat', async () => {
+    const clock = useClock()
+    store.addThread({
+      id: 'claude-own',
+      projectPath: process.cwd(),
+      provider: 'claude-code',
+      title: 'Mine',
+    })
+    store.setProviderSessionId('claude-own', 'mine')
+    const { history, source, setLive } = setup()
+    await history.refresh()
+    // A turn ended in a chat no listing has linked yet.
+    history.ranHere(['claude-own'])
+    await history.pollLive()
+    clock.advance(31 * 60_000)
+    await history.pollLive()
+    // Much later the session is listed while the CLI runs it in a terminal.
+    vi.mocked(source.list).mockResolvedValue([session, { ...session, id: 'mine' }])
+    await history.refresh()
+    setLive([{ id: 'mine', fingerprint: 'a' }])
+    expect(await history.pollLive()).toEqual(['claude-own'])
+    expect(history.runningElsewhere('claude-own')).toBe(true)
+  })
+
   it('lists again once for a running session no listing had', async () => {
     const { history, source, setLive } = setup()
     setLive([{ id: 'new', fingerprint: 'a' }])

@@ -140,7 +140,12 @@ export class ProviderHistory {
    */
   ranHere(threadIds: Iterable<string>): void {
     const at = performance.now()
-    for (const threadId of threadIds) this.#ownTurns.set(threadId, { at })
+    for (const threadId of threadIds) {
+      const provider = this.store.thread(threadId)?.provider
+      // Only a provider that reports running sessions can show that turn as under way.
+      if (this.sources.some((source) => source.provider === provider && source.history.live))
+        this.#ownTurns.set(threadId, { at })
+    }
   }
 
   /** Whether a session reported as running is still as TasteCode's own last turn left it. */
@@ -216,6 +221,11 @@ export class ProviderHistory {
     if (this.#closed) return []
     for (const [threadId, own] of this.#ownTurns) {
       if (reported.has(threadId) || own.at >= started) continue
+      // No session showed that turn for longer than any provider counts one as running.
+      if (own.fingerprint === undefined && started - own.at > OWN_TURN_UNSEEN_MS) {
+        this.#ownTurns.delete(threadId)
+        continue
+      }
       const entry = this.#byThread.get(threadId)
       if (entry && unanswered.has(entry.provider)) continue
       // The turn may have run in a session no listing has yet (a chat that went on in a new
@@ -945,6 +955,11 @@ const UNLINKED_CHAT_MS = 2 * 60_000
  * stopped provider process can write once more before its process tree kill lands.
  */
 const OWN_TURN_SETTLE_MS = 10_000
+/**
+ * The longest a provider counts a session written to last as still running (Antigravity's
+ * and OpenCode's busy status). A turn no session showed for longer left nothing behind.
+ */
+const OWN_TURN_UNSEEN_MS = 30 * 60_000
 
 /**
  * The chat TasteCode ran a saved session in, when the provider never told it the
