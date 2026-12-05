@@ -1639,6 +1639,28 @@ describe('Claude Agent SDK session', () => {
     adapter.dispose()
   })
 
+  it('books a turn that ended on an API error to the model that ran it', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    const thread = await adapter.startThread('/repo')
+    await adapter.sendTurn(thread.id, 'Hello')
+    fake.queries[0]!.emitMessage(assistantMessage('message-a', 'Reading the files'))
+    fake.queries[0]!.emitMessage(apiErrorMessage('API Error: 529 overloaded', 'overloaded'))
+    fake.queries[0]!.emitMessage({
+      ...(resultMessage(false) as object),
+      is_error: true,
+      result: 'API Error: 529 overloaded',
+    } as SDKMessage)
+    await tick()
+
+    expect(events.filter((event) => event.type === 'usage.updated')).toEqual([
+      { type: 'usage.updated', usage: expect.objectContaining({ model: 'claude-opus-5' }) },
+    ])
+    adapter.dispose()
+  })
+
   it('keeps an accepted Stop standing when a repeat Stop of the same run fails', async () => {
     const fake = harness()
     const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
