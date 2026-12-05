@@ -306,7 +306,12 @@ export function startServer(
   })
 
   reportStartupMilestone('server-store-ready')
-  store.recoverInterruptedThreads()
+  // Chats TasteCode ran a turn in that ended before the history service existed, a restart
+  // first: their saved sessions may still show that turn as under way.
+  const ownTurnsBeforeHistory = new Set<string>(store.recoverInterruptedThreads())
+  let ownTurnEnded = (threadId: string) => {
+    ownTurnsBeforeHistory.add(threadId)
+  }
   reportStartupMilestone('server-recovery-ready')
   let pullRequests: Promise<PullRequestService> | undefined
   const pullRequestService = () =>
@@ -365,6 +370,7 @@ export function startServer(
       if (event.type === 'item.delta') streamQuiet.noteDelta()
       else if (event.type === 'turn.completed') {
         turnEndedInCheckout(threadId)
+        ownTurnEnded(threadId)
         // A stopped or finished turn ends its browser commands and clears the window's bar.
         browserCommands.cancelThread(threadId)
         if (orchestrator.awaitsProviderTitle(threadId)) void nameUnnamedChat(threadId)
@@ -586,6 +592,7 @@ export function startServer(
           }),
           {
             isBusy: (threadId) => orchestrator.isTurnRunning(threadId),
+            worksInBackground: (threadId) => orchestrator.hasBackgroundWork(threadId),
             canImport: () => historySessionStarts === 0,
             changed: (threadIds) => {
               if (!historyClosing) {
@@ -667,6 +674,9 @@ export function startServer(
     // before adapter revisions and ownership have been refreshed.
     const initial = service.then(async (history) => {
       providerHistoryReady = history
+      history.ranHere(ownTurnsBeforeHistory)
+      ownTurnsBeforeHistory.clear()
+      ownTurnEnded = (threadId) => history.ranHere([threadId])
       await history.refresh()
       return history
     })

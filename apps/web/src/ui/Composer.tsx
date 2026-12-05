@@ -24,7 +24,6 @@ import {
   IconFolderPlus as FolderPlus,
   IconGitBranch as GitBranch,
   IconGripVertical as GripVertical,
-  IconMessage as MessageIcon,
   IconPhoto as ImageIcon,
   IconDeviceLaptop as Laptop,
   IconPalette as Palette,
@@ -246,6 +245,11 @@ const COMPOSER_MIN_HEIGHT = 40
 /** A new chat's card rests about three lines tall (composer-context.css holds the same floor). */
 const COMPOSER_NEW_CHAT_MIN_HEIGHT = 66
 const COMPOSER_MAX_HEIGHT = 242
+/** Every line of the composer is 20px tall, inside 10px above and below (app.css holds the same). */
+const COMPOSER_LINE_HEIGHT = 20
+/** Hard line breaks that alone make the text taller than COMPOSER_MAX_HEIGHT (11: 260px). */
+const COMPOSER_BREAKS_OVER_MAXIMUM =
+  Math.floor((COMPOSER_MAX_HEIGHT - COMPOSER_MIN_HEIGHT) / COMPOSER_LINE_HEIGHT) + 1
 /** How long the composer's width must hold still before a draft is re-measured. */
 const COMPOSER_WIDTH_SETTLE_MS = 120
 
@@ -256,6 +260,19 @@ function composerInputOnlyInserts(previous: string, next: string, event: InputEv
   }
   if (event.inputType !== 'insertText' && event.inputType !== 'insertFromPaste') return false
   return event.data !== null && next.length === previous.length + event.data.length
+}
+
+/**
+ * Whether the text's hard line breaks alone keep it over the composer's cap, wrapping aside.
+ * Stops at the first COMPOSER_BREAKS_OVER_MAXIMUM breaks.
+ */
+function composerBreaksExceedMaximum(text: string): boolean {
+  let breaks = 0
+  for (let index = text.indexOf('\n'); index !== -1; index = text.indexOf('\n', index + 1)) {
+    breaks += 1
+    if (breaks >= COMPOSER_BREAKS_OVER_MAXIMUM) return true
+  }
+  return false
 }
 const COMPOSER_RESOURCE_FAST_QUERY_LENGTH = 64
 
@@ -689,11 +706,26 @@ export type SendAvailability =
   | 'no-provider'
 
 function QueuedMediaPreview({ attachments, text }: { attachments: string[]; text: string }) {
-  const commentImages = browserCommentImages(text, attachments)
-  const reference = attachments.find(
-    (attachment) => !commentImages.has(attachment) && previewMediaType('', attachment),
-  )
+  const reference = useMemo(() => {
+    if (attachments.length === 0) return undefined
+    const commentImages = browserCommentImages(text, attachments)
+    return attachments.find(
+      (attachment) => !commentImages.has(attachment) && previewMediaType('', attachment),
+    )
+  }, [attachments, text])
   return reference ? <QueuedMediaPreviewCard key={reference} reference={reference} /> : null
+}
+
+// A queued row names its prompt five times, and the composer renders on every
+// key while a menu is open: read each prompt's comment blocks once.
+const queuedTurnLabels = new WeakMap<QueuedTurn, { text: string; label: string }>()
+
+function queuedTurnLabel(turn: QueuedTurn): string {
+  const known = queuedTurnLabels.get(turn)
+  if (known?.text === turn.text) return known.label
+  const label = browserCommentsAsPlainText(turn.text)
+  queuedTurnLabels.set(turn, { text: turn.text, label })
+  return label
 }
 
 function QueuedMediaPreviewCard({ reference }: { reference: string }) {
@@ -1072,7 +1104,10 @@ function ComposerComponent(props: {
   const mounted = useRef(true)
   // Read once per menu update, never per keystroke while the menu is closed.
   const chipTokensInDraft = useMemo(
-    () => (resourceTrigger ? composerChipTokens(textRef.current) : NO_CHIP_TOKENS),
+    () =>
+      resourceTrigger && hasComposerChips(textRef.current)
+        ? composerChipTokens(textRef.current)
+        : NO_CHIP_TOKENS,
     [resourceTrigger],
   )
   // A side chat branches off a started chat; feedback needs this build's service.
@@ -1103,6 +1138,21 @@ function ComposerComponent(props: {
       screensAvailable,
     ],
   )
+
+  // An edit and the select event after it ask for the same text and caret; one
+  // answer keeps the open menu from rendering again for the second.
+  const lastTriggerLookup = useRef<{
+    text: string
+    caret: number
+    trigger: ComposerResourceTrigger | undefined
+  }>(undefined)
+  const resourceTriggerAt = (text: string, caret: number) => {
+    const last = lastTriggerLookup.current
+    if (last?.text === text && last.caret === caret) return last.trigger
+    const trigger = composerResourceTriggerAt(text, caret)
+    lastTriggerLookup.current = { text, caret, trigger }
+    return trigger
+  }
 
   const updateResourceTrigger = (trigger: ComposerResourceTrigger | undefined) => {
     setResourceTrigger(trigger)
@@ -2359,7 +2409,7 @@ function ComposerComponent(props: {
                     type="button"
                     className="queue-row__handle"
                     title="Drag to reorder"
-                    aria-label={`Drag ${browserCommentsAsPlainText(queuedTurn.text)} to reorder`}
+                    aria-label={`Drag ${queuedTurnLabel(queuedTurn)} to reorder`}
                     onKeyDown={(event) => {
                       if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
                       event.preventDefault()
@@ -2374,11 +2424,8 @@ function ComposerComponent(props: {
                     <GripVertical size={14} aria-hidden />
                   </button>
                   <QueuedMediaPreview attachments={queuedTurn.attachments} text={queuedTurn.text} />
-                  <span
-                    className="queue-row__text"
-                    title={browserCommentsAsPlainText(queuedTurn.text)}
-                  >
-                    {browserCommentsAsPlainText(queuedTurn.text)}
+                  <span className="queue-row__text" title={queuedTurnLabel(queuedTurn)}>
+                    {queuedTurnLabel(queuedTurn)}
                   </span>
                   {props.canSteerQueue ? (
                     <button
@@ -2396,7 +2443,7 @@ function ComposerComponent(props: {
                     className="queue-row__action"
                     onClick={() => void editQueuedTurn(queuedTurn)}
                     title="Edit prompt"
-                    aria-label={`Edit ${browserCommentsAsPlainText(queuedTurn.text)}`}
+                    aria-label={`Edit ${queuedTurnLabel(queuedTurn)}`}
                   >
                     <Pencil size={14} aria-hidden />
                   </button>
@@ -2405,7 +2452,7 @@ function ComposerComponent(props: {
                     className="queue-row__action"
                     onClick={() => void removeQueuedTurn(queuedTurn.id)}
                     title="Remove from queue"
-                    aria-label={`Remove ${browserCommentsAsPlainText(queuedTurn.text)} from queue`}
+                    aria-label={`Remove ${queuedTurnLabel(queuedTurn)} from queue`}
                   >
                     <Trash2 size={14} aria-hidden />
                   </button>
@@ -2748,12 +2795,19 @@ function ComposerComponent(props: {
                       e.target.setSelectionRange(repaired.caret, repaired.caret)
                       value = repaired.text
                     }
+                    // A capped box keeps its height while the text stays provably over the cap:
+                    // a backspace in a long paste would otherwise lay the draft out on every key.
                     const onlyInserts =
                       composerAtMaximumHeight.current &&
-                      composerInputOnlyInserts(textRef.current, value, e.nativeEvent as InputEvent)
+                      (composerInputOnlyInserts(
+                        textRef.current,
+                        value,
+                        e.nativeEvent as InputEvent,
+                      ) ||
+                        composerBreaksExceedMaximum(value))
                     updateText(value, false)
                     updateResourceTrigger(
-                      composerResourceTriggerAt(value, e.target.selectionStart ?? value.length),
+                      resourceTriggerAt(value, e.target.selectionStart ?? value.length),
                     )
                     if (!onlyInserts) grow()
                   }}
@@ -2844,7 +2898,7 @@ function ComposerComponent(props: {
                       }
                     }
                     updateResourceTrigger(
-                      composerResourceTriggerAt(textRef.current, target.selectionStart ?? 0),
+                      resourceTriggerAt(textRef.current, target.selectionStart ?? 0),
                     )
                   }}
                   onCopy={(e) => copyChips(e, false)}

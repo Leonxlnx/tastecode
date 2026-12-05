@@ -463,6 +463,51 @@ describe('durable queued turns', () => {
     expect(store.queuedThreadIds()).toEqual(new Set())
   })
 
+  it('forgets the queue of a deleted chat and its sub-agent chats', () => {
+    store.addProject('/repo')
+    for (const id of ['thread-1', 'other']) {
+      store.addThread({ id, projectPath: '/repo', provider: 'codex', title: id })
+    }
+    for (const [id, owner] of [
+      ['child', 'thread-1'],
+      ['staged-child', 'other'],
+    ] as const) {
+      store.addThread({
+        id,
+        projectPath: '/repo',
+        provider: 'codex',
+        title: id,
+        ownerThreadId: owner,
+      })
+    }
+    for (const threadId of ['child', 'staged-child']) {
+      store.enqueueQueuedTurn({ ...queued('submission-a'), threadId })
+    }
+    expect(store.queuedThreadIds()).toEqual(new Set(['child', 'staged-child']))
+
+    store.closeThread('thread-1')
+    expect(store.queuedThreadIds()).toEqual(new Set(['child', 'staged-child']))
+    store.deleteThread('thread-1')
+    expect(store.queuedThreadIds()).toEqual(new Set(['staged-child']))
+    store.closeThread('other')
+    expect(store.queuedThreadIds()).toEqual(new Set(['staged-child']))
+    store.beginThreadDelete('other')
+    expect(store.queuedThreadIds()).toEqual(new Set())
+  })
+
+  it('keeps the queued chat ids when a chat without a queue is deleted', () => {
+    store.addProject('/repo')
+    for (const id of ['thread-1', 'plain', 'staged']) {
+      store.addThread({ id, projectPath: '/repo', provider: 'codex', title: id })
+    }
+    store.enqueueQueuedTurn(queued('submission-a'))
+    const present = store.queuedThreadIds()
+    store.deleteThread('plain')
+    store.beginThreadDelete('staged')
+    expect(store.queuedThreadIds()).toBe(present)
+    expect([...present]).toEqual(['thread-1'])
+  })
+
   it('replays exact records and mutations in order after a restart', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-queued-turns-'))
     const file = path.join(dir, 'harness.db')
@@ -1985,6 +2030,70 @@ describe('events', () => {
       expect(reopened.replaySnapshotAt('t1', seq)).toBeUndefined()
       reopened.close()
     } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('leaves a saved replay of another sequence unread when asked for an older page', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-replay-at-other-'))
+    const file = path.join(dir, 'replay.db')
+    let open: Store | undefined
+    const close = () => {
+      open?.close()
+      open = undefined
+    }
+    const reopen = () => {
+      close()
+      open = new Store(file)
+      return open
+    }
+    try {
+      const seeded = reopen()
+      seeded.addProject('/repo', 'Repo')
+      seeded.addThread({ id: 't1', projectPath: '/repo', provider: 'codex', title: 'T' })
+      seeded.addThread({ id: 't2', projectPath: '/repo', provider: 'codex', title: 'T2' })
+      const seq = seeded.append('t1', message('one'))
+      const snapshot = [{ seq, event: message('x'.repeat(4096)) }]
+      seeded.saveReplaySnapshot('t1', seq, snapshot)
+      const malformedSeq = seeded.append('t2', message('two'))
+      close()
+      const raw = new DatabaseSync(file)
+      raw
+        .prepare('INSERT INTO thread_replay_snapshots (thread_id, seq, payload) VALUES (?, ?, ?)')
+        .run('t2', malformedSeq, '{not json')
+      raw.close()
+
+      const reopened = reopen()
+      const probe = new DatabaseSync(':memory:')
+      const statement = Object.getPrototypeOf(probe.prepare('SELECT 1')) as {
+        get: (...args: unknown[]) => unknown
+      }
+      probe.close()
+      const get = vi.spyOn(statement, 'get')
+      let missed: unknown
+      let readRows: unknown[]
+      try {
+        missed = reopened.replaySnapshotAt('t1', seq - 1)
+        readRows = get.mock.results.map((result) => result.value)
+      } finally {
+        get.mockRestore()
+      }
+      expect(missed).toBeUndefined()
+      // No saved payload crossed into JavaScript for a sequence it cannot serve.
+      const payloadCharacters = readRows.flatMap((row) =>
+        typeof row === 'object' && row && 'payload' in row ? [String(row.payload).length] : [],
+      )
+      expect(payloadCharacters).toEqual([])
+      expect(reopened.replaySnapshotAt('t1', seq + 1)).toBeUndefined()
+      expect(reopened.replaySnapshotAt('missing', seq)).toBeUndefined()
+      expect(reopened.replaySnapshotAt('t2', malformedSeq)).toBeUndefined()
+      // The exact sequence still reads, and the base still takes any saved sequence.
+      expect(reopened.replaySnapshotAt('t1', seq)).toEqual(snapshot)
+      const again = reopen()
+      expect(again.replaySnapshotAt('t1', seq - 1)).toBeUndefined()
+      expect(again.replaySnapshotBase('t1')).toEqual({ seq, entries: snapshot })
+    } finally {
+      close()
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   })
