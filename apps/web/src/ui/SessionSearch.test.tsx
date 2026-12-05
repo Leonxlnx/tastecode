@@ -436,17 +436,22 @@ describe('cross-session search', () => {
       turnId: `turn-${threadId}-${index}`,
     })
     const hiddenPage = Array.from({ length: 20 }, (_, index) => hit('queued', index))
-    const open = (request: TestRequestResolver, hiddenThreadIds = ['queued']) => {
-      render(
-        <SessionSearch
-          transport={new TestTransport(request)}
-          projects={library}
-          hiddenThreadIds={hiddenThreadIds}
-          onSelect={vi.fn()}
-          onClose={vi.fn()}
-        />,
-      )
+    const open = (
+      request: TestRequestResolver,
+      hiddenThreadIds = ['queued'],
+      projects = library,
+    ) => {
+      const props = {
+        transport: new TestTransport(request),
+        hiddenThreadIds,
+        onSelect: vi.fn(),
+        onClose: vi.fn(),
+      }
+      const view = render(<SessionSearch {...props} projects={projects} />)
       fireEvent.change(screen.getByLabelText('Search every chat'), { target: { value: 'needle' } })
+      return {
+        show: (next: typeof library) => view.rerender(<SessionSearch {...props} projects={next} />),
+      }
     }
     const quiet = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 150)))
 
@@ -529,6 +534,77 @@ describe('cross-session search', () => {
       await screen.findByText('No matches found.')
       await quiet()
       expect(empty).toHaveBeenCalledTimes(1)
+    })
+
+    it('waits for the refresh after another window deletes every shown chat', async () => {
+      const gone = {
+        id: 'gone',
+        title: 'Deleted elsewhere',
+        provider: 'codex' as const,
+        createdAt: 3,
+      }
+      const withGone = [{ ...library[0]!, sessions: [...library[0]!.sessions, gone] }]
+      let finishRefresh:
+        ((page: { results: SessionSearchResult[]; nextCursor: null }) => void) | undefined
+      const request = vi.fn((_method: string, params: unknown) => {
+        // A page read from the old ranking: rows that were never deleted, past the first page.
+        if ((params as { cursor?: string }).cursor)
+          return Promise.resolve({ results: [hit('kept', 1)], nextCursor: 'third' })
+        if (request.mock.calls.length === 1) {
+          const page = Array.from({ length: 20 }, (_, index) => hit('gone', index))
+          return Promise.resolve({ results: page, nextCursor: 'second' })
+        }
+        return new Promise((resolve) => (finishRefresh = resolve))
+      })
+      const search = open(request, [], withGone)
+      expect(await screen.findAllByRole('option', { name: /^Deleted elsewhere,/ })).toHaveLength(20)
+
+      search.show(library)
+      expect(screen.queryAllByRole('option')).toHaveLength(0)
+      await waitFor(() => expect(finishRefresh).toBeDefined())
+      expect(screen.queryAllByRole('option')).toHaveLength(0)
+      expect(request.mock.calls.map(([, params]) => params)).toEqual([
+        { query: 'needle', limit: 20 },
+        { query: 'needle', limit: 20 },
+      ])
+
+      await act(async () => finishRefresh?.({ results: [hit('kept', 0)], nextCursor: null }))
+      expect(screen.getAllByRole('option').map((row) => row.getAttribute('aria-label'))).toEqual([
+        'Kept chat, TasteCode, Codex',
+      ])
+      await quiet()
+      expect(request).toHaveBeenCalledTimes(2)
+    })
+
+    it('reads a page once when Load more is clicked as reading on starts', async () => {
+      // Click the button in the first commit that shows it, before React runs that commit's
+      // effects: the click and reading on then start from the same render.
+      let clicked = false
+      const observer = new MutationObserver(() => {
+        const more = [...document.querySelectorAll('button')].find(
+          (button) => button.textContent === 'Load more results' && !button.disabled,
+        )
+        if (clicked || !more) return
+        clicked = true
+        more.click()
+      })
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+      try {
+        const request = vi
+          .fn()
+          .mockResolvedValueOnce({ results: hiddenPage, nextCursor: 'second' })
+          .mockReturnValue(new Promise(() => {}))
+        open(request)
+        await waitFor(() => expect(clicked).toBe(true))
+        await quiet()
+        const cursors = request.mock.calls.map(
+          ([, params]) => (params as { cursor?: string }).cursor,
+        )
+        expect(cursors).toEqual([undefined, 'second'])
+        expect(screen.getByRole('button', { name: 'Loading…' })).toBeTruthy()
+      } finally {
+        observer.disconnect()
+      }
     })
   })
 
