@@ -1358,6 +1358,61 @@ describe('protocol envelopes', () => {
     ).toThrow()
   })
 
+  it('validates per-server MCP actions on inherited servers', () => {
+    for (const method of ['mcp.signOut', 'mcp.reconnect', 'mcp.removeInherited'] as const) {
+      expect(
+        methods[method].params.parse({
+          provider: 'claude-code',
+          projectPath: 'D:\\project',
+          serverId: 'linear',
+        }),
+      ).toEqual({ provider: 'claude-code', projectPath: 'D:\\project', serverId: 'linear' })
+      expect(() =>
+        methods[method].params.parse({
+          provider: 'claude-code',
+          projectPath: 'D:\\project',
+          serverId: '',
+        }),
+      ).toThrow()
+      expect(methods[method].result.parse({})).toEqual({})
+    }
+  })
+
+  it('keeps MCP capabilities and server hints readable without the newer fields', () => {
+    const legacy = {
+      inventory: true,
+      add: true,
+      update: true,
+      remove: true,
+      reload: false,
+      startOAuth: false,
+      cancelOAuth: false,
+    }
+    expect(McpCapabilitiesSchema.parse(legacy)).toEqual(legacy)
+    expect(
+      McpCapabilitiesSchema.parse({
+        ...legacy,
+        signOut: true,
+        reconnect: true,
+        removeInherited: true,
+      }),
+    ).toMatchObject({ signOut: true, reconnect: true, removeInherited: true })
+
+    const server = {
+      id: 'linear',
+      scope: 'global',
+      enabled: true,
+      tools: [],
+      resources: [],
+      resourceTemplates: [],
+    }
+    expect(McpServerSchema.parse(server)).toEqual(server)
+    expect(McpServerSchema.parse({ ...server, oauth: true, removable: false })).toMatchObject({
+      oauth: true,
+      removable: false,
+    })
+  })
+
   it('validates provider-neutral Agent Skills inventory and mutations', () => {
     const skill = SkillSchema.parse({
       id: 'project-design',

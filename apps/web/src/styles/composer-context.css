@@ -73,6 +73,14 @@
   transform: rotate(180deg);
 }
 
+/* The project picker opens over the prompt card's left edge. Opened at its
+   trigger, it sat the shelf's inset inside the card, so two matching corners
+   stood a few pixels apart and read as a broken double edge. Moved back by
+   that inset, the menu shares the card's left edge and corner. */
+.menu.menu--project-picker {
+  margin-left: calc(6px - var(--chat-text-inset));
+}
+
 /* A new chat rests about three lines tall; the docked bar is one line. The
    autosize in Composer.tsx holds the same floor (COMPOSER_NEW_CHAT_MIN_HEIGHT). */
 .composer.is-new-session textarea {

@@ -19,6 +19,7 @@ import type {
 import { z } from 'zod'
 import {
   claudeSdkSpawner,
+  type ClaudeMcpAuthentication,
   type ClaudeQueryRuntime,
   type ClaudeUsageQueryRuntime,
 } from './sdk-runtime.js'
@@ -338,6 +339,18 @@ class ClaudeCliQuery implements ClaudeQueryRuntime, ClaudeUsageQueryRuntime {
 
   setMcpServers(servers: Record<string, McpServerConfig>): Promise<McpSetServersResult> {
     return this.#request({ subtype: 'mcp_set_servers', servers })
+  }
+
+  async reconnectMcpServer(serverName: string): Promise<void> {
+    await this.#request({ subtype: 'mcp_reconnect', serverName })
+  }
+
+  mcpAuthenticate(serverName: string): Promise<ClaudeMcpAuthentication | undefined> {
+    return this.#request({ subtype: 'mcp_authenticate', serverName })
+  }
+
+  mcpClearAuth(serverName: string): Promise<unknown> {
+    return this.#request({ subtype: 'mcp_clear_auth', serverName })
   }
 
   getSettings(): Promise<unknown> {

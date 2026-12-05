@@ -116,12 +116,12 @@
 }
 
 .rail {
-  --rail-text: #dcdcda;
+  --rail-text: #e8e8e8;
   --rail-font-size: 14px;
   --rail-font-weight: 400;
   --rail-letter-spacing: -0.01em;
   /* One raised surface for the rail: the account card and the active chat. */
-  --rail-raised: color-mix(in srgb, var(--surface-2) 75%, var(--bg-rail-tint));
+  --rail-raised: color-mix(in srgb, var(--surface-3) 80%, var(--bg-rail-tint));
   --rail-raised-ring: color-mix(in srgb, var(--text) 6%, transparent);
 
   position: absolute;
@@ -442,7 +442,7 @@
 }
 
 .sessrow.is-active {
-  --sess-bg: color-mix(in srgb, var(--surface-2) 75%, var(--bg-rail-tint));
+  --sess-bg: color-mix(in srgb, var(--surface-3) 80%, var(--bg-rail-tint));
   box-shadow: none;
 }
 
@@ -2478,7 +2478,6 @@
   height: 24px;
   justify-content: center;
   padding: 0;
-  background: var(--composer-add-bg);
   border-radius: var(--r-circle);
 }
 
@@ -2550,7 +2549,10 @@
     grid-column: 1 / -1;
   }
 
+  /* The textarea's 40px line, controls centred: 28px ones sat 2px high. */
   .composer__prompt.is-inline:not([data-wraps]) > .tools {
+    min-height: 40px;
+    padding-block: 0;
     padding-left: 4px;
   }
 
@@ -2694,7 +2696,7 @@
 .menu--compact {
   gap: 0;
   padding: 3px;
-  border-radius: var(--r-lg);
+  border-radius: var(--r-popup);
 }
 
 .menu--permissions {
@@ -2704,7 +2706,7 @@
 
 .menu--compact .menu__item {
   padding: 4px 7px;
-  border-radius: var(--r-md);
+  border-radius: var(--r-popup-item);
 }
 
 .menu--settings .menu__item {
@@ -2901,8 +2903,6 @@
 }
 
 .app-select__listbox {
-  --r-popup: var(--r-lg);
-
   position: fixed;
   z-index: 90;
   display: grid;
@@ -3274,10 +3274,10 @@
   cursor: default;
 }
 
-/* Nothing to send yet: the same disc, dimmed, so the bar keeps its one light
-   spot on the right instead of a second dark circle mirroring Add. */
+/* Nothing to send yet: the same light disc, a step softer, so the bar's one
+   light spot stays put instead of greying out. */
 .orb:disabled:not(.orb--stop) {
-  background: color-mix(in srgb, var(--composer-orb) 34%, var(--composer-surface));
+  background: color-mix(in srgb, var(--composer-orb) 88%, var(--composer-surface));
   color: var(--composer-on-orb);
 }
 

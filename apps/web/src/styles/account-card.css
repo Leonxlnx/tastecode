@@ -194,7 +194,7 @@
 .menu.menu--account {
   width: min(var(--menu-trigger-w, 224px), calc(100vw - 16px));
   padding: 4px;
-  border-radius: var(--r-card);
+  border-radius: var(--r-popup);
 }
 
 .menu.menu--account .menu__item {

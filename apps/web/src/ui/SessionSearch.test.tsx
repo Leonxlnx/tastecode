@@ -334,6 +334,90 @@ describe('cross-session search', () => {
     expect(screen.getByRole('option', { name: 'New project' })).toBeTruthy()
   })
 
+  describe('a project filter whose project is removed', () => {
+    const alpha = {
+      path: '/alpha',
+      name: 'Alpha',
+      sessions: [{ id: 'alpha-1', title: 'Parser work', provider: 'codex' as const, createdAt: 1 }],
+    }
+    const beta = {
+      path: '/beta',
+      name: 'Beta',
+      sessions: [{ id: 'beta-1', title: 'Quota report', provider: 'codex' as const, createdAt: 2 }],
+    }
+    const open = (projects: (typeof alpha)[]) => {
+      const request = vi.fn().mockResolvedValue({ results: [], nextCursor: null })
+      const props = { transport: new TestTransport(request), onSelect: vi.fn(), onClose: vi.fn() }
+      const view = render(
+        <SessionSearch {...props} projects={projects} initialProjectPath={alpha.path} />,
+      )
+      return {
+        request,
+        show: (next: (typeof alpha)[]) =>
+          view.rerender(
+            <SessionSearch {...props} projects={next} initialProjectPath={alpha.path} />,
+          ),
+        filter: () => screen.getByRole('combobox', { name: 'Project' }).textContent,
+        type: (value: string) =>
+          fireEvent.change(screen.getByLabelText('Search every chat'), { target: { value } }),
+      }
+    }
+
+    it('searches every project again', async () => {
+      const search = open([alpha, beta])
+      expect(search.filter()).toBe('Alpha')
+
+      search.show([beta])
+      expect(search.filter()).toBe('All projects')
+      search.type('quota')
+      expect(screen.getByRole('option', { name: /^Quota report,/ })).toBeTruthy()
+      await waitFor(() =>
+        expect(search.request).toHaveBeenCalledWith('search.sessions', {
+          query: 'quota',
+          limit: 20,
+        }),
+      )
+      expect(search.request).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps the filter while its project is listed, whatever else changes', async () => {
+      const search = open([alpha, beta])
+      search.show([
+        { ...beta, name: 'Renamed' },
+        { ...alpha, sessions: [...alpha.sessions, { ...alpha.sessions[0]!, id: 'alpha-2' }] },
+      ])
+      expect(search.filter()).toBe('Alpha')
+      search.type('quota')
+      expect(screen.queryByRole('option', { name: /^Quota report,/ })).toBeNull()
+      await waitFor(() =>
+        expect(search.request).toHaveBeenCalledWith('search.sessions', {
+          query: 'quota',
+          limit: 20,
+          projectPath: alpha.path,
+        }),
+      )
+    })
+
+    it('keeps a filter whose project has not been listed yet', () => {
+      const search = open([])
+      search.show([beta])
+      search.show([alpha, beta])
+      expect(search.filter()).toBe('Alpha')
+      search.show([beta])
+      expect(search.filter()).toBe('All projects')
+    })
+
+    it('keeps a filter chosen after the removal', () => {
+      const search = open([alpha, beta])
+      search.show([beta])
+      fireEvent.click(screen.getByRole('combobox', { name: 'Project' }))
+      fireEvent.click(screen.getByRole('option', { name: 'Beta' }))
+      expect(search.filter()).toBe('Beta')
+      search.show([{ ...beta, sessions: [] }])
+      expect(search.filter()).toBe('Beta')
+    })
+  })
+
   describe('a page holding only chats that wait for Undo', () => {
     const library = [
       {

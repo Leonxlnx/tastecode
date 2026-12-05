@@ -1114,17 +1114,17 @@ describe('TerminalPane', () => {
       rescaleOverlappingGlyphs: true,
       scrollback: 10_000,
       theme: {
-        background: '#0d0d0d',
-        foreground: '#d8dee9',
-        red: '#cc6566',
-        blue: '#82a2be',
+        background: '#151515',
+        foreground: '#cccccc',
+        red: '#cd3131',
+        blue: '#2472c8',
       },
     })
     expect(xterm.instances.at(-1)?.unicode.activeVersion).toBe('11')
   })
 
   it.each([
-    ['workspace', { background: '#eff1f5' }, { background: '#0d0d0d' }],
+    ['workspace', { background: '#eff1f5' }, { background: '#151515' }],
     ['inline', { red: '#ca4a55' }, { red: '#e06c75' }],
   ] as const)(
     'repaints a %s terminal once the app applies a theme switch',
