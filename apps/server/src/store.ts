@@ -1596,10 +1596,14 @@ export class Store {
       if (!Number.isSafeInteger(through)) {
         this.#db.prepare(`DELETE FROM history_keys WHERE key = ?`).run(HISTORY_INDEX_COMPLETE_KEY)
       } else if (last > through) {
+        // An unclean exit leaves a short gap: read just its rows by sequence.
+        // A long one, such as an older build used for a while, costs less as
+        // one walk of the thread index than as a read of all its rows.
+        const events = (last - through) * 16 <= last ? 'events NOT INDEXED' : 'events'
         this.#db
           .prepare(
             `DELETE FROM history_keys WHERE key = ? AND thread_id IN
-               (SELECT DISTINCT thread_id FROM events WHERE seq > ?)`,
+               (SELECT DISTINCT thread_id FROM ${events} WHERE seq > ?)`,
           )
           .run(HISTORY_INDEX_COMPLETE_KEY, through)
       }

@@ -736,6 +736,77 @@ describe('the history index', () => {
     afterOtherBuild.close()
   })
 
+  describe('rows written after the last clean close', () => {
+    /** A database whose last close recorded every row, and the store's next start. */
+    function reopenAfter(extraRows: Array<{ threadId: string; count: number }>) {
+      const location = fileLocation()
+      const store = newStore(location)
+      for (const id of ['quiet', 'busy']) {
+        store.addThread({ id, projectPath: '/repo', provider: 'codex', title: id })
+      }
+      for (let turn = 0; turn < 8; turn += 1) {
+        for (const event of plainTurn(turn)) store.append(THREAD, event)
+      }
+      for (const event of plainTurn(0)) store.append('quiet', event)
+      for (const event of plainTurn(0)) store.append('busy', event)
+      store.close()
+      const raw = new DatabaseSync(location)
+      const insert = raw.prepare(`INSERT INTO events (thread_id, at, payload) VALUES (?, 0, ?)`)
+      for (const { threadId, count } of extraRows) {
+        for (let row = 0; row < count; row += 1) {
+          insert.run(threadId, JSON.stringify(started(`elsewhere-${row}`)))
+        }
+      }
+      const statement = Object.getPrototypeOf(raw.prepare('SELECT 1')) as {
+        run: (...args: unknown[]) => unknown
+      }
+      const run = vi.spyOn(statement, 'run')
+      let sources: string[]
+      let indexed: Record<string, boolean>
+      try {
+        const reopened = new Store(location)
+        sources = run.mock.contexts.map((context) => (context as { sourceSQL: string }).sourceSQL)
+        indexed = Object.fromEntries(
+          [THREAD, 'quiet', 'busy'].map((id) => [id, reopened.historyIndexed(id)]),
+        )
+        reopened.close()
+      } finally {
+        run.mockRestore()
+      }
+      const cleared = sources.find((sql) =>
+        /DELETE FROM history_keys WHERE key = \? AND thread_id IN/.test(sql),
+      )
+      try {
+        return {
+          indexed,
+          plan: cleared
+            ? (raw.prepare(`EXPLAIN QUERY PLAN ${cleared}`).all() as Array<{ detail: string }>)
+                .map(({ detail }) => detail)
+                .join(' | ')
+            : 'not run',
+        }
+      } finally {
+        raw.close()
+      }
+    }
+
+    it('reads only the rows after the watermark for a short gap', () => {
+      const { plan, indexed } = reopenAfter([{ threadId: 'busy', count: 1 }])
+      expect(indexed).toEqual({ [THREAD]: true, quiet: true, busy: false })
+      expect(plan).toContain('SEARCH events USING INTEGER PRIMARY KEY (rowid>?)')
+      expect(plan).not.toContain('events_by_thread')
+    })
+
+    it('walks the thread index once for a broad gap and clears the same marks', () => {
+      const { plan, indexed } = reopenAfter([
+        { threadId: 'busy', count: 40 },
+        { threadId: THREAD, count: 1 },
+      ])
+      expect(indexed).toEqual({ [THREAD]: false, quiet: true, busy: false })
+      expect(plan).toContain('SCAN events USING COVERING INDEX events_by_thread')
+    })
+  })
+
   it.each(['deleted', 'cleaned up'])('forgets a %s thread', (removal) => {
     const store = newStore()
     for (const event of plainTurn(0)) store.append(THREAD, event)
