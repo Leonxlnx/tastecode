@@ -291,12 +291,34 @@
           <a href="./feature-inventory.html">Inventory</a>
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
-        <span class="meta">2026-12-04 dev 38ce3754 · nightly 8a60342f · main dd8f4264</span>
+        <span class="meta">2026-12-05 dev 1594db62 · nightly 8a60342f · main dd8f4264</span>
       </div>
     </div>
 
     <div class="wrap">
       <section id="scope">
+        <p>
+          December 5 on dev (1594db62, not on nightly or main): 24 pull requests merged, all bug,
+          performance and test fixes, each reviewed by a second model and run through hosted CI on
+          Windows and macOS. Chats running in another app: a turn TasteCode stopped or lost no
+          longer counts as running elsewhere (#2648), a killed Claude CLI's busy session stops
+          blocking a chat after 30 silent minutes (#2649), and opening a chat that runs in an
+          outside CLI reads it once instead of on every poll (#2652). Codex reads finish before its
+          control process is replaced (#2631), other projects' MCP lists are read again instead of
+          edited after a removal (#2632). Store: "keep active" wakes and pins a chat in one write
+          (#2626), a deleted chat leaves the queued-chat list (#2627), a start after an unclean exit
+          reads only the rows past the history watermark (#2636), an older page leaves a replay of
+          another sequence unread (#2637). Composer: text dropped on the composer is inserted
+          (#2653), browser comments are no longer serialized on every key (#2629), queued prompts
+          are decoded once (#2634), only changed menu rows redraw (#2635), and a capped composer
+          stays still while deleting in a long paste (#2645). Workspace: Review skips binary
+          payloads (#2628) and reads its diff one at a time (#2640), the simulator's MJPEG stream is
+          not restarted on every render (#2641) and a revealed stage waits for its fresh ticket
+          (#2646). Chat search reads past a page of hidden chats (#2630). Tests and gates: the popup
+          radius test on Windows (#2624), a Claude history dispose race (#2625), a Windows CI
+          timeout (#2638), cold lazy-module waits (#2639), and 18 oxlint warnings cleared (#2647).
+          Drafts waiting on Leon: #2633, #2642, #2643, #2644, #2650, #2651.
+        </p>
         <p>
           Later December 4 on dev (38ce3754, not on nightly or main): 9 pull requests merged. The
           default dark palette moved to a softer charcoal with updated workspace terminal ANSI
