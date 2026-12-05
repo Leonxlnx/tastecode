@@ -289,6 +289,42 @@ describe('a chat running outside TasteCode', () => {
     expect(history.runningElsewhere(id)).toBe(true)
   })
 
+  it('keeps the mark of a turn that ran in a session the chat is linked to only later', async () => {
+    const clock = useClock()
+    store.addThread({
+      id: 'claude-own',
+      projectPath: process.cwd(),
+      provider: 'claude-code',
+      title: 'Mine',
+    })
+    store.setProviderSessionId('claude-own', 'old')
+    const { history, source, setLive } = setup()
+    vi.mocked(source.list).mockResolvedValue([{ ...session, id: 'old' }])
+    await history.refresh()
+    expect(history.hasCopy('claude-own')).toBe(true)
+    // The chat goes on in a new session; TasteCode stops that turn before any listing has it.
+    // The store links the chat to it in place of the old one, so the next listing can too.
+    store.setProviderSessionId('claude-own', 'new')
+    store.replaceProviderHistory('claude-code', 'claude-own', { ...session, id: 'new' })
+    history.ranHere(['claude-own'])
+    clock.advance(SETTLE_MS)
+    vi.mocked(source.list).mockResolvedValue([
+      { ...session, id: 'old' },
+      { ...session, id: 'new', createdAt: session.createdAt + 60_000 },
+    ])
+    setLive([{ id: 'new', fingerprint: 'a' }])
+    await history.pollLive()
+    // That report lists again, which links the new session to the chat.
+    await history.refresh()
+    expect(history.hasCopy('claude-own')).toBe(true)
+    expect(await history.pollLive()).toEqual([])
+    expect(history.runningElsewhere('claude-own')).toBe(false)
+    // Written by something else after that: it runs elsewhere.
+    setLive([{ id: 'new', fingerprint: 'b' }])
+    await history.pollLive()
+    expect(history.runningElsewhere('claude-own')).toBe(true)
+  })
+
   it('lists again once for a running session no listing had', async () => {
     const { history, source, setLive } = setup()
     setLive([{ id: 'new', fingerprint: 'a' }])
