@@ -162,9 +162,25 @@ export class ProjectInventoryCache {
    * one), so the held list is known to be wrong rather than merely old: reads
    * still answer it, marked as loading, until a probe replaces it. When a
    * server was just removed, drop it from the held list right away so it does
-   * not linger until the probe finishes.
+   * not linger until the probe finishes. Another project that lists a server
+   * with that name is read again, not edited: it may be the same server, from
+   * the provider's own settings every project inherits, or that project's own
+   * server of the same name (Claude Code reports both as global), and only a
+   * fresh read can tell.
    */
   outdateServers(projectPath: string, removedServerId?: string): void {
+    if (removedServerId !== undefined) {
+      for (const [other, entry] of this.#entries) {
+        if (
+          other !== projectPath &&
+          entry.servers?.value.some((server) => server.id === removedServerId)
+        ) {
+          this.outdateServers(other)
+          // A window already showing that project's list reads it again.
+          this.#options.onChanged(other, ['mcp'])
+        }
+      }
+    }
     if (!this.invalidate(projectPath)) return
     const entry = this.#entries.get(projectPath)!
     if (entry.servers) {
