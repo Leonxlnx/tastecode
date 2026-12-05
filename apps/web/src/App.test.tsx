@@ -12590,6 +12590,67 @@ describe('new chats', () => {
     )
   })
 
+  it('keeps a cancelled follow-up file with its chat while a later chat is still starting', async () => {
+    serverProjects = [
+      { path: '/work/project', name: 'TasteCode', pinned: false, createdAt: 0, sessions: [] },
+    ]
+    const request = transport.request.getMockImplementation()!
+    const starts: Array<() => void> = []
+    transport.request.mockImplementation(async (method, params) => {
+      if (method !== 'thread.start') return request(method, params)
+      const id = `thread-${starts.length + 1}`
+      await new Promise<void>((resolve) => starts.push(resolve))
+      serverProjects[0]!.sessions.push({ id, title: 'New session', createdAt: 1 })
+      return { threadId: id }
+    })
+    let finish!: (file: { path: string; name: string }) => void
+    vi.spyOn(await import('./bridge.js'), 'savePastedFile').mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    const area = () => screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    const removeFile = () => screen.queryAllByRole('button', { name: 'Remove follow.txt' })
+    render(<App />)
+    await screen.findByPlaceholderText('Do anything')
+    submitTurn('First prompt')
+    await waitFor(() => expect(starts).toHaveLength(1))
+    const first = sidebarProps().activeSessionId!
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
+    submitTurn('Second prompt')
+    await waitFor(() => expect(starts).toHaveLength(2))
+    const second = sidebarProps().activeSessionId!
+    await act(async () => {
+      await sidebarProps().onSelectSession(first)
+    })
+    fireEvent.paste(area(), { clipboardData: { files: [new File(['x'], 'follow.txt')] } })
+    submitTurn('Follow-up')
+    await act(async () => {
+      await sidebarProps().onSelectSession(second)
+    })
+    await act(async () => starts[0]!())
+    await waitFor(() => expect(rpcCount('thread.sendTurn')).toBe(1))
+    await act(async () => finish({ path: '/saved/follow.txt', name: 'follow.txt' }))
+    expect(removeFile()).toHaveLength(0)
+    await act(async () => {
+      await sidebarProps().onSelectSession('thread-1')
+    })
+    expect(area().value).toBe('Follow-up')
+    expect(removeFile()).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
+    expect(removeFile()).toHaveLength(0)
+    await act(async () => starts[1]!())
+    await waitFor(() => expect(rpcCount('thread.sendTurn')).toBe(2))
+    await act(async () => {
+      await sidebarProps().onSelectSession('thread-2')
+    })
+    expect(removeFile()).toHaveLength(0)
+    expect(transport.request).not.toHaveBeenCalledWith(
+      'thread.sendTurn',
+      expect.objectContaining({ text: 'Follow-up' }),
+    )
+  })
+
   it('starts a chat without a project in a folder of its own', async () => {
     serverProjects = [
       { path: '/work/project', name: 'TasteCode', pinned: false, createdAt: 0, sessions: [] },

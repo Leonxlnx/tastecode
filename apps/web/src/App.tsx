@@ -2499,8 +2499,8 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     (savedPath: Promise<string | undefined>) => {
       const draftKey = threadController.draftOwner
       const project = newChatDraftProject.current ?? activePathRef.current ?? NO_PROJECT_DRAFT
-      const latest = [...pendingSessions.current.values()].at(-1)
-      const starting = latest?.id === draftKey ? latest : undefined
+      // Its own start, also when a later chat started meanwhile.
+      const starting = pendingSessions.current.get(draftKey)
       void savedPath.then(async (path) => {
         if (!path) return
         const owner = starting
