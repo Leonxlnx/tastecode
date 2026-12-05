@@ -1188,8 +1188,28 @@ function ComposerComponent(props: {
   }, [props.attachmentsSupported])
 
   const draftChatId = props.draftChatId ?? props.threadId
+  const heldPlace = useRef({
+    draftChatId,
+    projectPath: props.projectPath,
+    withoutProject: props.withoutProject,
+    request: props.draftRequest?.request,
+  })
   useLayoutEffect(() => {
-    heldSubmit.current = undefined
+    const before = heldPlace.current
+    heldPlace.current = {
+      draftChatId,
+      projectPath: props.projectPath,
+      withoutProject: props.withoutProject,
+      request: props.draftRequest?.request,
+    }
+    // New chat learns its project from the first project list; the words were
+    // typed for that project, so the Enter still stands.
+    const firstProject =
+      before.projectPath === undefined &&
+      !before.withoutProject &&
+      before.draftChatId === draftChatId &&
+      before.request === props.draftRequest?.request
+    if (!firstProject) heldSubmit.current = undefined
   }, [draftChatId, props.projectPath, props.withoutProject, props.draftRequest?.request])
 
   useEffect(() => {

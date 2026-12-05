@@ -4226,6 +4226,29 @@ describe('Composer Enter while Send is loading', () => {
     },
   )
 
+  it('sends a held Enter when New chat gets its first project before Send is ready', () => {
+    const send = vi.fn()
+    const view = renderComposer(send, { sendAvailability: 'loading', projectPath: undefined })
+    const area = screen.getByPlaceholderText('Do anything')
+    fireEvent.change(area, { target: { value: 'hello' } })
+    fireEvent.keyDown(area, { key: 'Enter' })
+    view.rerenderComposer({ projectPath: '/work/project' })
+    view.rerenderComposer({ sendAvailability: 'ready' })
+    expect(send.mock.calls).toEqual([['hello', []]])
+  })
+
+  it('cancels a held Enter when its first project comes with another chat', () => {
+    const send = vi.fn()
+    const view = renderComposer(send, { sendAvailability: 'loading', projectPath: undefined })
+    const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    fireEvent.change(area, { target: { value: 'hello' } })
+    fireEvent.keyDown(area, { key: 'Enter' })
+    view.rerenderComposer({ projectPath: '/work/project', threadId: 'another-chat' })
+    view.rerenderComposer({ sendAvailability: 'ready' })
+    expect(send).not.toHaveBeenCalled()
+    expect(area.value).toBe('hello')
+  })
+
   it('keeps a later file for the next Enter while readiness is pending', () => {
     const send = vi.fn()
     const view = renderComposer(send, { sendAvailability: 'loading' })
