@@ -6,10 +6,13 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  truncateSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
 import os from 'node:os'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import path from 'node:path'
 import { readClaudeUsageHistory } from '@harness/adapter-claude-code'
 import {
@@ -1002,6 +1005,87 @@ describe('local usage history', () => {
     expect(raw.totals.providerReportedTokens).toBe(60)
   })
 
+  it('releases obsolete usage inputs while other range filters stay unopened', async () => {
+    const cacheFile = path.join(temporaryDirectory(), 'usage.json')
+    writeFileSync(cacheFile, '')
+    truncateSync(cacheFile, 5 * 1024 * 1024)
+    let initial!: WeakRef<UsageCache>
+    const inputs: WeakRef<StoredUsageEvent[]>[] = []
+    let now = Date.parse('2026-08-08T12:00:00Z')
+    const service = new UsageHistoryService({
+      cacheFile,
+      now: () => new Date(now),
+      largeCacheLoader: async () => {
+        const cache = cacheFixture(8, [])
+        initial = new WeakRef(cache)
+        return { cache, current: true }
+      },
+      scanRunner: async () => ({ files: [], paths: [], sources: [], warnings: ['changed'] }),
+      harnessUsage: () => {
+        const events: StoredUsageEvent[] = []
+        inputs.push(new WeakRef(events))
+        return events
+      },
+    })
+    for (const range of ['7d', '30d', 'all'] as const) {
+      await service.history(range)
+      await service.waitForRefresh()
+      const current = await service.history(range)
+      expect(await service.history(range)).toEqual(current)
+      now += 5_000
+    }
+
+    await collectGarbage()
+    expect({
+      loadedIndex: Number(initial.deref() !== undefined),
+      eventArrays: inputs.filter((ref) => ref.deref() !== undefined).length,
+    }).toEqual({ loadedIndex: 0, eventArrays: 1 })
+    expect((await service.history('all')).totals.processedTokens).toBe(0)
+  })
+
+  it('releases cold account figures within a single input generation', async () => {
+    const root = temporaryDirectory()
+    const at = Date.parse('2026-08-08T12:00:00Z')
+    const events: StoredUsageEvent[] = Array.from({ length: 96 }, (_, i) => ({
+      at,
+      threadId: `chat-${i}`,
+      provider: 'codex',
+      accountId: `work-${i}`,
+      usage: {
+        inputTokens: i + 1,
+        totalTokens: i + 1,
+        cachedInputTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+      },
+    }))
+    const service = new UsageHistoryService({
+      cacheFile: path.join(root, 'usage.json'),
+      sourceRoots: { codex: root, 'claude-code': root, grok: root, opencode: root },
+      now: () => new Date(at),
+      harnessUsage: () => events,
+      scanRunner: async () => ({ files: [], paths: [], sources: [], warnings: [] }),
+    })
+    await service.startBackgroundRefresh()
+    await service.waitForRefresh()
+    const read = (i: number) =>
+      service.history('7d', false, { provider: 'codex', accountId: `work-${i}` })
+    const frequent = (await read(0)).totals
+    const saved = structuredClone(await read(1))
+    const figures = [new WeakRef(frequent)]
+    for (let i = 1; i < events.length; i++) {
+      const current = await read(i)
+      expect(current.totals.processedTokens).toBe(i + 1)
+      figures.push(new WeakRef(current.totals))
+      if (i % 8 === 0) expect((await read(0)).totals).toBe(frequent)
+    }
+    await collectGarbage()
+    expect(figures.filter((ref) => ref.deref() !== undefined)).toHaveLength(64)
+    expect(figures[1]!.deref()).toBeUndefined()
+    expect(await read(1)).toEqual(saved)
+    service.dispose()
+  })
+
   it('reuses computed figures until the index or the Harness events change', async () => {
     const root = temporaryDirectory()
     const codexRoot = path.join(root, 'codex')
@@ -1957,6 +2041,19 @@ async function settledHistory(
   await service.history(range, refresh)
   await service.waitForRefresh()
   return service.history(range)
+}
+
+async function collectGarbage(): Promise<void> {
+  // A WeakRef target remains alive through the turn that created or read it.
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  if (globalThis.gc) return globalThis.gc()
+  setFlagsFromString('--expose_gc')
+  try {
+    const collect = runInNewContext('gc') as () => void
+    collect()
+  } finally {
+    setFlagsFromString('--noexpose_gc')
+  }
 }
 
 function temporaryDirectory(): string {

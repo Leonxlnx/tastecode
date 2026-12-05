@@ -28,9 +28,9 @@ import {
   IconPhoto as ImageIcon,
   IconDeviceLaptop as Laptop,
   IconPalette as Palette,
+  IconPaperclip as Paperclip,
   IconPencil as Pencil,
   IconPlayerPlay as Play,
-  IconPlus as Plus,
   IconSquare as Square,
   IconTrash as Trash2,
   IconVideo as Video,
@@ -2888,8 +2888,7 @@ function ComposerComponent(props: {
                     onClick={() => void pickFiles().then(attachFiles)}
                   >
                     <span className="tool tool--icon">
-                      {/* 18px at this stroke draws a 10.5px cross one pixel thick. */}
-                      <Plus size={18} stroke={1.35} aria-hidden />
+                      <Paperclip size={16} aria-hidden />
                     </span>
                   </button>
                 ) : props.attachmentsLoading ? (

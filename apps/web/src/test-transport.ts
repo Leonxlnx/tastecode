@@ -30,6 +30,7 @@ export class TestTransport implements Transport {
   #stateListeners = new Set<(state: ConnectionState) => void>()
   #sequenceGapListeners = new Set<(expected: number, received: number) => void>()
   #channelListeners = new Map<string, Set<(data: unknown) => void>>()
+  #answerListeners = new Set<() => void>()
 
   constructor(resolver: TestRequestResolver = unhandledRequest) {
     this.#resolver = resolver
@@ -78,11 +79,21 @@ export class TestTransport implements Transport {
     scope?: string,
   ): Promise<ResultOf<M>> {
     this.requests.push({ method, params })
-    const value = scope
-      ? await this.#resolver(method, params, scope)
-      : await this.#resolver(method, params)
+    let value: unknown
+    try {
+      value = scope
+        ? await this.#resolver(method, params, scope)
+        : await this.#resolver(method, params)
+    } finally {
+      for (const listener of this.#answerListeners) listener()
+    }
     // SAFETY: The result schema for this same method validates the resolver output.
     return methods[method].result.parse(value) as ResultOf<M>
+  }
+
+  beforeAnswer(listener: () => void): () => void {
+    this.#answerListeners.add(listener)
+    return () => this.#answerListeners.delete(listener)
   }
 
   emit<C extends ChannelName>(channel: C, data: DataOf<C>): void {

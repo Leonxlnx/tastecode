@@ -21,7 +21,7 @@ describe('sidebar theme CSS', () => {
   })
 
   it('uses the reference foreground for primary dark sidebar text', () => {
-    expect(appCss).toMatch(/\.rail \{[^}]*--rail-text: #dcdcda;/s)
+    expect(appCss).toMatch(/\.rail \{[^}]*--rail-text: #e8e8e8;/s)
     expect(appCss).toMatch(/:root\[data-theme='light'\] \.rail \{[^}]*--rail-text: var\(--text\);/s)
     expect(appCss).toMatch(/\.navitem \{[^}]*color: var\(--rail-text\);/s)
     expect(appCss).toMatch(/\.proj__toggle \{[^}]*color: var\(--rail-text\);/s)
@@ -143,7 +143,7 @@ describe('sidebar theme CSS', () => {
     )
     expect(appCss).not.toMatch(/\.menu--settings \{[^}]*max-height: min\(/s)
     expect(appCss).toMatch(/\.menu--compact \{[^}]*gap: 0;[^}]*padding: 3px;/s)
-    expect(accountLimitsCss).toMatch(
+    expect(accountCardCss).toMatch(
       /\.account-menu__usage \{[^}]*flex: 0 1 auto;[^}]*min-height: 0;[^}]*overflow-y: auto;[^}]*overscroll-behavior: contain;/s,
     )
     expect(appCss).toMatch(
@@ -275,7 +275,7 @@ describe('sidebar theme CSS', () => {
       /\.proj__sessions:not\(\.proj__sessions--virtual\) > \.sessrow\.is-active \{[^}]*height:/s,
     )
     expect(appCss).toMatch(
-      /\.sessrow\.is-active \{[^}]*--sess-bg: color-mix\(in srgb, var\(--surface-2\) 75%, var\(--bg-rail-tint\)\);[^}]*box-shadow: none;/s,
+      /\.sessrow\.is-active \{[^}]*--sess-bg: color-mix\(in srgb, var\(--surface-3\) 80%, var\(--bg-rail-tint\)\);[^}]*box-shadow: none;/s,
     )
   })
 
