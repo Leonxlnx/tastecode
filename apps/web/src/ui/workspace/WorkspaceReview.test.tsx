@@ -396,6 +396,8 @@ const changed: SessionDiff = {
   ],
 }
 const clean: SessionDiff = { threadId: 'thread-1', version: 'tree-2', files: [] }
+/** What the lookup answers for a HEAD that is on no branch. */
+const detached: CheckoutPullRequestResult = { available: false, reason: 'detached', fetchedAt: 1 }
 
 function lookup(overrides: Partial<CheckoutPullRequestResult> = {}): CheckoutPullRequestResult {
   return {
@@ -488,12 +490,183 @@ describe('WorkspaceReview git actions', () => {
       if (pending) await switchBranch()
       await act(async () => finish())
       expect(calls('workspace.commit')[0]).toMatchObject({ message: 'Submitted' })
+      // The commit happened in this checkout; only the edit stays behind.
+      await screen.findByText('Committed ccccccc')
       if (!pending) await switchBranch()
       await screen.findByText('src/index.ts, src/new.ts')
       fireEvent.click(screen.getByRole('button', { name: 'Commit changes' }))
       expect(
         (screen.getByRole('textbox', { name: 'Commit message' }) as HTMLTextAreaElement).value,
       ).toBe('')
+    },
+  )
+
+  it.each([
+    ['a named branch to a detached HEAD', 'feature/a', lookup({ branch: 'feature/a' }), detached],
+    ['a detached HEAD to a named branch', undefined, detached, lookup({ branch: 'feature/a' })],
+    ['a detached HEAD to its old branch', 'feature/a', detached, lookup({ branch: 'feature/a' })],
+    ['one detached revision to another', undefined, detached, detached],
+  ] as const)(
+    'drops an edit made during a commit when the checkout moves from %s',
+    async (_name, branch, before, after) => {
+      const { state, transport, answers } = gitCheckout({ diff: changed, checkout: before })
+      let finish!: () => void
+      const gate = new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      answers['workspace.commit'] = async () => {
+        await gate
+        state.diff = { ...changed, version: 'tree-next' }
+        return { commit: 'c'.repeat(40) }
+      }
+      render(
+        <WorkspaceReview
+          transport={transport}
+          projectPath="/repo"
+          threadId="thread-1"
+          branch={branch}
+          theme="dark"
+        />,
+      )
+      await screen.findByText('src/index.ts, src/new.ts')
+      fireEvent.click(screen.getByRole('button', { name: 'Commit changes' }))
+      const field = screen.getByRole('textbox', { name: 'Commit message' })
+      fireEvent.change(field, { target: { value: 'Submitted' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Commit 2 files' }))
+      fireEvent.change(field, { target: { value: 'Only for this checkout' } })
+      await act(async () => finish())
+      await screen.findByText('Committed ccccccc')
+      state.checkout = after
+      state.diff = { ...changed, version: 'tree-moved' }
+      const lookups = () =>
+        transport.requests.filter((request) => request.method === 'pullRequests.forCheckout')
+      const seen = lookups().length
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh diff' }))
+      await waitFor(() => expect(lookups()).toHaveLength(seen + 1))
+      await act(async () => {})
+      await screen.findByText('src/index.ts, src/new.ts')
+      fireEvent.click(screen.getByRole('button', { name: 'Commit changes' }))
+      expect(
+        (screen.getByRole('textbox', { name: 'Commit message' }) as HTMLTextAreaElement).value,
+      ).toBe('')
+    },
+  )
+
+  it('keeps an edit made during a commit when a later lookup fails', async () => {
+    const { state, transport, answers } = gitCheckout({
+      diff: changed,
+      checkout: lookup({ branch: 'feature/a' }),
+    })
+    answers['workspace.commit'] = async () => {
+      fireEvent.change(screen.getByRole('textbox', { name: 'Commit message' }), {
+        target: { value: 'Still mine' },
+      })
+      return { commit: 'c'.repeat(40) }
+    }
+    render(
+      <WorkspaceReview
+        transport={transport}
+        projectPath="/repo"
+        threadId="thread-1"
+        branch="feature/a"
+        theme="dark"
+      />,
+    )
+    await screen.findByText('src/index.ts, src/new.ts')
+    fireEvent.click(screen.getByRole('button', { name: 'Commit changes' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Commit message' }), {
+      target: { value: 'Submitted' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Commit 2 files' }))
+    await screen.findByText('Committed ccccccc')
+    state.checkout = { available: false, reason: 'failed', fetchedAt: 2 }
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh diff' }))
+    await screen.findByText('src/index.ts, src/new.ts')
+    fireEvent.click(screen.getByRole('button', { name: 'Commit changes' }))
+    expect(screen.getByDisplayValue('Still mine')).toBeTruthy()
+  })
+
+  it.each([
+    ['New chat', undefined, false],
+    ['New chat', undefined, true],
+    ['another starting chat', 'pending:b', false],
+    ['another starting chat', 'pending:b', true],
+  ] as const)(
+    'drops an edit made during a commit in a starting chat on leaving for %s (%s, still committing: %s)',
+    async (_name, next, stillCommitting) => {
+      const { state, transport, answers } = gitCheckout({ diff: changed, checkout: lookup() })
+      let finish!: () => void
+      const gate = new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      answers['workspace.commit'] = async () => {
+        await gate
+        state.diff = { ...changed, version: 'tree-next' }
+        return { commit: 'c'.repeat(40) }
+      }
+      const review = (threadId: string | undefined) => (
+        <WorkspaceReview
+          transport={transport}
+          projectPath="/repo"
+          threadId={threadId}
+          branch="feature/review"
+          theme="dark"
+        />
+      )
+      const view = render(review('pending:a'))
+      await screen.findByText('src/index.ts, src/new.ts')
+      fireEvent.click(screen.getByRole('button', { name: 'Commit changes' }))
+      const field = screen.getByRole('textbox', { name: 'Commit message' })
+      fireEvent.change(field, { target: { value: 'Submitted' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Commit 2 files' }))
+      fireEvent.change(field, { target: { value: 'Only for chat A' } })
+      if (stillCommitting) view.rerender(review(next))
+      await act(async () => finish())
+      // The commit ran in the checkout both chats show, so it still reports there.
+      await screen.findByText('Committed ccccccc')
+      if (!stillCommitting) view.rerender(review(next))
+      await screen.findByText('src/index.ts, src/new.ts')
+      fireEvent.click(screen.getByRole('button', { name: 'Commit changes' }))
+      expect(
+        (screen.getByRole('textbox', { name: 'Commit message' }) as HTMLTextAreaElement).value,
+      ).toBe('')
+    },
+  )
+
+  it.each(['prop', 'refresh', 'chat'] as const)(
+    'keeps a commit message nobody submitted across a %s change and back',
+    async (kind) => {
+      const { state, transport } = gitCheckout({
+        diff: changed,
+        checkout: lookup({ branch: 'feature/a' }),
+      })
+      const review = (branch: string, threadId: string | undefined) => (
+        <WorkspaceReview
+          transport={transport}
+          projectPath="/repo"
+          threadId={threadId}
+          branch={branch}
+          theme="dark"
+        />
+      )
+      const view = render(review('feature/a', 'pending:a'))
+      await screen.findByText('src/index.ts, src/new.ts')
+      fireEvent.click(screen.getByRole('button', { name: 'Commit changes' }))
+      fireEvent.change(screen.getByRole('textbox', { name: 'Commit message' }), {
+        target: { value: 'Manual draft' },
+      })
+      const move = async (branch: string, threadId: string | undefined) => {
+        if (kind === 'refresh') {
+          state.checkout = lookup({ branch })
+          fireEvent.click(screen.getByRole('button', { name: 'Refresh diff' }))
+          await screen.findByRole('button', { name: `Publish ${branch} to origin` })
+        } else if (kind === 'prop') view.rerender(review(branch, threadId))
+        else view.rerender(review('feature/a', threadId))
+      }
+      await move('feature/b', undefined)
+      expect(screen.getByDisplayValue('Manual draft')).toBeTruthy()
+      await move('feature/a', 'pending:a')
+      expect(screen.getByDisplayValue('Manual draft')).toBeTruthy()
     },
   )
 

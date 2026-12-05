@@ -45,6 +45,9 @@ type ReviewDiff = {
   view: typeof import('./review-diff-view.js') | undefined
 }
 
+/** Git's name for a HEAD on no branch; no branch can be called that. */
+const DETACHED_HEAD = 'HEAD'
+
 const WORKSPACE_DIFF_CSS = `
   :host {
     --diffs-font-family: var(--font-mono);
@@ -149,8 +152,13 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
   const draftGeneration = useRef(0)
   const actionGeneration = useRef(0)
   const commitBranch = useRef(props.branch)
-  const committing = useRef(false)
-  committing.current = busy === 'commit'
+  const commitChat = useRef(props.threadId)
+  /** Counts moves to another branch or chat; a commit keeps an edit only if none happened. */
+  const commitPlace = useRef(0)
+  const commitMessageNow = useRef(commitMessage)
+  commitMessageNow.current = commitMessage
+  /** The message holds an edit made while a commit ran; it belongs to that commit's branch and chat. */
+  const keptCommitEdit = useRef(false)
   /** The message is a generated draft nobody edited, so other changes make it stale. */
   const untouchedDraft = useRef(false)
   const diffVersion = useRef<string>(undefined)
@@ -168,6 +176,7 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
   const resetActions = useCallback(() => {
     actionGeneration.current += 1
     untouchedDraft.current = false
+    keptCommitEdit.current = false
     dropStaleDraft()
     setComposer(undefined)
     setCommitMessage('')
@@ -177,19 +186,25 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
     setBusy(undefined)
   }, [dropStaleDraft])
 
+  /** An edit made during a commit stays with that commit's branch and chat. */
+  const leaveCommitPlace = useCallback(() => {
+    commitPlace.current += 1
+    // A message nobody submitted yet stays, as it did before.
+    if (!keptCommitEdit.current) return
+    keptCommitEdit.current = false
+    dropStaleDraft()
+    setCommitMessage('')
+  }, [dropStaleDraft])
+
   const observeCommitBranch = useCallback(
     (branch: string | undefined) => {
       if (!branch) return
       const previous = commitBranch.current
       commitBranch.current = branch
       if (!previous || previous === branch) return
-      if (committing.current) resetActions()
-      else {
-        dropStaleDraft()
-        setCommitMessage('')
-      }
+      leaveCommitPlace()
     },
-    [dropStaleDraft, resetActions],
+    [leaveCommitPlace],
   )
 
   /** Branch, upstream and pull request. */
@@ -206,7 +221,11 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
           ...(refresh ? { refresh } : {}),
         })
         if (checkoutGeneration.current !== mine) return
-        if (commitBranch.current === branchAtRequest) observeCommitBranch(result.branch)
+        // A failed lookup says nothing about the branch; a detached HEAD is a place of its own.
+        if (commitBranch.current === branchAtRequest)
+          observeCommitBranch(
+            result.branch ?? (result.reason === 'detached' ? DETACHED_HEAD : undefined),
+          )
         setCheckout(result)
       } catch {
         // A server without the lookup still commits; it just offers no push.
@@ -316,6 +335,12 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
     const message = commitMessage
     if (!checkoutParams || !message.trim()) return
     const mine = actionGeneration.current
+    // Only a named branch can tell a later checkout from this one; a detached
+    // revision cannot, so an edit made meanwhile is cleared with the submitted message.
+    const branch = commitBranch.current
+    const keepEdit = branch !== undefined && branch !== DETACHED_HEAD
+    const place = commitPlace.current
+    keptCommitEdit.current = false
     void runAction('commit', async () => {
       // Review shows untracked files, so committing what it shows includes them.
       const result = await props.transport.request('workspace.commit', {
@@ -333,7 +358,9 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
       }
       if (actionGeneration.current === mine) {
         untouchedDraft.current = false
-        setCommitMessage((current) => (current === message ? '' : current))
+        const keep = keepEdit && commitPlace.current === place
+        keptCommitEdit.current = keep && commitMessageNow.current !== message
+        setCommitMessage((current) => (keep && current !== message ? current : ''))
         setLastCommitMessage(message)
         setComposer(undefined)
       }
@@ -413,6 +440,14 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
   useEffect(() => {
     observeCommitBranch(props.branch)
   }, [props.projectPath, threadId, props.branch, observeCommitBranch])
+
+  // A starting chat and New chat share the project checkout, and so the reset
+  // above; the chat a commit ran in is told apart by its own id.
+  useEffect(() => {
+    if (commitChat.current === props.threadId) return
+    commitChat.current = props.threadId
+    leaveCommitPlace()
+  }, [props.threadId, leaveCommitPlace])
 
   const refreshAfterChange = useCallback(() => void refresh(), [refresh])
   const followTurn = useCallback(() => readDiff(true), [readDiff])
