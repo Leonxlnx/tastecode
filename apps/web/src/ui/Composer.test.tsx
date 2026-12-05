@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { Profiler, type ComponentProps } from 'react'
 import { rememberedChipTokens, resetRememberedChipTokens } from '../composer-chip-memory.js'
 import { emptyThread, reduce } from '../thread-store.js'
 import type { Transport } from '../transport.js'
@@ -1731,21 +1730,31 @@ describe('Composer prompts', () => {
   })
 
   it('does not render an open menu again for the select event after an edit', async () => {
-    const commits = vi.fn()
-    const Counted = (props: ComponentProps<typeof Composer>) => (
-      <Profiler id="composer" onRender={commits}>
-        <Composer {...props} />
-      </Profiler>
-    )
-    renderComposer(vi.fn(), { transport: populatedResourceTransport() }, Counted)
+    // The context meter renders with the composer and reads the total each time.
+    let renders = 0
+    const usage = {
+      inputTokens: 12_000,
+      cachedInputTokens: 0,
+      outputTokens: 3_000,
+      reasoningTokens: 0,
+      contextWindow: 100_000,
+      get totalTokens() {
+        renders += 1
+        return 15_000
+      },
+    }
+    renderComposer(vi.fn(), { transport: populatedResourceTransport(), usage })
+    await screen.findByRole('img', { name: /context tokens used/ })
     const composer = screen.getByPlaceholderText<HTMLTextAreaElement>('Do anything')
     fireEvent.change(composer, { target: { value: 'use $', selectionStart: 5 } })
     await screen.findByRole('option', { name: /Airtable CLI/ })
 
+    renders = 0
     fireEvent.change(composer, { target: { value: 'use $ai', selectionStart: 7 } })
-    commits.mockClear()
+    expect(renders).toBeGreaterThan(0)
+    renders = 0
     fireEvent.select(composer)
-    expect(commits).not.toHaveBeenCalled()
+    expect(renders).toBe(0)
 
     // A caret that moves out of the token still closes the menu.
     composer.setSelectionRange(1, 1)
