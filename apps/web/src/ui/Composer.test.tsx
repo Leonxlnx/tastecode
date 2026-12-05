@@ -1935,6 +1935,42 @@ describe('Composer prompts', () => {
     expect(onSend).toHaveBeenCalledWith('echo $HOME', [])
   })
 
+  it('does not render an open menu again for the select event after an edit', async () => {
+    // The context meter renders with the composer and reads the total each time.
+    let renders = 0
+    const usage = {
+      inputTokens: 12_000,
+      cachedInputTokens: 0,
+      outputTokens: 3_000,
+      reasoningTokens: 0,
+      contextWindow: 100_000,
+      get totalTokens() {
+        renders += 1
+        return 15_000
+      },
+    }
+    renderComposer(vi.fn(), { transport: populatedResourceTransport(), usage })
+    await screen.findByRole('img', { name: /context tokens used/ })
+    const composer = screen.getByPlaceholderText<HTMLTextAreaElement>('Do anything')
+    fireEvent.change(composer, { target: { value: 'use $', selectionStart: 5 } })
+    await screen.findByRole('option', { name: /Airtable CLI/ })
+
+    renders = 0
+    fireEvent.change(composer, { target: { value: 'use $ai', selectionStart: 7 } })
+    expect(renders).toBeGreaterThan(0)
+    renders = 0
+    fireEvent.select(composer)
+    expect(renders).toBe(0)
+
+    // A caret that moves out of the token still closes the menu.
+    composer.setSelectionRange(1, 1)
+    fireEvent.select(composer)
+    expect(composer.getAttribute('aria-expanded')).toBe('false')
+    composer.setSelectionRange(7, 7)
+    fireEvent.select(composer)
+    expect(await screen.findByRole('option', { name: /Airtable CLI/ })).toBeTruthy()
+  })
+
   it('opens the resource picker from slash and invokes the selected skill canonically', async () => {
     const onSend = vi.fn()
     renderComposer(onSend, { transport: populatedResourceTransport() })
@@ -3801,6 +3837,51 @@ describe('browser annotation drafts', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit $cook this' }))
     const area = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' })
     await waitFor(() => expect(area.value).toBe('$cook this'))
+  })
+
+  it('reads queued comments once while typing in an open menu', async () => {
+    // Distinct comments so each queued row has its own labels.
+    const pins = Array.from({ length: 20 }, (_, index) => ({
+      ...comment(),
+      comment: `Make item ${index} smaller`,
+      image: `/images/${index}-pasted-image.png`,
+    }))
+    const queuedTurns = pins.map((pin, index) => ({
+      id: `q${index}`,
+      text: `Look at ${browserCommentBlock(pin)}`,
+      attachments: index % 2 === 0 ? [pin.image] : [],
+      createdAt: index,
+    }))
+    const view = renderComposer(vi.fn(), {
+      queuedTurns,
+      transport: populatedResourceTransport(),
+    })
+    const area = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' })
+    fireEvent.change(area, { target: { value: '$', selectionStart: 1 } })
+    await screen.findByRole('option', { name: /Airtable CLI/ })
+
+    const parse = vi.spyOn(JSON, 'parse')
+    for (const query of ['$a', '$ai', '$air', '$ai', '$a', '$', '$o', '$of', '$off', '$o']) {
+      fireEvent.change(area, { target: { value: query, selectionStart: query.length } })
+    }
+    // Each comment block decodes its fields as JSON strings; layout parses objects.
+    const fieldDecodes = parse.mock.calls.filter(([value]) => value.startsWith('"'))
+    parse.mockRestore()
+    expect(fieldDecodes).toHaveLength(0)
+
+    expect(screen.getByRole('button', { name: `Edit Look at ${pins[3]!.comment}` })).toBeTruthy()
+    expect(
+      screen.getByRole('button', { name: `Remove Look at ${pins[19]!.comment} from queue` }),
+    ).toBeTruthy()
+    expect(screen.getAllByTitle(`Look at ${pins[0]!.comment}`)).toHaveLength(1)
+
+    // An edited queued prompt arrives as a new entry and reads its new text.
+    const edited = { ...queuedTurns[3]!, text: `Rather ${browserCommentBlock(pins[5]!)}` }
+    view.rerenderComposer({
+      queuedTurns: queuedTurns.map((turn, index) => (index === 3 ? edited : turn)),
+    })
+    expect(screen.getByRole('button', { name: `Edit Rather ${pins[5]!.comment}` })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: `Edit Look at ${pins[3]!.comment}` })).toBeNull()
   })
 
   it('brings a queued comment back as a chip with its screenshot', async () => {

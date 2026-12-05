@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
@@ -128,6 +129,69 @@ it.each(['true', 'false'])('matches individual patches with core.quotePath=%s', 
   expect(result.find((f) => f.value.path === 'image')?.patch).toContain('GIT binary patch')
 })
 
+it.each(['combined', 'individual'])(
+  'leaves binary payloads out of the read-only workspace Review (%s patch)',
+  async (reader) => {
+    const asset = (seed: number) => {
+      const bytes = randomBytes(1024 * 1024)
+      bytes[0] = 0
+      bytes[1] = seed
+      return bytes
+    }
+    write('asset.bin', asset(1))
+    write('removed.bin', asset(2))
+    git(['add', '.'])
+    git(['commit', '-qm', 'binary assets'])
+    write('asset.bin', asset(3))
+    write('added.bin', asset(4))
+    rmSync(path.join(repo, 'removed.bin'))
+    write('original.txt', original.replace('line 4\n', 'edited line 4\n'))
+
+    let stdout = 0
+    const counted =
+      (runGit: (cwd: string, args: string[]) => Promise<string>) =>
+      async (cwd: string, args: string[]) => {
+        const output = await runGit(cwd, args)
+        stdout += output.length
+        return output
+      }
+    const bulk = patches.readReviewPatches
+    const single = patches.readFilePatch
+    vi.spyOn(patches, 'readReviewPatches').mockImplementation((runGit, ...args) =>
+      reader === 'combined' ? bulk(counted(runGit), ...args) : Promise.resolve(new Map()),
+    )
+    vi.spyOn(patches, 'readFilePatch').mockImplementation((runGit, ...args) =>
+      single(counted(runGit), ...args),
+    )
+
+    const diff = await readWorkspaceDiff(repo)
+    expect(stdout).toBeLessThan(4096)
+    vi.restoreAllMocks()
+
+    // A session can reject these files, so it still reads the payload that restores them.
+    const base = git(['rev-parse', 'HEAD'])
+    const { commit } = await takeSnapshot(repo)
+    const session = await parseReviewFiles(
+      repo,
+      diff.threadId,
+      { diffDecisions: () => new Map() },
+      base,
+      commit,
+    )
+    expect(diff.files).toEqual(session.map((file) => file.value))
+    expect(diff.files.map(({ path, status, binary }) => [path, status, binary])).toEqual([
+      ['added.bin', 'added', true],
+      ['asset.bin', 'modified', true],
+      ['original.txt', 'modified', false],
+      ['removed.bin', 'deleted', true],
+    ])
+    for (const file of session.filter((entry) => entry.value.binary)) {
+      expect(file.value.hunks).toEqual([])
+      expect(file.patch).toContain('GIT binary patch')
+    }
+  },
+)
+
 // Tree objects can contain names and modes that Windows cannot check out.
 it('matches mode-only, quoted, symbolic link and submodule entries in real Git trees', async () => {
   git(['config', 'diff.submodule', 'log'])
@@ -184,7 +248,7 @@ it('reads 200 modified files with a single patch process', async () => {
       .filter(({ event, sid }) => event === 'start' && !sid.includes('/'))
       .map(({ argv }) => argv ?? [])
   const patchCount = (starts: string[][]) =>
-    starts.filter((args) => args.includes('diff') && args.includes('--binary')).length
+    starts.filter((args) => args.includes('diff') && args.includes('--no-ext-diff')).length
   vi.spyOn(patches, 'readReviewPatches').mockResolvedValueOnce(new Map())
   const oldStart = performance.now()
   const before = await readWorkspaceDiff(repo)
