@@ -3217,7 +3217,7 @@ describe('history replay', () => {
   })
 
   describe('older history pages', () => {
-    function appendTurn(store: Store, threadId: string, index: number, done = true): void {
+    function turnEvents(threadId: string, index: number, done = true): DomainEvent[] {
       const turnId = `turn-${index}`
       const reply = {
         id: `reply-${index}`,
@@ -3228,18 +3228,23 @@ describe('history replay', () => {
         text: '',
         createdAt: index,
       }
-      store.append(threadId, {
-        type: 'turn.started',
-        turn: { id: turnId, threadId, status: 'running', createdAt: index },
-      })
-      store.append(threadId, { type: 'item.started', item: reply })
-      store.append(threadId, { type: 'item.delta', turnId, itemId: reply.id, textDelta: 'Hel' })
-      if (!done) return
-      store.append(threadId, {
-        type: 'item.completed',
-        item: { ...reply, status: 'completed', text: 'Hello' },
-      })
-      store.append(threadId, { type: 'turn.completed', turnId, status: 'completed' })
+      const started: DomainEvent[] = [
+        {
+          type: 'turn.started',
+          turn: { id: turnId, threadId, status: 'running', createdAt: index },
+        },
+        { type: 'item.started', item: reply },
+        { type: 'item.delta', turnId, itemId: reply.id, textDelta: 'Hel' },
+      ]
+      if (!done) return started
+      return [
+        ...started,
+        { type: 'item.completed', item: { ...reply, status: 'completed', text: 'Hello' } },
+        { type: 'turn.completed', turnId, status: 'completed' },
+      ]
+    }
+    function appendTurn(store: Store, threadId: string, index: number, done = true): void {
+      for (const event of turnEvents(threadId, index, done)) store.append(threadId, event)
     }
     const turnIds = (events: Array<{ event: DomainEvent }>) =>
       events.flatMap(({ event }) => (event.type === 'turn.started' ? [event.turn.id] : []))
@@ -3338,7 +3343,13 @@ describe('history replay', () => {
         const first = new Store(database)
         const { orchestrator: writer } = harness(undefined, first)
         const thread = await writer.startThread('codex', '/repo')
-        for (let index = 0; index < 150; index += 1) appendTurn(first, thread.id, index)
+        // One commit for the 750 seed rows, as a provider event window is written: on a
+        // Windows runner disk 750 single-row commits alone could outlast the test timeout.
+        first.appendBatchWithSerializedEvents(
+          Array.from({ length: 150 }, (_, index) => turnEvents(thread.id, index)).flatMap(
+            (events) => events.map((event) => ({ threadId: thread.id, event })),
+          ),
+        )
         await writer.disposeAll()
         first.close()
         const raw = new DatabaseSync(database)
@@ -3356,9 +3367,13 @@ describe('history replay', () => {
         const { orchestrator } = harness(undefined, store)
         expect(store.historyIndexed(thread.id)).toBe(false)
         const history = vi.spyOn(store, 'history')
-        await orchestrator.historyPage(thread.id, { turnLimit: 10 })
+        const opened = await orchestrator.historyPage(thread.id, { turnLimit: 10 })
         expect(history).toHaveBeenCalledTimes(1)
         expect(store.historyIndexed(thread.id)).toBe(true)
+        expect(turnIds(opened.events)).toEqual([
+          ...Array.from({ length: 9 }, (_, index) => `turn-${141 + index}`),
+          'elsewhere',
+        ])
 
         appendTurn(store, thread.id, 150)
         history.mockClear()
