@@ -73,8 +73,11 @@ export class ProviderHistory {
   #ownTurns = new Map<string, { at: number; fingerprint?: string }>()
   /** Live sessions no listing had, each of which asked for one refresh. */
   #unlistedLive = new Set<string>()
-  /** A fingerprint change or the end of a run can require a read at the same listed revision. */
-  #liveReads = new Map<string, { retry: boolean }>()
+  /**
+   * A fingerprint change or the end of a run can require a read at the same listed revision.
+   * `grown`: asked for by a run that goes on, whose clients were told to read it.
+   */
+  #liveReads = new Map<string, { retry: boolean; grown?: true }>()
   #polling: Promise<string[]> | undefined
 
   constructor(
@@ -86,6 +89,11 @@ export class ProviderHistory {
       worksInBackground?(threadId: string): boolean
       canImport?(): boolean
       changed(threadIds: string[]): void
+      /**
+       * Chats running elsewhere whose sessions saved more. Nothing is read for them until
+       * a client opens one (a history read loads it) or the run ends.
+       */
+      grew?(threadIds: string[]): void
       log(message: string): void
       accountHome?(threadId: string): string | undefined
     },
@@ -167,7 +175,8 @@ export class ProviderHistory {
 
   /**
    * Asks each source which of its sessions run outside TasteCode now, and reads
-   * the transcripts of those that started, grew or ended since the last poll.
+   * the transcripts of those that started or ended since the last poll. One that
+   * grew is read when it is next loaded, as opening it does.
    * Resolves the chats whose running state or history changed.
    */
   pollLive(): Promise<string[]> {
@@ -232,11 +241,21 @@ export class ProviderHistory {
     }
     const changed = new Set<string>()
     const reread = new Set<string>()
+    const grown: string[] = []
     for (const [threadId, fingerprint] of next) {
       const before = this.#elsewhere.get(threadId)
       if (before === fingerprint) continue
-      if (before === undefined) changed.add(threadId)
-      reread.add(threadId)
+      if (before === undefined) {
+        changed.add(threadId)
+        reread.add(threadId)
+        continue
+      }
+      // Still running: a whole read every few seconds is wasted on a chat nobody has open.
+      this.#liveReads.set(threadId, {
+        retry: this.#liveReads.get(threadId)?.retry ?? false,
+        grown: true,
+      })
+      grown.push(threadId)
     }
     for (const threadId of this.#elsewhere.keys()) {
       if (next.has(threadId)) continue
@@ -260,6 +279,8 @@ export class ProviderHistory {
       }
     }
     if (unlisted) void this.refresh()
+    const unread = grown.filter((threadId) => !changed.has(threadId))
+    if (unread.length && !this.#closed) this.hooks.grew?.(unread)
     return [...changed]
   }
 
@@ -706,10 +727,11 @@ export class ProviderHistory {
     const provider = entry.provider
     const source = this.sources.find((source) => source.provider === provider)
     if (!source) return false
+    let behind = false
     const reading = (async () => {
       let changed = false
       while (entry && this.#needsRead(entry)) {
-        const current = entry
+        const current: Imported = entry
         const request = this.#liveReads.get(threadId)
         const markLoaded = () => {
           current.loadedRevision = current.session.revision
@@ -805,10 +827,22 @@ export class ProviderHistory {
           this.hooks.changed([threadId, duplicateId])
         }
         entry = this.#byThread.get(threadId)
+        // A run elsewhere can save more during every read slower than the poll gap. The
+        // poll that saw it told the clients, but a read of theirs may have joined this
+        // pass, which can predate that write: they are told again once it is done.
+        if (
+          entry === current &&
+          current.loadedRevision === current.session.revision &&
+          this.#liveReads.get(threadId)?.grown
+        ) {
+          behind = true
+          break
+        }
       }
       return changed
     })().finally(() => {
       this.#reading.delete(threadId)
+      if (behind && !this.#closed) this.hooks.grew?.([threadId])
     })
     this.#reading.set(threadId, reading)
     return reading

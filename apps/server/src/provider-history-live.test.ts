@@ -89,6 +89,7 @@ function setup() {
     isBusy: vi.fn(() => false),
     worksInBackground: vi.fn(() => false),
     changed: vi.fn(),
+    grew: vi.fn(),
     log: vi.fn(),
   }
   const history = new ProviderHistory(store, [{ provider: 'claude-code', history: source }], hooks)
@@ -125,8 +126,8 @@ describe('a chat running outside TasteCode', () => {
     ).toBe(false)
   })
 
-  it('reads the transcript again as it grows, and its end once the turn is over', async () => {
-    const { history, source, setLive, save } = setup()
+  it('reads the transcript again as it grows when opened, and its end once the turn is over', async () => {
+    const { history, source, hooks, setLive, save } = setup()
     await history.refresh()
     setLive([{ id: 'native', fingerprint: 'a' }])
     await history.pollLive()
@@ -136,16 +137,125 @@ describe('a chat running outside TasteCode', () => {
     expect(await history.pollLive()).toEqual([])
     expect(vi.mocked(source.read).mock.calls.length).toBe(reads)
 
+    // Saved more: announced, and read when the chat is opened.
     save(transcript('Working on it, more', 'interrupted'))
     setLive([{ id: 'native', fingerprint: 'b' }])
-    expect(await history.pollLive()).toEqual([id])
+    expect(await history.pollLive()).toEqual([])
+    expect(hooks.grew).toHaveBeenLastCalledWith([id])
+    expect(vi.mocked(source.read).mock.calls.length).toBe(reads)
+    expect(await history.load(id)).toBe(true)
     expect(vi.mocked(source.read).mock.calls.length).toBe(reads + 1)
+    // A read no poll landed on tells no one again.
+    expect(hooks.grew).toHaveBeenCalledTimes(1)
+    expect(history.openTurn(id)).toBeDefined()
 
     save(transcript('Done', 'completed'))
     setLive([])
     expect(await history.pollLive()).toEqual([id])
     expect(history.runningElsewhere(id)).toBe(false)
     expect(history.openTurn(id)).toBeUndefined()
+    expect(ends().at(-1)).toBe('completed')
+    expect(hooks.grew).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads a running chat nobody opens once when it starts and once when it ends', async () => {
+    const { history, source, hooks, setLive, save } = setup()
+    await history.refresh()
+    for (let poll = 0; poll < 20; poll += 1) {
+      setLive([{ id: 'native', fingerprint: String(poll) }])
+      await history.pollLive()
+    }
+    expect(history.runningElsewhere(id)).toBe(true)
+    expect(source.read).toHaveBeenCalledTimes(1)
+    expect(hooks.grew).toHaveBeenCalledTimes(19)
+    save(transcript('Done', 'completed'))
+    setLive([])
+    expect(await history.pollLive()).toEqual([id])
+    expect(source.read).toHaveBeenCalledTimes(2)
+    expect(ends().at(-1)).toBe('completed')
+  })
+
+  it('answers a read of a running chat after one pass while its session keeps growing', async () => {
+    const { history, source, setLive } = setup()
+    await history.refresh()
+    setLive([{ id: 'native', fingerprint: 'a' }])
+    await history.pollLive()
+    setLive([{ id: 'native', fingerprint: 'b' }])
+    await history.pollLive()
+    const reads = vi.mocked(source.read).mock.calls.length
+    // Each read takes longer than the poll gap, and the CLI saves more meanwhile.
+    let writes = 0
+    vi.mocked(source.read).mockImplementation(async () => {
+      if (writes < 5) {
+        writes += 1
+        setLive([{ id: 'native', fingerprint: `w${writes}` }])
+        await history.pollLive()
+      }
+      return transcript(`Working on it, part ${writes}`, 'interrupted')
+    })
+    expect(await history.load(id)).toBe(true)
+    expect(source.read).toHaveBeenCalledTimes(reads + 1)
+    // What was saved meanwhile is read at the next read.
+    expect(await history.load(id)).toBe(true)
+    expect(source.read).toHaveBeenCalledTimes(reads + 2)
+    expect(history.runningElsewhere(id)).toBe(true)
+  })
+
+  it('tells the clients again after a read that a poll saw the session grow during', async () => {
+    const { history, source, hooks, setLive, save } = setup()
+    await history.refresh()
+    setLive([{ id: 'native', fingerprint: 'a' }])
+    await history.pollLive()
+    setLive([{ id: 'native', fingerprint: 'b' }])
+    await history.pollLive()
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    vi.mocked(source.read).mockImplementationOnce(async () => {
+      await held
+      return transcript('Working on it, before the write', 'interrupted')
+    })
+    const loading = history.load(id)
+    // The CLI saves more while the read is in flight; the poll tells the clients,
+    // and a client's read joins the one in flight.
+    save(transcript('Working on it, after the write', 'interrupted'))
+    hooks.grew.mockClear()
+    setLive([{ id: 'native', fingerprint: 'c' }])
+    await history.pollLive()
+    expect(hooks.grew).toHaveBeenCalledTimes(1)
+    const joined = history.load(id)
+    release()
+    expect(await loading).toBe(true)
+    expect(await joined).toBe(true)
+    // That answer can predate the write, so the clients are told once more.
+    expect(hooks.grew).toHaveBeenCalledTimes(2)
+    expect(hooks.grew).toHaveBeenLastCalledWith([id])
+    const reads = vi.mocked(source.read).mock.calls.length
+    expect(await history.load(id)).toBe(true)
+    expect(source.read).toHaveBeenCalledTimes(reads + 1)
+    expect(await history.load(id)).toBe(false)
+    expect(source.read).toHaveBeenCalledTimes(reads + 1)
+  })
+
+  it('reads the end of a run that ended during a read in the same load', async () => {
+    const { history, source, setLive, save } = setup()
+    await history.refresh()
+    setLive([{ id: 'native', fingerprint: 'a' }])
+    await history.pollLive()
+    setLive([{ id: 'native', fingerprint: 'b' }])
+    await history.pollLive()
+    const reads = vi.mocked(source.read).mock.calls.length
+    let polling: Promise<string[]> | undefined
+    vi.mocked(source.read).mockImplementationOnce(async () => {
+      // The run ends while this read is in flight.
+      save(transcript('Done', 'completed'))
+      setLive([])
+      polling = history.pollLive()
+      await vi.waitFor(() => expect(history.runningElsewhere(id)).toBe(false))
+      return transcript('Working on it, more', 'interrupted')
+    })
+    expect(await history.load(id)).toBe(true)
+    expect(await polling).toEqual([id])
+    expect(source.read).toHaveBeenCalledTimes(reads + 2)
     expect(ends().at(-1)).toBe('completed')
   })
 
