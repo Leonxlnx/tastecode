@@ -121,11 +121,15 @@ export class RendererErrorBoundary extends Component<Props, State> {
         if (active !== document.body && !(active instanceof HTMLButtonElement && active.disabled))
           return
         const list = this.#agentList.current
-        list?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus() ??
+        const row = list?.querySelector<HTMLButtonElement>('button:not(:disabled)')
+        if (row) {
+          row.focus()
+        } else {
           list
             ?.closest('section')
             ?.querySelector<HTMLButtonElement>('button:not(:disabled)')
             ?.focus()
+        }
       }),
     )
   }

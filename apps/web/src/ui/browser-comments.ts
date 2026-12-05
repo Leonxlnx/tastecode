@@ -106,7 +106,7 @@ export function browserCommentElementLabel(selector: string): string {
 export function browserChipLabel(comment: string): string {
   comment = comment
     // Format characters could end the chip, except the ones that shape the words themselves.
-    .replace(/(?![‌‍\u{E0020}-\u{E007F}])[\p{Cc}\p{Cf}]/gu, ' ')
+    .replace(/(?!\u200C|\u200D|[\u{E0020}-\u{E007F}])[\p{Cc}\p{Cf}]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
   if (comment.length <= CHIP_LABEL_LIMIT) return comment

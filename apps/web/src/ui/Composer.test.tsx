@@ -2907,6 +2907,76 @@ describe('Composer height', () => {
     expect(layoutReads).toBe(readsAfterSend + 2)
   })
 
+  it('keeps a capped box still while backspacing in a long paste', async () => {
+    renderComposer(vi.fn())
+    const composer = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    let contentHeight = 200_020
+    let layoutReads = 0
+    Object.defineProperty(composer, 'offsetHeight', {
+      configurable: true,
+      get: () => {
+        layoutReads += 1
+        // A new chat's box rests 66px tall.
+        return Number.parseInt(composer.style.height, 10) || 66
+      },
+    })
+    Object.defineProperty(composer, 'scrollHeight', {
+      configurable: true,
+      get: () => {
+        layoutReads += 1
+        return contentHeight
+      },
+    })
+    const backspace = (value: string) =>
+      fireEvent.input(composer, { target: { value }, inputType: 'deleteContentBackward' })
+
+    let value = `${'log line\n'.repeat(10_000)}${'x'.repeat(80)}`
+    fireEvent.change(composer, { target: { value } })
+    await waitFor(() => expect(composer.style.height).toBe('242px'))
+    const readsAtCap = layoutReads
+    // Every line is 20px, so 10,000 hard line breaks stay over the cap whatever is deleted here.
+    for (let key = 0; key < 50; key += 1) {
+      value = value.slice(0, -1)
+      backspace(value)
+    }
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+    expect(layoutReads).toBe(readsAtCap)
+    expect(composer.value).toBe(value)
+    expect(composer.style.height).toBe('242px')
+    expect(composer.style.overflowY).toBe('auto')
+
+    // Deleting the whole paste lets the box shrink.
+    contentHeight = 66
+    backspace('One line')
+    await waitFor(() => expect(composer.style.height).toBe('66px'))
+    expect(composer.style.overflowY).toBe('hidden')
+
+    contentHeight = 420
+    fireEvent.change(composer, { target: { value: 'line\n'.repeat(20) } })
+    await waitFor(() => expect(composer.style.height).toBe('242px'))
+    // Twelve lines are 260px: still over the cap, still not measured.
+    const readsAtTwelveLines = layoutReads
+    contentHeight = 260
+    backspace('line\n'.repeat(11))
+    expect(layoutReads).toBe(readsAtTwelveLines)
+    // Eleven lines are 240px and could fit: measured, and the box comes off the cap.
+    contentHeight = 240
+    backspace(`${'line\n'.repeat(10)}line`)
+    await waitFor(() => expect(composer.style.height).toBe('240px'))
+    expect(composer.style.overflowY).toBe('hidden')
+    expect(layoutReads).toBeGreaterThan(readsAtTwelveLines)
+
+    // A backspace before the paste's height lands keeps that pending height.
+    contentHeight = 200_020
+    value = 'log line\n'.repeat(10_000)
+    fireEvent.change(composer, { target: { value } })
+    const readsAfterPaste = layoutReads
+    backspace(value.slice(0, -1))
+    expect(layoutReads).toBe(readsAfterPaste)
+    await waitFor(() => expect(composer.style.height).toBe('242px'))
+    expect(composer.style.overflowY).toBe('auto')
+  })
+
   it('keeps a one-line box whose text fits without the height: auto measurement', async () => {
     renderComposer(vi.fn())
     const composer = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement

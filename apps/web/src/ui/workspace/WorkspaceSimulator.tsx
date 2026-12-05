@@ -1308,6 +1308,10 @@ function SimulatorStage(props: {
     }
   }, [releasePressedKeys])
 
+  // Set while the stage waits for the ticket it asked for on show or renewal. The ticket it
+  // kept while hidden is not streamed with: the fresh one would start the client again.
+  const awaitingAccess = useRef(false)
+
   // Mint/renew authenticated proxy ticket when active.
   useEffect(() => {
     if (!active) return
@@ -1318,17 +1322,20 @@ function SimulatorStage(props: {
         .request('simulator.hubAccess', {})
         .then((next) => {
           if (cancelled) return
+          awaitingAccess.current = false
           setAccess(next)
           const renewInMs = Math.max(30_000, next.expiresAt - Date.now() - 60_000)
           renewTimer = setTimeout(fetchAccess, renewInMs)
         })
         .catch((cause: unknown) => {
           if (!cancelled) {
+            awaitingAccess.current = false
             setStatus('error')
             setStatusDetail(errorMessage(cause))
           }
         })
     }
+    awaitingAccess.current = true
     fetchAccess()
     return () => {
       cancelled = true
@@ -1394,6 +1401,8 @@ function SimulatorStage(props: {
     setStatusDetail(undefined)
     setMjpegUrl(null)
     setInputConnected(false)
+    // The answer changes `access` and runs this effect again.
+    if (awaitingAccess.current) return
 
     const client = createSimulatorStreamClient(
       { platform: device.platform, deviceId: device.id, access },
