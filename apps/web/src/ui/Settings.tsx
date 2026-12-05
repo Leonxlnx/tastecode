@@ -54,7 +54,6 @@ import type {
 import { z } from 'zod'
 import {
   IconChartBar as BarChart3,
-  IconChevronDown as ChevronDown,
   IconCircleMinus as CircleMinus,
   IconCirclePlus as CirclePlus,
   IconArrowLeft as ArrowLeft,
@@ -195,7 +194,6 @@ import {
   writeAppHaptics,
 } from '../haptics.js'
 import { AppSelect, type AppSelectOption } from './AppSelect.js'
-import { Menu, MenuItem } from './Menu.js'
 import { AccountEmail } from './AccountEmail.js'
 import {
   AccountName,
@@ -215,7 +213,6 @@ import {
 } from '../provider-accounts-state.js'
 import { accountSourceKey } from '../account-models.js'
 import { sameAccount } from '../usage-summary-state.js'
-import { ProviderIcon } from './ProviderIcon.js'
 import { McpSettings } from './McpSettings.js'
 import { groupModelsBySource } from './model-selector-utils.js'
 import { ImportSettings } from './ImportSettings.js'
