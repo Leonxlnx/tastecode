@@ -4219,6 +4219,39 @@ describe('Composer Enter while Send is loading', () => {
     expect(send.mock.calls[1]).toEqual(['', ['/work/later.txt']])
   })
 
+  it.each([
+    { availability: 'ready', saving: true },
+    { availability: 'loading', saving: true },
+    { availability: 'loading', saving: false },
+  ] as const)(
+    'drops a pending Enter once the words change, even when undone (%j)',
+    async ({ availability, saving }) => {
+      let finish: ((picked: { path: string; name: string }) => void) | undefined
+      const send = vi.fn()
+      const view = renderComposer(send, { sendAvailability: availability })
+      const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+      fireEvent.change(area, { target: { value: 'A' } })
+      if (saving) {
+        bridge.savePastedFile.mockReturnValueOnce(
+          new Promise((resolve) => {
+            finish = resolve
+          }),
+        )
+        fireEvent.paste(area, { clipboardData: { files: [new File(['notes'], 'pending.txt')] } })
+      }
+      fireEvent.keyDown(area, { key: 'Enter' })
+      fireEvent.change(area, { target: { value: 'B' } })
+      fireEvent.change(area, { target: { value: 'A' } })
+      view.rerenderComposer({ sendAvailability: 'ready' })
+      if (saving)
+        await act(async () => finish?.({ path: '/saved/pending.txt', name: 'pending.txt' }))
+      expect(send).not.toHaveBeenCalled()
+      expect(area.value).toBe('A')
+      fireEvent.keyDown(area, { key: 'Enter' })
+      expect(send.mock.calls).toEqual([['A', saving ? ['/saved/pending.txt'] : []]])
+    },
+  )
+
   it('sends the words once Send is ready', () => {
     const onSend = vi.fn()
     const view = renderComposer(onSend, { sendAvailability: 'loading' })

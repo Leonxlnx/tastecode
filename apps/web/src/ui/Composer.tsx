@@ -1562,6 +1562,9 @@ function ComposerComponent(props: {
   growRef.current = grow
 
   const updateText = (value: string, syncArea = true, notify = true) => {
+    // A held Enter stands for the words it was pressed on. Once they change it
+    // is gone, even if an undo brings the same words back.
+    if (value !== textRef.current) heldSubmit.current = undefined
     textRef.current = value
     if (value === '') {
       recalledPrompt.current = undefined
