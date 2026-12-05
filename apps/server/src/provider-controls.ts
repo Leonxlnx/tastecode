@@ -400,6 +400,9 @@ function failedLimits(provider: ProviderId, failure: LimitFailure): ProviderLimi
   }
 }
 
+/** How long a replaced control process may keep serving the reads still running on it. */
+const RETIRED_PROCESS_STOP_MS = 30_000
+
 /** Failed reads wait 5, 10 and 20 minutes, then every 30 minutes. */
 const LIMIT_RETRY_MIN_MS = 5 * 60_000
 const LIMIT_RETRY_MAX_MS = 30 * 60_000
@@ -771,6 +774,14 @@ export class ProviderControls {
     }
     shared.retired = true
     if (shared.users === 0) void this.#stop(shared).catch(() => undefined)
+    else {
+      // A read that never answers would keep the replaced process alive for good.
+      const timer = setTimeout(
+        () => void this.#stop(shared).catch(() => undefined),
+        RETIRED_PROCESS_STOP_MS,
+      )
+      timer.unref?.()
+    }
   }
 
   /**

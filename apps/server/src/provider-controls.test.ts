@@ -695,6 +695,28 @@ describe('shared control lifetime', () => {
     expect(createCodex).toHaveBeenCalledTimes(2)
   })
 
+  it('stops a replaced process whose read never answers after a while', async () => {
+    const first = new FakeCodex()
+    first.listModels.mockReturnValueOnce(new Promise<Model[]>(() => {}))
+    const second = new FakeCodex()
+    const created = [first, second]
+    const createCodex = vi.fn(() => created.shift()!)
+    const { registry, codex } = setup({ createCodex })
+    void codex.listModels!().catch(() => undefined)
+    await flush()
+    expect(first.listModels).toHaveBeenCalledOnce()
+
+    registry.providerMcpChanged('codex', '/project')
+    await vi.advanceTimersByTimeAsync(29_000)
+    expect(first.dispose).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(first.dispose).toHaveBeenCalledOnce()
+    // The fresh process is unaffected.
+    await codex.account()
+    expect(second.account).toHaveBeenCalledOnce()
+    expect(second.dispose).not.toHaveBeenCalled()
+  })
+
   it('fails a sign-in still starting when an MCP change retires its process, so the next one starts fresh', async () => {
     const first = new FakeCodex()
     const started = deferred<{ loginId: string; authUrl: string }>()
