@@ -1,3 +1,8 @@
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   DomainEvent,
@@ -69,7 +74,12 @@ function setup() {
     read: vi.fn(async () => saved),
     live: vi.fn(async () => live),
   }
-  const hooks = { isBusy: vi.fn(() => false), changed: vi.fn(), log: vi.fn() }
+  const hooks = {
+    isBusy: vi.fn(() => false),
+    worksInBackground: vi.fn(() => false),
+    changed: vi.fn(),
+    log: vi.fn(),
+  }
   const history = new ProviderHistory(store, [{ provider: 'claude-code', history: source }], hooks)
   histories.push(history)
   return {
@@ -159,6 +169,87 @@ describe('a chat running outside TasteCode', () => {
     expect(history.runningElsewhere(id)).toBe(false)
   })
 
+  it('is no outside run once TasteCode stopped its own turn, until the session changes', async () => {
+    const { history, hooks, setLive } = setup()
+    await history.refresh()
+    // TasteCode runs a turn; the provider saves it as under way and never saves its end.
+    hooks.isBusy.mockReturnValue(true)
+    setLive([{ id: 'native', fingerprint: 'a' }])
+    await history.pollLive()
+    // Stopped in TasteCode: the session still looks the same.
+    hooks.isBusy.mockReturnValue(false)
+    expect(await history.pollLive()).toEqual([])
+    expect(history.runningElsewhere(id)).toBe(false)
+    expect(await history.pollLive()).toEqual([])
+    expect(history.runningElsewhere(id)).toBe(false)
+
+    // Continued in the provider's own CLI: written by something other than TasteCode.
+    setLive([{ id: 'native', fingerprint: 'b' }])
+    expect(await history.pollLive()).toEqual([id])
+    expect(history.runningElsewhere(id)).toBe(true)
+  })
+
+  it('is no outside run after a turn TasteCode ran between two polls', async () => {
+    const { history, setLive } = setup()
+    await history.refresh()
+    history.ranHere([id])
+    setLive([{ id: 'native', fingerprint: 'a' }])
+    expect(await history.pollLive()).toEqual([])
+    expect(history.runningElsewhere(id)).toBe(false)
+    setLive([{ id: 'native', fingerprint: 'b' }])
+    await history.pollLive()
+    expect(history.runningElsewhere(id)).toBe(true)
+  })
+
+  it('takes the fingerprint TasteCode left only from a report asked after its turn ended', async () => {
+    const { history, source, setLive } = setup()
+    await history.refresh()
+    const early = Promise.withResolvers<ProviderLiveSession[]>()
+    vi.mocked(source.live!).mockReturnValueOnce(early.promise)
+    const polling = history.pollLive()
+    // The turn ends while that report is read; its last write comes after the read.
+    history.ranHere([id])
+    early.resolve([{ id: 'native', fingerprint: 'a' }])
+    await polling
+    setLive([{ id: 'native', fingerprint: 'b' }])
+    await history.pollLive()
+    expect(history.runningElsewhere(id)).toBe(false)
+    setLive([{ id: 'native', fingerprint: 'c' }])
+    await history.pollLive()
+    expect(history.runningElsewhere(id)).toBe(true)
+  })
+
+  it('is no outside run while TasteCode works on in the background after its turn', async () => {
+    const { history, hooks, setLive } = setup()
+    await history.refresh()
+    hooks.worksInBackground.mockReturnValue(true)
+    setLive([{ id: 'native', fingerprint: 'a' }])
+    await history.pollLive()
+    setLive([{ id: 'native', fingerprint: 'b' }])
+    await history.pollLive()
+    expect(history.runningElsewhere(id)).toBe(false)
+    // The work ended where it stood; a later change is someone else's.
+    hooks.worksInBackground.mockReturnValue(false)
+    await history.pollLive()
+    expect(history.runningElsewhere(id)).toBe(false)
+    setLive([{ id: 'native', fingerprint: 'c' }])
+    await history.pollLive()
+    expect(history.runningElsewhere(id)).toBe(true)
+  })
+
+  it('counts the next run as outside once the session TasteCode left stopped running', async () => {
+    const { history, setLive } = setup()
+    await history.refresh()
+    history.ranHere([id])
+    setLive([{ id: 'native', fingerprint: 'a' }])
+    await history.pollLive()
+    setLive([])
+    await history.pollLive()
+    setLive([{ id: 'native', fingerprint: 'a' }])
+    await history.pollLive()
+    expect(history.runningElsewhere(id)).toBe(true)
+  })
+
   it('lists again once for a running session no listing had', async () => {
     const { history, source, setLive } = setup()
     setLive([{ id: 'new', fingerprint: 'a' }])
@@ -205,6 +296,89 @@ describe('OpenCode chats', () => {
     await history.refresh()
     expect(store.thread('external:opencode:ses_a')).toBeUndefined()
     expect(history.hasCopy('opencode-ses_a')).toBe(true)
+  })
+})
+
+describe('a Cursor chat TasteCode ran', () => {
+  const chatId = '00ac17b7-53f0-4a02-bdae-eb25c8ab52af'
+  const threadId = `cursor-${chatId}`
+  let root: string
+  beforeEach(() => {
+    root = mkdtempSync(path.join(tmpdir(), 'cursor-live-'))
+  })
+  afterEach(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
+
+  /** A length-delimited protobuf field. */
+  function field(number: number, bytes: Buffer): Buffer {
+    const varint = (value: number) => {
+      const out: number[] = []
+      while (value >= 0x80) {
+        out.push((value & 0x7f) | 0x80)
+        value = Math.floor(value / 128)
+      }
+      out.push(value)
+      return Buffer.from(out)
+    }
+    return Buffer.concat([varint(number * 8 + 2), varint(bytes.length), bytes])
+  }
+
+  /** The chat's store as cursor-agent writes it, just now. */
+  function save(prompts: string[]) {
+    const directory = path.join(root, 'folderhash', chatId)
+    rmSync(directory, { recursive: true, force: true })
+    mkdirSync(directory, { recursive: true })
+    const db = new DatabaseSync(path.join(directory, 'store.db'))
+    db.exec(
+      'CREATE TABLE blobs (id TEXT PRIMARY KEY, data BLOB); CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);',
+    )
+    const insert = db.prepare('INSERT OR IGNORE INTO blobs VALUES (?, ?)')
+    const messages = [
+      { role: 'user', content: `<user_info>\nWorkspace Path: ${process.cwd()}\n</user_info>` },
+      ...prompts.map((text) => ({
+        role: 'user',
+        content: [{ type: 'text', text: `<user_query>\n${text}\n</user_query>` }],
+      })),
+    ]
+    const ids = messages.map((message) => {
+      const data = Buffer.from(JSON.stringify(message))
+      const hash = createHash('sha256').update(data).digest()
+      insert.run(hash.toString('hex'), data)
+      return hash
+    })
+    const rootBlob = Buffer.concat(ids.map((hash) => field(1, hash)))
+    const rootId = createHash('sha256').update(rootBlob).digest('hex')
+    insert.run(rootId, rootBlob)
+    const meta = { agentId: chatId, latestRootBlobId: rootId, name: 'New Agent', createdAt: 1000 }
+    db.prepare(`INSERT INTO meta VALUES ('0', ?)`).run(
+      Buffer.from(JSON.stringify(meta)).toString('hex'),
+    )
+    db.close()
+  }
+
+  it('is not running in Cursor after the user stopped it before Cursor answered', async () => {
+    store.addThread({ id: threadId, projectPath: process.cwd(), provider: 'cursor', title: 'Mine' })
+    const { createCursorHistorySource } = await import('@harness/adapter-cursor/history')
+    const source = createCursorHistorySource({ root })
+    let busy = true
+    const history = new ProviderHistory(store, [{ provider: 'cursor', history: source }], {
+      isBusy: () => busy,
+      changed: vi.fn(),
+      log: vi.fn(),
+    })
+    histories.push(history)
+    // The turn runs in TasteCode; Cursor has saved the prompt and no reply yet.
+    save(['Fix the footer'])
+    await history.refresh()
+    await history.pollLive()
+    // Stopped: Cursor saves no end for a turn, so its store still shows it under way.
+    busy = false
+    await history.pollLive()
+    expect(history.runningElsewhere(threadId)).toBe(false)
+
+    // Continued in the cursor-agent CLI.
+    save(['Fix the footer', 'And the header'])
+    await history.pollLive()
+    expect(history.runningElsewhere(threadId)).toBe(true)
   })
 })
 

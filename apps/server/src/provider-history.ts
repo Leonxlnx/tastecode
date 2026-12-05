@@ -63,6 +63,13 @@ export class ProviderHistory {
   #elsewhere = new Map<string, string>()
   /** The turn still running in each such chat, as its local history names it. */
   #openTurns = new Map<string, string>()
+  /**
+   * Chats TasteCode itself ran a turn in, with when it last did and the fingerprint
+   * their session had at the first poll after that. A provider that saves no end for
+   * a stopped or lost turn (Cursor never saves one; a CLI killed mid-turn) leaves the
+   * session looking like a turn under way. It runs elsewhere once that fingerprint changes.
+   */
+  #ownTurns = new Map<string, { at: number; fingerprint?: string }>()
   /** Live sessions no listing had, each of which asked for one refresh. */
   #unlistedLive = new Set<string>()
   /** A fingerprint change or the end of a run can require a read at the same listed revision. */
@@ -74,6 +81,8 @@ export class ProviderHistory {
     private sources: Source[],
     private hooks: {
       isBusy(threadId: string): boolean
+      /** Whether TasteCode's own agent still works in this chat after its turn ended. */
+      worksInBackground?(threadId: string): boolean
       canImport?(): boolean
       changed(threadIds: string[]): void
       log(message: string): void
@@ -124,6 +133,31 @@ export class ProviderHistory {
   }
 
   /**
+   * TasteCode ran a turn in these chats that has ended: finished, stopped, lost with
+   * its agent, or cut off by a restart. Until their saved sessions change again, a
+   * turn they show as under way is that one, not a turn running in another app.
+   */
+  ranHere(threadIds: Iterable<string>): void {
+    const at = performance.now()
+    for (const threadId of threadIds) this.#ownTurns.set(threadId, { at })
+  }
+
+  /** Whether a session reported as running is still as TasteCode's own last turn left it. */
+  #ownLeftover(threadId: string, fingerprint: string, asked: number): boolean {
+    const own = this.#ownTurns.get(threadId)
+    if (!own) return false
+    if (own.fingerprint === undefined) {
+      // Asked before that turn ended: the session may still change as it ends.
+      if (own.at < asked) own.fingerprint = fingerprint
+      return true
+    }
+    if (own.fingerprint === fingerprint) return true
+    // Written since, by something other than TasteCode.
+    this.#ownTurns.delete(threadId)
+    return false
+  }
+
+  /**
    * Asks each source which of its sessions run outside TasteCode now, and reads
    * the transcripts of those that started, grew or ended since the last poll.
    * Resolves the chats whose running state or history changed.
@@ -138,10 +172,17 @@ export class ProviderHistory {
   async #pollLive(): Promise<string[]> {
     const next = new Map<string, string>()
     let unlisted = false
+    const started = performance.now()
+    const reported = new Set<string>()
+    const unanswered = new Set<ProviderId>()
     await Promise.all(
       this.sources.map(async ({ provider, history }) => {
         if (!history.live) return
-        const sessions = await history.live().catch(() => [])
+        const asked = performance.now()
+        const sessions = await history.live().catch(() => {
+          unanswered.add(provider)
+          return []
+        })
         for (const { id, fingerprint } of sessions) {
           const key = `${provider}:${history.resolveSessionId?.(id) ?? id}`
           const entry = this.#entries.get(key)
@@ -152,13 +193,29 @@ export class ProviderHistory {
             continue
           }
           if (entry.session.internal || !this.store.thread(entry.threadId)) continue
+          reported.add(entry.threadId)
           // TasteCode runs this turn itself; it is no outside run.
-          if (this.hooks.isBusy(entry.threadId)) continue
+          if (
+            this.hooks.isBusy(entry.threadId) ||
+            this.hooks.worksInBackground?.(entry.threadId) === true
+          ) {
+            this.#ownTurns.set(entry.threadId, { at: performance.now() })
+            continue
+          }
+          if (this.#ownLeftover(entry.threadId, fingerprint, asked)) continue
           next.set(entry.threadId, fingerprint)
         }
       }),
     )
     if (this.#closed) return []
+    for (const [threadId, own] of this.#ownTurns) {
+      if (reported.has(threadId) || own.at >= started) continue
+      const entry = this.#byThread.get(threadId)
+      if (entry && unanswered.has(entry.provider)) continue
+      // Its session no longer shows a turn under way, so the next one starts elsewhere.
+      // A chat no listing linked yet is kept: its session could not be matched to it.
+      if (entry || !this.store.thread(threadId)) this.#ownTurns.delete(threadId)
+    }
     const changed = new Set<string>()
     const reread = new Set<string>()
     for (const [threadId, fingerprint] of next) {
@@ -334,6 +391,7 @@ export class ProviderHistory {
     if (!entry) return
     this.#byThread.delete(threadId)
     this.#liveReads.delete(threadId)
+    this.#ownTurns.delete(threadId)
     const key = `${entry.provider}:${entry.session.id}`
     if (this.#entries.get(key)?.threadId === threadId) this.#entries.delete(key)
   }
