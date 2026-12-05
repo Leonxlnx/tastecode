@@ -432,6 +432,43 @@ describe('project inventory cache', () => {
     })
   })
 
+  it('drops a removed inherited server from every project that lists it, not only the one it was removed in', async () => {
+    const { cache, probes } = setup()
+    const own: McpServer = { ...server('notes'), scope: 'project' }
+    const lists = {
+      '/a': { ...full, servers: [server('docs'), server('search')] },
+      '/b': { ...full, servers: [server('docs'), own] },
+      '/c': { ...full, servers: [server('search')] },
+    }
+    for (const [projectPath, inventory] of Object.entries(lists)) {
+      await cache.listMcpServers(projectPath)
+      await vi.advanceTimersByTimeAsync(0)
+      probes.at(-1)!.resolve(inventory)
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    const probed = probes.length
+
+    cache.outdateServers('/a', 'docs')
+    await expect(cache.listMcpServers('/b')).resolves.toEqual({
+      capabilities,
+      servers: [own],
+      loading: true,
+    })
+    // A project that never listed it keeps its list as it was.
+    await expect(cache.listMcpServers('/c')).resolves.toEqual({
+      capabilities,
+      servers: [server('search')],
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    // Each changed list is read again; the untouched one is not.
+    expect(
+      probes
+        .slice(probed)
+        .map(({ projectPath }) => projectPath)
+        .sort(),
+    ).toEqual(['/b'])
+  })
+
   it('refreshes again when the configuration changed during a probe', async () => {
     const { cache, probes, changes } = setup()
     expect(cache.invalidate('/unknown')).toBe(false)

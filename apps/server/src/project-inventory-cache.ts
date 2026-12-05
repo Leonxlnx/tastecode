@@ -162,16 +162,33 @@ export class ProjectInventoryCache {
    * one), so the held list is known to be wrong rather than merely old: reads
    * still answer it, marked as loading, until a probe replaces it. When a
    * server was just removed, drop it from the held list right away so it does
-   * not linger until the probe finishes.
+   * not linger until the probe finishes. It came from the provider's own
+   * settings, which every project inherits, so every other project's list that
+   * holds it as inherited changes the same way.
    */
   outdateServers(projectPath: string, removedServerId?: string): void {
+    if (removedServerId !== undefined) {
+      const inherited = (server: McpServer) =>
+        server.id === removedServerId && server.scope === 'global'
+      for (const [other, entry] of this.#entries) {
+        if (other !== projectPath && entry.servers?.value.some(inherited))
+          this.#outdateServers(other, inherited)
+      }
+    }
+    this.#outdateServers(
+      projectPath,
+      removedServerId === undefined ? undefined : (server) => server.id === removedServerId,
+    )
+  }
+
+  #outdateServers(projectPath: string, removed?: (server: McpServer) => boolean): void {
     if (!this.invalidate(projectPath)) return
     const entry = this.#entries.get(projectPath)!
     if (entry.servers) {
-      if (removedServerId !== undefined) {
+      if (removed) {
         entry.servers = {
           ...entry.servers,
-          value: entry.servers.value.filter((server) => server.id !== removedServerId),
+          value: entry.servers.value.filter((server) => !removed(server)),
         }
       }
       entry.outdated = true
