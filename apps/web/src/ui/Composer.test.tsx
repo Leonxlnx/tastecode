@@ -3598,7 +3598,12 @@ describe('browser annotation drafts', () => {
   })
 
   it('reads queued comments once while typing in an open menu', async () => {
-    const pins = Array.from({ length: 20 }, () => comment())
+    // Distinct comments so each queued row has its own labels.
+    const pins = Array.from({ length: 20 }, (_, index) => ({
+      ...comment(),
+      comment: `Make item ${index} smaller`,
+      image: `/images/${index}-pasted-image.png`,
+    }))
     const queuedTurns = pins.map((pin, index) => ({
       id: `q${index}`,
       text: `Look at ${browserCommentBlock(pin)}`,
