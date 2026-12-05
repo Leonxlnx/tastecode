@@ -59,6 +59,13 @@ function sideChatServer(startGate?: () => Promise<void> | undefined) {
   const transport = new TestTransport(async (method, params, scope) => {
     const values = params as Record<string, string>
     if (method === 'sideChat.start') {
+      // Like the server, a reclaim only re-attaches a view it still holds.
+      if (scope?.startsWith('side-reclaim:')) {
+        const claim = claims.get(scope.replace('side-reclaim:', 'side-view:'))
+        const threadId = claim ? await claim : undefined
+        if (!threadId || !live.has(threadId)) throw new Error('Side chat view not found')
+        return { threadId }
+      }
       const start = (async () => {
         await startGate?.()
         const parentThreadId = values['parentThreadId']!
@@ -87,7 +94,9 @@ function sideChatServer(startGate?: () => Promise<void> | undefined) {
     }
     if (method === 'thread.history') {
       const { threadId, afterSeq = 0 } = params as { threadId: string; afterSeq?: number }
-      if (!live.has(threadId)) throw new Error('thread not found')
+      // Like the server, only a full read checks that the chat exists. A read after a
+      // sequence number answers an empty page for a chat the server purged or closed.
+      if (!live.has(threadId) && afterSeq === 0) throw new Error('Thread not found')
       const events = (histories.get(threadId) ?? []).filter(({ seq }) => seq > afterSeq)
       return { events, running: false }
     }
@@ -135,18 +144,26 @@ function send(composer: HTMLElement, text: string) {
 
 describe('Temporary chat views', () => {
   it('keeps the conversation without starting a provider on reconnect after a server restart', async () => {
-    const { transport, calls, live, restart, histories } = sideChatServer()
+    const { transport, live, restart, histories } = sideChatServer()
     histories.set('side-1', [answer(7, 'Keep this conversation')])
     render(<WorkspacePanel {...panelProps(transport)} />)
     fireEvent.click(screen.getByRole('button', { name: 'Temporary chat' }))
     await screen.findByText('Keep this conversation')
+    const request = vi.spyOn(transport, 'request')
     act(() => transport.emitState('reconnecting'))
     restart()
+    request.mockClear()
     await act(async () => transport.emitState('open'))
+    await settle()
 
     expect(live.size).toBe(0)
-    expect(calls('sideChat.start')).toHaveLength(1)
-    expect(calls('thread.history').at(-1)).toEqual({ threadId: 'side-1', afterSeq: 7 })
+    expect(request.mock.calls).toEqual([
+      [
+        'sideChat.start',
+        { parentThreadId: 'main-1', approval: 'ask' },
+        expect.stringMatching(/^side-reclaim:/),
+      ],
+    ])
     expect(screen.getByText('Keep this conversation')).toBeTruthy()
     expect(screen.queryByRole('alert')).toBeNull()
 
@@ -209,13 +226,16 @@ describe('Temporary chat views', () => {
     request.mockClear()
     await act(async () => transport.emitState('open'))
     await waitFor(() =>
-      expect(request).toHaveBeenCalledWith('sideChat.start', { parentThreadId: 'main-1' }, scope),
+      expect(screen.getByTestId('side-thread').textContent).toBe('Original answer|Offline answer'),
     )
     expect(request.mock.calls).toEqual([
+      [
+        'sideChat.start',
+        { parentThreadId: 'main-1' },
+        scope?.replace('side-view:', 'side-reclaim:'),
+      ],
       ['thread.history', { threadId: 'side-1', afterSeq: 1 }],
-      ['sideChat.start', { parentThreadId: 'main-1' }, scope],
     ])
-    expect(screen.getByTestId('side-thread').textContent).toBe('Original answer|Offline answer')
     expect([...live]).toEqual(['side-1'])
     view.unmount()
     await waitFor(() =>
@@ -224,7 +244,7 @@ describe('Temporary chat views', () => {
     expect(live.size).toBe(0)
   })
 
-  it('does not reclaim a view closed while its reconnect history was in flight', async () => {
+  it('does not reclaim a view closed while its reclaim was in flight', async () => {
     const { transport, calls, live } = sideChatServer()
     render(<WorkspacePanel {...panelProps(transport)} />)
     fireEvent.click(screen.getByRole('button', { name: 'Temporary chat' }))
@@ -238,11 +258,12 @@ describe('Temporary chat views', () => {
       return result
     })
     act(() => transport.emitState('open'))
-    expect(calls('thread.history')).toHaveLength(2)
+    expect(calls('sideChat.start')).toHaveLength(2)
     fireEvent.click(screen.getByRole('button', { name: 'Close Temporary chat' }))
     await waitFor(() => expect(live.size).toBe(0))
     await act(async () => gate.resolve())
-    expect(calls('sideChat.start')).toHaveLength(1)
+    expect(calls('sideChat.start')).toHaveLength(2)
+    expect(calls('thread.history')).toHaveLength(1)
     expect(live.size).toBe(0)
   })
 

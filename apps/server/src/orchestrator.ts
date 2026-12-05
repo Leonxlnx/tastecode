@@ -2809,6 +2809,26 @@ export class Orchestrator {
     }
   }
 
+  /**
+   * Re-attaches a reconnected window to a Side chat view this server still holds.
+   * It never starts one: after a restart, or once the view expired, the chat is gone.
+   */
+  async reclaimSideThread(
+    parentThreadId: string,
+    viewId: string,
+    connection?: object,
+  ): Promise<Thread> {
+    const view = this.#sideViews.get(viewId)
+    if (!view || view.released || view.parent !== parentThreadId)
+      throw new Error('Side chat view not found')
+    clearTimeout(view.expiry)
+    view.connection = connection
+    const thread = await view.start
+    if (this.#sideViews.get(viewId) !== view || view.released)
+      throw new Error('Side chat view not found')
+    return thread
+  }
+
   async #ensureSideThread(
     parentThreadId: string,
     options: Pick<StartOptions, 'model' | 'serviceTier' | 'effort' | 'approval'>,

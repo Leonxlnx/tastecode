@@ -134,8 +134,14 @@ const LIST_CHANGES: ReadonlySet<MethodName> = new Set<MethodName>([
 /** A connection the server answers: a renderer's WebSocket or a paired phone's link. */
 type ClientSocket = PushSocket
 
-function sideViewScope(requestId: string): string | undefined {
+export function sideViewScope(requestId: string): string | undefined {
   return /^(side-view:[\w-]+)\/\d+$/.exec(requestId)?.[1]
+}
+
+/** The view a reconnected window re-attaches. Such a request never starts a Side chat. */
+export function sideReclaimScope(requestId: string): string | undefined {
+  const view = /^side-reclaim:([\w-]+)\/\d+$/.exec(requestId)?.[1]
+  return view ? `side-view:${view}` : undefined
 }
 export { DEFAULT_PORT } from './server-config.js'
 
@@ -1900,18 +1906,21 @@ export function startServer(
 
       case 'sideChat.start': {
         const p = parseParams(method, params)
+        const reclaim = sideReclaimScope(requestId)
         // A renderer can release its start claim even when the thread ID reply was lost.
-        const thread = await orchestrator.startSideThread(
-          p.parentThreadId,
-          {
-            model: p.model,
-            serviceTier: p.serviceTier,
-            effort: p.effort,
-            approval: p.approval,
-          },
-          sideViewScope(requestId),
-          socket,
-        )
+        const thread = reclaim
+          ? await orchestrator.reclaimSideThread(p.parentThreadId, reclaim, socket)
+          : await orchestrator.startSideThread(
+              p.parentThreadId,
+              {
+                model: p.model,
+                serviceTier: p.serviceTier,
+                effort: p.effort,
+                approval: p.approval,
+              },
+              sideViewScope(requestId),
+              socket,
+            )
         store.markThreadThisRun(thread.id, 'started')
         return { threadId: thread.id }
       }

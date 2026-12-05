@@ -257,27 +257,31 @@ export function WorkspaceSideChat(props: {
       const lease = (leaseRef.current ??= acquireSideChat(props.transport, parentThreadId))
       const start = async (): Promise<string> => {
         const afterSeq = lastSeqRef.current
-        // The server purges temporary chats on restart. Only reclaim a known
-        // child after its history confirms that it survived the disconnect.
-        const tail = existing
+        // The server purges temporary chats on restart and closes a view whose
+        // window stayed away. A reclaim only re-attaches a view it still holds;
+        // a history read cannot tell, as it answers an empty page for a gone chat.
+        const reclaim = existing ? lease.id?.replace(/^side-view:/, 'side-reclaim:') : undefined
+        const reclaimed = reclaim
           ? await props.transport
-              .request('thread.history', { threadId: existing, afterSeq })
+              .request('sideChat.start', { parentThreadId, ...props.startOptions }, reclaim)
               .catch(() => undefined)
           : undefined
         if (existing) {
           if (generationRef.current !== generation) return existing
           if (startPromiseRef.current !== pending) return startPromiseRef.current ?? existing
-          if (!tail || props.transport.state !== 'open') {
+          if (!reclaimed) {
             finishHistory(threadRef.current)
             return existing
           }
         }
         setError(undefined)
-        const { threadId } = await props.transport.request(
-          'sideChat.start',
-          { parentThreadId, ...props.startOptions },
-          lease.id,
-        )
+        const { threadId } =
+          reclaimed ??
+          (await props.transport.request(
+            'sideChat.start',
+            { parentThreadId, ...props.startOptions },
+            lease.id,
+          ))
         if (generationRef.current !== generation || sideParentRef.current !== parentThreadId) {
           throw new Error('Side chat was closed before it finished starting.')
         }
@@ -292,8 +296,10 @@ export function WorkspaceSideChat(props: {
         sideThreadIdRef.current = threadId
         setSideThreadId(threadId)
         loadingHistoryRef.current = true
-        const history =
-          sameChild && tail ? tail : await props.transport.request('thread.history', { threadId })
+        const history = await props.transport.request(
+          'thread.history',
+          sameChild ? { threadId, afterSeq } : { threadId },
+        )
         if (startPromiseRef.current !== pending || generationRef.current !== generation)
           return threadId
         let next = reduceEventLog(

@@ -2627,6 +2627,72 @@ describe('provider-neutral Side chat', () => {
     }
   })
 
+  it('re-attaches no Side chat after a full restart purged it', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-side-reclaim-restart-'))
+    const file = path.join(dir, 'harness.db')
+    try {
+      const seededStore = new Store(file)
+      const seeded = harness(undefined, seededStore)
+      const parent = await seeded.orchestrator.startThread('codex', '/repo')
+      seededStore.append(parent.id, userMessage('parent-user', 'Hello', 'main-turn'))
+      const view = 'side-view:before-restart'
+      const child = await seeded.orchestrator.startSideThread(parent.id, {}, view, {})
+      const lastSeq = seededStore.append(child.id, userMessage('side-user', 'Why?', 'side-turn'))
+      await seeded.orchestrator.disposeAll()
+      seededStore.close()
+
+      const store = new Store(file)
+      const { orchestrator, startedIn } = harness(undefined, store)
+      try {
+        // The reconnected window cannot tell from its tail read that the chat is gone.
+        expect(await orchestrator.history(child.id, lastSeq)).toEqual([])
+        await expect(orchestrator.reclaimSideThread(parent.id, view, {})).rejects.toThrow(
+          'Side chat view not found',
+        )
+        expect(startedIn).toEqual([])
+        expect(store.thread(child.id)).toBeUndefined()
+      } finally {
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('re-attaches a held view to a new connection without starting another chat', async () => {
+    const { orchestrator, sessions, startedIn, store } = harness()
+    try {
+      const parent = await orchestrator.startThread('codex', process.cwd())
+      store.append(parent.id, userMessage('parent-user', 'Hello', 'main-turn'))
+      const oldSocket = {}
+      const newSocket = {}
+      const view = 'side-view:held'
+      const child = await orchestrator.startSideThread(parent.id, {}, view, oldSocket)
+      vi.useFakeTimers()
+      orchestrator.disconnectSideChatViews(oldSocket)
+      await expect(orchestrator.reclaimSideThread('other-parent', view, newSocket)).rejects.toThrow(
+        'Side chat view not found',
+      )
+      expect((await orchestrator.reclaimSideThread(parent.id, view, newSocket)).id).toBe(child.id)
+      orchestrator.disconnectSideChatViews(oldSocket)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(sessions[1]?.disposed).toBe(false)
+
+      orchestrator.disconnectSideChatViews(newSocket)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(sessions[1]?.disposed).toBe(true)
+      await expect(orchestrator.reclaimSideThread(parent.id, view, {})).rejects.toThrow(
+        'Side chat view not found',
+      )
+      expect(startedIn).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
   it('does not attach a Side chat whose startup crossed Stop all', async () => {
     const { orchestrator, sessions, startBarriers, startedIn, store } = harness()
     const parent = await orchestrator.startThread('codex', '/repo')
