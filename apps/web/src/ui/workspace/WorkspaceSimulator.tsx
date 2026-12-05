@@ -1273,9 +1273,6 @@ function SimulatorStage(props: {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const clientRef = useRef<SimulatorStreamClient | null>(null)
-  // Set while the stage waits for the ticket it asked for on show or renewal. The ticket it
-  // kept while hidden is not streamed with: the fresh one would start the client again.
-  const awaitingAccess = useRef(false)
   const activePointer = useRef<{ id: number; x: number; y: number } | null>(null)
   const pressedKeysRef = useRef(new Map<string, SimulatorKeyInput>())
   const [hostSize, setHostSize] = useState({ width: 0, height: 0 })
@@ -1302,6 +1299,10 @@ function SimulatorStage(props: {
       releasePressedKeys()
     }
   }, [releasePressedKeys])
+
+  // Set while the stage waits for the ticket it asked for on show or renewal. The ticket it
+  // kept while hidden is not streamed with: the fresh one would start the client again.
+  const awaitingAccess = useRef(false)
 
   // Mint/renew authenticated proxy ticket when active.
   useEffect(() => {
