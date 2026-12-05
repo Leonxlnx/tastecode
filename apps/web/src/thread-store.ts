@@ -22,10 +22,25 @@ const itemIndexes = new WeakMap<readonly Item[], Map<string, number>>()
 const itemIndexOwners = new WeakMap<Map<string, number>, readonly Item[]>()
 const LIVE_ITEM_OVERLAY_MIN_SIZE = 64
 const LIVE_ITEM_OVERLAY_MAX_DEPTH = 16
+/**
+ * A transition names its predecessor by an identity token rather than the
+ * map itself. Holding the map would chain every frame of a burst to the
+ * next, past the materialization that bounds the overlay depth.
+ */
+const liveItemTokens = new WeakMap<ReadonlyMap<number, LiveItemUpdate>, object>()
 const liveItemTransitions = new WeakMap<
   ReadonlyMap<number, LiveItemUpdate>,
-  { previous: ReadonlyMap<number, LiveItemUpdate>; indices: readonly number[] }
+  { previous: object; indices: readonly number[] }
 >()
+
+function liveItemToken(liveItems: ReadonlyMap<number, LiveItemUpdate>): object {
+  let token = liveItemTokens.get(liveItems)
+  if (!token) {
+    token = {}
+    liveItemTokens.set(liveItems, token)
+  }
+  return token
+}
 
 export type ItemDeltaEvent = Extract<DomainEvent, { type: 'item.delta' }>
 
@@ -117,7 +132,10 @@ function applyLiveItemUpdates(
     next = new LiveItemOverlay(previous, updates)
   }
   if (next.size >= LIVE_ITEM_OVERLAY_MIN_SIZE) {
-    liveItemTransitions.set(next, { previous, indices: [...updates.keys()] })
+    liveItemTransitions.set(next, {
+      previous: liveItemToken(previous),
+      indices: [...updates.keys()],
+    })
   }
   return next
 }
@@ -128,7 +146,9 @@ export function changedLiveItemIndices(
   next: ReadonlyMap<number, LiveItemUpdate>,
 ): readonly number[] | undefined {
   const transition = liveItemTransitions.get(next)
-  return transition?.previous === previous ? transition.indices : undefined
+  return transition && liveItemTokens.get(previous) === transition.previous
+    ? transition.indices
+    : undefined
 }
 
 export function threadItemAt(
@@ -504,10 +524,13 @@ export function reduceDeltas(state: ThreadState, deltas: ItemDeltaEvent[]): Thre
   let liveStart = state.liveStart
   let changed = false
   for (const { chunks, itemId, turnId } of chunksByItem.values()) {
-    const index = liveItemIndex(items, liveItems, liveStart, itemId)
+    let index = liveItemIndex(items, liveItems, liveStart, itemId)
     const textDelta = chunks.length === 1 ? chunks[0]! : chunks.join('')
     if (index < 0) {
       if (state.activeTurn && turnId !== state.activeTurn.id) continue
+      if (liveStart > 0) index = itemIndex(items, itemId)
+    }
+    if (index < 0) {
       if (liveItemUpdates) {
         liveItems = applyLiveItemUpdates(liveItems, liveItemUpdates)
         liveItemUpdates = undefined
@@ -575,10 +598,13 @@ function reduceSingleItemDeltas(
   turnId: string,
   textDelta: string,
 ): ThreadState {
-  const index = liveItemIndex(state.items, state.liveItems, state.liveStart, itemId)
+  let index = liveItemIndex(state.items, state.liveItems, state.liveStart, itemId)
 
   if (index < 0) {
     if (state.activeTurn && turnId !== state.activeTurn.id) return state
+    if (state.liveStart > 0) index = itemIndex(state.items, itemId)
+  }
+  if (index < 0) {
     const items = copyMaterializedItems(state)
     const liveStart = state.running ? state.liveStart : items.length
     const item: Item = {

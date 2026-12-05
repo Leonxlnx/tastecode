@@ -271,4 +271,34 @@ describe('thread session', () => {
     expect(session.state.get().view.items.map((item) => item.text)).toEqual(['hello again'])
     session.dispose()
   })
+  it("shows a turn running in the provider's CLI as running there, until it ends", async () => {
+    let elsewhere = true
+    const fake = fakeConnection(async (method) => {
+      if (method !== 'thread.history') return { items: [], canSteer: false }
+      return {
+        events: [
+          {
+            seq: 1,
+            event: {
+              type: 'turn.started',
+              turn: { id: 'turn-1', threadId: 't', status: 'running', createdAt: 1 },
+            },
+          },
+          { seq: 2, event: reply('a', 'working on it') },
+        ],
+        running: false,
+        ...(elsewhere ? { runningElsewhere: true } : {}),
+      }
+    })
+    const session = new ThreadSession('t', fake.connection)
+    await settle()
+    expect(session.state.get().elsewhere).toBe(true)
+    expect(session.state.get().view.running).toBe(true)
+    elsewhere = false
+    fake.push('providerHistory.changed', { threadIds: ['t'] })
+    await settle()
+    expect(session.state.get().elsewhere).toBe(false)
+    expect(session.state.get().view.running).toBe(false)
+    session.dispose()
+  })
 })

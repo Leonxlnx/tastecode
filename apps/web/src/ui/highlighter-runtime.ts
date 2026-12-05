@@ -3,7 +3,8 @@ import {
   COMMON_LANGUAGES,
   HIGHLIGHT_QUEUE_CHARACTER_LIMIT,
   HIGHLIGHT_QUEUE_ENTRY_LIMIT,
-  MAX_HIGHLIGHT_CHARACTERS,
+  HIGHLIGHT_LANGUAGE,
+  canHighlight,
   plainHighlight,
 } from './highlighter-config.js'
 import type {
@@ -34,7 +35,6 @@ const CACHE_CHARACTER_LIMIT = 256 * 1024
 const CACHE_ENTRY_LIMIT = 16
 const CACHE_TOKEN_LIMIT = 64 * 1024
 const WORKER_IDLE_MS = 30_000
-const LANGUAGE = /^[a-z0-9_+.#-]{1,64}$/u
 
 /**
  * Keeps Shiki's regex engine, grammar work, and retained grammar memory outside
@@ -165,7 +165,7 @@ export async function createHighlighterRuntime(
     return true
   }
 
-  const warm = initialLanguages.filter((language) => LANGUAGE.test(language))
+  const warm = initialLanguages.filter((language) => HIGHLIGHT_LANGUAGE.test(language))
   if (warm.length > 0) {
     const id = nextRequestId++
     send({ type: 'warm', id, languages: warm })
@@ -180,7 +180,7 @@ export async function createHighlighterRuntime(
     },
     highlight(options: HighlightOptions, callback?: HighlightCallback) {
       const language = String(options.language ?? '').toLowerCase()
-      if (!LANGUAGE.test(language) || options.code.length > MAX_HIGHLIGHT_CHARACTERS) {
+      if (!canHighlight(language, options.code)) {
         return plainHighlight(options.code)
       }
 

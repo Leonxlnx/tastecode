@@ -22,6 +22,9 @@ export const CODEX_MCP_CAPABILITIES: McpCapabilities = {
   reload: true,
   startOAuth: true,
   cancelOAuth: false,
+  // `codex mcp logout` and `codex mcp remove`; the app-server offers neither.
+  signOut: true,
+  removeInherited: true,
 }
 
 export type PreparedMcpConfig = {

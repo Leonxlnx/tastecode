@@ -10,6 +10,9 @@ import { InvalidHistoryCursorError } from './history-page.js'
 import { PHONE_ACCESS_UNAVAILABLE } from './phone-access.js'
 import { generateNoiseKeyPair, NoiseInitiator, type NoiseSession } from './phone-noise.js'
 import { startServer } from './server.js'
+import type { Store } from './store.js'
+
+type ThreadRunFlag = Parameters<Store['markThreadThisRun']>[1]
 
 const state = vi.hoisted(() => ({
   servers: [] as WebSocketServer[],
@@ -37,8 +40,14 @@ const state = vi.hoisted(() => ({
   recovered: 0,
   historyScans: new Map<string, Promise<void>>(),
   historyCopies: new Set<string>(),
+  /** Chats the history mock reports as running outside TasteCode. */
+  historyElsewhere: new Set<string>(),
+  turnRunning: true,
   idleCheckouts: [] as string[],
   handled: [] as string[],
+  /** What had been handled each time the store was asked to finish deletes. */
+  deletesFinished: [] as string[][],
+  finishDeletesError: undefined as Error | undefined,
   accountCalls: [] as unknown[][],
   accountList: [] as unknown[],
   usageHistory: undefined as { accountHomes?: () => unknown } | undefined,
@@ -52,6 +61,7 @@ const state = vi.hoisted(() => ({
   approvals: new Map<string, string>(),
   hiddenModels: [] as string[],
   providerRoster: null as string[] | null,
+  composerDefaults: null as Record<string, unknown> | null,
   phoneAccessState: undefined as string | undefined,
   simulatorSettings: undefined as string | undefined,
   /** Threads with a prompt on its way, as the orchestrator was told. */
@@ -76,6 +86,8 @@ vi.mock('./credentials.js', () => ({
 vi.mock('@harness/proc/desktop-path', () => ({ applyDesktopPath: () => undefined }))
 vi.mock('./store.js', () => ({
   Store: class {
+    #runFlags = new Map<string, Partial<Record<ThreadRunFlag, true>>>()
+
     providerExecutablePaths() {
       return {}
     }
@@ -85,6 +97,12 @@ vi.mock('./store.js', () => ({
     }
     thread(id: string) {
       return state.threads.get(id)
+    }
+    markThreadThisRun(id: string, flag: ThreadRunFlag) {
+      if (this.thread(id)) this.#runFlags.set(id, { ...this.#runFlags.get(id), [flag]: true })
+    }
+    threadMarkedThisRun(id: string, flag: ThreadRunFlag) {
+      return this.#runFlags.get(id)?.[flag] === true
     }
     usageSummary() {
       const none = {
@@ -112,6 +130,12 @@ vi.mock('./store.js', () => ({
     }
     setProviderRoster(keys: string[]) {
       state.providerRoster = keys
+    }
+    composerDefaults() {
+      return state.composerDefaults
+    }
+    setComposerDefaults(defaults: Record<string, unknown>) {
+      state.composerDefaults = defaults
     }
     threadSettings(threadId: string) {
       const approval = state.approvals.get(threadId)
@@ -155,10 +179,18 @@ vi.mock('./store.js', () => ({
     renameThread(threadId: string) {
       state.renamed.push(threadId)
     }
-    deleteThread(threadId: string, options?: { keepSessionOut?: boolean }) {
-      state.handled.push(`store.deleteThread(${threadId}, ${JSON.stringify(options)})`)
+    beginThreadDelete(threadId: string, options?: { keepSessionOut?: boolean }) {
+      state.threads.delete(threadId)
+      this.#runFlags.delete(threadId)
+      state.handled.push(`store.beginThreadDelete(${threadId}, ${JSON.stringify(options)})`)
     }
-    close() {}
+    async finishThreadDeletes() {
+      state.deletesFinished.push([...state.handled])
+      if (state.finishDeletesError) throw state.finishDeletesError
+    }
+    close() {
+      this.#runFlags.clear()
+    }
   },
 }))
 vi.mock('./orchestrator.js', () => ({
@@ -198,7 +230,7 @@ vi.mock('./orchestrator.js', () => ({
       state.handled.push(`orchestrator.forgetDeletedThread(${threadId})`)
     }
     isTurnRunning() {
-      return true
+      return state.turnRunning
     }
     markThreadRead(threadId: string) {
       state.read.push(threadId)
@@ -358,6 +390,10 @@ vi.mock('./runtime-loader.js', () => ({
   },
 }))
 vi.mock('./provider-history.js', () => ({
+  withOpenTurn: <T extends { event: { type: string; turnId?: string } }>(
+    events: T[],
+    turnId: string | undefined,
+  ) => events.filter(({ event }) => !(event.type === 'turn.completed' && event.turnId === turnId)),
   ProviderHistory: class {
     constructor(_store: unknown, sources: Array<{ provider: string }>) {
       if (state.failHistoryService) throw new Error('history service failed')
@@ -379,6 +415,15 @@ vi.mock('./provider-history.js', () => ({
     readSubagentTranscript(threadId: string, itemId: string) {
       return state.subagentTranscript(threadId, itemId)
     }
+    runningElsewhere(threadId: string) {
+      return state.historyElsewhere.has(threadId)
+    }
+    openTurn(threadId: string) {
+      return state.historyElsewhere.has(threadId) ? 'turn' : undefined
+    }
+    pollLive() {
+      return Promise.resolve([])
+    }
     async close() {
       state.shutdown.push('history')
       await state.historyClosed
@@ -387,6 +432,12 @@ vi.mock('./provider-history.js', () => ({
 }))
 vi.mock('@harness/adapter-codex', () => ({ createCodexHistorySource: () => ({}) }))
 vi.mock('@harness/adapter-claude-code', () => ({ createClaudeHistorySource: () => ({}) }))
+vi.mock('@harness/adapter-opencode/history', () => ({ createOpenCodeHistorySource: () => ({}) }))
+vi.mock('@harness/adapter-cursor/history', () => ({ createCursorHistorySource: () => ({}) }))
+vi.mock('@harness/adapter-pi/history', () => ({ createPiHistorySource: () => ({}) }))
+vi.mock('@harness/adapter-antigravity/history', () => ({
+  createAntigravityHistorySource: () => ({}),
+}))
 vi.mock('@harness/adapter-grok', () => ({
   createGrokHistorySource: () => {
     if (state.failGrokHistory) throw new Error('grok history failed')
@@ -438,12 +489,16 @@ afterEach(async () => {
   state.historyReads.length = 0
   state.historyRefresh = Promise.resolve()
   state.historyChanged.clear()
+  state.historyElsewhere.clear()
+  state.turnRunning = true
   state.prewarmed = 0
   state.recovered = 0
   state.historyScans.clear()
   state.historyCopies.clear()
   state.idleCheckouts.length = 0
   state.handled.length = 0
+  state.deletesFinished.length = 0
+  state.finishDeletesError = undefined
   state.accountCalls.length = 0
   state.accountList = []
   state.usageHistory = undefined
@@ -454,6 +509,7 @@ afterEach(async () => {
   state.approvals.clear()
   state.hiddenModels = []
   state.providerRoster = null
+  state.composerDefaults = null
   state.phoneAccessState = undefined
   state.simulatorSettings = undefined
   state.submitting.length = 0
@@ -1347,6 +1403,39 @@ describe('paged history requests', () => {
     expect(state.read).toEqual(['t'])
   })
 
+  it('keeps a turn running outside TasteCode open, and refuses to send to it or stop it', async () => {
+    const id = 'external:claude-code:native'
+    state.turnRunning = false
+    state.historyElsewhere.add(id)
+    const end = { seq: 8, event: { type: 'turn.completed', turnId: 'turn', status: 'interrupted' } }
+    state.historyPage.mockResolvedValue({
+      events: [turn, end],
+      page: { olderCursor: null, snapshotSeq: 8 },
+    })
+    const { port } = await listen()
+    expect(await history(port, { threadId: id, page: { turnLimit: 10 } })).toMatchObject({
+      result: { events: [turn], running: false, runningElsewhere: true },
+    })
+    const client = new WebSocket(`ws://127.0.0.1:${port}`)
+    try {
+      await once(client, 'message')
+      const ask = async (method: string, params: unknown) => {
+        const reply = once(client, 'message')
+        client.send(JSON.stringify({ id: method, method, params }))
+        return JSON.parse(String((await reply)[0])) as { error?: { message: string } }
+      }
+      expect(
+        (await ask('thread.sendTurn', { threadId: id, text: 'more', attachments: [] })).error
+          ?.message,
+      ).toMatch(/running in .* right now/)
+      expect((await ask('thread.interrupt', { threadId: id })).error?.message).toMatch(
+        /Stop it there/,
+      )
+    } finally {
+      client.terminate()
+    }
+  })
+
   it('passes a reset through and leaves read state alone for older pages', async () => {
     state.historyPage.mockResolvedValue({
       events: [turn],
@@ -1389,6 +1478,7 @@ describe('unavailable provider history', () => {
   const sent = { id: 'request', result: { queued: false, turnId: 'turn' } }
 
   it('keeps every other chat working when one provider source cannot load', async () => {
+    state.threads.set('local', { projectPath: '/work', provider: 'codex' })
     state.failGrokHistory = true
     state.historyPage.mockResolvedValue(opened.result)
     const { port } = await listen()
@@ -1406,11 +1496,14 @@ describe('unavailable provider history', () => {
     expect(
       await request(port, 'thread.sendTurn', { threadId: 'external:grok:s', text: 'hi' }),
     ).toMatchObject({ error: { message: 'grok history failed' } })
-    expect(state.historySources).toEqual([['codex', 'claude-code']])
+    expect(state.historySources).toEqual([
+      ['codex', 'claude-code', 'opencode', 'cursor', 'pi', 'antigravity'],
+    ])
     expect(state.historyLoads).toEqual(['local', 'local', 'external:codex:s'])
   })
 
   it('opens a local chat before the startup history scan finishes', async () => {
+    state.threads.set('local', { projectPath: '/work', provider: 'codex' })
     let finishScan!: () => void
     state.historyRefresh = new Promise((resolve) => (finishScan = resolve))
     state.historyChanged.add('local')
@@ -1449,6 +1542,7 @@ describe('unavailable provider history', () => {
     }
   })
   it('fails only imported chats when the history service cannot start', async () => {
+    state.threads.set('local', { projectPath: '/work', provider: 'codex' })
     state.failHistoryService = true
     state.historyPage.mockResolvedValue(opened.result)
     const { port } = await listen()
@@ -1474,6 +1568,7 @@ describe('chat history during the first provider scan', () => {
   const opened = { events: [], page: { olderCursor: null, snapshotSeq: 0 } }
 
   it('answers a native chat before the scan ends and imports it right after', async () => {
+    state.threads.set('local', { projectPath: '/work', provider: 'codex' })
     let finishScan!: () => void
     state.historyRefresh = new Promise<void>((resolve) => {
       finishScan = resolve
@@ -1647,6 +1742,7 @@ describe('chat history during the first provider scan', () => {
   })
 
   it('imports before reading once the scan is done, as before', async () => {
+    state.threads.set('local', { projectPath: '/work', provider: 'codex' })
     state.historyPage.mockResolvedValue(opened)
     const { port } = await listen()
     await askForProjects(port)
@@ -1918,11 +2014,50 @@ describe('chat deletes', () => {
       id: 'delete',
       result: {},
     })
-    expect(state.handled.filter((entry) => /^(orchestrator|store)\./.test(entry))).toEqual([
+    const calls = state.handled.filter((entry) => /^(orchestrator|store)\./.test(entry))
+    expect(calls).toEqual([
       'orchestrator.close(t)',
-      'store.deleteThread(t, {"keepSessionOut":true})',
+      'store.beginThreadDelete(t, {"keepSessionOut":true})',
       'orchestrator.forgetDeletedThread(t)',
     ])
+    // The reply comes after the store was asked to finish removing the chat's rows.
+    expect(
+      state.deletesFinished.some((handled) =>
+        handled.includes('orchestrator.forgetDeletedThread(t)'),
+      ),
+    ).toBe(true)
+  })
+
+  it('answers a delete as done once the chat is hidden, even when removing its rows fails', async () => {
+    // The chat is gone for every reader after the hide; the rows are under a durable
+    // mark and go at the next delete or start. Reporting a failure would ask for a
+    // retry on a chat the user no longer has.
+    state.threads.set('t', { projectPath: '/project', provider: 'claude-code' })
+    state.finishDeletesError = new Error('database or disk is full')
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { port } = await listen()
+    const client = new WebSocket(`ws://127.0.0.1:${port}`)
+    const messages: unknown[] = []
+    client.on('message', (message) => messages.push(JSON.parse(String(message))))
+    try {
+      await once(client, 'message')
+      client.send(
+        JSON.stringify({ id: 'delete', method: 'thread.delete', params: { threadId: 't' } }),
+      )
+      await vi.waitFor(() => expect(messages).toContainEqual({ id: 'delete', result: {} }))
+      await vi.waitFor(() =>
+        expect(messages).toContainEqual(
+          expect.objectContaining({ channel: 'projects.changed', data: {} }),
+        ),
+      )
+      expect(state.handled.filter((entry) => entry.startsWith('store.beginThreadDelete'))).toEqual([
+        'store.beginThreadDelete(t, {"keepSessionOut":true})',
+      ])
+      expect(logged).toHaveBeenCalledWith(expect.stringContaining('database or disk is full'))
+    } finally {
+      client.terminate()
+      logged.mockRestore()
+    }
   })
 })
 
@@ -2287,6 +2422,45 @@ describe('phone links', () => {
       send(phone, { id: 'set-roster', method: 'providers.setRoster', params: { keys: [] } })
       await vi.waitFor(() =>
         expect(phone.frames.find((frame) => frame['id'] === 'set-roster')).toMatchObject({
+          error: { code: 'forbidden' },
+        }),
+      )
+
+      // So do the desktop's latest model and permission; the phone reads them, never sets them.
+      send(phone, { id: 'no-defaults', method: 'composer.defaults', params: {} })
+      await vi.waitFor(() =>
+        expect(phone.frames.find((frame) => frame['id'] === 'no-defaults')).toMatchObject({
+          result: { defaults: null },
+        }),
+      )
+      const shared = {
+        provider: 'claude-code',
+        model: 'claude-opus-5-5',
+        effort: 'xhigh',
+        approval: 'full',
+      }
+      desktop.client.send(
+        JSON.stringify({
+          id: 'defaults',
+          method: 'composer.setDefaults',
+          params: { defaults: shared },
+        }),
+      )
+      await vi.waitFor(() =>
+        expect(phone.frames).toContainEqual(
+          expect.objectContaining({
+            channel: 'composer.defaults',
+            data: { defaults: shared },
+          }),
+        ),
+      )
+      send(phone, {
+        id: 'set-defaults',
+        method: 'composer.setDefaults',
+        params: { defaults: shared },
+      })
+      await vi.waitFor(() =>
+        expect(phone.frames.find((frame) => frame['id'] === 'set-defaults')).toMatchObject({
           error: { code: 'forbidden' },
         }),
       )

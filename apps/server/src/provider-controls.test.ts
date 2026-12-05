@@ -554,6 +554,8 @@ describe('declared provider controls', () => {
         reload: true,
         startOAuth: true,
         cancelOAuth: false,
+        signOut: true,
+        removeInherited: true,
       },
       servers: [],
       loading: true,

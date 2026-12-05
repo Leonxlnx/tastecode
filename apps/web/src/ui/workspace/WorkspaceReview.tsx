@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CodeView, type CodeViewHandle, type CodeViewReactOptions } from '@pierre/diffs/react'
+import type { CodeViewHandle, CodeViewReactOptions } from '@pierre/diffs/react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import type {
   CheckoutPullRequest,
@@ -27,7 +27,6 @@ import { FileTypeIcon } from '../FileTypeIcon.js'
 import { IconMorph } from '../IconMorph.js'
 import { SkeletonCode, SkeletonStatus } from '../Skeleton.js'
 import { StagePullRequestChip } from '../StagePullRequestChip.js'
-import { publishCheckoutPullRequest } from '../pull-requests/useCheckoutPullRequest.js'
 import { ReviewCommitBox, ReviewPullRequestBox } from './ReviewComposer.js'
 import { WorkspaceEmptyState } from './WorkspaceEmptyState.js'
 import { pullRequestFromCommit, reviewGitState } from './review-git.js'
@@ -39,11 +38,12 @@ import {
   type ReviewTreeRow,
 } from './review-file-tree.js'
 import { useWorkspaceRefresh } from './useWorkspaceRefresh.js'
-import {
-  workspaceDiffFilterCache,
-  workspaceDiffItemId,
-  type WorkspaceDiffFallback,
-} from './workspace-diffs.js'
+import type { WorkspaceDiffFallback } from './workspace-diffs.js'
+
+type ReviewDiff = {
+  data: SessionDiff
+  view: typeof import('./review-diff-view.js') | undefined
+}
 
 const WORKSPACE_DIFF_CSS = `
   :host {
@@ -128,7 +128,10 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
   // The server does not know a chat's provisional id while its first message
   // creates it; stay in the project checkout until the real id arrives.
   const threadId = props.threadId?.startsWith('pending:') ? undefined : props.threadId
-  const [diff, setDiff] = useState<SessionDiff>()
+  const [loadedDiff, setDiff] = useState<ReviewDiff>()
+  const diff = loadedDiff?.data
+  const view = loadedDiff?.view
+  const CodeView = view?.CodeView
   const [checkout, setCheckout] = useState<CheckoutPullRequestResult>()
   const [filter, setFilter] = useState('')
   const [loading, setLoading] = useState(false)
@@ -189,7 +192,7 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
     [dropStaleDraft, resetActions],
   )
 
-  /** Branch, upstream and pull request, shared with the header chip. */
+  /** Branch, upstream and pull request. */
   const readCheckout = useCallback(
     async (refresh: boolean) => {
       const projectPath = props.projectPath
@@ -205,7 +208,6 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
         if (checkoutGeneration.current !== mine) return
         if (commitBranch.current === branchAtRequest) observeCommitBranch(result.branch)
         setCheckout(result)
-        publishCheckoutPullRequest(projectPath, threadId, result)
       } catch {
         // A server without the lookup still commits; it just offers no push.
         if (checkoutGeneration.current === mine) setCheckout(undefined)
@@ -226,11 +228,13 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
           projectPath: props.projectPath,
           ...(threadId ? { threadId } : {}),
         })
+        if (generation.current !== mine) return
+        const view = result.files.length ? await import('./review-diff-view.js') : undefined
         if (generation.current === mine) {
           // The version names the changes, so a draft survives a refresh that found the same ones.
           if (result.version !== diffVersion.current) dropStaleDraft()
           diffVersion.current = result.version
-          setDiff(result)
+          setDiff({ data: result, view })
         }
       } catch (cause) {
         if (generation.current === mine) setError(messageOf(cause))
@@ -381,7 +385,6 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
               headRefName: branch,
             })
             setCheckout(opened)
-            publishCheckoutPullRequest(checkoutParams.projectPath, threadId, opened)
           }
           return `Opened pull request #${result.number}`
         } finally {
@@ -389,7 +392,7 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
         }
       })
     },
-    [checkout, checkoutParams, props.transport, readCheckout, runAction, threadId],
+    [checkout, checkoutParams, props.transport, readCheckout, runAction],
   )
 
   useEffect(() => {
@@ -441,7 +444,10 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
       diff?.files.filter((file) => !query || file.path.toLocaleLowerCase().includes(query)) ?? []
     )
   }, [diff, filter])
-  const cachedCollection = useMemo(() => diff && workspaceDiffFilterCache(diff.version), [diff])
+  const cachedCollection = useMemo(
+    () => diff && view?.workspaceDiffFilterCache(diff.version),
+    [diff, view],
+  )
   const renderedDiff = useMemo(
     () => cachedCollection?.(matchingFiles) ?? { items: [], fallbacks: [] },
     [cachedCollection, matchingFiles],
@@ -481,14 +487,15 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
         document.getElementById(reviewFileId(file.path))?.scrollIntoView({ block: 'start' })
         return
       }
+      if (!view) return
       codeViewRef.current?.scrollTo({
         type: 'item',
-        id: workspaceDiffItemId(file.path),
+        id: view.workspaceDiffItemId(file.path),
         align: 'start',
         behavior: 'smooth',
       })
     },
-    [fallbackPaths],
+    [fallbackPaths, view],
   )
   const renderFallbacks = useCallback(
     () => <ReviewFallbackFiles fallbacks={renderedDiff.fallbacks} />,
@@ -664,7 +671,7 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
         />
       ) : null}
 
-      {diff && diff.files.length > 0 ? (
+      {diff && CodeView && diff.files.length > 0 ? (
         <div className="workspace-review__split">
           {matchingFiles.length === 0 ? (
             <div className="workspace-review__diff">

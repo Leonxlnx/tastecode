@@ -51,6 +51,10 @@ export type PendingSubmission = RecoverableDraft & {
 type BufferedEvent = { seq: number | undefined; event: DomainEvent }
 type QueueState = { items: QueuedTurn[]; canSteer: boolean }
 type HistoryBase = { state: ThreadState; sequence: number | undefined }
+type HistoryReads = {
+  pending: number
+  current?: { owner: symbol; base: HistoryBase; buffer: BufferedEvent[] }
+}
 /** `write` returns whether storage took the drafts. */
 export type DraftStorage = { read(): string | null; write(drafts: string | undefined): boolean }
 /**
@@ -65,6 +69,8 @@ export type DraftCompanion = {
   undo(): void
 }
 const DRAFT_SAVE_DELAY_MS = 300
+/** A hidden window draws no frames; a structural change held for one is drawn after this. */
+const HIDDEN_DRAW_DELAY_MS = 50
 const BACKGROUND_COMPACTION_CHECK_CHARACTERS = 64 * 1024
 /** Whole turns in the first page of a cold open; older turns load on demand. */
 export const NEWEST_HISTORY_TURNS = 10
@@ -94,8 +100,7 @@ export class ThreadController {
   #storedDrafts: ReadonlyMap<string, ComposerDraft>
   /** A companion value not yet saved together with its drafts. */
   #draftCompanion: DraftCompanion | undefined
-  #histories = new Map<string, Set<BufferedEvent[]>>()
-  #historyOwners = new Map<string, BufferedEvent[]>()
+  #histories = new Map<string, HistoryReads>()
   // Live cursors can cross a gap. Keep the last safe state and cursor together
   // until an authoritative replay succeeds, including across failed reads.
   #historyBases = new Map<string, HistoryBase>()
@@ -114,6 +119,11 @@ export class ThreadController {
   /** The chat the focused column showed before its current one; kept for switching back. */
   #previousId: string | undefined
   #frame: number | undefined
+  #hiddenDraw: ReturnType<typeof setTimeout> | undefined
+  /** Per column: the chat whose reduced events the next frame still has to draw. */
+  #owed: [string | undefined, string | undefined] = [undefined, undefined]
+  /** Per column: its publish count when the chat was owed; anything drawn since already shows it. */
+  #owedSince: [number, number] = [0, 0]
   #recoveryRevision = 0
   #partialThreadIds = { has: (id: string) => !this.#sequences.has(id) }
   draftOwner = NEW_CHAT_DRAFT_KEY
@@ -124,6 +134,9 @@ export class ThreadController {
   ) {
     this.#drafts = parseComposerDrafts(draftStorage?.read() ?? null)
     this.#storedDrafts = new Map(this.#drafts)
+    // An answer sent after an event must find that event drawn, as it did when
+    // every structural event was published on arrival.
+    transport.beforeAnswer?.(() => this.drawPending())
   }
 
   /** The focused column's frame store. */
@@ -135,6 +148,7 @@ export class ThreadController {
   }
   /** Show `id` in the focused column. */
   activate(id: string | undefined): void {
+    this.drawPending()
     const left = this.#shown[this.#focused]
     if (left !== undefined && left !== id) this.#previousId = left
     this.#shown[this.#focused] = id
@@ -150,6 +164,7 @@ export class ThreadController {
    * nobody left anything, so the chat kept for switching back stays kept.
    */
   replaceId(from: string, to: string): void {
+    this.drawPending()
     if (this.#shown[0] === from) this.#shown[0] = to
     if (this.#shown[1] === from) this.#shown[1] = to
     if (this.#previousId === from) this.#previousId = to
@@ -166,6 +181,7 @@ export class ThreadController {
   }
   /** Show `id` in a column and publish what is cached for it there. */
   show(slot: PaneSlot, id: string | undefined): void {
+    this.drawPending()
     this.#shown[slot] = id
     this.#syncVisible()
     if (id === undefined) {
@@ -225,9 +241,13 @@ export class ThreadController {
   touch(id: string): ThreadState | undefined {
     return touchThreadState(this.#states, id)
   }
+  #releaseHistoryBuffer(id: string): void {
+    const reads = this.#histories.get(id)
+    if (reads) delete reads.current
+  }
   invalidateHistory(id: string): void {
     this.#sequences.delete(id)
-    this.#historyOwners.delete(id)
+    this.#releaseHistoryBuffer(id)
     this.#historyBases.delete(id)
   }
   markHistoriesForRecovery(): void {
@@ -241,7 +261,7 @@ export class ThreadController {
         })
       }
       // A read started before this gap cannot confirm the missing suffix.
-      this.#historyOwners.delete(id)
+      this.#releaseHistoryBuffer(id)
     }
   }
   historyRecoveryIds(): IterableIterator<string> {
@@ -434,7 +454,6 @@ export class ThreadController {
       this.hasPending(id) ||
       this.#deltas.has(id) ||
       this.#histories.has(id) ||
-      this.#historyOwners.has(id) ||
       (this.queue(id)?.items.length ?? 0) > 0 ||
       (state?.approvals.length ?? 0) > 0 ||
       (state?.userInputs.length ?? 0) > 0
@@ -476,13 +495,14 @@ export class ThreadController {
       this.#historyBases.set(id, { state: emptyThread, sequence: undefined })
   }
   forget(id: string): void {
+    this.drawPending()
     if (this.#previousId === id) this.#previousId = undefined
     this.#states.delete(id)
     this.#sequences.delete(id)
     this.#submissions.delete(id)
     this.#deltas.delete(id)
     this.#backgroundCharacters.delete(id)
-    this.#historyOwners.delete(id)
+    this.#releaseHistoryBuffer(id)
     this.#historyBases.delete(id)
     this.#histories.delete(id)
     this.#queues.delete(id)
@@ -522,8 +542,7 @@ export class ThreadController {
     )
       return
     if (seq === undefined) this.#sequences.delete(id)
-    const buffers = this.#histories.get(id)
-    if (buffers) for (const buffer of buffers) buffer.push({ seq, event })
+    this.#histories.get(id)?.current?.buffer.push({ seq, event })
     if (event.type === 'item.delta') {
       // The per-delta path: one comparison more than a single column needed.
       const visible = id === this.#activeId || id === this.#besideId
@@ -536,7 +555,7 @@ export class ThreadController {
         ? appendThreadDelta(pending, event, cursor)
         : appendBackgroundThreadDelta(pending, event, cursor)
       this.#deltas.set(id, next)
-      if (visible) this.#frame ??= requestAnimationFrame(this.#drawColumns)
+      if (visible) this.#frame ??= requestAnimationFrame(this.#drawFrame)
       else if (shouldDrainBackgroundDeltas(next)) this.flush(id, () => isProtected(id))
       return
     }
@@ -555,15 +574,15 @@ export class ThreadController {
       event.item.role === 'user'
     )
       this.forgetSubmission(id, event.item.id)
-    const store = this.storeFor(id)
-    if (store) {
-      // The frame may still owe the other column its streamed text.
-      const other = id === this.#activeId ? this.#besideId : this.#activeId
-      if (this.#frame !== undefined && (other === undefined || !this.#deltas.has(other))) {
-        cancelAnimationFrame(this.#frame)
-        this.#frame = undefined
-      }
-      store.publish(next)
+    const slot = id === this.#shown[0] ? 0 : id === this.#shown[1] ? 1 : undefined
+    if (slot !== undefined) {
+      // A burst of tool steps is two structural events a step. Drawing each on
+      // arrival rendered App and the transcript once per event; the state above
+      // is current at once, and the columns draw it with the next frame.
+      this.#owed[slot] = id
+      this.#owedSince[slot] = this.columns[slot].publishes
+      this.#frame ??= requestAnimationFrame(this.#drawFrame)
+      this.#hiddenDraw ??= setTimeout(this.#drawHidden, HIDDEN_DRAW_DELAY_MS)
     } else if (event.type === 'item.started' || event.type === 'item.completed') {
       // Completed tool payloads can be large even when all their deltas were
       // dropped from a partial background transcript. Bound those stores too.
@@ -571,20 +590,67 @@ export class ThreadController {
     }
     return next
   }
-  /** One animation frame draws every visible column that has streamed text waiting. */
-  #drawColumns = (): void => {
+  /**
+   * Draw the structural changes the next frame still owes, now. For whoever
+   * reads a column store, or sets state that must agree with it, in the same
+   * task as an event. Streamed text keeps waiting for its frame.
+   */
+  drawPending(): void {
+    if (this.#owed[0] === undefined && this.#owed[1] === undefined) return
+    this.#drawOwed(0)
+    this.#drawOwed(1)
+    clearTimeout(this.#hiddenDraw)
+    this.#hiddenDraw = undefined
+    if (this.#frame === undefined) return
+    for (const id of this.#shown) if (id !== undefined && this.#deltas.has(id)) return
+    cancelAnimationFrame(this.#frame)
     this.#frame = undefined
+  }
+  #drawOwed(slot: PaneSlot): void {
+    const id = this.#owed[slot]
+    if (id === undefined) return
+    this.#owed[slot] = undefined
+    const store = this.columns[slot]
+    // A publish since then drew a state that already held the events, or blanked
+    // the column on purpose; a chat forgotten since has nothing left to draw.
+    if (store.publishes !== this.#owedSince[slot] || !this.#states.has(id)) return
+    store.publish(this.flush(id))
+  }
+  #drawFrame = (): void => {
+    this.#frame = undefined
+    this.#drawColumns()
+  }
+  #drawHidden = (): void => {
+    this.#hiddenDraw = undefined
+    this.#drawColumns()
+  }
+  /** One animation frame draws every visible column that has events or streamed text waiting. */
+  #drawColumns(): void {
+    // Whichever of the frame and the hidden-window timer comes first draws; the other is dropped.
+    if (this.#frame !== undefined) cancelAnimationFrame(this.#frame)
+    clearTimeout(this.#hiddenDraw)
+    this.#frame = undefined
+    this.#hiddenDraw = undefined
+    // A listener that throws in one column must not leave the other owed with no frame asked for.
+    let failure: { error: unknown } | undefined
     for (const slot of [0, 1] as const) {
-      const id = this.#shown[slot]
-      if (id !== undefined && this.#deltas.has(id)) this.columns[slot].publish(this.flush(id))
+      try {
+        this.#drawOwed(slot)
+        const id = this.#shown[slot]
+        if (id !== undefined && this.#deltas.has(id)) this.columns[slot].publish(this.flush(id))
+      } catch (error) {
+        failure ??= { error }
+      }
     }
+    if (failure) throw failure.error
   }
   suspend(): void {
+    this.drawPending()
     if (this.#frame !== undefined) cancelAnimationFrame(this.#frame)
     this.#frame = undefined
     for (const id of this.#deltas.keys()) this.flush(id)
     this.beginRecovery()
-    this.#historyOwners.clear()
+    for (const id of this.#histories.keys()) this.#releaseHistoryBuffer(id)
   }
   async loadHistory(
     id: string,
@@ -599,28 +665,37 @@ export class ThreadController {
     } else if (!this.#historyBases.has(id)) {
       this.#historyBases.set(id, { state: this.snapshot(id) ?? emptyThread, sequence: afterSeq })
     }
-    const base = this.#historyBases.get(id)!
-    afterSeq = base.sequence
-    const buffer: BufferedEvent[] = []
-    const buffers = this.#histories.get(id) ?? new Set()
-    buffers.add(buffer)
-    this.#histories.set(id, buffers)
-    this.#historyOwners.set(id, buffer)
+    const owner = Symbol()
+    const reads: HistoryReads = this.#histories.get(id) ?? { pending: 0 }
+    reads.pending += 1
+    reads.current = { owner, base: this.#historyBases.get(id)!, buffer: [] }
+    afterSeq = reads.current.base.sequence
+    this.#histories.set(id, reads)
     try {
-      const { events, running, approval, reset, page } = await this.transport.request(
-        'thread.history',
-        afterSeq === undefined
-          ? { threadId: id, page: { turnLimit: NEWEST_HISTORY_TURNS } }
-          : { threadId: id, afterSeq },
-      )
-      if (this.#historyOwners.get(id) !== buffer) return
+      const { events, running, runningElsewhere, approval, reset, page } =
+        await this.transport.request(
+          'thread.history',
+          afterSeq === undefined
+            ? { threadId: id, page: { turnLimit: NEWEST_HISTORY_TURNS } }
+            : { threadId: id, afterSeq },
+        )
+      if (reads.current?.owner !== owner) return
+      const { base, buffer } = reads.current
       if (reset) afterSeq = undefined
       const restored = reduceEventLog(reset ? emptyThread : base.state, events, afterSeq)
       // A server without paging answers with the whole history and no page.
       const paged = page?.olderCursor ? { ...restored, olderCursor: page.olderCursor } : restored
       const lastSeq = page?.snapshotSeq ?? events.at(-1)?.seq ?? afterSeq ?? 0
+      // A turn running in the provider's CLI or app shows as running, but is not this app's.
+      const elsewhere = !running && runningElsewhere === true
+      const { elsewhere: _wasElsewhere, ...history } = paged
       const replayed = reduceEventLog(
-        { ...paged, running, activeTurn: running ? paged.activeTurn : undefined },
+        {
+          ...history,
+          running: running || elsewhere,
+          activeTurn: running || elsewhere ? paged.activeTurn : undefined,
+          ...(elsewhere ? { elsewhere: true as const } : {}),
+        },
         buffer,
         lastSeq,
       )
@@ -651,9 +726,9 @@ export class ThreadController {
         approval,
       }
     } finally {
-      buffers.delete(buffer)
-      if (buffers.size === 0 && this.#histories.get(id) === buffers) this.#histories.delete(id)
-      if (this.#historyOwners.get(id) === buffer) this.#historyOwners.delete(id)
+      if (reads.current?.owner === owner) delete reads.current
+      reads.pending -= 1
+      if (reads.pending === 0 && this.#histories.get(id) === reads) this.#histories.delete(id)
     }
   }
   /** Load the page above the loaded transcript; callers for one cursor share a read. */
