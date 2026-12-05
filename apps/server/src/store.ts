@@ -3169,6 +3169,7 @@ export class Store {
         this.#forgetReplaySnapshot(threadId)
         this.#cacheThread(threadId, undefined)
       }
+      this.#forgetQueuedThreadIds(ids)
       this.#invalidateSidebarThreads()
     } catch (error) {
       this.#db.exec('ROLLBACK')
@@ -3252,7 +3253,20 @@ export class Store {
       this.#forgetReplaySnapshot(threadId)
       this.#cacheThread(threadId, undefined)
     }
+    this.#forgetQueuedThreadIds(ids)
     this.#invalidateSidebarThreads()
+  }
+
+  /**
+   * Deleting a chat removes its queued turns with it. Only a set that still
+   * names one of the chats is read again, so the project list keeps its
+   * source otherwise.
+   */
+  #forgetQueuedThreadIds(ids: readonly string[]): void {
+    const cached = this.#queuedThreadIdsCache
+    if (cached && ids.some((threadId) => cached.has(threadId))) {
+      this.#queuedThreadIdsCache = undefined
+    }
   }
 
   /**

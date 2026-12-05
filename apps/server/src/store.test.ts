@@ -463,6 +463,51 @@ describe('durable queued turns', () => {
     expect(store.queuedThreadIds()).toEqual(new Set())
   })
 
+  it('forgets the queue of a deleted chat and its sub-agent chats', () => {
+    store.addProject('/repo')
+    for (const id of ['thread-1', 'other']) {
+      store.addThread({ id, projectPath: '/repo', provider: 'codex', title: id })
+    }
+    for (const [id, owner] of [
+      ['child', 'thread-1'],
+      ['staged-child', 'other'],
+    ] as const) {
+      store.addThread({
+        id,
+        projectPath: '/repo',
+        provider: 'codex',
+        title: id,
+        ownerThreadId: owner,
+      })
+    }
+    for (const threadId of ['child', 'staged-child']) {
+      store.enqueueQueuedTurn({ ...queued('submission-a'), threadId })
+    }
+    expect(store.queuedThreadIds()).toEqual(new Set(['child', 'staged-child']))
+
+    store.closeThread('thread-1')
+    expect(store.queuedThreadIds()).toEqual(new Set(['child', 'staged-child']))
+    store.deleteThread('thread-1')
+    expect(store.queuedThreadIds()).toEqual(new Set(['staged-child']))
+    store.closeThread('other')
+    expect(store.queuedThreadIds()).toEqual(new Set(['staged-child']))
+    store.beginThreadDelete('other')
+    expect(store.queuedThreadIds()).toEqual(new Set())
+  })
+
+  it('keeps the queued chat ids when a chat without a queue is deleted', () => {
+    store.addProject('/repo')
+    for (const id of ['thread-1', 'plain', 'staged']) {
+      store.addThread({ id, projectPath: '/repo', provider: 'codex', title: id })
+    }
+    store.enqueueQueuedTurn(queued('submission-a'))
+    const present = store.queuedThreadIds()
+    store.deleteThread('plain')
+    store.beginThreadDelete('staged')
+    expect(store.queuedThreadIds()).toBe(present)
+    expect([...present]).toEqual(['thread-1'])
+  })
+
   it('replays exact records and mutations in order after a restart', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-queued-turns-'))
     const file = path.join(dir, 'harness.db')
