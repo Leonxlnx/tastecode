@@ -1872,7 +1872,7 @@ function ComposerComponent(props: {
     setAttachments([])
   }
 
-  const addDroppedFiles = (files: File[]) => {
+  const addDroppedFiles = (files: { file: File; path: string | undefined }[]) => {
     if (!attachmentsSupportedRef.current) {
       setAttachmentError(ATTACHMENTS_UNSUPPORTED)
       return
@@ -1881,8 +1881,7 @@ function ComposerComponent(props: {
     const attachedPaths = new Set(attachments.flatMap((attachment) => attachment.path ?? []))
     const picked: PickedAttachment[] = []
     const materialized: File[] = []
-    for (const file of files) {
-      const filePath = droppedFilePath(file)
+    for (const { file, path: filePath } of files) {
       if (!filePath) {
         materialized.push(file)
         continue
@@ -2324,6 +2323,35 @@ function ComposerComponent(props: {
     grow()
   }
 
+  const applyInput = (field: HTMLTextAreaElement, input: InputEvent) => {
+    let value = field.value
+    // An edit that cut through a chip leaves no invisible mark
+    // behind. Undo and redo only put back what the editor held,
+    // so Ctrl+Z can step back past the repair to the whole chip.
+    const repaired =
+      chipStore.get() !== '' &&
+      !input.isComposing &&
+      !repairingChips.current &&
+      !HISTORY_INPUT_TYPES.has(input.inputType)
+        ? repairComposerChips(value, field.selectionStart ?? value.length)
+        : undefined
+    if (repaired) {
+      removeChipFragments(field, value)
+      if (field.value !== repaired.text) field.value = repaired.text
+      field.setSelectionRange(repaired.caret, repaired.caret)
+      value = repaired.text
+    }
+    // A capped box keeps its height while the text stays provably over the cap:
+    // a backspace in a long paste would otherwise lay the draft out on every key.
+    const onlyInserts =
+      composerAtMaximumHeight.current &&
+      (composerInputOnlyInserts(textRef.current, value, input) ||
+        composerBreaksExceedMaximum(value))
+    updateText(value, false)
+    updateResourceTrigger(resourceTriggerAt(value, field.selectionStart ?? value.length))
+    if (!onlyInserts) grow()
+  }
+
   return (
     <>
       <ComposerDockSnapshot newSession={props.newSession} onSnapshot={takeDockSnapshot} />
@@ -2336,14 +2364,60 @@ function ComposerComponent(props: {
           ref={composerAnchor}
           className={`composer__box ${dragging ? 'is-dropping' : ''}`}
           onDragOver={(e) => {
-            e.preventDefault()
+            if (draggedQueueId || hasDroppedFiles(e)) e.preventDefault()
             if (props.attachmentsSupported && hasDroppedFiles(e)) setDragging(true)
           }}
           onDragLeave={() => setDragging(false)}
           onDrop={(e) => {
-            e.preventDefault()
             setDragging(false)
-            if (hasDroppedFiles(e)) addDroppedFiles(Array.from(e.dataTransfer.files))
+            const el = area.current
+            if (
+              !draggedQueueId &&
+              el &&
+              e.target === el &&
+              !el.disabled &&
+              !hasDroppedFiles(e) &&
+              Array.from(e.dataTransfer.types).includes('text/plain')
+            )
+              return
+            e.preventDefault()
+            if (!hasDroppedFiles(e)) return
+            const files = Array.from(e.dataTransfer.files).map((file) => ({
+              file,
+              path: droppedFilePath(file),
+            }))
+            addDroppedFiles(files)
+            if (
+              el &&
+              e.target === el &&
+              !el.disabled &&
+              Array.from(e.dataTransfer.types).includes('text/plain')
+            ) {
+              const lines = e.dataTransfer.getData('text/plain').split(/\r?\n/)
+              // A browser drags an image as a file without a path, its URL as the text.
+              const uris = Array.from(e.dataTransfer.types).includes('text/uri-list')
+                ? e.dataTransfer
+                    .getData('text/uri-list')
+                    .split(/\r?\n/)
+                    .map((entry) => entry.trim())
+                    .filter((entry) => entry && !entry.startsWith('#'))
+                : []
+              const prose = lines.filter(
+                (line) =>
+                  !uris.includes(line.trim()) &&
+                  !files.some(({ file, path }) =>
+                    representsDroppedFile(line.trim(), file.name, path),
+                  ),
+              )
+              const text = prose.join('\n')
+              if (!text) return
+              el.focus()
+              if (document.execCommand?.('insertText', false, text)) return
+              const caret = el.selectionStart + text.length
+              el.setRangeText(text, el.selectionStart, el.selectionEnd, 'end')
+              el.setSelectionRange(caret, caret)
+              applyInput(el, new InputEvent('input', { inputType: 'insertFromDrop', data: text }))
+            }
           }}
         >
           {/* First child: the panel tucks its lower band behind the top of the box,
@@ -2776,41 +2850,7 @@ function ComposerComponent(props: {
                   aria-autocomplete="list"
                   onFocus={warmUpComposer}
                   onPointerEnter={warmUpComposer}
-                  onChange={(e) => {
-                    const input = e.nativeEvent as InputEvent
-                    let value = e.target.value
-                    // An edit that cut through a chip leaves no invisible mark
-                    // behind. Undo and redo only put back what the editor held,
-                    // so Ctrl+Z can step back past the repair to the whole chip.
-                    const repaired =
-                      chipStore.get() !== '' &&
-                      !input.isComposing &&
-                      !repairingChips.current &&
-                      !HISTORY_INPUT_TYPES.has(input.inputType)
-                        ? repairComposerChips(value, e.target.selectionStart ?? value.length)
-                        : undefined
-                    if (repaired) {
-                      removeChipFragments(e.target, value)
-                      if (e.target.value !== repaired.text) e.target.value = repaired.text
-                      e.target.setSelectionRange(repaired.caret, repaired.caret)
-                      value = repaired.text
-                    }
-                    // A capped box keeps its height while the text stays provably over the cap:
-                    // a backspace in a long paste would otherwise lay the draft out on every key.
-                    const onlyInserts =
-                      composerAtMaximumHeight.current &&
-                      (composerInputOnlyInserts(
-                        textRef.current,
-                        value,
-                        e.nativeEvent as InputEvent,
-                      ) ||
-                        composerBreaksExceedMaximum(value))
-                    updateText(value, false)
-                    updateResourceTrigger(
-                      resourceTriggerAt(value, e.target.selectionStart ?? value.length),
-                    )
-                    if (!onlyInserts) grow()
-                  }}
+                  onChange={(e) => applyInput(e.target, e.nativeEvent as InputEvent)}
                   onKeyDown={(e) => {
                     // IME users press Escape to dismiss the candidate window;
                     // that must never reach the shortcuts below (interrupt!).
@@ -3221,6 +3261,35 @@ export function insertTranscriptAtCursor(
 function basename(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean)
   return parts[parts.length - 1] ?? path
+}
+
+/** A line of a mixed drop that only names the dropped file, bare or in one pair of quotes. */
+function representsDroppedFile(text: string, name: string, path: string | undefined): boolean {
+  if (namesDroppedFile(text, name, path)) return true
+  const quoted = /^"([^"]*)"$|^'([^']*)'$/.exec(text)
+  return quoted ? namesDroppedFile(quoted[1] ?? quoted[2] ?? '', name, path) : false
+}
+
+function namesDroppedFile(text: string, name: string, path: string | undefined): boolean {
+  if (text === name || text === path) return true
+  if (!path) return false
+  let candidate = text
+  if (/^file:\/\//i.test(text)) {
+    try {
+      const url = new URL(text)
+      if (url.search || url.hash) return false
+      candidate = (url.hostname ? '//' + url.hostname : '') + decodeURIComponent(url.pathname)
+      candidate = candidate.replace(/^\/(?=[a-z]:\/)/i, '')
+    } catch {
+      return false
+    }
+  }
+  // A backslash is a separator only in Windows drive and UNC paths; on POSIX it
+  // is part of a file name, so /repo/a\b is not /repo/a/b.
+  if (!/^(?:[a-z]:[\\/]|\\\\)/i.test(path)) return candidate === path
+  const normalize = (value: string) =>
+    value.replaceAll('\\', '/').replace(/^[a-z](?=:\/)/i, (drive) => drive.toUpperCase())
+  return normalize(candidate) === normalize(path)
 }
 
 /** Queued-prompt reorders bubble up here too; only real file drags attach. */
