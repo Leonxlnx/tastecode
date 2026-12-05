@@ -183,8 +183,6 @@ export class ProviderHistory {
     const started = performance.now()
     const reported = new Set<string>()
     const unanswered = new Set<ProviderId>()
-    /** Providers that reported a running session no listing has: a chat's next session, maybe. */
-    const reportedUnlisted = new Set<ProviderId>()
     await Promise.all(
       this.sources.map(async ({ provider, history }) => {
         if (!history.live) return
@@ -200,7 +198,6 @@ export class ProviderHistory {
             // Started since the last listing: list again once to import it.
             if (!this.#unlistedLive.has(key)) unlisted = true
             this.#unlistedLive.add(key)
-            reportedUnlisted.add(provider)
             continue
           }
           if (entry.session.internal || !this.store.thread(entry.threadId)) continue
@@ -228,9 +225,6 @@ export class ProviderHistory {
       }
       const entry = this.#byThread.get(threadId)
       if (entry && unanswered.has(entry.provider)) continue
-      // The turn may have run in a session no listing has yet (a chat that went on in a new
-      // one), which is linked to the chat only at the next listing.
-      if (entry && reportedUnlisted.has(entry.provider)) continue
       // Its session no longer shows a turn under way, so the next one starts elsewhere.
       // A chat no listing linked yet is kept: its session could not be matched to it.
       if (entry || !this.store.thread(threadId)) this.#ownTurns.delete(threadId)
