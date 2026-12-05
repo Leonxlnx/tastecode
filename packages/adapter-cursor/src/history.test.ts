@@ -157,6 +157,21 @@ describe('Cursor history', () => {
     expect(ends).toEqual(['interrupted'])
   })
 
+  it('reads the first prompt of a chat TasteCode ran without the instructions it put before it', async () => {
+    chat('00ac17b7-53f0-4a02-bdae-eb25c8ab52af', [
+      context,
+      query('<system-instructions>\nAnswer briefly.\n</system-instructions>\n\nFix the footer'),
+      reply('Fixed.'),
+    ])
+    const source = createCursorHistorySource({ root })
+    const [listed] = await source.list()
+    expect(listed?.title).toBe('Fix the footer')
+    const prompts = (await source.read(listed!)).flatMap((event) =>
+      event.type === 'item.completed' && event.item.role === 'user' ? [event.item.text] : [],
+    )
+    expect(prompts).toEqual(['Fix the footer'])
+  })
+
   it('keeps the events of what a chat held as it grows', async () => {
     const id = '00ac17b7-53f0-4a02-bdae-eb25c8ab52af'
     const before = [context, query('Fix the footer'), reply('Fixed.'), query('Now the header')]

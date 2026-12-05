@@ -30,6 +30,11 @@ type Source = {
    * imported from it continues in a new session that is handed the conversation.
    */
   resumes?: boolean
+  /**
+   * False for a provider that saves no times: its reader makes them up, so a saved
+   * prompt is matched to the one TasteCode sent by its words and order alone.
+   */
+  savesTimes?: boolean
 }
 type Imported = {
   provider: ProviderId
@@ -699,6 +704,7 @@ export class ProviderHistory {
             : turnsSince(events, thread.createdAt),
           threadId,
           local,
+          { savesTimes: source.savesTimes },
         )
         if (this.#elsewhere.has(threadId)) {
           const open = lastOpenTurn(entries.map(({ event }) => event))
@@ -721,7 +727,9 @@ export class ProviderHistory {
           this.store.mergeProviderHistory(
             duplicateId,
             current.session.revision,
-            importedEvents(events, duplicateId, [...local, ...duplicateLocal]),
+            importedEvents(events, duplicateId, [...local, ...duplicateLocal], {
+              savesTimes: source.savesTimes,
+            }),
           )
         changed =
           this.store.mergeProviderHistory(threadId, current.session.revision, entries) || changed
@@ -922,6 +930,7 @@ export function importedEvents(
   events: DomainEvent[],
   threadId: string,
   local: DomainEvent[],
+  options: { savesTimes?: boolean } = {},
 ): Array<{ key: string; event: DomainEvent }> {
   const finalItems = new Map(
     projectHistoryItems(events.map((event, seq) => ({ seq, event }))).map((item) => [
@@ -975,6 +984,31 @@ export function importedEvents(
     )
       echoed.add(id)
   }
+  const matched = new Set<string>()
+  if (options.savesTimes === false) {
+    // Made-up times say nothing about when a prompt was sent; the order of the prompts does.
+    let from = 0
+    for (const event of events) {
+      if (
+        (event.type !== 'item.completed' && event.type !== 'item.started') ||
+        event.item.role !== 'user' ||
+        echoed.has(event.item.turnId)
+      )
+        continue
+      const native = event.item
+      const at = users.findIndex(
+        (item, index) =>
+          index >= from &&
+          !matched.has(item.id) &&
+          !echoed.has(item.turnId) &&
+          sameUserMessage(item, native),
+      )
+      if (at === -1) continue
+      matched.add(users[at]!.id)
+      echoed.add(native.turnId)
+      from = at + 1
+    }
+  }
   const candidates = events
     .flatMap((event) => {
       if (
@@ -997,7 +1031,6 @@ export function importedEvents(
       })
     })
     .sort((a, b) => a.distance - b.distance)
-  const matched = new Set<string>()
   for (const candidate of candidates) {
     if (matched.has(candidate.local) || echoed.has(candidate.native)) continue
     matched.add(candidate.local)

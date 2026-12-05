@@ -536,6 +536,8 @@ export function startServer(
     {
       provider: 'cursor',
       name: 'Cursor',
+      // Cursor's store keeps no times; its reader makes them up from each message's place.
+      savesTimes: false,
       load: async () =>
         (await import('@harness/adapter-cursor/history')).createCursorHistorySource(),
     },
@@ -559,6 +561,8 @@ export function startServer(
     name: string
     /** False when TasteCode cannot reopen the provider's saved sessions. */
     resumes?: boolean
+    /** False when the provider saves no times with its sessions' messages. */
+    savesTimes?: boolean
     load(accountHome?: string): Promise<ProviderHistorySource>
   }>
   /** Why a source failed to load, keyed by the id prefix of the chats it imports. */
@@ -578,6 +582,7 @@ export function startServer(
                   history: result.value,
                   forAccount: load,
                   ...('resumes' in source ? { resumes: source.resumes } : {}),
+                  ...('savesTimes' in source ? { savesTimes: source.savesTimes } : {}),
                 },
               ]
             unavailableHistory.set(`external:${provider}:`, result.reason)

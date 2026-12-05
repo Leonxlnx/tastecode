@@ -2709,3 +2709,118 @@ describe('an empty provider listing', () => {
     expect(store.thread('external:codex:native')?.title).toBe('From the provider')
   })
 })
+
+describe('a chat TasteCode ran through a provider that saves no times', () => {
+  const start = 10_000_000
+  const halfHour = 30 * 60_000
+  /** A local turn: the prompt TasteCode sent at `at` and the reply. */
+  function ran(threadId: string, id: string, prompt: string, at: number) {
+    const item = (suffix: string, role: 'user' | 'assistant', text: string) => ({
+      type: 'item.completed' as const,
+      item: {
+        id: `${id}-${suffix}`,
+        turnId: id,
+        type: 'message' as const,
+        role,
+        status: 'completed' as const,
+        text,
+        createdAt: at,
+      },
+    })
+    for (const event of [
+      { type: 'turn.started', turn: { id, threadId, status: 'running', createdAt: at } },
+      item('user', 'user', prompt),
+      item('reply', 'assistant', 'Done.'),
+      { type: 'turn.completed', turnId: id, status: 'completed' },
+    ] satisfies DomainEvent[])
+      store.append(threadId, event)
+  }
+  /** What a reader that makes up times gives: one per message, from its place in the chat. */
+  function saved(prompts: string[]): DomainEvent[] {
+    const events: DomainEvent[] = [
+      {
+        type: 'thread.started',
+        thread: { id: 'abc', provider: 'cursor', workspacePath: process.cwd(), createdAt: start },
+      },
+    ]
+    prompts.forEach((prompt, index) => {
+      const id = `abc:${index * 2 + 1}`
+      const at = start + index * 2 + 1
+      events.push(
+        { type: 'turn.started', turn: { id, threadId: 'abc', status: 'running', createdAt: at } },
+        {
+          type: 'item.completed',
+          item: {
+            id,
+            turnId: id,
+            type: 'message',
+            role: 'user',
+            status: 'completed',
+            text: prompt,
+            createdAt: at,
+          },
+        },
+        {
+          type: 'item.completed',
+          item: {
+            id: `${id}-0`,
+            turnId: id,
+            type: 'message',
+            role: 'assistant',
+            status: 'completed',
+            text: 'Done.',
+            createdAt: at + 1,
+          },
+        },
+        { type: 'turn.completed', turnId: id, status: 'completed' },
+      )
+    })
+    return events
+  }
+  async function load(prompts: string[]) {
+    const source: ProviderHistorySource = {
+      list: vi.fn(async () => [
+        { ...metadata('abc'), createdAt: start, updatedAt: start + 3 * halfHour },
+      ]),
+      read: vi.fn(async () => saved(prompts)),
+      resolveSessionId: (threadId) =>
+        threadId.startsWith('cursor-') ? threadId.slice('cursor-'.length) : threadId,
+    }
+    const history = new ProviderHistory(
+      store,
+      [{ provider: 'cursor', history: source, savesTimes: false }],
+      { isBusy: () => false, changed: vi.fn(), log: vi.fn() },
+    )
+    histories.push(history)
+    await history.refresh()
+    await history.load('cursor-abc')
+    return store
+      .history('cursor-abc')
+      .flatMap(({ event }) =>
+        event.type === 'turn.started' && event.turn.id.startsWith('import:') ? [event.turn.id] : [],
+      )
+  }
+
+  beforeEach(() => {
+    store.addThread({
+      id: 'cursor-abc',
+      projectPath: process.cwd(),
+      provider: 'cursor',
+      title: 'Mine',
+    })
+  })
+
+  it('takes none of its own later turns in again', async () => {
+    ran('cursor-abc', 'local-1', 'Fix the footer', start + 2_000)
+    ran('cursor-abc', 'local-2', 'Now the header', start + halfHour)
+    expect(await load(['Fix the footer', 'Now the header'])).toEqual([])
+  })
+
+  it('still takes in a turn sent from the provider’s own app between them', async () => {
+    ran('cursor-abc', 'local-1', 'Fix the footer', start + 2_000)
+    ran('cursor-abc', 'local-2', 'Now the header', start + 2 * halfHour)
+    expect(await load(['Fix the footer', 'Check the colours', 'Now the header'])).toEqual([
+      'import:abc:3',
+    ])
+  })
+})

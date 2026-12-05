@@ -251,11 +251,16 @@ export function protobufFields(data: Uint8Array): Field[] {
   return fields
 }
 
-/** The words of a prompt the user typed, from Cursor's `<user_query>` wrapper. */
+/**
+ * The words of a prompt the user typed, from Cursor's `<user_query>` wrapper, without
+ * the instructions TasteCode puts before a chat's first prompt.
+ */
 function query(message: Message): string {
   const words = contentText(message.content)
   const match = /<user_query>\s*([\s\S]*?)\s*<\/user_query>/.exec(words)
-  return match?.[1]?.trim() ?? ''
+  return (match?.[1] ?? '')
+    .replace(/^<system-instructions>[\s\S]*?<\/system-instructions>\s*/, '')
+    .trim()
 }
 
 /** The folder Cursor tells the model it works in, in the context it sends first. */
