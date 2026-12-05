@@ -69,7 +69,7 @@ function setup() {
     read: vi.fn(async () => saved),
     live: vi.fn(async () => live),
   }
-  const hooks = { isBusy: vi.fn(() => false), changed: vi.fn(), log: vi.fn() }
+  const hooks = { isBusy: vi.fn(() => false), changed: vi.fn(), grew: vi.fn(), log: vi.fn() }
   const history = new ProviderHistory(store, [{ provider: 'claude-code', history: source }], hooks)
   histories.push(history)
   return {
@@ -104,8 +104,8 @@ describe('a chat running outside TasteCode', () => {
     ).toBe(false)
   })
 
-  it('reads the transcript again as it grows, and its end once the turn is over', async () => {
-    const { history, source, setLive, save } = setup()
+  it('reads the transcript again as it grows when opened, and its end once the turn is over', async () => {
+    const { history, source, hooks, setLive, save } = setup()
     await history.refresh()
     setLive([{ id: 'native', fingerprint: 'a' }])
     await history.pollLive()
@@ -115,16 +115,38 @@ describe('a chat running outside TasteCode', () => {
     expect(await history.pollLive()).toEqual([])
     expect(vi.mocked(source.read).mock.calls.length).toBe(reads)
 
+    // Saved more: announced, and read when the chat is opened.
     save(transcript('Working on it, more', 'interrupted'))
     setLive([{ id: 'native', fingerprint: 'b' }])
-    expect(await history.pollLive()).toEqual([id])
+    expect(await history.pollLive()).toEqual([])
+    expect(hooks.grew).toHaveBeenLastCalledWith([id])
+    expect(vi.mocked(source.read).mock.calls.length).toBe(reads)
+    expect(await history.load(id)).toBe(true)
     expect(vi.mocked(source.read).mock.calls.length).toBe(reads + 1)
+    expect(history.openTurn(id)).toBeDefined()
 
     save(transcript('Done', 'completed'))
     setLive([])
     expect(await history.pollLive()).toEqual([id])
     expect(history.runningElsewhere(id)).toBe(false)
     expect(history.openTurn(id)).toBeUndefined()
+    expect(ends().at(-1)).toBe('completed')
+  })
+
+  it('reads a running chat nobody opens once when it starts and once when it ends', async () => {
+    const { history, source, hooks, setLive, save } = setup()
+    await history.refresh()
+    for (let poll = 0; poll < 20; poll += 1) {
+      setLive([{ id: 'native', fingerprint: String(poll) }])
+      await history.pollLive()
+    }
+    expect(history.runningElsewhere(id)).toBe(true)
+    expect(source.read).toHaveBeenCalledTimes(1)
+    expect(hooks.grew).toHaveBeenCalledTimes(19)
+    save(transcript('Done', 'completed'))
+    setLive([])
+    expect(await history.pollLive()).toEqual([id])
+    expect(source.read).toHaveBeenCalledTimes(2)
     expect(ends().at(-1)).toBe('completed')
   })
 

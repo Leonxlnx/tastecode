@@ -76,6 +76,11 @@ export class ProviderHistory {
       isBusy(threadId: string): boolean
       canImport?(): boolean
       changed(threadIds: string[]): void
+      /**
+       * Chats running elsewhere whose sessions saved more. Nothing is read for them until
+       * a client opens one (a history read loads it) or the run ends.
+       */
+      grew?(threadIds: string[]): void
       log(message: string): void
       accountHome?(threadId: string): string | undefined
     },
@@ -125,7 +130,8 @@ export class ProviderHistory {
 
   /**
    * Asks each source which of its sessions run outside TasteCode now, and reads
-   * the transcripts of those that started, grew or ended since the last poll.
+   * the transcripts of those that started or ended since the last poll. One that
+   * grew is read when it is next loaded, as opening it does.
    * Resolves the chats whose running state or history changed.
    */
   pollLive(): Promise<string[]> {
@@ -161,11 +167,18 @@ export class ProviderHistory {
     if (this.#closed) return []
     const changed = new Set<string>()
     const reread = new Set<string>()
+    const grown: string[] = []
     for (const [threadId, fingerprint] of next) {
       const before = this.#elsewhere.get(threadId)
       if (before === fingerprint) continue
-      if (before === undefined) changed.add(threadId)
-      reread.add(threadId)
+      if (before === undefined) {
+        changed.add(threadId)
+        reread.add(threadId)
+        continue
+      }
+      // Still running: a whole read every few seconds is wasted on a chat nobody has open.
+      this.#liveReads.set(threadId, { retry: this.#liveReads.get(threadId)?.retry ?? false })
+      grown.push(threadId)
     }
     for (const threadId of this.#elsewhere.keys()) {
       if (next.has(threadId)) continue
@@ -189,6 +202,8 @@ export class ProviderHistory {
       }
     }
     if (unlisted) void this.refresh()
+    const unread = grown.filter((threadId) => !changed.has(threadId))
+    if (unread.length && !this.#closed) this.hooks.grew?.(unread)
     return [...changed]
   }
 

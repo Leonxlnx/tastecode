@@ -593,6 +593,10 @@ export function startServer(
                 push.broadcast('providerHistory.changed', { threadIds })
               }
             },
+            // An open chat reads what its running session saved since; the others wait.
+            grew: (threadIds) => {
+              if (!historyClosing) push.broadcast('providerHistory.changed', { threadIds })
+            },
             log: (message) => console.log(`[history] ${message}`),
             accountHome: (threadId) => {
               const thread = store.thread(threadId)
