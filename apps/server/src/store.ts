@@ -363,6 +363,9 @@ function searchRowIdPage(rowIds: SearchRowIds, start: number, end: number): numb
 /** Built after the column migrations. Missing lookup indexes only affect query speed. */
 const OPTIONAL_INDEXES = [
   'provider_history_event_seq ON provider_history_events (event_seq)',
+  // Retiring a changed imported entry looks it up by key. Key first, so a
+  // query by thread alone keeps its plan and row order.
+  'provider_history_events_by_key ON provider_history_events (event_key, thread_id)',
   'usage_events_thread_seq ON usage_events (thread_id, event_seq)',
   'usage_events_at ON usage_events (at)',
   'inbox_events_thread_seq ON inbox_events (thread_id, event_seq)',
