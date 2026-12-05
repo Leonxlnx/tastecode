@@ -689,11 +689,26 @@ export type SendAvailability =
   | 'no-provider'
 
 function QueuedMediaPreview({ attachments, text }: { attachments: string[]; text: string }) {
-  const commentImages = browserCommentImages(text, attachments)
-  const reference = attachments.find(
-    (attachment) => !commentImages.has(attachment) && previewMediaType('', attachment),
-  )
+  const reference = useMemo(() => {
+    if (attachments.length === 0) return undefined
+    const commentImages = browserCommentImages(text, attachments)
+    return attachments.find(
+      (attachment) => !commentImages.has(attachment) && previewMediaType('', attachment),
+    )
+  }, [attachments, text])
   return reference ? <QueuedMediaPreviewCard key={reference} reference={reference} /> : null
+}
+
+// A queued row names its prompt five times, and the composer renders on every
+// key while a menu is open: read each prompt's comment blocks once.
+const queuedTurnLabels = new WeakMap<QueuedTurn, { text: string; label: string }>()
+
+function queuedTurnLabel(turn: QueuedTurn): string {
+  const known = queuedTurnLabels.get(turn)
+  if (known?.text === turn.text) return known.label
+  const label = browserCommentsAsPlainText(turn.text)
+  queuedTurnLabels.set(turn, { text: turn.text, label })
+  return label
 }
 
 function QueuedMediaPreviewCard({ reference }: { reference: string }) {
@@ -2359,7 +2374,7 @@ function ComposerComponent(props: {
                     type="button"
                     className="queue-row__handle"
                     title="Drag to reorder"
-                    aria-label={`Drag ${browserCommentsAsPlainText(queuedTurn.text)} to reorder`}
+                    aria-label={`Drag ${queuedTurnLabel(queuedTurn)} to reorder`}
                     onKeyDown={(event) => {
                       if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
                       event.preventDefault()
@@ -2374,11 +2389,8 @@ function ComposerComponent(props: {
                     <GripVertical size={14} aria-hidden />
                   </button>
                   <QueuedMediaPreview attachments={queuedTurn.attachments} text={queuedTurn.text} />
-                  <span
-                    className="queue-row__text"
-                    title={browserCommentsAsPlainText(queuedTurn.text)}
-                  >
-                    {browserCommentsAsPlainText(queuedTurn.text)}
+                  <span className="queue-row__text" title={queuedTurnLabel(queuedTurn)}>
+                    {queuedTurnLabel(queuedTurn)}
                   </span>
                   {props.canSteerQueue ? (
                     <button
@@ -2396,7 +2408,7 @@ function ComposerComponent(props: {
                     className="queue-row__action"
                     onClick={() => void editQueuedTurn(queuedTurn)}
                     title="Edit prompt"
-                    aria-label={`Edit ${browserCommentsAsPlainText(queuedTurn.text)}`}
+                    aria-label={`Edit ${queuedTurnLabel(queuedTurn)}`}
                   >
                     <Pencil size={14} aria-hidden />
                   </button>
@@ -2405,7 +2417,7 @@ function ComposerComponent(props: {
                     className="queue-row__action"
                     onClick={() => void removeQueuedTurn(queuedTurn.id)}
                     title="Remove from queue"
-                    aria-label={`Remove ${browserCommentsAsPlainText(queuedTurn.text)} from queue`}
+                    aria-label={`Remove ${queuedTurnLabel(queuedTurn)} from queue`}
                   >
                     <Trash2 size={14} aria-hidden />
                   </button>
