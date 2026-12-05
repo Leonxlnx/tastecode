@@ -157,6 +157,24 @@ describe('Cursor history', () => {
     expect(ends).toEqual(['interrupted'])
   })
 
+  it('keeps the events of what a chat held as it grows', async () => {
+    const id = '00ac17b7-53f0-4a02-bdae-eb25c8ab52af'
+    const before = [context, query('Fix the footer'), reply('Fixed.'), query('Now the header')]
+    chat(id, before)
+    const source = createCursorHistorySource({ root })
+    const first = await source.read((await source.list())[0]!)
+    // Cursor answers later: one more message, written ten minutes on.
+    rmSync(path.join(root, 'folderhash', id), { recursive: true, force: true })
+    chat(id, [...before, reply('Done.')])
+    const later = (Date.now() + 10 * 60_000) / 1000
+    utimesSync(path.join(root, 'folderhash', id, 'store.db'), later, later)
+    const second = await source.read((await source.list())[0]!)
+    // Everything but the last turn's end, which only now is known, stays as it was.
+    const kept = first.slice(0, -1)
+    expect(second.slice(0, kept.length)).toEqual(kept)
+    expect(second.at(-1)).toMatchObject({ type: 'turn.completed', status: 'completed' })
+  })
+
   it('reads the root blob a protobuf message keeps its list in', () => {
     const hash = createHash('sha256').update('x').digest()
     const [only, ...rest] = protobufFields(field(1, hash))

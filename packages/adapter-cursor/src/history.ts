@@ -283,10 +283,9 @@ export function cursorHistoryEvents(
   chat: Message[],
 ): DomainEvent[] {
   const turns: Turn[] = []
-  // The store keeps no times; the turns are spread over the chat's life in order.
-  const at = (index: number) =>
-    session.createdAt +
-    Math.round(((session.updatedAt - session.createdAt) * index) / Math.max(chat.length, 1))
+  // The store keeps no times. Each message gets one from its place in the chat alone, so a
+  // chat that grows keeps the times of what it held: every other row of it stays as saved.
+  const at = (index: number) => session.createdAt + index
   chat.forEach((message, index) => {
     const id = `${session.id}:${index}`
     const time = at(index)
