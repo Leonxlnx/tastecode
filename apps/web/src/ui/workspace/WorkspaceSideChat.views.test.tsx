@@ -94,8 +94,8 @@ function sideChatServer(startGate?: () => Promise<void> | undefined) {
     }
     if (method === 'thread.history') {
       const { threadId, afterSeq = 0 } = params as { threadId: string; afterSeq?: number }
-      // Like the server, only a full read checks that the chat exists. A read after a
-      // sequence number answers an empty page for a chat the server purged or closed.
+      // Like the server, a read after a sequence number answers an empty page for a chat
+      // it purged or closed; only a full read can fail with "Thread not found".
       if (!live.has(threadId) && afterSeq === 0) throw new Error('Thread not found')
       const events = (histories.get(threadId) ?? []).filter(({ seq }) => seq > afterSeq)
       return { events, running: false }
