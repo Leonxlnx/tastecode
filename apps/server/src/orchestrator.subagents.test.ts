@@ -430,6 +430,99 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     expect(h.sessions[0]!.sent.at(-1)).toBe('And then?')
   })
 
+  const errorItem = (turnId: string, text: string): DomainEvent => ({
+    type: 'item.completed',
+    item: {
+      id: `error-${text.length}`,
+      turnId,
+      type: 'error',
+      role: 'assistant',
+      status: 'completed',
+      text,
+      createdAt: Date.now(),
+    },
+  })
+
+  it('reports the error a failed child turn ended on when it left no answer', async () => {
+    const h = harness()
+    const { parent, parentOptions, childSession } = await runningChild(h)
+    const apiError = 'API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}'
+    childSession.emit(errorItem(childSession.turnId, 'Exit code 1'))
+    childSession.emit(errorItem(childSession.turnId, apiError))
+    childSession.emit({ type: 'turn.completed', turnId: childSession.turnId, status: 'failed' })
+
+    expect(subagentRows(h.parentEvents, parent.id).at(-1)!.subagent).toMatchObject({
+      state: 'failed',
+      summary: apiError,
+    })
+    // The parent's next prompt carries it, and so does the report its agent asks for.
+    h.sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-0', status: 'completed' })
+    await h.orchestrator.sendTurn(parent.id, 'What next?')
+    expect(h.sessions[0]!.sent.at(-1)).toContain(
+      `<subagent agent_id="a1" provider="claude-code" status="failed">\n${apiError}\n</subagent>`,
+    )
+    h.sessions[0]!.emit({
+      type: 'turn.started',
+      turn: { id: h.sessions[0]!.turnId, threadId: parent.id, status: 'running', createdAt: 0 },
+    })
+    const report = await callTool(parentOptions, 'wait_for_agents', {
+      agent_ids: ['a1'],
+      timeout_seconds: 5,
+    })
+    expect(report).toMatchObject({
+      agents: [{ agent_id: 'a1', status: 'failed', error: apiError }],
+    })
+    expect((report['agents'] as Array<Record<string, unknown>>)[0]).not.toHaveProperty('result')
+  })
+
+  it('keeps the answer of a failed child turn, and adds no error to a completed one', async () => {
+    const failed = harness()
+    const first = await runningChild(failed)
+    first.childSession.emit({
+      type: 'item.completed',
+      item: {
+        id: 'answer',
+        turnId: first.childSession.turnId,
+        type: 'message',
+        role: 'assistant',
+        status: 'completed',
+        text: 'Found one bug before the tests broke.',
+        createdAt: Date.now(),
+      },
+    })
+    first.childSession.emit(errorItem(first.childSession.turnId, 'Exit code 1'))
+    first.childSession.emit({
+      type: 'turn.completed',
+      turnId: first.childSession.turnId,
+      status: 'failed',
+    })
+    const failedReport = await callTool(first.parentOptions, 'wait_for_agents', {
+      timeout_seconds: 5,
+    })
+    expect(failedReport).toMatchObject({
+      agents: [{ status: 'failed', result: 'Found one bug before the tests broke.' }],
+    })
+    expect((failedReport['agents'] as Array<Record<string, unknown>>)[0]).not.toHaveProperty(
+      'error',
+    )
+
+    const completed = harness()
+    const second = await runningChild(completed)
+    second.childSession.emit(errorItem(second.childSession.turnId, 'Exit code 1'))
+    second.childSession.emit({
+      type: 'turn.completed',
+      turnId: second.childSession.turnId,
+      status: 'completed',
+    })
+    const completedReport = await callTool(second.parentOptions, 'wait_for_agents', {
+      timeout_seconds: 5,
+    })
+    const completedAgent = (completedReport['agents'] as Array<Record<string, unknown>>)[0]
+    expect(completedAgent).toMatchObject({ agent_id: 'a1', status: 'completed' })
+    expect(completedAgent).not.toHaveProperty('result')
+    expect(completedAgent).not.toHaveProperty('error')
+  })
+
   it('sends a provider command alone and keeps unread results for the next prompt', async () => {
     const h = harness()
     const { parent, childSession } = await runningChild(h)
