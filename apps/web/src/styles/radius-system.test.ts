@@ -43,8 +43,10 @@ function collectFiles(directory: string, extension: string): string[] {
   })
 }
 
+// Compared as a whole path: a "/styles/tokens.css" suffix never matched Windows separators.
+const tokensPath = fileURLToPath(new URL('./tokens.css', import.meta.url))
 const componentCss = collectFiles(sourceDirectory, '.css')
-  .filter((path) => !path.endsWith('/styles/tokens.css'))
+  .filter((path) => path !== tokensPath)
   .map((path) => readFileSync(path, 'utf8'))
   .join('\n')
 const componentSources = collectFiles(sourceDirectory, '.tsx')
