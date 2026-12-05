@@ -150,6 +150,55 @@ describe('a chat running outside TasteCode', () => {
     expect(ends().at(-1)).toBe('completed')
   })
 
+  it('answers a read of a running chat after one pass while its session keeps growing', async () => {
+    const { history, source, setLive } = setup()
+    await history.refresh()
+    setLive([{ id: 'native', fingerprint: 'a' }])
+    await history.pollLive()
+    setLive([{ id: 'native', fingerprint: 'b' }])
+    await history.pollLive()
+    const reads = vi.mocked(source.read).mock.calls.length
+    // Each read takes longer than the poll gap, and the CLI saves more meanwhile.
+    let writes = 0
+    vi.mocked(source.read).mockImplementation(async () => {
+      if (writes < 5) {
+        writes += 1
+        setLive([{ id: 'native', fingerprint: `w${writes}` }])
+        await history.pollLive()
+      }
+      return transcript(`Working on it, part ${writes}`, 'interrupted')
+    })
+    expect(await history.load(id)).toBe(true)
+    expect(source.read).toHaveBeenCalledTimes(reads + 1)
+    // What was saved meanwhile is read at the next read.
+    expect(await history.load(id)).toBe(true)
+    expect(source.read).toHaveBeenCalledTimes(reads + 2)
+    expect(history.runningElsewhere(id)).toBe(true)
+  })
+
+  it('reads the end of a run that ended during a read in the same load', async () => {
+    const { history, source, setLive, save } = setup()
+    await history.refresh()
+    setLive([{ id: 'native', fingerprint: 'a' }])
+    await history.pollLive()
+    setLive([{ id: 'native', fingerprint: 'b' }])
+    await history.pollLive()
+    const reads = vi.mocked(source.read).mock.calls.length
+    let polling: Promise<string[]> | undefined
+    vi.mocked(source.read).mockImplementationOnce(async () => {
+      // The run ends while this read is in flight.
+      save(transcript('Done', 'completed'))
+      setLive([])
+      polling = history.pollLive()
+      await vi.waitFor(() => expect(history.runningElsewhere(id)).toBe(false))
+      return transcript('Working on it, more', 'interrupted')
+    })
+    expect(await history.load(id)).toBe(true)
+    expect(await polling).toEqual([id])
+    expect(source.read).toHaveBeenCalledTimes(reads + 2)
+    expect(ends().at(-1)).toBe('completed')
+  })
+
   it('retries when a fingerprint change joins an incomplete open already in flight', async () => {
     const { history, source, setLive, save } = setup()
     await history.refresh()

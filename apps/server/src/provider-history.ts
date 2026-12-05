@@ -65,8 +65,11 @@ export class ProviderHistory {
   #openTurns = new Map<string, string>()
   /** Live sessions no listing had, each of which asked for one refresh. */
   #unlistedLive = new Set<string>()
-  /** A fingerprint change or the end of a run can require a read at the same listed revision. */
-  #liveReads = new Map<string, { retry: boolean }>()
+  /**
+   * A fingerprint change or the end of a run can require a read at the same listed revision.
+   * `grown`: asked for by a run that goes on, whose clients were told to read it.
+   */
+  #liveReads = new Map<string, { retry: boolean; grown?: true }>()
   #polling: Promise<string[]> | undefined
 
   constructor(
@@ -177,7 +180,10 @@ export class ProviderHistory {
         continue
       }
       // Still running: a whole read every few seconds is wasted on a chat nobody has open.
-      this.#liveReads.set(threadId, { retry: this.#liveReads.get(threadId)?.retry ?? false })
+      this.#liveReads.set(threadId, {
+        retry: this.#liveReads.get(threadId)?.retry ?? false,
+        grown: true,
+      })
       grown.push(threadId)
     }
     for (const threadId of this.#elsewhere.keys()) {
@@ -652,7 +658,7 @@ export class ProviderHistory {
     const reading = (async () => {
       let changed = false
       while (entry && this.#needsRead(entry)) {
-        const current = entry
+        const current: Imported = entry
         const request = this.#liveReads.get(threadId)
         const markLoaded = () => {
           current.loadedRevision = current.session.revision
@@ -748,6 +754,14 @@ export class ProviderHistory {
           this.hooks.changed([threadId, duplicateId])
         }
         entry = this.#byThread.get(threadId)
+        // A run elsewhere can save more during every read slower than the poll gap. The
+        // poll that asked for that told the clients, whose next read loads it.
+        if (
+          entry === current &&
+          current.loadedRevision === current.session.revision &&
+          this.#liveReads.get(threadId)?.grown
+        )
+          break
       }
       return changed
     })().finally(() => {
