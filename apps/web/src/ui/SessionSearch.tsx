@@ -289,8 +289,12 @@ function SessionSearchComponent(props: {
     }
   }, [projectPath, props.projects])
 
+  // The search below while it is scheduled or waiting for its answer. Reading on waits for it:
+  // the render that schedules a refresh still shows the old page's cursor as current.
+  const pendingSearch = useRef<number | undefined>(undefined)
   useEffect(() => {
     const current = ++revision.current
+    readOnFrom.current = undefined
     setError(undefined)
     setLoadingMore(false)
     if (!term || !searchable) {
@@ -301,6 +305,7 @@ function SessionSearchComponent(props: {
     }
 
     setSearching(true)
+    pendingSearch.current = current
     const timer = window.setTimeout(async () => {
       const libraryAtRequest = lastView.current.library
       const hits: SessionSearchResult[] = []
@@ -347,11 +352,13 @@ function SessionSearchComponent(props: {
           setError(cause instanceof Error ? cause.message : String(cause))
         }
       } finally {
+        if (pendingSearch.current === current) pendingSearch.current = undefined
         if (revision.current === current) setSearching(false)
       }
     }, SEARCH_DEBOUNCE_MS)
     return () => {
       window.clearTimeout(timer)
+      if (pendingSearch.current === current) pendingSearch.current = undefined
       if (revision.current === current) revision.current += 1
     }
   }, [props.transport, term, searchable, projectPath, provider, retry, scope])
@@ -368,17 +375,21 @@ function SessionSearchComponent(props: {
       ?.scrollIntoView?.({ block: 'nearest' })
   }, [displayResults.length, selected])
 
-  const loadMore = async () => {
+  // A click and reading on can both start from one render, before either has shown Loading.
+  const pageRequest = useRef<number | undefined>(undefined)
+  const loadMore = async (limit = 20) => {
     if (!nextCursor || loadingMore || searching) return
     const libraryAtRequest = library
     const current = revision.current
+    if (pageRequest.current === current) return
+    pageRequest.current = current
     setLoadingMore(true)
     setError(undefined)
     try {
       const page = await props.transport.request('search.sessions', {
         query: term,
         cursor: nextCursor,
-        limit: 20,
+        limit,
         ...(projectPath ? { projectPath } : {}),
         ...(provider || undefined ? { provider: provider || undefined } : {}),
       })
@@ -398,9 +409,24 @@ function SessionSearchComponent(props: {
       if (revision.current === current)
         setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
+      if (pageRequest.current === current) pageRequest.current = undefined
       if (revision.current === current) setLoadingMore(false)
     }
   }
+
+  // A page can hold nothing but chats that wait for Undo. More results follow it, so nothing
+  // is claimed about them yet: the next pages are read until a row shows or the results end.
+  // Each cursor is read on from once, so a server repeating a cursor cannot loop.
+  const readOnFrom = useRef<string | undefined>(undefined)
+  const readOn = useRef(loadMore)
+  readOn.current = loadMore
+  const nothingShown = displayResults.length === 0
+  useEffect(() => {
+    if (!nothingShown || !nextCursor || searching || loadingMore || error) return
+    if (pendingSearch.current !== undefined || readOnFrom.current === nextCursor) return
+    readOnFrom.current = nextCursor
+    void readOn.current(100)
+  }, [nothingShown, nextCursor, searching, loadingMore, error])
 
   const choose = (result: DisplaySearchResult | undefined) => {
     if (!result) return
@@ -580,7 +606,7 @@ function SessionSearchComponent(props: {
                 )
               })}
               {searching && displayResults.length === 0 ? <SessionSearchSkeleton /> : null}
-              {!searching && !error && displayResults.length === 0 ? (
+              {!searching && !loadingMore && !error && !nextCursor && nothingShown ? (
                 <p className="command-palette__empty" role="status">
                   No matches found.
                 </p>

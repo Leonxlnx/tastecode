@@ -1003,6 +1003,7 @@ export class Store {
   #settleThreadStatement: StatementSync
   #settleInactiveThreadStatement: StatementSync
   #activateThreadStatement: StatementSync
+  #keepThreadActiveStatement: StatementSync
   #wakeSnoozedThreadStatement: StatementSync
   #touchActiveThreadStatement: StatementSync
   #touchThreadStatement: StatementSync
@@ -1463,6 +1464,12 @@ export class Store {
       `UPDATE threads SET lifecycle_state = 'active', lifecycle_at = NULL,
        lifecycle_reason = NULL, wake_at = NULL,
        woke_at = CASE WHEN lifecycle_state = 'active' THEN woke_at ELSE ? END
+       WHERE id = ? RETURNING woke_at, keep_active`,
+    )
+    this.#keepThreadActiveStatement = this.#db.prepare(
+      `UPDATE threads SET lifecycle_state = 'active', lifecycle_at = NULL,
+       lifecycle_reason = NULL, wake_at = NULL,
+       woke_at = CASE WHEN lifecycle_state = 'active' THEN woke_at ELSE ? END, keep_active = ?
        WHERE id = ? RETURNING woke_at, keep_active`,
     )
     this.#wakeSnoozedThreadStatement = this.#db.prepare(
@@ -2418,10 +2425,16 @@ export class Store {
   }
 
   setThreadKeepActive(id: string, keepActive: boolean, at = Date.now()): ThreadLifecycle {
-    const lifecycle = this.activateThread(id, at)
-    this.#db.prepare(`UPDATE threads SET keep_active = ? WHERE id = ?`).run(keepActive ? 1 : 0, id)
-    const wokeAt = lifecycle.state === 'active' ? lifecycle.wokeAt : undefined
-    const updated = activeLifecycle(keepActive, wokeAt)
+    // One write: a failure must not leave the chat woken without the flag that
+    // keeps it from settling again.
+    const row = sqliteRow<ActiveLifecycleRow>(
+      this.#keepThreadActiveStatement,
+      at,
+      keepActive ? 1 : 0,
+      id,
+    )
+    if (!row) throw new Error('thread not found')
+    const updated = toActiveLifecycle(row)
     this.#updateCachedThread(id, (thread) => ({ ...thread, lifecycle: updated }))
     this.#updateSidebarThread(id, (thread) =>
       thread.lifecycle === updated ? thread : { ...thread, lifecycle: updated },
@@ -3169,6 +3182,7 @@ export class Store {
         this.#forgetReplaySnapshot(threadId)
         this.#cacheThread(threadId, undefined)
       }
+      this.#forgetQueuedThreadIds(ids)
       this.#invalidateSidebarThreads()
     } catch (error) {
       this.#db.exec('ROLLBACK')
@@ -3252,7 +3266,20 @@ export class Store {
       this.#forgetReplaySnapshot(threadId)
       this.#cacheThread(threadId, undefined)
     }
+    this.#forgetQueuedThreadIds(ids)
     this.#invalidateSidebarThreads()
+  }
+
+  /**
+   * Deleting a chat removes its queued turns with it. Only a set that still
+   * names one of the chats is read again, so the project list keeps its
+   * source otherwise.
+   */
+  #forgetQueuedThreadIds(ids: readonly string[]): void {
+    const cached = this.#queuedThreadIdsCache
+    if (cached && ids.some((threadId) => cached.has(threadId))) {
+      this.#queuedThreadIdsCache = undefined
+    }
   }
 
   /**

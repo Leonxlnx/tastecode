@@ -266,6 +266,12 @@ type ProcessEntry = {
   closing: boolean
   stopped: boolean
   stopping?: Promise<void> | undefined
+  /** Reads using this process right now. */
+  users: number
+  /** Replaced by a fresh process; stops once its last read is done. */
+  retired: boolean
+  /** Stops a replaced process whose reads take too long. */
+  retiredTimer?: ReturnType<typeof setTimeout> | undefined
 }
 type LoginEntry = {
   loginId?: string
@@ -395,6 +401,9 @@ function failedLimits(provider: ProviderId, failure: LimitFailure): ProviderLimi
     ...(Number.isFinite(failure.retryAt) ? { retryAt: failure.retryAt } : {}),
   }
 }
+
+/** How long a replaced control process may keep serving the reads still running on it. */
+const RETIRED_PROCESS_STOP_MS = 30_000
 
 /** Failed reads wait 5, 10 and 20 minutes, then every 30 minutes. */
 const LIMIT_RETRY_MIN_MS = 5 * 60_000
@@ -735,9 +744,9 @@ export class ProviderControls {
 
   /**
    * The provider's own MCP configuration or a stored sign-in changed outside a
-   * chat: what the project's list holds is stale. Codex's control process read
-   * its configuration and tokens when it started, so the next read starts a
-   * fresh one.
+   * chat: what the project's list holds is stale. A control process that read
+   * its configuration and tokens when it started (Codex's) is replaced: the next
+   * read starts a fresh one, and reads still running on the old one finish first.
    */
   providerMcpChanged(
     provider: ProviderId,
@@ -747,10 +756,34 @@ export class ProviderControls {
     const inventory = this.#projectInventories.get(provider)
     inventory?.forgetLiveServers(projectPath)
     inventory?.outdateServers(projectPath, options?.removedServerId)
-    if (provider !== 'codex' || !this.#shared) return
+    if (!PROVIDER_CAPABILITIES[provider].mcpSettingsReadAtStart || !this.#shared) return
     const shared = this.#shared
     this.#shared = undefined
-    void this.#stop(shared).catch(() => undefined)
+    // The browser sign-in listens on the retired process, whose events are no
+    // longer heard and which stops once its reads are done: fail it now, as
+    // disposeAll does, so the next sign-in starts on the fresh process. A start
+    // still in flight rejects when it lands.
+    const login = this.#logins.get('codex')
+    if (login) {
+      login.expired = true
+      this.#releaseLogin('codex', login)
+      if (login.loginId !== undefined)
+        this.#emitLogin('codex', {
+          loginId: login.loginId,
+          success: false,
+          error: 'Codex sign-in stopped because its helper process exited.',
+        })
+    }
+    shared.retired = true
+    if (shared.users === 0) void this.#stop(shared).catch(() => undefined)
+    else {
+      // A read that never answers would keep the replaced process alive for good.
+      shared.retiredTimer = setTimeout(
+        () => void this.#stop(shared).catch(() => undefined),
+        RETIRED_PROCESS_STOP_MS,
+      )
+      shared.retiredTimer.unref?.()
+    }
   }
 
   /**
@@ -1678,6 +1711,8 @@ export class ProviderControls {
       ready: creating,
       closing: false,
       stopped: false,
+      users: 0,
+      retired: false,
     }
     this.#owned.add(entry)
     entry.ready = creating
@@ -1739,15 +1774,17 @@ export class ProviderControls {
     })
   }
 
-  async #sharedAdapter(): Promise<CodexControlAdapter> {
+  /** The shared process, counted as in use from the moment it is chosen. */
+  async #sharedEntry(): Promise<ProcessEntry> {
     const generation = this.#generation
     this.#assertOpen()
     for (const entry of this.#owned) {
       if (entry.closing) await this.#stop(entry)
     }
     this.#assertOpen(generation)
-    this.#shared ??= this.#newProcess(true)
-    return this.#shared.ready
+    const entry = (this.#shared ??= this.#newProcess(true))
+    entry.users += 1
+    return entry
   }
 
   async #withShared<T>(operation: (adapter: CodexControlAdapter) => Promise<T>): Promise<T> {
@@ -1755,13 +1792,19 @@ export class ProviderControls {
     this.#assertOpen()
     clearTimeout(this.#idleTimer)
     this.#users += 1
+    let entry: ProcessEntry | undefined
     try {
-      const adapter = await this.#sharedAdapter()
+      entry = await this.#sharedEntry()
+      const adapter = await entry.ready
       this.#assertOpen(generation)
       const result = await operation(adapter)
       this.#assertOpen(generation)
       return result
     } finally {
+      if (entry) {
+        entry.users -= 1
+        if (entry.retired && entry.users === 0) void this.#stop(entry).catch(() => undefined)
+      }
       if (generation === this.#generation) {
         this.#users -= 1
         this.#scheduleIdle()
@@ -1818,6 +1861,7 @@ export class ProviderControls {
   }
 
   #stop(entry: ProcessEntry): Promise<void> {
+    clearTimeout(entry.retiredTimer)
     if (entry.stopped) return Promise.resolve()
     if (entry.stopping) return entry.stopping
     entry.closing = true
