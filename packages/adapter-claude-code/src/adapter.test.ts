@@ -814,6 +814,75 @@ describe('Claude Agent SDK session', () => {
     }
   })
 
+  it('resumes a session started in Code Mode with Code Mode on for that session only', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({
+      createQuery: (input) => {
+        const query = fake.createQuery(input) as FakeQuery
+        // From a Claude Code error report (#2656): resuming a Code Mode session
+        // fails during startup unless its env setting is on.
+        if (
+          input.options.resume &&
+          !JSON.stringify(input.options.settings ?? {}).includes('CODE_MODE')
+        ) {
+          vi.spyOn(query, 'initializationResult').mockRejectedValue(
+            new Error(
+              "Claude Code returned an error result: Failed to resume session: This session was started in Code Mode (experimental), which is off in this run, so it can't be resumed. To resume it, set CLAUDE_CODE_EXPERIMENTAL_CODE_MODE to 1 in the env block of --settings (the Agent SDK's settings option).",
+            ),
+          )
+        }
+        return query
+      },
+    })
+    const sessionId = crypto.randomUUID()
+    try {
+      const thread = await adapter.resumeThread(`claude-${sessionId}`, '/repo', {
+        effort: 'ultracode',
+      })
+
+      expect(fake.inputs.map(({ options }) => [options.resume, options.settings])).toEqual([
+        [sessionId, { ultracode: true }],
+        [sessionId, { ultracode: true, env: { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: '1' } }],
+      ])
+      expect(fake.queries[0]!.closed).toBe(true)
+      // A restart of the same session keeps the setting; the next session never gets it.
+      await adapter.prepareTurn(thread.id, { effort: 'high' })
+      expect(fake.inputs.map(({ options }) => [options.resume, options.settings])[2]).toEqual([
+        sessionId,
+        { env: { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: '1' } },
+      ])
+      await adapter.dispose()
+      await adapter.startThread('/repo')
+      expect(fake.inputs.at(-1)!.options.settings).toBeUndefined()
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
+  it.each([
+    'Failed to resume session: This session was started by a newer version of Claude Code.',
+    'Failed to resume session: This session was started in Code Mode (experimental), which this build does not include.',
+  ])('does not start again for another resume refusal: %s', async (refusal) => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({
+      createQuery: (input) => {
+        const query = fake.createQuery(input) as FakeQuery
+        vi.spyOn(query, 'initializationResult').mockRejectedValue(
+          new Error(`Claude Code returned an error result: ${refusal}`),
+        )
+        return query
+      },
+    })
+    try {
+      await expect(adapter.resumeThread(`claude-${crypto.randomUUID()}`, '/repo')).rejects.toThrow(
+        refusal,
+      )
+      expect(fake.inputs).toHaveLength(1)
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
   describe('a session carried on from a saved one', () => {
     const SAVED = '44444444-4444-4444-8444-444444444444'
     const savedIn = () => {
