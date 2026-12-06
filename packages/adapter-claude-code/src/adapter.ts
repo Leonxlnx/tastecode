@@ -605,7 +605,9 @@ function isMissingClaudeConversation(error: unknown): boolean {
  * in the env block of `--settings` as the way to resume it (#2656).
  */
 function isClaudeCodeModeSession(error: unknown): boolean {
-  return /started in Code Mode/i.test(error instanceof Error ? error.message : String(error))
+  return /started in Code Mode.*off in this run/i.test(
+    error instanceof Error ? error.message : String(error),
+  )
 }
 
 type ClaudeSettings = Exclude<ClaudeQueryOptions['settings'], string | undefined>

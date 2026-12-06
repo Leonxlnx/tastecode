@@ -859,6 +859,30 @@ describe('Claude Agent SDK session', () => {
     }
   })
 
+  it.each([
+    'Failed to resume session: This session was started by a newer version of Claude Code.',
+    'Failed to resume session: This session was started in Code Mode (experimental), which this build does not include.',
+  ])('does not start again for another resume refusal: %s', async (refusal) => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({
+      createQuery: (input) => {
+        const query = fake.createQuery(input) as FakeQuery
+        vi.spyOn(query, 'initializationResult').mockRejectedValue(
+          new Error(`Claude Code returned an error result: ${refusal}`),
+        )
+        return query
+      },
+    })
+    try {
+      await expect(adapter.resumeThread(`claude-${crypto.randomUUID()}`, '/repo')).rejects.toThrow(
+        refusal,
+      )
+      expect(fake.inputs).toHaveLength(1)
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
   describe('a session carried on from a saved one', () => {
     const SAVED = '44444444-4444-4444-8444-444444444444'
     const savedIn = () => {
