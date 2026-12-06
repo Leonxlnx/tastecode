@@ -2,7 +2,7 @@
   /* Errors tint the shelf; a shelf holding only notes stays neutral. The rows inside are the
      one notice look (styles/notice.css): the tone colours the icon, the text keeps its ink. */
   --provider-shelf-tint: var(--error);
-  --provider-shelf-bg: color-mix(in oklab, var(--provider-shelf-tint) 12%, var(--bg-shelf));
+  --provider-shelf-bg: color-mix(in oklab, var(--provider-shelf-tint) 7%, var(--bg-shelf));
   display: block;
   min-height: 36px;
   padding: 4px 7px 4px 16px;
