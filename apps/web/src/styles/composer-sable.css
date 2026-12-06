@@ -563,3 +563,48 @@
     display: none;
   }
 }
+
+/* ---------- the queue: Sable's tray ---------- */
+
+/* Rows of 28px, 6px in from the tray's sides as the chips stand 6px in from
+   the pane's (the same 14px corner); the words a step back until pointed at;
+   every act a bare round icon chip in the mark's tone. */
+.composer .composer__box .composer__queue {
+  padding: 6px 6px calc(var(--r-composer) + 6px);
+}
+
+.composer .composer__queue .queue-row {
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 3px 0 0;
+  border-radius: var(--r-pill);
+  color: var(--text-2);
+}
+
+.composer .composer__queue .queue-row:is(:hover, :focus-within) {
+  background-color: color-mix(in srgb, var(--text) 3.5%, transparent);
+  color: var(--text);
+}
+
+.composer .composer__queue .queue-row__text {
+  font-size: var(--t-sm);
+}
+
+.composer .composer__queue :is(.queue-row__handle, .queue-row__action, .queue-row__steer) {
+  height: 24px;
+  color: var(--text-3);
+}
+
+.composer .composer__queue .queue-row__action {
+  width: 24px;
+  border-radius: var(--r-pill);
+}
+
+.composer .composer__queue .queue-row__steer {
+  border-radius: var(--r-pill);
+}
+
+.composer .composer__queue :is(.queue-row__action, .queue-row__steer):hover {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
+}
