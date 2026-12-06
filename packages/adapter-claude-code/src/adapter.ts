@@ -1900,9 +1900,11 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       // Usage tokens are per turn, but the cost is the query's running total: report only
       // this turn's share so the store can sum turns. A drop means the SDK started over.
       // A zeroed total (a crash or startup error) says nothing about the running total.
+      // Where this turn's share is unknown, the cost is left out rather than reported as $0.
       const total = message.total_cost_usd
       const base = this.#queryCostUsd
-      const costUsd = !(total > 0) || base === undefined ? 0 : total < base ? total : total - base
+      const costUsd =
+        !(total > 0) || base === undefined ? undefined : total < base ? total : total - base
       if (total > 0) {
         this.#queryCostUsd = total
         if (this.#sessionId) rememberClaudeSessionCost(this.#sessionId, total)

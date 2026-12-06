@@ -1888,7 +1888,9 @@ describe('Claude Agent SDK session', () => {
       await turn(thread.id, result(sessionId, 204.3))
       await turn(thread.id, result(sessionId, 204.5))
 
-      expect(costs(events).map((usage) => usage.costUsd?.toFixed(2))).toEqual(['0.00', '0.20'])
+      expect(costs(events).map((usage) => usage.costUsd?.toFixed(2))).toEqual([undefined, '0.20'])
+      // Its own cost is unknown, not $0: left out, the usage history can still estimate it.
+      expect(costs(events)[0]).not.toHaveProperty('costUsd')
       // Its tokens still count.
       expect(costs(events)[0]).toMatchObject({ inputTokens: 1, outputTokens: 1 })
     })
@@ -1949,9 +1951,11 @@ describe('Claude Agent SDK session', () => {
       await turn(thread.id, result(sessionId, 0.25))
       expect(costs(events).map((usage) => usage.costUsd?.toFixed(2))).toEqual([
         '0.10',
-        '0.00',
+        undefined,
         '0.15',
       ])
+      // A zeroed total tells nothing about that turn's cost either.
+      expect(costs(events)[1]).not.toHaveProperty('costUsd')
     })
   })
 
