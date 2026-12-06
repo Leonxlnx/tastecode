@@ -1,0 +1,48 @@
+/*
+ * Sable's sidebar treatment on TasteCode's rail (Sable: src/features/sidebar/
+ * sidebar.css and footer.css). The rail's structure, rows and wording stay;
+ * this sheet draws them the way Sable draws its own:
+ *
+ * - The top actions are quiet words that come forward under the pointer
+ *   (.side-new: secondary ink, medium weight, the icon a step dimmer).
+ * - The active chat is a flat pill: one fill step and one even hairline
+ *   (.srow-pill), in place of an opaque grey block.
+ * - The account row at the foot sits right on the window's body like every
+ *   other row, with no card of its own, and takes a fill only when pointed
+ *   at or open.
+ *
+ * Selectors start at .rail so they outrank the base rules in app.css and
+ * account-card.css wherever this sheet loads.
+ */
+
+.rail .navitem {
+  min-height: 28px;
+  color: var(--text-2);
+  font-weight: 500;
+  transition: color var(--dur-hover) var(--ease-out);
+}
+
+.rail .navitem:hover,
+.rail .navitem:focus-visible,
+.rail .navitem:hover svg {
+  color: var(--text);
+}
+
+:root:not([data-theme='light']) .rail .sessrow.is-active {
+  --sess-bg: color-mix(in srgb, var(--text) 9%, transparent);
+  box-shadow: var(--press-up);
+}
+
+.rail .account-card {
+  background: transparent;
+  box-shadow: none;
+}
+
+.rail .account-card:has(.account-card__trigger:hover:not(:disabled)) {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.rail .account-card:has(.account-card__trigger[aria-expanded='true']) {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  box-shadow: var(--press-down);
+}

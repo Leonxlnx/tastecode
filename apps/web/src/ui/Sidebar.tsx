@@ -104,6 +104,7 @@ import { compactRelativeTime, readSessionClock, subscribeSessionClock } from './
 import { rememberProjectOpen, wasProjectOpen } from './project-open-memory.js'
 import '../styles/account-card.css'
 import '../styles/rail-motion.css'
+import '../styles/sidebar-sable.css'
 import { InboxRailSkeleton, SidebarTreeSkeleton } from './SurfaceSkeletons.js'
 
 type AccountLimitsModule = typeof import('./AccountLimits.js')
