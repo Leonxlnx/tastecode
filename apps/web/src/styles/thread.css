@@ -531,8 +531,12 @@ button.thread__older:hover {
    A row with no icon starts on its label, which would then sit 1.5px left of
    the reply text. A class, not :has(), because these rows re-render while a
    turn streams. */
+/* The line that sums a turn's work up is the quietest in the column until it
+   is pointed at or opened (Sable's "Worked" line): the answer under it is
+   what is read. */
 .activity__summary--bare {
   margin-left: -2px;
+  color: var(--text-3);
 }
 
 /* Only the summaries that actually open respond to hover. */
