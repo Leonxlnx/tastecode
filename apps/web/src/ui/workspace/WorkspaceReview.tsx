@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CodeView, type CodeViewHandle, type CodeViewReactOptions } from '@pierre/diffs/react'
+import type { CodeViewHandle, CodeViewReactOptions } from '@pierre/diffs/react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import type {
   CheckoutPullRequest,
@@ -27,7 +27,6 @@ import { FileTypeIcon } from '../FileTypeIcon.js'
 import { IconMorph } from '../IconMorph.js'
 import { SkeletonCode, SkeletonStatus } from '../Skeleton.js'
 import { StagePullRequestChip } from '../StagePullRequestChip.js'
-import { publishCheckoutPullRequest } from '../pull-requests/useCheckoutPullRequest.js'
 import { ReviewCommitBox, ReviewPullRequestBox } from './ReviewComposer.js'
 import { WorkspaceEmptyState } from './WorkspaceEmptyState.js'
 import { pullRequestFromCommit, reviewGitState } from './review-git.js'
@@ -39,11 +38,15 @@ import {
   type ReviewTreeRow,
 } from './review-file-tree.js'
 import { useWorkspaceRefresh } from './useWorkspaceRefresh.js'
-import {
-  workspaceDiffCollection,
-  workspaceDiffItemId,
-  type WorkspaceDiffFallback,
-} from './workspace-diffs.js'
+import type { WorkspaceDiffFallback } from './workspace-diffs.js'
+
+type ReviewDiff = {
+  data: SessionDiff
+  view: typeof import('./review-diff-view.js') | undefined
+}
+
+/** The diff read in flight, and whether a request arrived while it ran. */
+type DiffRead = { generation: number; again: boolean; done: Promise<void> }
 
 const WORKSPACE_DIFF_CSS = `
   :host {
@@ -128,7 +131,10 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
   // The server does not know a chat's provisional id while its first message
   // creates it; stay in the project checkout until the real id arrives.
   const threadId = props.threadId?.startsWith('pending:') ? undefined : props.threadId
-  const [diff, setDiff] = useState<SessionDiff>()
+  const [loadedDiff, setDiff] = useState<ReviewDiff>()
+  const diff = loadedDiff?.data
+  const view = loadedDiff?.view
+  const CodeView = view?.CodeView
   const [checkout, setCheckout] = useState<CheckoutPullRequestResult>()
   const [filter, setFilter] = useState('')
   const [loading, setLoading] = useState(false)
@@ -148,6 +154,7 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
   /** The message is a generated draft nobody edited, so other changes make it stale. */
   const untouchedDraft = useRef(false)
   const diffVersion = useRef<string>(undefined)
+  const diffRead = useRef<DiffRead>(undefined)
   const codeViewRef = useRef<CodeViewHandle<undefined>>(null)
 
   const dropStaleDraft = useCallback(() => {
@@ -171,7 +178,7 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
     setBusy(undefined)
   }, [dropStaleDraft])
 
-  /** Branch, upstream and pull request, shared with the header chip. */
+  /** Branch, upstream and pull request. */
   const readCheckout = useCallback(
     async (refresh: boolean) => {
       const projectPath = props.projectPath
@@ -185,7 +192,6 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
         })
         if (checkoutGeneration.current !== mine) return
         setCheckout(result)
-        publishCheckoutPullRequest(projectPath, threadId, result)
       } catch {
         // A server without the lookup still commits; it just offers no push.
         if (checkoutGeneration.current === mine) setCheckout(undefined)
@@ -194,29 +200,54 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
     [props.projectPath, threadId, props.transport],
   )
 
-  /** The checkout's uncommitted changes. A quiet read, during a turn, shows no spinner. */
+  /**
+   * The checkout's uncommitted changes. A quiet read, during a turn, shows no spinner.
+   * One read at a time: a request while one runs reads once more after it, since the
+   * running read may have missed the change that caused the request.
+   */
   const readDiff = useCallback(
-    async (quiet = false) => {
-      if (!props.projectPath) return
-      const mine = ++generation.current
+    (quiet = false): Promise<void> => {
+      if (!props.projectPath) return Promise.resolve()
+      const running = diffRead.current
       if (!quiet) setLoading(true)
-      setError(undefined)
-      try {
-        const result = await props.transport.request('workspace.diff', {
-          projectPath: props.projectPath,
-          ...(threadId ? { threadId } : {}),
-        })
-        if (generation.current === mine) {
-          // The version names the changes, so a draft survives a refresh that found the same ones.
-          if (result.version !== diffVersion.current) dropStaleDraft()
-          diffVersion.current = result.version
-          setDiff(result)
-        }
-      } catch (cause) {
-        if (generation.current === mine) setError(messageOf(cause))
-      } finally {
-        if (generation.current === mine) setLoading(false)
+      if (running && running.generation === generation.current) {
+        running.again = true
+        return running.done
       }
+      const projectPath = props.projectPath
+      const read: DiffRead = { generation: 0, again: false, done: Promise.resolve() }
+      const readOnce = async () => {
+        const mine = ++generation.current
+        read.generation = mine
+        read.again = false
+        setError(undefined)
+        try {
+          const result = await props.transport.request('workspace.diff', {
+            projectPath,
+            ...(threadId ? { threadId } : {}),
+          })
+          if (generation.current !== mine) return
+          const view = result.files.length ? await import('./review-diff-view.js') : undefined
+          if (generation.current === mine) {
+            // The version names the changes, so a draft survives a refresh that found the same ones.
+            if (result.version !== diffVersion.current) dropStaleDraft()
+            diffVersion.current = result.version
+            setDiff({ data: result, view })
+          }
+        } catch (cause) {
+          // A queued read answers for this one, as a newer read always has.
+          if (generation.current === mine && !read.again) setError(messageOf(cause))
+        } finally {
+          if (generation.current === mine && !read.again) setLoading(false)
+        }
+      }
+      read.done = (async () => {
+        do await readOnce()
+        while (read.again && generation.current === read.generation)
+        if (diffRead.current === read) diffRead.current = undefined
+      })()
+      diffRead.current = read
+      return read.done
     },
     [dropStaleDraft, props.projectPath, threadId, props.transport],
   )
@@ -361,7 +392,6 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
               headRefName: branch,
             })
             setCheckout(opened)
-            publishCheckoutPullRequest(checkoutParams.projectPath, threadId, opened)
           }
           return `Opened pull request #${result.number}`
         } finally {
@@ -369,7 +399,7 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
         }
       })
     },
-    [checkout, checkoutParams, props.transport, readCheckout, runAction, threadId],
+    [checkout, checkoutParams, props.transport, readCheckout, runAction],
   )
 
   useEffect(() => {
@@ -416,10 +446,13 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
       diff?.files.filter((file) => !query || file.path.toLocaleLowerCase().includes(query)) ?? []
     )
   }, [diff, filter])
+  const cachedCollection = useMemo(
+    () => diff && view?.workspaceDiffFilterCache(diff.version),
+    [diff, view],
+  )
   const renderedDiff = useMemo(
-    () =>
-      diff ? workspaceDiffCollection(diff.version, matchingFiles) : { items: [], fallbacks: [] },
-    [diff, matchingFiles],
+    () => cachedCollection?.(matchingFiles) ?? { items: [], fallbacks: [] },
+    [cachedCollection, matchingFiles],
   )
   const diffOptions = useMemo<CodeViewReactOptions<undefined>>(
     () => ({
@@ -456,14 +489,15 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
         document.getElementById(reviewFileId(file.path))?.scrollIntoView({ block: 'start' })
         return
       }
+      if (!view) return
       codeViewRef.current?.scrollTo({
         type: 'item',
-        id: workspaceDiffItemId(file.path),
+        id: view.workspaceDiffItemId(file.path),
         align: 'start',
         behavior: 'smooth',
       })
     },
-    [fallbackPaths],
+    [fallbackPaths, view],
   )
   const renderFallbacks = useCallback(
     () => <ReviewFallbackFiles fallbacks={renderedDiff.fallbacks} />,
@@ -639,7 +673,7 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
         />
       ) : null}
 
-      {diff && diff.files.length > 0 ? (
+      {diff && CodeView && diff.files.length > 0 ? (
         <div className="workspace-review__split">
           {matchingFiles.length === 0 ? (
             <div className="workspace-review__diff">

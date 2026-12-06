@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import type {
+  CanUseTool,
   McpServerStatus,
   SDKControlInitializeResponse,
   SDKMessage,
@@ -101,7 +102,11 @@ afterEach(async () => {
 
 async function session() {
   let query: FakeQuery | undefined
-  const createQuery: ClaudeQueryFactory = () => (query = new FakeQuery())
+  let canUseTool: CanUseTool | undefined
+  const createQuery: ClaudeQueryFactory = (input) => {
+    canUseTool = input.options.canUseTool
+    return (query = new FakeQuery())
+  }
   const adapter = new ClaudeCodeAdapter({ createQuery })
   adapters.push(adapter)
   const events: DomainEvent[] = []
@@ -120,7 +125,16 @@ async function session() {
       vi.advanceTimersByTime(1_000)
     }
   }
-  return { adapter, events, turnId, replay, replaySlowly, query: () => query! }
+  return {
+    adapter,
+    events,
+    threadId: thread.id,
+    turnId,
+    replay,
+    replaySlowly,
+    query: () => query!,
+    canUseTool: () => canUseTool!,
+  }
 }
 
 /** Every item event for one tool call, in order. */
@@ -433,15 +447,13 @@ describe('Claude background work', () => {
   /** The run Claude starts by itself once the background agent has reported. */
   const ownRun = () => captured.slice(firstResult() + 1)
   /** The live task list as claude 2.1.296 sends it, here for a background shell. */
-  const backgroundTasks = (...tasks: Array<{ task_id: string; ambient?: boolean }>) =>
+  const backgroundTasks = (
+    ...tasks: Array<{ task_id?: unknown; description?: unknown; ambient?: boolean }>
+  ) =>
     ({
       type: 'system',
       subtype: 'background_tasks_changed',
-      tasks: tasks.map((task) => ({
-        task_type: 'local_bash',
-        description: 'Consistency check',
-        ...task,
-      })),
+      tasks: tasks.map((task) => ({ task_type: 'local_bash', ...task })),
       uuid: crypto.randomUUID(),
       session_id: 'session',
     }) as SDKMessage
@@ -503,6 +515,73 @@ describe('Claude background work', () => {
     expect(adapter.hasBackgroundWork()).toBe(true)
   })
 
+  it.each(['disconnect', 'dispose', 'effort change'] as const)(
+    'reports only the latest non-ambient tasks lost on %s',
+    async (end) => {
+      const { adapter, query, threadId, replay } = await session()
+      const lost = vi.fn()
+      adapter.on('backgroundTasksLost', lost)
+      await replay([
+        backgroundTasks({ task_id: 'done' }),
+        backgroundTasks(
+          { task_id: 'read', description: 'Read notes' },
+          { task_id: 'check', description: '  ' },
+          { task_id: 'watcher', ambient: true },
+        ),
+        captured[firstResult()]!,
+      ])
+      expect(lost).not.toHaveBeenCalled()
+      if (end === 'disconnect') query().close()
+      else if (end === 'dispose') await adapter.dispose()
+      else {
+        const oldQuery = query()
+        await adapter.prepareTurn(threadId, { effort: 'high' })
+        expect(query()).not.toBe(oldQuery)
+        const prepared = query()
+        await adapter.sendTurn(threadId, 'Continue', [], { effort: 'high' })
+        expect(query()).toBe(prepared)
+      }
+      await tick()
+      await adapter.dispose()
+      expect(lost.mock.calls).toEqual([[['Read notes', 'check']]])
+    },
+  )
+
+  it('uses the task ID for a malformed description and a fixed label for blank strings', async () => {
+    const { adapter, events, replay } = await session()
+    const lost = vi.fn()
+    adapter.on('backgroundTasksLost', lost)
+    await replay([
+      backgroundTasks({}, { description: 42, task_id: 'check' }, { description: ' ', task_id: '' }),
+      captured[firstResult()]!,
+    ])
+    expect(events.filter((event) => event.type === 'thread.error')).toEqual([])
+    expect(adapter.hasBackgroundWork()).toBe(true)
+    await adapter.dispose()
+    expect(lost.mock.calls).toEqual([[['check', 'a background task']]])
+  })
+
+  it('keeps an unnamed task alive and skips it when reporting losses', async () => {
+    const { adapter, events, replay } = await session()
+    const lost = vi.fn()
+    adapter.on('backgroundTasksLost', lost)
+    await replay([backgroundTasks({})])
+    expect(adapter.hasBackgroundWork()).toBe(true)
+    await replay([captured[firstResult()]!])
+    expect(events.filter((event) => event.type === 'thread.error')).toEqual([])
+    await adapter.dispose()
+    expect(lost).not.toHaveBeenCalled()
+  })
+
+  it('reports no loss when background tasks finished before the process ended', async () => {
+    const { adapter, replay } = await session()
+    const lost = vi.fn()
+    adapter.on('backgroundTasksLost', lost)
+    await replay([backgroundTasks({ task_id: 'check' }), backgroundTasks()])
+    await adapter.dispose()
+    expect(lost).not.toHaveBeenCalled()
+  })
+
   it('ends background work with the process that ran it', async () => {
     const { adapter, query, replay } = await session()
     const changes: boolean[] = []
@@ -546,5 +625,211 @@ describe('Claude background work', () => {
       { type: 'turn.completed', turnId: own, status: 'interrupted' },
     ])
     expect(events.filter((event) => event.type === 'thread.error')).toEqual([])
+  })
+})
+
+describe('Requests from a background agent', () => {
+  /** The result that ends the turn which started the agents. */
+  const endTurn = () => captured[index((message) => message.type === 'result')]!
+  /** A permission ask as the SDK sends it; `agentID` marks one from a sub-agent. */
+  const askToRun = (canUseTool: CanUseTool, toolUseID: string, agentID?: string) =>
+    canUseTool(
+      'Bash',
+      { command: 'pnpm test' },
+      {
+        signal: new AbortController().signal,
+        toolUseID,
+        requestId: `request-${toolUseID}`,
+        ...(agentID ? { agentID } : {}),
+      },
+    )
+  const approvals = (events: DomainEvent[]) =>
+    events.flatMap((event) => (event.type === 'approval.requested' ? [event.request] : []))
+  const settled = (promise: Promise<unknown>) => {
+    let done = false
+    void promise.then(() => (done = true))
+    return () => done
+  }
+
+  it('asks the user for a permission a background agent needs after the turn ended', async () => {
+    const { adapter, events, replay, canUseTool } = await session()
+    await replay([endTurn()])
+    expect(events.filter((event) => event.type === 'turn.completed')).toHaveLength(1)
+
+    const pending = askToRun(canUseTool(), 'background-bash', 'agent-1')
+    const [request] = approvals(events)
+    expect(request).toMatchObject({ kind: 'command', command: 'pnpm test' })
+    // The chat shows the card although no turn runs.
+    expect(events.reduce(reduce, emptyThread).approvals).toEqual([request])
+    adapter.respondToApproval(request!.id, 'approve')
+    await expect(pending).resolves.toMatchObject({
+      behavior: 'allow',
+      toolUseID: 'background-bash',
+    })
+  })
+
+  it("keeps a background agent's open request when the turn that started it ends", async () => {
+    const { adapter, events, replay, canUseTool } = await session()
+    const pending = askToRun(canUseTool(), 'background-bash', 'agent-1')
+    const isSettled = settled(pending)
+    const [request] = approvals(events)
+    await replay([endTurn()])
+    await tick()
+
+    expect(isSettled()).toBe(false)
+    // The chat drops a turn's requests when it ends, so the open one is shown again after:
+    // closed and asked again under the same id, which every client folds into one card.
+    const ended = events.findIndex((event) => event.type === 'turn.completed')
+    expect(events.slice(ended + 1)).toEqual([
+      { type: 'approval.resolved', id: request!.id },
+      { type: 'approval.requested', request },
+    ])
+    expect(events.reduce(reduce, emptyThread).approvals).toEqual([request])
+    adapter.respondToApproval(request!.id, 'deny')
+    await expect(pending).resolves.toMatchObject({
+      behavior: 'deny',
+      message: 'User declined tool execution.',
+    })
+  })
+
+  it("still answers the main agent's open request when its turn ends", async () => {
+    const { events, replay, canUseTool } = await session()
+    const pending = askToRun(canUseTool(), 'main-bash')
+    const [request] = approvals(events)
+    await replay([endTurn()])
+
+    await expect(pending).resolves.toMatchObject({
+      behavior: 'deny',
+      message: 'Claude turn ended before the request was answered.',
+    })
+    expect(events.filter((event) => event.type === 'approval.resolved')).toEqual([
+      { type: 'approval.resolved', id: request!.id },
+    ])
+    expect(events.reduce(reduce, emptyThread).approvals).toEqual([])
+  })
+
+  it('asks the question a background agent has after the turn ended', async () => {
+    const { adapter, events, turnId, replay, canUseTool } = await session()
+    await replay([endTurn()])
+
+    const pending = canUseTool()(
+      'AskUserQuestion',
+      {
+        questions: [
+          {
+            header: 'Suite',
+            question: 'Which suite?',
+            options: [{ label: 'unit', description: 'Unit tests only' }],
+          },
+        ],
+      },
+      {
+        signal: new AbortController().signal,
+        toolUseID: 'background-ask',
+        requestId: 'request-background-ask',
+        agentID: 'agent-1',
+      },
+    )
+    const request = events.find((event) => event.type === 'user_input.requested')
+    if (request?.type !== 'user_input.requested') throw new Error('question missing')
+    // A question belongs to a turn: the one that started the agent.
+    expect(request.request.turnId).toBe(turnId)
+    expect(events.reduce(reduce, emptyThread).userInputs).toEqual([request.request])
+    adapter.respondToUserInput(request.request.id, { 'Which suite?': ['unit'] })
+    await expect(pending).resolves.toMatchObject({
+      behavior: 'allow',
+      updatedInput: { answers: { 'Which suite?': 'unit' } },
+    })
+  })
+
+  /** A question as the SDK sends it from the sub-agent `agent-1`. */
+  const askQuestion = (canUseTool: CanUseTool) =>
+    canUseTool(
+      'AskUserQuestion',
+      { questions: [{ header: 'Suite', question: 'Which suite?' }] },
+      {
+        signal: new AbortController().signal,
+        toolUseID: 'background-ask',
+        requestId: 'request-background-ask',
+        agentID: 'agent-1',
+      },
+    )
+  const questions = (events: DomainEvent[]) =>
+    events.flatMap((event) => (event.type === 'user_input.requested' ? [event.request] : []))
+
+  it("shows a background agent's open question again after the turn failed", async () => {
+    const { adapter, events, replay, canUseTool } = await session()
+    const pending = askQuestion(canUseTool())
+    const isSettled = settled(pending)
+    const [request] = questions(events)
+    // The turn fails, and every client drops the chat's open requests with its error.
+    await replay([
+      {
+        ...endTurn(),
+        subtype: 'error_during_execution',
+        is_error: true,
+        errors: ['API error'],
+      } as SDKMessage,
+    ])
+    await tick()
+
+    expect(isSettled()).toBe(false)
+    const ended = events.findIndex((event) => event.type === 'turn.completed')
+    expect(events.slice(ended + 1)).toEqual([
+      { type: 'user_input.resolved', id: request!.id },
+      { type: 'user_input.requested', request },
+    ])
+    expect(events.reduce(reduce, emptyThread).userInputs).toEqual([request])
+    adapter.respondToUserInput(request!.id, { 'Which suite?': ['unit'] })
+    await expect(pending).resolves.toMatchObject({
+      behavior: 'allow',
+      updatedInput: { answers: { 'Which suite?': 'unit' } },
+    })
+  })
+
+  it("leaves a background agent's open question alone when the turn completes", async () => {
+    const { events, replay, canUseTool } = await session()
+    void askQuestion(canUseTool())
+    const [request] = questions(events)
+    await replay([endTurn()])
+    // Clients keep questions through a completed turn. Asking again would rebuild the card
+    // and lose what the user already picked or typed in it.
+    expect(events.filter((event) => event.type === 'user_input.resolved')).toEqual([])
+    expect(questions(events)).toEqual([request])
+    expect(events.reduce(reduce, emptyThread).userInputs).toEqual([request])
+  })
+
+  it("answers a background agent's open request when an effort change restarts its process", async () => {
+    const { adapter, events, threadId, replay, canUseTool } = await session()
+    await replay([endTurn()])
+    const pending = askToRun(canUseTool(), 'background-bash', 'agent-1')
+    const [request] = approvals(events)
+    await adapter.sendTurn(threadId, 'Go on', [], { effort: 'high' })
+
+    await expect(pending).resolves.toMatchObject({
+      behavior: 'deny',
+      message: 'Claude session disconnected.',
+    })
+    const resolved = events.findIndex(
+      (event) => event.type === 'approval.resolved' && event.id === request!.id,
+    )
+    const started = events.findLastIndex((event) => event.type === 'turn.started')
+    expect(resolved).toBeGreaterThan(-1)
+    expect(resolved).toBeLessThan(started)
+  })
+
+  it("answers a background agent's open request when its process ends", async () => {
+    const { events, query, replay, canUseTool } = await session()
+    await replay([endTurn()])
+    const pending = askToRun(canUseTool(), 'background-bash', 'agent-1')
+    const [request] = approvals(events)
+    query().close()
+    await tick()
+
+    await expect(pending).resolves.toMatchObject({
+      behavior: 'deny',
+      message: 'Claude session disconnected.',
+    })
+    expect(events.at(-1)).toEqual({ type: 'approval.resolved', id: request!.id })
   })
 })

@@ -1,5 +1,37 @@
 import type { DomainEvent, Thread } from '@harness/contracts'
 import type { AgentSession } from './adapters.js'
+import { sliceCodeUnits } from './slice-code-units.js'
+
+const MAX_LOST_TASK_NAMES = 10
+const MAX_LOST_TASK_NAME_LENGTH = 120
+const LOST_TASKS_START = 'The previous agent process ended while running '
+const LOST_TASKS_END =
+  ' in the background. No completion report will arrive. Check their status and restart any that still need to run.'
+
+export function lostTasksNotice(tasks: readonly string[]): string {
+  if (!tasks.length) return ''
+  const names = tasks
+    .slice(0, MAX_LOST_TASK_NAMES)
+    .map((task) =>
+      JSON.stringify(
+        task.length > MAX_LOST_TASK_NAME_LENGTH
+          ? `${sliceCodeUnits(task, MAX_LOST_TASK_NAME_LENGTH - 1)}…`
+          : task,
+      ),
+    )
+  const omitted = tasks.length - names.length
+  const rest = omitted ? ` and ${omitted} more` : ''
+  return `${LOST_TASKS_START}${names.join(', ')}${rest}${LOST_TASKS_END}\n\n`
+}
+
+/** Native history holds the agent-facing prompt. Only unwrap the complete generated paragraph. */
+export function withoutLostTasksNotice(text: string): string {
+  if (!text.startsWith(LOST_TASKS_START + '"')) return text
+  const end = text.indexOf('\n\n')
+  if (end < 0 || !text.endsWith(LOST_TASKS_END, end)) return text
+  const labels = text.slice(LOST_TASKS_START.length, end - LOST_TASKS_END.length)
+  return /"(?: and [1-9]\d* more)?$/.test(labels) ? text.slice(end + 2) : text
+}
 
 export const RESTORE_CONTEXT_NOTICE =
   'TasteCode restored the conversation and workspace to a saved checkpoint (or undid a restore). Your provider memory may still include turns that are no longer part of this conversation. Treat those later turns as superseded, inspect the current files, and follow the request below rather than continuing removed work.\n\n'
@@ -97,6 +129,7 @@ export function mapProviderSession(
   const nativeId = result.thread.id
   if (threadId === nativeId) return result
   const withThreadId = new Set([
+    'prepareTurn',
     'sendTurn',
     'steer',
     'interrupt',
@@ -120,6 +153,10 @@ export function mapProviderSession(
           Reflect.apply(member, target, [nativeId, ...args])
       if (key === 'startMcpOAuth')
         return (serverId: string) => target.startMcpOAuth!(serverId, nativeId)
+      if (key === 'signOutMcpServer')
+        return (serverId: string) => target.signOutMcpServer!(serverId, nativeId)
+      if (key === 'reconnectMcpServer')
+        return (serverId: string) => target.reconnectMcpServer!(serverId, nativeId)
       return member.bind(target)
     },
   })

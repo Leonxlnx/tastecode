@@ -24,6 +24,17 @@ function newStore(location = ':memory:'): Store {
   return store
 }
 
+/** A store and its own connection, for writes only a test makes. */
+function storeWithHandle(location: string) {
+  const exec = vi.spyOn(DatabaseSync.prototype, 'exec')
+  try {
+    const store = newStore(location)
+    return { store, db: exec.mock.contexts[0] as DatabaseSync }
+  } finally {
+    exec.mockRestore()
+  }
+}
+
 function fileLocation(): string {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'harness-history-tail-'))
   directories.push(directory)
@@ -124,9 +135,10 @@ function plainTurn(index: number, extra: DomainEvent[] = []): DomainEvent[] {
  * A long, untidy session: prompts recorded before their turn starts,
  * overlapping turns, delta-first items, items completed turns later, repeated
  * usage, diff and plan reports, approvals and questions left open or asked
- * again, reviews and thread errors. By default, rows go through both write paths.
+ * again, reviews and thread errors. By default, rows go through both write paths;
+ * `oneTransaction` writes the whole session as a single batch instead.
  */
-function writeSession(store: Store, seed: number, batchOnly = false): void {
+function writeSession(store: Store, seed: number, oneTransaction = false): void {
   const next = mulberry32(seed)
   const chance = (probability: number) => next() < probability
   const count = (max: number) => Math.floor(next() * (max + 1))
@@ -137,9 +149,9 @@ function writeSession(store: Store, seed: number, batchOnly = false): void {
   }
   const write = (event: DomainEvent) => {
     // Consume the same random value so batching keeps the generated events identical.
-    if (chance(0.5) || batchOnly) {
+    if (chance(0.5) || oneTransaction) {
       batch.push({ threadId: THREAD, event })
-      if (batch.length >= 16) flush()
+      if (batch.length >= 16 && !oneTransaction) flush()
     } else {
       flush()
       store.append(THREAD, event)
@@ -323,10 +335,14 @@ describe('the indexed newest history page', () => {
     expect(readIndexedNewestHistoryPage(store, THREAD, 2, 8)).toEqual(expectedPage(store, 2))
     store.close()
 
-    // An older build appends without indexing; the next start notices.
+    // An older build appends without indexing; the next start notices. One transaction: this
+    // raw connection syncs every commit to disk, and the hosted Windows runner ran this test
+    // for 14 s of its 20 s limit. The rows are the same as with one commit per event.
     const raw = new DatabaseSync(location)
     const insert = raw.prepare(`INSERT INTO events (thread_id, at, payload) VALUES (?, 0, ?)`)
+    raw.exec('BEGIN')
     for (const event of plainTurn(30)) insert.run(THREAD, JSON.stringify(event))
+    raw.exec('COMMIT')
     raw.close()
     store = new Store(location)
     expect(store.historyIndexed(THREAD)).toBe(false)
@@ -409,7 +425,10 @@ describe('the indexed newest history page', () => {
   it('stays exact across unreadable rows, restores and retired provider rows', () => {
     const location = fileLocation()
     const store = newStore(location)
-    // Batch the file-backed fixture to avoid hundreds of individual SQLite commits.
+    // One transaction per fixture step on the file database. Every commit here rewrites
+    // about 25 index pages in the WAL, and the hosted Windows runner turned 123 batches of
+    // 16 rows into a 29 s run (CI 45575513422) for a test that takes 0.5 s locally. The
+    // rows, their order and every case below are the same as with small batches.
     writeSession(store, 7, true)
     const raw = new DatabaseSync(location)
     const insert = raw.prepare(`INSERT INTO events (thread_id, at, payload) VALUES (?, 0, ?)`)
@@ -447,11 +466,11 @@ describe('the indexed newest history page', () => {
     expect(
       store.mergeProviderHistory(THREAD, 'two', [provider('a', started('provider-1', savedAt))]),
     ).toBe(true)
-    for (let index = 100; index < 130; index += 1) {
-      store.appendBatchWithSerializedEvents(
-        plainTurn(index).map((event) => ({ threadId: THREAD, event })),
-      )
-    }
+    store.appendBatchWithSerializedEvents(
+      Array.from({ length: 30 }, (_, index) => plainTurn(100 + index))
+        .flat()
+        .map((event) => ({ threadId: THREAD, event })),
+    )
     check()
     expect(readIndexedNewestHistoryPage(store, THREAD, 3, 4)).toBeDefined()
     store.close()
@@ -502,6 +521,173 @@ describe('the history index', () => {
     },
   )
 
+  it.each(['one at a time', 'in batches'])(
+    'writes the keys of two items streaming in turns once each when rows arrive %s',
+    (mode) => {
+      const store = newStore()
+      const turn = store.append(THREAD, started('turn'))
+      const delta = (index: number): DomainEvent => ({
+        type: 'item.delta',
+        turnId: 'turn',
+        itemId: index % 2 === 0 ? 'reasoning' : 'answer',
+        textDelta: `${index}.`,
+      })
+      const statement = Object.getPrototypeOf(new DatabaseSync(':memory:').prepare('SELECT 1'))
+      const exec = vi.spyOn(DatabaseSync.prototype, 'exec')
+      const prepare = vi.spyOn(DatabaseSync.prototype, 'prepare')
+      const run = vi.spyOn(statement as { run: () => unknown }, 'run')
+      let seqs: number[]
+      try {
+        seqs = Array.from({ length: 200 }, (_, index) =>
+          mode === 'one at a time'
+            ? store.append(THREAD, delta(index))
+            : store.appendBatchWithSerializedEvents([{ threadId: THREAD, event: delta(index) }])[0]!
+                .seq,
+        )
+        const transactions = exec.mock.calls.filter(([sql]) => sql === 'BEGIN IMMEDIATE')
+        expect(transactions).toHaveLength(mode === 'one at a time' ? 2 : 200)
+        expect(prepare).not.toHaveBeenCalled()
+        // 200 rows, and each item's turn and item keys once.
+        expect(run).toHaveBeenCalledTimes(204)
+      } finally {
+        exec.mockRestore()
+        prepare.mockRestore()
+        run.mockRestore()
+      }
+
+      expect(store.historyKeyFirstSeqs(THREAD, ['t:turn', 'i:reasoning', 'i:answer'])).toEqual(
+        new Map([
+          ['t:turn', turn],
+          ['i:reasoning', seqs[0]],
+          ['i:answer', seqs[1]],
+        ]),
+      )
+      expect(store.history(THREAD).slice(1)).toEqual(
+        seqs.map((seq, index) => ({ seq, event: delta(index) })),
+      )
+      store.close()
+    },
+  )
+
+  it('indexes interleaved items again after a restore removed their rows', () => {
+    const store = newStore()
+    const turn = store.append(THREAD, started('turn'))
+    const delta = (itemId: string): DomainEvent => ({
+      type: 'item.delta',
+      turnId: 'turn',
+      itemId,
+      textDelta: itemId,
+    })
+    for (const itemId of ['a', 'b', 'a', 'b']) store.append(THREAD, delta(itemId))
+    store.saveRestoreUndo(THREAD, turn, 'c'.repeat(40))
+    const b = store.append(THREAD, delta('b'))
+    const a = store.append(THREAD, delta('a'))
+
+    expect(store.historyKeyFirstSeqs(THREAD, ['t:turn', 'i:a', 'i:b'])).toEqual(
+      new Map([
+        ['t:turn', turn],
+        ['i:a', a],
+        ['i:b', b],
+      ]),
+    )
+    store.close()
+  })
+
+  it('indexes interleaved items again after SQLite rolled a window back by itself', () => {
+    const location = fileLocation()
+    const { store, db } = storeWithHandle(location)
+    const turn = store.append(THREAD, started('turn'))
+    const delta = (itemId: string): DomainEvent => ({
+      type: 'item.delta',
+      turnId: 'turn',
+      itemId,
+      textDelta: itemId,
+    })
+    // SQLite rolls a whole transaction back itself on a full disk or an I/O error.
+    db.exec(
+      `CREATE TEMP TRIGGER fail_window BEFORE INSERT ON main.usage_events
+       BEGIN SELECT RAISE(ROLLBACK, 'database or disk is full'); END`,
+    )
+    expect(() =>
+      store.appendBatchWithSerializedEvents(
+        [delta('a'), delta('b'), usage(1)].map((event) => ({ threadId: THREAD, event })),
+      ),
+    ).toThrow('database or disk is full')
+    db.exec('DROP TRIGGER fail_window')
+    const a = store.append(THREAD, delta('a'))
+    const b = store.append(THREAD, delta('b'))
+    const indexed = (reader: Store) => ({
+      rows: reader.history(THREAD).map(({ seq }) => seq),
+      keys: reader.historyKeyFirstSeqs(THREAD, ['t:turn', 'i:a', 'i:b']),
+    })
+    const expected = {
+      rows: [turn, a, b],
+      keys: new Map([
+        ['t:turn', turn],
+        ['i:a', a],
+        ['i:b', b],
+      ]),
+    }
+
+    expect(indexed(store)).toEqual(expected)
+    store.close()
+    const reopened = new Store(location)
+    expect(indexed(reopened)).toEqual(expected)
+    reopened.close()
+  })
+
+  it('indexes the items of a new chat that took the id of a deleted one', () => {
+    const store = newStore()
+    const delta = (itemId: string): DomainEvent => ({
+      type: 'item.delta',
+      turnId: 'turn',
+      itemId,
+      textDelta: itemId,
+    })
+    store.append(THREAD, started('turn'))
+    store.append(THREAD, delta('a'))
+    store.beginThreadDelete(THREAD, { keepSessionOut: true })
+    // A frame buffered before the delete reaches the store after it.
+    store.append(THREAD, delta('a'))
+    store.addThread({ id: THREAD, projectPath: '/repo', provider: 'codex', title: 'Again' })
+    const b = store.append(THREAD, delta('b'))
+    const a = store.append(THREAD, delta('a'))
+
+    expect(store.history(THREAD).map(({ seq }) => seq)).toEqual([b, a])
+    expect(store.historyKeyFirstSeqs(THREAD, ['t:turn', 'i:a', 'i:b'])).toEqual(
+      new Map([
+        ['t:turn', b],
+        ['i:a', a],
+        ['i:b', b],
+      ]),
+    )
+    store.close()
+  })
+
+  it('indexes the next deltas of interleaved items after a rolled back window', () => {
+    const store = newStore()
+    store.append(THREAD, started('turn'))
+    store.append(THREAD, { type: 'item.delta', turnId: 'turn', itemId: 'a', textDelta: 'x' })
+    expect(() =>
+      store.appendBatchWithSerializedEvents([
+        {
+          threadId: THREAD,
+          event: { type: 'item.delta', turnId: 'turn', itemId: 'b', textDelta: 'x' },
+        },
+        { threadId: 'missing-thread', event: usage(1) },
+      ]),
+    ).toThrow()
+    const b = store.append(THREAD, {
+      type: 'item.delta',
+      turnId: 'turn',
+      itemId: 'b',
+      textDelta: 'y',
+    })
+
+    expect(store.historyKeyFirstSeqs(THREAD, ['i:b'])).toEqual(new Map([['i:b', b]]))
+    store.close()
+  })
+
   it('indexes the next delta of a run whose first delta was rolled back', () => {
     const store = newStore()
     store.append(THREAD, started('turn'))
@@ -548,6 +734,77 @@ describe('the history index', () => {
     expect(afterOtherBuild.historyIndexed(THREAD)).toBe(false)
     expect(afterOtherBuild.historyIndexed('quiet')).toBe(true)
     afterOtherBuild.close()
+  })
+
+  describe('rows written after the last clean close', () => {
+    /** A database whose last close recorded every row, and the store's next start. */
+    function reopenAfter(extraRows: Array<{ threadId: string; count: number }>) {
+      const location = fileLocation()
+      const store = newStore(location)
+      for (const id of ['quiet', 'busy']) {
+        store.addThread({ id, projectPath: '/repo', provider: 'codex', title: id })
+      }
+      for (let turn = 0; turn < 8; turn += 1) {
+        for (const event of plainTurn(turn)) store.append(THREAD, event)
+      }
+      for (const event of plainTurn(0)) store.append('quiet', event)
+      for (const event of plainTurn(0)) store.append('busy', event)
+      store.close()
+      const raw = new DatabaseSync(location)
+      const insert = raw.prepare(`INSERT INTO events (thread_id, at, payload) VALUES (?, 0, ?)`)
+      for (const { threadId, count } of extraRows) {
+        for (let row = 0; row < count; row += 1) {
+          insert.run(threadId, JSON.stringify(started(`elsewhere-${row}`)))
+        }
+      }
+      const statement = Object.getPrototypeOf(raw.prepare('SELECT 1')) as {
+        run: (...args: unknown[]) => unknown
+      }
+      const run = vi.spyOn(statement, 'run')
+      let sources: string[]
+      let indexed: Record<string, boolean>
+      try {
+        const reopened = new Store(location)
+        sources = run.mock.contexts.map((context) => (context as { sourceSQL: string }).sourceSQL)
+        indexed = Object.fromEntries(
+          [THREAD, 'quiet', 'busy'].map((id) => [id, reopened.historyIndexed(id)]),
+        )
+        reopened.close()
+      } finally {
+        run.mockRestore()
+      }
+      const cleared = sources.find((sql) =>
+        /DELETE FROM history_keys WHERE key = \? AND thread_id IN/.test(sql),
+      )
+      try {
+        return {
+          indexed,
+          plan: cleared
+            ? (raw.prepare(`EXPLAIN QUERY PLAN ${cleared}`).all() as Array<{ detail: string }>)
+                .map(({ detail }) => detail)
+                .join(' | ')
+            : 'not run',
+        }
+      } finally {
+        raw.close()
+      }
+    }
+
+    it('reads only the rows after the watermark for a short gap', () => {
+      const { plan, indexed } = reopenAfter([{ threadId: 'busy', count: 1 }])
+      expect(indexed).toEqual({ [THREAD]: true, quiet: true, busy: false })
+      expect(plan).toContain('SEARCH events USING INTEGER PRIMARY KEY (rowid>?)')
+      expect(plan).not.toContain('events_by_thread')
+    })
+
+    it('walks the thread index once for a broad gap and clears the same marks', () => {
+      const { plan, indexed } = reopenAfter([
+        { threadId: 'busy', count: 40 },
+        { threadId: THREAD, count: 1 },
+      ])
+      expect(indexed).toEqual({ [THREAD]: false, quiet: true, busy: false })
+      expect(plan).toContain('SCAN events USING COVERING INDEX events_by_thread')
+    })
   })
 
   it.each(['deleted', 'cleaned up'])('forgets a %s thread', (removal) => {
