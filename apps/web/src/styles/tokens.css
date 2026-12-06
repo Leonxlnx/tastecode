@@ -43,9 +43,9 @@
      way round; the bar's own edge, which lies on the bare page, stays softer. */
   --menu-line: color-mix(in srgb, var(--text) 9%, transparent);
 
-  --line: #2b2b2b;
+  --line: #262626;
   --line-strong: #3b3b3b;
-  --queue-line: #2b2b2b;
+  --queue-line: #262626;
   /* Loading placeholders: the resting bar and the shine that passes over it.
      Light themes flip the pair so a bar still reads against a near-white page. */
   --skeleton: var(--surface-2);
@@ -135,7 +135,7 @@
   /* Chevron for restyled native selects. A data URI cannot read currentColor,
      so each theme carries its own text-3-coloured copy. */
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238f8e8a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6%209l6%206l6%20-6'/%3E%3C/svg%3E");
-  --chrome-border: #303030;
+  --chrome-border: #2c2c2c;
   --chrome-highlight: transparent;
   --chrome-shadow: none;
   --chrome-inset-shadow: none;
