@@ -246,7 +246,12 @@ type QueuedTurnEntry = QueuedTurn & {
   channel?: QueuedTurnChannel
 }
 type QueueState = { items: QueuedTurn[]; canSteer: boolean }
-type PendingTurnStart = { acceptedAt: number; submission?: UserSubmission }
+type PendingTurnStart = {
+  acceptedAt: number
+  submission?: UserSubmission
+  /** How many Stops the chat had been asked for when this turn's prompt was sent. */
+  stopsBefore: number
+}
 type QueueDrain = { queueId: string; completedTurnId?: string }
 type TurnStartBarrier = { done: Promise<void>; release: () => void; turnCompleted?: boolean }
 /** How a prompt still on its way to its session hears a Stop; set once it starts listening. */
@@ -541,6 +546,11 @@ export class Orchestrator {
   #agentToolGrants = new Map<string, AgentToolsGrant>()
   #activeTurns = new Set<string>()
   #activeTurnIds = new Map<string, string>()
+  /**
+   * For each chat's active turn, how many Stops had been asked for when its prompt was sent.
+   * A Stop ends only a turn whose prompt came before it.
+   */
+  #activeTurnStopsBefore = new Map<string, number>()
   #serverOwnedUserTurns = new Set<string>()
   #suppressedUserItems = new Map<string, Set<string>>()
   #inFlightSubmissionIds = new Map<string, Set<string>>()
@@ -593,7 +603,11 @@ export class Orchestrator {
     threadId: string
     stops: OperationGeneration
     stopRequests: number
+    /** The chat's Stop count when the prompt was sent; `stops` counts only while it runs. */
+    stopCount: number
   }>()
+  /** How many Stops each chat has been asked for, for as long as the chat exists. */
+  #stopCounts = new Map<string, number>()
   /** Chats whose provider session is being replaced; nothing may start a turn meanwhile. */
   #changingProvider = new Set<string>()
   /**
@@ -3326,6 +3340,7 @@ export class Orchestrator {
                   threadId,
                   stops,
                   stopRequests: stops.revision,
+                  stopCount: this.#stopCounts.get(threadId) ?? 0,
                 },
                 submit,
               ),
@@ -3794,6 +3809,9 @@ export class Orchestrator {
     if (event.type === 'turn.started') {
       this.#touchThreadRuntime(threadId)
       this.#addSidebarStatus(this.#activeTurns, threadId)
+      // A turn the agent began without a prompt of ours dates from now.
+      if (this.#activeTurnIds.get(threadId) !== event.turn.id)
+        this.#activeTurnStopsBefore.set(threadId, this.#stopCounts.get(threadId) ?? 0)
       this.#activeTurnIds.set(threadId, event.turn.id)
       this.#turnWrittenPaths.delete(threadId)
     }
@@ -3812,6 +3830,7 @@ export class Orchestrator {
       const activeTurnId =
         event.type === 'turn.completed' ? event.turnId : this.#activeTurnIds.get(threadId)
       this.#activeTurnIds.delete(threadId)
+      this.#activeTurnStopsBefore.delete(threadId)
       if (activeTurnId) this.#serverOwnedUserTurns.delete(userTurnKey(threadId, activeTurnId))
       this.#suppressedUserItems.delete(threadId)
       this.#recordedTurnDiffs.delete(threadId)
@@ -4187,6 +4206,7 @@ export class Orchestrator {
     this.#latestUserPrompts.delete(threadId)
     this.#wrappedPrompts.delete(threadId)
     this.#resumeStops.invalidate(threadId)
+    this.#stopCounts.delete(threadId)
     this.#runtimeGenerations.invalidate(threadId)
     this.#revokeAgentTools(threadId)
     this.#subagents.forget(threadId)
@@ -5212,6 +5232,10 @@ export class Orchestrator {
         }
         if (incoming.length === 0) return
       }
+      // Counted only where the Stop can still reach a turn: a chat that is gone, or has
+      // nothing to stop, keeps no entry.
+      const stopsBefore = this.#stopCounts.get(threadId) ?? 0
+      this.#stopCounts.set(threadId, stopsBefore + 1)
       // An agent asked to stop before its turn exists has nothing to stop and
       // drops the request; the turn then ran to its end behind "Stopping…". A new
       // chat stopped while it starts sends its prompt and the Stop back to back,
@@ -5231,6 +5255,13 @@ export class Orchestrator {
       await barrier
       const entry = this.#threads.get(threadId)
       if (!entry) return
+      // While the Stop waited, the turn it was for may have ended and a prompt sent after the
+      // click started another. That one is not this Stop's to end.
+      if (
+        this.#activeTurnIds.has(threadId) &&
+        (this.#activeTurnStopsBefore.get(threadId) ?? 0) > stopsBefore
+      )
+        return
       // The chat shows the turn stopped now. An agent can take seconds to confirm a Stop,
       // or never do so, and the chat must not keep running behind "Stopping…" meanwhile.
       const stop = this.#settleStoppedTurn(threadId, entry)
@@ -5692,6 +5723,7 @@ export class Orchestrator {
     this.#deleteSidebarStatus(this.#activeTurns, threadId)
     const activeTurnId = this.#activeTurnIds.get(threadId)
     this.#activeTurnIds.delete(threadId)
+    this.#activeTurnStopsBefore.delete(threadId)
     if (activeTurnId) this.#serverOwnedUserTurns.delete(userTurnKey(threadId, activeTurnId))
     this.#suppressedUserItems.delete(threadId)
     this.#recordedTurnDiffs.delete(threadId)
@@ -6162,6 +6194,7 @@ export class Orchestrator {
     if (this.#pendingTurnStarts.get(threadId) !== pendingStart) return
     this.#pendingTurnStarts.delete(threadId)
     this.#activeTurnIds.set(threadId, turnId)
+    this.#activeTurnStopsBefore.set(threadId, pendingStart.stopsBefore)
     const starts = this.#acceptedTurnStarts.get(threadId) ?? new Map<string, PendingTurnStart>()
     starts.set(turnId, pendingStart)
     this.#acceptedTurnStarts.set(threadId, starts)
@@ -6173,9 +6206,13 @@ export class Orchestrator {
   #beginTurnStart(threadId: string, submission?: UserSubmission): PendingTurnStart {
     const sentAt = this.#resumedPromptSentAt.get(threadId)
     this.#resumedPromptSentAt.delete(threadId)
+    // A prompt on its way since before a Stop counts from when it was sent.
+    const tracked = this.#submissionStops.getStore()
     const pending = {
       acceptedAt: sentAt ?? Date.now(),
       ...(submission ? { submission } : {}),
+      stopsBefore:
+        tracked?.threadId === threadId ? tracked.stopCount : (this.#stopCounts.get(threadId) ?? 0),
     }
     this.#pendingTurnStarts.set(threadId, pending)
     return pending
