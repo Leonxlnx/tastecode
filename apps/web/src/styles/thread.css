@@ -553,6 +553,18 @@ button.thread__older:hover {
   font-variant-numeric: tabular-nums;
 }
 
+/* The count of steps a settled turn folds up, after a dot, dimmer than the line. */
+.activity__steps {
+  color: var(--text-3);
+  opacity: 0.8;
+  white-space: nowrap;
+}
+
+.activity__steps::before {
+  margin-right: 6px;
+  content: '·';
+}
+
 .activity__glyph {
   display: grid;
   flex: none;

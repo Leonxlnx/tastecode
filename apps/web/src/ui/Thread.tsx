@@ -3247,6 +3247,13 @@ function ActivityStack({
               : label}
           </span>
         )}
+        {/* How much work the line folds up, as Sable's "Worked 4s · 4 steps" has it. Beside the
+            label, not in it: the label stays the line's name. */}
+        {!live && !tally && completedActivity.length > 0 ? (
+          <span className="activity__steps" aria-hidden>
+            {completedActivity.length === 1 ? '1 step' : `${completedActivity.length} steps`}
+          </span>
+        ) : null}
         <ChevronRight className="activity__chevron" size={15} strokeWidth={1.8} aria-hidden />
       </button>
       <div
