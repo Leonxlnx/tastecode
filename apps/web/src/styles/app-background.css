@@ -338,7 +338,9 @@
 
 /* The floating composer hid the transcript under it with a band of --bg,
    which would sit as a solid strip on a see-through pane. Fade the
-   transcript itself out instead, sparing the scrollbar on the right. */
+   transcript itself out instead, sparing the scrollbar on the right. The
+   same mask fades it in under the chat's header, which has no rule of its
+   own (Sable's conversation dissolves at both ends). */
 :root[data-app-bg][data-theme][data-shell]
   .stage__conversation:not(.is-new-session)
   > .composer::before {
@@ -349,6 +351,8 @@
   mask-image:
     linear-gradient(
       to bottom,
+      transparent 0,
+      #000 14px,
       #000 calc(100% - var(--composer-overlay-height)),
       transparent calc(100% - var(--composer-overlay-height) + 12px)
     ),
