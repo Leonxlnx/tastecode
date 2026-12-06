@@ -70,46 +70,50 @@ export function joinComposerDraft(
   drafts.delete(from)
   if (!moving) return
   const kept = drafts.get(to)
-  drafts.set(
-    to,
-    kept
-      ? {
-          text: [kept.text, moving.text].filter(Boolean).join('\n\n'),
-          attachments: [...new Set([...kept.attachments, ...moving.attachments])],
-          resources: [
-            ...kept.resources,
-            ...moving.resources.filter(
-              (resource) => !kept.resources.some((held) => held.key === resource.key),
-            ),
-          ],
-        }
-      : moving,
-  )
+  drafts.set(to, kept ? joinedComposerDraft(kept, moving) : moving)
 }
 
-const SavedComposerDraftsSchema = z.record(
-  z.string(),
-  z.object({
-    text: z.string(),
-    attachments: z.array(z.string()),
-    resources: z.array(
-      z.object({
-        key: z.string(),
-        // A command is typed into the text as `/name`, never kept as a chip.
-        kind: z.enum({ skill: 'skill', mcp: 'mcp' } satisfies {
-          [Kind in Exclude<ComposerResource['kind'], 'command'>]: Kind
-        }),
-        id: z.string(),
-        name: z.string(),
-        description: z.string(),
-        scope: z.string(),
-        token: z.string(),
-        available: z.boolean(),
-        unavailableReason: z.string().optional(),
+/** Two unsent drafts as one: `kept` in front, then what `moving` adds to it. */
+export function joinedComposerDraft(kept: ComposerDraft, moving: ComposerDraft): ComposerDraft {
+  return {
+    text: [kept.text, moving.text].filter(Boolean).join('\n\n'),
+    attachments: [...new Set([...kept.attachments, ...moving.attachments])],
+    resources: [
+      ...kept.resources,
+      ...moving.resources.filter(
+        (resource) => !kept.resources.some((held) => held.key === resource.key),
+      ),
+    ],
+  }
+}
+
+const SavedComposerDraftSchema = z.object({
+  text: z.string(),
+  attachments: z.array(z.string()),
+  resources: z.array(
+    z.object({
+      key: z.string(),
+      // A command is typed into the text as `/name`, never kept as a chip.
+      kind: z.enum({ skill: 'skill', mcp: 'mcp' } satisfies {
+        [Kind in Exclude<ComposerResource['kind'], 'command'>]: Kind
       }),
-    ),
-  }),
-)
+      id: z.string(),
+      name: z.string(),
+      description: z.string(),
+      scope: z.string(),
+      token: z.string(),
+      available: z.boolean(),
+      unavailableReason: z.string().optional(),
+    }),
+  ),
+})
+const SavedComposerDraftsSchema = z.record(z.string(), SavedComposerDraftSchema)
+
+/** One draft as storage held it, or undefined when it is not one. */
+export function parseComposerDraft(saved: unknown): ComposerDraft | undefined {
+  const parsed = SavedComposerDraftSchema.safeParse(saved)
+  return parsed.success ? parsed.data : undefined
+}
 
 export function parseComposerDrafts(saved: string | null): Map<string, ComposerDraft> {
   if (!saved) return new Map()

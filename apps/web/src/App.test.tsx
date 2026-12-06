@@ -23,6 +23,7 @@ import { IndeterminateRequestError, type ConnectionState, type Transport } from 
 import { resetInstalls } from './provider-install.js'
 import { PROVIDER_RECHECK_INTERVAL_MS } from './provider-recheck.js'
 import { providerUpdatesStore } from './provider-updates.js'
+import { FakeDraftLocks } from './test-draft-storage.js'
 import { mockKeyboardModifierState } from './test-keyboard.js'
 import { NEWEST_HISTORY_TURNS, ThreadController } from './thread-controller.js'
 import { MAX_INACTIVE_THREAD_CHARACTERS, MAX_INACTIVE_THREAD_STATES } from './thread-state-cache.js'
@@ -1637,6 +1638,82 @@ describe('web client', () => {
     expect(JSON.parse(localStorage.getItem('harness.composerDrafts.v1')!)).toEqual({
       'new-chat': { text: 'Half', attachments: [], resources: [] },
     })
+  })
+
+  it('keeps each draft in a slot of its own where Web Locks exist', async () => {
+    const locks = new FakeDraftLocks()
+    const slots = () =>
+      Object.fromEntries(
+        Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)!)
+          .filter((key) => key.startsWith('harness.composerDrafts.v2/'))
+          .map((key) => [
+            key.slice(key.lastIndexOf('/') + 1),
+            (JSON.parse(localStorage.getItem(key)!) as { draft: unknown }).draft,
+          ]),
+      )
+    const composer = () => screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    localStorage.setItem(
+      'harness.composerDrafts.v1',
+      JSON.stringify({
+        'new-chat': { text: 'From the shared key', attachments: [], resources: [] },
+      }),
+    )
+    try {
+      const firstWindow = locks.window()
+      Object.defineProperty(navigator, 'locks', { configurable: true, value: firstWindow })
+      const first = render(<App />)
+      await screen.findByRole('button', { name: /^New session,/ })
+      // The shared key is shown at once and moved into a slot without an edit.
+      expect(composer().value).toBe('From the shared key')
+      await waitFor(() => expect(localStorage.getItem('harness.composerDrafts.v1')).toBeNull())
+      expect(slots()).toEqual({
+        'new-chat': { text: 'From the shared key', attachments: [], resources: [] },
+      })
+
+      fireEvent.change(composer(), { target: { value: 'Half' } })
+      window.dispatchEvent(new Event('pagehide'))
+      expect(slots()).toEqual({ 'new-chat': { text: 'Half', attachments: [], resources: [] } })
+      expect(localStorage.getItem('harness.composerDrafts.v1')).toBeNull()
+      first.unmount()
+      firstWindow.close()
+
+      Object.defineProperty(navigator, 'locks', { configurable: true, value: locks.window() })
+      render(<App />)
+      await screen.findByRole('button', { name: /^New session,/ })
+      expect(composer().value).toBe('Half')
+    } finally {
+      Reflect.deleteProperty(navigator, 'locks')
+    }
+  })
+
+  it('flushes the latest draft on pagehide after the owner lock times out', async () => {
+    const key = 'harness.composerDrafts.v2/previous/new-chat'
+    localStorage.setItem(
+      key,
+      JSON.stringify({ savedAt: 1, draft: { text: 'saved', attachments: [], resources: [] } }),
+    )
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: { request: () => new Promise(() => undefined) },
+    })
+    vi.useFakeTimers()
+    try {
+      render(<App />)
+      const composer = screen.getByPlaceholderText('Do anything')
+      fireEvent.change(composer, { target: { value: 'typed while waiting' } })
+      const savedText = () =>
+        (JSON.parse(localStorage.getItem(key)!) as { draft: { text: string } }).draft.text
+      await act(() => vi.advanceTimersByTimeAsync(2_000))
+      expect(savedText()).toBe('typed while waiting')
+
+      fireEvent.change(composer, { target: { value: 'typed before closing' } })
+      expect(savedText()).toBe('typed while waiting')
+      window.dispatchEvent(new Event('pagehide'))
+      expect(savedText()).toBe('typed before closing')
+    } finally {
+      vi.useRealTimers()
+      Reflect.deleteProperty(navigator, 'locks')
+    }
   })
 
   it('saves a draft typed while the chat starts under the real chat only', async () => {

@@ -37,6 +37,7 @@ import {
   saveComposerDrafts,
   type ComposerDraft,
 } from './composer-drafts.js'
+import { ComposerDraftSlots } from './composer-draft-slots.js'
 
 export type RecoverableDraft = { text: string; attachments: string[] }
 export type PendingSubmission = RecoverableDraft & {
@@ -130,10 +131,18 @@ export class ThreadController {
 
   constructor(
     private transport: Transport,
-    private draftStorage?: DraftStorage,
+    private draftStorage?: DraftStorage | ComposerDraftSlots,
   ) {
-    this.#drafts = parseComposerDrafts(draftStorage?.read() ?? null)
-    this.#storedDrafts = new Map(this.#drafts)
+    if (draftStorage instanceof ComposerDraftSlots) {
+      this.#drafts = draftStorage.read()
+      this.#storedDrafts = new Map()
+      // The slots learn a moment after the read which of them this window owns. What was
+      // edited meanwhile, or read from the old shared key, is saved then.
+      draftStorage.whenReady(() => this.#writeDrafts())
+    } else {
+      this.#drafts = parseComposerDrafts(draftStorage?.read() ?? null)
+      this.#storedDrafts = new Map(this.#drafts)
+    }
     // An answer sent after an event must find that event drawn, as it did when
     // every structural event was published on arrival.
     transport.beforeAnswer?.(() => this.drawPending())
@@ -317,6 +326,13 @@ export class ThreadController {
     joinComposerDraft(this.#drafts, from, to)
     this.#saveDraftsSoon()
   }
+  /**
+   * Lets the draft slots take ownership. For the mounted app only: a controller React
+   * built and discarded in a doubled render must not hold a window's locks.
+   */
+  claimDrafts(): void {
+    if (this.draftStorage instanceof ComposerDraftSlots) this.draftStorage.claim()
+  }
   flushDrafts(): void {
     if (this.#draftSave === undefined) return
     clearTimeout(this.#draftSave)
@@ -333,6 +349,10 @@ export class ThreadController {
   #writeDrafts(): void {
     const storage = this.draftStorage
     if (!storage) return
+    if (storage instanceof ComposerDraftSlots) {
+      this.#writeDraftSlots(storage)
+      return
+    }
     const write = (drafts: string | undefined) => storage.write(drafts)
     const companion = this.#draftCompanion
     if (companion?.write()) {
@@ -357,6 +377,28 @@ export class ThreadController {
       : this.#drafts
     const saved = saveComposerDrafts(drafts, this.#storedDrafts, write)
     if (saved) this.#storedDrafts = saved
+  }
+  #writeDraftSlots(slots: ComposerDraftSlots): void {
+    // Until the slots know what this window owns, nothing can be written; they call back.
+    if (!slots.ready) {
+      slots.claim()
+      return
+    }
+    const companion = this.#draftCompanion
+    if (!companion) {
+      slots.save(this.#drafts)
+      return
+    }
+    const keeps = (key: string) => companion.keeps(key)
+    if (!companion.write()) {
+      // Disk stays at the last pair that matched: its drafts are left as stored.
+      slots.save(this.#drafts, undefined, keeps)
+      return
+    }
+    // Its drafts are saved all or none, and the others either way. One oversized draft
+    // among them takes the value back with it; the next save tries the pair again.
+    if (slots.save(this.#drafts, keeps)) this.#draftCompanion = undefined
+    else companion.undo()
   }
   #saveDraftsSoon(): void {
     if (!this.draftStorage) return
