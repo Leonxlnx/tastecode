@@ -155,6 +155,13 @@
   -webkit-app-region: no-drag;
 }
 
+/* Pull requests has no chat header: the sidebar toggle stands over its list's
+   head instead, so the title row starts after the toggle, as a chat's title
+   does. */
+.shell:not(.is-macos) .pr-list-title-row {
+  margin-left: 28px;
+}
+
 /* The chat's header as Sable's: the provider's mark, the title, then the
    project's folder in dim ink. */
 .stagehead .stagehead__identity {

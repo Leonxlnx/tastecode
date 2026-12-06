@@ -12,6 +12,10 @@ import { describe, expect, it } from 'vitest'
  */
 const css = readFileSync(new URL('./stage-sable.css', import.meta.url), 'utf8')
 const sidebarCss = readFileSync(new URL('./sidebar-sable.css', import.meta.url), 'utf8')
+const pullRequestsCss = readFileSync(
+  new URL('../ui/pull-requests/pull-requests.css', import.meta.url),
+  'utf8',
+)
 
 function rule(selector: string, source = css): string {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -70,5 +74,13 @@ describe('window drag regions without a title bar row', () => {
     expect(
       rule('.shell:not(.is-macos) .settings__head :is(button, a, input, select, textarea)'),
     ).toContain('-webkit-app-region: no-drag;')
+  })
+
+  it('starts the pull request list title after the sidebar toggle', () => {
+    // The toggle takes the stage's first 46px (the chat header's padding); the
+    // list head is padded 18px and its title row moves the rest of the way.
+    expect(rule('.pr-list-head', pullRequestsCss)).toContain('padding: 17px 18px 14px;')
+    const title = rule('.shell:not(.is-macos) .pr-list-title-row')
+    expect(18 + px(title, 'margin-left')).toBeGreaterThanOrEqual(46)
   })
 })
