@@ -176,6 +176,19 @@ describe('phone access', () => {
     expect(await numbered).toBe(
       '{"channel":"skills.changed","sequence":1,"data":{"provider":"codex","projectPath":"/repo"}}',
     )
+    // Simulator pushes are desktop-only as well.
+    const afterSimulator = nextFrame(linked)
+    bus.broadcast('simulator.opened', {
+      threadId: 'thread',
+      deviceId: 'device',
+      platform: 'ios',
+      name: 'iPhone',
+      openedBy: 'user',
+    })
+    bus.broadcast('skills.changed', { provider: 'codex', projectPath: '/repo' })
+    expect(await afterSimulator).toBe(
+      '{"channel":"skills.changed","sequence":2,"data":{"provider":"codex","projectPath":"/repo"}}',
+    )
     linked.socket.close()
   })
 
