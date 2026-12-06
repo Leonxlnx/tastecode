@@ -93,25 +93,34 @@ export function backgroundAt(x: number, y: number): string | undefined {
 export function readWindowChrome(theme: Theme): WindowChrome {
   const probe = document.createElement('div')
   probe.style.cssText =
-    'position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;' +
-    'color:var(--titlebar-symbol,var(--text));background-color:var(--bg);' +
+    'position:fixed;top:0;left:0;width:0;height:var(--titlebar-h,34px);visibility:hidden;' +
+    'pointer-events:none;color:var(--titlebar-symbol,var(--text));background-color:var(--bg);' +
     'border-top:0 solid var(--bg-rail)'
   document.body.append(probe)
   const style = getComputedStyle(probe)
   const symbol = opaqueHex(style.color)
   const background = opaqueHex(style.backgroundColor)
   const rail = opaqueHex(style.borderTopColor)
+  // The caption buttons' height: the title bar's, outside the shell.
+  const captionHeight = Number.parseFloat(style.height) || 34
   probe.remove()
   const fallback = FALLBACK[theme]
   // With a window background (app-background.css) nothing under the buttons
   // is opaque unless something covers the title bar, as Settings does.
   const appBackground = document.documentElement.dataset['appBg']
+  // Read at the buttons' top and bottom edge. Without a title bar row their
+  // corner straddles the window's gutter and the top of a pane, two colours:
+  // one box in either would show over the other, so the buttons go clear.
+  const x = window.innerWidth - 2
+  const top = backgroundAt(x, 2)
+  const bottom = backgroundAt(x, Math.max(2, captionHeight - 2))
   const chrome: WindowChrome = {
     theme,
     background: background ?? fallback.background,
     caption:
-      backgroundAt(window.innerWidth - 2, 2) ??
-      (appBackground !== undefined ? SEE_THROUGH_CAPTION : (rail ?? fallback.caption)),
+      top !== undefined && bottom !== undefined && top !== bottom
+        ? SEE_THROUGH_CAPTION
+        : (top ?? (appBackground !== undefined ? SEE_THROUGH_CAPTION : (rail ?? fallback.caption))),
     symbol: symbol ?? fallback.symbol,
   }
   // Only native window translucency leaves the page itself see-through; a

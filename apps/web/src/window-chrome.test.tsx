@@ -125,6 +125,24 @@ describe('readWindowChrome', () => {
     expect(readWindowChrome('dark').seeThrough).toBe(true)
   })
 
+  it('clears the caption buttons where they straddle the gutter and a pane', () => {
+    // No title bar row: the buttons' top is the window's gutter (the rail's
+    // colour), their lower part the top of the chat's pane (the sheet's).
+    const gutter = document.createElement('div')
+    gutter.style.backgroundColor = 'rgb(20, 20, 23)'
+    const pane = document.createElement('div')
+    pane.style.backgroundColor = 'rgb(12, 12, 14)'
+    document.body.append(gutter, pane)
+    const point = vi
+      .spyOn(document, 'elementFromPoint')
+      .mockImplementation((_x, y) => (y < 8 ? gutter : pane))
+    const chrome = readWindowChrome('dark')
+    expect(point).toHaveBeenCalledWith(window.innerWidth - 2, 2)
+    expect(point.mock.calls.some(([, y]) => y >= 8)).toBe(true)
+    expect(chrome.caption).toBe(SEE_THROUGH_CAPTION)
+    expect(chrome.symbol).toMatch(/^#[0-9a-f]{6}$/)
+  })
+
   it('keeps the caption opaque where something opaque covers the title bar', () => {
     document.documentElement.dataset['appBg'] = 'effect'
     const settingsBar = document.createElement('div')
@@ -263,9 +281,10 @@ describe('useWindowChrome', () => {
     // Opening Settings: the commit must not force style and layout for the caption.
     view.rerender(<Shell theme="light" surface="settings" frame={1} />)
     expect(point).not.toHaveBeenCalled()
-    // Closing it again before the frame: only the surface that is painted is read.
+    // Closing it again before the frame: only the surface that is painted is
+    // read, once (at the caption buttons' top and bottom edge).
     view.rerender(<Shell theme="light" surface="chat" frame={2} />)
     frame.paint()
-    expect(point).toHaveBeenCalledTimes(1)
+    expect(point).toHaveBeenCalledTimes(2)
   })
 })
