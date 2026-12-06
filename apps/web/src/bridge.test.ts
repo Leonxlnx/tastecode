@@ -462,3 +462,16 @@ describe('browser path prompt fallback', () => {
     }
   })
 })
+
+describe('the file manager a folder opens in', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each([
+    ['MacIntel', 'Open in Finder'],
+    ['Win32', 'Open in Explorer'],
+  ])('names it as %s does', async (platform, title) => {
+    vi.stubGlobal('navigator', { ...navigator, platform })
+    const bridge = await import('./bridge.js')
+    expect(bridge.openInFileManagerTitle()).toBe(title)
+  })
+})
