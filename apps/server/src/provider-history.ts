@@ -960,13 +960,31 @@ export function folderKey(folder: string, platform = process.platform): string {
 }
 
 /** Same device and file id; a missing folder has none. */
+/**
+ * Identities read lately. Every history refresh (each 15-120 s, per provider) asks again for
+ * the folder of every session that is no project, and a stat of an unreachable network
+ * folder blocks the event loop until it times out.
+ */
+const folderIdentities = new Map<string, { identity: string | undefined; at: number }>()
+const FOLDER_IDENTITY_MS = 60_000
+
 function folderIdentity(folder: string): string | undefined {
+  const now = Date.now()
+  const known = folderIdentities.get(folder)
+  if (known && now - known.at < FOLDER_IDENTITY_MS) return known.identity
+  let identity: string | undefined
   try {
     const stat = statSync(folder, { bigint: true })
-    return stat.ino === 0n ? undefined : `${stat.dev}:${stat.ino}`
+    identity = stat.ino === 0n ? undefined : `${stat.dev}:${stat.ino}`
   } catch {
-    return undefined
+    identity = undefined
   }
+  if (folderIdentities.size >= 4096) {
+    for (const [stale, entry] of folderIdentities)
+      if (now - entry.at >= FOLDER_IDENTITY_MS) folderIdentities.delete(stale)
+  }
+  folderIdentities.set(folder, { identity, at: now })
+  return identity
 }
 
 /**
