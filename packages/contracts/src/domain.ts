@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { AccountIdSchema, DEFAULT_ACCOUNT_ID, ProviderIdSchema } from './ids.js'
 
 /**
  * The provider-agnostic model every adapter translates into.
@@ -8,18 +9,13 @@ import { z } from 'zod'
  * engine-specific may leak past an adapter.
  */
 
-export const ProviderIdSchema = z.enum([
-  'codex',
-  'claude-code',
-  'grok',
-  'cursor',
-  'opencode',
-  'antigravity',
-  'pi',
-  'acp',
-  'api',
-])
-export type ProviderId = z.infer<typeof ProviderIdSchema>
+export {
+  AccountIdSchema,
+  DEFAULT_ACCOUNT_ID,
+  ProviderIdSchema,
+  type AccountId,
+  type ProviderId,
+} from './ids.js'
 
 /**
  * Every distinct thing an agent produces inside a turn. The UI renders each of
@@ -179,18 +175,6 @@ export const TurnSchema = z.object({
 })
 export type Turn = z.infer<typeof TurnSchema>
 
-/** The account that uses the provider CLI's own config folder. Every provider has one. */
-export const DEFAULT_ACCOUNT_ID = 'default'
-
-/**
- * A provider account's identity, unique within its provider. Server-chosen;
- * `default` is reserved for the CLI's own config folder.
- */
-export const AccountIdSchema = z
-  .string()
-  .regex(/^[a-z0-9][a-z0-9-]{0,63}$/, 'expected a lowercase account id')
-export type AccountId = z.infer<typeof AccountIdSchema>
-
 export const ThreadSchema = z
   .object({
     id: z.string(),
@@ -218,10 +202,6 @@ export const ThreadSchema = z
   })
 export type Thread = z.infer<typeof ThreadSchema>
 
-/**
- * What an adapter emits. The server persists these to the event log and pushes
- * them to clients; adapters never talk to the UI directly.
- */
 /**
  * The agent asking permission before it does something.
  *
@@ -312,6 +292,10 @@ export const UsageSchema = z.object({
 })
 export type Usage = z.infer<typeof UsageSchema>
 
+/**
+ * What an adapter emits. The server persists these to the event log and pushes
+ * them to clients; adapters never talk to the UI directly.
+ */
 export const DomainEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('thread.started'), thread: ThreadSchema }),
   z.object({ type: z.literal('turn.started'), turn: TurnSchema }),

@@ -115,4 +115,17 @@ describe('ThreadFrameStore', () => {
     store.publish(initial)
     expect(rangeListener).toHaveBeenCalledTimes(1)
   })
+
+  it('counts every publish, also one that changes nothing', () => {
+    const store = new ThreadFrameStore(emptyThread)
+    const listener = vi.fn()
+    store.subscribe(listener)
+    expect(store.publishes).toBe(0)
+    store.publish(emptyThread)
+    expect(store.publishes).toBe(1)
+    expect(listener).not.toHaveBeenCalled()
+    store.publish({ ...emptyThread, running: true })
+    expect(store.publishes).toBe(2)
+    expect(listener).toHaveBeenCalledOnce()
+  })
 })

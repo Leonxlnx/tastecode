@@ -140,6 +140,22 @@ const MISSING_ROLLOUT = /no rollout found for thread id/i
 /** The error code the server reads on a resume whose saved session the provider cannot find. */
 const PROVIDER_SESSION_MISSING = 'provider_session_missing'
 /**
+ * Codex lets one process write a thread at a time and refuses every other: "thread-store
+ * conflict: thread … already has an active writer" in 0.163, "thread … already has an active
+ * writer" in 0.172 (#2374, #2667). Each TasteCode chat runs in a Codex process of its own, and
+ * one that is replaced has stopped before the chat resumes, so the other writer is Codex's own
+ * app, CLI or IDE extension with the same chat open. The chat resumes once that one lets go.
+ */
+const ACTIVE_WRITER = /already has an active writer/i
+export const CODEX_ACTIVE_WRITER_MESSAGE =
+  'This chat is open in Codex somewhere else, such as the Codex app or CLI, and Codex lets only one place write to it at a time. Close it there or let its turn finish, then send again.'
+
+/** The refusal in words the user can act on, keeping Codex's own as the cause; else `error`. */
+function activeWriterError<Cause>(error: Cause): Cause | Error {
+  if (!(error instanceof Error) || !ACTIVE_WRITER.test(error.message)) return error
+  return new Error(CODEX_ACTIVE_WRITER_MESSAGE, { cause: error })
+}
+/**
  * How long a new thread may wait without a single frame from Codex.
  * thread/start answers only after Codex set the session up, which includes
  * starting the chat's MCP servers; those report progress while they start, and
@@ -226,7 +242,11 @@ export function mapCodexError(notification: ErrorNotification): DomainEvent | un
   return {
     type: 'thread.error',
     threadId: notification.threadId,
-    message: requestTooLargeMessage(notification.error.message) ?? notification.error.message,
+    message:
+      requestTooLargeMessage(notification.error.message) ??
+      (ACTIVE_WRITER.test(notification.error.message)
+        ? CODEX_ACTIVE_WRITER_MESSAGE
+        : notification.error.message),
   }
 }
 
@@ -1350,14 +1370,20 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     // a fork silently starts without them. Opening is enough, and needed only
     // for copies: in their own home those threads ran already, and one that
     // another chat holds open refuses to open twice ("already has an active
-    // writer").
+    // writer"). A copied thread's ancestor can be such a thread too: one a
+    // chat in this home was continued from and still runs on. It is open here.
     const copied = fromHome !== path.resolve(this.#home)
     for (const ancestor of copied ? lineage.slice(1).reverse() : []) {
-      await this.#callParsed(
-        'thread/resume',
-        { threadId: ancestor, cwd: workspacePath, excludeTurns: true },
-        ThreadResumeResponseSchema,
-      )
+      try {
+        await this.#callParsed(
+          'thread/resume',
+          { threadId: ancestor, cwd: workspacePath, excludeTurns: true },
+          ThreadResumeResponseSchema,
+        )
+      } catch (error) {
+        if (error instanceof Error && /already has an active writer/i.test(error.message)) continue
+        throw error
+      }
       await this.#call('thread/unsubscribe', { threadId: ancestor })
     }
     const response = await this.#callParsed(
@@ -1457,7 +1483,8 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       // "no rollout found for thread id …" (#2190): Codex has no saved conversation for this
       // thread here. It never completed a turn, or it ran under another account's folder, or its
       // file moved. Only the server knows which, so the error says what happened and it decides.
-      if (!(error instanceof Error) || !MISSING_ROLLOUT.test(error.message)) throw error
+      if (!(error instanceof Error) || !MISSING_ROLLOUT.test(error.message))
+        throw activeWriterError(error)
       throw Object.assign(new Error(error.message, { cause: error }), {
         code: PROVIDER_SESSION_MISSING,
       })
@@ -1552,6 +1579,8 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
         },
         TurnStartResponseSchema,
       )
+    } catch (error) {
+      throw activeWriterError(error)
     } finally {
       this.#pendingTurnCompletions.delete(completed)
     }
