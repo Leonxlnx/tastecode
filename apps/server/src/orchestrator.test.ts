@@ -63,7 +63,7 @@ import type {
   ProviderControlsOptions,
   ProviderServices,
 } from './provider-controls.js'
-import { StartupCleanupError } from './provider-session.js'
+import { lostTasksNotice, StartupCleanupError } from './provider-session.js'
 import { REPLY_STYLE_INSTRUCTIONS } from './reply-style.js'
 import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
@@ -137,6 +137,8 @@ class FakeSession implements AgentSession {
   commandReads: Array<string | undefined> = []
   emitCommandsChanged: () => void = () => {}
   backgroundWork = false
+  emitBackgroundTasksLost: (tasks: readonly string[]) => void = () => {}
+  prepareTurn?: NonNullable<AgentSession['prepareTurn']>
   emitBackgroundWorkChanged: () => void = () => {}
   emitDisconnected: () => void = () => {}
   emitProviderSessionId: (providerSessionId: string) => void = () => {}
@@ -249,6 +251,10 @@ class FakeSession implements AgentSession {
 
   hasBackgroundWork(): boolean {
     return this.backgroundWork
+  }
+
+  onBackgroundTasksLost(listener: (tasks: readonly string[]) => void): void {
+    this.emitBackgroundTasksLost = listener
   }
 
   onBackgroundWorkChanged(listener: () => void): void {
@@ -1026,6 +1032,104 @@ describe('provider usage changes', () => {
     session?.emitUsageChanged()
 
     expect(usageChanges).toEqual([])
+  })
+})
+
+describe('lost background tasks', () => {
+  const tasks = ['Read notes', 'Run checks']
+  const note = lostTasksNotice(tasks)
+
+  it.each([true, false])(
+    'delivers queued recovery once after a crash (lost work: %s)',
+    async (lost) => {
+      const { orchestrator, sessions, store } = harness()
+      try {
+        const chat = await orchestrator.startThread('codex', '/repo')
+        await orchestrator.submitTurn(chat.id, 'Start')
+        await orchestrator.submitTurn(chat.id, 'Continue')
+        const old = sessions[0]!
+        if (lost) old.emitBackgroundTasksLost(tasks)
+        old.emitDisconnected()
+        await vi.waitFor(() =>
+          expect(sessions[1]?.sent).toEqual([lost ? note + 'Continue' : 'Continue']),
+        )
+        expect(JSON.stringify(store.history(chat.id))).not.toContain('No completion report')
+        const resumed = sessions[1]!
+        resumed.emit({ type: 'turn.completed', turnId: 's2-turn', status: 'completed' })
+        await orchestrator.submitTurn(chat.id, 'Next')
+        expect(resumed.sent.at(-1)).toBe('Next')
+      } finally {
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    },
+  )
+
+  it('includes tasks lost during turn preparation and keeps them through a rejected send', async () => {
+    const { orchestrator, sessions, store } = harness()
+    try {
+      const chat = await orchestrator.startThread('codex', '/repo')
+      const other = await orchestrator.startThread('codex', '/repo')
+      const session = sessions[0]!
+      session.prepareTurn = vi
+        .fn()
+        .mockImplementationOnce(async () => session.emitBackgroundTasksLost(tasks))
+      session.sendError = new Error('Rejected')
+      await expect(orchestrator.sendTurn(chat.id, 'Try')).rejects.toThrow('Rejected')
+      session.sendError = undefined
+      await orchestrator.sendTurn(other.id, 'Elsewhere')
+      await orchestrator.sendTurn(chat.id, 'Retry')
+      expect(sessions[1]!.sent).toEqual(['Elsewhere'])
+      expect(session.sent).toEqual([note + 'Try', note + 'Retry'])
+      expect(
+        store
+          .history(chat.id)
+          .flatMap(({ event }) =>
+            event.type === 'item.completed' && event.item.role === 'user' ? [event.item.text] : [],
+          ),
+      ).toEqual(['Retry'])
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('keeps a final loss reported as an idle runtime is released', async () => {
+    vi.useFakeTimers()
+    const { orchestrator, sessions, store } = harness(undefined, undefined, 8, 1_000)
+    try {
+      const chat = await orchestrator.startThread('codex', '/repo')
+      const session = sessions[0]!
+      const dispose = vi
+        .spyOn(session, 'dispose')
+        .mockImplementationOnce(() => session.emitBackgroundTasksLost(tasks))
+      session.emit({ type: 'turn.completed', turnId: 'old', status: 'completed' })
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(dispose).toHaveBeenCalledOnce()
+      await orchestrator.submitTurn(chat.id, 'Continue')
+      expect(sessions[1]?.sent).toEqual([note + 'Continue'])
+    } finally {
+      vi.useRealTimers()
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('defers recovery for a native slash command', async () => {
+    const { orchestrator, sessions, store } = harness()
+    try {
+      const chat = await orchestrator.startThread('claude-code', '/repo')
+      const session = sessions[0]!
+      session.commands = [{ name: 'compact', description: 'Compact context' }]
+      session.emitBackgroundTasksLost(tasks)
+      const turnId = await orchestrator.sendTurn(chat.id, '/compact')
+      session.emit({ type: 'turn.completed', turnId, status: 'completed' })
+      await orchestrator.sendTurn(chat.id, 'Continue')
+      expect(session.sent).toEqual(['/compact', note + 'Continue'])
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
   })
 })
 

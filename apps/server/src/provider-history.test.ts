@@ -16,6 +16,7 @@ import {
   DESIGN_PHASE_NOTICE,
   designPhaseLanguageReminder,
   designPhaseNotice,
+  lostTasksNotice,
   DESIGN_FOLLOW_UP_NOTICE,
   RESTORE_CONTEXT_NOTICE,
 } from './provider-session.js'
@@ -2455,6 +2456,39 @@ describe('a chat that ran in TasteCode before it was imported', () => {
       ['user', words],
       ['assistant', 'pineapple'],
     ])
+  })
+
+  it('hides the lost background tasks notice on import and matches the local echo', () => {
+    const note = lostTasksNotice(['Read "notes"\n\nagain'])
+    const prompt = RESTORE_CONTEXT_NOTICE + note + unreadResults + words
+    expect(imported(prompt)[0]).toEqual(['user', words])
+    expect(shown('local-thread', turn('native', prompt, 'Done'), typed(words))).toEqual([])
+    const ownWords =
+      lostTasksNotice(['my build']).replace('"my build"', 'my build') + 'Please check it.'
+    expect(imported(ownWords)[0]).toEqual(['user', ownWords])
+  })
+
+  it('shortens a long lost task label without splitting a character', () => {
+    const prefix = 'x'.repeat(118)
+    const note = lostTasksNotice([prefix + '🚀 build'])
+    expect(note).toContain(JSON.stringify(prefix + '…'))
+    expect(imported(note + words)[0]).toEqual(['user', words])
+  })
+
+  it('lists the first ten lost tasks, counts the rest and hides the capped note on import', () => {
+    const tasks = Array.from({ length: 13 }, (_, index) => `task ${index + 1}`)
+    const note = lostTasksNotice(tasks)
+    expect(note).toContain(
+      tasks
+        .slice(0, 10)
+        .map((task) => JSON.stringify(task))
+        .join(', ') + ' and 3 more',
+    )
+    expect(note).not.toContain('task 11')
+    expect(imported(note + words)[0]).toEqual(['user', words])
+    expect(shown('local-thread', turn('native', note + words, 'Done'), typed(words))).toEqual([])
+    const similar = note.replace(' and 3 more', ' and several more') + words
+    expect(imported(similar)[0]).toEqual(['user', similar])
   })
 
   it('takes off a restore notice and unread sub-agent results in front', () => {

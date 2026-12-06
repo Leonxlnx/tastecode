@@ -18,6 +18,7 @@ import {
   DESIGN_FOLLOW_UP_NOTICE,
   DESIGN_PHASE_MARKER,
   RESTORE_CONTEXT_NOTICE,
+  withoutLostTasksNotice,
 } from './provider-session.js'
 import { withoutUnreadSubagentResults } from './subagent-broker.js'
 
@@ -1209,7 +1210,7 @@ function shownWords(text: string): string {
   let words = withoutRestoreNotice(text) ?? text
   // A continued chat's first prompt carries the earlier conversation before the
   // user's words.
-  words = withoutContinuationContext(words)
+  words = withoutLostTasksNotice(withoutContinuationContext(words))
   // Sub-agent results the agent had not read go in front of the user's words.
   words = withoutUnreadSubagentResults(words)
   // The Design follow-up envelope, matched by its whole text.
@@ -1239,7 +1240,7 @@ function sameUserMessage(left: Item, right: Item): boolean {
   let text = withoutRestoreNotice(right.text)
   // A continued chat's first prompt carries the earlier conversation before the
   // user's words; local history keeps only the words.
-  if (text !== undefined) text = withoutContinuationContext(text)
+  if (text !== undefined) text = withoutLostTasksNotice(withoutContinuationContext(text))
   // Sub-agent results the agent had not read go in front of the user's words.
   if (text !== undefined) text = withoutUnreadSubagentResults(text)
   // Native logs contain our Design follow-up envelope; local history keeps only

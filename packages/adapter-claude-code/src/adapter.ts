@@ -531,6 +531,8 @@ export type ClaudeAdapterEvents = {
   commandsChanged: []
   /** Whether work the session started still runs in the background changed. */
   backgroundWorkChanged: []
+  /** The process ended before its last reported tasks delivered their results. */
+  backgroundTasksLost: [readonly string[]]
 }
 
 const CLAUDE_MCP_CONTROL_UNSUPPORTED =
@@ -788,7 +790,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #mcpPending = false
   readonly #subagents = new ClaudeSubagents((event) => this.emit('event', event))
   /** The process still runs background work that reports by starting a turn of its own. */
-  #backgroundWork = false
+  #backgroundTasks: Array<string | undefined> = []
   /**
    * Wake-ups the agent scheduled in this process (`loop`, `cron:<id>`), by epoch ms. Claude
    * Code keeps them in the process: an in-memory cron "dies when this Claude session ends".
@@ -911,6 +913,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     }
   }
 
+  /** Let the owner collect losses from an effort restart before it composes this prompt. */
+  prepareTurn(threadId: string, options: ClaudeTurnOptions): Promise<void> | undefined {
+    if (!('effort' in options) || options.effort === this.#options.effort) return
+    return this.#configure(() => this.#applyTurnOptions(threadId, options))
+  }
+
   async sendTurn(
     threadId: string,
     text: string,
@@ -930,6 +938,17 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     options: ClaudeTurnOptions,
     interruptCount: number,
   ): Promise<string> {
+    await this.#applyTurnOptions(threadId, options)
+    const queue = this.#requirePromptQueue()
+    const message = await claudeUserMessage(text, attachments, this.#sessionId)
+    this.#assertThread(threadId)
+    if (queue !== this.#promptQueue || interruptCount !== this.#interruptCount)
+      throw new Error('Claude prompt preparation was interrupted')
+    queue.push(message)
+    return this.#startTurn()
+  }
+
+  async #applyTurnOptions(threadId: string, options: ClaudeTurnOptions): Promise<void> {
     this.#assertThread(threadId)
     if (this.#activeTurnId) throw new Error('Claude already has a running turn')
 
@@ -944,14 +963,6 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     }
     this.#assertThread(threadId)
     this.#options = next
-
-    const queue = this.#requirePromptQueue()
-    const message = await claudeUserMessage(text, attachments, this.#sessionId)
-    this.#assertThread(threadId)
-    if (queue !== this.#promptQueue || interruptCount !== this.#interruptCount)
-      throw new Error('Claude prompt preparation was interrupted')
-    queue.push(message)
-    return this.#startTurn()
   }
 
   #startTurn(): string {
@@ -1351,25 +1362,21 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
    * now would lose both; `backgroundWorkChanged` follows each change.
    */
   hasBackgroundWork(): boolean {
-    return this.#backgroundWork || this.#wakeHeld
-  }
-
-  #setBackgroundWork(running: boolean): void {
-    this.#changeBackgroundWork(() => {
-      this.#backgroundWork = running
-    })
+    return this.#backgroundTasks.length > 0 || this.#wakeHeld
   }
 
   /** The process ended, and with it its background work and the wake-ups it scheduled. */
   #endBackgroundWork(): void {
+    const lost = this.#backgroundTasks.filter((label) => label !== undefined)
     this.#changeBackgroundWork(() => {
-      this.#backgroundWork = false
+      this.#backgroundTasks = []
       this.#wakes.clear()
       this.#cronRepeats.clear()
       clearTimeout(this.#wakeTimer)
       this.#wakeTimer = undefined
       this.#wakeHeld = false
     })
+    if (lost.length) this.emit('backgroundTasksLost', lost)
   }
 
   #changeBackgroundWork(change: () => void): void {
@@ -1996,9 +2003,22 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       // nothing when a process starts (SDKBackgroundTasksChangedMessage, sent by claude
       // 2.1.296). When one ends, the CLI reports it in a turn of its own, prompted by a
       // <task-notification>. Ambient tasks are housekeeping and never activity.
-      this.#setBackgroundWork(
-        Array.isArray(message.tasks) && message.tasks.some((task) => task.ambient !== true),
-      )
+      this.#changeBackgroundWork(() => {
+        this.#backgroundTasks = Array.isArray(message.tasks)
+          ? message.tasks
+              .filter((task) => task && typeof task === 'object' && task.ambient !== true)
+              .map((task) => {
+                const description =
+                  typeof task.description === 'string' ? task.description : undefined
+                const id = typeof task.task_id === 'string' ? task.task_id : undefined
+                // An unnamed task still holds the runtime, but gives the next agent no label.
+                if (description === undefined && id === undefined) return undefined
+                return this.#redactor.redact(
+                  description?.trim() || id?.trim() || 'a background task',
+                )
+              })
+          : []
+      })
       return
     }
 
