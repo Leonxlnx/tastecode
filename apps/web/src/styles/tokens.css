@@ -58,7 +58,7 @@
      glass has over the ink, opaque, for the parts inside a menu that must
      cover what scrolls under them. */
   --menu-bg: #151518;
-  --menu-glass: rgb(23 23 27 / 78%);
+  --menu-glass: rgb(23 23 27 / 86%);
   --glass-blur: blur(22px) saturate(150%);
   --menu-hover: rgb(255 255 255 / 6%);
   /* A menu floats over text, so its rim is one clear even hairline all the
