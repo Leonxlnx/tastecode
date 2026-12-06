@@ -348,6 +348,13 @@ button.thread__older:hover {
   line-height: 1.45;
 }
 
+/* Light: --surface-2 is 1.07:1 on the page, so a prompt had no bubble at all
+   and a short one read as a stray line of the answer. One step further holds
+   its shape and stays a quiet grey. */
+:root[data-theme='light'] .said {
+  background: var(--surface-3);
+}
+
 /* The prompt row always owns the action strip's height, so revealing it never
    changes a measured virtual row. The transparent tail also lets a pointer
    enter from just below a short bubble. */
