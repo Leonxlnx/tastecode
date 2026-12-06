@@ -274,10 +274,15 @@ export type FieldLook = {
 
 /**
  * The sidebar's share of the light in a translucent window: its pane passes
- * 44% and the stage's 18% (app-background.css), so 0.3 leaves the sidebar no
+ * 44% and the stage's 18% (app-background.css), so 0.2 leaves the sidebar no
  * stronger than the stage.
  */
-export const SIDE_GAIN_TRANSLUCENT = 0.3
+export const SIDE_GAIN_TRANSLUCENT = 0.2
+/**
+ * How much stronger each cell is drawn in a translucent window, whose stage
+ * passes about half of what the solid window's does (18% against 32%).
+ */
+export const OPACITY_TRANSLUCENT = 1.7
 
 /**
  * A chat's reading column, as shares of the canvas's width: the field thins
@@ -647,8 +652,9 @@ export function startFieldCanvas(canvas: HTMLCanvasElement): (() => void) | unde
       look.column = column
       look.end = end
       look.start = start
-      look.sideGain =
-        canvas.parentElement?.dataset['mode'] === 'transparent' ? SIDE_GAIN_TRANSLUCENT : 1
+      const translucent = canvas.parentElement?.dataset['mode'] === 'transparent'
+      look.sideGain = translucent ? SIDE_GAIN_TRANSLUCENT : 1
+      look.opacity = translucent ? OPACITY_TRANSLUCENT : FIELD_LOOK.opacity
       if (drawField(image.data, cols, rows, at, look, scratch)) {
         context.putImageData(image, 0, 0)
       }
