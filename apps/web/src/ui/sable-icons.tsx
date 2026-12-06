@@ -26,15 +26,12 @@ const REGULAR_LINE = 16
  * on its filled path that brings its line back to the same pixels, so every
  * size reads at one weight.
  */
-function opticalWeight(size: number | string): {
-  stroke?: string
-  strokeWidth?: number
-  strokeLinejoin?: 'round'
-} {
+function opticalWeight(size: number | string) {
   const pixels = Number(size)
-  if (!(pixels > 0) || pixels >= 15.5) return {}
+  if (!(pixels > 0) || pixels >= 15.5) return undefined
   const extra = Math.round(((LINE_PX * 256) / pixels - REGULAR_LINE) * 10) / 10
-  return extra < 2 ? {} : { stroke: 'currentColor', strokeWidth: extra, strokeLinejoin: 'round' }
+  if (extra < 2) return undefined
+  return { stroke: 'currentColor', strokeWidth: extra, strokeLinejoin: 'round' } as const
 }
 
 function icon(name: string, regular: string, bold?: string): TablerIcon {
