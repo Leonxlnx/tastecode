@@ -3386,10 +3386,11 @@
 
 .empty__prompt {
   color: var(--text);
-  font-size: clamp(var(--t-xl), 2.4vw, 30px);
-  font-weight: 400;
-  letter-spacing: -0.035em;
-  line-height: 1.12;
+  font-size: clamp(var(--t-xl), 2.5vw, 36px);
+  font-weight: 600;
+  letter-spacing: -0.032em;
+  line-height: 1.05;
+  text-wrap: balance;
   margin: 0;
   max-width: 100%;
   text-align: center;
