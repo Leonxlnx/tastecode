@@ -599,6 +599,21 @@ function isMissingClaudeConversation(error: unknown): boolean {
   )
 }
 
+/**
+ * Claude Code fails `--resume` of a session started in its experimental Code
+ * Mode while that mode is off, and names `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`
+ * in the env block of `--settings` as the way to resume it (#2656).
+ */
+function isClaudeCodeModeSession(error: unknown): boolean {
+  return /started in Code Mode/i.test(error instanceof Error ? error.message : String(error))
+}
+
+type ClaudeSettings = Exclude<ClaudeQueryOptions['settings'], string | undefined>
+
+function withClaudeCodeMode(settings: ClaudeSettings | undefined): ClaudeSettings {
+  return { ...settings, env: { ...settings?.env, CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: '1' } }
+}
+
 function sameNames(
   left: ReadonlySet<string> | undefined,
   right: ReadonlySet<string> | undefined,
@@ -722,6 +737,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #reportedModel: string | undefined
   #sessionId: string | undefined
   #resumeOnRestart = false
+  /** Resumed only with Code Mode on, which new sessions never get. */
+  #codeModeSession = false
   #query: ClaudeQueryRuntime | undefined
   #queryAbort: AbortController | undefined
   #bootstrapReady: ReturnType<typeof createClaudeMcpBootstrap> | undefined
@@ -1540,10 +1557,25 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#lastTurnId = undefined
     this.#sessionId = sessionId
     this.#resumeOnRestart = resume !== false
+    this.#codeModeSession = false
     this.#workspacePath = workspacePath
     this.#options = options
     this.#reportedModel = options.model
     const starting = this.#startQuery(resume ? sessionId : undefined)
+      .catch(async (error: unknown) => {
+        if (resume === false || this.#disposed || !isClaudeCodeModeSession(error)) throw error
+        this.#log(
+          `Claude session ${sessionId} was started in Code Mode; resuming it with Code Mode on`,
+        )
+        // A new generation keeps the failed query's late end from reporting a disconnect.
+        this.#queryGeneration += 1
+        this.#promptQueue?.close()
+        this.#query?.close()
+        this.#promptQueue = undefined
+        this.#query = undefined
+        this.#codeModeSession = true
+        await this.#startQuery(sessionId)
+      })
       .catch(async (error: unknown) => {
         if (resume !== true || this.#disposed || !isMissingClaudeConversation(error)) throw error
         // A session whose first prompt never reached the CLI has no transcript,
@@ -1583,6 +1615,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     const abort = new AbortController()
     this.#queryAbort = abort
     const effortOptions = claudeEffortOptions(options.effort)
+    const codeModeOptions =
+      this.#codeModeSession && typeof effortOptions.settings !== 'string'
+        ? { settings: withClaudeCodeMode(effortOptions.settings) }
+        : {}
     let bootstrap: Awaited<ReturnType<typeof createClaudeMcpBootstrap>> | undefined
     let bootstrapReady: ReturnType<typeof createClaudeMcpBootstrap> | undefined
     // One budget covers the whole start; the message names the step that stalled.
@@ -1606,6 +1642,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
                 ...(bootstrap ? { mcpServers: bootstrap.servers } : {}),
                 ...(options.model ? { model: options.model } : {}),
                 ...effortOptions,
+                ...codeModeOptions,
                 systemPrompt: {
                   type: 'preset',
                   preset: 'claude_code',
