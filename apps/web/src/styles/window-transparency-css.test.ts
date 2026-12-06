@@ -182,10 +182,13 @@ describe('window transparency CSS', () => {
       expect(lightStage - lightRail).toBeGreaterThanOrEqual(20)
     })
 
-    it('paints no layer of its own, so the OS material is the background', () => {
+    it('paints only the dither field over a clear layer, so the OS material is the background', () => {
+      // Style None used to render nothing; it now carries the window's field,
+      // whose layer must stay clear for the material to show.
       const layer = read('../ui/AppBackgroundLayer.tsx')
-      expect(layer).toContain(
-        "if (effectiveMode === 'transparent' || effectiveMode === 'none') return null",
+      expect(layer).toContain("if (effectiveMode === 'transparent' || effectiveMode === 'field') {")
+      expect(read('./app-background.css')).toMatch(
+        /\.app-bg\[data-mode='transparent'\] \{\s*background: transparent;\s*\}/,
       )
     })
   })
