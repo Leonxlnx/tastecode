@@ -71,6 +71,7 @@ export const ModelSelector = memo(function ModelSelector(props: ModelSelectorPro
   return (
     <Menu
       align="right"
+      {...(props.drop ? { drop: props.drop } : {})}
       disabled={props.disabled}
       label={TRIGGER_LABEL}
       triggerClassName="menutrigger--model-selector"

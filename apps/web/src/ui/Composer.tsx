@@ -2899,6 +2899,7 @@ function ComposerComponent(props: {
                     <div className="composer__dictation-options-content">
                       <Menu
                         label="Permissions"
+                        drop={props.newSession ? 'down' : 'up'}
                         triggerTitle={
                           props.approvalLoading ? undefined : `Permissions: ${approval.short}`
                         }
@@ -3029,6 +3030,7 @@ function ComposerComponent(props: {
                       // The active turn already captured its settings. Changes
                       // here configure the next prompt, including a queued one.
                       disabled={false}
+                      drop={props.newSession ? 'down' : 'up'}
                       onOpen={props.onModelSelectorOpen}
                       onModelChange={props.onModelChange}
                       onEffortChange={props.onEffortChange}
