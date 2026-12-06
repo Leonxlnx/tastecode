@@ -517,7 +517,14 @@ async function restoreTree(
   // A checkpoint taken before the folder held any file has nothing to write back,
   // and git refuses a pathspec that matches nothing in the source. Removing what
   // was added since is then the whole restore.
-  const held = await git(repoPath, ['ls-tree', '-r', '--name-only', commit, '--', scope])
+  const held = await git(repoPath, [
+    'ls-tree',
+    '-r',
+    '--name-only',
+    commit,
+    '--',
+    `:(literal)${scope}`,
+  ])
   if (held === undefined) throw new Error('could not read the checkpoint to restore')
   if (held === '') return
   // `restore --worktree` rather than `checkout`: checkout writes the index as

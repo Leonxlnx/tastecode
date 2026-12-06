@@ -600,6 +600,23 @@ describe('restoreSnapshot', () => {
     expect(read('tracked.txt')).toBe('original\n')
   })
 
+  // Windows file names cannot hold a colon.
+  it.skipIf(process.platform === 'win32')(
+    'restores a project folder whose name starts with a colon',
+    async () => {
+      const project = path.join(repo, ':work')
+      mkdirSync(project)
+      writeFileSync(path.join(project, 'file.txt'), 'original\n')
+      git('add', '.')
+      git('commit', '-m', 'colon folder')
+      const before = await takeSnapshot(project)
+      writeFileSync(path.join(project, 'file.txt'), 'agent change\n')
+
+      await restoreSnapshot(project, before.commit)
+      expect(readFileSync(path.join(project, 'file.txt'), 'utf8')).toBe('original\n')
+    },
+  )
+
   it('restores a file marked skip-worktree and leaves the mark in place', async () => {
     const before = await takeSnapshot(repo)
     git('update-index', '--skip-worktree', 'tracked.txt')
