@@ -456,7 +456,9 @@ export class ComposerDraftSlots {
       this.#legacy = undefined
       return
     }
-    for (const key of legacy.drafts.keys()) this.#stored.delete(key)
+    // A draft whose slot this window adopted keeps that slot as its stored version: a save
+    // writes the joined draft over it, and removes it when the draft is sent or moved.
+    for (const key of legacy.drafts.keys()) if (!this.#own.has(key)) this.#stored.delete(key)
     // A lockless import still finishes once all its drafts have reached storage.
     this.#finishImport = release ?? (() => undefined)
   }

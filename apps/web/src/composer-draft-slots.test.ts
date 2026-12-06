@@ -384,6 +384,40 @@ describe('composer draft slots', () => {
     expect(storage.getItem(LEGACY_KEY)).toBeNull()
   })
 
+  it('removes both halves of a joined draft that is sent before it could be written', async () => {
+    const { storage, open } = profile()
+    const first = await open()
+    first.edit('a', 'from the slots')
+    first.save()
+    first.close()
+    storage.values.set(LEGACY_KEY, JSON.stringify({ a: draft('from the older build') }))
+    storage.quota = storage.used + 5
+
+    const next = await open()
+    next.save()
+    next.drafts.delete('a')
+    next.save()
+    expect(storage.slots()).toEqual({})
+    expect(storage.getItem(LEGACY_KEY)).toBeNull()
+    next.close()
+    expect((await open()).texts()).toEqual({})
+  })
+
+  it('removes the slot of a joined draft cleared before the first save', async () => {
+    const { storage, open } = profile()
+    const first = await open()
+    first.edit('a', 'from the slots')
+    first.save()
+    first.close()
+    storage.values.set(LEGACY_KEY, JSON.stringify({ a: draft('from the older build') }))
+
+    const next = await open()
+    next.drafts.delete('a')
+    next.save()
+    expect(storage.slots()).toEqual({})
+    expect(storage.getItem(LEGACY_KEY)).toBeNull()
+  })
+
   it('does not join a slot to the same draft still in the shared key', async () => {
     const { storage, open } = profile()
     const first = await open()
