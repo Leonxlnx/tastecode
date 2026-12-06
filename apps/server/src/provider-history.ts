@@ -18,6 +18,7 @@ import {
   DESIGN_FOLLOW_UP_NOTICE,
   DESIGN_PHASE_MARKER,
   RESTORE_CONTEXT_NOTICE,
+  withoutLostTasksNotice,
 } from './provider-session.js'
 import { withoutUnreadSubagentResults } from './subagent-broker.js'
 
@@ -1209,7 +1210,7 @@ function shownWords(text: string): string {
   let words = withoutRestoreNotice(text) ?? text
   // A continued chat's first prompt carries the earlier conversation before the
   // user's words.
-  words = withoutContinuationContext(words)
+  words = withoutLostTasksNotice(withoutContinuationContext(words))
   // Sub-agent results the agent had not read go in front of the user's words.
   words = withoutUnreadSubagentResults(words)
   // The Design follow-up envelope, matched by its whole text.
@@ -1239,7 +1240,7 @@ function sameUserMessage(left: Item, right: Item): boolean {
   let text = withoutRestoreNotice(right.text)
   // A continued chat's first prompt carries the earlier conversation before the
   // user's words; local history keeps only the words.
-  if (text !== undefined) text = withoutContinuationContext(text)
+  if (text !== undefined) text = withoutLostTasksNotice(withoutContinuationContext(text))
   // Sub-agent results the agent had not read go in front of the user's words.
   if (text !== undefined) text = withoutUnreadSubagentResults(text)
   // Native logs contain our Design follow-up envelope; local history keeps only
@@ -1260,7 +1261,9 @@ function sameUserMessage(left: Item, right: Item): boolean {
 /**
  * A provider such as Claude saves an attached picture's bytes, not the path it came from,
  * and may keep pictures apart from the other files, so the order is the provider's own:
- * every saved path is one the prompt had, and each picture stands for one of the rest.
+ * every saved path is one the prompt had, and each picture stands for one of the rest,
+ * which has to be a picture too. Otherwise two prompts with the same words, one with a
+ * text file and one with an image, would be taken for one and a turn would be dropped.
  */
 function sameAttachments(local: readonly string[], native: readonly string[]): boolean {
   if (local.length !== native.length) return false
@@ -1275,5 +1278,11 @@ function sameAttachments(local: readonly string[], native: readonly string[]): b
     if (at === -1) return false
     unmatched.splice(at, 1)
   }
-  return unmatched.length === pictures
+  return unmatched.length === pictures && unmatched.every(isPicture)
+}
+
+const PICTURE = /\.(?:png|jpe?g|gif|webp|bmp|heic|heif|avif|tiff?)$/i
+
+function isPicture(attachment: string): boolean {
+  return attachment.startsWith('data:image/') || PICTURE.test(attachment)
 }
