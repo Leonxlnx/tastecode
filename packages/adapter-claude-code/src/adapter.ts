@@ -375,6 +375,22 @@ function withClaudeTodoTools(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
   return { ...environment, CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' }
 }
 
+/**
+ * claude 2.1.332 sends MCP HTTP requests through HTTPS_PROXY or HTTP_PROXY,
+ * loopback included, unless NO_PROXY names the host, so a proxy answered for
+ * the MCP servers TasteCode serves on 127.0.0.1 and they could not start.
+ * Also set without a proxy here: Claude Code's own settings can add one.
+ */
+function withLoopbackOutsideProxy(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  // Windows has one variable whatever its case; macOS and Linux may have both.
+  const keys = Object.keys(environment).filter((key) => key.toLowerCase() === 'no_proxy')
+  const hosts = keys.flatMap((key) => (environment[key] ?? '').toLowerCase().split(/[,\s]+/))
+  if (hosts.includes('*') || hosts.includes('127.0.0.1')) return environment
+  const key = keys[0] ?? 'NO_PROXY'
+  const current = environment[key]
+  return { ...environment, [key]: current ? `${current},127.0.0.1` : '127.0.0.1' }
+}
+
 const UserInputSchema = z.object({
   questions: z.array(
     z.object({
@@ -1690,7 +1706,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       ),
       ...overrides,
     }
-    options.env = withClaudeTodoTools(options.env ?? {})
+    options.env = withClaudeTodoTools(withLoopbackOutsideProxy(options.env ?? {}))
     return options
   }
 

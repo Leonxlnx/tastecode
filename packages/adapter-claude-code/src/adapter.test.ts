@@ -2787,10 +2787,48 @@ describe('Claude task plan', () => {
   })
 
   it.each([
-    [{ PATH: '/usr/bin' }, { PATH: '/usr/bin', CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' }],
+    [{ PATH: '/usr/bin' }, { PATH: '/usr/bin', NO_PROXY: '127.0.0.1' }],
+    [
+      { https_proxy: 'http://proxy:8080', no_proxy: 'corp.example' },
+      { https_proxy: 'http://proxy:8080', no_proxy: 'corp.example,127.0.0.1' },
+    ],
+    [
+      { HTTP_PROXY: 'http://proxy:8080', No_Proxy: 'corp.example 127.0.0.1' },
+      { HTTP_PROXY: 'http://proxy:8080', No_Proxy: 'corp.example 127.0.0.1' },
+    ],
+    [
+      { HTTPS_PROXY: 'http://proxy:8080', NO_PROXY: '*' },
+      { HTTPS_PROXY: 'http://proxy:8080', NO_PROXY: '*' },
+    ],
+  ] as const)(
+    'keeps the 127.0.0.1 MCP servers outside a proxy for %j',
+    async (environment, expected) => {
+      // Claude Code 2.1.332 sends MCP HTTP requests through HTTPS_PROXY or HTTP_PROXY,
+      // loopback included, unless NO_PROXY names the host.
+      const fake = harness()
+      const given = { ...environment }
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery, environment: given })
+      try {
+        await adapter.startThread('/repo')
+        expect(fake.inputs[0]!.options.env).toEqual({
+          ...expected,
+          CLAUDE_CODE_ENABLE_TODO_TOOLS: '1',
+        })
+        expect(given).toEqual(environment)
+      } finally {
+        await adapter.dispose()
+      }
+    },
+  )
+
+  it.each([
+    [
+      { PATH: '/usr/bin' },
+      { PATH: '/usr/bin', NO_PROXY: '127.0.0.1', CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' },
+    ],
     [
       { PATH: '/usr/bin', CLAUDE_CODE_ENABLE_TODO_TOOLS: '0' },
-      { PATH: '/usr/bin', CLAUDE_CODE_ENABLE_TODO_TOOLS: '0' },
+      { PATH: '/usr/bin', NO_PROXY: '127.0.0.1', CLAUDE_CODE_ENABLE_TODO_TOOLS: '0' },
     ],
   ] as const)(
     'passes CLAUDE_CODE_ENABLE_TODO_TOOLS through the session environment as %j',
