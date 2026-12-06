@@ -139,6 +139,18 @@
   );
 }
 
+/* The screen: hairline gaps between the cells make the pixels read as tiles
+   (Sable's .dither-grid). Static paint in the ink's own tone, at the cells'
+   pitch and from the window's lower edge like the canvas; dark only, where
+   the cells are light on ink. */
+:root:not([data-theme='light']) .app-bg:is([data-mode='field'], [data-mode='transparent'])::after {
+  background-image:
+    linear-gradient(to right, rgb(6 6 7 / 21%) 1px, transparent 1px),
+    linear-gradient(to top, rgb(6 6 7 / 21%) 1px, transparent 1px);
+  background-position: left bottom;
+  background-size: var(--app-bg-field-cell, 6px) var(--app-bg-field-cell, 6px);
+}
+
 .app-bg::before,
 .app-bg::after {
   position: absolute;

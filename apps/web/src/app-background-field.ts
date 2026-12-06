@@ -606,6 +606,8 @@ export function startFieldCanvas(canvas: HTMLCanvasElement): (() => void) | unde
     canvas.style.height = `${layout.rows * layout.cell}px`
     // Whole cells overhang the window's right edge; the stylesheet's clip counts from the window's.
     canvas.style.setProperty('--app-bg-field-over', `${layout.cols * layout.cell - width}px`)
+    // The screen over the field (app-background.css) draws its hairlines at the cells' own pitch.
+    host?.style.setProperty('--app-bg-field-cell', `${layout.cell}px`)
     if (layout.cols === cols && layout.rows === rows) return
     cols = layout.cols
     rows = layout.rows
