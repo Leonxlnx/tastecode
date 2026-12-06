@@ -16,12 +16,12 @@ export function windowThemeOptions(themeValue: unknown) {
   if (theme === 'light') {
     return {
       backgroundColor: '#fdfdfd',
-      titleBarOverlay: { color: '#fcfcfc', symbolColor: '#27272a', height: TITLE_BAR_HEIGHT },
+      titleBarOverlay: { color: '#f1f1f3', symbolColor: '#27272a', height: TITLE_BAR_HEIGHT },
     }
   }
   return {
     backgroundColor: '#202020',
-    titleBarOverlay: { color: '#151515', symbolColor: '#ffffff', height: TITLE_BAR_HEIGHT },
+    titleBarOverlay: { color: '#09090b', symbolColor: '#ffffff', height: TITLE_BAR_HEIGHT },
   }
 }
 

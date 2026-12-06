@@ -588,7 +588,7 @@ export function terminalTheme(profile: TerminalProfile = 'app'): ITheme {
   if (profile === 'workspace') {
     const theme = dark ? WORKSPACE_DARK_THEME : GHOSTTY_LIGHT_THEME
     const background =
-      token('--terminal-workspace-bg') || theme.background || (dark ? '#151515' : '#eff1f5')
+      token('--terminal-workspace-bg') || theme.background || (dark ? '#121214' : '#eff1f5')
     return { ...theme, background, cursorAccent: background }
   }
   return {
@@ -637,10 +637,10 @@ function samePalette(current: ITheme | undefined, next: ITheme): boolean {
 /** The dark palette the reference screenshot's terminal used: a #cccccc
  * foreground and saturated ANSI hues on the app's own ground. */
 const WORKSPACE_DARK_THEME: ITheme = {
-  background: '#151515',
+  background: '#121214',
   foreground: '#cccccc',
   cursor: '#cccccc',
-  cursorAccent: '#151515',
+  cursorAccent: '#121214',
   selectionBackground: '#3b4048',
   selectionForeground: '#f2f4f8',
   selectionInactiveBackground: '#2b2f35',

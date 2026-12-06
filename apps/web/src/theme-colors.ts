@@ -64,7 +64,7 @@ const ACCENT_COLORS = {
 } as const
 
 const BACKDROP_COLORS = {
-  default: ['#151515', '#FDFDFD'],
+  default: ['#121214', '#FDFDFD'],
   slate: ['#0E1013', '#F7F9FC'],
   mocha: ['#121010', '#FCFAF8'],
   forest: ['#0E120F', '#F8FBF8'],

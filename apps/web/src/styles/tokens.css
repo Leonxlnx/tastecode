@@ -17,11 +17,16 @@
 :root {
   color-scheme: dark;
 
-  --bg: #151515;
-  /* The window's body (the rail and the title bar) stands one small step
-     above the stage, so the stage reads as a well set into it, as every
-     other backdrop already has it. */
-  --bg-rail: #1a1a1a;
+  /* Ink and panes. The window's body (--bg-rail: the title bar, the rail and
+     the gutter round the panes) is the deepest ink; the stage and the
+     workspace pane are panels (--bg) set into it with a small even gutter,
+     their own corner and one soft layered shadow. */
+  --bg: #121214;
+  --bg-rail: #09090b;
+  --pane-gap: 8px;
+  --pane-line: color-mix(in srgb, var(--text) 6%, transparent);
+  --shadow-pane:
+    0 0 0 1px rgb(0 0 0 / 42%), 0 1px 3px -1px rgb(0 0 0 / 30%), 0 9px 20px -14px rgb(0 0 0 / 46%);
   /* Always a solid colour. The glass tint mixes this with transparent, and
      color-mix() rejects a gradient — light mode's gradient rail made the whole
      declaration invalid, so the frosted rail turned fully transparent there. */
@@ -221,6 +226,8 @@
   --r-card: 16px;
   --r-panel: 16px;
   --r-dialog: 20px;
+  /* The stage and the workspace pane: large sheets set into the window. */
+  --r-sheet: 14px;
   /* The prompt bar and everything docked to it share one outer corner. Its
      round 28px controls sit 8px inside it, so 20px keeps the curves concentric. */
   --r-composer: var(--r-2xl);
@@ -419,9 +426,14 @@
   /* Light keeps the terminal a hair inset from the page, on the app's own
      neutral surface rather than a separate blue-grey slab. */
   --terminal-workspace-bg: var(--surface);
-  --bg-rail: #fcfcfc;
+  /* Paper strength of the same structure: the window's body a step darker
+     than the panes that lie on it. */
+  --bg-rail: #f1f1f3;
   /* Keep the glass tint aligned with the flat rail surface. */
-  --bg-rail-tint: #fcfcfc;
+  --bg-rail-tint: #f1f1f3;
+  --shadow-pane:
+    0 0 0 1px rgb(24 24 27 / 5%), 0 1px 3px -1px rgb(24 24 27 / 6%),
+    0 9px 20px -14px rgb(24 24 27 / 16%);
   --bg-prompt: #ffffff;
   --bg-shelf: #fafafa;
   --bg-queue: #ffffff;

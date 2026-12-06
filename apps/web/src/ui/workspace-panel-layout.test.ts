@@ -57,8 +57,8 @@ describe('workspace panel layout', () => {
         /\.workspace-selector__list > button:last-child:nth-child\(odd\) \{(?<body>[\s\S]*?)\n\}/,
       )?.groups?.body ?? ''
 
-    expect(panel).toContain('border-top: 1px solid var(--line)')
-    expect(panel).toContain('border-left: 1px solid var(--line)')
+    expect(panel).toContain('border: 1px solid var(--pane-line)')
+    expect(panel).toContain('border-radius: var(--r-sheet)')
     expect(layout).toContain('display: grid')
     expect(layout).toContain('grid-template-rows: minmax(0, 1fr)')
     expect(openLayout).toContain(

@@ -145,7 +145,6 @@
   --rail-text: var(--text);
   --rail-raised: var(--bg-prompt);
   --rail-raised-ring: color-mix(in srgb, var(--text) 8%, transparent);
-  --control-hover: var(--surface-2);
 }
 
 :root[data-font-size='custom'] .rail {
@@ -1189,7 +1188,11 @@
   min-width: 0;
   min-height: 0;
   overflow: visible;
-  background: var(--bg);
+  padding: 0 var(--pane-gap) var(--pane-gap) 0;
+}
+
+.shell.is-narrow .workspace-layout {
+  padding-left: var(--pane-gap);
 }
 
 .workspace-layout.is-panel-open {
@@ -1236,16 +1239,11 @@
   min-width: 0;
   /* Keep the frame on the pane so its hairline follows the animated column. */
   background: var(--bg);
-  border-top: 1px solid var(--line);
-  border-left: 1px solid var(--line);
-  border-top-left-radius: var(--r-lg);
+  border: 1px solid var(--pane-line);
+  border-radius: var(--r-sheet);
+  box-shadow: var(--shadow-pane);
   overflow: hidden;
   container: chat-stage / inline-size;
-}
-
-.shell.is-narrow .stage {
-  border-left: 0;
-  border-top-left-radius: 0;
 }
 
 .stage__body {

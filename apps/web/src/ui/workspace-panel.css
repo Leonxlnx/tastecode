@@ -11,8 +11,9 @@
   visibility: hidden;
   overflow: visible;
   background: var(--bg);
-  border-top: 1px solid var(--line);
-  border-left: 1px solid var(--line);
+  border: 1px solid var(--pane-line);
+  border-radius: var(--r-sheet);
+  box-shadow: var(--shadow-pane);
   opacity: 0;
   pointer-events: none;
   transform: translate3d(24px, 0, 0);
@@ -36,6 +37,8 @@
      all of its text. The slide still runs on the compositor. */
   transform: none;
   transition-delay: 0s;
+  /* The gutter between the stage and this pane. */
+  margin-left: var(--pane-gap);
 }
 
 .workspace-panel:not(.is-open) {

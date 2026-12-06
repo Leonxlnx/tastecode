@@ -91,7 +91,7 @@ describe('radius system', () => {
       /\.tools :is\(\.composer__permission, \.composer__design\) \{[^}]*min-height: 24px;[^}]*border-radius: var\(--r-md\)/s,
     )
     expect(appCss).toMatch(/\.icon-btn\.titlebar__toggle \{[^}]*border-radius: var\(--r-md\);/s)
-    expect(appCss).toMatch(/\.stage \{[^}]*border-top-left-radius: var\(--r-lg\)/s)
+    expect(appCss).toMatch(/\.stage \{[^}]*border-radius: var\(--r-sheet\)/s)
     expect(appCss).toMatch(/\.rail__resize::before \{[^}]*border-top-left-radius: var\(--r-lg\)/s)
     expect(designBeamCss).toMatch(
       /\.composer__design-beam \{[^}]*--design-beam-radius: var\(--r-composer\);[^}]*--design-beam-inner-radius: calc\(var\(--r-composer\) - 1px\);/s,

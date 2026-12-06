@@ -17,7 +17,7 @@ describe('sidebar theme CSS', () => {
   })
 
   it('keeps the light rail tint aligned with the flat rail surface', () => {
-    expect(tokensCss).toContain('--bg-rail-tint: #fcfcfc;')
+    expect(tokensCss).toContain('--bg-rail-tint: #f1f1f3;')
   })
 
   it('uses the reference foreground for primary dark sidebar text', () => {

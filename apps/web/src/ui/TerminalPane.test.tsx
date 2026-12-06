@@ -1114,7 +1114,7 @@ describe('TerminalPane', () => {
       rescaleOverlappingGlyphs: true,
       scrollback: 10_000,
       theme: {
-        background: '#151515',
+        background: '#121214',
         foreground: '#cccccc',
         red: '#cd3131',
         blue: '#2472c8',
@@ -1124,7 +1124,7 @@ describe('TerminalPane', () => {
   })
 
   it.each([
-    ['workspace', { background: '#eff1f5' }, { background: '#151515' }],
+    ['workspace', { background: '#eff1f5' }, { background: '#121214' }],
     ['inline', { red: '#ca4a55' }, { red: '#e06c75' }],
   ] as const)(
     'repaints a %s terminal once the app applies a theme switch',
