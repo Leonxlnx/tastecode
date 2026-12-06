@@ -1838,23 +1838,25 @@ async function serveOpenCodeV2(
       if (catalogStages.length > 0) {
         const stage = catalogStages.length > 1 ? catalogStages.shift()! : catalogStages[0]!
         return json(response, {
-          data: stage.map((count, index) =>
-            Array.from({ length: count }, (_, row) => ({
-              id: `staged-${index}-${row}`,
-              providerID: index === 0 ? 'provider-1' : 'provider-2',
-              name: `Staged ${index}-${row}`,
-              enabled: true,
-              ...(catalogVariants[
-                `${index === 0 ? 'provider-1' : 'provider-2'}/staged-${index}-${row}`
-              ]
-                ? {
-                    variants: catalogVariants[
-                      `${index === 0 ? 'provider-1' : 'provider-2'}/staged-${index}-${row}`
-                    ]!.map((id) => ({ id })),
-                  }
-                : {}),
-            })),
-          ).flat(),
+          data: stage
+            .map((count, index) =>
+              Array.from({ length: count }, (_, row) => ({
+                id: `staged-${index}-${row}`,
+                providerID: index === 0 ? 'provider-1' : 'provider-2',
+                name: `Staged ${index}-${row}`,
+                enabled: true,
+                ...(catalogVariants[
+                  `${index === 0 ? 'provider-1' : 'provider-2'}/staged-${index}-${row}`
+                ]
+                  ? {
+                      variants: catalogVariants[
+                        `${index === 0 ? 'provider-1' : 'provider-2'}/staged-${index}-${row}`
+                      ]!.map((id) => ({ id })),
+                    }
+                  : {}),
+              })),
+            )
+            .flat(),
         })
       }
       return json(response, {
@@ -1961,7 +1963,7 @@ async function serveOpenCodeV2(
       extraProviders.push(...value)
     },
     set catalogVariants(value: Record<string, string[]>) {
-      catalogVariants = { ...value }
+      catalogVariants = value
     },
     set catalogFailures(value: number) {
       catalogFailures = value
