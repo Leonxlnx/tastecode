@@ -2005,6 +2005,50 @@ describe('provider history integration', () => {
     expect(history.hasCopy('external:codex:orig')).toBe(true)
   })
 
+  it('keeps what an imported chat read before it moved once its new session is read', async () => {
+    const codex: ProviderHistorySource = {
+      list: vi.fn(async () => [metadata('orig')]),
+      read: vi.fn(async (session) => transcript(session.id)),
+    }
+    const claudeSessions: ProviderHistorySession[] = []
+    const claude: ProviderHistorySource = {
+      list: vi.fn(async () => claudeSessions),
+      // The new session holds only what was asked there; the earlier turns went as a handover.
+      read: vi.fn(async (session) => transcript(session.id, 'From Claude', 90_000)),
+    }
+    const history = new ProviderHistory(
+      store,
+      [
+        { provider: 'codex', history: codex },
+        { provider: 'claude-code', history: claude },
+      ],
+      { isBusy: () => false, changed: vi.fn(), log: vi.fn() },
+    )
+    histories.push(history)
+    await history.refresh()
+    await history.load('external:codex:orig')
+    expect(messages('external:codex:orig').map((item) => item.text)).toEqual([
+      'Hello',
+      '**Bold**\n\n```ts\nconst x = 1\n```',
+    ])
+
+    store.moveThreadToProvider('external:codex:orig', {
+      provider: 'claude-code',
+      providerSessionId: 'claude-new',
+    })
+    history.forget('external:codex:orig')
+    claudeSessions.push({ ...metadata('claude-new'), createdAt: 80_000, updatedAt: 90_000 })
+    await history.refresh()
+    await history.load('external:codex:orig')
+
+    expect(messages('external:codex:orig').map((item) => item.text)).toEqual([
+      'Hello',
+      '**Bold**\n\n```ts\nconst x = 1\n```',
+      'Hello',
+      'From Claude',
+    ])
+  })
+
   it('opens a native chat whose provider copy is gone, and reads the copy again once it changes', async () => {
     store.addThread({
       id: 'local',

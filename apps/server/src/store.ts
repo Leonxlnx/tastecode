@@ -5216,6 +5216,11 @@ export class Store {
         )
       this.#db.prepare('DELETE FROM thread_runtime_state WHERE thread_id = ?').run(threadId)
       this.#db.prepare('DELETE FROM provider_history WHERE thread_id = ?').run(threadId)
+      // What the chat read from the session it left is its own from now on; still marked as
+      // read from a provider, reading the new session would retire it.
+      this.#db
+        .prepare('DELETE FROM provider_history_events WHERE thread_id = ? AND active = 1')
+        .run(threadId)
     })
     const moved = (thread: StoredThread): StoredThread => {
       const { agent: _agent, connectionId: _connectionId, accountId: _accountId, ...rest } = thread
