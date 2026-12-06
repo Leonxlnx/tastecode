@@ -50,34 +50,37 @@
 }
 
 .composer__design-button-beam {
-  /* Follow the real control corner instead of the old pill preset. A larger
-     mask curves inward too early and leaves a rough second edge in the button. */
-  --design-beam-radius: var(--r-xl);
-  --design-beam-inner-radius: calc(var(--r-xl) - 1px);
-  --design-beam-stroke: 0.46;
-  --design-beam-inner: 0.24;
-  --design-beam-bloom: 0.38;
-  --design-beam-brightness: 1.3;
-  --design-beam-saturation: 1.2;
-  --design-beam-inner-shadow: inset 0 0 5px 1px rgb(255 255 255 / 30%);
-  --design-beam-border-gradients:
-    radial-gradient(ellipse 9px 18px at 2% 68%, rgb(50 200 80), transparent),
-    radial-gradient(ellipse 4px 8px at 2% 68%, rgb(30 185 170), transparent),
-    radial-gradient(ellipse 59px 9px at 72% -3%, rgb(255 120 40), transparent),
-    radial-gradient(ellipse 42px 7px at 74% 100%, rgb(100 70 255), transparent),
-    radial-gradient(ellipse 10px 17px at 100% 27%, rgb(240 50 180), transparent),
-    radial-gradient(ellipse 10px 18px at 100% 27%, rgb(180 40 240), transparent),
-    radial-gradient(ellipse 5px 10px at 100% 27%, rgb(40 140 255), transparent),
-    radial-gradient(ellipse 11px 12px at 100% 27%, rgb(255 50 100), transparent);
-  --design-beam-inner-gradients:
-    radial-gradient(ellipse 9px 18px at 2% 68%, rgb(50 200 80 / 50%), transparent),
-    radial-gradient(ellipse 4px 8px at 2% 68%, rgb(30 185 170 / 45%), transparent),
-    radial-gradient(ellipse 59px 9px at 72% -3%, rgb(255 120 40 / 35%), transparent),
-    radial-gradient(ellipse 42px 7px at 74% 100%, rgb(100 70 255 / 35%), transparent),
-    radial-gradient(ellipse 10px 17px at 100% 27%, rgb(240 50 180 / 30%), transparent),
-    radial-gradient(ellipse 10px 18px at 100% 27%, rgb(180 40 240 / 40%), transparent),
-    radial-gradient(ellipse 5px 10px at 100% 27%, rgb(40 140 255 / 30%), transparent),
-    radial-gradient(ellipse 11px 12px at 100% 27%, rgb(255 50 100 / 30%), transparent);
+  /* Match the 24px icon button's corner radius. Using the outer radius on the
+     1px ring lets padding: 1px derive the exact concentric inner corner instead
+     of pinching the stroke at all four corners. */
+  --design-beam-radius: var(--r-md);
+  --design-beam-inner-radius: var(--r-md);
+  --design-beam-stroke: 0.68;
+  --design-beam-inner: 0.22;
+  --design-beam-bloom: 0.34;
+  --design-beam-brightness: 1.2;
+  --design-beam-saturation: 1.25;
+  --design-beam-inner-shadow: none;
+  --design-beam-border-gradients: conic-gradient(
+    from 20deg,
+    rgb(255 120 40) 0%,
+    rgb(240 50 180) 18%,
+    rgb(150 60 255) 36%,
+    rgb(40 140 255) 54%,
+    rgb(35 190 155) 72%,
+    rgb(255 50 100) 88%,
+    rgb(255 120 40) 100%
+  );
+  --design-beam-inner-gradients: conic-gradient(
+    from 20deg,
+    rgb(255 120 40 / 40%) 0%,
+    rgb(240 50 180 / 40%) 18%,
+    rgb(150 60 255 / 40%) 36%,
+    rgb(40 140 255 / 40%) 54%,
+    rgb(35 190 155 / 40%) 72%,
+    rgb(255 50 100 / 40%) 88%,
+    rgb(255 120 40 / 40%) 100%
+  );
 }
 
 :is(.composer__design-beam, .composer__design-button-beam)[data-active] {
@@ -183,20 +186,50 @@
   mask-composite: intersect, add;
 }
 
+.composer__design-button-beam:is([data-active], [data-fading])::after {
+  background:
+    conic-gradient(
+      from var(--composer-design-beam-angle),
+      transparent 0%,
+      transparent 58%,
+      rgb(255 255 255 / 10%) 64%,
+      rgb(255 255 255 / 24%) 70%,
+      rgb(255 255 255 / 10%) 76%,
+      transparent 82%,
+      transparent 100%
+    ),
+    var(--design-beam-border-gradients);
+  mask:
+    conic-gradient(
+      from var(--composer-design-beam-angle),
+      rgb(255 255 255 / 24%) 0%,
+      rgb(255 255 255 / 24%) 36%,
+      rgb(255 255 255 / 55%) 50%,
+      white 64%,
+      white 76%,
+      rgb(255 255 255 / 55%) 88%,
+      rgb(255 255 255 / 24%) 98%,
+      rgb(255 255 255 / 24%) 100%
+    ),
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: intersect, exclude;
+}
+
 .composer__design-button-beam:is([data-active], [data-fading])::before {
-  mask-image: conic-gradient(
-    from var(--composer-design-beam-angle),
-    transparent 0%,
-    transparent 22%,
-    rgb(255 255 255 / 12%) 28%,
-    rgb(255 255 255 / 40%) 36%,
-    white 46%,
-    white 82%,
-    rgb(255 255 255 / 40%) 88%,
-    rgb(255 255 255 / 12%) 94%,
-    transparent 97%,
-    transparent 100%
-  );
+  mask-image:
+    conic-gradient(
+      from var(--composer-design-beam-angle),
+      transparent 0%,
+      transparent 34%,
+      rgb(255 255 255 / 35%) 50%,
+      white 64%,
+      white 76%,
+      rgb(255 255 255 / 35%) 90%,
+      transparent 100%
+    ),
+    radial-gradient(circle at 50% 50%, transparent 46%, rgb(255 255 255 / 35%) 74%, white 100%);
+  mask-composite: intersect;
 }
 
 :is(.composer__design-beam, .composer__design-button-beam) [data-beam-bloom] {
@@ -239,6 +272,27 @@
 :is(.composer__design-beam, .composer__design-button-beam):is([data-active], [data-fading])
   [data-beam-bloom] {
   display: block;
+}
+
+.composer__design-button-beam [data-beam-bloom] {
+  background: var(--design-beam-border-gradients);
+  filter: hue-rotate(calc(var(--beam-hue-base, 0deg) - 30deg)) blur(3px)
+    brightness(var(--design-beam-brightness)) saturate(var(--design-beam-saturation));
+  mask:
+    conic-gradient(
+      from var(--composer-design-beam-angle),
+      transparent 0%,
+      transparent 48%,
+      rgb(255 255 255 / 25%) 58%,
+      white 68%,
+      white 72%,
+      rgb(255 255 255 / 25%) 82%,
+      transparent 92%,
+      transparent 100%
+    ),
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: intersect, exclude;
 }
 
 @keyframes composer-design-beam-spin {

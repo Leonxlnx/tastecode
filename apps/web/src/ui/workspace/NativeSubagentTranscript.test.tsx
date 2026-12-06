@@ -88,6 +88,9 @@ function setup(resolve: TestRequestResolver, supported = true, subagent = snapsh
 
 async function open() {
   fireEvent.click(await screen.findByRole('button', { name: /Explore/ }))
+  await act(async () => {
+    await import('./AgentDetail.js')
+  })
 }
 
 describe('native subagent transcript', () => {

@@ -10,7 +10,7 @@ import {
 import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isUsageCheckpoint, readUsageLog, type UsageLogParser } from './usage-log.js'
 
 const temporaryDirectories: string[] = []
@@ -75,6 +75,44 @@ describe('usage log reading', () => {
     const partial = logFile('{"a":1}\n{"b":')
     expect(await readlineLines(partial)).toEqual(['{"a":1}', '{"b":'])
     expect((await readUsageLog(partial, collectLines)).entries).toEqual(['{"a":1}'])
+  })
+
+  it('skips assembling rejected rows and preserves every split of a late marker', async () => {
+    const marker = '"needle"'
+    const unfiltered: UsageLogParser<string, string[]> = {
+      ...collectLines,
+      line: (out, text) => {
+        if (text.includes(marker)) out.push(text)
+      },
+    }
+    const filtered = { ...unfiltered, markers: [{ bytes: Buffer.from(marker) }] }
+    const block = 1024 * 1024
+    const ignored = JSON.stringify('x'.repeat(8 * block - 2))
+    const file = logFile(ignored + '\n' + '{"needle":1}\r\n')
+    const expected = await readUsageLog(file, unfiltered)
+    const concat = vi.spyOn(Buffer, 'concat')
+    let bytes = 0
+    try {
+      expect(await readUsageLog(file, filtered)).toEqual(expected)
+      for (const result of concat.mock.results) {
+        if (result.type === 'return' && result.value.length >= ignored.length)
+          bytes += result.value.length
+      }
+    } finally {
+      concat.mockRestore()
+    }
+    expect(bytes).toBe(0)
+    for (let split = 0; split <= marker.length; split++) {
+      const row = '{"padding":"' + 'x'.repeat(block - split - 14) + '",' + marker + ':1}'
+      expect(row.indexOf(marker)).toBe(block - split)
+      writeFileSync(file, row + '\r\n"unterminated')
+      const first = await readUsageLog(file, filtered)
+      expect(first).toEqual(await readUsageLog(file, unfiltered))
+      appendFileSync(file, '"')
+      expect(await readUsageLog(file, filtered, first.checkpoint)).toEqual(
+        await readUsageLog(file, unfiltered, first.checkpoint),
+      )
+    }
   })
 
   it('gives the parser the file path and returns what finish makes of its state', async () => {

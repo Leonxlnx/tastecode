@@ -29,7 +29,7 @@ import {
   type BackgroundImageStore,
 } from '../app-background-image.js'
 import { effectPattern, type EffectPatternStyle } from '../app-background-patterns.js'
-import { isDesktop, type WindowMaterial } from '../bridge.js'
+import { isDesktop } from '../bridge.js'
 import { AppBackgroundMotion } from './AppBackgroundMotion.js'
 import { SettingsRow, SettingsSection } from './settings/SettingsLayout.js'
 import { SettingsSegmented } from './settings/SettingsSegmented.js'
@@ -37,7 +37,6 @@ import '../styles/app-background-settings.css'
 
 const MODE_OPTIONS = [
   { value: 'none', label: 'None' },
-  { value: 'transparent', label: 'Transparent' },
   { value: 'image', label: 'Image' },
   { value: 'effect', label: 'Effect' },
 ] as const satisfies ReadonlyArray<{ value: AppBackgroundMode; label: string }>
@@ -46,11 +45,6 @@ const EFFECT_OPTIONS = [
   { value: 'dither', label: 'Dither' },
   { value: 'halftone', label: 'Halftone' },
 ] as const satisfies ReadonlyArray<{ value: AppBackgroundEffect; label: string }>
-
-const MATERIAL_OPTIONS = [
-  { value: 'acrylic', label: 'Acrylic', title: 'Blurs the windows behind this one' },
-  { value: 'mica', label: 'Mica', title: 'Tints the desktop wallpaper and stays still' },
-] as const satisfies ReadonlyArray<{ value: WindowMaterial; label: string; title: string }>
 
 const IMAGE_ACCEPT = BACKGROUND_IMAGE_TYPES.join(',')
 
@@ -62,13 +56,9 @@ function isEffect(value: string): value is AppBackgroundEffect {
   return EFFECT_OPTIONS.some((option) => option.value === value)
 }
 
-function isMaterial(value: string): value is WindowMaterial {
-  return value === 'acrylic' || value === 'mica'
-}
-
 /**
- * Window background: one choice for light and dark alike, applied by
- * AppBackground. The rows under the choice belong to it.
+ * Window background: native translucency (on/off, on by default) plus optional
+ * custom image or effect backgrounds, applied by AppBackground.
  */
 export function AppBackgroundSettings(props: {
   images?: BackgroundImageStore | undefined
@@ -88,16 +78,31 @@ export function AppBackgroundSettings(props: {
     void requestWindowMaterialSupport()
   }, [])
 
-  const transparentNote =
-    background.mode !== 'transparent' || support === undefined || support !== 'none'
-      ? undefined
-      : isDesktop
-        ? 'This system cannot draw behind the window (that needs Windows 11 22H2 or macOS), so the window keeps its current look.'
-        : 'Only the desktop app can show what is behind the window, so this page keeps its current look.'
+  const translucencyNote = !background.translucent
+    ? undefined
+    : support === 'none'
+      ? isDesktop
+        ? 'This system cannot draw behind the window (that needs macOS or Windows 11 22H2), so the window stays solid.'
+        : 'Only the desktop app can blur behind the window, so this page stays solid.'
+      : background.mode !== 'none'
+        ? 'Applies when Style is None.'
+        : undefined
 
   return (
     <SettingsSection title="Window background">
-      <SettingsRow searchId="window-style" name="Style" note={transparentNote}>
+      <SettingsRow searchId="window-translucency" name="Translucent window" note={translucencyNote}>
+        <button
+          className={`switch${background.translucent ? ' is-on' : ''}`}
+          type="button"
+          role="switch"
+          aria-label="Translucent window"
+          aria-checked={background.translucent}
+          onClick={() => writeAppBackground({ translucent: !background.translucent })}
+        >
+          <span className="switch__thumb" />
+        </button>
+      </SettingsRow>
+      <SettingsRow searchId="window-style" name="Style">
         <SettingsSegmented
           ariaLabel="Window background"
           value={background.mode}
@@ -107,18 +112,6 @@ export function AppBackgroundSettings(props: {
           }}
         />
       </SettingsRow>
-      {background.mode === 'transparent' && support === 'material' ? (
-        <SettingsRow searchId="window-material" name="Material">
-          <SettingsSegmented
-            ariaLabel="Window material"
-            value={background.material}
-            options={MATERIAL_OPTIONS}
-            onChange={(material) => {
-              if (isMaterial(material)) writeAppBackground({ material })
-            }}
-          />
-        </SettingsRow>
-      ) : null}
       {background.mode === 'image' ? (
         <BackgroundImageRow
           hasImage={background.image !== undefined}

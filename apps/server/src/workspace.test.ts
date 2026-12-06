@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  formatSwitchBranchError,
   listWorkspaceBranches,
   readWorkspace,
   switchWorkspaceBranch,
@@ -63,6 +64,107 @@ describe('workspace branches', () => {
   it('rejects revisions that are not local branch names', async () => {
     const repo = repository()
     await expect(switchWorkspaceBranch(repo, 'HEAD~1')).rejects.toThrow('unknown local branch')
+  })
+
+  it('shortens the error when local changes to many files would be overwritten', async () => {
+    const repo = repository()
+    git(repo, 'switch', '--quiet', 'feature/shelf')
+    writeFileSync(path.join(repo, 'a.txt'), 'branch\n')
+    writeFileSync(path.join(repo, 'b.txt'), 'branch\n')
+    writeFileSync(path.join(repo, 'c.txt'), 'branch\n')
+    git(repo, 'add', 'a.txt', 'b.txt', 'c.txt')
+    git(repo, 'commit', '-m', 'branch files')
+    git(repo, 'switch', '--quiet', 'main')
+    writeFileSync(path.join(repo, 'a.txt'), 'main\n')
+    writeFileSync(path.join(repo, 'b.txt'), 'main\n')
+    writeFileSync(path.join(repo, 'c.txt'), 'main\n')
+    git(repo, 'add', 'a.txt', 'b.txt', 'c.txt')
+    git(repo, 'commit', '-m', 'main files')
+
+    writeFileSync(path.join(repo, 'a.txt'), 'dirty\n')
+    writeFileSync(path.join(repo, 'b.txt'), 'dirty\n')
+    writeFileSync(path.join(repo, 'c.txt'), 'dirty\n')
+
+    await expect(switchWorkspaceBranch(repo, 'feature/shelf')).rejects.toThrow(
+      'Cannot switch to feature/shelf: local changes to 3 files would be overwritten. Commit or stash them first.',
+    )
+  })
+
+  it('names the file when a single local change would be overwritten', async () => {
+    const repo = repository()
+    git(repo, 'switch', '--quiet', 'feature/shelf')
+    writeFileSync(path.join(repo, 'file.txt'), 'branch\n')
+    git(repo, 'commit', '-am', 'branch edit')
+    git(repo, 'switch', '--quiet', 'main')
+    writeFileSync(path.join(repo, 'file.txt'), 'dirty\n')
+
+    await expect(switchWorkspaceBranch(repo, 'feature/shelf')).rejects.toThrow(
+      'Cannot switch to feature/shelf: local changes to file.txt would be overwritten. Commit or stash them first.',
+    )
+  })
+
+  it('shortens untracked file overwrite errors', async () => {
+    const repo = repository()
+    git(repo, 'switch', '--quiet', 'feature/shelf')
+    writeFileSync(path.join(repo, 'one.txt'), 'branch\n')
+    writeFileSync(path.join(repo, 'two.txt'), 'branch\n')
+    git(repo, 'add', 'one.txt', 'two.txt')
+    git(repo, 'commit', '-m', 'add untracked targets')
+    git(repo, 'switch', '--quiet', 'main')
+    writeFileSync(path.join(repo, 'one.txt'), 'local\n')
+    writeFileSync(path.join(repo, 'two.txt'), 'local\n')
+
+    await expect(switchWorkspaceBranch(repo, 'feature/shelf')).rejects.toThrow(
+      'Cannot switch to feature/shelf: 2 untracked files would be overwritten. Move or remove them first.',
+    )
+  })
+})
+
+describe('formatSwitchBranchError', () => {
+  it('summarizes combined tracked and untracked conflicts', () => {
+    const stderr = [
+      'error: Your local changes to the following files would be overwritten by checkout:',
+      '\ta.ts',
+      '\tb.ts',
+      'Please commit your changes or stash them before you switch branches.',
+      'error: The following untracked working tree files would be overwritten by checkout:',
+      '\tc.ts',
+      'Please move or remove them before you switch branches.',
+      'Aborting',
+    ].join('\n')
+
+    expect(formatSwitchBranchError('main', stderr)).toBe(
+      'Cannot switch to main: local changes to 2 files and 1 untracked file would be overwritten. Commit, stash, or move them first.',
+    )
+  })
+
+  it('summarizes unresolved index conflicts', () => {
+    const stderr = [
+      'error: you need to resolve your current index first',
+      'a.ts: needs merge',
+      'b.ts: needs merge',
+    ].join('\n')
+
+    expect(formatSwitchBranchError('main', stderr)).toBe(
+      'Cannot switch to main: resolve the merge conflicts first.',
+    )
+  })
+
+  it('summarizes a branch checked out in another worktree', () => {
+    expect(
+      formatSwitchBranchError(
+        'main',
+        "fatal: 'main' is already used by worktree at '/tmp/other-worktree'",
+      ),
+    ).toBe('Cannot switch to main: already checked out at /tmp/other-worktree.')
+  })
+
+  it('caps unknown multi-line git errors and strips boilerplate', () => {
+    const stderr = ['hint: something noisy', `fatal: ${'x'.repeat(300)}`, 'Aborting'].join('\n')
+    const formatted = formatSwitchBranchError('main', stderr)
+    expect(formatted.length).toBeLessThanOrEqual(240)
+    expect(formatted.endsWith('…')).toBe(true)
+    expect(formatSwitchBranchError('main', '')).toBe('Could not switch to main.')
   })
 })
 
