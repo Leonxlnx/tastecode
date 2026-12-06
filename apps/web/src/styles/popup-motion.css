@@ -15,6 +15,15 @@
     opacity var(--dur-popup-out) var(--ease-out);
 }
 
+/* A menu's pane is glass (Sable's .pop): frosted ink over whatever it opens
+   on. Static paint: the blur never animates, only the pane's transform and
+   opacity do. Light keeps an opaque pane (--menu-glass is --menu-bg there). */
+.menu.popup {
+  background: var(--menu-glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+
 .popup:is(.menu--up, .app-select__listbox--up) {
   --popup-offset: 4px;
 }

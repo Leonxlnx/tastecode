@@ -52,10 +52,15 @@
   --control-hover: #1f1f23;
   --control-pressed: color-mix(in srgb, var(--text) 8%, var(--surface-2));
   --control-open-overlay: color-mix(in srgb, currentColor 12%, transparent);
-  /* Menus share the prompt bar's surface and hairline, so a menu opened over
-     the bar reads as the same material, not a grey card on a white one. */
-  --menu-bg: var(--composer-surface);
-  --menu-hover: var(--surface-3);
+  /* What floats is glass, as in Sable: a menu's pane is frosted ink
+     (--menu-glass with --glass-blur, popup-motion.css) and its highlighted
+     row one step lighter, never an opaque block. --menu-bg is the tone that
+     glass has over the ink, opaque, for the parts inside a menu that must
+     cover what scrolls under them. */
+  --menu-bg: #151518;
+  --menu-glass: rgb(23 23 27 / 78%);
+  --glass-blur: blur(22px) saturate(150%);
+  --menu-hover: rgb(255 255 255 / 6%);
   /* A menu floats over text, so its rim is one clear even hairline all the
      way round; the bar's own edge, which lies on the bare page, stays softer. */
   --menu-line: color-mix(in srgb, var(--text) 9%, transparent);
@@ -154,10 +159,11 @@
      a tight near shadow and one wide soft one. A single faint drop let a menu
      dissolve into the transcript behind it. */
   --shadow-flyout:
-    0 0 0 1px rgb(0 0 0 / 36%), 0 2px 5px -1px rgb(0 0 0 / 34%), 0 14px 34px -12px rgb(0 0 0 / 62%);
+    0 0 0 1px rgb(0 0 0 / 42%), 0 2px 5px -1px rgb(0 0 0 / 38%), 0 14px 34px -12px rgb(0 0 0 / 72%),
+    0 34px 70px -34px rgb(0 0 0 / 60%);
   --shadow-modal:
-    0 0 0 1px rgb(0 0 0 / 36%), 0 2px 5px -1px rgb(0 0 0 / 34%), 0 14px 34px -12px rgb(0 0 0 / 62%),
-    0 34px 70px -34px rgb(0 0 0 / 55%);
+    0 0 0 1px rgb(0 0 0 / 42%), 0 2px 5px -1px rgb(0 0 0 / 38%), 0 14px 34px -12px rgb(0 0 0 / 72%),
+    0 34px 70px -34px rgb(0 0 0 / 60%);
   --shadow-rail: 12px 0 30px -18px rgb(0 0 0 / 40%);
   /* Something resting a step above the rail: the account card, the active chat. */
   --shadow-raised: 0 1px 2px rgb(0 0 0 / 28%);
@@ -475,6 +481,7 @@
   --surface-3: #ececef;
   --control-hover: var(--surface-2);
   --menu-bg: var(--composer-surface);
+  --menu-glass: var(--menu-bg);
   --menu-hover: var(--surface-3);
   --menu-line: var(--composer-hairline);
 
