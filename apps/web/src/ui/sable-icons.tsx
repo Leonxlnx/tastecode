@@ -11,19 +11,13 @@
  * accepted and not drawn: the weight is the set's own, except that a caret
  * or a check asked for at 2 or more takes the bold cut.
  */
-import { forwardRef, type SVGProps } from 'react'
-import type { TablerIcon } from '@tabler/icons-react'
-
-type Props = Omit<SVGProps<SVGSVGElement>, 'stroke'> & {
-  size?: number | string
-  stroke?: number | string
-  title?: string
-}
+import { forwardRef } from 'react'
+import type { IconProps, TablerIcon } from '@tabler/icons-react'
 
 function icon(name: string, regular: string, bold?: string): TablerIcon {
   const className = `tabler-icon tabler-icon-${name}`
-  const Component = forwardRef<SVGSVGElement, Props>(function SableIcon(
-    { size = 24, stroke, className: extra, title, children, ...rest },
+  const Component = forwardRef<SVGSVGElement, IconProps>(function SableIcon(
+    { size = 24, stroke, className: extra, title, children, color, ...rest },
     ref,
   ) {
     return (
@@ -33,7 +27,7 @@ function icon(name: string, regular: string, bold?: string): TablerIcon {
         width={size}
         height={size}
         viewBox="0 0 256 256"
-        fill="currentColor"
+        fill={color ?? 'currentColor'}
         className={extra ? `${className} ${extra}` : className}
         {...rest}
       >
@@ -44,7 +38,7 @@ function icon(name: string, regular: string, bold?: string): TablerIcon {
     )
   })
   Component.displayName = name
-  return Component as unknown as TablerIcon
+  return Component
 }
 
 /** Phosphor SlidersHorizontal. */
