@@ -9,10 +9,33 @@
  * any svg attribute) and keep Tabler's class names (tabler-icon,
  * tabler-icon-<name>), which stylesheets and tests select on. `stroke` is
  * accepted and not drawn: the weight is the set's own, except that a caret
- * or a check asked for at 2 or more takes the bold cut.
+ * or a check asked for at 2 or more takes the bold cut, and that an icon
+ * smaller than Sable draws them keeps Sable's line (opticalWeight).
  */
 import { forwardRef } from 'react'
 import type { IconProps, TablerIcon } from '@tabler/icons-react'
+
+/** The line Sable's icons have at their own size: Phosphor regular at 16px is about 1px. */
+const LINE_PX = 1.1
+/** Phosphor regular's line on its 256 grid. */
+const REGULAR_LINE = 16
+
+/**
+ * Sable draws its icons at 16px; this app also draws them at 12 to 14, where
+ * the regular cut thins to 0.8px and greys out. A smaller icon gets an outline
+ * on its filled path that brings its line back to the same pixels, so every
+ * size reads at one weight.
+ */
+function opticalWeight(size: number | string): {
+  stroke?: string
+  strokeWidth?: number
+  strokeLinejoin?: 'round'
+} {
+  const pixels = Number(size)
+  if (!(pixels > 0) || pixels >= 15.5) return {}
+  const extra = Math.round(((LINE_PX * 256) / pixels - REGULAR_LINE) * 10) / 10
+  return extra < 2 ? {} : { stroke: 'currentColor', strokeWidth: extra, strokeLinejoin: 'round' }
+}
 
 function icon(name: string, regular: string, bold?: string): TablerIcon {
   const className = `tabler-icon tabler-icon-${name}`
@@ -32,7 +55,10 @@ function icon(name: string, regular: string, bold?: string): TablerIcon {
         {...rest}
       >
         {title ? <title>{title}</title> : null}
-        <path d={bold !== undefined && Number(stroke) >= 2 ? bold : regular} />
+        <path
+          d={bold !== undefined && Number(stroke) >= 2 ? bold : regular}
+          {...opticalWeight(size)}
+        />
         {children}
       </svg>
     )
