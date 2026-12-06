@@ -25,7 +25,11 @@
   z-index: -1;
   display: block;
   box-sizing: border-box;
-  background: var(--composer-surface);
+  /* The pane itself (composer-cove.css), so the card does not turn into an
+     opaque grey one while it travels. */
+  background: var(--composer-pane);
+  -webkit-backdrop-filter: var(--composer-blur);
+  backdrop-filter: var(--composer-blur);
   border: 1px solid var(--composer-hairline);
   border-radius: var(--r-composer);
   box-shadow: var(--composer-shadow);
