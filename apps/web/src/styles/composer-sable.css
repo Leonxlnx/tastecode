@@ -293,6 +293,18 @@
   color: var(--composer-danger);
 }
 
+/* In its menu every mode reads in the menu's ink, as in Sable's mode menu;
+   full access keeps its warning colour on the icon alone. */
+.menu .composer__permission-option--auto-review .menu__label,
+.menu .composer__permission-option--auto-review .menu__label > svg,
+.menu .composer__permission-option--full .menu__label {
+  color: inherit;
+}
+
+.menu .composer__permission-option--full .menu__label > svg {
+  color: var(--composer-danger);
+}
+
 /* ---------- Creatify: Sable's mode switch beside the phrase ---------- */
 
 /* Off, its mark alone: a bare round chip in the quiet tone of every chip
