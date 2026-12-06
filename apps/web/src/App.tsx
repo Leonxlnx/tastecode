@@ -9433,6 +9433,7 @@ function Empty(props: {
   if (props.status === 'failed') {
     return (
       <div className="empty">
+        <HomeMark className="empty__mark" />
         <div className="empty__prompt" role="heading" aria-level={1}>
           Projects could not be loaded.
         </div>
