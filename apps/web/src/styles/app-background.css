@@ -134,7 +134,9 @@
   opacity: var(--app-bg-field);
   /* Not in the gutter round the panes: at full strength there it would frame
      them in colour. */
-  clip-path: inset(0 calc(var(--app-bg-field-over, 0px) + var(--pane-gap)) var(--pane-gap) 0);
+  clip-path: inset(
+    0 calc(var(--app-bg-field-over, 0px) + var(--pane-gap)) var(--pane-gap) var(--pane-gap)
+  );
 }
 
 .app-bg::before,
