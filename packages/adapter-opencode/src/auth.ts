@@ -83,9 +83,12 @@ export function parseOpenCodeAuthList(output: string): OpenCodeConnections | und
 export async function openCodeAccount(run: RunCli = runCli): Promise<Account> {
   // 2.4 lists integrations as JSON; 1.x answers that flag with its help text,
   // whose exit code is 0 and whose output is no JSON, so the plain listing runs.
-  const formatted = await run('opencode', ['auth', 'list', '--format', 'json'], OPENCODE_AUTH_TIMEOUT_MS)
-  const fromJson =
-    formatted.code === 0 ? parseOpenCodeAuthJson(formatted.stdout) : undefined
+  const formatted = await run(
+    'opencode',
+    ['auth', 'list', '--format', 'json'],
+    OPENCODE_AUTH_TIMEOUT_MS,
+  )
+  const fromJson = formatted.code === 0 ? parseOpenCodeAuthJson(formatted.stdout) : undefined
   if (fromJson) return { signedIn: fromJson.credentials + fromJson.environment > 0 }
   const result = await run('opencode', ['auth', 'list'], OPENCODE_AUTH_TIMEOUT_MS)
   if (result.code !== 0) {
