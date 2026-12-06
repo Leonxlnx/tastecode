@@ -1566,7 +1566,7 @@ describe('threads', () => {
     })
     store.saveProviderHistory('claude-code', 'chat', session('first'))
     // Before the fix this second link threw: UNIQUE constraint failed: provider_history.thread_id.
-    store.linkProviderHistory('claude-code', 'chat', session('second'))
+    expect(store.linkProviderHistory('claude-code', 'chat', session('second'))).toEqual(['first'])
     expect(store.providerHistories().map((row) => [row.threadId, row.session.id])).toEqual([
       ['chat', 'second'],
     ])
@@ -1575,7 +1575,7 @@ describe('threads', () => {
     // The same session under the provider's other spelling is relinked, not left.
     const resolve = (id: string) => (id.startsWith('claude-') ? id.slice(7) : id)
     store.linkProviderHistory('claude-code', 'chat', session('claude-third'))
-    store.linkProviderHistory('claude-code', 'chat', session('third'), resolve)
+    expect(store.linkProviderHistory('claude-code', 'chat', session('third'), resolve)).toEqual([])
     expect(store.providerHistories().map((row) => [row.threadId, row.session.id])).toEqual([
       ['chat', 'third'],
     ])

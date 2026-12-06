@@ -641,7 +641,13 @@ export class ProviderHistory {
                 native ?? (previous ? this.store.thread(previous.threadId) : undefined)
               if (existing?.ephemeral) {
                 const internal = { ...session, internal: true }
-                this.store.linkProviderHistory(provider, existing.id, internal, resolve)
+                const gone = this.store.linkProviderHistory(
+                  provider,
+                  existing.id,
+                  internal,
+                  resolve,
+                )
+                for (const id of gone) left.add(resolve(id))
                 imported.push({
                   provider,
                   threadId: existing.id,
@@ -686,8 +692,10 @@ export class ProviderHistory {
                 loadedRevision:
                   !repairing && previous?.threadId === threadId ? previous.loadedRevision : null,
               }
-              // A chat that went on in a new session is linked to that one from now on.
-              this.store.linkProviderHistory(provider, threadId, session, resolve)
+              // A chat that went on in a new session is linked to that one from now on. The
+              // session it left is skipped from here on, also later in this listing.
+              const gone = this.store.linkProviderHistory(provider, threadId, session, resolve)
+              for (const id of gone) left.add(resolve(id))
               imported.push(entry)
               changed.push(threadId)
               if (repairing) repair.add(threadId)

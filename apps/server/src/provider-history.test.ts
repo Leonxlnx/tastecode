@@ -2815,6 +2815,34 @@ describe('a chat that went on in a new provider session', () => {
     ])
   })
 
+  it('does not link a chat back to the session it left earlier in the same listing', async () => {
+    const sessions = [metadata('orig')]
+    const { history, hooks } = setupMoved(sessions)
+    await history.refresh()
+    await history.load('external:codex:orig')
+    store.setProviderSessionId('external:codex:orig', 'next')
+    // Newest first, and the session the chat left was written since the last listing.
+    sessions.splice(
+      0,
+      1,
+      { ...metadata('next'), createdAt: 80_000, updatedAt: 90_000 },
+      { ...metadata('orig'), revision: '2', updatedAt: 70_000 },
+    )
+
+    await history.refresh()
+
+    expect(hooks.log).not.toHaveBeenCalled()
+    expect(linked('external:codex:orig')).toEqual(['next'])
+    expect(store.leftProviderSessions('codex')).toEqual(['orig'])
+    await history.load('external:codex:orig')
+    expect(messages('external:codex:orig').map((item) => item.text)).toEqual([
+      'Hello',
+      '**Bold**\n\n```ts\nconst x = 1\n```',
+      'Go on',
+      'From outside',
+    ])
+  })
+
   it('keeps the session an imported chat left out of its chats after a restart', async () => {
     const sessions = [metadata('orig')]
     const first = setupMoved(sessions)

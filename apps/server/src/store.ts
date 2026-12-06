@@ -2236,15 +2236,16 @@ export class Store {
    * read it into this one. What the chat read from it stays the chat's own, as
    * a left session's turns do, so reading the new session cannot retire it.
    * `resolve` maps a stored id to the one the provider lists, so the same
-   * session under another spelling is only relinked, never left.
+   * session under another spelling is only relinked, never left. Returns the
+   * ids of `provider`'s sessions the chat left.
    */
   linkProviderHistory(
     provider: ProviderId,
     threadId: string,
     session: ProviderHistorySession,
     resolve: (id: string) => string = (id) => id,
-  ): void {
-    const link = () => {
+  ): string[] {
+    const link = (): string[] => {
       const earlier = sqliteRows<{ provider: string; session_id: string }>(
         this.#db.prepare(
           `SELECT provider, session_id FROM provider_history
@@ -2254,10 +2255,10 @@ export class Store {
         provider,
         session.id,
       )
+      const left = earlier.filter(
+        (row) => row.provider !== provider || resolve(row.session_id) !== session.id,
+      )
       if (earlier.length) {
-        const left = earlier.filter(
-          (row) => row.provider !== provider || resolve(row.session_id) !== session.id,
-        )
         const leave = this.#db.prepare(
           `INSERT INTO left_provider_sessions (provider, session_id, thread_id, left_at)
            VALUES (?, ?, ?, ?) ON CONFLICT(provider, session_id) DO NOTHING`,
@@ -2276,9 +2277,9 @@ export class Store {
           .run(threadId, provider, session.id)
       }
       this.saveProviderHistory(provider, threadId, session)
+      return left.flatMap((row) => (row.provider === provider ? [row.session_id] : []))
     }
-    if (this.#db.isTransaction) link()
-    else this.#transaction(link)
+    return this.#db.isTransaction ? link() : this.#transaction(link)
   }
 
   /** What `provider`'s history source last listed per transcript; see ProviderHistoryListOptions. */
