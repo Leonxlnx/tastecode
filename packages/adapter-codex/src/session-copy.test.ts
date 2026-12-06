@@ -101,6 +101,24 @@ describe('carrying a Codex thread to another home', () => {
     expect(await copyCodexThread(CHILD, from, to)).toEqual([CHILD, PARENT])
     expect(readFileSync(earlier, 'utf8')).toBe(readFileSync(parent, 'utf8'))
   })
+
+  it('keeps an ancestor whose copy in the other home went another way, though shorter', async () => {
+    // Neither rollout begins with the other, so replacing the shorter one would lose its turns.
+    const from = home()
+    const to = home()
+    const parent = saveRollout(from, '2026/10/20', PARENT)
+    writeFileSync(parent, '{"type":"event_msg","payload":{"turn":"carried","long":true}}\n', {
+      flag: 'a',
+    })
+    saveRollout(from, '2026/10/21', CHILD, PARENT)
+    const other = saveRollout(to, '2026/10/20', PARENT)
+    writeFileSync(other, '{"type":"event_msg","payload":{"turn":"kept"}}\n', { flag: 'a' })
+    const ranOn = readFileSync(other, 'utf8')
+    expect(ranOn.length).toBeLessThan(readFileSync(parent, 'utf8').length)
+
+    expect(await copyCodexThread(CHILD, from, to)).toEqual([CHILD, PARENT])
+    expect(readFileSync(other, 'utf8')).toBe(ranOn)
+  })
 })
 
 describe('Codex fork of a saved thread', () => {
