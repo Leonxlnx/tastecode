@@ -814,6 +814,75 @@ describe('Claude Agent SDK session', () => {
     }
   })
 
+  it('resumes a session started in Code Mode with Code Mode on for that session only', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({
+      createQuery: (input) => {
+        const query = fake.createQuery(input) as FakeQuery
+        // From a Claude Code error report (#2656): resuming a Code Mode session
+        // fails during startup unless its env setting is on.
+        if (
+          input.options.resume &&
+          !JSON.stringify(input.options.settings ?? {}).includes('CODE_MODE')
+        ) {
+          vi.spyOn(query, 'initializationResult').mockRejectedValue(
+            new Error(
+              "Claude Code returned an error result: Failed to resume session: This session was started in Code Mode (experimental), which is off in this run, so it can't be resumed. To resume it, set CLAUDE_CODE_EXPERIMENTAL_CODE_MODE to 1 in the env block of --settings (the Agent SDK's settings option).",
+            ),
+          )
+        }
+        return query
+      },
+    })
+    const sessionId = crypto.randomUUID()
+    try {
+      const thread = await adapter.resumeThread(`claude-${sessionId}`, '/repo', {
+        effort: 'ultracode',
+      })
+
+      expect(fake.inputs.map(({ options }) => [options.resume, options.settings])).toEqual([
+        [sessionId, { ultracode: true }],
+        [sessionId, { ultracode: true, env: { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: '1' } }],
+      ])
+      expect(fake.queries[0]!.closed).toBe(true)
+      // A restart of the same session keeps the setting; the next session never gets it.
+      await adapter.prepareTurn(thread.id, { effort: 'high' })
+      expect(fake.inputs.map(({ options }) => [options.resume, options.settings])[2]).toEqual([
+        sessionId,
+        { env: { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: '1' } },
+      ])
+      await adapter.dispose()
+      await adapter.startThread('/repo')
+      expect(fake.inputs.at(-1)!.options.settings).toBeUndefined()
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
+  it.each([
+    'Failed to resume session: This session was started by a newer version of Claude Code.',
+    'Failed to resume session: This session was started in Code Mode (experimental), which this build does not include.',
+  ])('does not start again for another resume refusal: %s', async (refusal) => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({
+      createQuery: (input) => {
+        const query = fake.createQuery(input) as FakeQuery
+        vi.spyOn(query, 'initializationResult').mockRejectedValue(
+          new Error(`Claude Code returned an error result: ${refusal}`),
+        )
+        return query
+      },
+    })
+    try {
+      await expect(adapter.resumeThread(`claude-${crypto.randomUUID()}`, '/repo')).rejects.toThrow(
+        refusal,
+      )
+      expect(fake.inputs).toHaveLength(1)
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
   describe('a session carried on from a saved one', () => {
     const SAVED = '44444444-4444-4444-8444-444444444444'
     const savedIn = () => {
@@ -1356,6 +1425,92 @@ describe('Claude Agent SDK session', () => {
     })
     expect(events.filter((event) => event.type === 'thread.error')).toEqual([])
     adapter.dispose()
+  })
+
+  // From a Claude Code 2.1.333 error report (#2658): a run that ended without an answer
+  // gives an error result whose only error is Claude Code's own diagnostic line.
+  const diagnosticResult = (terminalReason: string, errors: string[] = []) =>
+    ({
+      ...(resultMessage(true) as object),
+      terminal_reason: terminalReason,
+      errors: [
+        '[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null',
+        ...errors,
+      ],
+    }) as SDKMessage
+
+  it.each([
+    ['aborted_streaming', 'interrupted', []],
+    ['aborted_tools', 'interrupted', []],
+    ['completed', 'failed', ['Claude Code ended the turn without an answer.']],
+  ] as const)(
+    'never shows the diagnostic of a turn that ended %s without Stop',
+    async (terminalReason, status, shown) => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      const logs: string[] = []
+      adapter.on('event', (event) => events.push(event))
+      adapter.on('log', (line) => logs.push(line))
+      try {
+        const thread = await adapter.startThread('/repo')
+        await adapter.sendTurn(thread.id, 'Run tests')
+        fake.queries[0]!.emitMessage(diagnosticResult(terminalReason))
+        await tick()
+        expect(events.find((event) => event.type === 'turn.completed')).toMatchObject({ status })
+        expect(
+          events.flatMap((event) => (event.type === 'thread.error' ? [event.message] : [])),
+        ).toEqual(shown)
+        expect(logs.some((line) => line.includes('[ede_diagnostic] result_type=user'))).toBe(true)
+      } finally {
+        await adapter.dispose()
+      }
+    },
+  )
+
+  it('shows an error entry that is not text instead of failing on it', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    try {
+      const thread = await adapter.startThread('/repo')
+      await adapter.sendTurn(thread.id, 'Run tests')
+      fake.queries[0]!.emitMessage({
+        ...(resultMessage(true) as object),
+        errors: [42],
+      } as unknown as SDKMessage)
+      await tick()
+      expect(events.find((event) => event.type === 'turn.completed')).toMatchObject({
+        status: 'failed',
+      })
+      expect(
+        events.flatMap((event) => (event.type === 'thread.error' ? [event.message] : [])),
+      ).toEqual(['42'])
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
+  it('shows the real errors of a failed turn without its diagnostic line', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    try {
+      const thread = await adapter.startThread('/repo')
+      await adapter.sendTurn(thread.id, 'Run tests')
+      fake.queries[0]!.emitMessage(diagnosticResult('model_error', ['API Error: 529 Overloaded']))
+      await tick()
+      expect(events.find((event) => event.type === 'turn.completed')).toMatchObject({
+        status: 'failed',
+      })
+      expect(
+        events.flatMap((event) => (event.type === 'thread.error' ? [event.message] : [])),
+      ).toEqual(['API Error: 529 Overloaded'])
+    } finally {
+      await adapter.dispose()
+    }
   })
 
   it.each(['receipt first', 'result first'] as const)(
@@ -2791,10 +2946,48 @@ describe('Claude task plan', () => {
   })
 
   it.each([
-    [{ PATH: '/usr/bin' }, { PATH: '/usr/bin', CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' }],
+    [{ PATH: '/usr/bin' }, { PATH: '/usr/bin', NO_PROXY: '127.0.0.1' }],
+    [
+      { https_proxy: 'http://proxy:8080', no_proxy: 'corp.example' },
+      { https_proxy: 'http://proxy:8080', no_proxy: 'corp.example,127.0.0.1' },
+    ],
+    [
+      { HTTP_PROXY: 'http://proxy:8080', No_Proxy: 'corp.example 127.0.0.1' },
+      { HTTP_PROXY: 'http://proxy:8080', No_Proxy: 'corp.example 127.0.0.1' },
+    ],
+    [
+      { HTTPS_PROXY: 'http://proxy:8080', NO_PROXY: '*' },
+      { HTTPS_PROXY: 'http://proxy:8080', NO_PROXY: '*' },
+    ],
+  ] as const)(
+    'keeps the 127.0.0.1 MCP servers outside a proxy for %j',
+    async (environment, expected) => {
+      // Claude Code 2.1.332 sends MCP HTTP requests through HTTPS_PROXY or HTTP_PROXY,
+      // loopback included, unless NO_PROXY names the host.
+      const fake = harness()
+      const given = { ...environment }
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery, environment: given })
+      try {
+        await adapter.startThread('/repo')
+        expect(fake.inputs[0]!.options.env).toEqual({
+          ...expected,
+          CLAUDE_CODE_ENABLE_TODO_TOOLS: '1',
+        })
+        expect(given).toEqual(environment)
+      } finally {
+        await adapter.dispose()
+      }
+    },
+  )
+
+  it.each([
+    [
+      { PATH: '/usr/bin' },
+      { PATH: '/usr/bin', NO_PROXY: '127.0.0.1', CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' },
+    ],
     [
       { PATH: '/usr/bin', CLAUDE_CODE_ENABLE_TODO_TOOLS: '0' },
-      { PATH: '/usr/bin', CLAUDE_CODE_ENABLE_TODO_TOOLS: '0' },
+      { PATH: '/usr/bin', NO_PROXY: '127.0.0.1', CLAUDE_CODE_ENABLE_TODO_TOOLS: '0' },
     ],
   ] as const)(
     'passes CLAUDE_CODE_ENABLE_TODO_TOOLS through the session environment as %j',

@@ -14,6 +14,7 @@ it('resumes the native identity and maps emitted events back to the stable local
       reasoningItems: true,
       approvals: true,
     },
+    prepareTurn: vi.fn(async () => {}),
     sendTurn: vi.fn(async () => 'turn'),
     interrupt: vi.fn(async () => {}),
     dispose: vi.fn(),
@@ -27,8 +28,10 @@ it('resumes the native identity and maps emitted events back to the stable local
     type: 'turn.started',
     turn: { id: 'turn', threadId: 'native', createdAt: 1, status: 'running' },
   })
+  await mapped.session.prepareTurn!(mapped.thread.id, { effort: 'high' })
   await mapped.session.sendTurn(mapped.thread.id, 'Continue')
   await mapped.session.interrupt(mapped.thread.id)
+  expect(native.prepareTurn).toHaveBeenCalledWith('native', { effort: 'high' })
   expect(native.sendTurn).toHaveBeenCalledWith('native', 'Continue')
   expect(native.interrupt).toHaveBeenCalledWith('native')
   expect(events[0]).toMatchObject({ turn: { threadId: 'external:codex:native' } })
