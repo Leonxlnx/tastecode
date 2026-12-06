@@ -117,6 +117,16 @@ describe('window drag regions without a title bar row', () => {
     )
   })
 
+  it('keeps the pull request list refresh clear of the window controls on a narrow stage', () => {
+    // pull-requests.css gives the list the whole stage below 750px until one is selected.
+    expect(pullRequestsCss).toMatch(
+      /@container chat-stage \(max-width: 750px\) \{\s*\.pr-workspace\.is-unselected \{\s*grid-template-columns: minmax\(0, 1fr\);/,
+    )
+    expect(css).toMatch(
+      /@container chat-stage \(max-width: 750px\) \{\s*\.shell:not\(\.is-macos\) \.pr-workspace\.is-unselected \.pr-list-title-row \{\s*margin-right: var\(--caption-w\);/,
+    )
+  })
+
   it('keeps the toggle at the top-left over the narrow drawer and off its drag surfaces', () => {
     const narrow = (source: string) =>
       source.match(/@media \(max-width: 700px\) \{(?<body>[\s\S]*?)\n\}/)?.groups?.['body'] ?? ''

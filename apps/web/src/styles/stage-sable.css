@@ -182,6 +182,14 @@
   -webkit-app-region: no-drag;
 }
 
+/* On a narrow stage the list takes the whole width (pull-requests.css), so
+   its refresh button reaches the window's top-right corner as well. */
+@container chat-stage (max-width: 750px) {
+  .shell:not(.is-macos) .pr-workspace.is-unselected .pr-list-title-row {
+    margin-right: var(--caption-w);
+  }
+}
+
 /* The chat's header as Sable's: the provider's mark, the title, then the
    project's folder in dim ink. */
 .stagehead .stagehead__identity {
