@@ -14,38 +14,37 @@ function rule(css: string, selector: string): string {
 }
 
 /*
- * In a new chat the project, branch and workspace mode are plain labels above
- * the prompt card. They used to be a grey band fused to the card's top edge.
+ * In a new chat the project, branch and workspace mode are Sable's row of
+ * chips under the prompt card. They used to be labels above the card, and
+ * before that a grey band fused to its top edge.
  */
 describe('new-chat context row', () => {
-  it('opens the project picker flush with the prompt card edge', () => {
-    // The shelf is inset by --chat-text-inset less the label's 6px padding.
-    expect(contextCss).toContain('padding: 0 calc(var(--chat-text-inset) - 6px);')
-    expect(rule(contextCss, '.menu.menu--project-picker')).toContain(
-      'margin-left: calc(6px - var(--chat-text-inset));',
-    )
-  })
-
-  it('floats above the card with no band of its own', () => {
+  it('stands under the card with no band of its own', () => {
     const row = rule(contextCss, '.composer__shelf.composer__shelf--context')
 
     expect(row).toContain('background: none;')
     expect(row).toContain('box-shadow: none;')
-    expect(row).toContain('margin: 0 0 5px;')
+    expect(row).toContain('margin: 10px 0 0;')
     // The band's filler behind the card's top corners goes with the band.
     expect(rule(contextCss, '.composer__shelf.composer__shelf--context::after')).toContain(
       'content: none;',
     )
+    // After the card in the source, so it lays out under it.
+    expect(composerSource.indexOf('composer__shelf composer__shelf--context')).toBeGreaterThan(
+      composerSource.indexOf('<ComposerCove />'),
+    )
   })
 
-  it('starts its first label where the prompt text starts', () => {
-    // Row padding + the label's own 6px = the prompt's text inset.
+  it("starts its first chip's mark where the prompt text starts", () => {
+    // Row padding 7 + the chip's own 8: the mark stands on the card's 16px text edge.
     expect(rule(contextCss, '.composer__shelf.composer__shelf--context')).toContain(
-      'padding: 0 calc(var(--chat-text-inset) - 6px);',
+      'padding: 0 4px 0 7px;',
     )
-    expect(rule(contextCss, '.composer__shelf--context .shelf-control')).toContain(
-      'padding: 4px 6px;',
-    )
+    const chip = rule(contextCss, '.composer__shelf--context .shelf-control')
+    expect(chip).toContain('height: 28px;')
+    expect(chip).toContain('padding: 0 9px 0 8px;')
+    expect(chip).toContain('border-radius: var(--r-pill);')
+    expect(rule(contextCss, '.menu.menu--project-picker')).toContain('margin-left: 0;')
   })
 
   it('outranks the shelf rules in app.css whichever file loads first', () => {
@@ -55,10 +54,10 @@ describe('new-chat context row', () => {
     expect(appCss).not.toContain('composer__shelf--context')
   })
 
-  it('orders the labels project, branch, workspace mode, each with a chevron', () => {
+  it('orders the chips project, branch, workspace mode, each with a mark and a caret', () => {
     const row = composerSource.slice(
       composerSource.indexOf('composer__shelf composer__shelf--context'),
-      composerSource.indexOf('<ComposerErrors'),
+      composerSource.indexOf('{viewingMedia ?'),
     )
     const project = row.indexOf('shelf-control--project')
     const branch = row.indexOf('shelf-control--branch')
@@ -68,6 +67,8 @@ describe('new-chat context row', () => {
     expect(branch).toBeGreaterThan(project)
     expect(mode).toBeGreaterThan(branch)
     expect(row.match(/className="shelf-control__chevron"/g)).toHaveLength(3)
+    // The project and branch chips lead with their mark; the mode has its own.
+    expect(row.match(/className="shelf-control__icon"/g)).toHaveLength(2)
   })
 
   it('rests a new chat about three lines tall and the docked bar on one line', () => {
