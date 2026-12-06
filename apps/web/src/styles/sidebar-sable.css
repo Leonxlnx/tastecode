@@ -33,18 +33,107 @@
   box-shadow: var(--press-up);
 }
 
-.rail .account-card {
+/* The account row (Sable: footer.css .side-foot, .account; accounts.css
+   .acs-trigger, .acs-trigger-mark, .acs-trigger-name, .acs-foot-used): one
+   30px row right on the window's body. The trigger takes a fill only under
+   the pointer or while its menu is open, and Settings is its own 30px square
+   at the end, 2px apart, so the two never light up as one. */
+.rail .rail__foot {
+  padding: 4px var(--side-pad) 8px;
+}
+
+.rail .account-card,
+.rail .account-card:has(.account-card__trigger:hover:not(:disabled)),
+.rail .account-card:has(.account-card__trigger[aria-expanded='true']) {
   background: transparent;
   box-shadow: none;
 }
 
-.rail .account-card:has(.account-card__trigger:hover:not(:disabled)) {
-  background: color-mix(in srgb, var(--text) 6%, transparent);
+.rail .account-card__trigger.menutrigger {
+  width: calc(100% - 32px);
+  height: 30px;
+  min-height: 30px;
+  padding: 0 9px 0 5px;
+  border-radius: var(--r-md);
+  transition: background-color var(--dur-hover) var(--ease-out);
 }
 
-.rail .account-card:has(.account-card__trigger[aria-expanded='true']) {
+.rail .account-card__trigger.menutrigger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+
+.rail .account-card__trigger.menutrigger[aria-expanded='true'] {
   background: color-mix(in srgb, var(--text) 9%, transparent);
   box-shadow: var(--press-down);
+}
+
+.rail .account {
+  gap: 9px;
+}
+
+.account__mark {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.rail .account__mark > .account__usage-mark {
+  color: var(--text);
+}
+
+.rail .account__avatar {
+  width: 18px;
+  height: 18px;
+}
+
+.rail .account__name {
+  flex: 1;
+  color: var(--text-2);
+  font-size: var(--rail-font-size);
+  font-weight: 500;
+  line-height: normal;
+  transition: color var(--dur-hover) var(--ease-out);
+}
+
+.rail .account-card__trigger:is(:hover, [aria-expanded='true']) .account__name {
+  color: var(--text);
+}
+
+.rail .account__usage {
+  flex: none;
+  gap: 6px;
+  color: var(--text-3);
+  font-size: calc(var(--rail-font-size) - 1.5px);
+  line-height: normal;
+}
+
+.rail .account-card__trigger:is(:hover, [aria-expanded='true']) .account__usage {
+  color: var(--text-2);
+}
+
+/* Sable's short meter: 30 by 4, long and tall enough to read as one. */
+.rail .account__meter {
+  flex: none;
+  width: 30px;
+  min-width: 30px;
+  height: 4px;
+}
+
+.rail .account-card__settings {
+  right: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--r-md);
+  transition:
+    background-color var(--dur-hover) var(--ease-out),
+    color var(--dur-hover) var(--ease-out);
+}
+
+.rail .account-card__settings:hover {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  color: var(--text);
 }
 
 /* ── Sable's top block (sidebar.css: .side-top, .side-brand, .brand, .side-actions,
@@ -463,4 +552,10 @@
 
 .rail .proj__head:focus-within > .proj__toggle {
   padding-right: 62px;
+}
+
+/* The trigger no longer spans the gear, so the menu keeps the room its limits
+   had (Sable's account menu is wider than its row, too). */
+.menu.menu--account.menu--account {
+  width: min(max(var(--menu-trigger-w, 224px), 256px), calc(100vw - 16px));
 }

@@ -1020,47 +1020,53 @@ function SidebarComponent(props: {
               panelRole="dialog"
               panelLabel="Account and plan limits"
               trigger={() => (
+                // Sable's account row: the agent's mark, the name, then a short
+                // meter and its figure. Without a known limit the profile's own
+                // picture or seal takes the mark's place.
                 <span className="account">
-                  <span className="account__avatar">
-                    {props.profileIdentity?.avatarDataUrl ? (
-                      <img src={props.profileIdentity.avatarDataUrl} alt="" />
-                    ) : (
-                      <GeneratedAvatar name={avatarSeedName(props.profileIdentity)} />
-                    )}
-                  </span>
-                  <span className="account__identity">
-                    <span className="account__name">{profileDisplayName}</span>
-                    {usageLimit && usageRemaining !== undefined ? (
+                  {usageLimit && usageRemaining !== undefined ? (
+                    <span className="account__mark">
+                      <ProviderIcon
+                        className="account__usage-mark"
+                        mark={providerMark(usageLimit.provider)}
+                        size={12}
+                      />
+                    </span>
+                  ) : (
+                    <span className="account__avatar">
+                      {props.profileIdentity?.avatarDataUrl ? (
+                        <img src={props.profileIdentity.avatarDataUrl} alt="" />
+                      ) : (
+                        <GeneratedAvatar name={avatarSeedName(props.profileIdentity)} />
+                      )}
+                    </span>
+                  )}
+                  <span className="account__name">{profileDisplayName}</span>
+                  {usageLimit && usageRemaining !== undefined ? (
+                    <span
+                      className="account__usage"
+                      title={[
+                        providerDisplayName(usageLimit.provider),
+                        usageLimit.label,
+                        `${usageRemaining}% left`,
+                        ...(usageLimit.unknown.length > 0
+                          ? [unknownLimitsLabel(usageLimit.unknown)]
+                          : []),
+                      ].join(' · ')}
+                    >
                       <span
-                        className="account__usage"
-                        title={[
-                          providerDisplayName(usageLimit.provider),
-                          usageLimit.label,
-                          `${usageRemaining}% left`,
-                          ...(usageLimit.unknown.length > 0
-                            ? [unknownLimitsLabel(usageLimit.unknown)]
-                            : []),
-                        ].join(' · ')}
+                        className="account__meter"
+                        data-low={usageRemaining <= USAGE_LOW_PERCENT ? '' : undefined}
+                        aria-hidden
                       >
-                        <ProviderIcon
-                          className="account__usage-mark"
-                          mark={providerMark(usageLimit.provider)}
-                          size={12}
-                        />
-                        <span
-                          className="account__meter"
-                          data-low={usageRemaining <= USAGE_LOW_PERCENT ? '' : undefined}
-                          aria-hidden
-                        >
-                          <span style={{ transform: `scaleX(${usageRemaining / 100})` }} />
-                        </span>
-                        <span className="account__usage-value">{usageRemaining}% left</span>
-                        {usageLimit.unknown.length > 0 ? (
-                          <span className="account__usage-unknown" aria-hidden />
-                        ) : null}
+                        <span style={{ transform: `scaleX(${usageRemaining / 100})` }} />
                       </span>
-                    ) : null}
-                  </span>
+                      <span className="account__usage-value">{usageRemaining}% left</span>
+                      {usageLimit.unknown.length > 0 ? (
+                        <span className="account__usage-unknown" aria-hidden />
+                      ) : null}
+                    </span>
+                  ) : null}
                 </span>
               )}
             >

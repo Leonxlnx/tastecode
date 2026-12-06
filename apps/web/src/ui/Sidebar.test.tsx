@@ -467,7 +467,9 @@ describe('Sidebar chat actions', () => {
     // The tightest limit wins and says whose it is.
     expect(meter()?.title).toBe('Grok · Weekly · 60% left')
     expect(meter()?.querySelector('.account__usage-value')?.textContent).toBe('60% left')
-    expect(meter()?.querySelector('svg.account__usage-mark')).not.toBeNull()
+    // The mark leads the row, as in Sable's account row.
+    expect(document.querySelector('.account__mark > svg.account__usage-mark')).not.toBeNull()
+    expect(document.querySelector('.account__avatar')).toBeNull()
     expect(meter()?.querySelector('.account__usage-unknown')).toBeNull()
 
     // A provider that failed with nothing on record, or was not read yet,
@@ -895,7 +897,7 @@ describe('Sidebar chat actions', () => {
     expect(accountTrigger.querySelector('.account__usage')?.getAttribute('title')).toBe(
       'Codex · 7 days · 15% left',
     )
-    expect(accountTrigger.querySelector('.account__usage .account__usage-mark')).not.toBeNull()
+    expect(accountTrigger.querySelector('.account__mark .account__usage-mark')).not.toBeNull()
     expect(
       accountTrigger.querySelector<HTMLElement>('.account__meter > span')?.style.transform,
     ).toBe('scaleX(0.15)')
