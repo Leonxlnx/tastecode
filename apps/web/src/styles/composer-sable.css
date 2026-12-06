@@ -539,3 +539,11 @@
   height: 28px;
   border-radius: var(--r-pill);
 }
+
+/* ---------- docked ---------- */
+
+/* Docked under a chat the card stands 18px off the stage's bottom edge, as
+   Sable's dock does. */
+.stage__conversation:not(.is-new-session) > .composer:not(.is-new-session) {
+  padding-bottom: 18px;
+}
