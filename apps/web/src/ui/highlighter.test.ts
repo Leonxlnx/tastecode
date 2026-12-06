@@ -1,3 +1,4 @@
+import type { HighlightOptions } from 'streamdown'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { HighlighterRequest, HighlighterResponse } from './highlighter-protocol.js'
 import { DARK_THEME, LIGHT_THEME } from './highlighter-config.js'
@@ -41,6 +42,43 @@ afterAll(async () => {
 })
 
 describe('syntax highlighter loading', () => {
+  it.each([
+    { language: '', code: 'first\nsecond' },
+    { language: 'bad label', code: 'x' },
+    { language: 'cpp', code: 'x'.repeat(65_537) },
+  ])('keeps a cold plain fence out of the worker ($language)', async ({ code, language }) => {
+    vi.resetModules()
+    workerRequests.length = 0
+    const loaded = vi.fn()
+    vi.doMock('./highlighter-runtime.js', async (importOriginal) => {
+      loaded()
+      return importOriginal()
+    })
+    const { shikiPlugin: cold } = await import('./highlighter.js')
+    const options = { code, language, themes: [LIGHT_THEME, DARK_THEME] } as HighlightOptions
+    const callback = vi.fn()
+    expect(cold.highlight(options, callback)).toEqual({
+      tokens: code.split('\n').map((content) => [{ content }]),
+    })
+    await vi.dynamicImportSettled()
+    expect(loaded).not.toHaveBeenCalled()
+    expect(workerRequests).toHaveLength(0)
+    expect(callback).not.toHaveBeenCalled()
+
+    const eligible = { ...options, language: 'cpp', code: 'x'.repeat(65_536) } as const
+    await new Promise<void>((resolve) =>
+      cold.highlight(eligible, (result) => {
+        callback(result)
+        resolve()
+      }),
+    )
+    expect(workerRequests.map((request) => request.type)).toEqual(['warm', 'highlight'])
+    expect(loaded).toHaveBeenCalledOnce()
+    expect(callback).toHaveBeenCalledOnce()
+    vi.doUnmock('./highlighter-runtime.js')
+    workerRequests.length = 0
+  })
+
   it('keeps code plain while its worker loads, then updates every waiting block', async () => {
     const code = 'const answer: number = 42'
     const options = {

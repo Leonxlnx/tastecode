@@ -1273,6 +1273,7 @@ function SimulatorStage(props: {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const clientRef = useRef<SimulatorStreamClient | null>(null)
+  const mjpegImageRef = useRef<HTMLImageElement | null>(null)
   const activePointer = useRef<{ id: number; x: number; y: number } | null>(null)
   const pressedKeysRef = useRef(new Map<string, SimulatorKeyInput>())
   const [hostSize, setHostSize] = useState({ width: 0, height: 0 })
@@ -1284,6 +1285,13 @@ function SimulatorStage(props: {
     for (const keyInput of held) {
       clientRef.current?.sendKey(keyInput, 'up')
     }
+  }, [])
+
+  // One stable ref: an inline one detaches and reattaches the image on every render,
+  // and each reattach restarts its MJPEG stream.
+  const attachMjpegImage = useCallback((image: HTMLImageElement | null) => {
+    mjpegImageRef.current = image
+    clientRef.current?.setMjpegImage(image)
   }, [])
 
   useEffect(() => {
@@ -1300,6 +1308,10 @@ function SimulatorStage(props: {
     }
   }, [releasePressedKeys])
 
+  // Set while the stage waits for the ticket it asked for on show or renewal. The ticket it
+  // kept while hidden is not streamed with: the fresh one would start the client again.
+  const awaitingAccess = useRef(false)
+
   // Mint/renew authenticated proxy ticket when active.
   useEffect(() => {
     if (!active) return
@@ -1310,17 +1322,20 @@ function SimulatorStage(props: {
         .request('simulator.hubAccess', {})
         .then((next) => {
           if (cancelled) return
+          awaitingAccess.current = false
           setAccess(next)
           const renewInMs = Math.max(30_000, next.expiresAt - Date.now() - 60_000)
           renewTimer = setTimeout(fetchAccess, renewInMs)
         })
         .catch((cause: unknown) => {
           if (!cancelled) {
+            awaitingAccess.current = false
             setStatus('error')
             setStatusDetail(errorMessage(cause))
           }
         })
     }
+    awaitingAccess.current = true
     fetchAccess()
     return () => {
       cancelled = true
@@ -1386,6 +1401,8 @@ function SimulatorStage(props: {
     setStatusDetail(undefined)
     setMjpegUrl(null)
     setInputConnected(false)
+    // The answer changes `access` and runs this effect again.
+    if (awaitingAccess.current) return
 
     const client = createSimulatorStreamClient(
       { platform: device.platform, deviceId: device.id, access },
@@ -1409,6 +1426,8 @@ function SimulatorStage(props: {
       },
     )
     clientRef.current = client
+    // A new client can fall back to MJPEG while the last client's image stays mounted.
+    if (mjpegImageRef.current) client.setMjpegImage(mjpegImageRef.current)
     client.start()
     return () => {
       releasePressedKeys()
@@ -1805,7 +1824,7 @@ function SimulatorStage(props: {
             />
             {mjpegUrl ? (
               <img
-                ref={(img) => clientRef.current?.setMjpegImage(img)}
+                ref={attachMjpegImage}
                 alt=""
                 draggable={false}
                 className="workspace-simulator__media"

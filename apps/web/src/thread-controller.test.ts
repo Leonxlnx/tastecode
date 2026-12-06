@@ -1,3 +1,6 @@
+import { setImmediate } from 'node:timers'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DomainEvent, ResultOf } from '@harness/contracts'
 import { NEWEST_HISTORY_TURNS, OLDER_HISTORY_TURNS, ThreadController } from './thread-controller.js'
@@ -151,6 +154,41 @@ describe('ThreadController lifecycle owner', () => {
     expect(await recovery).toBeUndefined()
     expect(controller.snapshot('thread')).toBeUndefined()
     expect(controller.queue('thread')).toBeUndefined()
+  })
+
+  it('releases buffered frames before superseded history reads settle', async () => {
+    const replies: Array<(value: ResultOf<'thread.history'>) => void> = []
+    const controller = new ThreadController(
+      new TestTransport(() => new Promise((resolve) => replies.push(resolve))),
+    )
+    const frames: WeakRef<DomainEvent>[] = []
+    const burst = () => {
+      for (let i = 0; i < 100; i++) {
+        const event = { ...delta }
+        frames.push(new WeakRef(event))
+        controller.receive({ threadId: 'thread', event }, unprotected)
+      }
+    }
+    const first = controller.loadHistory('thread')
+    burst()
+    const second = controller.loadHistory('thread')
+    burst()
+    const current = controller.loadHistory('thread')
+    replies[2]!(history('current'))
+    await current
+
+    setFlagsFromString('--expose_gc')
+    const collect = runInNewContext('gc') as () => void
+    setFlagsFromString('--noexpose_gc')
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    collect()
+    expect(frames.filter((ref) => ref.deref())).toHaveLength(0)
+    expect(controller.isProtected('thread')).toBe(true)
+    replies[1]!(history('stale'))
+    replies[0]!(history('older'))
+    expect(await Promise.all([first, second])).toEqual([undefined, undefined])
+    expect(controller.isProtected('thread')).toBe(false)
+    expect(threadItems(controller.snapshot('thread')!)[0]?.text).toBe('current')
   })
 
   it('replays live output exactly once and lets the newest history read own the result', async () => {

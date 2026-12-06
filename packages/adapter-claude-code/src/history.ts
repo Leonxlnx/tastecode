@@ -902,18 +902,25 @@ function fingerprintIndex(index: SavedRecord): string {
 }
 
 function eventsFor(rows: SavedRecord[], session: ProviderHistorySession): DomainEvent[] {
-  const events: DomainEvent[] = [
-    {
-      type: 'thread.started',
-      thread: {
-        id: session.id,
-        provider: 'claude-code',
-        workspacePath: session.workspacePath,
-        title: session.title,
-        createdAt: session.createdAt,
-      },
+  const events: DomainEvent[] = []
+  const projection = historyProjection(session, (event) => events.push(event))
+  projection.append(rows)
+  projection.finish()
+  // Discovery saw a conversation. A lone thread marker can mean the file was truncated since.
+  return events.length === 1 ? [] : events
+}
+
+function historyProjection(session: ProviderHistorySession, emit: (event: DomainEvent) => void) {
+  emit({
+    type: 'thread.started',
+    thread: {
+      id: session.id,
+      provider: 'claude-code',
+      workspacePath: session.workspacePath,
+      title: session.title,
+      createdAt: session.createdAt,
     },
-  ]
+  })
   const tools = new Map<string, Item>()
   const usageByMessage = new Map<string, ReturnType<typeof toUsage>>()
   let turnId: string | undefined
@@ -922,10 +929,9 @@ function eventsFor(rows: SavedRecord[], session: ProviderHistorySession): Domain
   let failed = false
   const finish = () => {
     if (!turnId) return
-    for (const usage of usageByMessage.values())
-      if (usage) events.push({ type: 'usage.updated', usage })
+    for (const usage of usageByMessage.values()) if (usage) emit({ type: 'usage.updated', usage })
     usageByMessage.clear()
-    events.push({
+    emit({
       type: 'turn.completed',
       turnId,
       status: failed ? 'failed' : completed ? 'completed' : 'interrupted',
@@ -933,51 +939,52 @@ function eventsFor(rows: SavedRecord[], session: ProviderHistorySession): Domain
     })
     turnId = undefined
   }
-  for (const row of rows) {
-    if (row.type !== 'user' && row.type !== 'assistant') continue
-    const at = timestamp(row.timestamp) ?? lastAt
-    if (isInterruptMarker(row)) {
-      // A Stop ends the turn it interrupted instead of starting one of its own; a
-      // tool result saved beside it still belongs to that turn.
-      if (!turnId) continue
-      completed = false
-    }
-    if (isPrompt(row)) finish()
-    if (!turnId) {
-      turnId = `${session.id}:${String(row.uuid)}`
-      completed = false
-      failed = false
-      events.push({
-        type: 'turn.started',
-        turn: { id: turnId, threadId: session.id, status: 'running', createdAt: at },
-      })
-    }
-    lastAt = at
-    const message = object(row.message)
-    if (row.type === 'assistant') {
-      const usage = object(message.usage)
-      const counts: Record<string, number> = {}
-      for (const key of [
-        'input_tokens',
-        'output_tokens',
-        'cache_read_input_tokens',
-        'cache_creation_input_tokens',
-      ]) {
-        if (typeof usage[key] === 'number') counts[key] = usage[key]
+  function append(rows: SavedRecord[]) {
+    for (const row of rows) {
+      if (row.type !== 'user' && row.type !== 'assistant') continue
+      const at = timestamp(row.timestamp) ?? lastAt
+      if (isInterruptMarker(row)) {
+        // A Stop ends the turn it interrupted instead of starting one of its own; a
+        // tool result saved beside it still belongs to that turn.
+        if (!turnId) continue
+        completed = false
       }
-      if (Object.keys(counts).length)
-        usageByMessage.set(string(message.id) ?? String(row.uuid), toUsage(counts))
-      completed =
-        message.stop_reason === 'end_turn' ||
-        message.stop_reason === 'stop_sequence' ||
-        message.stop_reason === 'max_tokens'
-      failed ||= row.isApiErrorMessage === true
+      if (isPrompt(row)) finish()
+      if (!turnId) {
+        turnId = `${session.id}:${String(row.uuid)}`
+        completed = false
+        failed = false
+        emit({
+          type: 'turn.started',
+          turn: { id: turnId, threadId: session.id, status: 'running', createdAt: at },
+        })
+      }
+      lastAt = at
+      const message = object(row.message)
+      if (row.type === 'assistant') {
+        const usage = object(message.usage)
+        const counts: Record<string, number> = {}
+        for (const key of [
+          'input_tokens',
+          'output_tokens',
+          'cache_read_input_tokens',
+          'cache_creation_input_tokens',
+        ]) {
+          if (typeof usage[key] === 'number') counts[key] = usage[key]
+        }
+        if (Object.keys(counts).length)
+          usageByMessage.set(string(message.id) ?? String(row.uuid), toUsage(counts))
+        completed =
+          message.stop_reason === 'end_turn' ||
+          message.stop_reason === 'stop_sequence' ||
+          message.stop_reason === 'max_tokens'
+        failed ||= row.isApiErrorMessage === true
+      }
+      for (const item of historyItems(row, turnId, at, tools))
+        emit({ type: item.status === 'started' ? 'item.started' : 'item.completed', item })
     }
-    for (const item of historyItems(row, turnId, at, tools))
-      events.push({ type: item.status === 'started' ? 'item.started' : 'item.completed', item })
   }
-  finish()
-  return events
+  return { append, finish }
 }
 
 /** A transcript's events, read whole: compaction and branches are resolved over every row. */
@@ -1061,7 +1068,20 @@ function startWorker(
 }
 
 /** A sidechain's last read. Claude only appends, so a longer file reads on from `complete`. */
+type SidechainProjection = {
+  ids: Set<string>
+  tip: string | null
+  append: (rows: SavedRecord[]) => void
+  items: Map<string, Item>
+}
+
 type SidechainRead = {
+  projection?: SidechainProjection
+  ino: number
+  dev: number
+  birthtimeMs: number
+  sessionId: string
+  createdAt: number
   size: number
   mtimeMs: number
   /** Rows from the complete lines, as main-chain rows without inline file data. */
@@ -1189,6 +1209,39 @@ async function cachedAgentId(
   return agentId
 }
 
+/** With only user/assistant nodes and one distinct id per parent-linked row, the audited
+ * SDK has exactly one leaf and no off-chain tool siblings, queued deliveries or cuts. */
+function linearRows(rows: SavedRecord[], projection: SidechainProjection): boolean {
+  let tip = projection.tip
+  const added = new Set<string>()
+  for (const row of rows) {
+    if (
+      !visibleMessage(row) ||
+      row.isCompactSummary ||
+      typeof row.uuid !== 'string' ||
+      !row.uuid ||
+      row.parentUuid !== tip ||
+      projection.ids.has(row.uuid) ||
+      added.has(row.uuid)
+    )
+      return false
+    added.add(row.uuid)
+    tip = row.uuid
+  }
+  for (const id of added) projection.ids.add(id)
+  projection.tip = tip
+  return true
+}
+
+function sidechainProjection(session: ProviderHistorySession): SidechainProjection {
+  const items = new Map<string, Item>()
+  const { append } = historyProjection(session, (event) => {
+    if (event.type === 'item.started' || event.type === 'item.completed')
+      items.set(event.item.id, event.item)
+  })
+  return { append, items, ids: new Set(), tip: null }
+}
+
 /**
  * A sidechain's items, read again only when the file changed and then only from where the
  * last read stopped. A final line without its line feed may still be mid-write: it shows
@@ -1202,37 +1255,66 @@ async function readSidechain(
 ): Promise<SidechainRead> {
   const handle = await open(file, 'r')
   try {
-    const { size, mtimeMs } = await handle.stat()
-    if (previous?.size === size && previous.mtimeMs === mtimeMs) return previous
-    const resume =
-      previous && size >= previous.complete && (await unchanged(handle, previous))
+    const { size, mtimeMs, ino, dev, birthtimeMs } = await handle.stat()
+    const same =
+      previous?.ino === ino &&
+      previous.dev === dev &&
+      previous.birthtimeMs === birthtimeMs &&
+      previous.sessionId === session.id &&
+      previous.createdAt === session.createdAt
         ? previous
         : undefined
+    if (same?.size === size && same.mtimeMs === mtimeMs) return same
+    const resume = same && size > same.size && (await unchanged(handle, same)) ? same : undefined
     const from = resume?.complete ?? 0
     const complete = await completeEnd(handle, from, size)
-    const rows = resume ? [...resume.rows] : []
+    const added: SavedRecord[] = []
     for await (const line of linesForward(handle, from, complete)) {
       const row = sidechainRow(parseLine(line.bytes), agentId)
-      if (row) rows.push(row)
+      if (row) added.push(row)
     }
     const partial =
       complete < size
         ? sidechainRow(parseLine(await readAt(handle, complete, size - complete)), agentId)
         : undefined
-    const items = new Map<string, Item>()
-    const chain = await conversation(partial ? [...rows, partial] : rows, session)
-    for (const event of eventsFor(chain, session)) {
-      if (event.type === 'item.started' || event.type === 'item.completed')
-        items.set(event.item.id, event.item)
+    const head = await fingerprint(handle, 0, Math.min(HEAD_BYTES, complete))
+    const seam = await fingerprint(handle, Math.max(0, complete - SEAM_BYTES), complete)
+    const rows = resume?.rows ?? []
+    for (const row of added) rows.push(row)
+    let projection = resume?.projection
+    let items: Item[]
+    if (complete === size && projection && linearRows(added, projection)) {
+      projection.append(added)
+      items = [...projection.items.values()]
+    } else {
+      const chain = await conversation(partial ? [...rows, partial] : rows, session)
+      projection = sidechainProjection(session)
+      projection.append(chain)
+      items = [...projection.items.values()]
+      if (
+        complete !== size ||
+        !auditedAgentSdk() ||
+        !rows.length ||
+        chain.length !== rows.length ||
+        !chain.every((row, i) => row === rows[i]) ||
+        !linearRows(rows, projection)
+      )
+        projection = undefined
     }
     return {
       size,
       mtimeMs,
+      ino,
+      dev,
+      birthtimeMs,
+      sessionId: session.id,
+      createdAt: session.createdAt,
       rows,
       complete,
-      head: await fingerprint(handle, 0, Math.min(HEAD_BYTES, complete)),
-      seam: await fingerprint(handle, Math.max(0, complete - SEAM_BYTES), complete),
-      items: [...items.values()],
+      head,
+      seam,
+      items,
+      ...(projection ? { projection } : {}),
     }
   } finally {
     await handle.close()
@@ -1268,14 +1350,19 @@ async function subagentTranscript(
     if (path.relative(project, file) !== relative) return []
     let reading = cache.reading.get(file)
     if (!reading) {
-      reading = readSidechain(file, agentId, session, cache.files.get(file)).finally(() =>
-        cache.reading.delete(file),
-      )
+      reading = readSidechain(file, agentId, session, cache.files.get(file))
+        .then((read) => {
+          remember(cache.files, file, read, SIDECHAIN_FILES)
+          return read
+        })
+        .catch((error: unknown) => {
+          cache.files.delete(file)
+          throw error
+        })
+        .finally(() => cache.reading.delete(file))
       cache.reading.set(file, reading)
     }
-    const read = await reading
-    remember(cache.files, file, read, SIDECHAIN_FILES)
-    return read.items
+    return (await reading).items
   } catch {
     // A new sidechain may not have been written yet, or may have been removed.
     return []
@@ -1456,8 +1543,17 @@ export function createClaudeHistorySource(
       open()
       const { size } = await stat(locator)
       open()
-      if (size < worker.fromBytes) return transcriptEvents(locator, session)
-      return readInWorker(worker.url, locator, session, workers, open)
+      const events =
+        size < worker.fromBytes
+          ? await transcriptEvents(locator, session)
+          : await readInWorker(worker.url, locator, session, workers, open)
+      // Both readers omit a lone synthetic marker. The validated file was read,
+      // but has no complete turn yet; a missing locator above is unavailable.
+      if (!events.length)
+        throw Object.assign(new Error('Saved provider chat is incomplete'), {
+          code: 'INCOMPLETE_PROVIDER_HISTORY',
+        })
+      return events
     },
     async dispose() {
       disposed = true

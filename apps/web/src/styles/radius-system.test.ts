@@ -23,6 +23,7 @@ const modelSelectorMenuCss = readFileSync(
 const designBeamCss = readFileSync(new URL('./design-beam.css', import.meta.url), 'utf8')
 const tokensCss = readFileSync(new URL('./tokens.css', import.meta.url), 'utf8')
 const shelfMenuCss = readFileSync(new URL('./shelf-menu.css', import.meta.url), 'utf8')
+const accountCardCss = readFileSync(new URL('./account-card.css', import.meta.url), 'utf8')
 const designInputCss = readFileSync(
   new URL('../design-agent/user-input.css', import.meta.url),
   'utf8',
@@ -42,8 +43,10 @@ function collectFiles(directory: string, extension: string): string[] {
   })
 }
 
+// Compared as a whole path: a "/styles/tokens.css" suffix never matched Windows separators.
+const tokensPath = fileURLToPath(new URL('./tokens.css', import.meta.url))
 const componentCss = collectFiles(sourceDirectory, '.css')
-  .filter((path) => !path.endsWith('/styles/tokens.css'))
+  .filter((path) => path !== tokensPath)
   .map((path) => readFileSync(path, 'utf8'))
   .join('\n')
 const componentSources = collectFiles(sourceDirectory, '.tsx')
@@ -62,8 +65,8 @@ describe('radius system', () => {
     expect(tokensCss).toContain('--r-panel: 16px;')
     expect(tokensCss).toContain('--r-dialog: 20px;')
     expect(tokensCss).toContain('--r-2xl: 20px;')
+    expect(tokensCss).toContain('--r-popup: var(--r-2xl);')
     expect(tokensCss).toContain('--r-popup-item: var(--r-md);')
-    expect(tokensCss).toContain('--r-popup: var(--r-lg);')
 
     expect(appCss).toMatch(/\.rail__search \{[^}]*height: 26px;[^}]*border-radius: var\(--r-md\)/s)
     expect(appCss).toMatch(/\.navitem \{[^}]*border-radius: var\(--r-md\);[^}]*min-height: 26px;/s)
@@ -113,15 +116,13 @@ describe('radius system', () => {
   })
 
   it('keeps floating surfaces and their interactive rows on one nested radius system', () => {
-    expect(tokensCss).toContain('--menu-bg: var(--surface);')
+    expect(tokensCss).toContain('--menu-bg: var(--composer-surface);')
     expect(tokensCss).toContain('--menu-hover: var(--surface-3);')
     expect(appCss).toMatch(/\.menu \{[^}]*padding: 3px;[^}]*border-radius: var\(--r-popup\);/s)
     expect(appCss).toMatch(
-      /\.menu--compact \{[^}]*padding: 3px;[^}]*border-radius: var\(--r-lg\);/s,
+      /\.menu--compact \{[^}]*padding: 3px;[^}]*border-radius: var\(--r-popup\);/s,
     )
-    expect(appCss).toMatch(
-      /\.app-select__listbox \{[^}]*--r-popup: var\(--r-lg\);[^}]*border-radius: var\(--r-popup\);/s,
-    )
+    expect(appCss).toMatch(/\.app-select__listbox \{[^}]*border-radius: var\(--r-popup\);/s)
     expect(appCss).toMatch(/\.app-select__option \{[^}]*border-radius: var\(--r-popup-item\);/s)
     expect(appCss).toMatch(
       /\.menu__item \{[^}]*border: 1px solid transparent;[^}]*border-radius: var\(--r-popup-item\);/s,
@@ -135,7 +136,7 @@ describe('radius system', () => {
     )
     expect(sessionSearchCss).toMatch(/\.session-search__results \{[^}]*padding: 3px;/s)
     expect(modelSelectorCss).toMatch(
-      /\.model-selector__menu \{[^}]*--r-popup-item: var\(--r-md\);[^}]*--r-popup: var\(--r-lg\);[^}]*border-radius: var\(--r-popup\);/s,
+      /\.model-selector__menu \{[^}]*border-radius: var\(--r-popup\);/s,
     )
     expect(modelSelectorMenuCss).toMatch(
       /\.model-selector__model \{[^}]*border-radius: var\(--r-popup-item\);/s,
@@ -149,9 +150,7 @@ describe('radius system', () => {
     expect(resourcePickerCss).toMatch(
       /\.composer-resource-picker__option \{[^}]*border-radius: var\(--r-popup-item\);/s,
     )
-    expect(pullRequestsCss).toMatch(
-      /\.pr-metadata-menu \{[^}]*--r-popup: var\(--r-lg\);[^}]*border-radius: var\(--r-popup\);/s,
-    )
+    expect(pullRequestsCss).toMatch(/\.pr-metadata-menu \{[^}]*border-radius: var\(--r-popup\);/s)
     expect(pullRequestsCss).toMatch(
       /\.pr-picker-option \{[^}]*border-radius: var\(--r-popup-item\);/s,
     )
@@ -159,7 +158,7 @@ describe('radius system', () => {
       /\.workspace-tabs__add-button \{[^}]*border-radius: var\(--r-md\);/s,
     )
     expect(appCss).toMatch(
-      /\.menu--compact \.menu__item \{[^}]*padding: 4px 7px;[^}]*border-radius: var\(--r-md\);/s,
+      /\.menu--compact \.menu__item \{[^}]*padding: 4px 7px;[^}]*border-radius: var\(--r-popup-item\);/s,
     )
     expect(appCss).toMatch(
       /\.menu__item:not\(:disabled\):focus-visible \{[^}]*outline: var\(--focus-ring\);[^}]*outline-offset: var\(--focus-ring-inset\);/s,
@@ -170,6 +169,13 @@ describe('radius system', () => {
     expect(shelfMenuCss).toMatch(
       /\.menu--shelf \.menu__label > span \{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/s,
     )
+  })
+
+  it('gives every popup the prompt bar corner and no popup a tighter one of its own', () => {
+    expect(componentCss).not.toMatch(/--r-popup:/)
+    expect(accountCardCss).toMatch(/\.menu\.menu--account \{[^}]*border-radius: var\(--r-popup\);/s)
+    expect(appCss).toMatch(/\.shelf-control \{[^}]*border-radius: var\(--r-md\);/s)
+    expect(appCss).toMatch(/\.menutrigger\.shelf-control \{[^}]*border-radius: var\(--r-md\);/s)
   })
 
   it('reserves state borders so selection does not change row geometry', () => {

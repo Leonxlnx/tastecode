@@ -540,7 +540,10 @@
                   background still runs (Claude Code's live task list, housekeeping tasks left out),
                   the idle release and the warm-runtime limit leave its process alone; when the work
                   ends, the turn Claude starts to report it shows once, without a prompt, and Stop
-                  ends it like any other turn; the idle window starts again when the work ends</span
+                  ends it like any other turn. The idle window starts again when the work ends. If
+                  the process ends first, the chat’s next ordinary prompt in this server session
+                  tells the agent which tasks lost their completion reports. The note lists up to
+                  ten task names and stays out of the chat history</span
                 ></span
               ></label
             >
@@ -1100,11 +1103,12 @@
                   workspace terminal; codes are entered directly in the CLI. Sign-ins can be
                   canceled from the terminal or Settings; failure closes the terminal and keeps its
                   log behind Details. Embedded provider terminals (Settings Details, the update
-                  notice) use the workspace terminal profile (Ghostty palette, terminal font, 13 px)
-                  with a 12 px inset inside a hairline frame; with the workspace handler, a running
-                  sign-in or install offers Show terminal, which brings the one workspace view back
-                  instead of a second inline view, and asking again for an open sign-in terminal
-                  keeps its one tab</span
+                  notice) use the workspace terminal profile (saturated ANSI palette on the app
+                  background in dark, Ghostty palette in light, terminal font, 13 px) with a 12 px
+                  inset inside a hairline frame; with the workspace handler, a running sign-in or
+                  install offers Show terminal, which brings the one workspace view back instead of
+                  a second inline view, and asking again for an open sign-in terminal keeps its one
+                  tab</span
                 ></span
               ></label
             >
@@ -1510,8 +1514,10 @@
                   and the pull request view's Chat button adds its prompt behind an unsent draft
                   instead of replacing it; when browser storage is full, the drafts that fit keep
                   saving, a saved draft is never cut back, and a New chat draft stays with its
-                  project; two open windows keep their drafts apart, and a closed window's drafts
-                  come back at the next start</span
+                  project, also after the project is removed and added again; removing the project
+                  on screen hands its draft to the next only when that one has none of its own; two
+                  open windows keep their drafts apart, and a closed window's drafts come back at
+                  the next start</span
                 ></span
               ></label
             >
@@ -3037,9 +3043,9 @@
                   can't be listed here.); errors are the shared notice with Retry and nothing added
                   is one empty card; each server is an entity row (its state at the far end of its
                   name's line, the failure reason under it, tools behind a disclosure, switch, Edit
-                  and Remove at the far edge), the rows join into one card, and inherited servers
-                  sit in a From &lt;provider&gt; settings section; the editor is the shared form
-                  card, and the session note shows once a server or change exists</span
+                  and a … actions menu at the far edge), the rows join into one card, and inherited
+                  servers sit in a From &lt;provider&gt; settings section; the editor is the shared
+                  form card, and the session note shows once a server or change exists</span
                 ></span
               ></label
             >
@@ -3052,6 +3058,32 @@
                   >pending until the matching completion event; a provider TasteCode cannot start
                   MCP sign-in for shows no Sign in button but a line saying to sign in through that
                   provider, and the @ menu says Sign in outside TasteCode</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Per-server MCP actions: sign in again, reconnect, sign out, remove
+                <span class="d"
+                  >each server's … menu (labelled &lt;server&gt; actions) lists only what its
+                  provider declares (signOut, reconnect, removeInherited, startOAuth); Sign in stays
+                  a button while a server waits for one. Claude Code: sign in again clears the
+                  stored sign-in first and counts only the new connection, through an open chat or,
+                  without one, a prompt-less Claude process that ends with the sign-in (10-minute
+                  limit); sign out through the open chat or claude mcp logout; reconnect restarts
+                  the connection in the project's open chats; Remove runs claude mcp remove for
+                  user/project/local servers, adds plugin servers to deniedMcpServers in Claude
+                  Code's settings.json, and is absent for claude.ai connectors and managed ones;
+                  unconfigured HTTP/SSE servers with no URL do not offer OAuth sign-in or sign-out,
+                  and a claude.ai connector cannot be signed in from TasteCode. Codex: sign in again
+                  through its app-server, sign out with codex mcp logout, remove with codex mcp
+                  remove (only servers in the user's own config.toml; others answer Codex's own
+                  reason), no reconnect. Removing an inherited server asks first, since it leaves
+                  the provider's settings for every project and outside TasteCode too; after any of
+                  these the list shows Checking &lt;provider&gt; MCP servers… until the provider's
+                  refreshed answer arrives. Grok and OpenCode offer none of these yet</span
                 ></span
               ></label
             >
@@ -3483,9 +3515,13 @@
                   compaction no later than 90%, Claude Code 200K or 1M and no later than 93% or Off,
                   Grok 256K); model, effort, and access apply to New chat, context settings apply
                   when a session starts or resumes, and neither changes a running session; Claude
-                  Code's Runtime row picks the Agent SDK or claude -p for every account; the
-                  defaults are settings sub-rows under the provider, with inline selects and a
-                  segmented context window picker</span
+                  Code's Runtime row picks the Agent SDK or claude -p for every account; Model and
+                  Effort each start on Last used and can pin one value independently: a pinned
+                  effort works with a last used model, lists the pinned model's own levels or else
+                  every level the provider's models offer, and lands on the nearest level a model
+                  offers; without a pinned effort the current effort carries over; the Effort row is
+                  absent where no model offers levels; the defaults are settings sub-rows under the
+                  provider, with inline selects and a segmented context window picker</span
                 ></span
               ></label
             >
@@ -3885,9 +3921,11 @@
                   taskkill failed; a process that exits stops every tree it still owns first (one
                   taskkill run, waited for while the shims are alive, so the CLI behind each shim is
                   reached), and a server that has to be force-stopped at quit is stopped with its
-                  whole tree; a short check (a version or sign-in status) that misses its time limit
-                  is no longer waited for but left to finish by itself, and one still running a
-                  minute later is stopped with a single taskkill run; CLI timeout errors name the
+                  whole tree. Quit hides the window at once while the server stops, so it no longer
+                  shows "Reconnecting". A native full-screen window on macOS stays visible until
+                  exit (#2562). A short check (a version or sign-in status) that misses its time
+                  limit is no longer waited for but left to finish by itself, and one still running
+                  a minute later is stopped with a single taskkill run; CLI timeout errors name the
                   command and the limit; media access requires explicit audio-only details from the
                   owning main renderer and main frame, with malformed, mixed, unknown, camera and
                   subframe requests denied in both Chromium checks and permission requests</span
@@ -4086,6 +4124,18 @@
             <label
               ><input type="checkbox" /><span
                 >Vendor sign-in and setup live in Settings, never a launch gate</span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >The computer stays awake while an agent works
+                <span class="d"
+                  >the screen can still turn off. Chats waiting for your approval or an answer don't
+                  count. TasteCode releases <code>prevent-app-suspension</code> one minute after the
+                  last working chat stops (#2561)</span
+                ></span
               ></label
             >
           </li>

@@ -9,6 +9,7 @@ import type { SettingsSearchEntry } from './settings-search.js'
 /** These labels are shared with the rows they describe. */
 export const TUNING_LABELS = {
   model: 'Model',
+  effort: 'Effort',
   access: 'Access',
   context: 'Context',
   runtime: 'Runtime',

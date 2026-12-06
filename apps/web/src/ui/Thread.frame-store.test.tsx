@@ -481,8 +481,11 @@ describe('Thread live frame isolation', () => {
   it('updates a failed command in an open group when the assistant tail also changed', () => {
     const controller = new ThreadController(new TestTransport())
     controller.activate('thread')
-    const receive = (event: DomainEvent) =>
+    // Structural events are drawn once per frame; draw at once, as the frame would.
+    const receive = (event: DomainEvent) => {
       controller.receive({ threadId: 'thread', event }, () => false)
+      controller.drawPending()
+    }
     const command: Item = {
       id: 'a',
       turnId: 'turn',

@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ProviderId, SessionSearchResult } from '@harness/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { TestTransport } from '../test-transport.js'
+import { TestTransport, type TestRequestResolver } from '../test-transport.js'
 import { SessionSearch } from './SessionSearch.js'
 
 const RESULT: SessionSearchResult = {
@@ -49,10 +49,261 @@ const PROJECTS = [
 ]
 
 describe('cross-session search', () => {
+  it.each(['unrelated changes', 'a removed hit', 'a hit leaving the project'])(
+    'keeps the loaded pages and selection across %s',
+    async (change) => {
+      const project = PROJECTS[0]!
+      const hits = Array.from({ length: 40 }, (_, index) => ({
+        ...RESULT,
+        threadId: 'thread-' + index,
+        threadTitle: 'Chat ' + index,
+        turnId: 'turn-' + index,
+      }))
+      const sessions = hits.map((hit) => ({
+        id: hit.threadId,
+        title: hit.threadTitle,
+        provider: hit.provider,
+        createdAt: hit.createdAt,
+      }))
+      const unrelated = { ...sessions[0]!, id: 'unrelated', title: 'Unrelated' }
+      let finish!: (page: { results: SessionSearchResult[]; nextCursor: string }) => void
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce({ results: hits.slice(0, 20), nextCursor: 'second' })
+        .mockResolvedValueOnce({ results: hits.slice(20), nextCursor: 'third' })
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = resolve
+            }),
+        )
+      const props = {
+        transport: new TestTransport(request),
+        initialProjectPath: project.path,
+        onSelect: vi.fn(),
+        onClose: vi.fn(),
+      }
+      const view = render(
+        <SessionSearch
+          {...props}
+          projects={[{ ...project, sessions: [...sessions, unrelated] }]}
+        />,
+      )
+      const input = screen.getByLabelText('Search every chat')
+      fireEvent.change(input, { target: { value: 'regression' } })
+      fireEvent.click(await screen.findByRole('button', { name: 'Load more results' }))
+      const selected = await screen.findByRole('option', { name: /^Chat 37,/ })
+      fireEvent.mouseEnter(selected)
+      const changed = change === 'unrelated changes' ? sessions : sessions.slice(1)
+      view.rerender(
+        <SessionSearch
+          {...props}
+          projects={[
+            {
+              ...project,
+              sessions: [
+                { ...unrelated, title: 'Finished chat' },
+                ...changed,
+                { ...unrelated, id: 'new' },
+              ],
+            },
+            ...(change === 'a hit leaving the project'
+              ? [{ path: 'other', name: 'Other', sessions: sessions.slice(0, 1) }]
+              : []),
+          ]}
+        />,
+      )
+      expect(screen.getAllByRole('option')).toHaveLength(changed.length)
+      expect(screen.getByRole('button', { name: 'Load more results' })).toBeTruthy()
+      expect(selected.getAttribute('aria-selected')).toBe('true')
+      fireEvent.keyDown(input, { key: 'Enter' })
+      expect(props.onSelect).toHaveBeenCalledWith('thread-37', 'turn-37')
+      if (change === 'unrelated changes') {
+        await act(() => new Promise<void>((resolve) => setTimeout(resolve, 120)))
+        expect(request).toHaveBeenCalledTimes(2)
+      } else {
+        await waitFor(() => expect(request).toHaveBeenCalledTimes(3))
+        expect(request).toHaveBeenLastCalledWith('search.sessions', {
+          query: 'regression',
+          projectPath: project.path,
+          limit: 40,
+        })
+        await act(async () => finish({ results: hits.slice(1), nextCursor: 'fresh' }))
+        expect(screen.getAllByRole('option')).toHaveLength(39)
+        expect(selected.getAttribute('aria-selected')).toBe('true')
+      }
+    },
+  )
+
+  it('refreshes beyond the server page limit without losing the last loaded hit', async () => {
+    vi.useFakeTimers()
+    const hits = Array.from({ length: 121 }, (_, index) => ({
+      ...RESULT,
+      threadId: index === 0 ? 'title-thread' : `hit-${index}`,
+      threadTitle: `Chat ${index}`,
+    }))
+    let removed = false
+    const request = vi.fn((_method: string, raw: unknown) => {
+      const { limit, cursor } = raw as { limit: number; cursor?: string }
+      const start = Number(cursor ?? 0)
+      const rows = removed ? hits.slice(1) : hits
+      const end = start + limit
+      return { results: rows.slice(start, end), nextCursor: end < rows.length ? String(end) : null }
+    })
+    const props = { transport: new TestTransport(request), onSelect: vi.fn(), onClose: vi.fn() }
+    const view = render(<SessionSearch {...props} projects={PROJECTS} />)
+    const input = screen.getByLabelText('Search every chat')
+    fireEvent.change(input, { target: { value: 'needle' } })
+    await act(() => vi.advanceTimersByTimeAsync(80))
+    const more = screen.getByRole('button', { name: 'Load more results' })
+    const count = screen.getByText('20+ shown')
+    for (let page = 1; page < 6; page++) {
+      await act(async () => {
+        fireEvent.click(more)
+      })
+    }
+    expect(count.textContent).toBe('120+ shown')
+    fireEvent.keyDown(input, { key: 'End' })
+    removed = true
+    view.rerender(<SessionSearch {...props} projects={[{ ...PROJECTS[0]!, sessions: [] }]} />)
+    await act(() => vi.advanceTimersByTimeAsync(80))
+    expect(count.textContent).toBe('120 shown')
+    expect(request.mock.calls.slice(-2).map(([, params]) => params)).toEqual([
+      { query: 'needle', limit: 100 },
+      { query: 'needle', cursor: '100', limit: 20 },
+    ])
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(props.onSelect).toHaveBeenCalledWith('hit-119', RESULT.turnId)
+  })
+
+  it('invalidates an open message page when another renderer deletes the chat', async () => {
+    const chat = { ...RESULT, threadId: 'title-thread', threadTitle: 'Regression planning' }
+    let finishPage!: (page: { results: SessionSearchResult[]; nextCursor: null }) => void
+    let finishRefresh!: (page: { results: SessionSearchResult[]; nextCursor: null }) => void
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({ results: [chat], nextCursor: 'old-page' })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishPage = resolve
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishRefresh = resolve
+          }),
+      )
+    const props = { transport: new TestTransport(request), onSelect: vi.fn(), onClose: vi.fn() }
+    const view = render(<SessionSearch {...props} projects={PROJECTS} />)
+    const input = screen.getByLabelText('Search every chat')
+    fireEvent.change(input, { target: { value: 'regression' } })
+    await waitFor(() =>
+      expect(screen.getAllByRole('option', { name: /Regression planning/i })).toHaveLength(2),
+    )
+    expect(screen.getByText('2+ shown')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /more/i }))
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+    const project = PROJECTS[0]!
+    view.rerender(
+      <SessionSearch
+        {...props}
+        projects={[
+          {
+            ...project,
+            sessions: project.sessions.filter((session) => session.id !== chat.threadId),
+          },
+        ]}
+      />,
+    )
+    expect(screen.queryAllByRole('option', { name: /Regression planning/i })).toHaveLength(0)
+    expect(screen.queryByText('2+ shown')).toBeNull()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(props.onSelect).not.toHaveBeenCalled()
+    await act(async () => finishPage({ results: [chat], nextCursor: null }))
+    expect(screen.queryAllByRole('option', { name: /Regression planning/i })).toHaveLength(0)
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(3))
+    await act(async () => finishRefresh({ results: [RESULT], nextCursor: null }))
+    fireEvent.click(await screen.findByRole('option', { name: /Fix regression/ }))
+    expect(props.onSelect).toHaveBeenCalledWith(RESULT.threadId, RESULT.turnId)
+  })
+
   afterEach(() => {
     cleanup()
     vi.useRealTimers()
     vi.restoreAllMocks()
+  })
+
+  it('updates a renamed hit in place and keeps it selectable without another search', async () => {
+    const chat = { ...RESULT, threadId: 'title-thread', threadTitle: 'Regression planning' }
+    const request = vi.fn().mockResolvedValue({ results: [chat], nextCursor: null })
+    const props = { transport: new TestTransport(request), onSelect: vi.fn(), onClose: vi.fn() }
+    const view = render(<SessionSearch {...props} projects={PROJECTS} />)
+    const input = screen.getByLabelText('Search every chat')
+    fireEvent.change(input, { target: { value: 'regression' } })
+    await waitFor(() =>
+      expect(screen.getAllByRole('option', { name: /Regression planning/i })).toHaveLength(2),
+    )
+    const project = PROJECTS[0]!
+    const updated = {
+      ...project,
+      sessions: project.sessions.map((session) => ({ ...session, status: 'working' })),
+    }
+    view.rerender(<SessionSearch {...props} projects={[updated]} />)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 120))
+    })
+    expect(request).toHaveBeenCalledTimes(1)
+    view.rerender(
+      <SessionSearch
+        {...props}
+        projects={[
+          {
+            ...updated,
+            sessions: updated.sessions.map((session) =>
+              session.id === chat.threadId ? { ...session, title: 'Release notes' } : session,
+            ),
+          },
+        ]}
+      />,
+    )
+    expect(screen.queryAllByRole('option', { name: /Regression planning/i })).toHaveLength(0)
+    const renamed = screen.getByRole('option', { name: /Release notes/ })
+    fireEvent.click(renamed)
+    expect(props.onSelect).toHaveBeenCalledWith(chat.threadId, chat.turnId)
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 120)))
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores a first page that finishes after the library has changed', async () => {
+    let finishOld!: (page: { results: SessionSearchResult[]; nextCursor: null }) => void
+    const request = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishOld = resolve
+          }),
+      )
+      .mockResolvedValueOnce({ results: [RESULT], nextCursor: null })
+    const props = { transport: new TestTransport(request), onSelect: vi.fn(), onClose: vi.fn() }
+    const view = render(<SessionSearch {...props} projects={PROJECTS} />)
+    fireEvent.change(screen.getByLabelText('Search every chat'), {
+      target: { value: 'regression' },
+    })
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1))
+    view.rerender(<SessionSearch {...props} projects={[{ ...PROJECTS[0]!, sessions: [] }]} />)
+    const retained = await screen.findByRole('option', { name: /Fix regression/ })
+    await act(async () =>
+      finishOld({
+        results: [{ ...RESULT, threadId: 'title-thread', threadTitle: 'Regression planning' }],
+        nextCursor: null,
+      }),
+    )
+    expect(screen.queryAllByRole('option', { name: /Regression planning/i })).toHaveLength(0)
+    fireEvent.click(retained)
+    expect(props.onSelect).toHaveBeenCalledWith(RESULT.threadId, RESULT.turnId)
   })
 
   it('keeps the project choices while typing and refreshes them when the library changes', () => {
@@ -81,6 +332,280 @@ describe('cross-session search', () => {
     )
     fireEvent.click(screen.getByRole('combobox', { name: 'Project' }))
     expect(screen.getByRole('option', { name: 'New project' })).toBeTruthy()
+  })
+
+  describe('a project filter whose project is removed', () => {
+    const alpha = {
+      path: '/alpha',
+      name: 'Alpha',
+      sessions: [{ id: 'alpha-1', title: 'Parser work', provider: 'codex' as const, createdAt: 1 }],
+    }
+    const beta = {
+      path: '/beta',
+      name: 'Beta',
+      sessions: [{ id: 'beta-1', title: 'Quota report', provider: 'codex' as const, createdAt: 2 }],
+    }
+    const open = (projects: (typeof alpha)[]) => {
+      const request = vi.fn().mockResolvedValue({ results: [], nextCursor: null })
+      const props = { transport: new TestTransport(request), onSelect: vi.fn(), onClose: vi.fn() }
+      const view = render(
+        <SessionSearch {...props} projects={projects} initialProjectPath={alpha.path} />,
+      )
+      return {
+        request,
+        show: (next: (typeof alpha)[]) =>
+          view.rerender(
+            <SessionSearch {...props} projects={next} initialProjectPath={alpha.path} />,
+          ),
+        filter: () => screen.getByRole('combobox', { name: 'Project' }).textContent,
+        type: (value: string) =>
+          fireEvent.change(screen.getByLabelText('Search every chat'), { target: { value } }),
+      }
+    }
+
+    it('searches every project again', async () => {
+      const search = open([alpha, beta])
+      expect(search.filter()).toBe('Alpha')
+
+      search.show([beta])
+      expect(search.filter()).toBe('All projects')
+      search.type('quota')
+      expect(screen.getByRole('option', { name: /^Quota report,/ })).toBeTruthy()
+      await waitFor(() =>
+        expect(search.request).toHaveBeenCalledWith('search.sessions', {
+          query: 'quota',
+          limit: 20,
+        }),
+      )
+      expect(search.request).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps the filter while its project is listed, whatever else changes', async () => {
+      const search = open([alpha, beta])
+      search.show([
+        { ...beta, name: 'Renamed' },
+        { ...alpha, sessions: [...alpha.sessions, { ...alpha.sessions[0]!, id: 'alpha-2' }] },
+      ])
+      expect(search.filter()).toBe('Alpha')
+      search.type('quota')
+      expect(screen.queryByRole('option', { name: /^Quota report,/ })).toBeNull()
+      await waitFor(() =>
+        expect(search.request).toHaveBeenCalledWith('search.sessions', {
+          query: 'quota',
+          limit: 20,
+          projectPath: alpha.path,
+        }),
+      )
+    })
+
+    it('keeps a filter whose project has not been listed yet', () => {
+      const search = open([])
+      search.show([beta])
+      search.show([alpha, beta])
+      expect(search.filter()).toBe('Alpha')
+      search.show([beta])
+      expect(search.filter()).toBe('All projects')
+    })
+
+    it('keeps a filter chosen after the removal', () => {
+      const search = open([alpha, beta])
+      search.show([beta])
+      fireEvent.click(screen.getByRole('combobox', { name: 'Project' }))
+      fireEvent.click(screen.getByRole('option', { name: 'Beta' }))
+      expect(search.filter()).toBe('Beta')
+      search.show([{ ...beta, sessions: [] }])
+      expect(search.filter()).toBe('Beta')
+    })
+  })
+
+  describe('a page holding only chats that wait for Undo', () => {
+    const library = [
+      {
+        path: 'D:\\repo',
+        name: 'TasteCode',
+        sessions: [
+          { id: 'queued', title: 'Queued for deletion', provider: 'codex' as const, createdAt: 1 },
+          { id: 'kept', title: 'Kept chat', provider: 'codex' as const, createdAt: 2 },
+        ],
+      },
+    ]
+    const hit = (threadId: string, index: number): SessionSearchResult => ({
+      ...RESULT,
+      threadId,
+      threadTitle: threadId === 'kept' ? 'Kept chat' : 'Queued for deletion',
+      turnId: `turn-${threadId}-${index}`,
+    })
+    const hiddenPage = Array.from({ length: 20 }, (_, index) => hit('queued', index))
+    const open = (
+      request: TestRequestResolver,
+      hiddenThreadIds = ['queued'],
+      projects = library,
+    ) => {
+      const props = {
+        transport: new TestTransport(request),
+        hiddenThreadIds,
+        onSelect: vi.fn(),
+        onClose: vi.fn(),
+      }
+      const view = render(<SessionSearch {...props} projects={projects} />)
+      fireEvent.change(screen.getByLabelText('Search every chat'), { target: { value: 'needle' } })
+      return {
+        show: (next: typeof library) => view.rerender(<SessionSearch {...props} projects={next} />),
+      }
+    }
+    const quiet = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 150)))
+
+    it('reads on to the first chat that shows instead of reporting no matches', async () => {
+      let finish!: (page: { results: SessionSearchResult[]; nextCursor: null }) => void
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce({ results: hiddenPage, nextCursor: 'second' })
+        .mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+      open(request)
+
+      await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+      expect(request).toHaveBeenLastCalledWith('search.sessions', {
+        query: 'needle',
+        cursor: 'second',
+        limit: 100,
+      })
+      expect(screen.queryByText('No matches found.')).toBeNull()
+      await act(async () =>
+        finish({ results: [hit('queued', 20), hit('kept', 0)], nextCursor: null }),
+      )
+
+      expect(screen.getAllByRole('option').map((row) => row.getAttribute('aria-label'))).toEqual([
+        'Kept chat, TasteCode, Codex',
+      ])
+      expect(screen.queryByText('No matches found.')).toBeNull()
+      expect(screen.getByText('1 shown')).toBeTruthy()
+      await quiet()
+      expect(request).toHaveBeenCalledTimes(2)
+    })
+
+    it('reports no matches once every page is read and none of it shows', async () => {
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce({ results: hiddenPage, nextCursor: 'second' })
+        .mockResolvedValueOnce({ results: hiddenPage.slice(0, 3), nextCursor: 'third' })
+        .mockResolvedValueOnce({ results: hiddenPage.slice(3, 5), nextCursor: null })
+      open(request)
+
+      expect((await screen.findByText('No matches found.')).getAttribute('role')).toBe('status')
+      expect(request).toHaveBeenCalledTimes(3)
+      expect(screen.queryByRole('button', { name: 'Load more results' })).toBeNull()
+    })
+
+    it('stops at a failed page and at a cursor the server repeats', async () => {
+      const failing = vi
+        .fn()
+        .mockResolvedValueOnce({ results: hiddenPage, nextCursor: 'second' })
+        .mockRejectedValueOnce(new Error('Search is busy'))
+      open(failing)
+      expect((await screen.findByRole('alert')).textContent).toContain('Search is busy')
+      await quiet()
+      expect(failing).toHaveBeenCalledTimes(2)
+      expect(screen.queryByText('No matches found.')).toBeNull()
+      cleanup()
+
+      const repeating = vi.fn().mockResolvedValue({ results: hiddenPage, nextCursor: 'second' })
+      open(repeating)
+      await waitFor(() => expect(repeating).toHaveBeenCalledTimes(2))
+      await quiet()
+      expect(repeating).toHaveBeenCalledTimes(2)
+      expect(screen.queryByText('No matches found.')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Load more results' })).toBeTruthy()
+    })
+
+    it('leaves later pages to the reader when a row already shows', async () => {
+      const mixed = vi
+        .fn()
+        .mockResolvedValue({ results: [...hiddenPage, hit('kept', 0)], nextCursor: 'second' })
+      open(mixed)
+      await screen.findByRole('option', { name: /^Kept chat,/ })
+      await quiet()
+      expect(mixed).toHaveBeenCalledTimes(1)
+      expect(screen.getByText('1+ shown')).toBeTruthy()
+      cleanup()
+
+      // Nothing hidden and nothing found: the plain empty answer, with no further request.
+      const empty = vi.fn().mockResolvedValue({ results: [], nextCursor: null })
+      open(empty, [])
+      await screen.findByText('No matches found.')
+      await quiet()
+      expect(empty).toHaveBeenCalledTimes(1)
+    })
+
+    it('waits for the refresh after another window deletes every shown chat', async () => {
+      const gone = {
+        id: 'gone',
+        title: 'Deleted elsewhere',
+        provider: 'codex' as const,
+        createdAt: 3,
+      }
+      const withGone = [{ ...library[0]!, sessions: [...library[0]!.sessions, gone] }]
+      let finishRefresh:
+        ((page: { results: SessionSearchResult[]; nextCursor: null }) => void) | undefined
+      const request = vi.fn((_method: string, params: unknown) => {
+        // A page read from the old ranking: rows that were never deleted, past the first page.
+        if ((params as { cursor?: string }).cursor)
+          return Promise.resolve({ results: [hit('kept', 1)], nextCursor: 'third' })
+        if (request.mock.calls.length === 1) {
+          const page = Array.from({ length: 20 }, (_, index) => hit('gone', index))
+          return Promise.resolve({ results: page, nextCursor: 'second' })
+        }
+        return new Promise((resolve) => (finishRefresh = resolve))
+      })
+      const search = open(request, [], withGone)
+      expect(await screen.findAllByRole('option', { name: /^Deleted elsewhere,/ })).toHaveLength(20)
+
+      search.show(library)
+      expect(screen.queryAllByRole('option')).toHaveLength(0)
+      await waitFor(() => expect(finishRefresh).toBeDefined())
+      expect(screen.queryAllByRole('option')).toHaveLength(0)
+      expect(request.mock.calls.map(([, params]) => params)).toEqual([
+        { query: 'needle', limit: 20 },
+        { query: 'needle', limit: 20 },
+      ])
+
+      await act(async () => finishRefresh?.({ results: [hit('kept', 0)], nextCursor: null }))
+      expect(screen.getAllByRole('option').map((row) => row.getAttribute('aria-label'))).toEqual([
+        'Kept chat, TasteCode, Codex',
+      ])
+      await quiet()
+      expect(request).toHaveBeenCalledTimes(2)
+    })
+
+    it('reads a page once when Load more is clicked as reading on starts', async () => {
+      // Click the button in the first commit that shows it, before React runs that commit's
+      // effects: the click and reading on then start from the same render.
+      let clicked = false
+      const observer = new MutationObserver(() => {
+        const more = [...document.querySelectorAll('button')].find(
+          (button) => button.textContent === 'Load more results' && !button.disabled,
+        )
+        if (clicked || !more) return
+        clicked = true
+        more.click()
+      })
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+      try {
+        const request = vi
+          .fn()
+          .mockResolvedValueOnce({ results: hiddenPage, nextCursor: 'second' })
+          .mockReturnValue(new Promise(() => {}))
+        open(request)
+        await waitFor(() => expect(clicked).toBe(true))
+        await quiet()
+        const cursors = request.mock.calls.map(
+          ([, params]) => (params as { cursor?: string }).cursor,
+        )
+        expect(cursors).toEqual([undefined, 'second'])
+        expect(screen.getByRole('button', { name: 'Loading…' })).toBeTruthy()
+      } finally {
+        observer.disconnect()
+      }
+    })
   })
 
   it('contains forward and reverse Tab navigation inside the modal', () => {

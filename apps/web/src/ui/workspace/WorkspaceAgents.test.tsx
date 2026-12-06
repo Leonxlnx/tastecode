@@ -1,11 +1,19 @@
 // @vitest-environment happy-dom
-import { act, cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Item, Subagent, ThreadSubagent } from '@harness/contracts'
 import { TestTransport } from '../../test-transport.js'
 import { ThreadFrameStore } from '../../thread-frame-store.js'
 import { emptyThread } from '../../thread-state.js'
 import { WorkspaceAgents } from './WorkspaceAgents.js'
+
+const detailLoaded = vi.hoisted(() => vi.fn())
+const detailChunk = vi.hoisted(() => ({ ready: Promise.resolve() }))
+vi.mock('./AgentDetail.js', async () => {
+  detailLoaded()
+  await detailChunk.ready
+  return { AgentDetail: () => <button>All subagents</button> }
+})
 
 const listing = vi.hoisted(() => ({ calls: 0 }))
 vi.mock('./agents-list.js', async (importOriginal) => {
@@ -73,6 +81,28 @@ function setup(items: Item[], subagents: ThreadSubagent[] = []) {
 }
 
 describe('WorkspaceAgents', () => {
+  it('keeps detail unloaded until a listed agent opens', async () => {
+    const { frameStore, transport } = setup([])
+    render(<WorkspaceAgents active transport={transport} threadId="t" frameStore={frameStore} />)
+    await screen.findByText('No subagents in this chat yet')
+    await vi.dynamicImportSettled()
+    expect(detailLoaded).not.toHaveBeenCalled()
+    act(() => frameStore.publish({ ...emptyThread, items: [native] }))
+    const row = await screen.findByRole('button', { name: /Explore/ })
+    expect(detailLoaded).not.toHaveBeenCalled()
+    let release!: () => void
+    detailChunk.ready = new Promise((resolve) => (release = resolve))
+    fireEvent.click(row)
+    await vi.waitFor(() => expect(detailLoaded).toHaveBeenCalledOnce())
+    expect(row.isConnected).toBe(true)
+    await act(async () => {
+      release()
+      await import('./AgentDetail.js')
+    })
+    await screen.findByRole('button', { name: 'All subagents' })
+    expect(detailLoaded).toHaveBeenCalledOnce()
+  })
+
   it('says so when a chat has no sub-agents', async () => {
     const { frameStore, transport } = setup([])
     render(<WorkspaceAgents active transport={transport} threadId="t" frameStore={frameStore} />)

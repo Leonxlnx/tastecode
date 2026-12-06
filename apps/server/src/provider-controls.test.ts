@@ -554,6 +554,8 @@ describe('declared provider controls', () => {
         reload: true,
         startOAuth: true,
         cancelOAuth: false,
+        signOut: true,
+        removeInherited: true,
       },
       servers: [],
       loading: true,
@@ -646,6 +648,128 @@ describe('shared control lifetime', () => {
     await readingAccount
     await vi.advanceTimersByTimeAsync(10)
     expect(adapter.dispose).toHaveBeenCalledOnce()
+  })
+
+  it('replaces the process after an MCP change once the reads still running on it are done', async () => {
+    const first = new FakeCodex()
+    const models = deferred<Model[]>()
+    first.listModels.mockReturnValueOnce(models.promise)
+    // A stopped process ends the requests it has not answered.
+    first.dispose.mockImplementation(async () => {
+      models.reject(new Error('Codex control process exited'))
+    })
+    const second = new FakeCodex()
+    const created = [first, second]
+    const createCodex = vi.fn(() => created.shift()!)
+    const { registry, codex } = setup({ createCodex })
+    const reading = codex.listModels!()
+    await flush()
+    expect(first.listModels).toHaveBeenCalledOnce()
+
+    // A Codex MCP server was signed out of while Settings loaded the models.
+    registry.providerMcpChanged('codex', '/project')
+    await flush()
+    expect(first.dispose).not.toHaveBeenCalled()
+    // A read from now on sees the new settings.
+    await codex.account()
+    expect(createCodex).toHaveBeenCalledTimes(2)
+    expect(second.account).toHaveBeenCalledOnce()
+
+    models.resolve([])
+    await expect(reading).resolves.toEqual([])
+    await flush()
+    expect(first.dispose).toHaveBeenCalledOnce()
+  })
+
+  it('stops an unused process at once after an MCP change, and only for Codex', async () => {
+    const { registry, codex, adapters, createCodex } = setup()
+    codex.watch('/project', ['mcp'])
+    await codex.listModels!()
+    registry.providerMcpChanged('claude-code', '/project')
+    await flush()
+    expect(adapters[0]!.dispose).not.toHaveBeenCalled()
+    registry.providerMcpChanged('codex', '/project')
+    await flush()
+    expect(adapters[0]!.dispose).toHaveBeenCalledOnce()
+    await codex.listModels!()
+    expect(createCodex).toHaveBeenCalledTimes(2)
+  })
+
+  it('stops a replaced process whose read never answers after a while', async () => {
+    const first = new FakeCodex()
+    first.listModels.mockReturnValueOnce(new Promise<Model[]>(() => {}))
+    const second = new FakeCodex()
+    const created = [first, second]
+    const createCodex = vi.fn(() => created.shift()!)
+    const { registry, codex } = setup({ createCodex })
+    void codex.listModels!().catch(() => undefined)
+    await flush()
+    expect(first.listModels).toHaveBeenCalledOnce()
+
+    registry.providerMcpChanged('codex', '/project')
+    await vi.advanceTimersByTimeAsync(29_000)
+    expect(first.dispose).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(first.dispose).toHaveBeenCalledOnce()
+    // The fresh process is unaffected.
+    await codex.account()
+    expect(second.account).toHaveBeenCalledOnce()
+    expect(second.dispose).not.toHaveBeenCalled()
+  })
+
+  it('fails a sign-in still starting when an MCP change retires its process, so the next one starts fresh', async () => {
+    const first = new FakeCodex()
+    const started = deferred<{ loginId: string; authUrl: string }>()
+    first.startLogin.mockReturnValueOnce(started.promise)
+    first.dispose.mockImplementation(async () => {
+      started.reject(new Error('Codex control process exited'))
+    })
+    const second = new FakeCodex()
+    const created = [first, second]
+    const createCodex = vi.fn(() => created.shift()!)
+    const { registry, codex } = setup({ createCodex })
+    const signingIn = codex.startLogin!()
+    void signingIn.catch(() => undefined)
+    await flush()
+    expect(first.startLogin).toHaveBeenCalledOnce()
+
+    registry.providerMcpChanged('codex', '/project')
+    // The start answers once the change has been handled.
+    await flush()
+    started.resolve({ loginId: 'login-1', authUrl: 'https://example.test/login' })
+    await expect(signingIn).rejects.toThrow()
+    await flush()
+    expect(first.dispose).toHaveBeenCalledOnce()
+
+    await expect(codex.startLogin!()).resolves.toEqual({
+      loginId: 'login-1',
+      authUrl: 'https://example.test/login',
+    })
+    expect(second.startLogin).toHaveBeenCalledOnce()
+  })
+
+  it('fails a browser sign-in when an MCP change retires its process, so the next one can start', async () => {
+    const { registry, codex, adapters, hooks } = setup()
+    await codex.startLogin!()
+    // The retired process is gone: nothing is left to cancel the login on.
+    adapters[0]!.cancelLogin.mockRejectedValue(new Error('adapter not started'))
+
+    registry.providerMcpChanged('codex', '/project')
+    expect(hooks.onLogin).toHaveBeenCalledExactlyOnceWith('codex', {
+      loginId: 'login-1',
+      success: false,
+      error: 'Codex sign-in stopped because its helper process exited.',
+    })
+    await flush()
+    expect(adapters[0]!.dispose).toHaveBeenCalledOnce()
+
+    await expect(codex.startLogin!()).resolves.toEqual({
+      loginId: 'login-1',
+      authUrl: 'https://example.test/login',
+    })
+    expect(adapters).toHaveLength(2)
+    expect(adapters[1]!.startLogin).toHaveBeenCalledOnce()
+    expect(adapters[0]!.cancelLogin).not.toHaveBeenCalled()
   })
 
   it('reopens after idle cleanup and does not retain one-shot skills or MCP reads', async () => {

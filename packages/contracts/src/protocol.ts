@@ -423,6 +423,19 @@ export const McpServerSchema = z.object({
   auth: McpAuthSchema.optional(),
   /** Older live provider adapters may not report startup state yet. */
   startup: McpStartupStatusSchema.optional(),
+  /**
+   * True: the provider signs in to this server with OAuth, so signing in again
+   * or out applies even when `auth` cannot say whether a sign-in is stored.
+   * False: the sign-in happens somewhere `mcp.startOAuth` cannot start, such
+   * as a claude.ai connector, which is connected on claude.ai.
+   */
+  oauth: z.boolean().optional(),
+  /**
+   * False when the provider cannot remove this inherited server from its own
+   * configuration (a plugin's, an organization's, a connector's). Absent: the
+   * provider's `removeInherited` capability decides.
+   */
+  removable: z.boolean().optional(),
   tools: z.array(McpToolSchema),
   resources: z.array(McpResourceSchema),
   resourceTemplates: z.array(McpResourceTemplateSchema),
@@ -442,6 +455,15 @@ export const McpCapabilitiesSchema = z.object({
    * hidden for this project. Absent means the legacy rule: `add && inventory`.
    */
   hideInherited: z.boolean().optional(),
+  /** `mcp.signOut` clears a server's stored sign-in. Absent means it cannot. */
+  signOut: z.boolean().optional(),
+  /** `mcp.reconnect` restarts one server's connection. Absent means it cannot. */
+  reconnect: z.boolean().optional(),
+  /**
+   * `mcp.removeInherited` removes a server from the provider's own
+   * configuration, for every project. Absent means it cannot.
+   */
+  removeInherited: z.boolean().optional(),
 })
 export type McpCapabilities = z.infer<typeof McpCapabilitiesSchema>
 
@@ -1397,6 +1419,36 @@ export const methods = {
       projectPath: z.string().min(1),
       serverId: z.string().min(1),
       loginId: z.string().min(1),
+    }),
+    result: z.object({}),
+  },
+  /** Clears the server's stored sign-in in the provider. An `mcp.changed` push follows. */
+  'mcp.signOut': {
+    params: z.object({
+      provider: ProviderIdSchema,
+      projectPath: z.string().min(1),
+      serverId: z.string().min(1),
+    }),
+    result: z.object({}),
+  },
+  /** Restarts the server's connection in the project's running chats. */
+  'mcp.reconnect': {
+    params: z.object({
+      provider: ProviderIdSchema,
+      projectPath: z.string().min(1),
+      serverId: z.string().min(1),
+    }),
+    result: z.object({}),
+  },
+  /**
+   * Removes an inherited server from the provider's own configuration, which
+   * every project and the provider's own tools share.
+   */
+  'mcp.removeInherited': {
+    params: z.object({
+      provider: ProviderIdSchema,
+      projectPath: z.string().min(1),
+      serverId: z.string().min(1),
     }),
     result: z.object({}),
   },

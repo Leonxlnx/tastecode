@@ -113,9 +113,28 @@ export type CodexControlAdapter = Pick<
   on(event: 'skillsChanged' | 'mcpChanged' | 'disconnected', listener: () => void): void
 }
 
+export type McpOAuthResult = {
+  serverId: string
+  loginId: string
+  success: boolean
+  error: string | null
+}
+/** A sign-in the provider runs in a process of its own, for a project without a chat. */
+export type McpOAuthStart = (
+  projectPath: string,
+  serverId: string,
+  launch: ProviderLaunch,
+  onComplete: (result: McpOAuthResult) => void,
+) => Promise<{ loginId: string; authUrl: string; cancel: () => Promise<void> }>
+
 /** Injectable readers keep auth tests independent of installed CLIs and credentials. */
 export type ProviderServices = {
   validateMcpServer?: (server: McpServerConfig) => void
+  /** Clears a server's stored sign-in with the provider's own tool, without a chat. */
+  signOutMcpServer?: (projectPath: string, serverId: string) => Promise<void>
+  /** Removes a server from the provider's own configuration. */
+  removeInheritedMcpServer?: (projectPath: string, serverId: string) => Promise<void>
+  startMcpOAuth?: McpOAuthStart
   account?: (agent?: string) => Promise<Account>
   usageLimitSource?: (launch: ProviderLaunch) => Promise<LimitSource>
   startLogin?: (
@@ -138,6 +157,14 @@ export type ProviderServices = {
 export type ProviderControl = {
   capabilities: ProviderControlCapabilities
   validateMcpServer?: (server: McpServerConfig) => void
+  signOutMcpServer?: (projectPath: string, serverId: string) => Promise<void>
+  removeInheritedMcpServer?: (projectPath: string, serverId: string) => Promise<void>
+  /** Signs in without a chat; `onComplete` reports the end once. */
+  startMcpOAuth?: (
+    projectPath: string,
+    serverId: string,
+    onComplete: (result: McpOAuthResult) => void,
+  ) => Promise<{ loginId: string; authUrl: string }>
   account(agent?: string): Promise<Account>
   /** Absent intent is treated as `visible`, as the contract asks of servers. */
   usageLimitSource(intent?: UsageReadIntent): Promise<ProviderLimitSource>
@@ -239,6 +266,12 @@ type ProcessEntry = {
   closing: boolean
   stopped: boolean
   stopping?: Promise<void> | undefined
+  /** Reads using this process right now. */
+  users: number
+  /** Replaced by a fresh process; stops once its last read is done. */
+  retired: boolean
+  /** Stops a replaced process whose reads take too long. */
+  retiredTimer?: ReturnType<typeof setTimeout> | undefined
 }
 type LoginEntry = {
   loginId?: string
@@ -369,6 +402,9 @@ function failedLimits(provider: ProviderId, failure: LimitFailure): ProviderLimi
   }
 }
 
+/** How long a replaced control process may keep serving the reads still running on it. */
+const RETIRED_PROCESS_STOP_MS = 30_000
+
 /** Failed reads wait 5, 10 and 20 minutes, then every 30 minutes. */
 const LIMIT_RETRY_MIN_MS = 5 * 60_000
 const LIMIT_RETRY_MAX_MS = 30 * 60_000
@@ -438,6 +474,11 @@ const defaultServices = {
       commands: (await loadCodex()).CODEX_COMMANDS.map((command) => ({ ...command })),
       loading: false,
     }),
+    // The app-server neither signs out of a server nor removes one; its CLI does.
+    signOutMcpServer: async (_projectPath, serverId) =>
+      (await loadCodex()).signOutCodexMcpServer(serverId),
+    removeInheritedMcpServer: async (_projectPath, serverId) =>
+      (await loadCodex()).removeCodexMcpServer(serverId),
   },
   opencode: {
     // OpenCode reports these from a running server. A project without a chat
@@ -480,6 +521,15 @@ const defaultServices = {
       (await loadClaude()).claudeLimitSource(claudeLaunch(runtime)),
     startLogin: async (complete) => (await loadClaude()).startClaudeLogin(complete),
     signOut: async () => (await loadClaude()).signOutClaude(),
+    signOutMcpServer: async (projectPath, serverId) =>
+      (await loadClaude()).signOutClaudeMcpServer(projectPath, serverId),
+    removeInheritedMcpServer: async (projectPath, serverId) =>
+      (await loadClaude()).removeClaudeMcpServer(projectPath, serverId),
+    startMcpOAuth: async (projectPath, serverId, { runtime }, onComplete) =>
+      (await loadClaude()).startClaudeProjectMcpSignIn(projectPath, serverId, {
+        ...claudeLaunch(runtime),
+        onComplete,
+      }),
   },
   cursor: {
     // Cursor's --plugin-dir can only add servers.
@@ -580,6 +630,16 @@ const accountServices = new Map<ProviderId, (accountHome: string) => ProviderSer
       startLogin: async (complete) =>
         (await loadClaude()).startClaudeLogin(complete, { accountHome }),
       signOut: async () => (await loadClaude()).signOutClaude({ accountHome }),
+      signOutMcpServer: async (projectPath, serverId) =>
+        (await loadClaude()).signOutClaudeMcpServer(projectPath, serverId, { accountHome }),
+      removeInheritedMcpServer: async (projectPath, serverId) =>
+        (await loadClaude()).removeClaudeMcpServer(projectPath, serverId, { accountHome }),
+      startMcpOAuth: async (projectPath, serverId, { runtime }, onComplete) =>
+        (await loadClaude()).startClaudeProjectMcpSignIn(projectPath, serverId, {
+          ...claudeLaunch(runtime),
+          accountHome,
+          onComplete,
+        }),
     }),
   ],
 ])
@@ -598,6 +658,8 @@ export class ProviderControls {
   readonly #idleMs: number
   readonly #mcpLoadHoldMs: number
   readonly #mcpHolds = new Set<ReturnType<typeof setTimeout>>()
+  /** Sign-ins to MCP servers running in a process of their own, stopped on dispose. */
+  readonly #mcpSignIns = new Set<() => Promise<void>>()
   readonly #loginTtlMs: number
   readonly #loginStartTimeoutMs: number
   readonly #limitCacheMs: number
@@ -678,6 +740,50 @@ export class ProviderControls {
   /** A chat's last server list includes the project servers TasteCode gave it. */
   projectMcpConfigChanged(provider: ProviderId, projectPath: string): void {
     this.#projectInventories.get(provider)?.forgetLiveServers(projectPath)
+  }
+
+  /**
+   * The provider's own MCP configuration or a stored sign-in changed outside a
+   * chat: what the project's list holds is stale. A control process that read
+   * its configuration and tokens when it started (Codex's) is replaced: the next
+   * read starts a fresh one, and reads still running on the old one finish first.
+   */
+  providerMcpChanged(
+    provider: ProviderId,
+    projectPath: string,
+    options?: { removedServerId?: string },
+  ): void {
+    const inventory = this.#projectInventories.get(provider)
+    inventory?.forgetLiveServers(projectPath)
+    inventory?.outdateServers(projectPath, options?.removedServerId)
+    if (!PROVIDER_CAPABILITIES[provider].mcpSettingsReadAtStart || !this.#shared) return
+    const shared = this.#shared
+    this.#shared = undefined
+    // The browser sign-in listens on the retired process, whose events are no
+    // longer heard and which stops once its reads are done: fail it now, as
+    // disposeAll does, so the next sign-in starts on the fresh process. A start
+    // still in flight rejects when it lands.
+    const login = this.#logins.get('codex')
+    if (login) {
+      login.expired = true
+      this.#releaseLogin('codex', login)
+      if (login.loginId !== undefined)
+        this.#emitLogin('codex', {
+          loginId: login.loginId,
+          success: false,
+          error: 'Codex sign-in stopped because its helper process exited.',
+        })
+    }
+    shared.retired = true
+    if (shared.users === 0) void this.#stop(shared).catch(() => undefined)
+    else {
+      // A read that never answers would keep the replaced process alive for good.
+      shared.retiredTimer = setTimeout(
+        () => void this.#stop(shared).catch(() => undefined),
+        RETIRED_PROCESS_STOP_MS,
+      )
+      shared.retiredTimer.unref?.()
+    }
   }
 
   /**
@@ -763,6 +869,8 @@ export class ProviderControls {
     clearTimeout(this.#watchTimer)
     for (const timer of this.#mcpHolds) clearTimeout(timer)
     this.#mcpHolds.clear()
+    const signIns = [...this.#mcpSignIns]
+    this.#mcpSignIns.clear()
     this.#skills.clear()
     this.#mcp.clear()
     for (const inventory of this.#projectInventories.values()) inventory.clear()
@@ -782,6 +890,7 @@ export class ProviderControls {
       const results = await Promise.allSettled([
         ...[...this.#logins].map(([provider, login]) => this.#cancelOwnedLogin(provider, login)),
         ...[...this.#owned].map((entry) => this.#stop(entry)),
+        ...signIns.map((cancel) => cancel()),
       ])
       await Promise.all(this.#authQueues.values())
       // A login loader may have returned its handle during the reset. Its
@@ -868,6 +977,34 @@ export class ProviderControls {
         }),
       watch: (projectPath, targets) => this.#watch(provider, projectPath, targets),
       ...(services.validateMcpServer ? { validateMcpServer: services.validateMcpServer } : {}),
+      ...(services.signOutMcpServer
+        ? {
+            signOutMcpServer: (projectPath: string, serverId: string) =>
+              this.#read(() => services.signOutMcpServer!(projectPath, serverId)),
+          }
+        : {}),
+      ...(services.removeInheritedMcpServer
+        ? {
+            removeInheritedMcpServer: (projectPath: string, serverId: string) =>
+              this.#read(() => services.removeInheritedMcpServer!(projectPath, serverId)),
+          }
+        : {}),
+      ...(services.startMcpOAuth
+        ? {
+            startMcpOAuth: (
+              projectPath: string,
+              serverId: string,
+              onComplete: (result: McpOAuthResult) => void,
+            ) =>
+              this.#startMcpOAuth(
+                provider,
+                services.startMcpOAuth!,
+                projectPath,
+                serverId,
+                onComplete,
+              ),
+          }
+        : {}),
       ...(capabilities.nativeModels
         ? {
             listModels: (agent?: string, read?: ModelListRead) =>
@@ -1522,6 +1659,35 @@ export class ProviderControls {
     return this.#read(() => this.#options.listModels(provider, agent, read))
   }
 
+  /**
+   * The process waits for the browser's redirect, so it is owned until the
+   * sign-in ends or the controls are disposed; a result after that is dropped.
+   */
+  async #startMcpOAuth(
+    provider: ProviderId,
+    start: McpOAuthStart,
+    projectPath: string,
+    serverId: string,
+    onComplete: (result: McpOAuthResult) => void,
+  ): Promise<{ loginId: string; authUrl: string }> {
+    const generation = this.#generation
+    this.#assertOpen(generation)
+    let cancel: (() => Promise<void>) | undefined
+    let ended = false
+    const login = await start(projectPath, serverId, this.#launch(provider), (result) => {
+      ended = true
+      if (cancel) this.#mcpSignIns.delete(cancel)
+      if (!this.#closed && generation === this.#generation) onComplete(result)
+    })
+    cancel = login.cancel
+    if (this.#closed || generation !== this.#generation) {
+      await cancel()
+      this.#assertOpen(generation)
+    }
+    if (!ended) this.#mcpSignIns.add(cancel)
+    return { loginId: login.loginId, authUrl: login.authUrl }
+  }
+
   async #read<T>(operation: () => Promise<T>): Promise<T> {
     const generation = this.#generation
     this.#assertOpen(generation)
@@ -1545,6 +1711,8 @@ export class ProviderControls {
       ready: creating,
       closing: false,
       stopped: false,
+      users: 0,
+      retired: false,
     }
     this.#owned.add(entry)
     entry.ready = creating
@@ -1606,15 +1774,17 @@ export class ProviderControls {
     })
   }
 
-  async #sharedAdapter(): Promise<CodexControlAdapter> {
+  /** The shared process, counted as in use from the moment it is chosen. */
+  async #sharedEntry(): Promise<ProcessEntry> {
     const generation = this.#generation
     this.#assertOpen()
     for (const entry of this.#owned) {
       if (entry.closing) await this.#stop(entry)
     }
     this.#assertOpen(generation)
-    this.#shared ??= this.#newProcess(true)
-    return this.#shared.ready
+    const entry = (this.#shared ??= this.#newProcess(true))
+    entry.users += 1
+    return entry
   }
 
   async #withShared<T>(operation: (adapter: CodexControlAdapter) => Promise<T>): Promise<T> {
@@ -1622,13 +1792,19 @@ export class ProviderControls {
     this.#assertOpen()
     clearTimeout(this.#idleTimer)
     this.#users += 1
+    let entry: ProcessEntry | undefined
     try {
-      const adapter = await this.#sharedAdapter()
+      entry = await this.#sharedEntry()
+      const adapter = await entry.ready
       this.#assertOpen(generation)
       const result = await operation(adapter)
       this.#assertOpen(generation)
       return result
     } finally {
+      if (entry) {
+        entry.users -= 1
+        if (entry.retired && entry.users === 0) void this.#stop(entry).catch(() => undefined)
+      }
       if (generation === this.#generation) {
         this.#users -= 1
         this.#scheduleIdle()
@@ -1685,6 +1861,7 @@ export class ProviderControls {
   }
 
   #stop(entry: ProcessEntry): Promise<void> {
+    clearTimeout(entry.retiredTimer)
     if (entry.stopped) return Promise.resolve()
     if (entry.stopping) return entry.stopping
     entry.closing = true

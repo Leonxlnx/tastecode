@@ -52,6 +52,10 @@ export type PendingSubmission = RecoverableDraft & {
 type BufferedEvent = { seq: number | undefined; event: DomainEvent }
 type QueueState = { items: QueuedTurn[]; canSteer: boolean }
 type HistoryBase = { state: ThreadState; sequence: number | undefined }
+type HistoryReads = {
+  pending: number
+  current?: { owner: symbol; base: HistoryBase; buffer: BufferedEvent[] }
+}
 /** `write` returns whether storage took the drafts. */
 export type DraftStorage = { read(): string | null; write(drafts: string | undefined): boolean }
 /**
@@ -97,8 +101,7 @@ export class ThreadController {
   #storedDrafts: ReadonlyMap<string, ComposerDraft>
   /** A companion value not yet saved together with its drafts. */
   #draftCompanion: DraftCompanion | undefined
-  #histories = new Map<string, Set<BufferedEvent[]>>()
-  #historyOwners = new Map<string, BufferedEvent[]>()
+  #histories = new Map<string, HistoryReads>()
   // Live cursors can cross a gap. Keep the last safe state and cursor together
   // until an authoritative replay succeeds, including across failed reads.
   #historyBases = new Map<string, HistoryBase>()
@@ -247,9 +250,13 @@ export class ThreadController {
   touch(id: string): ThreadState | undefined {
     return touchThreadState(this.#states, id)
   }
+  #releaseHistoryBuffer(id: string): void {
+    const reads = this.#histories.get(id)
+    if (reads) delete reads.current
+  }
   invalidateHistory(id: string): void {
     this.#sequences.delete(id)
-    this.#historyOwners.delete(id)
+    this.#releaseHistoryBuffer(id)
     this.#historyBases.delete(id)
   }
   markHistoriesForRecovery(): void {
@@ -263,7 +270,7 @@ export class ThreadController {
         })
       }
       // A read started before this gap cannot confirm the missing suffix.
-      this.#historyOwners.delete(id)
+      this.#releaseHistoryBuffer(id)
     }
   }
   historyRecoveryIds(): IterableIterator<string> {
@@ -489,7 +496,6 @@ export class ThreadController {
       this.hasPending(id) ||
       this.#deltas.has(id) ||
       this.#histories.has(id) ||
-      this.#historyOwners.has(id) ||
       (this.queue(id)?.items.length ?? 0) > 0 ||
       (state?.approvals.length ?? 0) > 0 ||
       (state?.userInputs.length ?? 0) > 0
@@ -538,7 +544,7 @@ export class ThreadController {
     this.#submissions.delete(id)
     this.#deltas.delete(id)
     this.#backgroundCharacters.delete(id)
-    this.#historyOwners.delete(id)
+    this.#releaseHistoryBuffer(id)
     this.#historyBases.delete(id)
     this.#histories.delete(id)
     this.#queues.delete(id)
@@ -578,8 +584,7 @@ export class ThreadController {
     )
       return
     if (seq === undefined) this.#sequences.delete(id)
-    const buffers = this.#histories.get(id)
-    if (buffers) for (const buffer of buffers) buffer.push({ seq, event })
+    this.#histories.get(id)?.current?.buffer.push({ seq, event })
     if (event.type === 'item.delta') {
       // The per-delta path: one comparison more than a single column needed.
       const visible = id === this.#activeId || id === this.#besideId
@@ -687,7 +692,7 @@ export class ThreadController {
     this.#frame = undefined
     for (const id of this.#deltas.keys()) this.flush(id)
     this.beginRecovery()
-    this.#historyOwners.clear()
+    for (const id of this.#histories.keys()) this.#releaseHistoryBuffer(id)
   }
   async loadHistory(
     id: string,
@@ -702,13 +707,12 @@ export class ThreadController {
     } else if (!this.#historyBases.has(id)) {
       this.#historyBases.set(id, { state: this.snapshot(id) ?? emptyThread, sequence: afterSeq })
     }
-    const base = this.#historyBases.get(id)!
-    afterSeq = base.sequence
-    const buffer: BufferedEvent[] = []
-    const buffers = this.#histories.get(id) ?? new Set()
-    buffers.add(buffer)
-    this.#histories.set(id, buffers)
-    this.#historyOwners.set(id, buffer)
+    const owner = Symbol()
+    const reads: HistoryReads = this.#histories.get(id) ?? { pending: 0 }
+    reads.pending += 1
+    reads.current = { owner, base: this.#historyBases.get(id)!, buffer: [] }
+    afterSeq = reads.current.base.sequence
+    this.#histories.set(id, reads)
     try {
       const { events, running, runningElsewhere, approval, reset, page } =
         await this.transport.request(
@@ -717,7 +721,8 @@ export class ThreadController {
             ? { threadId: id, page: { turnLimit: NEWEST_HISTORY_TURNS } }
             : { threadId: id, afterSeq },
         )
-      if (this.#historyOwners.get(id) !== buffer) return
+      if (reads.current?.owner !== owner) return
+      const { base, buffer } = reads.current
       if (reset) afterSeq = undefined
       const restored = reduceEventLog(reset ? emptyThread : base.state, events, afterSeq)
       // A server without paging answers with the whole history and no page.
@@ -763,9 +768,9 @@ export class ThreadController {
         approval,
       }
     } finally {
-      buffers.delete(buffer)
-      if (buffers.size === 0 && this.#histories.get(id) === buffers) this.#histories.delete(id)
-      if (this.#historyOwners.get(id) === buffer) this.#historyOwners.delete(id)
+      if (reads.current?.owner === owner) delete reads.current
+      reads.pending -= 1
+      if (reads.pending === 0 && this.#histories.get(id) === reads) this.#histories.delete(id)
     }
   }
   /** Load the page above the loaded transcript; callers for one cursor share a read. */

@@ -47,6 +47,8 @@ const PARSE_CONCURRENCY = 8
 const CHECKPOINT_RETENTION_MS = 2 * 24 * 60 * 60 * 1000
 const AUTO_REFRESH_INTERVAL_MS = 60_000
 const HARNESS_USAGE_CACHE_MS = 5_000
+/** Range and account combinations kept warm on the current index. */
+const MAX_USAGE_FIGURES = 64
 /**
  * Local provider archives in scan order. Each adapter owns its CLI home and file layout.
  *
@@ -210,18 +212,6 @@ const accountKey = (provider: ProviderId, accountId: AccountId | undefined) =>
 /** Everything in a usage.history result that is derived from the indexed records. */
 type UsageHistoryFigures = Omit<UsageHistoryResult, 'generatedAt' | 'scan' | 'warnings'>
 
-/**
- * One range's figures and the inputs they came from. Each input is replaced,
- * never mutated, so comparing references tells whether the figures still hold.
- */
-type AggregateMemo = {
-  cache: UsageCache | undefined
-  harness: readonly StoredUsageEvent[]
-  sources: readonly SourceState[]
-  endDate: string
-  figures: UsageHistoryFigures
-}
-
 const emptyTotals = (): UsageHistoryTotals => ({
   uncachedInputTokens: 0,
   cachedInputTokens: 0,
@@ -267,7 +257,8 @@ export class UsageHistoryService {
   #harnessUsageLoadedAt = 0
   #harnessUsageCache: StoredUsageEvent[] | undefined
   /** Pages poll usage.history every 500 ms while a scan runs; most polls change nothing. */
-  readonly #aggregates = new Map<string, AggregateMemo>()
+  readonly #aggregates = new Map<string, UsageHistoryFigures>()
+  #aggregateDate: string | undefined
   #sources: SourceState[] = emptySources()
   #scanWarnings: string[] = []
   #scan: UsageHistoryResult['scan'] = {
@@ -349,7 +340,6 @@ export class UsageHistoryService {
     this.#cache = cache
     this.#cacheSaved = false
     this.#generatedAt = 0
-    this.#cacheLoading = Promise.resolve(cache)
     this.#sources = cache.sources
     this.#scanWarnings = []
     this.#scan = { status: 'idle', filesProcessed: 0, filesTotal: 0 }
@@ -367,14 +357,18 @@ export class UsageHistoryService {
         this.#cacheFile,
         this.#largeCacheLoader,
         this.#lifetime.signal,
-      ).then(({ cache, current }) => {
-        this.#cache = cache
-        this.#cacheSaved = current
-        this.#generatedAt = cache.generatedAt
-        this.#sources = cache.sources
-        this.#scanWarnings = cache.warnings
-        return cache
-      })
+      )
+        .then(({ cache, current }) => {
+          this.#cache = cache
+          this.#cacheSaved = current
+          this.#generatedAt = cache.generatedAt
+          this.#sources = cache.sources
+          this.#scanWarnings = cache.warnings
+          return cache
+        })
+        .finally(() => {
+          this.#cacheLoading = undefined
+        })
     }
     return this.#cacheLoading
   }
@@ -466,6 +460,7 @@ export class UsageHistoryService {
       this.#cache = cache
       this.#sources = cache.sources
       this.#cacheSaved = false
+      this.#aggregates.clear()
     }
     this.#generatedAt = generatedAt
     this.#scanWarnings = cache.warnings
@@ -497,25 +492,18 @@ export class UsageHistoryService {
     const memoKey = account
       ? `${range}\u0000${accountKey(account.provider, account.accountId)}`
       : range
-    let memo = this.#aggregates.get(memoKey)
-    if (
-      !memo ||
-      memo.cache !== this.#cache ||
-      memo.harness !== harness ||
-      memo.sources !== this.#sources ||
-      memo.endDate !== endDate
-    ) {
-      memo = {
-        cache: this.#cache,
-        harness,
-        sources: this.#sources,
-        endDate,
-        figures: this.#figures(range, endDate, harness, account),
-      }
-      this.#aggregates.set(memoKey, memo)
+    if (this.#aggregateDate !== endDate) {
+      this.#aggregates.clear()
+      this.#aggregateDate = endDate
     }
-
-    const { figures } = memo
+    let figures = this.#aggregates.get(memoKey)
+    if (figures) this.#aggregates.delete(memoKey)
+    else figures = this.#figures(range, endDate, harness, account)
+    this.#aggregates.set(memoKey, figures)
+    if (this.#aggregates.size > MAX_USAGE_FIGURES) {
+      const oldest = this.#aggregates.keys().next().value
+      if (oldest !== undefined) this.#aggregates.delete(oldest)
+    }
     const warnings = [...this.#scanWarnings]
     if (figures.totals.unpricedTokens > 0) {
       warnings.push('Some token records use models without a known public API price.')
@@ -775,7 +763,9 @@ export class UsageHistoryService {
 
   #cachedHarnessUsage(now: number): StoredUsageEvent[] {
     if (!this.#harnessUsageCache || now - this.#harnessUsageLoadedAt >= HARNESS_USAGE_CACHE_MS) {
-      this.#harnessUsageCache = this.#harnessUsage()
+      const events = this.#harnessUsage()
+      if (events !== this.#harnessUsageCache) this.#aggregates.clear()
+      this.#harnessUsageCache = events
       this.#harnessUsageLoadedAt = now
     }
     return this.#harnessUsageCache
@@ -1298,19 +1288,27 @@ function harnessUsageRecords(
 ): AttributedUsageRecord[] {
   const records: AttributedUsageRecord[] = []
   const previous = new Map<string, TokenCounts>()
-  // A provider can report a session's tokens and its cost in separate events. Where
-  // it reports the cost, pricing the tokens as well would count the session twice.
+  // A provider can report a session's running cost apart from its tokens, as ACP does.
+  // Where it does, pricing the tokens as well would count the session twice. A cost
+  // reported with one response covers only that response, and $0 is a reported cost.
   const costReported = new Set<string>()
   for (const event of events) {
-    if ((event.usage.costUsd ?? 0) > 0) costReported.add(`${event.provider}:${event.threadId}`)
+    if (event.usage.cumulative && event.usage.costUsd !== undefined)
+      costReported.add(`${event.provider}:${event.threadId}`)
   }
 
   for (const event of events) {
     const account = event.accountId ?? DEFAULT_ACCOUNT_ID
     if (richerLocalAccounts.get(event.provider)?.has(account)) continue
     const sessionKey = `${event.provider}:${event.threadId}`
-    const current = usageTokenCounts(event.usage)
     const prior = previous.get(sessionKey)
+    const counted = usageTokenCounts(event.usage)
+    // A running total without a cost leaves the cost where it was; read as $0, the next
+    // cost would look like a fresh start and count the earlier spend again.
+    const current =
+      event.usage.cumulative && event.usage.costUsd === undefined && prior
+        ? { ...counted, providerReportedCostUsd: prior.providerReportedCostUsd }
+        : counted
     // Counters that went back restarted: the whole sample is a fresh start, as
     // in the Codex rollout reader. Subtracting counter by counter would mix
     // the old run's counters with the new one's.
@@ -1339,7 +1337,8 @@ function harnessUsageRecords(
       sessionId: event.threadId,
       longContext: inputForThreshold > longContextThreshold(model),
       tokens,
-      ...(costReported.has(sessionKey) && tokens.providerReportedCostUsd <= 0
+      ...((costReported.has(sessionKey) || event.usage.costUsd !== undefined) &&
+      tokens.providerReportedCostUsd <= 0
         ? { costReportedElsewhere: true }
         : {}),
     })

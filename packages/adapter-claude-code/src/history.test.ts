@@ -65,6 +65,14 @@ async function fixture(rows: unknown[], id = SESSION) {
   return { configDir, project, file, source }
 }
 
+/**
+ * Resolves once the parked fixture worker runs. A fixed wait raced the read's transcript check:
+ * a dispose that came first rejected with "closed" instead of stopping a worker.
+ */
+async function workerParked(locator: string) {
+  await vi.waitFor(() => stat(`${locator}.parked`), { timeout: 4_000, interval: 10 })
+}
+
 function items(events: DomainEvent[]) {
   return events.flatMap((event) => (event.type === 'item.completed' ? [event.item] : []))
 }
@@ -610,7 +618,7 @@ describe('Claude Code saved history', { timeout: 20_000 }, () => {
   it('reads a prompt sent with a file back as its words and the file', async () => {
     // What claudeUserMessage sends for a prompt with an image and another file.
     const notes = path.join(os.tmpdir(), 'claude workspace', 'notes "v2".txt')
-    const sent = claudeUserMessage('Describe these.', [notes]).message.content
+    const sent = (await claudeUserMessage('Describe these.', [notes])).message.content
     const f = await fixture([
       row('u1', 'user', [
         ...(sent as unknown[]),
@@ -1117,7 +1125,7 @@ describe('Claude Code saved history', { timeout: 20_000 }, () => {
       'Transcript could not be read',
     )
     const stopped = source.read({ ...session, title: 'running' })
-    await new Promise((resolve) => setTimeout(resolve, 100))
+    await workerParked(f.file)
     source.dispose?.()
     await expect(stopped).rejects.toThrow('stopped')
     // A transcript under the size is read here, as before.
@@ -1168,7 +1176,7 @@ describe('Claude Code saved history', { timeout: 20_000 }, () => {
       readWorker: { fromBytes: 0, url },
     })
     const running = parked.read({ ...session, title: 'running' })
-    await new Promise((resolve) => setTimeout(resolve, 200))
+    await workerParked(f.file)
     let stopped = false
     void running.catch(() => (stopped = true))
     await parked.dispose?.()

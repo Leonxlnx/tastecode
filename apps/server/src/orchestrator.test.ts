@@ -11,6 +11,8 @@ import {
   writeFileSync,
 } from 'node:fs'
 import os from 'node:os'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import path from 'node:path'
 import {
   afterAll,
@@ -56,10 +58,12 @@ import { Orchestrator } from './orchestrator.js'
 import { PROVIDER_CAPABILITIES } from './provider-capabilities.js'
 import type {
   CodexControlAdapter,
+  McpOAuthResult,
+  McpOAuthStart,
   ProviderControlsOptions,
   ProviderServices,
 } from './provider-controls.js'
-import { StartupCleanupError } from './provider-session.js'
+import { lostTasksNotice, StartupCleanupError } from './provider-session.js'
 import { REPLY_STYLE_INSTRUCTIONS } from './reply-style.js'
 import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
@@ -114,6 +118,9 @@ class FakeSession implements AgentSession {
   mcpReloadBarrier: Promise<void> | undefined
   mcpReloadError: Error | undefined
   mcpOAuthStarts: Array<{ serverId: string; threadId: string }> = []
+  mcpSignOuts: Array<{ serverId: string; threadId: string }> = []
+  mcpReconnects: Array<{ serverId: string; threadId: string }> = []
+  mcpReconnectError: Error | undefined
   emitMcpOAuth: (result: {
     serverId: string
     loginId: string
@@ -130,6 +137,8 @@ class FakeSession implements AgentSession {
   commandReads: Array<string | undefined> = []
   emitCommandsChanged: () => void = () => {}
   backgroundWork = false
+  emitBackgroundTasksLost: (tasks: readonly string[]) => void = () => {}
+  prepareTurn?: NonNullable<AgentSession['prepareTurn']>
   emitBackgroundWorkChanged: () => void = () => {}
   emitDisconnected: () => void = () => {}
   emitProviderSessionId: (providerSessionId: string) => void = () => {}
@@ -197,6 +206,13 @@ class FakeSession implements AgentSession {
     this.mcpOAuthStarts.push({ serverId, threadId })
     return { loginId: `login-${serverId}`, authUrl: `https://example.com/${serverId}` }
   }
+  async signOutMcpServer(serverId: string, threadId: string): Promise<void> {
+    this.mcpSignOuts.push({ serverId, threadId })
+  }
+  async reconnectMcpServer(serverId: string, threadId: string): Promise<void> {
+    this.mcpReconnects.push({ serverId, threadId })
+    if (this.mcpReconnectError) throw this.mcpReconnectError
+  }
   respondToApproval(): void {}
   respondToUserInput(requestId: string, answers: Record<string, string[]>): void {
     this.userInputs.push({ requestId, answers })
@@ -235,6 +251,10 @@ class FakeSession implements AgentSession {
 
   hasBackgroundWork(): boolean {
     return this.backgroundWork
+  }
+
+  onBackgroundTasksLost(listener: (tasks: readonly string[]) => void): void {
+    this.emitBackgroundTasksLost = listener
   }
 
   onBackgroundWorkChanged(listener: () => void): void {
@@ -283,7 +303,10 @@ const quietServices = {
   antigravity: { listCommands: noCommands, account: signedOut, usageLimitSource: noLimits },
   api: {},
   // Everything else Codex answers comes from its control process: see QuietCodexControl.
-  codex: {},
+  codex: {
+    signOutMcpServer: unavailableInTests('codex mcp logout'),
+    removeInheritedMcpServer: unavailableInTests('codex mcp remove'),
+  },
   opencode: {
     projectInventory: {
       mcpCapabilities: OPENCODE_MCP_CAPABILITIES,
@@ -302,6 +325,9 @@ const quietServices = {
     usageLimitSource: noLimits,
     startLogin: unavailableInTests('Claude Code sign-in'),
     signOut: unavailableInTests('Claude Code sign-out'),
+    signOutMcpServer: unavailableInTests('claude mcp logout'),
+    removeInheritedMcpServer: unavailableInTests('claude mcp remove'),
+    startMcpOAuth: unavailableInTests('Claude Code MCP sign-in'),
   },
   cursor: {
     listCommands: noCommands,
@@ -541,6 +567,127 @@ function harness(
     resumeBarriers,
   }
 }
+
+describe('deleted chat path ownership', () => {
+  beforeEach(() => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'harness-chat-lifetime-'))
+    mcpConfigDirectories.push(directory)
+    vi.stubEnv('HARNESS_CONFIG_DIR', directory)
+    vi.stubEnv('HARNESS_DATA_DIR', directory)
+    onTestFinished(() => vi.unstubAllEnvs())
+  })
+
+  it.each([true, false])(
+    'keeps overlapping edit attribution with shared path = %s',
+    async (same) => {
+      const { orchestrator, sessions, store } = harness()
+      const base = mkdtempSync(path.join(os.tmpdir(), 'tc-overlap-'))
+      const take = vi
+        .spyOn(checkpoint, 'takeSnapshot')
+        .mockResolvedValue({ commit: 'start', clean: true })
+      const patch = vi.spyOn(checkpoint, 'patchSince').mockResolvedValue('test diff')
+      try {
+        const parent = await orchestrator.startThread('claude-code', base)
+        const add = store.addThread.bind(store)
+        vi.spyOn(store, 'addThread').mockImplementationOnce((row) =>
+          add({ ...row, ownerThreadId: parent.id, ephemeral: true }),
+        )
+        const child = await orchestrator.startThread('claude-code', base)
+        const parentTurn = await orchestrator.sendTurn(parent.id, 'Write a.txt')
+        const childTurn = await orchestrator.sendTurn(child.id, 'Update file')
+        const write = (session: FakeSession, turnId: string, file: string) =>
+          session.emit({
+            type: 'item.completed',
+            item: {
+              id: file,
+              turnId,
+              type: 'file_change',
+              status: 'completed',
+              path: file,
+              createdAt: 1,
+            },
+          })
+        write(sessions[0]!, parentTurn, 'a.txt')
+        write(sessions[1]!, childTurn, same ? 'a.txt' : 'b.txt')
+        sessions[1]!.emit({ type: 'turn.completed', turnId: childTurn, status: 'completed' })
+        sessions[0]!.emit({ type: 'turn.completed', turnId: parentTurn, status: 'completed' })
+        expect(patch.mock.calls.map((call) => call[2])).toEqual(same ? [] : [['b.txt'], ['a.txt']])
+      } finally {
+        await orchestrator.disposeAll()
+        take.mockRestore()
+        patch.mockRestore()
+        store.close()
+        rmSync(base, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it.each(['chat', 'completed child', 'unfinished child'] as const)(
+    'releases file paths on deletion of the %s',
+    async (kind) => {
+      const { orchestrator, sessions, store } = harness()
+      const paths: WeakRef<Set<unknown>>[] = []
+      try {
+        for (let i = 0; i < 5; i++) {
+          const { id } = await orchestrator.startThread('codex', '/repo')
+          if (kind !== 'chat') {
+            const childId = `owned-child-${i}`
+            store.addThread({
+              id: childId,
+              ownerThreadId: id,
+              projectPath: '/repo',
+              provider: 'codex',
+              title: 'Child',
+              ephemeral: true,
+            })
+            await orchestrator.setThreadApproval(childId, 'ask')
+          }
+          const session = sessions.at(-1)!
+          const turnId = session.id + '-turn'
+          const marker = `owned-${i}-0.txt`
+          const add = Set.prototype.add
+          try {
+            Set.prototype.add = function (value) {
+              if (value === marker) paths.push(new WeakRef(this))
+              return add.call(this, value)
+            }
+            for (let j = 0; j < 100; j++) {
+              const file = `owned-${i}-${j}.txt`
+              session.emit({
+                type: 'item.completed',
+                item: {
+                  id: file,
+                  turnId,
+                  type: 'file_change',
+                  status: 'completed',
+                  path: file,
+                  createdAt: 1,
+                },
+              })
+            }
+          } finally {
+            Set.prototype.add = add
+          }
+          if (kind !== 'unfinished child')
+            session.emit({ type: 'turn.completed', turnId, status: 'completed' })
+          await orchestrator.close(id)
+          store.beginThreadDelete(id)
+          orchestrator.forgetDeletedThread(id)
+        }
+        expect(paths).toHaveLength(5)
+        setFlagsFromString('--expose_gc')
+        const collect = runInNewContext('gc') as () => void
+        setFlagsFromString('--noexpose_gc')
+        await new Promise<void>((resolve) => setImmediate(resolve))
+        collect()
+        expect(paths.reduce((count, ref) => count + (ref.deref()?.size ?? 0), 0)).toBe(0)
+      } finally {
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    },
+  )
+})
 
 describe('queue steering capability lifecycle', () => {
   it.each(['new', 'persisted'] as const)(
@@ -885,6 +1032,104 @@ describe('provider usage changes', () => {
     session?.emitUsageChanged()
 
     expect(usageChanges).toEqual([])
+  })
+})
+
+describe('lost background tasks', () => {
+  const tasks = ['Read notes', 'Run checks']
+  const note = lostTasksNotice(tasks)
+
+  it.each([true, false])(
+    'delivers queued recovery once after a crash (lost work: %s)',
+    async (lost) => {
+      const { orchestrator, sessions, store } = harness()
+      try {
+        const chat = await orchestrator.startThread('codex', '/repo')
+        await orchestrator.submitTurn(chat.id, 'Start')
+        await orchestrator.submitTurn(chat.id, 'Continue')
+        const old = sessions[0]!
+        if (lost) old.emitBackgroundTasksLost(tasks)
+        old.emitDisconnected()
+        await vi.waitFor(() =>
+          expect(sessions[1]?.sent).toEqual([lost ? note + 'Continue' : 'Continue']),
+        )
+        expect(JSON.stringify(store.history(chat.id))).not.toContain('No completion report')
+        const resumed = sessions[1]!
+        resumed.emit({ type: 'turn.completed', turnId: 's2-turn', status: 'completed' })
+        await orchestrator.submitTurn(chat.id, 'Next')
+        expect(resumed.sent.at(-1)).toBe('Next')
+      } finally {
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    },
+  )
+
+  it('includes tasks lost during turn preparation and keeps them through a rejected send', async () => {
+    const { orchestrator, sessions, store } = harness()
+    try {
+      const chat = await orchestrator.startThread('codex', '/repo')
+      const other = await orchestrator.startThread('codex', '/repo')
+      const session = sessions[0]!
+      session.prepareTurn = vi
+        .fn()
+        .mockImplementationOnce(async () => session.emitBackgroundTasksLost(tasks))
+      session.sendError = new Error('Rejected')
+      await expect(orchestrator.sendTurn(chat.id, 'Try')).rejects.toThrow('Rejected')
+      session.sendError = undefined
+      await orchestrator.sendTurn(other.id, 'Elsewhere')
+      await orchestrator.sendTurn(chat.id, 'Retry')
+      expect(sessions[1]!.sent).toEqual(['Elsewhere'])
+      expect(session.sent).toEqual([note + 'Try', note + 'Retry'])
+      expect(
+        store
+          .history(chat.id)
+          .flatMap(({ event }) =>
+            event.type === 'item.completed' && event.item.role === 'user' ? [event.item.text] : [],
+          ),
+      ).toEqual(['Retry'])
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('keeps a final loss reported as an idle runtime is released', async () => {
+    vi.useFakeTimers()
+    const { orchestrator, sessions, store } = harness(undefined, undefined, 8, 1_000)
+    try {
+      const chat = await orchestrator.startThread('codex', '/repo')
+      const session = sessions[0]!
+      const dispose = vi
+        .spyOn(session, 'dispose')
+        .mockImplementationOnce(() => session.emitBackgroundTasksLost(tasks))
+      session.emit({ type: 'turn.completed', turnId: 'old', status: 'completed' })
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(dispose).toHaveBeenCalledOnce()
+      await orchestrator.submitTurn(chat.id, 'Continue')
+      expect(sessions[1]?.sent).toEqual([note + 'Continue'])
+    } finally {
+      vi.useRealTimers()
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('defers recovery for a native slash command', async () => {
+    const { orchestrator, sessions, store } = harness()
+    try {
+      const chat = await orchestrator.startThread('claude-code', '/repo')
+      const session = sessions[0]!
+      session.commands = [{ name: 'compact', description: 'Compact context' }]
+      session.emitBackgroundTasksLost(tasks)
+      const turnId = await orchestrator.sendTurn(chat.id, '/compact')
+      session.emit({ type: 'turn.completed', turnId, status: 'completed' })
+      await orchestrator.sendTurn(chat.id, 'Continue')
+      expect(session.sent).toEqual(['/compact', note + 'Continue'])
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
   })
 })
 
@@ -3076,7 +3321,7 @@ describe('history replay', () => {
   })
 
   describe('older history pages', () => {
-    function appendTurn(store: Store, threadId: string, index: number, done = true): void {
+    function turnEvents(threadId: string, index: number, done = true): DomainEvent[] {
       const turnId = `turn-${index}`
       const reply = {
         id: `reply-${index}`,
@@ -3087,18 +3332,23 @@ describe('history replay', () => {
         text: '',
         createdAt: index,
       }
-      store.append(threadId, {
-        type: 'turn.started',
-        turn: { id: turnId, threadId, status: 'running', createdAt: index },
-      })
-      store.append(threadId, { type: 'item.started', item: reply })
-      store.append(threadId, { type: 'item.delta', turnId, itemId: reply.id, textDelta: 'Hel' })
-      if (!done) return
-      store.append(threadId, {
-        type: 'item.completed',
-        item: { ...reply, status: 'completed', text: 'Hello' },
-      })
-      store.append(threadId, { type: 'turn.completed', turnId, status: 'completed' })
+      const started: DomainEvent[] = [
+        {
+          type: 'turn.started',
+          turn: { id: turnId, threadId, status: 'running', createdAt: index },
+        },
+        { type: 'item.started', item: reply },
+        { type: 'item.delta', turnId, itemId: reply.id, textDelta: 'Hel' },
+      ]
+      if (!done) return started
+      return [
+        ...started,
+        { type: 'item.completed', item: { ...reply, status: 'completed', text: 'Hello' } },
+        { type: 'turn.completed', turnId, status: 'completed' },
+      ]
+    }
+    function appendTurn(store: Store, threadId: string, index: number, done = true): void {
+      for (const event of turnEvents(threadId, index, done)) store.append(threadId, event)
     }
     const turnIds = (events: Array<{ event: DomainEvent }>) =>
       events.flatMap(({ event }) => (event.type === 'turn.started' ? [event.turn.id] : []))
@@ -3197,7 +3447,13 @@ describe('history replay', () => {
         const first = new Store(database)
         const { orchestrator: writer } = harness(undefined, first)
         const thread = await writer.startThread('codex', '/repo')
-        for (let index = 0; index < 150; index += 1) appendTurn(first, thread.id, index)
+        // One commit for the 750 seed rows, as a provider event window is written: on a
+        // Windows runner disk 750 single-row commits alone could outlast the test timeout.
+        first.appendBatchWithSerializedEvents(
+          Array.from({ length: 150 }, (_, index) => turnEvents(thread.id, index)).flatMap(
+            (events) => events.map((event) => ({ threadId: thread.id, event })),
+          ),
+        )
         await writer.disposeAll()
         first.close()
         const raw = new DatabaseSync(database)
@@ -3215,9 +3471,13 @@ describe('history replay', () => {
         const { orchestrator } = harness(undefined, store)
         expect(store.historyIndexed(thread.id)).toBe(false)
         const history = vi.spyOn(store, 'history')
-        await orchestrator.historyPage(thread.id, { turnLimit: 10 })
+        const opened = await orchestrator.historyPage(thread.id, { turnLimit: 10 })
         expect(history).toHaveBeenCalledTimes(1)
         expect(store.historyIndexed(thread.id)).toBe(true)
+        expect(turnIds(opened.events)).toEqual([
+          ...Array.from({ length: 9 }, (_, index) => `turn-${141 + index}`),
+          'elsewhere',
+        ])
 
         appendTurn(store, thread.id, 150)
         history.mockClear()
@@ -4399,9 +4659,12 @@ describe('MCP inventory', () => {
         update: true,
         remove: true,
         reload: false,
-        startOAuth: false,
+        startOAuth: true,
         cancelOAuth: false,
         hideInherited: false,
+        signOut: true,
+        reconnect: true,
+        removeInherited: true,
       },
       servers: sessions[0]!.mcpServers,
       loading: true,
@@ -4493,6 +4756,197 @@ describe('MCP inventory', () => {
       error: null,
     })
     await orchestrator.disposeAll()
+  })
+
+  describe('actions on inherited servers', () => {
+    it("signs out through a project chat and reconnects the project's other chats", async () => {
+      const { orchestrator, sessions, mcpChanges } = harness()
+      try {
+        const first = await orchestrator.startThread('claude-code', '/repo')
+        const second = await orchestrator.startThread('claude-code', '/repo')
+        await orchestrator.startThread('claude-code', '/other')
+
+        await orchestrator.signOutMcpServer('claude-code', '/repo', 'docs')
+
+        expect(sessions[0]!.mcpSignOuts).toEqual([{ serverId: 'docs', threadId: first.id }])
+        expect(sessions[0]!.mcpReconnects).toEqual([])
+        expect(sessions[1]!.mcpSignOuts).toEqual([])
+        expect(sessions[1]!.mcpReconnects).toEqual([{ serverId: 'docs', threadId: second.id }])
+        expect(sessions[2]!.mcpReconnects).toEqual([])
+        expect(mcpChanges).toEqual([{ provider: 'claude-code', projectPath: '/repo' }])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('hands an open chat a server name that starts with a dash as a name', async () => {
+      const { orchestrator, sessions } = harness()
+      try {
+        // A hand-written .mcp.json or config.toml may name a server this way.
+        const first = await orchestrator.startThread('claude-code', '/repo')
+        const second = await orchestrator.startThread('claude-code', '/repo')
+
+        await orchestrator.signOutMcpServer('claude-code', '/repo', '-docs')
+        await orchestrator.reconnectMcpServer('claude-code', '/repo', '-docs')
+
+        expect(sessions[0]!.mcpSignOuts).toEqual([{ serverId: '-docs', threadId: first.id }])
+        expect(sessions[1]!.mcpReconnects).toEqual([
+          { serverId: '-docs', threadId: second.id },
+          { serverId: '-docs', threadId: second.id },
+        ])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it("signs out and removes with the provider's own tool when no chat runs", async () => {
+      const signOutMcpServer = vi.fn(async () => {})
+      const removeInheritedMcpServer = vi.fn(async () => {})
+      const { orchestrator, sessions, mcpChanges, store } = harness(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { 'claude-code': { signOutMcpServer, removeInheritedMcpServer } },
+      )
+      store.addProject('/repo')
+      try {
+        await orchestrator.signOutMcpServer('claude-code', '/repo', 'docs')
+        await orchestrator.removeInheritedMcpServer('claude-code', '/repo', 'docs')
+
+        expect(signOutMcpServer).toHaveBeenCalledWith('/repo', 'docs')
+        expect(removeInheritedMcpServer).toHaveBeenCalledWith('/repo', 'docs')
+        expect(sessions).toEqual([])
+        expect(mcpChanges).toEqual([
+          { provider: 'claude-code', projectPath: '/repo' },
+          { provider: 'claude-code', projectPath: '/repo' },
+        ])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('reconnects every chat of the project and reports a refusal', async () => {
+      const { orchestrator, sessions, mcpChanges } = harness()
+      try {
+        const first = await orchestrator.startThread('claude-code', '/repo')
+        await orchestrator.startThread('claude-code', '/repo')
+        sessions[1]!.mcpReconnectError = new Error('server refused the connection')
+
+        await expect(
+          orchestrator.reconnectMcpServer('claude-code', '/repo', 'docs'),
+        ).rejects.toThrow('server refused the connection')
+        expect(sessions[0]!.mcpReconnects).toEqual([{ serverId: 'docs', threadId: first.id }])
+        expect(sessions[1]!.mcpReconnects).toHaveLength(1)
+        expect(mcpChanges).toEqual([{ provider: 'claude-code', projectPath: '/repo' }])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('signs in without a chat through the provider and refreshes the project when it ends', async () => {
+      let complete: ((result: McpOAuthResult) => void) | undefined
+      const startMcpOAuth = vi.fn<McpOAuthStart>(async (_projectPath, _serverId, _launch, done) => {
+        complete = done
+        return {
+          loginId: 'login-1',
+          authUrl: 'https://auth.example.test/authorize',
+          cancel: async () => {},
+        }
+      })
+      const { orchestrator, mcpChanges } = harness(undefined, undefined, undefined, undefined, {
+        'claude-code': { startMcpOAuth },
+      })
+      try {
+        await expect(orchestrator.startMcpOAuth('claude-code', '/repo', 'docs')).resolves.toEqual({
+          loginId: 'login-1',
+          authUrl: 'https://auth.example.test/authorize',
+        })
+        expect(startMcpOAuth).toHaveBeenCalledWith('/repo', 'docs', {}, expect.any(Function))
+        expect(mcpChanges).toEqual([])
+
+        complete!({ serverId: 'docs', loginId: 'login-1', success: true, error: null })
+        await vi.waitFor(() =>
+          expect(mcpChanges).toEqual([{ provider: 'claude-code', projectPath: '/repo' }]),
+        )
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it("reloads Codex's chats after removing a server from its own settings", async () => {
+      const removeInheritedMcpServer = vi.fn(async () => {})
+      const { orchestrator, sessions, mcpChanges } = harness(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { codex: { removeInheritedMcpServer } },
+      )
+      try {
+        const thread = await orchestrator.startThread('codex', '/repo')
+
+        await orchestrator.removeInheritedMcpServer('codex', '/repo', 'docs')
+
+        expect(removeInheritedMcpServer).toHaveBeenCalledWith('/repo', 'docs')
+        expect(sessions[0]!.mcpReloads).toEqual([
+          { threadId: thread.id, servers: [], credentials: {} },
+        ])
+        expect(mcpChanges).toEqual([{ provider: 'codex', projectPath: '/repo' }])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it("passes a provider's MCP command only a server name and a project's folder", async () => {
+      const signOutMcpServer = vi.fn(async () => {})
+      const removeInheritedMcpServer = vi.fn(async () => {})
+      const { orchestrator, store } = harness(undefined, undefined, undefined, undefined, {
+        codex: { signOutMcpServer, removeInheritedMcpServer },
+        'claude-code': { signOutMcpServer, removeInheritedMcpServer },
+      })
+      store.addProject('/repo')
+      try {
+        // Read as an option of `codex mcp logout` / `claude mcp remove`, not as a name.
+        for (const provider of ['codex', 'claude-code'] as const) {
+          await expect(orchestrator.signOutMcpServer(provider, '/repo', '--help')).rejects.toThrow(
+            'is not an MCP server name',
+          )
+          await expect(
+            orchestrator.removeInheritedMcpServer(provider, '/repo', '-s'),
+          ).rejects.toThrow('is not an MCP server name')
+          // The command runs in this folder; one that is no project is refused.
+          await expect(orchestrator.signOutMcpServer(provider, '/gone', 'docs')).rejects.toThrow(
+            'project is not registered',
+          )
+          await expect(
+            orchestrator.removeInheritedMcpServer(provider, '/gone', 'docs'),
+          ).rejects.toThrow('project is not registered')
+        }
+        expect(signOutMcpServer).not.toHaveBeenCalled()
+        expect(removeInheritedMcpServer).not.toHaveBeenCalled()
+
+        // A name with a dash inside is an ordinary name.
+        await orchestrator.signOutMcpServer('codex', '/repo', 'my-docs')
+        expect(signOutMcpServer).toHaveBeenCalledWith('/repo', 'my-docs')
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('refuses a provider without the action', async () => {
+      const { orchestrator } = harness()
+      try {
+        await expect(
+          orchestrator.removeInheritedMcpServer('grok', '/repo', 'docs'),
+        ).rejects.toThrow('cannot remove an MCP server from its own settings')
+        await expect(orchestrator.signOutMcpServer('grok', '/repo', 'docs')).rejects.toThrow(
+          'cannot sign out of an MCP server',
+        )
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
   })
 
   it('removes an evicted runtime from the project MCP index', async () => {
@@ -4947,6 +5401,33 @@ describe('several sessions at once', () => {
     await expect(later).resolves.toMatchObject({ queued: true })
   })
 
+  it('leaves alone a turn that a prompt sent after the Stop started', async () => {
+    const { sessions, orchestrator } = harness()
+    const thread = await orchestrator.startThread('codex', '/repo')
+    const session = sessions[0]!
+    session.turnIds = ['t1', 't2', 't3']
+    await orchestrator.submitTurn(thread.id, 'running')
+    let prepared!: () => void
+    const preparing = new Promise<void>((resolve) => (prepared = resolve))
+    const onItsWay = orchestrator.trackSubmission(thread.id, async () => {
+      await preparing
+      return orchestrator.submitTurn(thread.id, 'on its way')
+    })
+
+    const stopping = orchestrator.interrupt(thread.id)
+    // The stopped turn ends by itself, and the user sends a new prompt after the click.
+    session.emit({ type: 'turn.completed', turnId: 't1', status: 'completed' })
+    await expect(orchestrator.submitTurn(thread.id, 'after the Stop')).resolves.toMatchObject({
+      queued: false,
+    })
+    prepared()
+    await expect(onItsWay).resolves.toMatchObject({ queued: true })
+    await expect(stopping).resolves.toBeUndefined()
+
+    expect(session.interrupted).toBe(false)
+    expect(orchestrator.isTurnRunning(thread.id)).toBe(true)
+  })
+
   it('starts no queued prompt while a Stop waits for a prompt on its way', async () => {
     const { sessions, orchestrator } = harness()
     const thread = await orchestrator.startThread('codex', '/repo')
@@ -4994,6 +5475,32 @@ describe('several sessions at once', () => {
       await new Promise((resolve) => setTimeout(resolve, 10))
       return { ...context, thread, session, queuedId: queued.queuedTurn.id }
     }
+
+    it('can be sent one by one where the agent cannot steer, and say so to clients', async () => {
+      const context = harness()
+      const { sessions, orchestrator, sessionCapabilities, queueStates } = context
+      sessionCapabilities.push({ ...CAPABILITIES, steer: false })
+      const thread = await orchestrator.startThread('grok', '/repo')
+      const session = sessions[0]!
+      session.turnIds = ['t1', 't2']
+      await orchestrator.submitTurn(thread.id, 'running')
+      const queued = await orchestrator.submitTurn(thread.id, 'held')
+      if (!queued.queued) throw new Error('expected the prompt to queue')
+      expect(orchestrator.queue(thread.id).canSteer).toBe(false)
+
+      await orchestrator.interrupt(thread.id)
+      queueStates.length = 0
+      session.emit({ type: 'turn.completed', turnId: 't1', status: 'interrupted' })
+      await new Promise((resolve) => setTimeout(resolve, 10))
+
+      expect(orchestrator.queue(thread.id).canSteer).toBe(true)
+      expect(queueStates.at(-1)).toMatchObject({ threadId: thread.id, canSteer: true })
+      await orchestrator.steerQueuedTurn(thread.id, queued.queuedTurn.id)
+      await vi.waitFor(() => expect(session.sent).toEqual(['running', 'held']))
+      // A turn runs again, which the agent cannot steer.
+      expect(orchestrator.queue(thread.id).canSteer).toBe(false)
+      await orchestrator.disposeAll()
+    })
 
     it('stay queued when the stopped turn ends', async () => {
       const { orchestrator, thread, session } = await stoppedWithQueue()
@@ -5851,6 +6358,27 @@ describe('several sessions at once', () => {
         await stopping
         await new Promise((resolve) => setTimeout(resolve, 20))
         expect(sessions).toHaveLength(1)
+      } finally {
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    })
+
+    it('lets only one of two moves go that both came during an access mode change', async () => {
+      const { orchestrator, store, open } = resumingChat(1)
+      try {
+        const changing = orchestrator.setThreadApproval('persisted-thread', 'ask')
+        const first = orchestrator.changeProvider('persisted-thread', { provider: 'grok' })
+        const second = orchestrator.changeProvider('persisted-thread', { provider: 'grok' })
+        open[0]!()
+        await changing.catch(() => undefined)
+        const [moved, refused] = await Promise.allSettled([first, second])
+
+        expect(moved).toMatchObject({ status: 'fulfilled', value: { provider: 'grok' } })
+        expect(refused).toMatchObject({ status: 'rejected' })
+        expect((refused as PromiseRejectedResult).reason.message).toMatch(
+          'already moving to another provider',
+        )
       } finally {
         await orchestrator.disposeAll()
         store.close()
@@ -8648,6 +9176,231 @@ function text(entries: Array<{ event: DomainEvent }>): Array<string | undefined>
     .filter((entry) => entry.event.type === 'item.completed')
     .map((entry) => (entry.event.type === 'item.completed' ? entry.event.item.text : undefined))
 }
+
+describe('retiring operation guards', () => {
+  beforeEach(() => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'harness-chat-lifetime-'))
+    mcpConfigDirectories.push(directory)
+    vi.stubEnv('HARNESS_CONFIG_DIR', directory)
+    vi.stubEnv('HARNESS_DATA_DIR', directory)
+    onTestFinished(() => vi.unstubAllEnvs())
+  })
+
+  // Observe only collections written by the synchronous part of the operation.
+  // Keeping the collection alive lets us count its keys after the work settles.
+  function guardsFor(key: string, operation: () => void) {
+    const guards = new Set<Map<unknown, unknown> | Set<unknown>>()
+    const set = Map.prototype.set
+    const add = Set.prototype.add
+    Map.prototype.set = function (id, value) {
+      if (
+        id === key &&
+        (typeof value === 'number' ||
+          typeof value === 'symbol' ||
+          (value != null && typeof value === 'object' && 'cancelled' in value))
+      )
+        guards.add(this)
+      return set.call(this, id, value)
+    }
+    Set.prototype.add = function (id) {
+      if (id === key) add.call(guards, this)
+      return add.call(this, id)
+    }
+    try {
+      operation()
+    } finally {
+      Map.prototype.set = set
+      Set.prototype.add = add
+    }
+    return [...guards]
+  }
+
+  it('releases removed project keys and keeps the replacement start valid', async () => {
+    const { orchestrator, store, startBarriers, startedIn, sessions } = harness()
+    const folder = path.resolve('retired-guard-project')
+    let finish!: () => void
+    startBarriers.push(new Promise<void>((resolve) => (finish = resolve)))
+    try {
+      store.addProject(folder)
+      let pending!: Promise<unknown>
+      const starts = guardsFor(folder, () => {
+        pending = orchestrator.startThread('codex', folder)
+      })
+      const rejected = expect(pending).rejects.toThrow(/cancelled/)
+      await vi.waitFor(() => expect(startedIn).toHaveLength(1))
+      const removals = guardsFor(folder, () => orchestrator.forgetProject(folder))
+      store.removeProject(folder)
+      store.addProject(folder)
+      const newer = await orchestrator.startThread('codex', folder)
+      finish()
+      await rejected
+      expect(orchestrator.isRunning(newer.id)).toBe(true)
+      expect(sessions.map((session) => session.disposed)).toEqual([false, true])
+      // A project removed without any open start needs no generation at all.
+      const folders = Array.from({ length: 32 }, (_, i) => path.resolve(`removed-folder-${i}`))
+      const unused = guardsFor(folders[0]!, () => {
+        for (const project of folders) orchestrator.forgetProject(project)
+      })
+      expect({
+        closed: [...new Set([...starts, ...removals])].filter((map) => map.has(folder)).length,
+        unused: folders.filter((project) => unused.some((map) => map.has(project))).length,
+      }).toEqual({ closed: 0, unused: 0 })
+    } finally {
+      finish()
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('releases discard and detach guards while a late Side chat event stays out', async () => {
+    const { orchestrator, store, sessions, sideReceived, received } = harness()
+    try {
+      const parent = await orchestrator.startThread('codex', '/repo')
+      store.append(parent.id, userMessage('parent-user', 'Explain this failure.', 'parent-turn'))
+      const side = await orchestrator.startSideThread(parent.id)
+      const session = sessions[1]!
+      session.release = () => {}
+      const sending = orchestrator.sendTurn(side.id, 'pending side prompt')
+      const rejected = expect(sending).rejects.toThrow(
+        'Side chat was closed while its turn was starting.',
+      )
+      await vi.waitFor(() => expect(session.sent).toHaveLength(1))
+      let closing!: Promise<void>
+      const guards = guardsFor(side.id, () => {
+        closing = orchestrator.closeSideThread(side.id)
+      })
+      await closing
+      session.emit(message('late answer', 'gone'))
+      session.release?.()
+      await rejected
+      expect(store.history(side.id)).toEqual([])
+      expect(
+        [...received, ...sideReceived].some(
+          ({ event }) => event.type === 'item.completed' && event.item.text === 'late answer',
+        ),
+      ).toBe(false)
+      expect(guards.filter((guard) => guard.has(side.id))).toHaveLength(0)
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('keeps a closing Side chat fenced until its pending Undo settles', async () => {
+    const { orchestrator, store, sessions, sideReceived, received } = harness()
+    const review = await import('./diff-review.js')
+    let finish!: () => void
+    const reversing = vi
+      .spyOn(review, 'reverseUnifiedDiff')
+      .mockImplementation(() => new Promise<void>((resolve) => (finish = resolve)))
+    try {
+      const parent = await orchestrator.startThread('codex', '/repo')
+      store.append(parent.id, userMessage('parent-user', 'Explain this failure.', 'parent-turn'))
+      const side = await orchestrator.startSideThread(parent.id)
+      sessions[1]!.emit({ type: 'diff.updated', turnId: 'side-turn', diff: 'side diff' })
+      const undo = orchestrator.undoTurnChanges(side.id, 'side-turn', 'side diff')
+      await vi.waitFor(() => expect(reversing).toHaveBeenCalledOnce())
+      let closing!: Promise<void>
+      const guards = guardsFor(side.id, () => {
+        closing = orchestrator.closeSideThread(side.id)
+      })
+      await closing
+      expect(guards.some((guard) => guard.has(side.id))).toBe(true)
+      finish()
+      await undo
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(store.history(side.id)).toEqual([])
+      expect(
+        [...received, ...sideReceived].some(
+          ({ event }) => event.type === 'diff.updated' && event.diff === '',
+        ),
+      ).toBe(false)
+      expect(guards.filter((guard) => guard.has(side.id))).toHaveLength(0)
+    } finally {
+      finish?.()
+      reversing.mockRestore()
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('releases stopped resume generations after the late provider has been stopped', async () => {
+    const { orchestrator, store, resumedIds, resumeBarriers, sessions } = harness()
+    const id = 'retired-resume'
+    let finish!: () => void
+    resumeBarriers.push(new Promise<void>((resolve) => (finish = resolve)))
+    try {
+      store.addProject('/repo')
+      store.addThread({ id, projectPath: '/repo', provider: 'codex', title: 'Resume' })
+      let prompt!: Promise<unknown>
+      const reads = guardsFor(id, () => {
+        prompt = orchestrator.submitTurn(id, 'resume')
+      })
+      const cancelled = expect(prompt).rejects.toThrow('turn cancelled while resuming')
+      await vi.waitFor(() => expect(resumedIds).toEqual([id]))
+      let stopping!: Promise<void>
+      const stops = guardsFor(id, () => {
+        stopping = orchestrator.interrupt(id)
+      })
+      await stopping
+      await cancelled
+      await orchestrator.close(id)
+      store.beginThreadDelete(id)
+      orchestrator.forgetDeletedThread(id)
+      finish()
+      await vi.waitFor(() => expect(sessions[0]?.disposed).toBe(true))
+      expect(sessions[0]?.sent).toEqual([])
+      expect([...new Set([...reads, ...stops])].filter((guard) => guard.has(id))).toHaveLength(0)
+    } finally {
+      finish()
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('leaves no Stop counter when the chat was already deleted', async () => {
+    const { orchestrator, store } = harness()
+    const id = 'deleted-before-stop'
+    try {
+      store.addProject('/repo')
+      store.addThread({ id, projectPath: '/repo', provider: 'codex', title: 'Gone' })
+      store.beginThreadDelete(id)
+      orchestrator.forgetDeletedThread(id)
+      let stopped!: Promise<void>
+      const guards = guardsFor(id, () => {
+        stopped = orchestrator.interrupt(id)
+      })
+      await stopped
+      expect(guards.filter((guard) => guard.has(id))).toHaveLength(0)
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('releases the fallback title latch after deleting the chat', async () => {
+    const { orchestrator, store } = harness()
+    const id = 'retired-title'
+    try {
+      store.setProviderRoster([])
+      store.addProject('/repo')
+      store.addThread({ id, projectPath: '/repo', provider: 'codex', title: 'Stand-in' })
+      store.setProvisionalTitle(id, 'Stand-in')
+      let title!: Promise<boolean>
+      const guards = guardsFor(id, () => {
+        title = orchestrator.nameUnnamedChat(id)
+      })
+      await expect(title).rejects.toThrow(/available model/)
+      expect(orchestrator.awaitsProviderTitle(id)).toBe(false)
+      store.beginThreadDelete(id)
+      orchestrator.forgetDeletedThread(id)
+      expect(guards.filter((guard) => guard.has(id))).toHaveLength(0)
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+})
 
 describe('overnight race pins', () => {
   it('ignores late events after the task row was deleted', async () => {

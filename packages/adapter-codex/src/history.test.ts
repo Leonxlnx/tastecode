@@ -109,6 +109,34 @@ describe('native Codex history', () => {
     expect(listed.get('user-chat')?.internal).toBeUndefined()
   })
 
+  // Windows compares paths without case; elsewhere another case is another file.
+  it.runIf(process.platform === 'win32')(
+    'takes the index entry of a rollout Codex recorded in another case',
+    async () => {
+      const { root, file, source } = await store([])
+      // A header that cannot be parsed proves the session came from the index.
+      await writeFile(file, 'not a rollout header\n')
+      const db = new DatabaseSync(path.join(root, 'state_5.sqlite'))
+      db.exec(
+        'CREATE TABLE threads (id TEXT, rollout_path TEXT, cwd TEXT, title TEXT, source TEXT, created_at INTEGER, updated_at INTEGER)',
+      )
+      db.prepare('INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+        'user-chat',
+        file.toLowerCase(),
+        '/project',
+        'Fix the build',
+        'vscode',
+        1,
+        3,
+      )
+      db.close()
+
+      expect(await source.list()).toEqual([
+        expect.objectContaining({ id: 'user-chat', title: 'Fix the build' }),
+      ])
+    },
+  )
+
   it('reuses unchanged sessions between listings and rebuilds changed ones', async () => {
     const { root, file, source } = await store([])
     const database = path.join(root, 'state_5.sqlite')

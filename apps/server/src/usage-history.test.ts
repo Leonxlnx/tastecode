@@ -6,10 +6,13 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  truncateSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
 import os from 'node:os'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import path from 'node:path'
 import { readClaudeUsageHistory } from '@harness/adapter-claude-code'
 import {
@@ -726,6 +729,82 @@ describe('local usage history', () => {
     expect(reported.providers[0]!.totals.estimatedCostUsd).toBeCloseTo(0.4 + estimate, 8)
   })
 
+  describe('a cost a provider reports', () => {
+    const at = new Date('2026-08-08T10:00:00.000Z').getTime()
+    const model = 'gpt-5.6-luna'
+    const tokens = (
+      offset: number,
+      extra: { costUsd?: number; provider?: 'acp' | 'grok' } = {},
+    ) => ({
+      threadId: 'chat',
+      provider: extra.provider ?? ('acp' as const),
+      at: at + offset,
+      usage: {
+        inputTokens: 1_000,
+        cachedInputTokens: 200,
+        outputTokens: 100,
+        reasoningTokens: 0,
+        totalTokens: 1_100,
+        model,
+        inputIncludesCached: true,
+        ...(extra.costUsd === undefined ? {} : { costUsd: extra.costUsd }),
+      },
+    })
+    // ACP's session update: a context reading, and the running cost when it has one.
+    const session = (offset: number, costUsd?: number) => ({
+      threadId: 'chat',
+      provider: 'acp' as const,
+      at: at + offset,
+      usage: {
+        inputTokens: 0,
+        cachedInputTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+        totalTokens: 40_000,
+        model,
+        cumulative: true,
+        contextWindow: 200_000,
+        ...(costUsd === undefined ? {} : { costUsd }),
+      },
+    })
+    const history = async (events: StoredUsageEvent[]) => {
+      const root = temporaryDirectory()
+      return settledHistory(
+        usageService({
+          cacheFile: path.join(root, 'cache', 'usage.json'),
+          sourceRoots: {
+            codex: path.join(root, 'missing-codex'),
+            'claude-code': path.join(root, 'missing-claude'),
+          },
+          harnessUsage: () => events,
+          now: () => new Date('2026-08-08T12:00:00.000Z'),
+        }),
+        '7d',
+      )
+    }
+
+    it('keeps the running cost across an update that carries none', async () => {
+      const result = await history([session(0, 0.1), session(1), session(2, 0.15)])
+      expect(result.totals.providerReportedCostUsd).toBeCloseTo(0.15, 8)
+    })
+
+    it('takes a reported $0.00 as the cost, not as a reason to estimate one', async () => {
+      const result = await history([tokens(0), session(1, 0)])
+      expect(result.totals.estimatedCostUsd).toBe(0)
+    })
+
+    it('still estimates a response whose provider reported a cost only for another', async () => {
+      const estimate = (await history([tokens(0, { provider: 'grok' })])).totals.estimatedCostUsd
+      expect(estimate).toBeGreaterThan(0)
+
+      const result = await history([
+        tokens(0, { provider: 'grok', costUsd: 0.25 }),
+        tokens(1, { provider: 'grok' }),
+      ])
+      expect(result.totals.estimatedCostUsd).toBeCloseTo(0.25 + estimate, 8)
+    })
+  })
+
   it('prices public Grok and Gemini models with cache and long-context rates', async () => {
     const root = temporaryDirectory()
     const at = new Date('2026-08-08T10:00:00.000Z').getTime()
@@ -1000,6 +1079,87 @@ describe('local usage history', () => {
     })
     expect(raw.daily.map((day) => day.sessionCount)).toEqual([1, 0, 0, 0, 0, 0, 0, 5])
     expect(raw.totals.providerReportedTokens).toBe(60)
+  })
+
+  it('releases obsolete usage inputs while other range filters stay unopened', async () => {
+    const cacheFile = path.join(temporaryDirectory(), 'usage.json')
+    writeFileSync(cacheFile, '')
+    truncateSync(cacheFile, 5 * 1024 * 1024)
+    let initial!: WeakRef<UsageCache>
+    const inputs: WeakRef<StoredUsageEvent[]>[] = []
+    let now = Date.parse('2026-08-08T12:00:00Z')
+    const service = new UsageHistoryService({
+      cacheFile,
+      now: () => new Date(now),
+      largeCacheLoader: async () => {
+        const cache = cacheFixture(8, [])
+        initial = new WeakRef(cache)
+        return { cache, current: true }
+      },
+      scanRunner: async () => ({ files: [], paths: [], sources: [], warnings: ['changed'] }),
+      harnessUsage: () => {
+        const events: StoredUsageEvent[] = []
+        inputs.push(new WeakRef(events))
+        return events
+      },
+    })
+    for (const range of ['7d', '30d', 'all'] as const) {
+      await service.history(range)
+      await service.waitForRefresh()
+      const current = await service.history(range)
+      expect(await service.history(range)).toEqual(current)
+      now += 5_000
+    }
+
+    await collectGarbage()
+    expect({
+      loadedIndex: Number(initial.deref() !== undefined),
+      eventArrays: inputs.filter((ref) => ref.deref() !== undefined).length,
+    }).toEqual({ loadedIndex: 0, eventArrays: 1 })
+    expect((await service.history('all')).totals.processedTokens).toBe(0)
+  })
+
+  it('releases cold account figures within a single input generation', async () => {
+    const root = temporaryDirectory()
+    const at = Date.parse('2026-08-08T12:00:00Z')
+    const events: StoredUsageEvent[] = Array.from({ length: 96 }, (_, i) => ({
+      at,
+      threadId: `chat-${i}`,
+      provider: 'codex',
+      accountId: `work-${i}`,
+      usage: {
+        inputTokens: i + 1,
+        totalTokens: i + 1,
+        cachedInputTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+      },
+    }))
+    const service = new UsageHistoryService({
+      cacheFile: path.join(root, 'usage.json'),
+      sourceRoots: { codex: root, 'claude-code': root, grok: root, opencode: root },
+      now: () => new Date(at),
+      harnessUsage: () => events,
+      scanRunner: async () => ({ files: [], paths: [], sources: [], warnings: [] }),
+    })
+    await service.startBackgroundRefresh()
+    await service.waitForRefresh()
+    const read = (i: number) =>
+      service.history('7d', false, { provider: 'codex', accountId: `work-${i}` })
+    const frequent = (await read(0)).totals
+    const saved = structuredClone(await read(1))
+    const figures = [new WeakRef(frequent)]
+    for (let i = 1; i < events.length; i++) {
+      const current = await read(i)
+      expect(current.totals.processedTokens).toBe(i + 1)
+      figures.push(new WeakRef(current.totals))
+      if (i % 8 === 0) expect((await read(0)).totals).toBe(frequent)
+    }
+    await collectGarbage()
+    expect(figures.filter((ref) => ref.deref() !== undefined)).toHaveLength(64)
+    expect(figures[1]!.deref()).toBeUndefined()
+    expect(await read(1)).toEqual(saved)
+    service.dispose()
   })
 
   it('reuses computed figures until the index or the Harness events change', async () => {
@@ -1957,6 +2117,19 @@ async function settledHistory(
   await service.history(range, refresh)
   await service.waitForRefresh()
   return service.history(range)
+}
+
+async function collectGarbage(): Promise<void> {
+  // A WeakRef target remains alive through the turn that created or read it.
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  if (globalThis.gc) return globalThis.gc()
+  setFlagsFromString('--expose_gc')
+  try {
+    const collect = runInNewContext('gc') as () => void
+    collect()
+  } finally {
+    setFlagsFromString('--noexpose_gc')
+  }
 }
 
 function temporaryDirectory(): string {

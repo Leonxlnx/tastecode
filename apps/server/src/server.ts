@@ -306,7 +306,12 @@ export function startServer(
   })
 
   reportStartupMilestone('server-store-ready')
-  store.recoverInterruptedThreads()
+  // Chats TasteCode ran a turn in that ended before the history service existed, a restart
+  // first: their saved sessions may still show that turn as under way.
+  const ownTurnsBeforeHistory = new Set<string>(store.recoverInterruptedThreads())
+  let ownTurnEnded = (threadId: string) => {
+    ownTurnsBeforeHistory.add(threadId)
+  }
   reportStartupMilestone('server-recovery-ready')
   let pullRequests: Promise<PullRequestService> | undefined
   const pullRequestService = () =>
@@ -365,6 +370,7 @@ export function startServer(
       if (event.type === 'item.delta') streamQuiet.noteDelta()
       else if (event.type === 'turn.completed') {
         turnEndedInCheckout(threadId)
+        ownTurnEnded(threadId)
         // A stopped or finished turn ends its browser commands and clears the window's bar.
         browserCommands.cancelThread(threadId)
         if (orchestrator.awaitsProviderTitle(threadId)) void nameUnnamedChat(threadId)
@@ -586,12 +592,17 @@ export function startServer(
           }),
           {
             isBusy: (threadId) => orchestrator.isTurnRunning(threadId),
+            worksInBackground: (threadId) => orchestrator.hasBackgroundWork(threadId),
             canImport: () => historySessionStarts === 0,
             changed: (threadIds) => {
               if (!historyClosing) {
                 lifecycleScheduler.changed()
                 push.broadcast('providerHistory.changed', { threadIds })
               }
+            },
+            // An open chat reads what its running session saved since; the others wait.
+            grew: (threadIds) => {
+              if (!historyClosing) push.broadcast('providerHistory.changed', { threadIds })
             },
             log: (message) => console.log(`[history] ${message}`),
             accountHome: (threadId) => {
@@ -606,12 +617,6 @@ export function startServer(
   let providerHistory: Promise<ProviderHistory> | undefined
   /** The same service once it exists, for checks that must not wait for it. */
   let providerHistoryReady: ProviderHistory | undefined
-  /**
-   * Chats this server run started. Their provider sessions began after the
-   * launch, so until a scan links one to its saved session there are no turns
-   * taken outside TasteCode to merge, and a turn need not wait for the scan.
-   */
-  const startedThisRun = new Set<string>()
   const historySchedule = new HistoryRefreshSchedule(async () => {
     if (historyClosing || !providerHistory) return false
     // A timed refresh can read an index for hundreds of milliseconds; not mid-stream.
@@ -669,6 +674,9 @@ export function startServer(
     // before adapter revisions and ownership have been refreshed.
     const initial = service.then(async (history) => {
       providerHistoryReady = history
+      history.ranHere(ownTurnsBeforeHistory)
+      ownTurnsBeforeHistory.clear()
+      ownTurnEnded = (threadId) => history.ranHere([threadId])
       await history.refresh()
       return history
     })
@@ -750,7 +758,12 @@ export function startServer(
     historySchedule.activity()
     // A first scan of a large history took minutes, and a new chat's first
     // message waited for it although it had nothing to merge.
-    if (startedThisRun.has(threadId) && !providerHistoryReady?.hasCopy(threadId)) return
+    if (
+      !providerHistoryReady?.hasCopy(threadId) &&
+      (store.threadMarkedThisRun(threadId, 'started') ||
+        (!threadId.startsWith('external:') && !store.thread(threadId)))
+    )
+      return
     let history: ProviderHistory
     try {
       if (!providerHistory) throw new Error('Provider history is closed')
@@ -1308,6 +1321,24 @@ export function startServer(
       case 'mcp.cancelOAuth': {
         const p = parseParams(method, params)
         return orchestrator.cancelMcpOAuth(p.provider)
+      }
+
+      case 'mcp.signOut': {
+        const p = parseParams(method, params)
+        await orchestrator.signOutMcpServer(p.provider, p.projectPath, p.serverId)
+        return {}
+      }
+
+      case 'mcp.reconnect': {
+        const p = parseParams(method, params)
+        await orchestrator.reconnectMcpServer(p.provider, p.projectPath, p.serverId)
+        return {}
+      }
+
+      case 'mcp.removeInherited': {
+        const p = parseParams(method, params)
+        await orchestrator.removeInheritedMcpServer(p.provider, p.projectPath, p.serverId)
+        return {}
       }
 
       case 'skills.list': {
@@ -1883,7 +1914,7 @@ export function startServer(
           effort: p.effort,
           approval: p.approval,
         })
-        startedThisRun.add(thread.id)
+        store.markThreadThisRun(thread.id, 'started')
         return { threadId: thread.id }
       }
 
@@ -1906,7 +1937,7 @@ export function startServer(
           continueFrom: p.continueFrom,
           isolate: p.isolate,
         })
-        startedThisRun.add(thread.id)
+        store.markThreadThisRun(thread.id, 'started')
         store.setThreadSettings(thread.id, p)
         const earlierChanges = orchestrator.earlierChanges(thread.id)
         return { threadId: thread.id, ...(earlierChanges ? { earlierChanges } : {}) }
@@ -1928,7 +1959,7 @@ export function startServer(
         // not run now: it reads every saved session, and the first turn on
         // the new provider is about to start.
         providerHistoryReady?.forget(p.threadId)
-        startedThisRun.add(p.threadId)
+        store.markThreadThisRun(p.threadId, 'started')
         historySchedule.activity()
         store.setThreadSettings(p.threadId, p)
         announceSettings(p.threadId)

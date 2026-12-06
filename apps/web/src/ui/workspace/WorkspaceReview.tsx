@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CodeView, type CodeViewHandle, type CodeViewReactOptions } from '@pierre/diffs/react'
+import type { CodeViewHandle, CodeViewReactOptions } from '@pierre/diffs/react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import type {
   CheckoutPullRequest,
@@ -38,11 +38,18 @@ import {
   type ReviewTreeRow,
 } from './review-file-tree.js'
 import { useWorkspaceRefresh } from './useWorkspaceRefresh.js'
-import {
-  workspaceDiffFilterCache,
-  workspaceDiffItemId,
-  type WorkspaceDiffFallback,
-} from './workspace-diffs.js'
+import type { WorkspaceDiffFallback } from './workspace-diffs.js'
+
+type ReviewDiff = {
+  data: SessionDiff
+  view: typeof import('./review-diff-view.js') | undefined
+}
+
+/** Git's name for a HEAD on no branch; no branch can be called that. */
+const DETACHED_HEAD = 'HEAD'
+
+/** The diff read in flight, and whether a request arrived while it ran. */
+type DiffRead = { generation: number; again: boolean; done: Promise<void> }
 
 const WORKSPACE_DIFF_CSS = `
   :host {
@@ -127,7 +134,10 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
   // The server does not know a chat's provisional id while its first message
   // creates it; stay in the project checkout until the real id arrives.
   const threadId = props.threadId?.startsWith('pending:') ? undefined : props.threadId
-  const [diff, setDiff] = useState<SessionDiff>()
+  const [loadedDiff, setDiff] = useState<ReviewDiff>()
+  const diff = loadedDiff?.data
+  const view = loadedDiff?.view
+  const CodeView = view?.CodeView
   const [checkout, setCheckout] = useState<CheckoutPullRequestResult>()
   const [filter, setFilter] = useState('')
   const [loading, setLoading] = useState(false)
@@ -144,9 +154,18 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
   const checkoutGeneration = useRef(0)
   const draftGeneration = useRef(0)
   const actionGeneration = useRef(0)
+  const commitBranch = useRef(props.branch)
+  const commitChat = useRef(props.threadId)
+  /** Counts moves to another branch or chat; a commit keeps an edit only if none happened. */
+  const commitPlace = useRef(0)
+  const commitMessageNow = useRef(commitMessage)
+  commitMessageNow.current = commitMessage
+  /** The message holds an edit made while a commit ran; it belongs to that commit's branch and chat. */
+  const keptCommitEdit = useRef(false)
   /** The message is a generated draft nobody edited, so other changes make it stale. */
   const untouchedDraft = useRef(false)
   const diffVersion = useRef<string>(undefined)
+  const diffRead = useRef<DiffRead>(undefined)
   const codeViewRef = useRef<CodeViewHandle<undefined>>(null)
 
   const dropStaleDraft = useCallback(() => {
@@ -161,6 +180,7 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
   const resetActions = useCallback(() => {
     actionGeneration.current += 1
     untouchedDraft.current = false
+    keptCommitEdit.current = false
     dropStaleDraft()
     setComposer(undefined)
     setCommitMessage('')
@@ -170,12 +190,34 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
     setBusy(undefined)
   }, [dropStaleDraft])
 
+  /** An edit made during a commit stays with that commit's branch and chat. */
+  const leaveCommitPlace = useCallback(() => {
+    commitPlace.current += 1
+    // A message nobody submitted yet stays, as it did before.
+    if (!keptCommitEdit.current) return
+    keptCommitEdit.current = false
+    dropStaleDraft()
+    setCommitMessage('')
+  }, [dropStaleDraft])
+
+  const observeCommitBranch = useCallback(
+    (branch: string | undefined) => {
+      if (!branch) return
+      const previous = commitBranch.current
+      commitBranch.current = branch
+      if (!previous || previous === branch) return
+      leaveCommitPlace()
+    },
+    [leaveCommitPlace],
+  )
+
   /** Branch, upstream and pull request. */
   const readCheckout = useCallback(
     async (refresh: boolean) => {
       const projectPath = props.projectPath
       if (!projectPath) return
       const mine = ++checkoutGeneration.current
+      const branchAtRequest = commitBranch.current
       try {
         const result = await props.transport.request('pullRequests.forCheckout', {
           projectPath,
@@ -183,38 +225,68 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
           ...(refresh ? { refresh } : {}),
         })
         if (checkoutGeneration.current !== mine) return
+        // A failed lookup says nothing about the branch; a detached HEAD is a place of its own.
+        if (commitBranch.current === branchAtRequest)
+          observeCommitBranch(
+            result.branch ?? (result.reason === 'detached' ? DETACHED_HEAD : undefined),
+          )
         setCheckout(result)
       } catch {
         // A server without the lookup still commits; it just offers no push.
         if (checkoutGeneration.current === mine) setCheckout(undefined)
       }
     },
-    [props.projectPath, threadId, props.transport],
+    [observeCommitBranch, props.projectPath, threadId, props.transport],
   )
 
-  /** The checkout's uncommitted changes. A quiet read, during a turn, shows no spinner. */
+  /**
+   * The checkout's uncommitted changes. A quiet read, during a turn, shows no spinner.
+   * One read at a time: a request while one runs reads once more after it, since the
+   * running read may have missed the change that caused the request.
+   */
   const readDiff = useCallback(
-    async (quiet = false) => {
-      if (!props.projectPath) return
-      const mine = ++generation.current
+    (quiet = false): Promise<void> => {
+      if (!props.projectPath) return Promise.resolve()
+      const running = diffRead.current
       if (!quiet) setLoading(true)
-      setError(undefined)
-      try {
-        const result = await props.transport.request('workspace.diff', {
-          projectPath: props.projectPath,
-          ...(threadId ? { threadId } : {}),
-        })
-        if (generation.current === mine) {
-          // The version names the changes, so a draft survives a refresh that found the same ones.
-          if (result.version !== diffVersion.current) dropStaleDraft()
-          diffVersion.current = result.version
-          setDiff(result)
-        }
-      } catch (cause) {
-        if (generation.current === mine) setError(messageOf(cause))
-      } finally {
-        if (generation.current === mine) setLoading(false)
+      if (running && running.generation === generation.current) {
+        running.again = true
+        return running.done
       }
+      const projectPath = props.projectPath
+      const read: DiffRead = { generation: 0, again: false, done: Promise.resolve() }
+      const readOnce = async () => {
+        const mine = ++generation.current
+        read.generation = mine
+        read.again = false
+        setError(undefined)
+        try {
+          const result = await props.transport.request('workspace.diff', {
+            projectPath,
+            ...(threadId ? { threadId } : {}),
+          })
+          if (generation.current !== mine) return
+          const view = result.files.length ? await import('./review-diff-view.js') : undefined
+          if (generation.current === mine) {
+            // The version names the changes, so a draft survives a refresh that found the same ones.
+            if (result.version !== diffVersion.current) dropStaleDraft()
+            diffVersion.current = result.version
+            setDiff({ data: result, view })
+          }
+        } catch (cause) {
+          // A queued read answers for this one, as a newer read always has.
+          if (generation.current === mine && !read.again) setError(messageOf(cause))
+        } finally {
+          if (generation.current === mine && !read.again) setLoading(false)
+        }
+      }
+      read.done = (async () => {
+        do await readOnce()
+        while (read.again && generation.current === read.generation)
+        if (diffRead.current === read) diffRead.current = undefined
+      })()
+      diffRead.current = read
+      return read.done
     },
     [dropStaleDraft, props.projectPath, threadId, props.transport],
   )
@@ -290,6 +362,12 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
     const message = commitMessage
     if (!checkoutParams || !message.trim()) return
     const mine = actionGeneration.current
+    // Only a named branch can tell a later checkout from this one; a detached
+    // revision cannot, so an edit made meanwhile is cleared with the submitted message.
+    const branch = commitBranch.current
+    const keepEdit = branch !== undefined && branch !== DETACHED_HEAD
+    const place = commitPlace.current
+    keptCommitEdit.current = false
     void runAction('commit', async () => {
       // Review shows untracked files, so committing what it shows includes them.
       const result = await props.transport.request('workspace.commit', {
@@ -307,7 +385,11 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
       }
       if (actionGeneration.current === mine) {
         untouchedDraft.current = false
-        setCommitMessage('')
+        const keep = keepEdit && commitPlace.current === place
+        // Only text actually kept is marked; an empty box keeps nothing.
+        keptCommitEdit.current =
+          keep && commitMessageNow.current !== message && commitMessageNow.current !== ''
+        setCommitMessage((current) => (keep && current !== message ? current : ''))
         setLastCommitMessage(message)
         setComposer(undefined)
       }
@@ -370,6 +452,7 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
   )
 
   useEffect(() => {
+    commitBranch.current = undefined
     setDiff(undefined)
     setCheckout(undefined)
     diffVersion.current = undefined
@@ -382,6 +465,18 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
       actionGeneration.current += 1
     }
   }, [resetActions, props.projectPath, threadId, refresh])
+
+  useEffect(() => {
+    observeCommitBranch(props.branch)
+  }, [props.projectPath, threadId, props.branch, observeCommitBranch])
+
+  // A starting chat and New chat share the project checkout, and so the reset
+  // above; the chat a commit ran in is told apart by its own id.
+  useEffect(() => {
+    if (commitChat.current === props.threadId) return
+    commitChat.current = props.threadId
+    leaveCommitPlace()
+  }, [props.threadId, leaveCommitPlace])
 
   const refreshAfterChange = useCallback(() => void refresh(), [refresh])
   const followTurn = useCallback(() => readDiff(true), [readDiff])
@@ -413,7 +508,10 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
       diff?.files.filter((file) => !query || file.path.toLocaleLowerCase().includes(query)) ?? []
     )
   }, [diff, filter])
-  const cachedCollection = useMemo(() => diff && workspaceDiffFilterCache(diff.version), [diff])
+  const cachedCollection = useMemo(
+    () => diff && view?.workspaceDiffFilterCache(diff.version),
+    [diff, view],
+  )
   const renderedDiff = useMemo(
     () => cachedCollection?.(matchingFiles) ?? { items: [], fallbacks: [] },
     [cachedCollection, matchingFiles],
@@ -453,14 +551,15 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
         document.getElementById(reviewFileId(file.path))?.scrollIntoView({ block: 'start' })
         return
       }
+      if (!view) return
       codeViewRef.current?.scrollTo({
         type: 'item',
-        id: workspaceDiffItemId(file.path),
+        id: view.workspaceDiffItemId(file.path),
         align: 'start',
         behavior: 'smooth',
       })
     },
-    [fallbackPaths],
+    [fallbackPaths, view],
   )
   const renderFallbacks = useCallback(
     () => <ReviewFallbackFiles fallbacks={renderedDiff.fallbacks} />,
@@ -569,6 +668,8 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
             disabled={busy !== undefined || loading}
             onMessageChange={(message) => {
               untouchedDraft.current = false
+              // Emptying the box ends a kept edit; what is typed next is a new message.
+              if (message === '') keptCommitEdit.current = false
               setCopiedCommit(false)
               setCommitMessage(message)
             }}
@@ -636,7 +737,7 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
         />
       ) : null}
 
-      {diff && diff.files.length > 0 ? (
+      {diff && CodeView && diff.files.length > 0 ? (
         <div className="workspace-review__split">
           {matchingFiles.length === 0 ? (
             <div className="workspace-review__diff">

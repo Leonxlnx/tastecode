@@ -57,6 +57,7 @@ import {
   droppedProjectFolderPaths,
   isDesktop,
   revealPath,
+  openInFileManagerTitle,
 } from '../bridge.js'
 import {
   appHapticsSupported,
@@ -109,10 +110,19 @@ type LazyAccountLimitsModule = { default: AccountLimitsComponent }
 let accountLimitsPromise: Promise<LazyAccountLimitsModule> | undefined
 let resolvedAccountLimits: AccountLimitsComponent | undefined
 const loadAccountLimits = (): Promise<LazyAccountLimitsModule> =>
-  (accountLimitsPromise ??= import('./AccountLimits.js').then((module) => {
-    resolvedAccountLimits = module.AccountLimits
-    return { default: module.AccountLimits }
-  }))
+  (accountLimitsPromise ??= import('./AccountLimits.js').then(
+    (module) => {
+      resolvedAccountLimits = module.AccountLimits
+      return { default: module.AccountLimits }
+    },
+    (cause: unknown) => {
+      accountLimitsPromise = undefined
+      throw cause
+    },
+  ))
+const prepareAccountLimits = () => {
+  if (!accountLimitsPromise) void loadAccountLimits().catch(() => undefined)
+}
 const AccountLimits = lazy(loadAccountLimits)
 
 function AccountLimitsLoading(props: { states: AccountLimitsState[] }) {
@@ -323,9 +333,6 @@ function SidebarComponent(props: {
   const usageRemaining = usageLimit
     ? Math.round(Math.min(100, Math.max(0, 100 - usageLimit.usedPercent)))
     : undefined
-  useEffect(() => {
-    void loadAccountLimits()
-  }, [])
   const slotRef = useRef<HTMLDivElement>(null)
   const railRef = useRef<HTMLElement>(null)
   const resizeHandleRef = useRef<HTMLButtonElement>(null)
@@ -999,6 +1006,7 @@ function SidebarComponent(props: {
               drop="up"
               gap={8}
               label="Account"
+              onTriggerIntent={props.usageStates ? prepareAccountLimits : undefined}
               triggerClassName="account-card__trigger"
               panelClassName="menu--compact menu--settings menu--account"
               panelRole="dialog"
@@ -1529,7 +1537,7 @@ const ProjectRow = memo(function ProjectRow(props: {
                   />
                   {isDesktop ? (
                     <MenuItem
-                      title="Open in Explorer"
+                      title={openInFileManagerTitle()}
                       icon={<FolderOpen size={14} aria-hidden />}
                       onClick={() => {
                         void revealPath(props.project.path)
@@ -2035,7 +2043,7 @@ function SessionRow(props: {
             ) : null}
             {isDesktop ? (
               <MenuItem
-                title="Open in Explorer"
+                title={openInFileManagerTitle()}
                 icon={<FolderOpen size={14} aria-hidden />}
                 onClick={() => {
                   props.onOpenInExplorer()

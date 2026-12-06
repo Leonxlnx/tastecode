@@ -18,6 +18,7 @@ import {
   DESIGN_FOLLOW_UP_NOTICE,
   DESIGN_PHASE_MARKER,
   RESTORE_CONTEXT_NOTICE,
+  withoutLostTasksNotice,
 } from './provider-session.js'
 import { withoutUnreadSubagentResults } from './subagent-broker.js'
 
@@ -63,8 +64,21 @@ export class ProviderHistory {
   #elsewhere = new Map<string, string>()
   /** The turn still running in each such chat, as its local history names it. */
   #openTurns = new Map<string, string>()
+  /**
+   * Chats TasteCode itself ran a turn in, with when it last did and the fingerprint
+   * their session had at the first poll once that turn settled. A provider that saves no
+   * end for a stopped or lost turn (Cursor never saves one; a CLI killed mid-turn) leaves
+   * the session looking like a turn under way. It runs elsewhere once that fingerprint
+   * changes.
+   */
+  #ownTurns = new Map<string, { at: number; fingerprint?: string }>()
   /** Live sessions no listing had, each of which asked for one refresh. */
   #unlistedLive = new Set<string>()
+  /**
+   * A fingerprint change or the end of a run can require a read at the same listed revision.
+   * `grown`: asked for by a run that goes on, whose clients were told to read it.
+   */
+  #liveReads = new Map<string, { retry: boolean; grown?: true }>()
   #polling: Promise<string[]> | undefined
 
   constructor(
@@ -72,8 +86,15 @@ export class ProviderHistory {
     private sources: Source[],
     private hooks: {
       isBusy(threadId: string): boolean
+      /** Whether TasteCode's own agent still works in this chat after its turn ended. */
+      worksInBackground?(threadId: string): boolean
       canImport?(): boolean
       changed(threadIds: string[]): void
+      /**
+       * Chats running elsewhere whose sessions saved more. Nothing is read for them until
+       * a client opens one (a history read loads it) or the run ends.
+       */
+      grew?(threadIds: string[]): void
       log(message: string): void
       accountHome?(threadId: string): string | undefined
     },
@@ -122,8 +143,41 @@ export class ProviderHistory {
   }
 
   /**
+   * TasteCode ran a turn in these chats that has ended: finished, stopped, lost with
+   * its agent, or cut off by a restart. Until their saved sessions change again, a
+   * turn they show as under way is that one, not a turn running in another app.
+   */
+  ranHere(threadIds: Iterable<string>): void {
+    const at = performance.now()
+    for (const threadId of threadIds) {
+      const provider = this.store.thread(threadId)?.provider
+      // Only a provider that reports running sessions can show that turn as under way.
+      if (this.sources.some((source) => source.provider === provider && source.history.live))
+        this.#ownTurns.set(threadId, { at })
+    }
+  }
+
+  /** Whether a session reported as running is still as TasteCode's own last turn left it. */
+  #ownLeftover(threadId: string, fingerprint: string, asked: number): boolean {
+    const own = this.#ownTurns.get(threadId)
+    if (!own) return false
+    // Asked before that turn ended, or so soon after that its stopped process may still be
+    // writing: Cursor reports a stopped turn's end before its process tree is gone.
+    if (asked - own.at < OWN_TURN_SETTLE_MS) return true
+    if (own.fingerprint === undefined) {
+      own.fingerprint = fingerprint
+      return true
+    }
+    if (own.fingerprint === fingerprint) return true
+    // Written since, by something other than TasteCode.
+    this.#ownTurns.delete(threadId)
+    return false
+  }
+
+  /**
    * Asks each source which of its sessions run outside TasteCode now, and reads
-   * the transcripts of those that started, grew or ended since the last poll.
+   * the transcripts of those that started or ended since the last poll. One that
+   * grew is read when it is next loaded, as opening it does.
    * Resolves the chats whose running state or history changed.
    */
   pollLive(): Promise<string[]> {
@@ -136,10 +190,17 @@ export class ProviderHistory {
   async #pollLive(): Promise<string[]> {
     const next = new Map<string, string>()
     let unlisted = false
+    const started = performance.now()
+    const reported = new Set<string>()
+    const unanswered = new Set<ProviderId>()
     await Promise.all(
       this.sources.map(async ({ provider, history }) => {
         if (!history.live) return
-        const sessions = await history.live().catch(() => [])
+        const asked = performance.now()
+        const sessions = await history.live().catch(() => {
+          unanswered.add(provider)
+          return []
+        })
         for (const { id, fingerprint } of sessions) {
           const key = `${provider}:${history.resolveSessionId?.(id) ?? id}`
           const entry = this.#entries.get(key)
@@ -150,20 +211,52 @@ export class ProviderHistory {
             continue
           }
           if (entry.session.internal || !this.store.thread(entry.threadId)) continue
+          reported.add(entry.threadId)
           // TasteCode runs this turn itself; it is no outside run.
-          if (this.hooks.isBusy(entry.threadId)) continue
+          if (
+            this.hooks.isBusy(entry.threadId) ||
+            this.hooks.worksInBackground?.(entry.threadId) === true
+          ) {
+            this.#ownTurns.set(entry.threadId, { at: performance.now() })
+            continue
+          }
+          if (this.#ownLeftover(entry.threadId, fingerprint, asked)) continue
           next.set(entry.threadId, fingerprint)
         }
       }),
     )
     if (this.#closed) return []
+    for (const [threadId, own] of this.#ownTurns) {
+      // Not saved yet: a stopped process may still write the turn within its settle time.
+      if (reported.has(threadId) || started - own.at < OWN_TURN_SETTLE_MS) continue
+      // No session showed that turn for longer than any provider counts one as running.
+      if (own.fingerprint === undefined && started - own.at > OWN_TURN_UNSEEN_MS) {
+        this.#ownTurns.delete(threadId)
+        continue
+      }
+      const entry = this.#byThread.get(threadId)
+      if (entry && unanswered.has(entry.provider)) continue
+      // Its session no longer shows a turn under way, so the next one starts elsewhere.
+      // A chat no listing linked yet is kept: its session could not be matched to it.
+      if (entry || !this.store.thread(threadId)) this.#ownTurns.delete(threadId)
+    }
     const changed = new Set<string>()
     const reread = new Set<string>()
+    const grown: string[] = []
     for (const [threadId, fingerprint] of next) {
       const before = this.#elsewhere.get(threadId)
       if (before === fingerprint) continue
-      if (before === undefined) changed.add(threadId)
-      reread.add(threadId)
+      if (before === undefined) {
+        changed.add(threadId)
+        reread.add(threadId)
+        continue
+      }
+      // Still running: a whole read every few seconds is wasted on a chat nobody has open.
+      this.#liveReads.set(threadId, {
+        retry: this.#liveReads.get(threadId)?.retry ?? false,
+        grown: true,
+      })
+      grown.push(threadId)
     }
     for (const threadId of this.#elsewhere.keys()) {
       if (next.has(threadId)) continue
@@ -173,9 +266,13 @@ export class ProviderHistory {
       this.#openTurns.delete(threadId)
     }
     this.#elsewhere = next
-    for (const threadId of reread) {
-      const entry = this.#byThread.get(threadId)
-      if (entry) entry.loadedRevision = null
+    for (const threadId of reread) this.#liveReads.set(threadId, { retry: false })
+    for (const [threadId, request] of this.#liveReads) {
+      if (!reread.has(threadId) && !request.retry) continue
+      if (!this.#byThread.has(threadId) || !this.store.thread(threadId)) {
+        this.#liveReads.delete(threadId)
+        continue
+      }
       try {
         if (await this.load(threadId)) changed.add(threadId)
       } catch {
@@ -183,6 +280,8 @@ export class ProviderHistory {
       }
     }
     if (unlisted) void this.refresh()
+    const unread = grown.filter((threadId) => !changed.has(threadId))
+    if (unread.length && !this.#closed) this.hooks.grew?.(unread)
     return [...changed]
   }
 
@@ -327,6 +426,8 @@ export class ProviderHistory {
     const entry = this.#byThread.get(threadId)
     if (!entry) return
     this.#byThread.delete(threadId)
+    this.#liveReads.delete(threadId)
+    this.#ownTurns.delete(threadId)
     const key = `${entry.provider}:${entry.session.id}`
     if (this.#entries.get(key)?.threadId === threadId) this.#entries.delete(key)
   }
@@ -443,6 +544,8 @@ export class ProviderHistory {
               },
             })
           }
+          // Nothing listed, so nothing below can import, repair or claim a chat.
+          if (!sessions.length) return
           // Starting a provider and scanning its saved sessions can overlap. Resolve
           // ownership only after the scan, preferring native tasks over imported copies.
           const nativeThreads = this.#sessionThreads(
@@ -455,6 +558,7 @@ export class ProviderHistory {
               .leftProviderSessions(provider)
               .map((id) => history.resolveSessionId?.(id) ?? id),
           )
+          const resolve = (id: string) => history.resolveSessionId?.(id) ?? id
           const changed: string[] = []
           const imported: Imported[] = []
           const repair = new Set<string>()
@@ -537,7 +641,13 @@ export class ProviderHistory {
                 native ?? (previous ? this.store.thread(previous.threadId) : undefined)
               if (existing?.ephemeral) {
                 const internal = { ...session, internal: true }
-                this.store.saveProviderHistory(provider, existing.id, internal)
+                const gone = this.store.linkProviderHistory(
+                  provider,
+                  existing.id,
+                  internal,
+                  resolve,
+                )
+                for (const id of gone) left.add(resolve(id))
                 imported.push({
                   provider,
                   threadId: existing.id,
@@ -582,13 +692,24 @@ export class ProviderHistory {
                 loadedRevision:
                   !repairing && previous?.threadId === threadId ? previous.loadedRevision : null,
               }
-              this.store.saveProviderHistory(provider, threadId, session)
+              // A chat that went on in a new session is linked to that one from now on. The
+              // session it left is skipped from here on, also later in this listing.
+              const gone = this.store.linkProviderHistory(provider, threadId, session, resolve)
+              for (const id of gone) left.add(resolve(id))
               imported.push(entry)
               changed.push(threadId)
               if (repairing) repair.add(threadId)
             }
           })
-          for (const entry of imported) this.#remember(entry)
+          for (const entry of imported) {
+            // The session a chat went on from no longer leads to it, also in live polls.
+            const before = this.#byThread.get(entry.threadId)
+            if (before && before.session.id !== entry.session.id) {
+              const key = `${before.provider}:${before.session.id}`
+              if (this.#entries.get(key) === before) this.#entries.delete(key)
+            }
+            this.#remember(entry)
+          }
           if (changed.length) {
             anyChanged = true
             this.hooks.changed(changed)
@@ -606,6 +727,10 @@ export class ProviderHistory {
     return anyChanged
   }
 
+  #needsRead(entry: Imported): boolean {
+    return entry.loadedRevision !== entry.session.revision || this.#liveReads.has(entry.threadId)
+  }
+
   async load(threadId: string): Promise<boolean> {
     if (this.#closed || this.hooks.isBusy(threadId)) return false
     const pending = this.#reading.get(threadId)
@@ -617,25 +742,34 @@ export class ProviderHistory {
       this.forget(threadId)
       return false
     }
-    if (
-      !entry ||
-      entry.session.internal ||
-      !thread ||
-      entry.loadedRevision === entry.session.revision
-    )
-      return false
+    if (!entry || entry.session.internal || !thread || !this.#needsRead(entry)) return false
     const provider = entry.provider
     const source = this.sources.find((source) => source.provider === provider)
     if (!source) return false
+    let behind = false
     const reading = (async () => {
       let changed = false
-      while (entry && entry.loadedRevision !== entry.session.revision) {
-        const current = entry
+      while (entry && this.#needsRead(entry)) {
+        const current: Imported = entry
+        const request = this.#liveReads.get(threadId)
+        const markLoaded = () => {
+          current.loadedRevision = current.session.revision
+          // A poll may have requested a newer fingerprint while this read was in flight.
+          if (request && this.#liveReads.get(threadId) === request) this.#liveReads.delete(threadId)
+        }
         const seq = this.store.lastSeq(threadId)
         let local = this.store.localHistory(threadId).map(({ event }) => event)
-        const events = await source.history.read(current.session, {
-          localTurnIds: startedTurnIds(local),
-        })
+        const events = await source.history
+          .read(current.session, { localTurnIds: startedTurnIds(local) })
+          .catch((error: unknown) => {
+            if (
+              error instanceof Error &&
+              'code' in error &&
+              error.code === 'INCOMPLETE_PROVIDER_HISTORY'
+            )
+              return undefined
+            throw error
+          })
         if (
           this.#closed ||
           this.hooks.isBusy(threadId) ||
@@ -643,21 +777,36 @@ export class ProviderHistory {
           !this.#byThread.has(threadId)
         )
           return changed
+        // A listing linked the chat to another session while this read ran: the session
+        // read is one the chat left, and its turns are the chat's own already.
+        const linked = this.#byThread.get(threadId)!
+        if (linked.provider !== provider) return changed
+        if (linked.session.id !== current.session.id) {
+          entry = linked
+          continue
+        }
         const duplicateId = `external:${provider}:${current.session.id}`
         if (
           duplicateId !== threadId &&
           (this.hooks.isBusy(duplicateId) || this.store.queuedTurns(duplicateId).length)
         )
           return changed
-        if (events.length === 0) {
-          // An imported chat has no transcript but this copy, so the reader retries.
+        // A poll can join an open started before the fingerprint changed.
+        const pendingLiveRead = this.#liveReads.get(threadId)
+        if (pendingLiveRead) pendingLiveRead.retry = events === undefined
+        if (events === undefined) {
+          // A native chat has local rows, and a successful import has saved rows.
+          // Keep them until a complete read replaces them, even at the same revision.
+          if (duplicateId !== threadId || current.loadedRevision !== null) return changed
+        }
+        if (!events?.length) {
           if (duplicateId === threadId)
             throw new Error('Saved provider chat is unavailable; try again')
           // A native chat keeps its own transcript; the copy only adds turns taken
           // outside TasteCode. A copy that is gone (Codex archived the session and
           // its rollout was deleted) must not keep the chat from opening. This
           // revision is not read again; a changed copy is.
-          current.loadedRevision = current.session.revision
+          markLoaded()
           break
         }
         // A turn that finished during the read is local too; its echo must still be dropped.
@@ -697,7 +846,7 @@ export class ProviderHistory {
           )
         changed =
           this.store.mergeProviderHistory(threadId, current.session.revision, entries) || changed
-        current.loadedRevision = current.session.revision
+        markLoaded()
         if (duplicate) {
           // Only remove a read-only mirror after its real outside turns have been
           // imported successfully. Replies written in the duplicate remain intact.
@@ -705,10 +854,22 @@ export class ProviderHistory {
           this.hooks.changed([threadId, duplicateId])
         }
         entry = this.#byThread.get(threadId)
+        // A run elsewhere can save more during every read slower than the poll gap. The
+        // poll that saw it told the clients, but a read of theirs may have joined this
+        // pass, which can predate that write: they are told again once it is done.
+        if (
+          entry === current &&
+          current.loadedRevision === current.session.revision &&
+          this.#liveReads.get(threadId)?.grown
+        ) {
+          behind = true
+          break
+        }
       }
       return changed
     })().finally(() => {
       this.#reading.delete(threadId)
+      if (behind && !this.#closed) this.hooks.grew?.([threadId])
     })
     this.#reading.set(threadId, reading)
     return reading
@@ -739,6 +900,8 @@ export class ProviderHistory {
 export class ProjectFolders {
   #known = new Map<string, string | undefined>()
   #aliases: Map<string, string[]> | undefined
+  /** Each project's folder by device and file id, read once a folder needs it. */
+  #identities: Map<string, string> | undefined
 
   constructor(private store: Store) {}
 
@@ -759,14 +922,28 @@ export class ProjectFolders {
         }
       }
       const candidates = this.#aliases.get(folderSpelling(folder))
-      const identity = candidates && folderIdentity(folder)
-      if (identity) project = candidates.find((candidate) => folderIdentity(candidate) === identity)
+      const identity = folderIdentity(folder)
+      if (identity && candidates)
+        project = candidates.find((candidate) => folderIdentity(candidate) === identity)
       // A folder that is gone has no identity; then only another spelling of the
       // same path counts, case aside where the file system ignores case.
       else project = candidates?.find((candidate) => folderKey(candidate) === folderKey(folder))
+      // A link or a mount names a project's folder by another path altogether.
+      if (project === undefined && identity) project = this.#byIdentity().get(identity)
     }
     this.#known.set(folder, project)
     return project
+  }
+
+  #byIdentity(): Map<string, string> {
+    if (!this.#identities) {
+      this.#identities = new Map()
+      for (const { path: stored } of this.store.projects()) {
+        const identity = folderIdentity(stored)
+        if (identity && !this.#identities.has(identity)) this.#identities.set(identity, stored)
+      }
+    }
+    return this.#identities
   }
 }
 
@@ -809,13 +986,31 @@ export function folderKey(folder: string, platform = process.platform): string {
 }
 
 /** Same device and file id; a missing folder has none. */
+/**
+ * Identities read lately. Every history refresh (each 15-120 s, per provider) asks again for
+ * the folder of every session that is no project, and a stat of an unreachable network
+ * folder blocks the event loop until it times out.
+ */
+const folderIdentities = new Map<string, { identity: string | undefined; at: number }>()
+const FOLDER_IDENTITY_MS = 60_000
+
 function folderIdentity(folder: string): string | undefined {
+  const now = Date.now()
+  const known = folderIdentities.get(folder)
+  if (known && now - known.at < FOLDER_IDENTITY_MS) return known.identity
+  let identity: string | undefined
   try {
     const stat = statSync(folder, { bigint: true })
-    return stat.ino === 0n ? undefined : `${stat.dev}:${stat.ino}`
+    identity = stat.ino === 0n ? undefined : `${stat.dev}:${stat.ino}`
   } catch {
-    return undefined
+    identity = undefined
   }
+  if (folderIdentities.size >= 4096) {
+    for (const [stale, entry] of folderIdentities)
+      if (now - entry.at >= FOLDER_IDENTITY_MS) folderIdentities.delete(stale)
+  }
+  folderIdentities.set(folder, { identity, at: now })
+  return identity
 }
 
 /**
@@ -845,6 +1040,16 @@ export function withOpenTurn<T extends { event: DomainEvent }>(
 
 /** How close a chat's start and its saved session's first prompt are for one to be the other. */
 const UNLINKED_CHAT_MS = 2 * 60_000
+/**
+ * How long after TasteCode's own turn ended a session may still change by that turn: a
+ * stopped provider process can write once more before its process tree kill lands.
+ */
+const OWN_TURN_SETTLE_MS = 10_000
+/**
+ * The longest a provider counts a session written to last as still running (Antigravity's
+ * and OpenCode's busy status). A turn no session showed for longer left nothing behind.
+ */
+const OWN_TURN_UNSEEN_MS = 30 * 60_000
 
 /**
  * The chat TasteCode ran a saved session in, when the provider never told it the
@@ -1065,7 +1270,7 @@ function shownWords(text: string): string {
   let words = withoutRestoreNotice(text) ?? text
   // A continued chat's first prompt carries the earlier conversation before the
   // user's words.
-  words = withoutContinuationContext(words)
+  words = withoutLostTasksNotice(withoutContinuationContext(words))
   // Sub-agent results the agent had not read go in front of the user's words.
   words = withoutUnreadSubagentResults(words)
   // The Design follow-up envelope, matched by its whole text.
@@ -1095,7 +1300,7 @@ function sameUserMessage(left: Item, right: Item): boolean {
   let text = withoutRestoreNotice(right.text)
   // A continued chat's first prompt carries the earlier conversation before the
   // user's words; local history keeps only the words.
-  if (text !== undefined) text = withoutContinuationContext(text)
+  if (text !== undefined) text = withoutLostTasksNotice(withoutContinuationContext(text))
   // Sub-agent results the agent had not read go in front of the user's words.
   if (text !== undefined) text = withoutUnreadSubagentResults(text)
   // Native logs contain our Design follow-up envelope; local history keeps only
@@ -1116,7 +1321,9 @@ function sameUserMessage(left: Item, right: Item): boolean {
 /**
  * A provider such as Claude saves an attached picture's bytes, not the path it came from,
  * and may keep pictures apart from the other files, so the order is the provider's own:
- * every saved path is one the prompt had, and each picture stands for one of the rest.
+ * every saved path is one the prompt had, and each picture stands for one of the rest,
+ * which has to be a picture too. Otherwise two prompts with the same words, one with a
+ * text file and one with an image, would be taken for one and a turn would be dropped.
  */
 function sameAttachments(local: readonly string[], native: readonly string[]): boolean {
   if (local.length !== native.length) return false
@@ -1131,5 +1338,11 @@ function sameAttachments(local: readonly string[], native: readonly string[]): b
     if (at === -1) return false
     unmatched.splice(at, 1)
   }
-  return unmatched.length === pictures
+  return unmatched.length === pictures && unmatched.every(isPicture)
+}
+
+const PICTURE = /\.(?:png|jpe?g|gif|webp|bmp|heic|heif|avif|tiff?)$/i
+
+function isPicture(attachment: string): boolean {
+  return attachment.startsWith('data:image/') || PICTURE.test(attachment)
 }
