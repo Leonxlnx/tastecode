@@ -1358,6 +1358,68 @@ describe('Claude Agent SDK session', () => {
     adapter.dispose()
   })
 
+  // From a Claude Code 2.1.333 error report (#2658): a run that ended without an answer
+  // gives an error result whose only error is Claude Code's own diagnostic line.
+  const diagnosticResult = (terminalReason: string, errors: string[] = []) =>
+    ({
+      ...(resultMessage(true) as object),
+      terminal_reason: terminalReason,
+      errors: [
+        '[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null',
+        ...errors,
+      ],
+    }) as SDKMessage
+
+  it.each([
+    ['aborted_streaming', 'interrupted', []],
+    ['aborted_tools', 'interrupted', []],
+    ['completed', 'failed', ['Claude Code ended the turn without an answer.']],
+  ] as const)(
+    'never shows the diagnostic of a turn that ended %s without Stop',
+    async (terminalReason, status, shown) => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      const logs: string[] = []
+      adapter.on('event', (event) => events.push(event))
+      adapter.on('log', (line) => logs.push(line))
+      try {
+        const thread = await adapter.startThread('/repo')
+        await adapter.sendTurn(thread.id, 'Run tests')
+        fake.queries[0]!.emitMessage(diagnosticResult(terminalReason))
+        await tick()
+        expect(events.find((event) => event.type === 'turn.completed')).toMatchObject({ status })
+        expect(
+          events.flatMap((event) => (event.type === 'thread.error' ? [event.message] : [])),
+        ).toEqual(shown)
+        expect(logs.some((line) => line.includes('[ede_diagnostic] result_type=user'))).toBe(true)
+      } finally {
+        await adapter.dispose()
+      }
+    },
+  )
+
+  it('shows the real errors of a failed turn without its diagnostic line', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    try {
+      const thread = await adapter.startThread('/repo')
+      await adapter.sendTurn(thread.id, 'Run tests')
+      fake.queries[0]!.emitMessage(diagnosticResult('model_error', ['API Error: 529 Overloaded']))
+      await tick()
+      expect(events.find((event) => event.type === 'turn.completed')).toMatchObject({
+        status: 'failed',
+      })
+      expect(
+        events.flatMap((event) => (event.type === 'thread.error' ? [event.message] : [])),
+      ).toEqual(['API Error: 529 Overloaded'])
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
   it.each(['receipt first', 'result first'] as const)(
     'keeps a stopped turn open for a steer that outlives it (%s)',
     async (order) => {
