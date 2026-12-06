@@ -114,10 +114,10 @@
   margin-right: calc(var(--caption-w) + 112px);
 }
 
-/* The new-chat page has no title: the toggle and the window's controls are
-   all its top row holds. The chat's own menu returns with a chat. */
-.stage:has(.stage__body.is-new-session) .stagehead__identity {
-  visibility: hidden;
+/* The new-chat page has no title (Sable's home has none): the toggle, the
+   page's menu and the window's controls are all its top row holds. */
+.stage:has(.stage__body.is-new-session) .stagehead__title {
+  display: none;
 }
 
 /* Wherever no header is under the pointer (Settings, a page without one), the
@@ -129,4 +129,34 @@
   height: var(--pane-gap);
   content: '';
   -webkit-app-region: drag;
+}
+
+/* The chat's header as Sable's: the provider's mark, the title, then the
+   project's folder in dim ink. */
+.stagehead .stagehead__identity {
+  gap: 8px;
+}
+
+.stagehead__mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--text-2);
+}
+
+.stagehead__folder {
+  display: inline-flex;
+  min-width: 0;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 5px;
+  margin-left: 2px;
+  color: var(--text-3);
+  font-size: var(--t-sm);
+}
+
+.stagehead__folder > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

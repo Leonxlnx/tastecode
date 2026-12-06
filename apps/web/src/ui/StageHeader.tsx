@@ -10,6 +10,7 @@ import {
   IconTrash as Trash,
   IconCommand as Command,
   IconDots as Ellipsis,
+  IconFolder as Folder,
   IconFolderOpen as FolderOpen,
   IconGitBranch as GitBranch,
   IconHistory as History,
@@ -33,6 +34,8 @@ import {
   type Keybindings,
 } from '../shortcuts.js'
 import { IconMorph } from './IconMorph.js'
+import type { ProviderMark } from '../provider-presentation.js'
+import { ProviderIcon } from './ProviderIcon.js'
 import { Menu, MenuItem } from './Menu.js'
 
 type StageHeaderMenuActions = Pick<
@@ -131,6 +134,10 @@ function StageHeaderComponent(props: {
   title: string | undefined
   pinned: boolean
   projectPath: string | undefined
+  /** The chat's provider mark, drawn before the title (Sable's header); none for a new chat. */
+  mark?: ProviderMark | undefined
+  /** The project's name, shown dim after the title with a folder (Sable's header). */
+  folder?: string | undefined
   checkpointCount: number
   worktreeBranch: string | undefined
   keybindings?: Keybindings | undefined
@@ -214,9 +221,22 @@ function StageHeaderComponent(props: {
             }}
           />
         ) : (
-          <span className="stagehead__title" title={props.title ?? 'New chat'}>
-            {props.title ?? 'New chat'}
-          </span>
+          <>
+            {props.mark ? (
+              <span className="stagehead__mark" aria-hidden>
+                <ProviderIcon mark={props.mark} size={14} />
+              </span>
+            ) : null}
+            <span className="stagehead__title" title={props.title ?? 'New chat'}>
+              {props.title ?? 'New chat'}
+            </span>
+            {props.folder ? (
+              <span className="stagehead__folder" title={props.projectPath}>
+                <Folder size={14} aria-hidden />
+                <span>{props.folder}</span>
+              </span>
+            ) : null}
+          </>
         )}
 
         <Menu
