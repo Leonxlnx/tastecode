@@ -250,6 +250,37 @@ describe('OpenCode adapter', () => {
     }
   })
 
+  it('fails the listing when a v2 server that serves /config/providers refuses it', async () => {
+    // On a server that still has the route, `/api/provider` and `/api/model`
+    // return the whole models.dev catalog while they warm up: falling back on a
+    // passing error offered models no credential reaches.
+    const mock = await serveOpenCodeV2()
+    mock.configProvidersStatus = 500
+    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    try {
+      await expect(adapter.listModels()).rejects.toThrow(
+        'OpenCode v2 request failed (500): providers unavailable',
+      )
+      expect(mock.requests.some((request) => request.url.startsWith('/api/provider'))).toBe(false)
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
+  it('lists models from the v2 routes when /config/providers is gone', async () => {
+    const mock = await serveOpenCodeV2(0, false, false, 0, true)
+    mock.configProvidersStatus = 404
+    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    try {
+      await expect(adapter.listModels()).resolves.toMatchObject([
+        { id: 'provider-1/model-1', displayName: 'Model One' },
+        { id: 'provider-1/model-2', displayName: 'Model Two' },
+      ])
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
   it('reads the v2 catalog again after a read that failed', async () => {
     // One failed `/api/model` answer was kept for the life of the server, so
     // opencode 2.4 listed no models until TasteCode restarted.
@@ -1703,6 +1734,8 @@ async function serveOpenCodeV2(
   catalogFailures: number
   /** Leave `/api/model` requests unanswered while set, as a hung server would. */
   holdCatalog: boolean
+  /** Answer `/config/providers` with this status and a JSON refusal instead. */
+  configProvidersStatus: number | undefined
 }> {
   const requests: RequestRecord[] = []
   const streams = new Set<ServerResponse>()
@@ -1717,6 +1750,7 @@ async function serveOpenCodeV2(
   let catalogVariants: Record<string, string[]> = {}
   let catalogFailures = 0
   let holdCatalog = false
+  let configProvidersStatus: number | undefined
   const session = {
     id: 'session-v2',
     title: 'TasteCode v2 session',
@@ -1764,6 +1798,10 @@ async function serveOpenCodeV2(
     }
     if (request.url === '/api/health') return json(response, { healthy: true })
     if (request.url?.startsWith('/config/providers')) {
+      if (configProvidersStatus !== undefined) {
+        response.writeHead(configProvidersStatus, { 'content-type': 'application/json' })
+        return response.end(JSON.stringify({ message: 'providers unavailable' }))
+      }
       if (serveUiForConfigProviders) {
         response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
         return response.end('<!doctype html><html><head><title>OpenCode</title></head></html>')
@@ -1930,6 +1968,9 @@ async function serveOpenCodeV2(
     },
     set holdCatalog(value: boolean) {
       holdCatalog = value
+    },
+    set configProvidersStatus(value: number | undefined) {
+      configProvidersStatus = value
     },
   }
 }

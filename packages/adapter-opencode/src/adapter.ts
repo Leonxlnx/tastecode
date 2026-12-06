@@ -1045,14 +1045,31 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       // `/config/providers` predates v2 and answers on 2.x servers that still
       // ship it; opencode 2.4.0 replaced it with `/api/provider` and
       // `/api/model`, where the HTML page it now serves would fail the parse.
-      return this.#v2RequestParsed(
-        `/config/providers?directory=${encodeURIComponent(directory)}`,
-        {},
-        ConnectedProvidersSchema,
-      ).catch(() => this.#readV2Providers(directory))
+      return (await this.#readV2ConfigProviders(directory)) ?? this.#readV2Providers(directory)
     }
     const { data } = await this.#newClient(directory).config.providers({ throwOnError: true })
     return ConnectedProvidersSchema.parse(data)
+  }
+
+  /**
+   * `/config/providers` on a v2 server, or undefined when the server has no
+   * such route: 2.4.0 answers it with the web UI's HTML page. Any other
+   * failure rejects, because where the route exists, `/api/provider` and
+   * `/api/model` return the whole models.dev catalog while they warm up, and
+   * falling back on a passing error would offer models no credential reaches.
+   */
+  async #readV2ConfigProviders(directory: string): Promise<ConnectedProviders | undefined> {
+    const headers = this.#authorization ? { authorization: this.#authorization } : {}
+    const response = await fetch(
+      new URL(`/config/providers?directory=${encodeURIComponent(directory)}`, this.#baseUrl),
+      { headers },
+    )
+    if (response.status === 404 || (response.ok && !isJsonResponse(response))) {
+      await response.body?.cancel()
+      return undefined
+    }
+    if (!response.ok) throw await v2RequestError(response)
+    return ConnectedProvidersSchema.parse(await response.json())
   }
 
   /**
