@@ -2506,16 +2506,10 @@ function ComposerComponent(props: {
                       type="button"
                       className="queue-row__steer"
                       onClick={() => props.onSteerQueuedTurn(queuedTurn.id)}
-                      // With no turn running, a Stop held the queue: the prompt goes as a turn
-                      // of its own, and there is nothing to steer.
-                      title={
-                        props.running
-                          ? 'Steer the running agent with this prompt'
-                          : 'Send this prompt now'
-                      }
+                      title="Steer the running agent with this prompt"
                     >
                       <CornerDownRight size={13} aria-hidden />
-                      <span>{props.running ? 'Steer' : 'Send now'}</span>
+                      <span>Steer</span>
                     </button>
                   ) : null}
                   <button
