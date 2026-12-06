@@ -1241,7 +1241,7 @@
   background: var(--bg);
   border: 1px solid var(--pane-line);
   border-radius: var(--r-sheet);
-  box-shadow: var(--shadow-pane);
+  box-shadow: var(--shadow-sheet);
   overflow: hidden;
   container: chat-stage / inline-size;
 }

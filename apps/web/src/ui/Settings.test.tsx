@@ -264,7 +264,7 @@ describe('settings viewport layout', () => {
     ).toEqual(['Interface font'])
     const accent = within(details).getByRole('button', { name: 'Accent palette: #4C9DFF' })
     expect(accent.textContent).toBe('Neutral')
-    expect(within(details).getByRole('button', { name: 'Background: #121214' })).toBeTruthy()
+    expect(within(details).getByRole('button', { name: 'Background: #0C0C0E' })).toBeTruthy()
     expect(within(details).queryByRole('button', { name: 'Reset colors' })).toBeNull()
   })
 

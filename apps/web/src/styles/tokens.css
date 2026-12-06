@@ -17,16 +17,19 @@
 :root {
   color-scheme: dark;
 
-  /* Ink and panes. The window's body (--bg-rail: the title bar, the rail and
-     the gutter round the panes) is the deepest ink; the stage and the
-     workspace pane are panels (--bg) set into it with a small even gutter,
-     their own corner and one soft layered shadow. */
-  --bg: #121214;
-  --bg-rail: #09090b;
+  /* Ink and sheets, in Sable's order. The window's body (--bg-rail: the title
+     bar, the rail and the gutter round the sheets) is one clear step above
+     the sheets (--bg: the stage and the workspace pane), which are wells of
+     the deepest ink set into it with a small even gutter and their own
+     corner. A well casts nothing (--shadow-sheet); light keeps paper panes
+     that lie on the body. */
+  --bg: #0c0c0e;
+  --bg-rail: #141417;
   --pane-gap: 8px;
   --pane-line: color-mix(in srgb, var(--text) 6%, transparent);
   --shadow-pane:
     0 0 0 1px rgb(0 0 0 / 42%), 0 1px 3px -1px rgb(0 0 0 / 30%), 0 9px 20px -14px rgb(0 0 0 / 46%);
+  --shadow-sheet: none;
   /* Always a solid colour. The glass tint mixes this with transparent, and
      color-mix() rejects a gradient — light mode's gradient rail made the whole
      declaration invalid, so the frosted rail turned fully transparent there. */
@@ -437,6 +440,7 @@
   --shadow-pane:
     0 0 0 1px rgb(24 24 27 / 5%), 0 1px 3px -1px rgb(24 24 27 / 6%),
     0 9px 20px -14px rgb(24 24 27 / 16%);
+  --shadow-sheet: var(--shadow-pane);
   --bg-prompt: #ffffff;
   --bg-shelf: #fafafa;
   --bg-queue: #ffffff;

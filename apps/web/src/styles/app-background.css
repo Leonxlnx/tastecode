@@ -74,8 +74,8 @@
    Sable's backdrop) behind panes that let a share of it through. Solid window:
    the field on the ink of the window's body. */
 :root[data-app-bg='field'] {
-  --app-bg-stage: 58%;
-  --app-bg-rail: 70%;
+  --app-bg-stage: 68%;
+  --app-bg-rail: 78%;
 }
 
 :root[data-theme='light'][data-app-bg='field'] {
@@ -86,7 +86,7 @@
 :root[data-app-bg] {
   /* How much of the field's light the canvas keeps. Over the OS material the
      panes are denser, so the field is drawn stronger to read the same. */
-  --app-bg-field: 0.7;
+  --app-bg-field: 0.92;
 }
 
 :root[data-app-bg='transparent'] {

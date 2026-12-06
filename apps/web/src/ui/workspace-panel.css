@@ -13,7 +13,7 @@
   background: var(--bg);
   border: 1px solid var(--pane-line);
   border-radius: var(--r-sheet);
-  box-shadow: var(--shadow-pane);
+  box-shadow: var(--shadow-sheet);
   opacity: 0;
   pointer-events: none;
   transform: translate3d(24px, 0, 0);

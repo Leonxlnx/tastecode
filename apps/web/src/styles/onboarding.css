@@ -1141,8 +1141,8 @@
 /* Pinned schemes carry their own copy of the theme tokens the preview uses,
    so a card shows the theme it names whatever the live one is. */
 .preview[data-scheme='dark'] {
-  --bg: #121214;
-  --bg-rail: #09090b;
+  --bg: #0c0c0e;
+  --bg-rail: #141417;
   --bg-prompt: #1d1d21;
   --surface-2: #1f1f23;
   --surface-3: #27272c;
