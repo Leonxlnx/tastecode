@@ -101,6 +101,8 @@ export interface AgentSession {
    * model rather than declaring one window in its capabilities.
    */
   modelContextWindow?(model: string | undefined): Promise<number | undefined>
+  /** Apply settings that may end the current process before the owner composes a prompt. */
+  prepareTurn?(threadId: string, options: TurnOptions): void | Promise<void>
   sendTurn(
     threadId: string,
     text: string,
@@ -118,6 +120,10 @@ export interface AgentSession {
     credentials: Record<string, string>,
   ): Promise<void>
   startMcpOAuth?(serverId: string, threadId: string): Promise<{ loginId: string; authUrl: string }>
+  /** Clears the server's stored sign-in; the session drops its connection to it too. */
+  signOutMcpServer?(serverId: string, threadId: string): Promise<void>
+  /** Connects to one server again, with the sign-in stored now. */
+  reconnectMcpServer?(serverId: string, threadId: string): Promise<void>
   onMcpOAuth?(
     listener: (result: {
       serverId: string
@@ -152,6 +158,8 @@ export interface AgentSession {
   hasBackgroundWork?(): boolean
   /** The answer of `hasBackgroundWork` may have changed. */
   onBackgroundWorkChanged?(listener: () => void): (() => void) | void
+  /** Final task descriptions from a process that ended, including during dispose or reconfiguration. */
+  onBackgroundTasksLost?(listener: (tasks: readonly string[]) => void): void
   /** The session cannot accept more work; its terminal events have already been emitted. */
   onDisconnected?(listener: () => void): () => void
   /** Provider reported or rotated the opaque identity needed after a restart. */
@@ -269,7 +277,7 @@ const CUSTOM_HARNESS_PROTOCOL_LABELS = {
   grok: 'Grok streaming JSON',
   cursor: 'Cursor stream JSON',
   opencode: 'OpenCode HTTP server',
-  antigravity: 'Antigravity stream JSON',
+  antigravity: 'Antigravity ACP',
   pi: 'Pi RPC',
   acp: 'ACP',
 } satisfies Record<CustomHarness['provider'], string>
@@ -673,34 +681,64 @@ function antigravityRuntime(
   onLog: (line: string) => void,
   resolveHarness: (id: string) => CustomHarness | undefined,
 ): ProviderRuntime {
+  const open = async (workspacePath: string, options: StartOptions, threadId?: string) => {
+    const harness = harnessFor('antigravity', options.agent, resolveHarness)
+    const { AntigravityAdapter } = await loadAntigravityAdapter()
+    const adapter = new AntigravityAdapter({
+      ...(harness ? { spawn: customHarnessSpawn(harness) } : {}),
+      ...(options.mcpServers ? { mcpServers: options.mcpServers } : {}),
+      ...(options.mcpCredentials ? { mcpCredentials: options.mcpCredentials } : {}),
+    })
+    adapter.on('log', onLog)
+    const session: AgentSession = {
+      get capabilities() {
+        return adapter.capabilities
+      },
+      get resumable() {
+        return adapter.resumable
+      },
+      sendTurn: (id, text, attachments, turnOptions) =>
+        adapter.sendTurn(id, text, attachments, turnOptions),
+      interrupt: () => adapter.interrupt(),
+      respondToApproval: (approvalId, decision) => adapter.respondToApproval(approvalId, decision),
+      setApproval: (approval) => adapter.setApproval(approval),
+      listCommands: () => adapter.listCommands(),
+      onCommandsChanged: (listener) => adapter.onCommandsChanged(listener),
+      onDisconnected: (listener) => adapter.onDisconnected(listener),
+      dispose: () => adapter.dispose(),
+      on: (event: 'event' | 'log', listener: never) => adapter.on(event, listener),
+    }
+    const selection = {
+      model: options.model,
+      effort: options.effort,
+      approval: options.approval,
+      instructions: options.instructions,
+      mcpServers: options.mcpServers,
+      mcpCredentials: options.mcpCredentials,
+    }
+    return startedSession(session, async () => {
+      const opening =
+        threadId === undefined
+          ? adapter.startThread(workspacePath, selection)
+          : adapter.resumeThread(threadId, workspacePath, selection)
+      return harness
+        ? await customHarnessOperation(
+            harness,
+            threadId === undefined
+              ? 'complete the Antigravity ACP handshake'
+              : 'resume the Antigravity ACP session',
+            opening,
+          )
+        : await opening
+    })
+  }
   return {
-    async start(workspacePath, options) {
-      const harness = harnessFor('antigravity', options.agent, resolveHarness)
-      const { AntigravityAdapter } = await loadAntigravityAdapter()
-      const adapter = new AntigravityAdapter(harness ? { spawn: customHarnessSpawn(harness) } : {})
-      adapter.on('log', onLog)
-      const thread = await adapter.startThread(workspacePath, {
-        model: options.model,
-        effort: options.effort,
-        approval: options.approval,
-        instructions: options.instructions,
-      })
-      return {
-        thread,
-        session: {
-          capabilities: adapter.capabilities,
-          promptLimit: adapter.promptLimit,
-          sendTurn: (threadId, text, attachments, turnOptions) =>
-            adapter.sendTurn(threadId, text, attachments, turnOptions),
-          interrupt: () => adapter.interrupt(),
-          // Print mode decides permissions from the launch switches; there is
-          // no mid-turn callback to answer.
-          respondToApproval: () => {},
-          dispose: () => adapter.dispose(),
-          on: (event: 'event' | 'log', listener: never) => adapter.on(event, listener),
-        },
-      }
-    },
+    start: open,
+    resume: async (threadId, workspacePath, options) =>
+      mapProviderSession(
+        threadId,
+        await open(workspacePath, options, options.providerSessionId ?? threadId),
+      ),
     async listModels(agent) {
       const harness = harnessFor('antigravity', agent, resolveHarness)
       const { AntigravityAdapter } = await loadAntigravityAdapter()
@@ -718,9 +756,11 @@ function cursorRuntime(
   const open = async (workspacePath: string, options: StartOptions, threadId?: string) => {
     const harness = harnessFor('cursor', options.agent, resolveHarness)
     const { CursorAdapter } = await loadCursorAdapter()
-    const adapter = new CursorAdapter(
-      harness ? { spawn: customHarnessSpawn(harness), run: customHarnessRun(harness) } : {},
-    )
+    const adapter = new CursorAdapter({
+      ...(harness ? { spawn: customHarnessSpawn(harness), run: customHarnessRun(harness) } : {}),
+      ...(options.mcpServers ? { mcpServers: options.mcpServers } : {}),
+      ...(options.mcpCredentials ? { mcpCredentials: options.mcpCredentials } : {}),
+    })
     adapter.on('log', onLog)
     const selection = {
       ...(options.model ? { model: options.model } : {}),
@@ -1022,6 +1062,7 @@ function claudeRuntime(
   // A custom harness may run another account, whose limit windows are not the default account's.
   const sessionFor = (adapter: ClaudeCodeAdapter, agent: string | undefined): AgentSession => ({
     capabilities: adapter.capabilities,
+    prepareTurn: (threadId, options) => adapter.prepareTurn(threadId, options),
     sendTurn: (threadId, text, attachments, turnOptions) =>
       adapter.sendTurn(threadId, text, attachments, turnOptions),
     steer: (threadId, text, attachments) => adapter.steer(threadId, text, attachments),
@@ -1036,12 +1077,17 @@ function claudeRuntime(
       adapter.on('mcpChanged', listener)
       return () => adapter.off('mcpChanged', listener)
     },
+    startMcpOAuth: (serverId, threadId) => adapter.startMcpOAuth(serverId, threadId),
+    onMcpOAuth: (listener) => adapter.on('mcpOAuth', listener),
+    signOutMcpServer: (serverId, threadId) => adapter.signOutMcpServer(serverId, threadId),
+    reconnectMcpServer: (serverId, threadId) => adapter.reconnectMcpServer(serverId, threadId),
     listCommands: (threadId) => adapter.listCommands(threadId),
     onCommandsChanged: (listener) => {
       adapter.on('commandsChanged', listener)
       return () => adapter.off('commandsChanged', listener)
     },
     hasBackgroundWork: () => adapter.hasBackgroundWork(),
+    onBackgroundTasksLost: (listener) => adapter.on('backgroundTasksLost', listener),
     onBackgroundWorkChanged: (listener) => {
       adapter.on('backgroundWorkChanged', listener)
       return () => adapter.off('backgroundWorkChanged', listener)
@@ -1150,6 +1196,8 @@ function piRuntime(
           effort: options.effort,
           approval: options.approval,
           instructions: options.instructions,
+          mcpServers: options.mcpServers,
+          mcpCredentials: options.mcpCredentials,
         })
         return harness
           ? customHarnessOperation(harness, 'complete the Pi RPC handshake', starting)

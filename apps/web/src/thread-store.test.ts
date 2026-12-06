@@ -1,3 +1,5 @@
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DomainEvent, Item } from '@harness/contracts'
 import {
@@ -5,6 +7,7 @@ import {
   activeTurnIsSearching,
   appendUserMessage,
   beginOptimisticTurn,
+  changedLiveItemIndices,
   emptyThread,
   lastSentPrompt,
   prependOlderHistory,
@@ -822,6 +825,90 @@ describe('thread reducer', () => {
     expect(idReads).toBeLessThanOrEqual(readBudget)
   })
 
+  describe('started rows before the live tail', () => {
+    const delta = (itemId: string, textDelta: string): ItemDeltaEvent => ({
+      type: 'item.delta',
+      turnId: 't1',
+      itemId,
+      textDelta,
+    })
+    const start: DomainEvent = {
+      type: 'turn.started',
+      turn: { id: 't1', threadId: 'thread', status: 'running', createdAt: 1 },
+    }
+    const cases: [string, DomainEvent[], ItemDeltaEvent][] = [
+      ['output before turn start', [delta('p', 'Hello'), start], delta('p', ' world')],
+      ['interleaved idle rows', [delta('p1', 'a'), delta('p2', 'b')], delta('p1', 'c')],
+      [
+        'output after interruption',
+        [
+          start,
+          { type: 'item.started', item: item({ id: 'm', text: 'Part' }) },
+          { type: 'turn.completed', turnId: 't1', status: 'interrupted' },
+        ],
+        delta('m', ' more'),
+      ],
+    ]
+    it.each(cases)('matches replay for %s', (_name, history, late) => {
+      for (const frame of [[late], [late, delta('other', '!')]]) {
+        const live = reduceDeltas(apply(history), frame)
+        const replay = reduceEventLog(
+          emptyThread,
+          [...history, ...frame].map((event) => ({ event })),
+        )
+        const rows = (state: ThreadState) => threadItems(state).map(({ id, text }) => [id, text])
+        expect(rows(live)).toEqual(rows(replay))
+      }
+    })
+  })
+
+  it.each([false, true])('keeps post-turn row IDs identical to replay (batched=%s)', (batched) => {
+    const events: DomainEvent[] = [
+      { type: 'item.completed', item: item({ id: 'm', status: 'completed', text: 'Final' }) },
+      { type: 'item.completed', item: item({ id: 'n', status: 'completed', text: 'Also final' }) },
+      { type: 'turn.completed', turnId: 't1', status: 'completed' },
+    ]
+    const deltas: ItemDeltaEvent[] = (batched ? ['m', 'n'] : ['m']).map((itemId) => ({
+      type: 'item.delta',
+      turnId: 't1',
+      itemId,
+      textDelta: ' late',
+    }))
+    const settled = apply(events)
+    const live = reduceDeltas(settled, deltas)
+    const replay = reduceEventLog(
+      emptyThread,
+      [...events, ...deltas].map((event) => ({ event })),
+    )
+    expect(live.items.map(({ id }) => id)).toEqual(replay.items.map(({ id }) => id))
+    expect(live).toBe(settled)
+    expect(live.items[0]?.text).toBe('Final')
+  })
+
+  it.each([false, true])(
+    'preserves unseen pre-start output after a turn (batched=%s)',
+    (batched) => {
+      const settled = apply([
+        { type: 'item.completed', item: item({ status: 'completed', text: 'Final' }) },
+        { type: 'turn.completed', turnId: 't1', status: 'completed' },
+      ])
+      const early: ItemDeltaEvent = {
+        type: 'item.delta',
+        turnId: 'next',
+        itemId: 'new',
+        textDelta: 'First words',
+      }
+      const updated = reduceDeltas(
+        settled,
+        batched ? [early, { ...early, itemId: 'i1', turnId: 't1' }] : [early],
+      )
+      expect(updated.items.map(({ id, text }) => [id, text])).toEqual([
+        ['i1', 'Final'],
+        ['new', 'First words'],
+      ])
+    },
+  )
+
   it('keeps parallel subagent activity final after replay and stale events', () => {
     const subagent = (id: string, status: Item['status'], text: string): Item =>
       item({ id, type: 'tool_call', role: undefined, status, text })
@@ -1063,6 +1150,90 @@ describe('overnight regression pins', () => {
     expect(new Map(current.liveItems).size).toBe(100)
     expect(threadItemAt(current.items, current.liveItems, 99)?.text).toBe(`seed${'x'.repeat(40)}`)
     expect(threadItems(current)[99]?.text).toBe(`seed${'x'.repeat(40)}`)
+  })
+
+  describe('a long single-row burst after 64 live rows', () => {
+    const turnId = 'burst'
+    const rows = 64
+
+    function sixtyFourLiveRows(): ThreadState {
+      let state = reduce(emptyThread, {
+        type: 'turn.started',
+        turn: { id: turnId, threadId: 'thread', status: 'running', createdAt: 1 },
+      })
+      for (let index = 0; index < rows; index += 1) {
+        state = reduce(state, {
+          type: 'item.started',
+          item: item({ id: `tool-${index}`, turnId, type: 'tool_call', text: '' }),
+        })
+      }
+      return reduceDeltas(
+        state,
+        Array.from({ length: rows }, (_, index) => ({
+          type: 'item.delta' as const,
+          turnId,
+          itemId: `tool-${index}`,
+          textDelta: 'seed',
+        })),
+      )
+    }
+
+    const delta = (index: number): ItemDeltaEvent => ({
+      type: 'item.delta',
+      turnId,
+      itemId: `tool-${index}`,
+      textDelta: 'x',
+    })
+
+    async function collectGarbage(): Promise<void> {
+      setFlagsFromString('--expose_gc')
+      const collect = runInNewContext('gc') as () => void
+      setFlagsFromString('--noexpose_gc')
+      for (let pass = 0; pass < 3; pass += 1) {
+        await new Promise<void>((resolve) => setImmediate(resolve))
+        collect()
+      }
+    }
+
+    it('releases superseded frames older than the bounded overlay', async () => {
+      let current = sixtyFourLiveRows()
+      expect(current.liveItems.size).toBe(rows)
+      const frames: WeakRef<object>[] = []
+      for (let frame = 0; frame < 1_000; frame += 1) {
+        current = reduceDeltas(current, [delta(rows - 1)])
+        frames.push(new WeakRef(current.liveItems))
+      }
+
+      await collectGarbage()
+
+      // The newest overlay chain is at most 16 deep over one materialized map.
+      const retained = frames.filter((frame) => frame.deref() !== undefined).length
+      expect(retained).toBeLessThanOrEqual(17)
+      expect(threadItemAt(current.items, current.liveItems, rows - 1)?.text).toBe(
+        `seed${'x'.repeat(1_000)}`,
+      )
+      expect(threadItemAt(current.items, current.liveItems, 0)?.text).toBe('seed')
+    })
+
+    it('still names the one changed row for every adjacent frame', () => {
+      let current = sixtyFourLiveRows()
+      for (let frame = 0; frame < 40; frame += 1) {
+        const target = frame % rows
+        const next = reduceDeltas(current, [delta(target)])
+        expect(changedLiveItemIndices(current.liveItems, next.liveItems)).toEqual([target])
+        current = next
+      }
+    })
+
+    it('knows no changed rows for frames that were not adjacent', () => {
+      const first = sixtyFourLiveRows()
+      const second = reduceDeltas(first, [delta(1)])
+      const third = reduceDeltas(second, [delta(2)])
+
+      expect(changedLiveItemIndices(first.liveItems, third.liveItems)).toBeUndefined()
+      expect(changedLiveItemIndices(third.liveItems, second.liveItems)).toBeUndefined()
+      expect(changedLiveItemIndices(second.liveItems, third.liveItems)).toEqual([2])
+    })
   })
 
   it('materializes a completed turn once and never mutates its history objects', () => {

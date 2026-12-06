@@ -1,69 +1,385 @@
-/* ---------- settings ---------- */
+/* ---------- settings ----------
+   Settings is the app's own window: the rail on the left, and beside it the
+   stage, framed by one hairline with a rounded corner where they meet. A page
+   is laid out as a new chat is: one column at the prompt card's width in the
+   middle of the stage, opening on its title. The rail's rows are the sidebar's
+   rows. */
 
 .settings {
+  /* Text at the prompt bar's and the menus' size, and fine print a step down. */
+  --set-type: calc(var(--t-sm) - 0.5px);
+  --set-fine: calc(var(--t-xs) - 0.5px);
+  /* A card is a soft fill on the page and nothing else: no outline, no
+     shadow. Rows inside part on a faint rule that stops short of its edges. */
+  --set-card: color-mix(in srgb, var(--text) 4%, var(--bg));
+  --set-rule: color-mix(in srgb, var(--text) 6%, transparent);
+  --set-radius: var(--r-lg);
+  /* Where a card's text starts. Titles, headings and notes outside a card
+     start on the same line, so a page has one left edge and the cards reach
+     past it. */
+  --set-inset: 14px;
+  /* Controls rest on a soft fill instead of an outline, like the prompt bar's. */
+  --set-fill: var(--composer-add-bg);
+  --set-fill-hover: var(--composer-add-bg-hover);
+  --set-ghost-hover: var(--composer-chip-bg-hover);
+  /* A text field is a well in the page's own colour, edged by a hairline. */
+  --set-field: var(--bg);
+  --set-field-edge: color-mix(in srgb, var(--text) 10%, transparent);
+  --set-raised: color-mix(in srgb, var(--text) 13%, transparent);
+  --set-raised-shadow: none;
+  /* The rail's own tokens (app.css), so its rows read as the sidebar's. */
+  --rail-text: #e8e8e8;
+  --rail-raised: color-mix(in srgb, var(--surface-3) 80%, var(--bg-rail-tint));
+
   position: fixed;
   inset: 0;
   z-index: 60;
   display: grid;
   grid-template-columns: var(--rail-w) minmax(0, 1fr);
+  grid-template-rows: var(--titlebar-h) auto minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
-  background: var(--bg);
+  background: var(--bg-rail);
   animation: fade-in var(--dur-fast) var(--ease-out);
 }
 
+:root[data-theme='light'] .settings {
+  --rail-text: var(--text);
+  --rail-raised: var(--chrome-raised);
+  --set-card: color-mix(in srgb, var(--text) 3.5%, var(--bg));
+  --set-raised: var(--bg-prompt);
+  --set-raised-shadow: 0 0 0 0.5px rgb(24 24 27 / 10%), 0 1px 2px rgb(24 24 27 / 10%);
+}
+
+/* The window's top strip: the rail's colour from edge to edge, and the place
+   to drag the window by. */
 .settings__titlebar {
-  position: absolute;
+  grid-area: 1 / 1 / 2 / -1;
   z-index: 3;
-  inset: 0 0 auto;
-  height: var(--titlebar-h);
-  background: var(--titlebar-bg);
-  border-bottom: 1px solid var(--line);
-  box-shadow: inset 0 1px var(--chrome-highlight);
   -webkit-app-region: drag;
 }
 
-/* A page opened from inside a tab (Add providers) keeps its way back in the
-   content's top-left corner, where a chat's title sits in its header: the
-   arrow starts 15px in, as that title does after the stage's 1px frame and the
-   header's 14px padding (6px here, the button's 7px, the arrow's own 2px).
-   The strip itself stays a drag region; only the button is not. */
-.settings__back-slot {
-  position: absolute;
+.settings__sidebar {
+  grid-area: 2 / 1 / -1 / 2;
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 10px 12px;
+}
+
+.settings__back,
+.settings__nav-item,
+.settings-search {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 26px;
+  padding: 0 7px;
+  color: var(--rail-text);
+  font: inherit;
+  font-size: 14px;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+  text-align: left;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+:root[data-font-size='custom'] :is(.settings__back, .settings__nav-item, .settings-search) {
+  font-size: calc(14px * var(--font-size-scale, 1));
+}
+
+.font-size-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.font-size-picker__field {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  padding: 0 7px;
+  background: var(--set-field);
+  border: 1px solid var(--set-field-edge);
+  border-radius: var(--r-md);
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+.font-size-picker__field:focus-within {
+  border-color: color-mix(in srgb, var(--text) 30%, transparent);
+}
+
+.font-size-picker__input {
+  width: 3.4ch;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--set-type);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  text-align: right;
+  outline: none;
+}
+
+.font-size-picker__unit {
+  color: var(--text-3);
+  font-size: var(--set-fine);
+  line-height: 1;
+  user-select: none;
+}
+
+.settings__back,
+.settings__nav-item {
+  cursor: pointer;
+}
+
+.settings__back {
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+}
+
+.settings__back svg,
+.settings-search > svg {
+  flex: none;
+  color: var(--text-3);
+}
+
+.settings__back:is(:hover, :focus-visible) {
+  background: var(--control-hover);
+}
+
+/* Search is one more row of the rail: a glyph and the field's words, with no
+   box until it is typed into. */
+.settings-search {
+  margin-top: 3px;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  cursor: text;
+}
+
+.settings-search:hover {
+  background: var(--control-hover);
+}
+
+.settings-search:focus-within {
+  background: var(--rail-raised);
+}
+
+.settings .settings-search__input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  outline: none;
+}
+
+.settings .settings-search__input::placeholder {
+  color: var(--text-3);
+  opacity: 1;
+}
+
+/* The rail's own section heading (.section in tokens.css). */
+.settings__nav-label {
+  margin: 18px 0 5px;
+  padding: 0 7px;
+  color: var(--text-3);
+  font-size: var(--t-xs);
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.settings__nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings__nav-item {
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+}
+
+.settings__nav-item svg {
+  flex: none;
+  color: var(--text-3);
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.settings__nav-item:is(:hover, :focus-visible) {
+  background: var(--control-hover);
+}
+
+.settings__nav-item:hover svg {
+  color: var(--text-2);
+}
+
+/* The open page is marked as the open chat is: on the rail's raised surface. */
+.settings__nav-item.is-active {
+  background: var(--rail-raised);
+}
+
+:root[data-theme='light'] .settings__nav-item.is-active {
+  box-shadow: var(--chrome-shadow);
+}
+
+.settings__nav-item.is-active svg {
+  color: var(--text-2);
+}
+
+.settings__back:focus-visible,
+.settings__nav-item:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-inset);
+}
+
+/* The stage: a strip on the chat header's line, then the page under it. The
+   two share the frame the chat pane has: a hairline along the top and the
+   rail's side, and the rounded corner between them. The strip is empty while
+   a page is at its top; once the page has scrolled under it, it draws its
+   rule, and once the page's title has gone it shows a small copy of it, as a
+   chat's header shows the chat's (Settings.tsx marks both on the strip). */
+.settings__head {
+  grid-area: 2 / 2 / 3 / 3;
+  position: relative;
   z-index: 4;
-  top: 0;
-  left: var(--rail-w);
   display: flex;
   align-items: center;
-  height: var(--titlebar-h);
-  padding-left: 6px;
-  pointer-events: none;
+  gap: 6px;
+  min-width: 0;
+  height: 43px;
+  padding: 0 10px 0 14px;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid transparent;
+  border-left: 1px solid var(--line);
+  border-top-left-radius: var(--r-lg);
+  transition: border-bottom-color var(--dur-fast) var(--ease-out);
 }
 
-/* A Mac draws no strip here, so the button sits on the chat header's line, the
-   one the sidebar toggle and panel controls share: under the stage's 1px
-   frame, centred on the header's 41px above its rule. */
-.shell.is-macos .settings__back-slot {
-  top: 1px;
-  height: 41px;
+.settings__head[data-scrolled] {
+  border-bottom-color: var(--line);
 }
 
-.settings__back-slot > * {
-  pointer-events: auto;
+.set-page__bar-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: var(--t-sm);
+  font-weight: 550;
+  opacity: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.settings__head[data-titled] > .set-page__bar-title {
+  opacity: 1;
+}
+
+.settings__main {
+  grid-area: 3 / 2 / 4 / 3;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  /* Reserve the scrollbar's lane on every tab, so the centred column does not
+     jump sideways between a short tab and one that scrolls. */
+  scrollbar-gutter: stable;
+  background: var(--bg);
+  border-left: 1px solid var(--line);
+}
+
+/* One column for every page, as wide as a new chat's prompt card. */
+.settings__content {
+  container: settings-content / inline-size;
+  width: min(calc(var(--composer-new-w) + 64px), 100%);
+  margin: 0 auto;
+  padding: 14px 32px 88px;
+}
+
+/* A page opens on its title, in the voice of the new chat's heading: light,
+   close-set, and the one large thing on the page. The page's actions end the
+   title's line, and a line on what the page is for runs under both. */
+.settings .set-page__head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 16px;
+  margin: 0 0 26px;
+  padding: 0 var(--set-inset);
+}
+
+.settings .set-page__heading {
+  display: contents;
+}
+
+.settings__title {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--text);
+  font-size: calc(var(--t-xl) + 2px);
+  font-weight: 450;
+  letter-spacing: -0.028em;
+  line-height: 1.2;
+}
+
+.settings__title:focus {
+  outline: none;
+}
+
+.settings .set-page__actions {
+  display: flex;
+  grid-column: 2;
+  grid-row: 1;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+/* A trailing quiet action ends its label on the cards' text edge. */
+.settings .set-page__actions > .set-button--quiet:last-child {
+  margin-right: -10px;
+}
+
+/* The buttons in the strip are not part of what the window is dragged by. */
+.settings__head .set-page__back {
   -webkit-app-region: no-drag;
 }
 
-/* The same quiet arrow and words as Back to app at the top of the rail. */
+/* A page opened from inside a tab (Add providers) keeps its way back in the
+   strip: the same quiet arrow and words as Back to app. */
 .set-page__back {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 6px;
-  min-height: 26px;
-  padding: 3px 8px 3px 7px;
+  height: 26px;
+  margin-left: -7px;
+  padding: 0 8px 0 7px;
   background: none;
   border: 0;
   border-radius: var(--r-md);
-  color: var(--text-2);
+  color: var(--text-3);
   cursor: pointer;
   font: inherit;
   font-size: var(--t-sm);
@@ -82,119 +398,18 @@
   outline-offset: var(--focus-ring-inset);
 }
 
-/* Without the shell's strip, as in a page shown on its own, it sits above the title. */
+.set-page__back + .set-page__bar-title::before {
+  margin-right: 8px;
+  color: var(--text-3);
+  content: '/';
+  font-weight: 400;
+}
+
+/* Without the shell's strip, as in a page shown on its own, the way back sits
+   above the title. */
 .set-page__back-row {
-  margin: 0 0 12px -8px;
-}
-
-.settings__sidebar {
-  position: relative;
-  z-index: 2;
-  min-width: 0;
-  min-height: 0;
-  overflow-y: auto;
-  padding: calc(var(--titlebar-h) + 10px) 8px 12px;
-  background: var(--bg-rail);
-  border-right: 1px solid var(--line);
-  -webkit-app-region: no-drag;
-}
-
-.settings__back,
-.settings__nav-item {
-  position: relative;
-  display: flex;
-  align-items: center;
-  width: 100%;
-  border: 0;
-  color: var(--text-2);
-  cursor: pointer;
-  font: inherit;
-  text-align: left;
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
-}
-
-.settings__back {
-  gap: 6px;
-  min-height: 28px;
-  padding: 4px 7px;
-  background: none;
-  border-radius: var(--r-md);
-  font-size: var(--t-sm);
-}
-
-.settings__back:is(:hover, :focus-visible) {
-  background: var(--control-hover);
-  color: var(--text);
-}
-
-.settings__nav-label {
-  margin: 12px 0 4px;
-  padding: 0 8px;
-  color: var(--text-3);
-  font-size: var(--t-xs);
-}
-
-.settings__nav {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.settings__nav-item {
-  gap: 7px;
-  padding: 4px 7px;
-  background: none;
-  border: 1px solid transparent;
-  border-radius: var(--r-md);
-  font-size: var(--t-sm);
-  line-height: 1.25;
-  min-height: 28px;
-}
-
-.settings__nav-item svg {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  color: var(--text-3);
-}
-
-.settings__nav-item:is(:hover, :focus-visible) {
-  background: var(--control-hover);
-  color: var(--text);
-}
-
-.settings__nav-item.is-active {
-  background: var(--menu-hover);
-  color: var(--text);
-}
-
-.settings__back:focus-visible,
-.settings__nav-item:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-ring-inset);
-}
-
-.settings__nav-item.is-active svg {
-  color: var(--text-2);
-}
-
-.settings__main {
-  min-width: 0;
-  min-height: 0;
-  overflow-y: auto;
-  /* Reserve the scrollbar's lane on every tab, so the centred column does not
-     jump sideways between a short tab and one that scrolls. */
-  scrollbar-gutter: stable;
-  -webkit-app-region: no-drag;
-}
-
-.settings__content {
-  container: settings-content / inline-size;
-  width: min(840px, 100%);
-  margin: 0 auto;
-  padding: calc(var(--titlebar-h) + 48px) 48px 64px;
+  margin: 0 0 12px;
+  padding: 0 var(--set-inset);
 }
 
 /* Nightly local activity: retain the history views alongside the local profile editor. */
@@ -218,10 +433,10 @@
   padding: 0;
 }
 
+/* An empty day is a soft square on the card, with no edge of its own. */
 .profile-activity__heatmap > span {
-  background: color-mix(in srgb, var(--surface-2) 72%, transparent);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
   border-radius: clamp(1.5px, 0.3cqi, 4px);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 62%, transparent);
   transition: box-shadow var(--dur-fast) var(--ease-out);
 }
 
@@ -484,7 +699,7 @@
   flex: 1 1 200px;
   gap: 6px;
   color: var(--text-3);
-  font-size: var(--t-xs);
+  font-size: var(--set-fine);
 }
 
 .avatar-lab__previews {
@@ -549,9 +764,8 @@
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   gap: 6px;
   padding: 10px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
+  background: var(--set-card);
+  border-radius: var(--set-radius);
 }
 
 .avatar-lab__style small {
@@ -582,13 +796,12 @@
 
 .avatar-lab__style:hover,
 .avatar-lab__sample:hover {
-  background: var(--surface-2);
+  background: var(--set-ghost-hover);
 }
 
 .avatar-lab__style.is-active,
 .avatar-lab__sample.is-active {
-  border-color: var(--chrome-border);
-  background: var(--surface-2);
+  background: var(--set-fill);
   color: var(--text);
 }
 
@@ -618,26 +831,17 @@
   }
 }
 
-.settings__title {
-  margin: 0 0 22px;
-  color: var(--text);
-  font-size: var(--t-2xl);
-  font-weight: 550;
-  letter-spacing: -0.026em;
-  line-height: 1.2;
-}
-
-/* The previews keep their four-up size and start at the column edge, like
-   every row under them. The gap under the section heading leaves room for the
-   chosen preview's ring. */
+/* The three previews share a card and fill its width, a third each. */
 .theme-picker {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, calc((100% - 48px) / 4)));
-  gap: 16px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
   min-width: 0;
-  margin: 12px 0 0;
-  padding: 0;
+  margin: 0;
+  padding: 16px var(--set-inset) 12px;
+  background: var(--set-card);
   border: 0;
+  border-radius: var(--set-radius);
 }
 
 .theme-option {
@@ -668,7 +872,7 @@
   overflow: hidden;
   border-radius: var(--r-md);
   outline: 1.5px solid transparent;
-  outline-offset: 3px;
+  outline-offset: 2px;
   transition: outline-color var(--dur-fast) var(--ease-out);
 }
 
@@ -683,11 +887,11 @@
 }
 
 .theme-option:not(.is-selected):hover .theme-preview {
-  outline-color: color-mix(in srgb, var(--text) 24%, transparent);
+  outline-color: color-mix(in srgb, var(--text) 22%, transparent);
 }
 
 .theme-option.is-selected .theme-preview {
-  outline-color: var(--text);
+  outline-color: color-mix(in srgb, var(--text) 82%, transparent);
 }
 
 .theme-option input:focus-visible + .theme-preview {
@@ -794,10 +998,9 @@
 /* The picture choice label, as in General. */
 .theme-option__label {
   display: block;
-  margin-top: 10px;
+  margin-top: 8px;
   overflow: hidden;
-  font-size: var(--t-sm);
-  font-weight: 500;
+  font-size: var(--set-fine);
   line-height: 1.4;
   text-align: center;
   text-overflow: ellipsis;
@@ -822,10 +1025,10 @@
   gap: 10px;
   margin: 0 12px 10px;
   padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  background: var(--surface);
-  font-size: var(--t-sm);
+  border: 1px solid var(--set-rule);
+  border-radius: var(--r-md);
+  background: var(--set-field);
+  font-size: var(--set-type);
   color: var(--text-2);
 }
 
@@ -841,9 +1044,9 @@
   font-size: var(--t-lg);
   letter-spacing: 0.08em;
   color: var(--text);
-  background: var(--surface-2);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-lg);
+  background: var(--set-fill);
+  border: 0;
+  border-radius: var(--r-md);
   padding: 3px 9px;
   user-select: all;
 }
@@ -895,76 +1098,44 @@
   background-color: transparent;
 }
 
-/* The provider roster is open type, not a card. Each provider is an entity
-   row wired to its account, and the wire is the status: the shared settings
-   leader while the provider waits for an account, a solid line between two
-   terminals once one is attached (the one mark only providers draw), nothing
-   when the provider is not on this machine. */
+/* Providers. Each added provider is a card that reads top to bottom: its mark
+   and name with the account under it and the row's actions at the far edge,
+   then the defaults a new chat starts with, set as a list of names and values
+   that start on one line each, any further accounts, and the path to its
+   executable. In the picker, where a row is all there is to a provider, the
+   rows join into one card as settings rows do. */
 
 .settings .provider-row {
-  --set-leader: color-mix(in srgb, var(--text-3) 46%, transparent);
+  --set-leader: transparent;
 
   display: grid;
-  grid-template-columns:
-    max-content minmax(0, max-content) minmax(44px, 1fr) minmax(0, max-content)
-    max-content max-content;
+  grid-template-columns: max-content minmax(0, max-content) minmax(0, 1fr) max-content max-content;
+  grid-template-rows: auto auto;
   align-items: center;
   /* Slots carry their own spacing, so an empty action column takes no room
      and a single action always lands on the far edge. */
   gap: 0;
-  min-height: 54px;
-  padding: 8px 0;
-  transition: --set-leader var(--dur-fast) var(--ease-out);
+  min-height: 52px;
+  padding: 9px var(--set-inset);
 }
 
-/* Nothing in the row is a target, so pointing at it lights its wire. */
-.settings .provider-row:is(:hover, :focus-within) {
-  --set-leader: color-mix(in srgb, var(--text-3) 85%, transparent);
-}
-
-.settings .provider-row[data-link='connected'] {
-  --set-leader: color-mix(in srgb, var(--text-3) 72%, transparent);
-}
-
-.settings .provider-row[data-link='connected']:is(:hover, :focus-within) {
-  --set-leader: var(--text-2);
-}
-
-/* A failure keeps its colour under the pointer too. */
-.settings .provider-row[data-link][data-fault] {
-  --set-leader: var(--error);
-}
-
-/* The wire runs through the middle of the row, level with the mark. */
+/* The span after the name draws nothing at rest. */
 .settings .provider-row > .set-leader {
   grid-column: 3;
   grid-row: 1;
-  translate: none;
+  height: 1px;
+  margin-inline: 12px 4px;
 }
 
-.settings .provider-row[data-link='connected'] > .set-leader {
-  background:
-    radial-gradient(circle at 2.5px 50%, var(--set-leader) 2px, transparent 2.5px),
-    radial-gradient(circle at calc(100% - 2.5px) 50%, var(--set-leader) 2px, transparent 2.5px),
-    linear-gradient(var(--set-leader), var(--set-leader)) center / calc(100% - 5px) 1px no-repeat;
-  animation: provider-wire-draw 560ms var(--ease-out) both;
+/* Work in flight (a sign-in, an install) runs along it towards the actions. */
+.settings .provider-row[data-live] {
+  --set-leader: color-mix(in srgb, var(--text-3) 70%, transparent);
 }
 
-.settings .provider-row[data-link='none'] > .set-leader {
-  background: none;
-}
-
-/* Work in flight runs along the wire towards the account. */
 .settings .provider-row[data-live] > .set-leader {
   background: linear-gradient(90deg, var(--set-leader) 50%, transparent 50%) left center / 8px 1px
     repeat-x;
   animation: provider-wire-flow 520ms linear infinite;
-}
-
-@keyframes provider-wire-draw {
-  from {
-    clip-path: inset(0 100% 0 0);
-  }
 }
 
 @keyframes provider-wire-flow {
@@ -981,20 +1152,31 @@
 
 .provider-row__mark {
   display: grid;
+  grid-column: 1;
+  grid-row: 1;
   width: 18px;
-  height: 22px;
-  margin-right: 14px;
+  height: 20px;
+  margin-right: 10px;
   place-items: center;
   color: var(--text-3);
   transition: color var(--dur-slow) var(--ease-out);
 }
 
+.provider-row__mark > svg {
+  width: 15px;
+  height: 15px;
+}
+
 .provider-row__identity {
+  display: flex;
   grid-column: 2;
+  grid-row: 1;
+  align-items: center;
   min-width: 0;
 }
 
 .settings .provider-row .set-entity__name {
+  color: var(--text-2);
   transition: color var(--dur-slow) var(--ease-out);
 }
 
@@ -1006,21 +1188,23 @@
   color: var(--text-3);
 }
 
+/* The account, under the name it belongs to. */
 .provider-row__status {
-  grid-column: 4;
-  grid-row: 1;
-  min-width: 0;
   display: flex;
+  grid-column: 2 / 4;
+  grid-row: 2;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  line-height: 18px;
 }
 
-.settings .provider-row[data-link='connected'] .provider-row__status {
-  color: var(--text-2);
+.settings .provider-row[data-link][data-fault] .provider-row__status {
+  color: var(--error);
 }
 
 .provider-row__skeleton-name {
-  height: 12px;
+  height: 11px;
 }
 
 .provider-row__skeleton-status {
@@ -1028,7 +1212,7 @@
 }
 
 .provider-row__status-text {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1055,29 +1239,25 @@
   outline-offset: 2px;
 }
 
+/* The row's actions, level with the middle of the name and the account. */
 .provider-row__primary,
 .provider-row__secondary {
   display: flex;
   align-items: center;
-  grid-row: 1;
-  margin-left: 14px;
+  grid-row: 1 / 3;
+  margin-left: 8px;
 }
 
 .provider-row__secondary {
-  grid-column: 5;
+  grid-column: 4;
 }
 
 .provider-row__primary {
-  grid-column: 6;
+  grid-column: 5;
 }
 
 .provider-row__secondary:not(:empty) + .provider-row__primary {
-  margin-left: 6px;
-}
-
-/* A lone quiet action sits optically flush with the roster's right edge. */
-.provider-row__secondary:has(> .set-button--quiet):has(+ .provider-row__primary:empty) {
-  margin-right: -10px;
+  margin-left: 2px;
 }
 
 .provider-row__primary:empty,
@@ -1085,80 +1265,123 @@
   display: none;
 }
 
-/* Every row's actions share one width, so Sign in, Install and Sign out line
-   up down the roster. */
-.provider-row .set-button {
-  min-width: 70px;
+/* A row's last action is ink on the card's text edge; its hover fill reaches
+   a step past it. */
+.settings .provider-row > :is(.provider-row__primary, .provider-row__secondary):last-child,
+.settings .provider-row > .provider-row__secondary:has(+ .provider-row__primary:empty) {
+  margin-right: -6px;
 }
 
-/* A signed-in agent whose CLI keeps its own sign-out holds the action's
-   place, so its status stays in the column with the others. */
-.settings .provider-row[data-link='connected'] .provider-row__primary:empty {
-  display: block;
-  width: 70px;
-}
-
-/* The added providers. Each takes its minus in the margin left of its mark,
-   level with the row, so the roster's columns stay where they were; the
-   list ends on a plus in the same margin, its words where a name would be. */
+/* The added providers, a card each, with a step between two of them. */
 .provider-roster {
   display: grid;
+  gap: 10px;
 }
 
 .provider-settings__entry {
   position: relative;
+  min-width: 0;
+  padding-bottom: 4px;
+  background: var(--set-card);
+  border-radius: var(--set-radius);
 }
 
+/* The skeleton's entries stand in the roster's place. */
+.skeleton-status > .provider-settings__entry + .provider-settings__entry {
+  margin-top: 10px;
+}
+
+/* Taking a provider or an account off the app is the last thing in what it
+   removes: a quiet minus at the foot, there once that card or account is
+   pointed at or holds focus, as a chat's Archive is in the sidebar. */
 .provider-roster__remove {
   position: absolute;
-  top: 16px;
-  left: -35px;
+  z-index: 1;
+  right: 8px;
+  bottom: 6px;
   display: grid;
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   place-items: center;
   background: none;
   border: 0;
-  border-radius: var(--r-circle);
+  border-radius: var(--r-md);
   color: var(--text-3);
   cursor: pointer;
-  transition: color var(--dur-fast) var(--ease-out);
+  opacity: 0;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out);
+}
+
+.provider-roster__remove > svg {
+  width: 15px;
+  height: 15px;
+}
+
+.provider-settings__entry:is(:hover, :focus-within) > .provider-roster__remove,
+.provider-account-entry:is(:hover, :focus-within) > .provider-roster__remove,
+.provider-roster__remove:focus-visible {
+  opacity: 1;
+}
+
+/* An account inside the card answers for itself: pointing at it does not
+   bring out the card's own minus as well. */
+.provider-settings__entry:has(.provider-account-entry:hover):not(:focus-within)
+  > .provider-roster__remove {
+  opacity: 0;
+}
+
+@media (hover: none) {
+  .provider-roster__remove {
+    opacity: 1;
+  }
 }
 
 .provider-roster__remove:hover {
+  background: color-mix(in srgb, var(--error) 12%, transparent);
   color: var(--error);
 }
 
 .provider-roster__remove:focus-visible,
 .provider-roster__add:focus-visible {
   outline: var(--focus-ring);
-  outline-offset: var(--focus-ring-offset);
+  outline-offset: var(--focus-ring-inset);
 }
 
+/* Adding one: a row of the rail under the cards, on their text edge. */
 .provider-roster__add {
   display: flex;
   align-items: center;
-  gap: 15px;
+  gap: 8px;
   justify-self: start;
-  min-height: 54px;
-  margin-left: -32.5px;
-  padding: 0;
+  min-height: 28px;
+  margin-left: 6px;
+  padding: 0 10px 0 8px;
   background: none;
   border: 0;
   border-radius: var(--r-md);
   color: var(--text-2);
   cursor: pointer;
   font: inherit;
-  font-size: var(--t-sm);
-  font-weight: 500;
-  transition: color var(--dur-fast) var(--ease-out);
+  font-size: var(--set-type);
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
 }
 
 .provider-roster__add > svg {
   flex: none;
+  width: 14px;
+  height: 14px;
   color: var(--text-3);
   transition: color var(--dur-fast) var(--ease-out);
+}
+
+.provider-roster__add:hover {
+  background: var(--set-ghost-hover);
 }
 
 .provider-roster__add:hover,
@@ -1170,17 +1393,37 @@
 .provider-roster__found {
   margin-left: 6px;
   color: var(--text-3);
-  font-weight: 400;
 }
 
 .provider-roster__found::before {
   content: '· ';
 }
 
+/* In the picker a provider is one row, and the rows of a section join into a
+   card as settings rows do, with the same inset rule between two of them. */
+.settings .provider-picker .provider-row {
+  background-color: var(--set-card);
+  background-image: linear-gradient(var(--set-rule), var(--set-rule));
+  background-position: var(--set-inset) 0;
+  background-repeat: no-repeat;
+  background-size: calc(100% - 2 * var(--set-inset)) 1px;
+}
+
+.settings .provider-picker .provider-row:not(.provider-row + .provider-row) {
+  background-image: none;
+  border-top-left-radius: var(--set-radius);
+  border-top-right-radius: var(--set-radius);
+}
+
+.settings .provider-picker .provider-row:not(:has(+ .provider-row)) {
+  border-bottom-right-radius: var(--set-radius);
+  border-bottom-left-radius: var(--set-radius);
+}
+
 /* The picker offers the same Add on every row, so at rest it is ink alone
-   and the row being pointed at draws its outline. */
+   and the row being pointed at fills it in. */
 .settings .provider-picker .provider-row__primary > .set-button:not(:disabled) {
-  border-color: transparent;
+  background: none;
   color: var(--text-2);
 }
 
@@ -1189,8 +1432,12 @@
   .provider-row:is(:hover, :focus-within)
   .provider-row__primary
   > .set-button:not(:disabled) {
-  border-color: var(--line-strong);
+  background: var(--set-fill);
   color: var(--text);
+}
+
+.settings .provider-picker .provider-row .provider-row__primary > .set-button:hover:not(:disabled) {
+  background: var(--set-fill-hover);
 }
 
 /* Ignored sign-ins wait folded at the foot of the picker: the section's
@@ -1236,17 +1483,16 @@
 }
 
 /* In the picker, an added provider holds the action's place with a settled
-   label the width of the buttons around it. Pointed at or focused, the label
-   offers to take the provider off again, in the colour of removing. */
+   label. Pointed at or focused, the label offers to take the provider off
+   again, in the colour of removing. */
 .provider-row__done {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 70px;
-  height: 28px;
-  color: var(--text-2);
-  font-size: var(--t-sm);
-  font-weight: 500;
+  height: 26px;
+  padding: 0 10px;
+  color: var(--text-3);
+  font-size: var(--set-type);
 }
 
 .provider-row__done-label {
@@ -1256,15 +1502,14 @@
 }
 
 .provider-row__done--undo {
-  padding: 0 10px;
   background: none;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: var(--r-md);
   cursor: pointer;
   font-family: inherit;
   transition:
-    color var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out);
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
 }
 
 .provider-row__undo-label {
@@ -1272,7 +1517,7 @@
 }
 
 .provider-row__done--undo:not([data-fresh]):is(:hover, :focus-visible) {
-  border-color: color-mix(in srgb, var(--error) 40%, transparent);
+  background: color-mix(in srgb, var(--error) 12%, transparent);
   color: var(--error);
 }
 
@@ -1289,29 +1534,34 @@
   outline-offset: var(--focus-ring-offset);
 }
 
-/* Sign-in and install details hang under the provider's name. */
+/* Sign-in and install details sit in the card, under the provider's line. */
 .provider-settings__entry :is(.signin-card, .provider-terminal) {
-  margin: 0 0 12px 32px;
+  margin: 0 var(--set-inset) 12px;
 }
 
 /* Provider updates: one quiet line under the roster, at the note size. Both
-   ends are quiet settings buttons whose labels sit on the column edges. */
+   ends are quiet settings buttons whose labels sit on the cards' text edge. */
 .settings .provider-updates-check {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 4px 12px;
-  margin: 24px 0 0;
+  margin: 16px 0 0;
+  padding: 0 var(--set-inset);
   color: var(--text-3);
-  font-size: var(--t-sm);
+  font-size: var(--set-fine);
 }
 
 .settings .provider-updates-check > span {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 28px;
+  min-height: 26px;
+}
+
+.settings .provider-updates-check > .set-button {
+  font-size: inherit;
 }
 
 .settings .provider-updates-check > .set-button--quiet:first-child {
@@ -1328,58 +1578,9 @@
   color: var(--text-2);
 }
 
-/* Too narrow for a wire (the shared leader steps aside at the same width):
-   the account drops under the name and hairlines take over the rhythm. */
-@container settings-content (max-width: 560px) {
-  .settings .provider-row {
-    grid-template-columns: max-content minmax(0, 1fr) max-content max-content;
-    grid-template-rows: auto auto;
-    row-gap: 2px;
-    min-height: 62px;
-    padding: 11px 0;
-  }
-
-  .provider-row__mark,
-  .provider-row__primary,
-  .provider-row__secondary {
-    grid-row: 1 / 3;
-  }
-
-  .provider-row__identity {
-    align-self: end;
-  }
-
-  .provider-row__status {
-    grid-column: 2;
-    grid-row: 2;
-    align-self: start;
-  }
-
-  .provider-row__secondary {
-    grid-column: 3;
-  }
-
-  .provider-row__primary {
-    grid-column: 4;
-  }
-
-  .provider-settings__entry + .provider-settings__entry {
-    border-top: 1px solid var(--line);
-  }
-
-  .provider-settings__entry :is(.signin-card, .provider-terminal) {
-    margin-left: 0;
-  }
-
-  /* The row takes two lines here; the minus stays level with its mark. */
-  .provider-roster__remove {
-    top: 20px;
-  }
-}
-
 /* The accounts form: its add button and provider select. */
 .settings .provider-connections__add {
-  margin-top: 8px;
+  margin: 4px 0 0 var(--set-inset);
 }
 
 .set-form__field .menuwrap {
@@ -1414,7 +1615,7 @@
 /* Models: Background work, then one section per source on the shared rows,
    at the section gap. */
 .settings .model-settings__sources {
-  margin-top: 36px;
+  margin-top: 32px;
 }
 
 /* The empty line's own padding makes up the rest of the gap. */
@@ -1424,7 +1625,7 @@
 
 /* All and None keep one width, so the pair holds still as either dims. */
 .model-visibility__bulk-actions button {
-  min-width: 42px;
+  min-width: 40px;
 }
 
 /* A source's identity takes the heading's own line height: at its usual
@@ -1440,16 +1641,12 @@
 }
 
 /* A source lists many models, each a one-line name and its 18px switch: the
-   rows run at 30px instead of the 40px settings rhythm, so the space between
-   two names is 12px rather than 22px and a list reads as one list. */
+   rows run at 34px instead of the 40px settings rhythm, so a list reads as
+   one list. */
 .settings .set-row.model-visibility__model {
-  min-height: 30px;
-  padding-block: 6px;
-}
-
-/* A model left out of the picker reads a step quieter than one in it. */
-.settings .model-visibility__model[data-tone='muted']:not(:hover, :focus-within) .set-row__name {
-  color: var(--text-3);
+  min-height: 34px;
+  padding-block: 4px;
+  background-image: none;
 }
 
 /* Errors never grow a second line: a red dot next to the row's control
@@ -1698,7 +1895,7 @@
   align-items: center;
   gap: 8px;
   color: var(--text-3);
-  font-size: var(--t-sm);
+  font-size: var(--set-type);
 }
 
 .settings .mcp-settings__provider-select .app-select__trigger {
@@ -1707,17 +1904,40 @@
 
 /* The tool list is one more detail under the server, opened on request. */
 .settings .mcp-row__details {
-  margin-top: 2px;
+  margin: 1px 0 2px;
   color: var(--text-3);
-  font-size: var(--t-sm);
+  font-size: var(--set-fine);
   line-height: 1.45;
 }
 
 .settings .mcp-row__details summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   width: fit-content;
   border-radius: var(--r-xs);
   cursor: pointer;
+  list-style: none;
   transition: color var(--dur-fast) var(--ease-out);
+}
+
+.settings .mcp-row__details summary::-webkit-details-marker {
+  display: none;
+}
+
+/* A chevron after the count, turning as the list opens. */
+.settings .mcp-row__details summary::after {
+  width: 4.5px;
+  height: 4.5px;
+  border-right: 1.25px solid currentColor;
+  border-bottom: 1.25px solid currentColor;
+  content: '';
+  rotate: -45deg;
+  transition: rotate var(--dur-fast) var(--ease-out);
+}
+
+.settings .mcp-row__details[open] summary::after {
+  rotate: 45deg;
 }
 
 .settings .mcp-row__details summary:hover {
@@ -1750,16 +1970,22 @@
   min-height: 130px;
 }
 
+/* A Mac draws no strip of its own: the stage starts at the window's top edge,
+   the traffic lights sit in the rail above its first row, and the strip to
+   drag by floats over both. */
+.shell.is-macos .settings {
+  grid-template-rows: 0 auto minmax(0, 1fr);
+}
+
 .shell.is-macos .settings__titlebar {
-  left: var(--rail-w);
-  background: transparent;
-  border-bottom: 0;
-  box-shadow: none;
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--titlebar-h);
   pointer-events: none;
 }
 
-.shell.is-macos .settings__content {
-  padding-top: 48px;
+.shell.is-macos .settings__sidebar {
+  padding-top: calc(var(--titlebar-h) + 8px);
 }
 
 /* The settings rail can leave a narrow content pane while the window is still
@@ -1773,23 +1999,41 @@
 }
 
 @media (max-width: 700px) {
-  /* A phone has no room for a rail column beside the settings content — the
-     fixed 136px sidebar starved the panel to under half the screen. Collapse
-     the dialog to a single column: the sidebar becomes a horizontal strip of
-     categories under the titlebar and the content takes the full width. */
+  /* A phone has no room for a rail column beside the settings content.
+     Collapse the dialog to a single column: the rail becomes a strip of
+     categories under the titlebar and the stage takes the full width. */
   .settings {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: var(--titlebar-h) auto auto minmax(0, 1fr);
+  }
+
+  .shell.is-macos .settings {
+    grid-template-rows: 0 auto auto minmax(0, 1fr);
   }
 
   .settings__sidebar {
-    display: flex;
+    grid-area: 2 / 1 / 3 / 2;
+    flex-flow: row wrap;
     align-items: center;
     gap: 6px;
-    padding: calc(var(--titlebar-h) + 8px) 10px 8px;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-    box-shadow: none;
+    padding: 8px 10px;
+    overflow: visible;
+  }
+
+  /* One column: the strip starts after the traffic lights on a Mac. */
+  .shell.is-macos .settings__sidebar {
+    padding-top: calc(var(--titlebar-h) + 4px);
+  }
+
+  .settings__head {
+    grid-area: 3 / 1 / 4 / 2;
+    border-left: 0;
+    border-top-left-radius: 0;
+  }
+
+  .settings__main {
+    grid-area: 4 / 1 / 5 / 2;
+    border-left: 0;
   }
 
   .settings__back {
@@ -1822,51 +2066,19 @@
     white-space: nowrap;
   }
 
+  /* The strip above already clears the title. */
   .settings__content {
-    padding: 28px 18px 48px;
-  }
-
-  /* One column: the strip runs the full width, so the way back starts at the
-     window's edge, after the traffic lights on a Mac. */
-  .settings__back-slot {
-    left: 0;
-  }
-
-  .shell.is-macos .settings__back-slot {
-    left: 70px;
-  }
-
-  /* No margin to borrow at this width: the minus and plus move inside. */
-  .provider-settings__entry:has(> .provider-roster__remove) {
-    padding-left: 32px;
-  }
-
-  .provider-roster__remove {
-    left: 0;
-  }
-
-  .provider-roster__add {
-    margin-left: 2.5px;
-    gap: 14.5px;
-  }
-
-  .settings__title {
-    margin-bottom: 32px;
+    padding: 0 14px 48px;
   }
 }
 
 @media (max-width: 520px) {
-  .settings {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-
   .settings__sidebar {
     padding-inline: 8px;
   }
 
   .settings__content {
-    padding-inline: 16px;
+    padding-inline: 10px;
   }
 
   .theme-picker {
@@ -1874,34 +2086,37 @@
   }
 }
 
-.settings .settings-search__input {
-  width: 100%;
-  margin: 0 0 6px;
-}
+/* Search results take the categories' place in the rail, as rows of the
+   same kind. */
 .settings-search__count,
 .settings-search__empty {
+  margin: 0;
+  padding: 0 7px;
   color: var(--text-3);
   font-size: var(--t-xs);
-  padding: 4px 8px;
-  margin: 0;
+  line-height: 20px;
 }
+
+.settings-search__count {
+  margin: 18px 0 5px;
+  font-weight: 500;
+}
+
 .settings-search__results {
   max-height: 60vh;
   overflow-y: auto;
 }
-.settings [data-settings-found] {
-  background: var(--menu-hover);
-  border-radius: var(--r-md);
+
+.settings-search__results .settings__nav-item {
+  height: auto;
+  min-height: 26px;
+  padding-block: 3px;
 }
 
-/* The narrow sidebar is one strip: the search shares the first line with the way
+/* The narrow rail is one strip: the search shares the first line with the way
    back, and the categories or results take a full line under it. */
 @media (max-width: 700px) {
-  .settings__sidebar {
-    flex-wrap: wrap;
-  }
-
-  .settings .settings-search__input {
+  .settings-search {
     flex: 1 1 120px;
     width: auto;
     min-width: 0;
@@ -1911,6 +2126,7 @@
   .settings__nav,
   .settings-search__count {
     flex: 1 0 100%;
+    margin: 0;
   }
 
   .settings-search__results {

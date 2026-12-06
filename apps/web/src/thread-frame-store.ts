@@ -34,6 +34,7 @@ export class ThreadFrameStore {
   readonly #itemRangeListeners = new Set<ItemRangeSubscription>()
   #snapshot: ThreadState
   #structureSnapshot: ThreadState
+  #publishes = 0
 
   constructor(initial: ThreadState) {
     this.#snapshot = initial
@@ -48,6 +49,14 @@ export class ThreadFrameStore {
    * list; the one changed row subscribes by index below.
    */
   readonly getStructureSnapshot = (): ThreadState => this.#structureSnapshot
+
+  /**
+   * Counts the calls to `publish`. An owner that holds a snapshot back for the
+   * next frame compares it to learn that someone else drew in between.
+   */
+  get publishes(): number {
+    return this.#publishes
+  }
 
   readonly subscribe = (listener: Listener): (() => void) => {
     this.#listeners.add(listener)
@@ -94,6 +103,7 @@ export class ThreadFrameStore {
   }
 
   publish(snapshot: ThreadState): void {
+    this.#publishes += 1
     if (snapshot === this.#snapshot) return
     const previous = this.#snapshot
     this.#snapshot = snapshot

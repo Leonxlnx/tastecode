@@ -21,6 +21,7 @@ import {
   DESIGN_PHASE_NOTICE,
   designPhaseLanguageReminder,
   designPhaseNotice,
+  lostTasksNotice,
   DESIGN_FOLLOW_UP_NOTICE,
   RESTORE_CONTEXT_NOTICE,
 } from './provider-session.js'
@@ -363,6 +364,47 @@ describe('provider history integration', () => {
     await expect(waiting).resolves.toBeUndefined()
   })
 
+  it('stops a read and a listing still running when it closes, and forgets no listing then', async () => {
+    let stop!: () => void
+    const stopped = new Promise<void>((resolve) => (stop = resolve))
+    let listings = 0
+    const source: ProviderHistorySource = {
+      list: vi.fn(async (options) => {
+        listings += 1
+        if (listings === 1) {
+          options?.remember?.('kept.jsonl', '1', metadata())
+          return [metadata()]
+        }
+        // Cut short by the close: it names nothing.
+        await stopped
+        return []
+      }),
+      read: vi.fn(async () => {
+        await stopped
+        throw new Error('Claude history was closed')
+      }),
+      dispose: vi.fn(() => stop()),
+    }
+    const history = new ProviderHistory(store, [{ provider: 'codex', history: source }], {
+      isBusy: () => false,
+      changed: vi.fn(),
+      log: vi.fn(),
+    })
+    await history.refresh()
+    const reading = history.load('external:codex:native')
+    void history.refresh()
+    await vi.waitFor(() => expect(listings).toBe(2))
+    await vi.waitFor(() => expect(source.read).toHaveBeenCalled())
+
+    const closing = await Promise.race([
+      history.close().then(() => 'closed'),
+      new Promise((resolve) => setTimeout(() => resolve('waiting'), 1_000)),
+    ])
+    expect(closing).toBe('closed')
+    await expect(reading).rejects.toThrow('closed')
+    expect([...store.providerHistoryMetadata('codex').keys()]).toEqual(['kept.jsonl'])
+  })
+
   it('honors a temporary-session tombstone created after discovery started and before its first scan', async () => {
     const { history, source } = setup()
     source.resolveSessionId = (id) => id.replace(/^local-/, '')
@@ -377,6 +419,31 @@ describe('provider history integration', () => {
     restarted.source.resolveSessionId = source.resolveSessionId
     await restarted.history.refresh()
     expect(store.threads()).toEqual([])
+  })
+
+  it("reads only its own provider's helper sessions on each refresh", async () => {
+    store.saveProviderHistory('codex', 'side-thread', { ...metadata('helper'), internal: true })
+    store.saveProviderHistory('claude-code', 'claude-side', {
+      ...metadata('other'),
+      internal: true,
+    })
+    const { history } = setup([metadata('helper'), metadata()])
+    const everyRow = vi.spyOn(store, 'providerHistories')
+    const internal = vi.spyOn(store, 'internalProviderHistories')
+    await history.refresh()
+    await history.refresh()
+    expect(everyRow).not.toHaveBeenCalled()
+    expect(internal.mock.calls).toEqual([['codex'], ['codex']])
+    expect(internal.mock.results[0]?.value).toEqual([
+      {
+        provider: 'codex',
+        threadId: 'side-thread',
+        session: { ...metadata('helper'), internal: true },
+        loadedRevision: null,
+      },
+    ])
+    // The helper stays out of the chats; the other session is imported.
+    expect(store.threads().map(({ id }) => id)).toEqual(['external:codex:native'])
   })
 
   it('does not reimport a provider echo containing hidden restore context', async () => {
@@ -1368,6 +1435,126 @@ describe('provider history integration', () => {
     expect(store.usageSummary(id, 0).session.totalTokens).toBe(475)
   })
 
+  describe.each([
+    ['inline', Infinity],
+    ['worker', 0],
+  ] as const)('incomplete Claude transcripts read %s', (_mode, fromBytes) => {
+    const session = '33333333-3333-4333-8333-333333333333'
+    const imported = `external:claude-code:${session}`
+    const prompts = ['First prompt', 'Second prompt', 'Third prompt']
+    let configDir: string
+    let file: string
+    let history: ProviderHistory
+    const live = vi.fn<NonNullable<ProviderHistorySource['live']>>()
+    function save(count: number) {
+      const rows = prompts.slice(0, count).map((content, index) =>
+        JSON.stringify({
+          uuid: `prompt-${index}`,
+          parentUuid: index ? `prompt-${index - 1}` : null,
+          type: 'user',
+          sessionId: session,
+          cwd: process.cwd(),
+          timestamp: new Date(1700000000000 + index * 1000).toISOString(),
+          message: { role: 'user', content },
+        }),
+      )
+      writeFileSync(file, rows.join('\n') + '\n')
+    }
+    beforeEach(() => {
+      configDir = mkdtempSync(path.join(tmpdir(), 'claude-retry-'))
+      const folder = path.join(configDir, 'projects', '-fixture')
+      mkdirSync(folder, { recursive: true })
+      file = path.join(folder, `${session}.jsonl`)
+      const source = createClaudeHistorySource({
+        configDir,
+        readWorker: {
+          fromBytes,
+          url: new URL('./history-worker.js', import.meta.resolve('@harness/adapter-claude-code')),
+        },
+      })
+      source.live = live.mockResolvedValue([])
+      history = new ProviderHistory(store, [{ provider: 'claude-code', history: source }], {
+        isBusy: () => false,
+        changed: vi.fn(),
+        log: vi.fn(),
+      })
+      histories.push(history)
+      save(2)
+    })
+    afterEach(() => {
+      rmSync(configDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    })
+
+    it.each(['imported', 'native'] as const)(
+      'retries the listed revision for a %s chat',
+      async (kind) => {
+        const id = kind === 'native' ? 'local-claude' : imported
+        if (kind === 'native')
+          store.addThread({
+            id,
+            provider: 'claude-code',
+            providerSessionId: session,
+            projectPath: process.cwd(),
+            title: 'Local',
+          })
+        await history.refresh()
+        if (kind === 'imported') {
+          writeFileSync(file, '')
+          await expect(history.load(id)).rejects.toThrow('unavailable')
+          expect(store.providerHistories()[0]!.loadedRevision).toBeNull()
+          save(2)
+        }
+        await history.load(id)
+        expect(messages(id).map((item) => item.text)).toEqual(prompts.slice(0, 2))
+        const previous = store.history(id)
+        const revision = store.providerHistories()[0]!.loadedRevision
+        save(3)
+        await history.refresh()
+        const listed = store.providerHistories()[0]!.session.revision
+        expect(listed).not.toBe(revision)
+        for (const incomplete of ['', '{"type":']) {
+          writeFileSync(file, incomplete)
+          // The listing no longer shows the transcript; the chat keeps its entry.
+          await history.refresh()
+          expect(store.providerHistories()[0]!.session.revision).toBe(listed)
+          await expect(history.load(id)).resolves.toBe(false)
+          await expect(history.load(id)).resolves.toBe(false)
+          expect(store.providerHistories()[0]!.loadedRevision).toBe(revision)
+          expect(store.history(id)).toEqual(previous)
+        }
+        save(3)
+        await history.load(id)
+        expect(messages(id).map((item) => item.text)).toEqual(prompts)
+        expect(store.providerHistories()[0]!.loadedRevision).toBe(listed)
+      },
+    )
+
+    it.each(['running', 'ended'])(
+      'retries a forced read while the live session is %s',
+      async (state) => {
+        await history.refresh()
+        live.mockResolvedValue([{ id: session, fingerprint: 'a' }])
+        await history.pollLive()
+        expect(messages(imported).map((item) => item.text)).toEqual(prompts.slice(0, 2))
+        const previous = store.history(imported)
+        const revision = store.providerHistories()[0]!.loadedRevision
+        live.mockResolvedValue(state === 'ended' ? [] : [{ id: session, fingerprint: 'b' }])
+        writeFileSync(file, '{"type":')
+        await history.pollLive()
+        for (let open = 0; open < 2; open++) {
+          await expect(history.load(imported)).resolves.toBe(false)
+          expect(store.history(imported)).toEqual(previous)
+        }
+        save(3)
+        // No new listing, live fingerprint or open is needed for the poll to recover.
+        await expect(history.pollLive()).resolves.toEqual([imported])
+        expect(messages(imported).map((item) => item.text)).toEqual(prompts)
+        expect(store.providerHistories()[0]!.loadedRevision).toBe(revision)
+        expect(await history.pollLive()).toEqual([])
+      },
+    )
+  })
+
   it('retries an empty read without deleting the previous saved transcript', async () => {
     const { history, source } = setup()
     await history.refresh()
@@ -2276,6 +2463,39 @@ describe('a chat that ran in TasteCode before it was imported', () => {
     ])
   })
 
+  it('hides the lost background tasks notice on import and matches the local echo', () => {
+    const note = lostTasksNotice(['Read "notes"\n\nagain'])
+    const prompt = RESTORE_CONTEXT_NOTICE + note + unreadResults + words
+    expect(imported(prompt)[0]).toEqual(['user', words])
+    expect(shown('local-thread', turn('native', prompt, 'Done'), typed(words))).toEqual([])
+    const ownWords =
+      lostTasksNotice(['my build']).replace('"my build"', 'my build') + 'Please check it.'
+    expect(imported(ownWords)[0]).toEqual(['user', ownWords])
+  })
+
+  it('shortens a long lost task label without splitting a character', () => {
+    const prefix = 'x'.repeat(118)
+    const note = lostTasksNotice([prefix + '🚀 build'])
+    expect(note).toContain(JSON.stringify(prefix + '…'))
+    expect(imported(note + words)[0]).toEqual(['user', words])
+  })
+
+  it('lists the first ten lost tasks, counts the rest and hides the capped note on import', () => {
+    const tasks = Array.from({ length: 13 }, (_, index) => `task ${index + 1}`)
+    const note = lostTasksNotice(tasks)
+    expect(note).toContain(
+      tasks
+        .slice(0, 10)
+        .map((task) => JSON.stringify(task))
+        .join(', ') + ' and 3 more',
+    )
+    expect(note).not.toContain('task 11')
+    expect(imported(note + words)[0]).toEqual(['user', words])
+    expect(shown('local-thread', turn('native', note + words, 'Done'), typed(words))).toEqual([])
+    const similar = note.replace(' and 3 more', ' and several more') + words
+    expect(imported(similar)[0]).toEqual(['user', similar])
+  })
+
   it('takes off a restore notice and unread sub-agent results in front', () => {
     expect(
       imported(`${RESTORE_CONTEXT_NOTICE}${unreadResults}${DESIGN_FOLLOW_UP_NOTICE}${words}`)[0],
@@ -2395,6 +2615,21 @@ describe('a chat that ran in TasteCode before it was imported', () => {
     expect(shown('local-thread', other, local)).toHaveLength(2)
     const fewer = withFiles(turn('native', words, 'Done'), ['/work/notes.txt'])
     expect(shown('local-thread', fewer, local)).toHaveLength(2)
+  })
+
+  it('keeps a turn whose picture stands where a prompt of its own had a text file', () => {
+    const withFiles = (events: DomainEvent[], attachments: string[]) =>
+      events.map((event): DomainEvent =>
+        event.type === 'item.completed' && event.item.role === 'user'
+          ? { ...event, item: { ...event.item, attachments } }
+          : event,
+      )
+    // The same words sent here with a text file, and in the provider with an image.
+    const local = withFiles(typed(words), ['/work/notes.md'])
+    const native = withFiles(turn('native', words, 'The image shows a diagram'), [
+      'data:image/png;base64,AA==',
+    ])
+    expect(shown('local-thread', native, local)).toHaveLength(2)
   })
 
   it('leaves the provider rows of a chat run here as they were saved', () => {
@@ -2523,5 +2758,37 @@ describe('adding a project folder', () => {
     } finally {
       linked.close()
     }
+  })
+})
+
+describe('an empty provider listing', () => {
+  it('settles its scan without reading native chats or moved sessions', async () => {
+    for (let n = 0; n < 3; n += 1)
+      store.addThread({
+        id: `local-${n}`,
+        projectPath: process.cwd(),
+        provider: 'codex',
+        title: 'Mine',
+      })
+    const sessions: ProviderHistorySession[] = []
+    const { history, hooks } = setup(sessions)
+    const native = vi.spyOn(store, 'nativeProviderThreads')
+    const left = vi.spyOn(store, 'leftProviderSessions')
+
+    await expect(history.refresh()).resolves.toBe(false)
+    await expect(history.scanned('codex')).resolves.toBeUndefined()
+    expect(history.listFailed('codex')).toBe(false)
+    expect(native).not.toHaveBeenCalled()
+    expect(left).not.toHaveBeenCalled()
+    expect(hooks.changed).not.toHaveBeenCalled()
+    expect(hooks.log).not.toHaveBeenCalled()
+
+    // The next listing that names a session still imports it.
+    sessions.push(metadata())
+    await expect(history.refresh()).resolves.toBe(true)
+    expect(native).toHaveBeenCalledOnce()
+    expect(left).toHaveBeenCalledOnce()
+    expect(hooks.changed).toHaveBeenCalledWith(['external:codex:native'])
+    expect(store.thread('external:codex:native')?.title).toBe('From the provider')
   })
 })

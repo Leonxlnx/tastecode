@@ -319,4 +319,14 @@ describe('workspace panel layout', () => {
       'border-radius: var(--r-md)',
     )
   })
+
+  it('keeps empty space in the macOS right workspace tab bar draggable without blocking controls', () => {
+    expect(ruleBody('.workspace-panel__resize')).toContain('-webkit-app-region: no-drag;')
+    expect(css).toMatch(
+      /\.shell\.is-macos \.workspace-panel:not\(\.workspace-panel--bottom\) > \.workspace-tabs,\s*\.shell\.is-macos \.workspace-panel:not\(\.workspace-panel--bottom\) \.workspace-panel__loading-bar \{[^}]*-webkit-app-region: drag;/s,
+    )
+    expect(css).toMatch(
+      /\.shell\.is-macos\s+\.workspace-panel:not\(\.workspace-panel--bottom\)\s+> \.workspace-tabs\s+:is\(\.workspace-tabs__tab, \.workspace-tabs__add, button, input\) \{[^}]*-webkit-app-region: no-drag;/s,
+    )
+  })
 })

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
+import { classifyInboxEntries } from '../inbox-order.js'
 import { findSession, updateSession } from '../project-store.js'
 import {
   createInboxEntryClassifier,
@@ -83,6 +84,134 @@ describe('InboxSidebar', () => {
         expect(entry.project).not.toHaveProperty('sessions')
       }
     }
+  })
+
+  it('classifies only the changed project again when a chat is removed and restored', () => {
+    let lifecycleReads = 0
+    const counted = (session: Session): Session => {
+      const { lifecycle, ...rest } = session
+      return Object.defineProperty(rest, 'lifecycle', {
+        enumerable: true,
+        get() {
+          lifecycleReads += 1
+          return lifecycle
+        },
+      }) as Session
+    }
+    const original: Project[] = Array.from({ length: 50 }, (_, projectIndex) => ({
+      path: `/project-${projectIndex}`,
+      name: `Project ${projectIndex}`,
+      sessions: Array.from({ length: 20 }, (_, sessionIndex) =>
+        counted(
+          active(
+            `thread-${projectIndex}-${sessionIndex}`,
+            `Chat ${sessionIndex}`,
+            (sessionIndex * 7919 + projectIndex * 104_729) % 1_000,
+          ),
+        ),
+      ),
+    }))
+    const withoutOne = original.map((project, index) =>
+      index === 17 ? { ...project, sessions: project.sessions.slice(1) } : project,
+    )
+    const shape = (groups: ReturnType<typeof classify>) =>
+      groups.ordered.map(({ project, session }) => `${project.path}:${project.name}:${session.id}`)
+    const classify = createInboxEntryClassifier()
+    classify(original, '', '')
+
+    lifecycleReads = 0
+    const removed = classify(withoutOne, '', '')
+    const removedReads = lifecycleReads
+    lifecycleReads = 0
+    const restored = classify(original, '', '')
+    const restoredReads = lifecycleReads
+
+    expect(removedReads).toBeLessThanOrEqual(19 * 2)
+    expect(restoredReads).toBe(0)
+    lifecycleReads = Number.NEGATIVE_INFINITY
+    expect(shape(removed)).toEqual(shape(classifyInboxEntries(withoutOne, '', '')))
+    expect(shape(restored)).toEqual(shape(classifyInboxEntries(original, '', '')))
+    expect(removed.ordered).toHaveLength(999)
+  })
+
+  describe('typing in the filter of one project', () => {
+    /** A one-chat project next to a large one whose chat ids count how often they are read. */
+    function library(otherChats: number) {
+      const reads = { otherIds: 0 }
+      const other: Project = {
+        path: '/other',
+        name: 'Other',
+        sessions: Array.from({ length: otherChats }, (_, index) => {
+          const { id, ...rest } = active(`other-${index}`, `ab ${index}`, index % 7)
+          return Object.defineProperty(rest, 'id', {
+            enumerable: true,
+            get() {
+              reads.otherIds += 1
+              return id
+            },
+          }) as Session
+        }),
+      }
+      const small: Project = {
+        path: '/small',
+        name: 'Small',
+        sessions: [
+          active('small-1', 'ab', 3),
+          active('small-2', 'abc', 3),
+          active('small-3', 'b', 3),
+        ],
+      }
+      return { reads, projects: [other, small] }
+    }
+    const shape = (groups: ReturnType<typeof classifyInboxEntries>) =>
+      groups.ordered.map(({ project, session }) => `${project.path}:${session.id}:${session.title}`)
+
+    it('reads no chat id of the other projects', () => {
+      const { reads, projects } = library(2_000)
+      const classify = createInboxEntryClassifier()
+      classify(projects, '/small', '')
+
+      reads.otherIds = 0
+      const typed = ['a', 'ab', 'abc', 'ab', ''].map((query) => classify(projects, '/small', query))
+      expect(reads.otherIds).toBe(0)
+      expect(typed.map((groups) => groups.active.map(({ session }) => session.id))).toEqual([
+        ['small-1', 'small-2'],
+        ['small-1', 'small-2'],
+        ['small-2'],
+        ['small-1', 'small-2'],
+        ['small-1', 'small-2', 'small-3'],
+      ])
+      // Leaving the project filter regroups the same list, again without ranking it anew.
+      classify(projects, '', 'zzz')
+      expect(reads.otherIds).toBe(0)
+    })
+
+    it('orders like a full classification through edits, a rename, a lifecycle move and a reorder', () => {
+      let { projects } = library(40)
+      const classify = createInboxEntryClassifier()
+      const check = (scope: string, query: string) =>
+        expect(shape(classify(projects, scope, query))).toEqual(
+          shape(classifyInboxEntries(projects, scope, query)),
+        )
+      for (const query of ['', 'a', 'ab', 'abc', 'ab']) check('/small', query)
+      // A chat that did not match is renamed into the results: it takes its place among equals.
+      projects = updateSession(projects, 'small-3', (session) => ({ ...session, title: 'xab' }))
+      check('/small', 'ab')
+      projects = updateSession(projects, 'small-1', (session) => ({
+        ...session,
+        lifecycle: { state: 'settled', settledAt: 9, reason: 'manual' },
+      }))
+      check('/small', 'ab')
+      for (const scope of ['', '/other', '/small'])
+        for (const query of ['ab', 'a', '']) check(scope, query)
+      projects = [projects[1]!, projects[0]!]
+      for (const scope of ['', '/small']) for (const query of ['ab', '']) check(scope, query)
+      projects = updateSession(projects, 'other-3', (session) => ({
+        ...session,
+        title: 'ab moved',
+      }))
+      check('', 'ab')
+    })
   })
 
   it('range-selects only mounted rows across collapsed and paginated sections', () => {
@@ -457,6 +586,38 @@ describe('InboxSidebar', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('keeps the project filter when only a chat changes', () => {
+    let nameReads = 0
+    const projects: Project[] = Array.from({ length: 300 }, (_, index) => {
+      const project: Project = {
+        path: `/project-${index}`,
+        sessions: [active(`thread-${index}`, `Thread ${index}`, index)],
+      }
+      Object.defineProperty(project, 'name', {
+        enumerable: true,
+        get() {
+          nameReads += 1
+          return `Project ${index}`
+        },
+      })
+      return project
+    })
+    const view = render(<InboxSidebar {...props(projects)} />)
+    const onScopeChange = vi.fn()
+    view.rerender(<InboxSidebar {...props(projects)} onScopeChange={onScopeChange} />)
+    const working = updateSession(projects, 'thread-5', (session) => ({
+      ...session,
+      status: 'working',
+    }))
+    nameReads = 0
+
+    view.rerender(<InboxSidebar {...props(working)} onScopeChange={onScopeChange} />)
+
+    // Only the replaced project's previous object is compared (by the filter
+    // options and by the classifier); the other 299 are not read at all.
+    expect(nameReads).toBeLessThanOrEqual(2)
   })
 
   it('does not rebuild static rows on the one-second working clock', () => {
