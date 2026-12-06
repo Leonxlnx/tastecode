@@ -557,6 +557,7 @@ export class ProviderHistory {
               .leftProviderSessions(provider)
               .map((id) => history.resolveSessionId?.(id) ?? id),
           )
+          const resolve = (id: string) => history.resolveSessionId?.(id) ?? id
           const changed: string[] = []
           const imported: Imported[] = []
           const repair = new Set<string>()
@@ -639,7 +640,7 @@ export class ProviderHistory {
                 native ?? (previous ? this.store.thread(previous.threadId) : undefined)
               if (existing?.ephemeral) {
                 const internal = { ...session, internal: true }
-                this.store.saveProviderHistory(provider, existing.id, internal)
+                this.store.linkProviderHistory(provider, existing.id, internal, resolve)
                 imported.push({
                   provider,
                   threadId: existing.id,
@@ -684,13 +685,22 @@ export class ProviderHistory {
                 loadedRevision:
                   !repairing && previous?.threadId === threadId ? previous.loadedRevision : null,
               }
-              this.store.saveProviderHistory(provider, threadId, session)
+              // A chat that went on in a new session is linked to that one from now on.
+              this.store.linkProviderHistory(provider, threadId, session, resolve)
               imported.push(entry)
               changed.push(threadId)
               if (repairing) repair.add(threadId)
             }
           })
-          for (const entry of imported) this.#remember(entry)
+          for (const entry of imported) {
+            // The session a chat went on from no longer leads to it, also in live polls.
+            const before = this.#byThread.get(entry.threadId)
+            if (before && before.session.id !== entry.session.id) {
+              const key = `${before.provider}:${before.session.id}`
+              if (this.#entries.get(key) === before) this.#entries.delete(key)
+            }
+            this.#remember(entry)
+          }
           if (changed.length) {
             anyChanged = true
             this.hooks.changed(changed)

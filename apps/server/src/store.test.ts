@@ -1554,6 +1554,34 @@ describe('threads', () => {
     expect(store.leftProviderSessions('codex')).toEqual(['codex-chat'])
   })
 
+  it('links a chat to the new session it went on in and leaves the one before', () => {
+    store.addThread({ id: 'chat', projectPath: '/repo', provider: 'claude-code', title: 'One' })
+    const session = (id: string) => ({
+      id,
+      workspacePath: '/repo',
+      title: 'One',
+      createdAt: 1,
+      updatedAt: 1,
+      revision: 'r1',
+    })
+    store.saveProviderHistory('claude-code', 'chat', session('first'))
+    // Before the fix this second link threw: UNIQUE constraint failed: provider_history.thread_id.
+    store.linkProviderHistory('claude-code', 'chat', session('second'))
+    expect(store.providerHistories().map((row) => [row.threadId, row.session.id])).toEqual([
+      ['chat', 'second'],
+    ])
+    expect(store.leftProviderSessions('claude-code')).toEqual(['first'])
+
+    // The same session under the provider's other spelling is relinked, not left.
+    const resolve = (id: string) => (id.startsWith('claude-') ? id.slice(7) : id)
+    store.linkProviderHistory('claude-code', 'chat', session('claude-third'))
+    store.linkProviderHistory('claude-code', 'chat', session('third'), resolve)
+    expect(store.providerHistories().map((row) => [row.threadId, row.session.id])).toEqual([
+      ['chat', 'third'],
+    ])
+    expect(store.leftProviderSessions('claude-code').sort()).toEqual(['first', 'second'])
+  })
+
   it('refuses to delete an isolated checkout before it is discarded', () => {
     store.addThread({
       id: 'isolated',

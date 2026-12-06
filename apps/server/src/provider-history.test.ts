@@ -2709,3 +2709,119 @@ describe('an empty provider listing', () => {
     expect(store.thread('external:codex:native')?.title).toBe('From the provider')
   })
 })
+
+describe('a chat that went on in a new provider session', () => {
+  /** A transcript whose one turn was taken outside TasteCode. */
+  const outside = (id: string): DomainEvent[] =>
+    transcript(id, 'From outside', 90_000).map((event) =>
+      event.type === 'item.completed' && event.item.type === 'message' && event.item.role === 'user'
+        ? { ...event, item: { ...event.item, text: 'Go on' } }
+        : event,
+    )
+  function setupMoved(sessions: ProviderHistorySession[]) {
+    const source: ProviderHistorySource = {
+      list: vi.fn(async () => sessions),
+      read: vi.fn(async (session) =>
+        session.id === 'next' ? outside('next') : transcript(session.id),
+      ),
+      dispose: vi.fn(),
+    }
+    const hooks = { isBusy: vi.fn(() => false), changed: vi.fn(), log: vi.fn() }
+    const history = new ProviderHistory(store, [{ provider: 'codex', history: source }], hooks)
+    histories.push(history)
+    return { history, source, hooks }
+  }
+  const linked = (threadId: string) =>
+    store
+      .providerHistories()
+      .filter((row) => row.threadId === threadId)
+      .map((row) => row.session.id)
+
+  it('links an imported chat to its new session and keeps importing new sessions', async () => {
+    const sessions = [metadata('orig')]
+    const { history, hooks } = setupMoved(sessions)
+    await history.refresh()
+    await history.load('external:codex:orig')
+    store.setProviderSessionId('external:codex:orig', 'next')
+    sessions.push(
+      { ...metadata('next'), createdAt: 80_000, updatedAt: 90_000 },
+      { ...metadata('other'), createdAt: 100_000 },
+    )
+
+    await history.refresh()
+
+    expect(hooks.log).not.toHaveBeenCalled()
+    expect(store.threads().map((thread) => thread.id)).toEqual([
+      'external:codex:other',
+      'external:codex:orig',
+    ])
+    expect(linked('external:codex:orig')).toEqual(['next'])
+    // What the chat read from its first session stays; the new one adds its outside turn.
+    await history.load('external:codex:orig')
+    expect(messages('external:codex:orig').map((item) => item.text)).toEqual([
+      'Hello',
+      '**Bold**\n\n```ts\nconst x = 1\n```',
+      'Go on',
+      'From outside',
+    ])
+  })
+
+  it('keeps the session an imported chat left out of its chats after a restart', async () => {
+    const sessions = [metadata('orig')]
+    const first = setupMoved(sessions)
+    await first.history.refresh()
+    store.setProviderSessionId('external:codex:orig', 'next')
+    sessions.push({ ...metadata('next'), createdAt: 80_000, updatedAt: 90_000 })
+    await first.history.refresh()
+    await histories.pop()!.close()
+
+    sessions.push({ ...metadata('other'), createdAt: 100_000 })
+    const { history, hooks } = setupMoved(sessions)
+    await history.refresh()
+
+    expect(hooks.log).not.toHaveBeenCalled()
+    expect(store.threads().map((thread) => thread.id)).toEqual([
+      'external:codex:other',
+      'external:codex:orig',
+    ])
+    expect(linked('external:codex:orig')).toEqual(['next'])
+    expect(history.savedSessions('codex')?.map(({ session }) => session.id)).toEqual([
+      'next',
+      'other',
+    ])
+  })
+
+  it('links a TasteCode chat whose provider session changed, without importing the old one', async () => {
+    store.addThread({
+      id: 'local',
+      provider: 'codex',
+      providerSessionId: 'native',
+      projectPath: process.cwd(),
+      title: 'Existing',
+    })
+    const sessions = [metadata('native')]
+    const first = setupMoved(sessions)
+    await first.history.refresh()
+    expect(linked('local')).toEqual(['native'])
+    store.setProviderSessionId('local', 'next')
+    sessions.push(
+      { ...metadata('next'), createdAt: 80_000, updatedAt: 90_000 },
+      { ...metadata('other'), createdAt: 100_000 },
+    )
+    await first.history.refresh()
+    expect(first.hooks.log).not.toHaveBeenCalled()
+    expect(linked('local')).toEqual(['next'])
+    await histories.pop()!.close()
+
+    const { history, hooks } = setupMoved(sessions)
+    await history.refresh()
+
+    expect(hooks.log).not.toHaveBeenCalled()
+    expect(
+      store
+        .threads()
+        .map((thread) => thread.id)
+        .sort(),
+    ).toEqual(['external:codex:other', 'local'])
+  })
+})
