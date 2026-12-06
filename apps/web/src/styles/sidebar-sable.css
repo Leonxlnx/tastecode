@@ -635,3 +635,17 @@
 .menu.app-update-menu.app-update-menu {
   width: min(256px, calc(100vw - 16px));
 }
+
+/* Without a title bar row (stage-sable.css) the sidebar runs to the window's
+   top. Its brand row then stands on the stage header's centre line, one
+   gutter down, as Sable's does beside its top bar, and it is the window's
+   drag region there, as the header is beside it. It holds no control. */
+.shell:not(.is-macos) .rail__brand {
+  height: calc(var(--pane-gap) + 42px);
+  padding-top: var(--pane-gap);
+  -webkit-app-region: drag;
+}
+
+.shell:not(.is-macos) .rail__actions :is(button, input) {
+  -webkit-app-region: no-drag;
+}
