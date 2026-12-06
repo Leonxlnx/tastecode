@@ -250,6 +250,73 @@ describe('OpenCode adapter', () => {
     }
   })
 
+  it('reads the v2 catalog again after a read that failed', async () => {
+    // One failed `/api/model` answer was kept for the life of the server, so
+    // opencode 2.4 listed no models until TasteCode restarted.
+    const mock = await serveOpenCodeV2(0, false, false, 0, true)
+    mock.serveUiForConfigProviders = true
+    mock.catalogStages = [[2]]
+    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    try {
+      // After the start, whose protocol probe reads `/api/model` too.
+      await adapter.start()
+      mock.catalogFailures = 1
+      await adapter.listModels().catch(() => undefined)
+      const models = await adapter.listModels()
+      expect(models.map((model) => model.id).sort()).toEqual([
+        'provider-1/staged-0-0',
+        'provider-1/staged-0-1',
+      ])
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
+  it('shows models the v2 catalog gained after an earlier listing', async () => {
+    // A provider connected while the server runs must show on the next listing,
+    // as it does on servers that serve `/config/providers`.
+    const mock = await serveOpenCodeV2(0, false, false, 0, true)
+    mock.serveUiForConfigProviders = true
+    mock.catalogStages = [[1]]
+    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    try {
+      expect((await adapter.listModels()).map((model) => model.id)).toEqual([
+        'provider-1/staged-0-0',
+      ])
+      mock.catalogStages = [[2]]
+      expect((await adapter.listModels()).map((model) => model.id).sort()).toEqual([
+        'provider-1/staged-0-0',
+        'provider-1/staged-0-1',
+      ])
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
+  it('does not wait on a v2 catalog read that outlived its settle budget', async () => {
+    // A request that never answers held every later listing on the same read.
+    const mock = await serveOpenCodeV2(0, false, false, 0, true)
+    mock.serveUiForConfigProviders = true
+    mock.catalogStages = [[1]]
+    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    try {
+      // After the start, whose protocol probe reads `/api/model` too.
+      await adapter.start()
+      mock.holdCatalog = true
+      void adapter.listModels().catch(() => undefined)
+      await mock.waitFor('/api/model?')
+      mock.holdCatalog = false
+      const now = Date.now.bind(Date)
+      vi.spyOn(Date, 'now').mockImplementation(() => now() + 91_000)
+      expect((await adapter.listModels()).map((model) => model.id)).toEqual([
+        'provider-1/staged-0-0',
+      ])
+    } finally {
+      vi.restoreAllMocks()
+      await adapter.dispose()
+    }
+  })
+
   it.each(['v1', 'v2'] as const)(
     'fails the active turn when a %s SSE event exceeds the bound',
     async (protocol) => {
@@ -1632,6 +1699,10 @@ async function serveOpenCodeV2(
   extraProviders: { id: string; name: string }[]
   /** Variants by `providerID/modelID` for staged rows, which carry none otherwise. */
   catalogVariants: Record<string, string[]>
+  /** How many `/api/model` requests fail with 500 before the catalog answers. */
+  catalogFailures: number
+  /** Leave `/api/model` requests unanswered while set, as a hung server would. */
+  holdCatalog: boolean
 }> {
   const requests: RequestRecord[] = []
   const streams = new Set<ServerResponse>()
@@ -1644,6 +1715,8 @@ async function serveOpenCodeV2(
   const extraProviders: { id: string; name: string }[] = []
   /** Variants by `providerID/modelID` for staged rows, which carry none otherwise. */
   let catalogVariants: Record<string, string[]> = {}
+  let catalogFailures = 0
+  let holdCatalog = false
   const session = {
     id: 'session-v2',
     title: 'TasteCode v2 session',
@@ -1715,6 +1788,13 @@ async function serveOpenCodeV2(
       })
     }
     if (request.url?.startsWith('/api/model')) {
+      // Never answered; closing the server ends the connection.
+      if (holdCatalog) return
+      if (catalogFailures > 0) {
+        catalogFailures -= 1
+        response.writeHead(500, { 'content-type': 'application/json' })
+        return response.end(JSON.stringify({ message: 'catalog unavailable' }))
+      }
       // A configured provider's models land after the bundled ones, so the
       // catalog keeps growing; the read waits until it stops.
       if (catalogStages.length > 0) {
@@ -1844,6 +1924,12 @@ async function serveOpenCodeV2(
     },
     set catalogVariants(value: Record<string, string[]>) {
       catalogVariants = { ...value }
+    },
+    set catalogFailures(value: number) {
+      catalogFailures = value
+    },
+    set holdCatalog(value: boolean) {
+      holdCatalog = value
     },
   }
 }

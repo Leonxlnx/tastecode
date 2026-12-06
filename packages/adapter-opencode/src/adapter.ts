@@ -1069,18 +1069,32 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
    * The v2 catalog, read once per directory and shared by the model list and
    * the variant details: both need the same rows, and polling it twice at once
    * doubled the wait on a cold server.
+   *
+   * Only a read still running is shared. A settled one is forgotten, so a
+   * failed read is tried again and a provider connected later shows on the
+   * next listing; a read past its settle budget is not joined either, since a
+   * request that never answers would otherwise hold every later listing.
    */
-  #v2CatalogReads = new Map<string, Promise<z.infer<typeof OpenCodeV2ModelsSchema>>>()
+  #v2CatalogReads = new Map<
+    string,
+    { read: Promise<z.infer<typeof OpenCodeV2ModelsSchema>>; startedAt: number }
+  >()
 
   #readV2ModelRowsOnce(
     directory: string,
     location: string,
   ): Promise<z.infer<typeof OpenCodeV2ModelsSchema>> {
     const existing = this.#v2CatalogReads.get(directory)
-    if (existing) return existing
-    const read = this.#readV2ModelRows(location)
-    this.#v2CatalogReads.set(directory, read)
-    return read
+    if (existing && Date.now() - existing.startedAt < OPENCODE_CATALOG_SETTLE_TIMEOUT_MS) {
+      return existing.read
+    }
+    const entry = { read: this.#readV2ModelRows(location), startedAt: Date.now() }
+    this.#v2CatalogReads.set(directory, entry)
+    const forget = () => {
+      if (this.#v2CatalogReads.get(directory) === entry) this.#v2CatalogReads.delete(directory)
+    }
+    entry.read.then(forget, forget)
+    return entry.read
   }
 
   /**
