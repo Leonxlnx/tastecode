@@ -46,3 +46,136 @@
   background: color-mix(in srgb, var(--text) 9%, transparent);
   box-shadow: var(--press-down);
 }
+
+/* ── Sable's top block (sidebar.css: .side-top, .side-brand, .brand, .side-actions,
+   .side-new, .side-tool). One grid for everything, as in Sable: an icon column
+   16px wide centred 28px from the window's left edge (Sable: 20px from its
+   sidebar, which stands 8px in), a text column at 46px, and pills that stand
+   14px in from both edges of the rail. ── */
+
+.rail {
+  --side-pad: 14px;
+  /* Sable's quietest ink on the body (--text-4-shell): folder icons, times,
+     counts. A mix, so light and the other backdrops keep their own step. */
+  --side-ink-4: color-mix(in srgb, var(--text-3) 62%, var(--bg-rail));
+  /* Sable's --text-3 for folder names: a step under TasteCode's own. */
+  --side-ink-3: color-mix(in srgb, var(--text-3) 85%, var(--bg-rail));
+}
+
+.rail .rail__actions {
+  gap: 0;
+  padding: 0 var(--side-pad) 10px;
+  border-bottom: 0;
+}
+
+.rail .rail__actions.is-scrolled {
+  border-bottom-color: transparent;
+}
+
+.rail__brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 40px;
+  padding: 0 10px 0 5px;
+  color: var(--text);
+}
+
+.rail__brand-mark {
+  flex: none;
+}
+
+.rail__wordmark {
+  font-size: calc(var(--rail-font-size) + 2px);
+  font-weight: 620;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+.rail .rail__row {
+  gap: 2px;
+}
+
+.rail .rail__actions .rail__new-chat {
+  gap: 10px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  color: var(--text-2);
+  font-size: var(--rail-font-size);
+  font-weight: 500;
+}
+
+.rail__new-icon {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  flex: none;
+  color: var(--text-3);
+  transition: color var(--dur-hover) var(--ease-out);
+}
+
+.rail .rail__new-chat > .rail__new-icon > svg {
+  color: inherit;
+}
+
+.rail .rail__actions .rail__new-chat:hover,
+.rail .rail__actions .rail__new-chat:focus-visible {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
+}
+
+.rail .rail__new-chat:is(:hover, :focus-visible) > .rail__new-icon {
+  color: var(--text);
+}
+
+.rail .rail__new-chat:active {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+
+/* Search, pull requests and new project: Sable's 30px square tools at the
+   row's end, quiet until pointed at. */
+.rail .rail__search,
+.rail .rail__tool {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  color: var(--text-3);
+  cursor: pointer;
+  font: inherit;
+  transition:
+    background-color var(--dur-hover) var(--ease-out),
+    color var(--dur-hover) var(--ease-out);
+}
+
+.rail .rail__search:is(:hover, :focus-visible),
+.rail .rail__tool:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
+}
+
+.rail .rail__search:active,
+.rail .rail__tool:active {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+
+/* The pull requests page is open: the tool keeps a fill, as Sable keeps a
+   pressed tool's. */
+.rail .rail__tool.rail__pull-requests.is-active {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  border: 0;
+  box-shadow: none;
+  color: var(--text);
+}
+
+.rail .rail__tool.rail__pull-requests.is-active svg {
+  color: inherit;
+}

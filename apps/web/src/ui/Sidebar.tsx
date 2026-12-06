@@ -94,6 +94,7 @@ import {
 import { USAGE_LOW_PERCENT } from '../usage-limits-state.js'
 import { GeneratedAvatar } from './GeneratedAvatar.js'
 import { AppUpdateNotice } from './AppUpdateNotice.js'
+import { TasteCodeMark } from './TasteCodeMark.js'
 import { Menu, MenuItem } from './Menu.js'
 import type { AccountLimitsState } from './AccountLimits.js'
 import type { InboxActions } from './InboxSidebar.js'
@@ -814,6 +815,12 @@ function SidebarComponent(props: {
         ) : (
           <>
             <div className={`rail__actions${bodyScrolled ? ' is-scrolled' : ''}`}>
+              {/* Sable's brand row: the mark and the name, above the actions. */}
+              <div className="rail__brand">
+                <TasteCodeMark className="rail__brand-mark" size={18} />
+                <span className="rail__wordmark">TasteCode</span>
+              </div>
+              {/* One row as in Sable: the new chat, then the tools at its end. */}
               <div className="rail__row">
                 <button
                   className="navitem rail__new-chat"
@@ -833,7 +840,9 @@ function SidebarComponent(props: {
                     }
                   }}
                 >
-                  <SquarePen size={13} aria-hidden />
+                  <span className="rail__new-icon">
+                    <Plus size={15} aria-hidden />
+                  </span>
                   <span>New chat</span>
                 </button>
                 <button
@@ -844,32 +853,35 @@ function SidebarComponent(props: {
                   title="Search chats"
                   aria-keyshortcuts={shortcutAria(keybindings.searchSessions)}
                 >
-                  <Search size={14} aria-hidden />
+                  <Search size={15} aria-hidden />
                 </button>
-              </div>
-              <button
-                className="navitem rail__new-project"
-                onClick={() => {
-                  props.onAddProject()
-                  closeOnNarrowViewport()
-                }}
-                aria-keyshortcuts={shortcutAria(keybindings.newProject)}
-              >
-                <FolderPen size={13} aria-hidden />
-                <span>New project</span>
-              </button>
-              {props.onOpenPullRequests ? (
+                {props.onOpenPullRequests ? (
+                  <button
+                    type="button"
+                    className={`rail__tool rail__pull-requests${props.pullRequestsActive ? ' is-active' : ''}`}
+                    aria-label="Pull requests"
+                    title="Pull requests"
+                    aria-current={props.pullRequestsActive ? 'page' : undefined}
+                    aria-keyshortcuts={shortcutAria(keybindings.openPullRequests)}
+                    onClick={openPullRequests}
+                  >
+                    <GitPullRequest size={15} aria-hidden />
+                  </button>
+                ) : null}
                 <button
                   type="button"
-                  className={`navitem rail__pull-requests${props.pullRequestsActive ? ' is-active' : ''}`}
-                  aria-current={props.pullRequestsActive ? 'page' : undefined}
-                  aria-keyshortcuts={shortcutAria(keybindings.openPullRequests)}
-                  onClick={openPullRequests}
+                  className="rail__tool rail__new-project"
+                  aria-label="New project"
+                  title="New project"
+                  aria-keyshortcuts={shortcutAria(keybindings.newProject)}
+                  onClick={() => {
+                    props.onAddProject()
+                    closeOnNarrowViewport()
+                  }}
                 >
-                  <GitPullRequest size={13} aria-hidden />
-                  <span>Pull requests</span>
+                  <FolderPen size={15} aria-hidden />
                 </button>
-              ) : null}
+              </div>
             </div>
 
             <div
@@ -944,21 +956,6 @@ function SidebarComponent(props: {
                   </ul>
                 </>
               ) : null}
-              <div className="section section--row">
-                <span>Projects</span>
-                <button
-                  type="button"
-                  className="section__add"
-                  aria-label="New project"
-                  title="New project"
-                  onClick={() => {
-                    props.onAddProject()
-                    closeOnNarrowViewport()
-                  }}
-                >
-                  <Plus size={12} aria-hidden />
-                </button>
-              </div>
               {orderedProjects.length === 0 ? (
                 props.projectsLoading ? (
                   <SidebarTreeSkeleton />
