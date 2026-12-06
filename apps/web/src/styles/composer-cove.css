@@ -18,21 +18,8 @@
  * outrank the base rules in app.css wherever this sheet loads.
  */
 
-.composer .composer__prompt {
-  background: var(--composer-pane);
-  -webkit-backdrop-filter: var(--composer-blur);
-  backdrop-filter: var(--composer-blur);
-}
-
-/* A shelf or the queue tucks behind the pane's top corners: there the pane is
-   the same tone, opaque, so nothing shows through as a seam. */
-.composer
-  .composer__box:has(.composer__queue, .composer__shelf:not(.composer__shelf--context))
-  .composer__prompt {
-  background: var(--composer-pane-solid);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
+/* The pane itself (its glass, rim and cove) is painted by ComposerCove.tsx
+   and composer-sable.css. */
 
 /* ---------- the attach disc ---------- */
 

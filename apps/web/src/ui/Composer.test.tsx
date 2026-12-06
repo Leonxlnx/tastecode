@@ -3138,8 +3138,9 @@ describe('Composer height', () => {
       get: () => contentHeight,
     })
 
-    // One row while the text fits on a line.
-    expect(prompt.classList.contains('is-inline')).toBe(true)
+    // The docked card has Sable's two rows at every length (composer-sable.css);
+    // data-wraps still marks a draft that has wrapped once.
+    expect(prompt.classList.contains('is-inline')).toBe(false)
     fireEvent.change(composer, { target: { value: 'One line' } })
     expect(prompt.hasAttribute('data-wraps')).toBe(false)
 

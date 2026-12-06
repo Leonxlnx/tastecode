@@ -27,7 +27,7 @@ import {
   IconPhoto as ImageIcon,
   IconDeviceLaptop as Laptop,
   IconPalette as Palette,
-  IconPaperclip as Paperclip,
+  IconPlus as Plus,
   IconPencil as Pencil,
   IconPlayerPlay as Play,
   IconSquare as Square,
@@ -53,6 +53,7 @@ import { type VoiceRecording } from '../voice-capability.js'
 import type { ProjectChoice } from '../project-choices.js'
 import type { ComposerVoiceState } from './ComposerVoiceControl.js'
 import { DesignBeam, preloadDesignBeamStyles } from './DesignBeam.js'
+import { ComposerCove } from './ComposerCove.js'
 import {
   COMPOSER_RESOURCE_LIST_ID,
   composerResourceListLabel,
@@ -92,6 +93,7 @@ import { Skeleton, SkeletonRows, SkeletonStatus } from './Skeleton.js'
 import { droppedFilePath } from './composer-dropped-file.js'
 import '../styles/composer-context.css'
 import '../styles/composer-cove.css'
+import '../styles/composer-sable.css'
 import '../styles/composer-morph.css'
 import '../styles/shelf-menu.css'
 import '../styles/branch-menu.css'
@@ -2788,13 +2790,14 @@ function ComposerComponent(props: {
           <DesignBeam className="composer__design-beam" strength={1} active={props.designMode}>
             <div
               ref={promptBox}
-              className={`composer__prompt${props.newSession || voiceState !== 'idle' ? '' : ' is-inline'}${
+              className={`composer__prompt${
                 props.attachmentsSupported || props.attachmentsLoading ? ' has-add' : ''
               }`}
             >
               {/* Draws the card's outline while it morphs between the new-chat
                   card and the docked bar (morphComposer). */}
               <span className="composer__plate" aria-hidden />
+              <ComposerCove />
               <div className="chips">
                 {attachments.map((attachment) =>
                   attachment.mediaType ? (
@@ -3036,7 +3039,7 @@ function ComposerComponent(props: {
                     onClick={() => void pickFiles().then(attachFiles)}
                   >
                     <span className="tool tool--icon">
-                      <Paperclip size={16} aria-hidden />
+                      <Plus size={16} aria-hidden />
                     </span>
                   </button>
                 ) : props.attachmentsLoading ? (
@@ -3048,40 +3051,9 @@ function ComposerComponent(props: {
                   </SkeletonStatus>
                 ) : null}
 
-                {voiceState === 'idle' ? <span className="tools__spacer" /> : null}
-
-                {voiceState === 'idle' && props.usage?.contextWindow ? (
-                  <Suspense fallback={null}>
-                    <ContextUsage usage={props.usage} />
-                  </Suspense>
-                ) : null}
-
-                {voiceState === 'idle' && props.modelPending ? (
-                  <ModelTriggerSkeleton />
-                ) : voiceState === 'idle' && props.models.length > 0 ? (
-                  <Suspense fallback={<ModelTriggerSkeleton />}>
-                    <ModelSelector
-                      models={props.models}
-                      modelId={props.modelId}
-                      choice={props.modelChoice}
-                      effort={props.effort}
-                      serviceTier={props.serviceTier}
-                      // The active turn already captured its settings. Changes
-                      // here configure the next prompt, including a queued one.
-                      disabled={false}
-                      onOpen={props.onModelSelectorOpen}
-                      onModelChange={props.onModelChange}
-                      onEffortChange={props.onEffortChange}
-                      onServiceTierChange={props.onServiceTierChange}
-                    />
-                  </Suspense>
-                ) : voiceState === 'idle' && showModelPlaceholder ? (
-                  <ModelTriggerSkeleton />
-                ) : null}
-
-                {/* Permission and Design sit with the model on the right; Attach has the left to itself. */}
+                {/* Permission is the bar's one filled chip, beside Attach (Sable's mode chip). */}
                 <div
-                  className="composer__dictation-options"
+                  className="composer__dictation-options composer__dictation-options--start"
                   data-hidden={voiceState !== 'idle' ? '' : undefined}
                   inert={voiceState !== 'idle'}
                   aria-hidden={voiceState !== 'idle'}
@@ -3090,7 +3062,6 @@ function ComposerComponent(props: {
                     <div className="composer__dictation-options-content">
                       <Menu
                         label="Permissions"
-                        align="right"
                         triggerTitle={
                           props.approvalLoading ? undefined : `Permissions: ${approval.short}`
                         }
@@ -3160,7 +3131,26 @@ function ComposerComponent(props: {
                           </>
                         )}
                       </Menu>
+                    </div>
+                  </div>
+                </div>
+                {voiceState === 'idle' ? <span className="tools__spacer" /> : null}
 
+                {voiceState === 'idle' && props.usage?.contextWindow ? (
+                  <Suspense fallback={null}>
+                    <ContextUsage usage={props.usage} />
+                  </Suspense>
+                ) : null}
+
+                {/* Creatify stands beside the model as Sable's mode switch does (Ultracode). */}
+                <div
+                  className="composer__dictation-options"
+                  data-hidden={voiceState !== 'idle' ? '' : undefined}
+                  inert={voiceState !== 'idle'}
+                  aria-hidden={voiceState !== 'idle'}
+                >
+                  <div className="composer__dictation-options-clip">
+                    <div className="composer__dictation-options-content">
                       <DesignBeam
                         className="composer__design-button-beam"
                         strength={0.58}
@@ -3189,6 +3179,28 @@ function ComposerComponent(props: {
                     </div>
                   </div>
                 </div>
+                {voiceState === 'idle' && props.modelPending ? (
+                  <ModelTriggerSkeleton />
+                ) : voiceState === 'idle' && props.models.length > 0 ? (
+                  <Suspense fallback={<ModelTriggerSkeleton />}>
+                    <ModelSelector
+                      models={props.models}
+                      modelId={props.modelId}
+                      choice={props.modelChoice}
+                      effort={props.effort}
+                      serviceTier={props.serviceTier}
+                      // The active turn already captured its settings. Changes
+                      // here configure the next prompt, including a queued one.
+                      disabled={false}
+                      onOpen={props.onModelSelectorOpen}
+                      onModelChange={props.onModelChange}
+                      onEffortChange={props.onEffortChange}
+                      onServiceTierChange={props.onServiceTierChange}
+                    />
+                  </Suspense>
+                ) : voiceState === 'idle' && showModelPlaceholder ? (
+                  <ModelTriggerSkeleton />
+                ) : null}
 
                 {props.voiceAvailable ? (
                   <Suspense fallback={props.running ? null : <VoiceControlSkeleton />}>

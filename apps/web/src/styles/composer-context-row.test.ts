@@ -76,45 +76,39 @@ describe('new-chat context row', () => {
     expect(composerSource).toContain('const COMPOSER_NEW_CHAT_MIN_HEIGHT = 66')
   })
 
-  it('puts a docked bar on one row: Attach, the text, then the controls', () => {
-    const inline = (
-      appCss.match(/@container chat-stage \(min-width: 621px\) \{[\s\S]*?\n\}/)?.[0] ?? ''
-    ).replaceAll('\n  ', '\n')
-
-    const row = rule(inline, '.composer__prompt.is-inline:not([data-wraps])')
-    expect(row).toContain('grid-template-columns: minmax(0, 1fr) auto;')
-    expect(row).toContain('align-items: end;')
-    // The controls centre on the text line whatever their height.
-    const tools = rule(inline, '.composer__prompt.is-inline:not([data-wraps]) > .tools')
-    expect(tools).toContain('min-height: 40px;')
-    expect(tools).toContain('padding-block: 0;')
-    // Attach leaves the tool row for the left edge; the text starts after it.
-    expect(inline).toMatch(
-      /> :is\(\.composer__add, \.composer-skeleton-attachment\) \{\s*position: absolute;\s*bottom: 8px;\s*left: 8px;/,
-    )
-    expect(rule(inline, '.composer__prompt.is-inline.has-add:not([data-wraps])')).toContain(
-      '--composer-text-start: 40px;',
-    )
-    // New chats, dictation and a wrapping draft stay on two rows.
-    expect(composerSource).toContain(
-      "props.newSession || voiceState !== 'idle' ? '' : ' is-inline'",
-    )
-    expect(composerSource).toContain("box.toggleAttribute('data-wraps', wraps)")
+  it('lays a docked bar out as the new-chat card: the text, then the last line', () => {
+    // Sable's composer is one card on home and in a chat: the text on top and
+    // a last line of 28px controls under it, the send key in the carved
+    // corner (composer-sable.css). The one-row docked bar is gone.
+    const sable = read('./composer-sable.css')
+    expect(composerSource).not.toContain("' is-inline'")
+    expect(composerSource).toContain('<ComposerCove />')
+    const tools = rule(sable, '.composer .composer__box .composer__prompt > .tools')
+    expect(tools).toContain('height: 28px;')
+    expect(tools).toContain('padding: 0 46px 0 0;')
+    const key = rule(sable, '.composer .composer__box .composer__prompt .composer__send-beam')
+    expect(key).toContain('position: absolute;')
+    expect(key).toContain('right: 0;')
+    expect(key).toContain('bottom: 0;')
   })
 
-  it('keeps Permission and Design with the model on the right of the tool row', () => {
+  it('puts Attach and Permission on the left, Creatify and the model on the right', () => {
     const tools = composerSource.slice(composerSource.indexOf('<div className="tools">'))
     const add = tools.indexOf('composer__add')
+    const permission = tools.indexOf('label="Permissions"')
     const spacer = tools.indexOf('tools__spacer')
+    const design = tools.indexOf('composer__design-button-beam')
     const model = tools.indexOf('<ModelSelector')
-    const options = tools.indexOf('composer__dictation-options')
     const send = tools.indexOf('composer__send-beam')
 
     expect(add).toBeGreaterThan(-1)
-    expect(spacer).toBeGreaterThan(add)
-    expect(model).toBeGreaterThan(spacer)
-    expect(options).toBeGreaterThan(model)
-    expect(send).toBeGreaterThan(options)
+    expect(permission).toBeGreaterThan(add)
+    expect(spacer).toBeGreaterThan(permission)
+    expect(design).toBeGreaterThan(spacer)
+    expect(model).toBeGreaterThan(design)
+    expect(send).toBeGreaterThan(model)
+    // Dictation folds both option groups away, each in its own wrapper.
+    expect(tools.match(/className="composer__dictation-options[ "]/g)).toHaveLength(2)
   })
 
   it('draws Attach as a disc with one fill step and one even hairline, a step lighter on hover', () => {
@@ -128,7 +122,7 @@ describe('new-chat context row', () => {
     expect(disc).toContain('background: var(--composer-add-bg);')
     expect(disc).toContain('box-shadow: var(--press-up);')
     expect(disc).toContain('width: 28px;')
-    expect(composerSource).toContain('<Paperclip size={16} aria-hidden />')
+    expect(composerSource).toContain('<Plus size={16} aria-hidden />')
     expect(tokensCss).toContain(
       '--composer-add-bg: color-mix(in srgb, var(--text) 6%, transparent);',
     )

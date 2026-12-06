@@ -1,0 +1,470 @@
+/*
+ * The prompt card as Sable's composer, "the cove" (Sable: src/features/
+ * composer/composer.css, Cove.tsx, Chip.tsx, Phrase.tsx, Ultracode.tsx and
+ * the glass and flat-control tokens of src/styles/tokens.css). One pane of
+ * glass whose bottom-right corner is carved by a concave arc; in that cove
+ * rests the send key. The text on top, the last line under it: the round
+ * attach disc and the permission chip on the left, Creatify, the model and
+ * effort phrase and the rest on the right, every control 28px on the key's
+ * centre line. The same card on a new chat and docked in a chat.
+ *
+ * Every control and its behaviour stay TasteCode's; this sheet draws them.
+ * Selectors start at .composer .composer__box so they outrank app.css and
+ * composer-cove.css wherever this sheet loads.
+ */
+
+/* ---------- the card ---------- */
+
+.composer .composer__box .composer__prompt {
+  /* The cove, measured from the card's bottom-right corner (Sable's numbers):
+     every convex corner 20, the key a disc of 20 (40 across) in the corner,
+     the channel 6, the cove a circle of 26 about the key's centre; a horn of
+     20 that meets it ends the straight edge 66 from the corner. */
+  --cove-bleed: 2px;
+  --rim-w: 1px;
+  --cove-pane: shape(
+    from 20px 0,
+    hline to calc(100% - 20px),
+    arc to 100% 20px of 20px cw,
+    vline to calc(100% - 66px),
+    arc to calc(100% - 20px) calc(100% - 46px) of 20px cw,
+    arc to calc(100% - 46px) calc(100% - 20px) of 26px ccw,
+    arc to calc(100% - 66px) 100% of 20px cw,
+    hline to 20px,
+    arc to 0 calc(100% - 20px) of 20px cw,
+    vline to 20px,
+    arc to 20px 0 of 20px cw,
+    close
+  );
+  /* The same outline as a mask, for the blur: three overlapping layers. */
+  --cove-frost:
+    linear-gradient(#000 0 0) 0 0 / 100% calc(100% - 66px) no-repeat,
+    linear-gradient(#000 0 0) 0 100% / calc(100% - 66px) 86px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='86' height='86'%3E%3Cpath d='M0 0H86V20A20 20 0 0 1 66 40A26 26 0 0 0 40 66A20 20 0 0 1 20 86H0Z'/%3E%3C/svg%3E")
+      100% 100% / 86px 86px no-repeat;
+  /* The rim along the cove: the band between that curve and the same curve
+     the rim's width in. */
+  --cove-band: shape(
+    from 100% calc(100% - 66px),
+    arc to calc(100% - 20px) calc(100% - 46px) of 20px cw,
+    arc to calc(100% - 46px) calc(100% - 20px) of 26px ccw,
+    arc to calc(100% - 66px) 100% of 20px cw,
+    vline to calc(100% - var(--rim-w)),
+    arc to calc(100% - 46px - var(--rim-w)) calc(100% - 20px) of calc(20px - var(--rim-w)) ccw,
+    arc to calc(100% - 20px) calc(100% - 46px - var(--rim-w)) of calc(26px + var(--rim-w)) cw,
+    arc to calc(100% - var(--rim-w)) calc(100% - 66px) of calc(20px - var(--rim-w)) ccw,
+    close
+  );
+  /* The rest of the rim: the straight edges and the three plain corners. */
+  --rim-rest: shape(
+    from 100% calc(100% - 66px),
+    vline to 20px,
+    arc to calc(100% - 20px) 0 of 20px ccw,
+    hline to 20px,
+    arc to 0 20px of 20px ccw,
+    vline to calc(100% - 20px),
+    arc to 20px 100% of 20px ccw,
+    hline to calc(100% - 66px),
+    vline to calc(100% - var(--rim-w)),
+    hline to 20px,
+    arc to var(--rim-w) calc(100% - 20px) of calc(20px - var(--rim-w)) cw,
+    vline to 20px,
+    arc to 20px var(--rim-w) of calc(20px - var(--rim-w)) cw,
+    hline to calc(100% - 20px),
+    arc to calc(100% - var(--rim-w)) 20px of calc(20px - var(--rim-w)) cw,
+    vline to calc(100% - 66px),
+    close
+  );
+  /* Everything but the corner's quarter: where the pane's own shadow falls. */
+  --cove-rest: polygon(
+    -240px -240px,
+    calc(100% + 240px) -240px,
+    calc(100% + 240px) calc(100% - 66px),
+    calc(100% - 66px) calc(100% - 66px),
+    calc(100% - 66px) calc(100% + 240px),
+    -240px calc(100% + 240px)
+  );
+  /* The card paints nothing itself: the layers of ComposerCove.tsx do. */
+  padding: 6px;
+  background: none;
+  border: 0;
+  border-radius: var(--r-composer);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.composer__cove,
+.composer__cove > i {
+  position: absolute;
+  pointer-events: none;
+}
+
+.composer__cove {
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+}
+
+/* The shade: the pane's own depth, off the cove's quarter (no dark disc
+   behind the key: round it the page stays as bright as outside the pane). */
+.composer__cove-shade {
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: var(--composer-shadow);
+  clip-path: var(--cove-rest);
+}
+
+/* The frost: the blur of what is behind the pane, cut by the mask. */
+.composer__cove-frost {
+  inset: 0;
+  border-radius: inherit;
+  -webkit-backdrop-filter: var(--composer-blur);
+  backdrop-filter: var(--composer-blur);
+  -webkit-mask: var(--cove-frost);
+  mask: var(--cove-frost);
+}
+
+/* The glass: the frosted fill, cut to the outline. Its box reaches past the
+   outline (--cove-bleed) so the path alone decides every edge. */
+.composer__cove-glass {
+  inset: calc(var(--cove-bleed) * -1);
+  padding: var(--cove-bleed);
+  background-color: var(--composer-pane);
+  background-clip: content-box;
+  clip-path: var(--cove-pane) content-box;
+}
+
+/* The rim: one even hairline, the same along the cove as along the edges. */
+.composer__cove-rim {
+  inset: calc(var(--cove-bleed) * -1);
+  padding: var(--cove-bleed);
+  background-color: var(--composer-hairline);
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.composer__cove-rim--edge {
+  clip-path: var(--rim-rest) content-box;
+}
+
+.composer__cove-rim--cove {
+  clip-path: var(--cove-band) content-box;
+}
+
+/* Focus: the hairline a step clearer, all the way round, nothing outside. */
+.composer__prompt:focus-within > .composer__cove > .composer__cove-rim {
+  background-color: var(--composer-hairline-focus);
+}
+
+.composer__box.is-dropping .composer__cove > .composer__cove-rim {
+  background-color: var(--text-2);
+}
+
+/* A shelf or the queue tucks behind the pane's top corners: there the pane is
+   the same tone, opaque, so nothing shows through as a seam. */
+.composer__box:has(.composer__queue, .composer__shelf:not(.composer__shelf--context))
+  .composer__cove-glass {
+  background-color: var(--composer-pane-solid);
+}
+
+.composer__box:has(.composer__queue, .composer__shelf:not(.composer__shelf--context))
+  .composer__cove-frost {
+  display: none;
+}
+
+/* While the card travels to the dock the plate draws it (composer-morph.css). */
+.composer__box[data-morphing] .composer__cove {
+  visibility: hidden;
+}
+
+/* Where a shape cannot be drawn the pane is a plain rounded box. */
+@supports not (clip-path: shape(from 0 0, hline to 1px, close)) {
+  .composer__cove-frost {
+    -webkit-mask: none;
+    mask: none;
+  }
+
+  .composer__cove-glass {
+    inset: 0;
+    padding: 0;
+    border-radius: inherit;
+    clip-path: none;
+  }
+
+  .composer__cove-shade {
+    clip-path: none;
+  }
+
+  .composer__cove-rim--edge {
+    inset: 0;
+    padding: 0;
+    border: var(--rim-w) solid var(--composer-hairline);
+    border-radius: inherit;
+    background: none;
+    clip-path: none;
+  }
+
+  .composer__cove-rim--cove {
+    display: none;
+  }
+}
+
+/* ---------- the text ---------- */
+
+/* The words start 16px in from the pane's edge (6 + 10), as Sable's do. */
+.composer .composer__box .composer__prompt textarea {
+  padding: 10px;
+}
+
+.composer .composer__box .composer__prompt > .chips:not(:empty) {
+  padding: 4px 4px 2px;
+}
+
+/* ---------- the last line ---------- */
+
+/* Every control 28px, on the key's centre line; the line ends 46px before
+   the card's edge, so the last chip's round end nests in the cove's horn. */
+.composer .composer__box .composer__prompt > .tools {
+  gap: 8px;
+  height: 28px;
+  margin-top: 8px;
+  padding: 0 46px 0 0;
+}
+
+/* Attach and the permission chip stand 6px apart, as Sable's do. */
+.composer .tools > .composer__dictation-options--start {
+  flex-shrink: 0;
+  margin-left: -2px;
+}
+
+/* The attach disc carries Sable's plus. */
+.composer .tools .composer__add svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* ---------- the permission chip: Sable's mode chip ---------- */
+
+/* The bar's one filled chip: one fill step and the even hairline at rest, its
+   icon and word in full ink, medium weight. Every mode is neutral; full
+   access keeps its warning colour on the icon alone. */
+.composer .composer__box .tools .composer__permission {
+  width: auto;
+  min-height: 28px;
+  height: 28px;
+  padding: 0 11px 0 9px;
+  background: var(--composer-add-bg);
+  border: 0;
+  border-radius: var(--r-pill);
+  box-shadow: var(--press-up);
+}
+
+.composer .composer__box .tools .composer__permission:hover:not(:disabled),
+.composer .composer__box .tools .composer__permission[aria-expanded='true'] {
+  background: var(--composer-add-bg-hover);
+}
+
+.composer .composer__box .tools .composer__permission[aria-expanded='true'] {
+  box-shadow: var(--press-down);
+}
+
+.composer .composer__box .tools .composer__permission:active:not(:disabled) {
+  scale: 0.97;
+}
+
+.composer .composer__box .tools .composer__permission .tool {
+  --composer-permission-ink: var(--text);
+  gap: 6px;
+  color: var(--text);
+  font-size: var(--t-sm);
+  font-weight: 500;
+}
+
+.composer .composer__box .tools .composer__permission .tool > span:not(.icon-morph) {
+  display: inline;
+  color: var(--text);
+}
+
+.composer .composer__box .tools .composer__permission .tool svg {
+  color: var(--text-2);
+}
+
+.composer .composer__box .tools .composer__permission .tool--danger svg {
+  color: var(--composer-danger);
+}
+
+/* ---------- Creatify: Sable's mode switch beside the phrase ---------- */
+
+/* Off, its mark alone: a bare round chip in the quiet tone of every chip
+   without a fill. On, a chip that is on: the lit hairline, the mark in full
+   ink and its name after it. */
+.composer .composer__box .tools .composer__design-button-beam {
+  width: auto;
+  border-radius: var(--r-pill);
+}
+
+.composer .composer__box .tools .composer__design {
+  width: 28px;
+  min-height: 28px;
+  height: 28px;
+  gap: 5px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-pill);
+  box-shadow: none;
+}
+
+.composer .composer__box .tools .composer__design:not(.is-active) svg {
+  color: var(--text-2);
+}
+
+.composer .composer__box .tools .composer__design:hover {
+  background: var(--composer-chip-bg-hover);
+}
+
+.composer .composer__box .tools .composer__design:hover svg {
+  color: var(--text);
+}
+
+.composer .composer__box .tools .composer__design.is-active {
+  width: auto;
+  padding: 0 11px 0 7px;
+  background: transparent;
+  box-shadow: var(--press-down);
+  color: var(--text);
+  font-size: var(--t-sm);
+}
+
+.composer .composer__box .tools .composer__design.is-active:hover {
+  background: var(--composer-chip-bg-hover);
+}
+
+.composer .composer__box .tools .composer__design.is-active > span {
+  display: inline;
+}
+
+/* ---------- the model and effort: one phrase ---------- */
+
+/* "Opus 5.5 · High": the model in full ink, the dot dim, the level a step
+   quieter until the chip is pointed at or open. A bare chip, as Sable's. */
+.composer .composer__box .tools .menutrigger--model-selector {
+  min-height: 28px;
+  height: 28px;
+  padding: 0 10px;
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-pill);
+  box-shadow: none;
+}
+
+.composer .composer__box .tools .menutrigger--model-selector:hover:not(:disabled),
+.composer .composer__box .tools .menutrigger--model-selector[aria-expanded='true'] {
+  background: var(--composer-chip-bg-hover);
+}
+
+.composer .composer__box .tools .menutrigger--model-selector[aria-expanded='true'] {
+  box-shadow: var(--press-down);
+}
+
+.composer .tools .model-selector__trigger-copy {
+  gap: 0;
+}
+
+.composer .tools .model-selector__trigger-model {
+  color: var(--text);
+  font-size: var(--t-sm);
+}
+
+/* The provider's mark and the chevron stay in the menu. */
+.composer .tools .model-selector__trigger-model > svg,
+.composer .tools .model-selector__trigger-chevron {
+  display: none;
+}
+
+.composer .tools .model-selector__trigger-effort {
+  color: var(--text-2);
+  font-size: var(--t-sm);
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+/* The dot is the gap: 15px wide with the glyph in its middle. */
+.composer .tools .model-selector__trigger-effort::before {
+  content: '·';
+  display: inline-block;
+  width: 15px;
+  color: var(--text-3);
+  text-align: center;
+}
+
+.composer
+  .tools
+  .menutrigger--model-selector:is(:hover, :focus-visible, [aria-expanded='true'])
+  .model-selector__trigger-effort {
+  color: var(--text);
+}
+
+/* ---------- the key: send and stop share the cove ---------- */
+
+/* The key rests in the cove: a disc of the pane's corner radius in the
+   card's corner, the channel round it 6px all the way. No child of the
+   glass, so nothing clips it. */
+.composer .composer__box .composer__prompt .composer__send-beam {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  width: 40px;
+  height: 40px;
+  margin: 0;
+}
+
+/* With something to send: the one ivory key, a flat face and a short soft
+   drop; held, it sinks. */
+.composer .composer__box .composer__prompt .orb {
+  width: 40px;
+  height: 40px;
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 42%),
+    var(--key-up);
+}
+
+.composer .composer__box .composer__prompt .orb .icon-morph svg:not(.orb__stop-glyph) {
+  width: 20px;
+  height: 20px;
+}
+
+.composer .composer__box .composer__prompt .orb .orb__stop-glyph {
+  width: 12px;
+  height: 12px;
+}
+
+/* Nothing to send: a disc of the pane's own glass, one fill step up, with
+   the pane's rim and a dim arrow: the corner the pane let go of, waiting. */
+.composer .composer__box .composer__prompt .orb:disabled:not(.orb--stop) {
+  background-color: var(--composer-pane);
+  background-image: linear-gradient(var(--composer-add-bg), var(--composer-add-bg));
+  -webkit-backdrop-filter: var(--composer-blur);
+  backdrop-filter: var(--composer-blur);
+  box-shadow:
+    inset 0 0 0 1px var(--composer-hairline),
+    0 0 0 1px rgb(0 0 0 / 42%);
+  color: var(--text-3);
+}
+
+:root[data-theme='light'] .composer .composer__box .composer__prompt .orb {
+  box-shadow:
+    0 0 0 1px rgb(24 24 27 / 8%),
+    var(--key-up);
+}
+
+:root[data-theme='light'] .composer .composer__box .composer__prompt .orb:disabled:not(.orb--stop) {
+  box-shadow: inset 0 0 0 1px var(--composer-hairline);
+}
+
+/* A phone keeps its larger targets; the key stays in the cove. */
+@media (max-width: 640px) and (pointer: coarse) {
+  .composer .composer__box .composer__prompt > .tools {
+    height: 34px;
+  }
+}
