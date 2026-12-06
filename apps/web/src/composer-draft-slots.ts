@@ -1,4 +1,9 @@
-import { parseComposerDraft, parseComposerDrafts, type ComposerDraft } from './composer-drafts.js'
+import {
+  joinedComposerDraft,
+  parseComposerDraft,
+  parseComposerDrafts,
+  type ComposerDraft,
+} from './composer-drafts.js'
 
 /** Every slot is `SLOT_ROOT<owner>/<draft key>`. An owner id holds no `/`; a draft key may. */
 const SLOT_ROOT = 'harness.composerDrafts.v2/'
@@ -117,8 +122,8 @@ export class ComposerDraftSlots {
 
   /**
    * The drafts to start with: the last saved of any window, and whatever the old shared
-   * key still holds. Takes nothing and writes nothing, so a caller React discards after
-   * a doubled render leaves no trace.
+   * key still holds, behind a slot's draft for the same chat. Takes nothing and writes
+   * nothing, so a caller React discards after a doubled render leaves no trace.
    */
   read(): Map<string, ComposerDraft> {
     const drafts = new Map<string, ComposerDraft>()
@@ -129,17 +134,27 @@ export class ComposerDraftSlots {
         const current = shown.get(slot.draftKey)
         if (!current || slot.savedAt > current.savedAt) shown.set(slot.draftKey, slot)
       }
-      for (const [key, slot] of shown) drafts.set(key, slot.draft)
+      for (const [key, slot] of shown) {
+        drafts.set(key, slot.draft)
+        this.#stored.set(key, slot.draft)
+      }
       // What the shared key still holds is not in a slot yet: the import moves a draft
       // out of it once its slot is written. An older build may also have written it since.
       const raw = this.#storage.getItem(this.#legacyKey)
       const legacy = parseComposerDrafts(raw)
-      for (const [key, draft] of legacy) drafts.set(key, draft)
+      for (const [key, draft] of legacy) {
+        const slot = shown.get(key)
+        if (slot && holds(slot.raw, JSON.stringify(draft))) continue
+        // An older build wrote a draft this build also keeps in a slot: neither is dropped.
+        // The slot stays the stored version, so it is adopted and kept until the joined
+        // draft is written over it.
+        drafts.set(key, slot ? joinedComposerDraft(slot.draft, draft) : draft)
+        if (!slot) this.#stored.set(key, draft)
+      }
       if (raw) this.#legacy = { raw, drafts: legacy }
     } catch {
       // With site data blocked every access throws; the window then starts without drafts.
     }
-    for (const [key, draft] of drafts) this.#stored.set(key, draft)
     return drafts
   }
 
@@ -458,8 +473,10 @@ export class ComposerDraftSlots {
     if (!legacy || !this.#finishImport) return
     const left = new Map<string, ComposerDraft>()
     for (const [key, saved] of legacy.drafts) {
-      // Adoption removed any older slot of these drafts, so a slot means: written since.
-      if (restorable(key) && drafts.has(key) && !this.#own.has(key)) left.set(key, saved)
+      // The import forgot what was stored for these drafts, so a stored draft means: its
+      // slot was written since. A slot that held it before may not hold all of it.
+      const draft = drafts.get(key)
+      if (restorable(key) && draft && this.#stored.get(key) !== draft) left.set(key, saved)
     }
     if (left.size > 0 && left.size === legacy.drafts.size) return
     try {

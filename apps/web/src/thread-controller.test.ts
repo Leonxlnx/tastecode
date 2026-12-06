@@ -1376,6 +1376,22 @@ describe('ThreadController drafts in slots', () => {
     expect(storage.getItem(LEGACY_KEY)).toBeNull()
   })
 
+  it('keeps a slot’s draft when an older build wrote the same chat in the shared key', async () => {
+    const storage = new FakeDraftStorage()
+    const saved = (text: string) => ({ text, attachments: [], resources: [] })
+    storage.values.set(
+      `${ROOT}closed/new-chat`,
+      JSON.stringify({ savedAt: 1, draft: saved('typed in this build') }),
+    )
+    storage.values.set(LEGACY_KEY, JSON.stringify({ 'new-chat': saved('typed in the older one') }))
+    const { controller } = await open(storage)
+    expect(controller.draft('new-chat').text).toBe('typed in this build\n\ntyped in the older one')
+    expect(storage.slots()).toEqual({
+      'closed/new-chat': 'typed in this build\n\ntyped in the older one',
+    })
+    expect(storage.getItem(LEGACY_KEY)).toBeNull()
+  })
+
   it('saves what was typed before it knew what it owns', async () => {
     const storage = new FakeDraftStorage()
     const slots = new ComposerDraftSlots({

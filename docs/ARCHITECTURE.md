@@ -785,7 +785,9 @@ windows in place, and shows a copy of the slots of windows still open without ev
 removing them; of two slots for one draft the one saved last is shown. A save serializes and
 writes only the drafts that changed, and a slot storage refuses keeps its saved version. The
 old shared key is imported once and removed only after its drafts are in slots; an older build
-no longer finds drafts there. Without Web Locks the shared key stays in use.
+no longer finds drafts there, and a draft it writes there for a chat that also has a slot is
+joined behind the slot's draft, so neither is lost. Without Web Locks the shared key stays in
+use.
 
 _Rejected:_ one shared value (every save serialized all drafts, 14 to 18 ms with many or large
 ones, and two windows each wrote their whole copy over the other's) · writing only the changed

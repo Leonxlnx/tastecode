@@ -332,23 +332,74 @@ describe('composer draft slots', () => {
     expect(storage.getItem(LEGACY_KEY)).toBeNull()
   })
 
-  it('takes the shared key over the slots when an older build wrote it since', async () => {
+  it('joins what an older build wrote since behind the slot of the same chat', async () => {
     const { storage, open } = profile()
     const first = await open()
     first.edit('a', 'from the slots')
     first.edit('b', 'only in a slot')
     first.save()
     first.close()
-    storage.values.set(LEGACY_KEY, JSON.stringify({ a: draft('from the older build') }))
+    storage.values.set(
+      LEGACY_KEY,
+      JSON.stringify({ a: draft('from the older build'), c: draft('only in the older build') }),
+    )
 
     const next = await open()
-    expect(next.texts()).toEqual({ a: 'from the older build', b: 'only in a slot' })
+    expect(next.texts()).toEqual({
+      a: 'from the slots\n\nfrom the older build',
+      b: 'only in a slot',
+      c: 'only in the older build',
+    })
     next.save()
     expect(storage.getItem(LEGACY_KEY)).toBeNull()
-    expect(Object.values(storage.slots()).sort()).toEqual([
-      'from the older build',
-      'only in a slot',
-    ])
+    // The joined draft is written over the slot it started from.
+    expect(storage.slots()).toEqual({
+      'w1/a': 'from the slots\n\nfrom the older build',
+      'w1/b': 'only in a slot',
+      'w2/c': 'only in the older build',
+    })
+  })
+
+  it('keeps both halves of a joined draft stored while the joined one does not fit', async () => {
+    const { storage, open } = profile()
+    const first = await open()
+    first.edit('a', 'from the slots')
+    first.save()
+    first.close()
+    const legacy = JSON.stringify({ a: draft('from the older build') })
+    storage.values.set(LEGACY_KEY, legacy)
+    storage.quota = storage.used + 5
+
+    const next = await open()
+    next.save()
+    expect(storage.slots()).toEqual({ 'w1/a': 'from the slots' })
+    expect(storage.getItem(LEGACY_KEY)).toBe(legacy)
+    next.close()
+
+    storage.quota = Infinity
+    const third = await open()
+    expect(third.texts()).toEqual({ a: 'from the slots\n\nfrom the older build' })
+    third.save()
+    expect(storage.slots()).toEqual({ 'w1/a': 'from the slots\n\nfrom the older build' })
+    expect(storage.getItem(LEGACY_KEY)).toBeNull()
+  })
+
+  it('does not join a slot to the same draft still in the shared key', async () => {
+    const { storage, open } = profile()
+    const first = await open()
+    first.edit('a', 'same words')
+    first.save()
+    first.close()
+    // A start that wrote the slot and stopped before the key went.
+    storage.values.set(LEGACY_KEY, JSON.stringify({ a: draft('same words') }))
+    const writes = storage.writes.length
+
+    const next = await open()
+    expect(next.texts()).toEqual({ a: 'same words' })
+    next.save()
+    expect(storage.slots()).toEqual({ 'w1/a': 'same words' })
+    expect(storage.writes).toHaveLength(writes)
+    expect(storage.getItem(LEGACY_KEY)).toBeNull()
   })
 
   it('never shrinks or removes a saved draft when storage refuses its new version', async () => {
