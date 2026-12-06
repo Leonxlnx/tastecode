@@ -3131,7 +3131,7 @@
 
 .ghost:hover {
   color: var(--text);
-  background: var(--surface-3);
+  background: var(--menu-hover);
 }
 
 .icon-btn {
