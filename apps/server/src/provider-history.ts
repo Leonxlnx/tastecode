@@ -900,6 +900,8 @@ export class ProviderHistory {
 export class ProjectFolders {
   #known = new Map<string, string | undefined>()
   #aliases: Map<string, string[]> | undefined
+  /** Each project's folder by device and file id, read once a folder needs it. */
+  #identities: Map<string, string> | undefined
 
   constructor(private store: Store) {}
 
@@ -920,14 +922,28 @@ export class ProjectFolders {
         }
       }
       const candidates = this.#aliases.get(folderSpelling(folder))
-      const identity = candidates && folderIdentity(folder)
-      if (identity) project = candidates.find((candidate) => folderIdentity(candidate) === identity)
+      const identity = folderIdentity(folder)
+      if (identity && candidates)
+        project = candidates.find((candidate) => folderIdentity(candidate) === identity)
       // A folder that is gone has no identity; then only another spelling of the
       // same path counts, case aside where the file system ignores case.
       else project = candidates?.find((candidate) => folderKey(candidate) === folderKey(folder))
+      // A link or a mount names a project's folder by another path altogether.
+      if (project === undefined && identity) project = this.#byIdentity().get(identity)
     }
     this.#known.set(folder, project)
     return project
+  }
+
+  #byIdentity(): Map<string, string> {
+    if (!this.#identities) {
+      this.#identities = new Map()
+      for (const { path: stored } of this.store.projects()) {
+        const identity = folderIdentity(stored)
+        if (identity && !this.#identities.has(identity)) this.#identities.set(identity, stored)
+      }
+    }
+    return this.#identities
   }
 }
 
@@ -970,13 +986,31 @@ export function folderKey(folder: string, platform = process.platform): string {
 }
 
 /** Same device and file id; a missing folder has none. */
+/**
+ * Identities read lately. Every history refresh (each 15-120 s, per provider) asks again for
+ * the folder of every session that is no project, and a stat of an unreachable network
+ * folder blocks the event loop until it times out.
+ */
+const folderIdentities = new Map<string, { identity: string | undefined; at: number }>()
+const FOLDER_IDENTITY_MS = 60_000
+
 function folderIdentity(folder: string): string | undefined {
+  const now = Date.now()
+  const known = folderIdentities.get(folder)
+  if (known && now - known.at < FOLDER_IDENTITY_MS) return known.identity
+  let identity: string | undefined
   try {
     const stat = statSync(folder, { bigint: true })
-    return stat.ino === 0n ? undefined : `${stat.dev}:${stat.ino}`
+    identity = stat.ino === 0n ? undefined : `${stat.dev}:${stat.ino}`
   } catch {
-    return undefined
+    identity = undefined
   }
+  if (folderIdentities.size >= 4096) {
+    for (const [stale, entry] of folderIdentities)
+      if (now - entry.at >= FOLDER_IDENTITY_MS) folderIdentities.delete(stale)
+  }
+  folderIdentities.set(folder, { identity, at: now })
+  return identity
 }
 
 /**
