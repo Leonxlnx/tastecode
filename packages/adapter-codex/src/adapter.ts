@@ -1350,14 +1350,20 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     // a fork silently starts without them. Opening is enough, and needed only
     // for copies: in their own home those threads ran already, and one that
     // another chat holds open refuses to open twice ("already has an active
-    // writer").
+    // writer"). A copied thread's ancestor can be such a thread too: one a
+    // chat in this home was continued from and still runs on. It is open here.
     const copied = fromHome !== path.resolve(this.#home)
     for (const ancestor of copied ? lineage.slice(1).reverse() : []) {
-      await this.#callParsed(
-        'thread/resume',
-        { threadId: ancestor, cwd: workspacePath, excludeTurns: true },
-        ThreadResumeResponseSchema,
-      )
+      try {
+        await this.#callParsed(
+          'thread/resume',
+          { threadId: ancestor, cwd: workspacePath, excludeTurns: true },
+          ThreadResumeResponseSchema,
+        )
+      } catch (error) {
+        if (error instanceof Error && /already has an active writer/i.test(error.message)) continue
+        throw error
+      }
       await this.#call('thread/unsubscribe', { threadId: ancestor })
     }
     const response = await this.#callParsed(

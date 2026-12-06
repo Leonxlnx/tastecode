@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { copyFile, mkdir, readdir, rename, rm } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 
@@ -12,8 +12,11 @@ const MAX_LINEAGE = 32
  * Copies a saved thread's rollout from one Codex home into another, at the
  * same place under it, so the Codex running in `to` can resume or fork the
  * thread. Codex 0.163 saves a fork as a reference to the thread it was forked
- * from, so those threads' rollouts come along. A rollout already in `to` is
- * replaced: `from` is where the thread ran last.
+ * from, so those threads' rollouts come along. The thread's own rollout
+ * already in `to` is replaced: `from` is where the thread ran last. An
+ * ancestor's is kept when it is at least as long: a rollout only grows, and a
+ * longer one is where that thread ran on, as a chat continued from it in `to`
+ * does, which may still be writing it.
  *
  * Resolves the thread and the threads it descends from, nearest first, or
  * undefined when `from` lacks one of their rollouts.
@@ -32,8 +35,8 @@ export async function copyCodexThread(
     // A fork whose parent is gone has lost its earlier turns, here as in `from`.
     if (!rollout) return undefined
     lineage.push(next)
-    if (source !== target) {
-      const copy = path.join(target, path.relative(source, rollout))
+    const copy = path.join(target, path.relative(source, rollout))
+    if (source !== target && (lineage.length === 1 || !(await holdsAsMuch(copy, rollout)))) {
       await mkdir(path.dirname(copy), { recursive: true })
       // Copied beside its final name, so Codex never reads half a rollout.
       const partial = `${copy}.${randomUUID()}.partial`
@@ -48,6 +51,12 @@ export async function copyCodexThread(
     next = await forkedFrom(rollout)
   }
   return lineage
+}
+
+/** Whether `copy` exists and is at least as long as `rollout`. */
+async function holdsAsMuch(copy: string, rollout: string): Promise<boolean> {
+  const [held, carried] = await Promise.all([stat(copy).catch(() => undefined), stat(rollout)])
+  return held !== undefined && held.size >= carried.size
 }
 
 /** A thread's rollout in a Codex home, found by the id its file name ends with. */
