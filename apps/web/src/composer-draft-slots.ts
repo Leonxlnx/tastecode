@@ -224,7 +224,8 @@ export class ComposerDraftSlots {
     for (const change of changed) {
       if (!together(change.key) && change.growth > 0) this.#write(change, savedAt)
     }
-    this.#continueImport(drafts)
+    // A draft left as stored, or one of a group that is not saved, keeps its stored version.
+    this.#continueImport(drafts, (key) => skip(key) || (!saved && together(key)))
     this.#adoptAgain()
     return saved
   }
@@ -468,9 +469,13 @@ export class ComposerDraftSlots {
    * cleared, leaves the key; the key goes with its last draft. A draft storage refused
    * stays in the key with its saved version until a later save gets it into a slot.
    * Leaving the whole key until all fitted would keep two copies of every draft, and at
-   * the next start the key's old versions would count over newer slots.
+   * the next start the key's old versions would count over newer slots. A draft `kept`
+   * names stays in the key as it is, also when memory moved it to another chat.
    */
-  #continueImport(drafts: ReadonlyMap<string, ComposerDraft>): void {
+  #continueImport(
+    drafts: ReadonlyMap<string, ComposerDraft>,
+    kept: (key: string) => boolean,
+  ): void {
     const legacy = this.#legacy
     if (!legacy || !this.#finishImport) return
     const left = new Map<string, ComposerDraft>()
@@ -478,7 +483,8 @@ export class ComposerDraftSlots {
       // The import forgot what was stored for these drafts, so a stored draft means: its
       // slot was written since. A slot that held it before may not hold all of it.
       const draft = drafts.get(key)
-      if (restorable(key) && draft && this.#stored.get(key) !== draft) left.set(key, saved)
+      if (restorable(key) && (kept(key) || (draft && this.#stored.get(key) !== draft)))
+        left.set(key, saved)
     }
     if (left.size > 0 && left.size === legacy.drafts.size) return
     try {

@@ -508,6 +508,43 @@ describe('composer draft slots', () => {
     })
   })
 
+  it('keeps an imported draft of a group storage refused in the shared key, also moved', async () => {
+    const { storage, open } = profile()
+    const log = draft('x'.repeat(500))
+    storage.values.set(LEGACY_KEY, JSON.stringify({ 'new-chat': log }))
+    storage.quota = storage.used + 5
+    const window = await open()
+    const together = (key: string) => key.startsWith('new-chat')
+    expect(window.slots.save(window.drafts, together)).toBe(false)
+
+    // New chat goes to its project, as a project switch moves it; its slot is still refused.
+    window.drafts.set('new-chat:a', window.drafts.get('new-chat')!)
+    window.drafts.delete('new-chat')
+    expect(window.slots.save(window.drafts, together)).toBe(false)
+    expect(storage.slots()).toEqual({})
+    expect(JSON.parse(storage.getItem(LEGACY_KEY)!)).toEqual({ 'new-chat': log })
+
+    storage.quota = Infinity
+    expect(window.slots.save(window.drafts, together)).toBe(true)
+    expect(storage.slots()).toEqual({ 'w1/new-chat:a': 'x'.repeat(500) })
+    expect(storage.getItem(LEGACY_KEY)).toBeNull()
+  })
+
+  it('keeps an imported draft the save leaves as stored in the shared key, also moved', async () => {
+    const { storage, open } = profile()
+    storage.values.set(
+      LEGACY_KEY,
+      JSON.stringify({ 'new-chat': draft('live'), chat: draft('other') }),
+    )
+    const window = await open()
+    window.drafts.set('new-chat:a', window.drafts.get('new-chat')!)
+    window.drafts.delete('new-chat')
+    const together = (key: string) => key.startsWith('new-chat')
+    expect(window.slots.save(window.drafts, undefined, together)).toBe(true)
+    expect(storage.slots()).toEqual({ 'w1/chat': 'other' })
+    expect(JSON.parse(storage.getItem(LEGACY_KEY)!)).toEqual({ 'new-chat': draft('live') })
+  })
+
   it('saves nothing before it knows what it owns', async () => {
     const storage = new FakeDraftStorage()
     const slots = new ComposerDraftSlots({
