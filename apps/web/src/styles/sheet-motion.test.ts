@@ -13,7 +13,10 @@ function rule(selector: string): string {
 
 describe('sheet motion', () => {
   it('gives sheets and pull-request dialogs the same short entrance', () => {
-    expect(rule('.sheet__panel,\n.pr-dialog')).toContain('transform 200ms var(--ease-out)')
+    expect(rule('.sheet__panel,\n.pr-dialog')).toContain(
+      // Sable's dialog: forward in 170 ms on the pane's own curve (was 200 ms on --ease-out).
+      'transform var(--dur-dialog-in) var(--ease-popup)',
+    )
     expect(css).toMatch(
       /@starting-style \{[\s\S]*?\.sheet__panel,[\s\S]*?translateY\(6px\) scale\(0\.97\);/s,
     )
