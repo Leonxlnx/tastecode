@@ -62,7 +62,9 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
       changedFiles = read.changedFiles
       index = { ...indexFiles, state: read.index }
     }
-    const byFile = index.state?.byFile ?? new Map<string, IndexedSession>()
+    // By `rolloutKey`: Codex can record a rollout in another case than the one it is listed in.
+    const byKey = index.state?.byKey ?? new Map<string, IndexedSession>()
+    const changedKeys = new Set([...changedFiles].map((file) => rolloutKey(file)))
     const namesFile = await filesSignature(home, [SESSION_NAMES_FILE])
     if (sidecar?.signature !== namesFile.signature || sidecar.racy)
       sidecar = { ...namesFile, names: await sessionNames(home) }
@@ -72,11 +74,11 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
       databases.length > 0 && stats && now - stats.at < INDEXED_STAT_REUSE_MS
         ? stats.files
         : undefined
-    const files = await savedFiles(home, (file) =>
-      reusable && byFile.has(rolloutKey(file)) && !changedFiles.has(rolloutKey(file))
-        ? reusable.get(file)
-        : undefined,
-    )
+    const files = await savedFiles(home, (file) => {
+      if (!reusable) return undefined
+      const key = rolloutKey(file)
+      return byKey.has(key) && !changedKeys.has(key) ? reusable.get(file) : undefined
+    })
     if (!reusable) stats = { at: now, files: new Map() }
     for (const saved of files) stats!.files.set(saved.file, saved)
     const sessions = new Map<string, ProviderHistorySession>()
@@ -85,7 +87,7 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
       await Promise.all(
         files.slice(offset, offset + 32).map(async (saved) => {
           const revision = `${saved.size}:${saved.mtimeMs}`
-          const indexed = byFile.get(rolloutKey(saved.file))
+          const indexed = byKey.get(rolloutKey(saved.file))
           // Opening every rollout at startup read the first chunk of thousands of
           // transcripts. The index already carries everything the header would add.
           let header: ProviderHistorySession | null | undefined

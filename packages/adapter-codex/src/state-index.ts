@@ -18,6 +18,8 @@ export type StateIndex = {
   byId: Map<string, IndexedSession | null>
   /** Usable entries by their resolved rollout path. */
   byFile: Map<string, IndexedSession>
+  /** The same entries by `rolloutKey`, which finds a rollout listed in another case on Windows. */
+  byKey: Map<string, IndexedSession>
   rows: number
   /** Archiving moves a rollout without touching updated_at_ms. */
   archived: string
@@ -105,6 +107,7 @@ export async function readStateIndex(
         sources: columns.has('source'),
         byId: new Map(),
         byFile: new Map(),
+        byKey: new Map(),
         rows,
         archived,
         readAt: now,
@@ -168,15 +171,18 @@ function merge(index: StateIndex, rows: Row[], count: number): Set<string> {
     const before = index.byId.get(row.id)
     const after = entry(row, index.sources)
     if (before !== undefined && sameEntry(before, after)) continue
-    const beforeFile = before?.session.locator && rolloutKey(before.session.locator)
+    const beforeFile = before?.session.locator && path.resolve(before.session.locator)
     if (beforeFile && index.byFile.get(beforeFile) === before) {
       index.byFile.delete(beforeFile)
+      const beforeKey = rolloutKey(beforeFile)
+      if (index.byKey.get(beforeKey) === before) index.byKey.delete(beforeKey)
       changedFiles.add(beforeFile)
     }
     index.byId.set(row.id, after)
     if (after) {
-      const file = rolloutKey(after.session.locator!)
+      const file = path.resolve(after.session.locator!)
       index.byFile.set(file, after)
+      index.byKey.set(rolloutKey(file), after)
       changedFiles.add(file)
     }
   }
@@ -191,8 +197,10 @@ function compare(previous: StateIndex | undefined, next: StateIndex): Set<string
       const before = previous.byId.get(id)
       if (!before || !after || !sameEntry(before, after)) continue
       next.byId.set(id, before)
-      const file = rolloutKey(after.session.locator!)
+      const file = path.resolve(after.session.locator!)
       if (next.byFile.get(file) === after) next.byFile.set(file, before)
+      const key = rolloutKey(file)
+      if (next.byKey.get(key) === after) next.byKey.set(key, before)
     }
   const changedFiles = new Set<string>()
   for (const file of new Set([...(previous?.byFile.keys() ?? []), ...next.byFile.keys()]))
