@@ -1,8 +1,12 @@
+import { setImmediate } from 'node:timers'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DomainEvent, ResultOf } from '@harness/contracts'
 import { NEWEST_HISTORY_TURNS, OLDER_HISTORY_TURNS, ThreadController } from './thread-controller.js'
 import { TestTransport } from './test-transport.js'
 import { emptyThread, reduce, threadItems } from './thread-store.js'
+import { MAX_INACTIVE_THREAD_CHARACTERS, MAX_INACTIVE_THREAD_STATES } from './thread-state-cache.js'
 
 const started: DomainEvent = {
   type: 'item.started',
@@ -28,6 +32,27 @@ afterEach(() => {
 })
 
 describe('ThreadController lifecycle owner', () => {
+  it("shows a turn running in the provider's CLI as running there, and not once it ended", async () => {
+    let elsewhere = true
+    const turn: DomainEvent = {
+      type: 'turn.started',
+      turn: { id: 'turn', threadId: 'thread', status: 'running', createdAt: 5 },
+    }
+    const transport = new TestTransport(() => ({
+      events: [{ seq: 1, event: turn }],
+      running: false,
+      ...(elsewhere ? { runningElsewhere: true } : {}),
+      reset: true,
+    }))
+    const controller = new ThreadController(transport)
+    const running = await controller.loadHistory('thread')
+    expect(running!.visible).toMatchObject({ running: true, elsewhere: true })
+    expect(running!.visible.activeTurn?.id).toBe('turn')
+    elsewhere = false
+    const ended = await controller.loadHistory('thread')
+    expect(ended!.visible.running).toBe(false)
+    expect(ended!.visible.elsewhere).toBeUndefined()
+  })
   it('replaces a partial replay when older provider turns are discovered', async () => {
     const transport = new TestTransport(() => ({ ...history('replaced'), reset: true }))
     const controller = new ThreadController(transport)
@@ -66,7 +91,7 @@ describe('ThreadController lifecycle owner', () => {
     },
   )
 
-  it('batches live text in one frame and flushes before a turn boundary', () => {
+  it('batches live text in one frame and draws a turn boundary behind it', () => {
     const frames: FrameRequestCallback[] = []
     vi.stubGlobal(
       'requestAnimationFrame',
@@ -96,8 +121,15 @@ describe('ThreadController lifecycle owner', () => {
       },
       unprotected,
     )
-    expect(threadItems(controller.frames.getSnapshot())[0]?.text).toBe('x'.repeat(101))
+    // The boundary is reduced at once, behind the text that preceded it, and
+    // both are drawn by the one frame the text had asked for.
+    expect(threadItems(controller.snapshot('thread')!)[0]?.text).toBe('x'.repeat(101))
+    expect(controller.snapshot('thread')!.running).toBe(false)
     expect(controller.cursor('thread')).toBe(103)
+    expect(frames).toHaveLength(2)
+    frames[1]!(0)
+    expect(threadItems(controller.frames.getSnapshot())[0]?.text).toBe('x'.repeat(101))
+    expect(controller.frames.getSnapshot().running).toBe(false)
     controller.suspend()
   })
 
@@ -120,6 +152,41 @@ describe('ThreadController lifecycle owner', () => {
     expect(await recovery).toBeUndefined()
     expect(controller.snapshot('thread')).toBeUndefined()
     expect(controller.queue('thread')).toBeUndefined()
+  })
+
+  it('releases buffered frames before superseded history reads settle', async () => {
+    const replies: Array<(value: ResultOf<'thread.history'>) => void> = []
+    const controller = new ThreadController(
+      new TestTransport(() => new Promise((resolve) => replies.push(resolve))),
+    )
+    const frames: WeakRef<DomainEvent>[] = []
+    const burst = () => {
+      for (let i = 0; i < 100; i++) {
+        const event = { ...delta }
+        frames.push(new WeakRef(event))
+        controller.receive({ threadId: 'thread', event }, unprotected)
+      }
+    }
+    const first = controller.loadHistory('thread')
+    burst()
+    const second = controller.loadHistory('thread')
+    burst()
+    const current = controller.loadHistory('thread')
+    replies[2]!(history('current'))
+    await current
+
+    setFlagsFromString('--expose_gc')
+    const collect = runInNewContext('gc') as () => void
+    setFlagsFromString('--noexpose_gc')
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    collect()
+    expect(frames.filter((ref) => ref.deref())).toHaveLength(0)
+    expect(controller.isProtected('thread')).toBe(true)
+    replies[1]!(history('stale'))
+    replies[0]!(history('older'))
+    expect(await Promise.all([first, second])).toEqual([undefined, undefined])
+    expect(controller.isProtected('thread')).toBe(false)
+    expect(threadItems(controller.snapshot('thread')!)[0]?.text).toBe('current')
   })
 
   it('replays live output exactly once and lets the newest history read own the result', async () => {
@@ -394,13 +461,112 @@ describe('ThreadController lifecycle owner', () => {
     const retained = Array.from({ length: 20 }, (_, index) =>
       controller.snapshot('thread-' + index),
     ).filter(Boolean)
-    expect(retained.length).toBeLessThanOrEqual(4)
+    expect(retained.length).toBeLessThanOrEqual(MAX_INACTIVE_THREAD_STATES + 1)
     const old = controller.beginRecovery()
     const next = controller.beginRecovery()
     expect(controller.isCurrentRecovery(old)).toBe(false)
     expect(controller.isCurrentRecovery(next)).toBe(true)
     controller.suspend()
     expect(controller.isCurrentRecovery(next)).toBe(false)
+  })
+
+  it('keeps the chat the column showed before the active one, whatever its size', () => {
+    const controller = new ThreadController(new TestTransport())
+    const left = reduce(emptyThread, {
+      ...started,
+      item: { ...started.item, text: 'x'.repeat(MAX_INACTIVE_THREAD_CHARACTERS + 1) },
+    })
+    controller.update('left', left)
+    controller.setCursor('left', 1)
+    controller.activate('left')
+    controller.activate('now')
+    controller.prune(unprotected)
+    expect(controller.snapshot('left')).toBe(left)
+    expect(controller.cursor('left')).toBe(1)
+
+    // A third chat makes the one just left the kept one; the big chat is over the budget.
+    controller.activate('third')
+    controller.prune(unprotected)
+    expect(controller.snapshot('left')).toBeUndefined()
+    expect(controller.cursor('left')).toBeUndefined()
+  })
+
+  it('stops keeping a chat it forgot as the one shown before', () => {
+    const controller = new ThreadController(new TestTransport())
+    const left = reduce(emptyThread, {
+      ...started,
+      item: { ...started.item, text: 'x'.repeat(MAX_INACTIVE_THREAD_CHARACTERS + 1) },
+    })
+    controller.activate('left')
+    controller.activate('now')
+    controller.forget('left')
+    // A later state under the same id (a chat opened again) is held like any other.
+    controller.update('left', left)
+    controller.setCursor('left', 1)
+    controller.prune(unprotected)
+    expect(controller.snapshot('left')).toBeUndefined()
+  })
+
+  it('keeps the chat left when a new chat shown since gets its server id', () => {
+    const controller = new ThreadController(new TestTransport())
+    const left = reduce(emptyThread, {
+      ...started,
+      item: { ...started.item, text: 'x'.repeat(MAX_INACTIVE_THREAD_CHARACTERS + 1) },
+    })
+    controller.update('left', left)
+    controller.setCursor('left', 1)
+    controller.activate('left')
+    controller.activate(undefined)
+    controller.activate('pending:new')
+    controller.replaceId('pending:new', 'durable')
+    controller.activate('durable')
+    controller.prune(unprotected)
+    expect(controller.previousId).toBe('left')
+    expect(controller.snapshot('left')).toBe(left)
+    expect(controller.cursor('left')).toBe(1)
+  })
+
+  it('keeps a new chat left before its server id arrived under that id', () => {
+    const controller = new ThreadController(new TestTransport())
+    const big = reduce(emptyThread, {
+      ...started,
+      item: { ...started.item, text: 'x'.repeat(MAX_INACTIVE_THREAD_CHARACTERS + 1) },
+    })
+    controller.activate('pending:new')
+    controller.activate('other')
+    controller.replaceId('pending:new', 'durable')
+    controller.update('durable', big)
+    controller.setCursor('durable', 1)
+    controller.prune(unprotected)
+    expect(controller.previousId).toBe('durable')
+    expect(controller.snapshot('durable')).toBe(big)
+  })
+
+  it('keeps the chat of a closed column as the one just left', () => {
+    const controller = new ThreadController(new TestTransport())
+    const big = (text: string) =>
+      reduce(emptyThread, {
+        ...started,
+        item: { ...started.item, id: text, text: text.repeat(MAX_INACTIVE_THREAD_CHARACTERS + 1) },
+      })
+    const left = big('l')
+    controller.update('pinned', big('p'))
+    controller.setCursor('pinned', 1)
+    controller.update('left', left)
+    controller.setCursor('left', 1)
+    controller.activate('pinned')
+    controller.activate('left')
+    controller.focus(1)
+    controller.activate('right')
+    // Focusing a column only moves focus; the chat kept stays kept.
+    controller.focus(0)
+    expect(controller.previousId).toBe('pinned')
+    controller.focus(1)
+    controller.leave(0)
+    controller.prune(unprotected)
+    expect(controller.previousId).toBe('left')
+    expect(controller.snapshot('left')).toBe(left)
+    expect(controller.snapshot('pinned')).toBeUndefined()
   })
 })
 
@@ -485,13 +651,16 @@ describe('history gap recovery', () => {
 
   it('releases recovery bases when their cached threads are evicted or forgotten', () => {
     const controller = new ThreadController(new TestTransport())
-    for (let index = 0; index < 6; index++) {
+    const count = MAX_INACTIVE_THREAD_STATES + 3
+    for (let index = 0; index < count; index++) {
       controller.update(String(index), reduce(emptyThread, started))
       controller.setCursor(String(index), 1)
     }
     controller.markHistoriesForRecovery()
     controller.prune(unprotected)
-    expect([...controller.historyRecoveryIds()]).toEqual(['3', '4', '5'])
+    const kept = Array.from({ length: MAX_INACTIVE_THREAD_STATES }, (_, index) => String(index + 3))
+    expect([...controller.historyRecoveryIds()]).toEqual(kept)
+    for (const id of kept.slice(3)) controller.forget(id)
     controller.forget('3')
     controller.invalidateHistory('4')
     controller.discardSnapshot('5')
@@ -648,8 +817,9 @@ describe('two visible columns', () => {
       unprotected,
     )
     expect(cancelAnimationFrame).not.toHaveBeenCalled()
-    expect(textOf(controller.columns[0])).toBe('x')
+    expect(frames).toHaveLength(1)
     frames[0]!(0)
+    expect(textOf(controller.columns[0])).toBe('x')
     expect(textOf(controller.columns[1])).toBe('x')
     controller.suspend()
   })
@@ -688,6 +858,27 @@ describe('two visible columns', () => {
     expect(controller.cursor('right')).toBe(1)
     controller.show(1, undefined)
     expect(controller.compact('right', false)).toBe(true)
+  })
+
+  it('keeps no transcript in a column nobody shows, and leaves the other column as it was', () => {
+    const controller = new ThreadController(new TestTransport())
+    const text = (value: string) =>
+      reduce(emptyThread, { ...started, item: { ...started.item, text: value } })
+    controller.update('left', text('left'))
+    controller.update('right', text('x'.repeat(64 * 1024)))
+    controller.activate('left')
+    controller.show(0, 'left')
+    controller.show(1, 'right')
+    const left = controller.columns[0].getSnapshot()
+    const leftStructure = controller.columns[0].getStructureSnapshot()
+    expect(threadItems(controller.columns[1].getStructureSnapshot())).toHaveLength(1)
+
+    controller.show(1, undefined)
+    expect(controller.columns[1].getSnapshot()).toBe(emptyThread)
+    expect(controller.columns[1].getStructureSnapshot()).toBe(emptyThread)
+    expect(controller.columns[0].getSnapshot()).toBe(left)
+    expect(controller.columns[0].getStructureSnapshot()).toBe(leftStructure)
+    expect(threadItems(left)[0]?.text).toBe('left')
   })
 
   it('publishes the cached state when a column starts showing a chat', () => {
@@ -1106,5 +1297,254 @@ describe('paged history', () => {
     })
     expect(texts(controller)[0]).toBe('Answer 2')
     expect(controller.snapshot('thread')!.olderCursor).toBe('cursor')
+  })
+})
+
+describe('ThreadController structural events', () => {
+  const step = (index: number, status: 'started' | 'completed'): DomainEvent => ({
+    type: status === 'started' ? 'item.started' : 'item.completed',
+    item: {
+      id: `tool-${index}`,
+      turnId: 'turn',
+      type: 'tool_call',
+      status,
+      text: '',
+      createdAt: index,
+    },
+  })
+  const approval: DomainEvent = {
+    type: 'approval.requested',
+    request: { id: 'approval', kind: 'command', createdAt: 1 },
+  }
+  /** Frames run only when the test says so, as in a window that is drawing. */
+  function fakeFrames() {
+    const frames = new Map<number, FrameRequestCallback>()
+    let next = 0
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.set((next += 1), callback)
+      return next
+    })
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id))
+    return {
+      get waiting() {
+        return frames.size
+      },
+      run() {
+        const due = [...frames.values()]
+        frames.clear()
+        for (const frame of due) frame(0)
+      },
+    }
+  }
+  function shown(transport = new TestTransport()) {
+    const controller = new ThreadController(transport)
+    controller.activate('thread')
+    controller.setCursor('thread', 0)
+    const structure = vi.fn()
+    controller.frames.subscribeStructure(structure)
+    return { controller, structure }
+  }
+  afterEach(() => vi.useRealTimers())
+
+  it('draws a burst of tool steps once per frame and keeps the state current meanwhile', () => {
+    const frames = fakeFrames()
+    const { controller, structure } = shown()
+    let seq = 0
+    for (let index = 0; index < 100; index += 1) {
+      for (const status of ['started', 'completed'] as const) {
+        const next = controller.receive(
+          { threadId: 'thread', event: step(index, status), seq: (seq += 1) },
+          unprotected,
+        )
+        // Reduced at once: the return value and the cached state never wait.
+        expect(next).toBe(controller.snapshot('thread'))
+        expect(next!.items).toHaveLength(index + 1)
+      }
+    }
+    expect(controller.cursor('thread')).toBe(200)
+    expect(structure).not.toHaveBeenCalled()
+    expect(frames.waiting).toBe(1)
+    frames.run()
+    expect(structure).toHaveBeenCalledOnce()
+    expect(controller.frames.getStructureSnapshot()).toBe(controller.snapshot('thread'))
+    expect(controller.frames.getStructureSnapshot().items).toHaveLength(100)
+
+    controller.receive({ threadId: 'thread', event: step(100, 'started'), seq: 201 }, unprotected)
+    frames.run()
+    expect(structure).toHaveBeenCalledTimes(2)
+    controller.suspend()
+  })
+
+  it('shows an approval and the text streamed after it in the same frame, in order', () => {
+    const frames = fakeFrames()
+    const { controller, structure } = shown()
+    controller.receive({ threadId: 'thread', event: started, seq: 1 }, unprotected)
+    controller.receive({ threadId: 'thread', event: delta, seq: 2 }, unprotected)
+    controller.receive({ threadId: 'thread', event: approval, seq: 3 }, unprotected)
+    controller.receive({ threadId: 'thread', event: delta, seq: 4 }, unprotected)
+    expect(controller.frames.getSnapshot()).toBe(emptyThread)
+    expect(frames.waiting).toBe(1)
+    frames.run()
+    const drawn = controller.frames.getSnapshot()
+    expect(drawn.approvals.map((request) => request.id)).toEqual(['approval'])
+    expect(threadItems(drawn)[0]?.text).toBe('xx')
+    expect(structure).toHaveBeenCalledOnce()
+    controller.suspend()
+  })
+
+  it('draws the beside column in the same frame as the focused one', () => {
+    const frames = fakeFrames()
+    const { controller } = shown()
+    controller.show(1, 'beside')
+    controller.setCursor('beside', 0)
+    controller.receive({ threadId: 'thread', event: step(0, 'started'), seq: 1 }, unprotected)
+    controller.receive({ threadId: 'beside', event: step(1, 'started'), seq: 1 }, unprotected)
+    expect(frames.waiting).toBe(1)
+    frames.run()
+    expect(controller.columns[0].getSnapshot().items.map((item) => item.id)).toEqual(['tool-0'])
+    expect(controller.columns[1].getSnapshot().items.map((item) => item.id)).toEqual(['tool-1'])
+    controller.suspend()
+  })
+
+  it('draws events before the answer to a request sent after them', async () => {
+    const frames = fakeFrames()
+    const transport = new TestTransport(() => ({ items: [], canSteer: false }))
+    const { controller, structure } = shown(transport)
+    const answer = transport.request('thread.queue', { threadId: 'thread' })
+    controller.receive({ threadId: 'thread', event: step(0, 'started'), seq: 1 }, unprotected)
+    controller.receive({ threadId: 'thread', event: approval, seq: 2 }, unprotected)
+    expect(structure).not.toHaveBeenCalled()
+    await answer
+    // No frame ran: whoever continues after the answer reads the events it followed.
+    expect(controller.frames.getStructureSnapshot().items).toHaveLength(1)
+    expect(controller.frames.getStructureSnapshot().approvals).toHaveLength(1)
+    expect(structure).toHaveBeenCalledOnce()
+    expect(frames.waiting).toBe(0)
+    controller.suspend()
+  })
+
+  it('draws within 50 ms in a hidden window, which gets no frames', () => {
+    vi.useFakeTimers()
+    const frames = fakeFrames()
+    const { controller, structure } = shown()
+    controller.receive({ threadId: 'thread', event: step(0, 'started'), seq: 1 }, unprotected)
+    controller.receive({ threadId: 'thread', event: step(0, 'completed'), seq: 2 }, unprotected)
+    vi.advanceTimersByTime(49)
+    expect(structure).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(structure).toHaveBeenCalledOnce()
+    expect(controller.frames.getStructureSnapshot().items[0]?.status).toBe('completed')
+    // The frame the timer stood in for is dropped, and nothing is drawn twice.
+    expect(frames.waiting).toBe(0)
+    vi.advanceTimersByTime(1_000)
+    expect(structure).toHaveBeenCalledOnce()
+    controller.suspend()
+  })
+
+  it('drops the hidden-window timer once the frame has drawn', () => {
+    vi.useFakeTimers()
+    const frames = fakeFrames()
+    const { controller, structure } = shown()
+    controller.receive({ threadId: 'thread', event: step(0, 'started'), seq: 1 }, unprotected)
+    frames.run()
+    expect(structure).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+    controller.suspend()
+  })
+
+  it('gives a synchronous reader the current state on demand', () => {
+    const frames = fakeFrames()
+    const { controller, structure } = shown()
+    controller.receive({ threadId: 'thread', event: step(0, 'started'), seq: 1 }, unprotected)
+    expect(controller.frames.getStructureSnapshot()).toBe(emptyThread)
+    controller.drawPending()
+    expect(controller.frames.getStructureSnapshot()).toBe(controller.snapshot('thread'))
+    expect(structure).toHaveBeenCalledOnce()
+    // Nothing is left for the frame, so none stays requested.
+    expect(frames.waiting).toBe(0)
+    controller.drawPending()
+    expect(structure).toHaveBeenCalledOnce()
+    controller.suspend()
+  })
+
+  it('keeps the frame for the streamed text of the other column when events are drawn early', () => {
+    const frames = fakeFrames()
+    const { controller } = shown()
+    controller.show(1, 'beside')
+    controller.setCursor('beside', 0)
+    controller.receive({ threadId: 'beside', event: started, seq: 1 }, unprotected)
+    frames.run()
+    controller.receive({ threadId: 'beside', event: delta, seq: 2 }, unprotected)
+    controller.receive({ threadId: 'thread', event: step(0, 'started'), seq: 1 }, unprotected)
+    controller.drawPending()
+    expect(controller.columns[0].getSnapshot().items).toHaveLength(1)
+    expect(threadItems(controller.columns[1].getSnapshot())[0]?.text).toBe('')
+    expect(frames.waiting).toBe(1)
+    frames.run()
+    expect(threadItems(controller.columns[1].getSnapshot())[0]?.text).toBe('x')
+    controller.suspend()
+  })
+
+  it('never draws over a column that was blanked or redrawn after the event', () => {
+    const frames = fakeFrames()
+    const { controller } = shown()
+    controller.receive({ threadId: 'thread', event: step(0, 'started'), seq: 1 }, unprotected)
+    // App blanks the focused column, as it does when the chat is left.
+    controller.frames.publish(emptyThread)
+    frames.run()
+    expect(controller.frames.getSnapshot()).toBe(emptyThread)
+
+    // An event after the blanking is drawn as before.
+    controller.receive({ threadId: 'thread', event: step(1, 'started'), seq: 2 }, unprotected)
+    frames.run()
+    expect(controller.frames.getSnapshot().items).toHaveLength(2)
+    controller.suspend()
+  })
+
+  it('draws what a column owes before the column shows another chat', () => {
+    const frames = fakeFrames()
+    const { controller, structure } = shown()
+    controller.receive({ threadId: 'thread', event: step(0, 'started'), seq: 1 }, unprotected)
+    controller.activate('other')
+    expect(structure).toHaveBeenCalledOnce()
+    expect(controller.frames.getSnapshot().items.map((item) => item.id)).toEqual(['tool-0'])
+    frames.run()
+    // The frame has nothing left: it must not draw the old chat again, nor an empty new one.
+    expect(structure).toHaveBeenCalledOnce()
+    expect(controller.frames.getSnapshot().items.map((item) => item.id)).toEqual(['tool-0'])
+    controller.suspend()
+  })
+
+  it('draws a forgotten chat as it was, not as an empty one', () => {
+    const frames = fakeFrames()
+    const { controller } = shown()
+    controller.receive({ threadId: 'thread', event: step(0, 'started'), seq: 1 }, unprotected)
+    controller.forget('thread')
+    frames.run()
+    expect(controller.frames.getSnapshot().items.map((item) => item.id)).toEqual(['tool-0'])
+  })
+
+  it('draws the other column when a listener of the first one throws', () => {
+    const frames = fakeFrames()
+    const { controller } = shown()
+    controller.show(1, 'beside')
+    controller.setCursor('beside', 0)
+    controller.columns[0].subscribe(() => {
+      throw new Error('listener failed')
+    })
+    controller.receive({ threadId: 'thread', event: step(0, 'started'), seq: 1 }, unprotected)
+    controller.receive({ threadId: 'beside', event: step(1, 'started'), seq: 1 }, unprotected)
+    expect(() => frames.run()).toThrow('listener failed')
+    expect(controller.columns[1].getSnapshot().items.map((item) => item.id)).toEqual(['tool-1'])
+    controller.suspend()
+  })
+
+  it('leaves a hidden chat undrawn and unscheduled', () => {
+    const frames = fakeFrames()
+    const { controller, structure } = shown()
+    controller.receive({ threadId: 'hidden', event: step(0, 'started') }, unprotected)
+    expect(frames.waiting).toBe(0)
+    expect(structure).not.toHaveBeenCalled()
+    expect(controller.snapshot('hidden')!.items).toHaveLength(1)
   })
 })

@@ -168,6 +168,7 @@ const isSession = objectValidator<Project['sessions'][number]>({
   continuedFrom: optional(isNonEmptyString),
   createdAt: isFiniteNumber,
   running: isBoolean,
+  runningElsewhere: optional(isBoolean),
   pinned: optional(isBoolean),
   status: optional(isInboxStatus),
   unread: optional(isBoolean),
@@ -182,6 +183,7 @@ const isProject = objectValidator<Project>({
   name: isString,
   pinned: isBoolean,
   createdAt: isFiniteNumber,
+  chat: optional(isBoolean),
   sessions: arrayOf(isSession),
 })
 const isProjectsList = objectValidator<ResultOf<'projects.list'>>({ projects: arrayOf(isProject) })

@@ -205,37 +205,22 @@
   transition: color var(--dur-fast) var(--ease-out);
 }
 
-@property --color-picker-leader {
-  syntax: '<color>';
-  inherits: true;
-  initial-value: transparent;
-}
-
 .color-picker__hex {
-  --color-picker-leader: color-mix(in srgb, var(--text-3) 46%, transparent);
-
   display: flex;
   align-items: center;
   min-height: 32px;
   padding: 0 7px;
-  transition: --color-picker-leader var(--dur-fast) var(--ease-out);
-}
-
-.color-picker__hex:is(:hover, :focus-within) {
-  --color-picker-leader: color-mix(in srgb, var(--text-3) 85%, transparent);
 }
 
 .color-picker__hex:is(:hover, :focus-within) .color-picker__name {
   color: var(--text);
 }
 
+/* The span between the label and the value, as in a Settings row: it keeps
+   them apart and draws nothing. */
 .color-picker__leader {
   flex: 1;
   min-width: 16px;
-  height: 5px;
-  margin-inline: 14px 12px;
-  background: radial-gradient(circle, var(--color-picker-leader) 0.75px, transparent 1.15px) left
-    center / 5px 100% repeat-x;
 }
 
 /* Typed where the value stands: the caret is the field. */

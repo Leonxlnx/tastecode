@@ -120,19 +120,21 @@ function streamingThread() {
 }
 
 const total = () => heights.reduce((sum, height) => sum + height, 0)
+/** The room a working turn keeps below its last line (WORKING_TAIL_PX in Thread.tsx). */
+const WORKING_TAIL = 16
 
 describe('Thread virtual rows', () => {
   it('grows the live row line by line without rendering the transcript', () => {
     const { rows, runway } = streamingThread()
     const answer = rows()[1]!
-    expect(runway.style.height).toBe(`${total()}px`)
+    expect(runway.style.height).toBe(`${total() + WORKING_TAIL}px`)
     const before = transcriptRenders.mock.calls.length
 
     for (let line = 0; line < 5; line += 1) {
       heights[1]! += 20
       measured(answer)
       // The runway has the new height in the same callback that measured it.
-      expect(runway.style.height).toBe(`${total()}px`)
+      expect(runway.style.height).toBe(`${total() + WORKING_TAIL}px`)
     }
 
     expect(transcriptRenders.mock.calls.length - before).toBeLessThanOrEqual(2)
@@ -148,11 +150,12 @@ describe('Thread virtual rows', () => {
     )
     const runway = view.container.querySelector<HTMLElement>('.thread__runway')!
     const rail = view.container.querySelector<HTMLElement>('.thread__rail')!
-    // The rail's 42px sit at the end of the runway, under the rail.
-    expect(runway.style.height).toBe('102px')
+    // The rail's 38px sit at the end of the runway, under the rail, and a
+    // working turn keeps 16px below its last line.
+    expect(runway.style.height).toBe('114px')
     expect(rail.style.transform).toBe('translateY(60px)')
 
-    // The answer row pads its top by the same 42px for the rail.
+    // The answer row pads its top by the same 38px for the rail.
     heights = [60, 82]
     act(() =>
       store.publish({
@@ -162,15 +165,26 @@ describe('Thread virtual rows', () => {
       }),
     )
 
-    expect(runway.style.height).toBe('142px')
+    expect(runway.style.height).toBe('158px')
     expect(rail.style.transform).toBe('translateY(60px)')
     expect(view.container.querySelector('.thread__rail-spacer')).toBeNull()
+
+    // A finished turn keeps no extra room.
+    act(() =>
+      store.publish({
+        ...emptyThread,
+        items: [prompt, item('answer', { role: 'assistant', status: 'completed', text: 'It' })],
+      }),
+    )
+    expect(runway.style.height).toBe('142px')
   })
 
   it('reads the heights of the rows a commit mounted before it places any of them', () => {
     heights = [333, 211, 287, 199, 341, 263]
     const items = heights.map((_, index) =>
       item(`row-${index}`, {
+        // Each prompt starts its own turn, as in a real chat.
+        turnId: `turn-${Math.floor(index / 2)}`,
         role: index % 2 === 0 ? 'user' : 'assistant',
         text: `Message ${index}`,
         createdAt: index,
@@ -206,10 +220,14 @@ describe('Thread virtual rows', () => {
   })
 
   it('follows rows that one observer callback measured once, after the callback', async () => {
-    // A finished chat open at its end, three viewports long.
+    // A finished chat open at its end, nearly three viewports long. Every row is 100px, not
+    // the list's 72px estimate: the rows that mount at the end must correct the estimate
+    // before the chat settles there, while rows above that never mount keep it.
     heights = Array.from({ length: 30 }, () => 100)
     const items = heights.map((_, index) =>
       item(`row-${index}`, {
+        // Each prompt starts its own turn, as in a real chat.
+        turnId: `turn-${Math.floor(index / 2)}`,
         role: index % 2 === 0 ? 'user' : 'assistant',
         text: `Message ${index}`,
         createdAt: index,
@@ -218,6 +236,17 @@ describe('Thread virtual rows', () => {
     let top = 0
     let writes = 0
     let heightReads = 0
+    // The rows whose physical height the list read.
+    const measuredRows = new Set<number>()
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.classList.contains('thread')) return VIEWPORT
+      const index = this.getAttribute('data-index')
+      if (index === null) return 0
+      measuredRows.add(Number(index))
+      return heights[Number(index)] ?? 0
+    })
     vi.spyOn(Element.prototype, 'scrollTop', 'get').mockImplementation(() => top)
     vi.spyOn(Element.prototype, 'scrollTop', 'set').mockImplementation((next: number) => {
       writes += 1
@@ -242,7 +271,18 @@ describe('Thread virtual rows', () => {
     fireEvent.scroll(scroller)
     await act(async () => undefined)
     const end = top
-    expect(end).toBe(total() - VIEWPORT)
+    // The real end: measured rows at their height, the others at the estimate.
+    const runway = view.container.querySelector<HTMLElement>('.thread__runway')!
+    const laidOut = heights.reduce(
+      (sum, height, index) => sum + (measuredRows.has(index) ? height : 72),
+      0,
+    )
+    expect(measuredRows.has(29)).toBe(true)
+    expect(laidOut).toBeGreaterThan(30 * 72)
+    expect(runway.style.height).toBe(`${laidOut}px`)
+    expect(end).toBe(laidOut - VIEWPORT)
+    const last = view.container.querySelector<HTMLElement>('.thread__row[data-index="29"]')!
+    expect(last.style.transform).toBe(`translate3d(0, ${laidOut - heights[29]!}px, 0)`)
 
     // The last three rows grew, reported together.
     const rows = [27, 28, 29].map((index) =>
@@ -270,6 +310,8 @@ describe('Thread virtual rows', () => {
     expect(top).toBe(end + 60)
     expect(writes).toBe(1)
     expect(heightReads).toBe(1)
+    expect(runway.style.height).toBe(`${laidOut + 60}px`)
+    expect(last.style.transform).toBe(`translate3d(0, ${laidOut + 60 - heights[29]!}px, 0)`)
   })
 
   it('moves the rows and the working rail below a row that grew, without a render', () => {

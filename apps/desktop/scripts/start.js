@@ -108,7 +108,7 @@ export async function developmentElectronExecutable() {
   if (process.platform !== 'darwin') return electronExecutable
 
   const electronVersion = require('electron/package.json').version
-  const cacheKey = `${electronVersion}-${process.arch}-${appName.replaceAll(' ', '-')}-v3`
+  const cacheKey = `${electronVersion}-${process.arch}-${appName.replaceAll(' ', '-')}-v4`
   const cacheRoot = path.join(workspaceRoot, 'node_modules', '.cache', 'tastecode-electron')
   const cachedDirectory = path.join(cacheRoot, cacheKey)
   const cachedExecutable = path.join(
@@ -137,6 +137,10 @@ export async function developmentElectronExecutable() {
       path.join(temporaryDirectory, path.basename(sourceBundle)),
     )
     await installMacOSIcon(brandedBundle)
+    // Re-sign after mutating Info.plist, executables and icon resources so macOS
+    // recognizes the rebranded dev bundle's identity instead of treating its
+    // code signature as broken.
+    await execFileAsync('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', brandedBundle])
     try {
       await rename(temporaryDirectory, cachedDirectory)
     } catch (error) {

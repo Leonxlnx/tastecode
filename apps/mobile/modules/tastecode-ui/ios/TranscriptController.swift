@@ -335,7 +335,8 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
   /// Lays out what changed on the layout queue, one batch at a time; changes
   /// that arrive meanwhile wait for the next batch, so a fast stream coalesces.
   private func schedule() {
-    guard isViewLoaded, width > 0, !laying else { return }
+    // Held while a context menu has a row lifted; the batch runs once it is back.
+    guard isViewLoaded, width > 0, !laying, !menuShown else { return }
     guard dirtyAll || !dirty.isEmpty || metaDirty else { return }
     var keys = dirtyAll ? Set(store.order) : dirty.intersection(store.order)
     for key in store.order where layouts[key] == nil { keys.insert(key) }
@@ -744,6 +745,30 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
   }
 
   // MARK: Copying and selecting
+
+  /// A context menu lifts the row's own cell out of the list and puts it back when
+  /// it closes. A row redrawn or moved before then came back still dressed as the
+  /// lifted preview, so changes wait.
+  private var menuShown = false
+
+  func collectionView(
+    _ collectionView: UICollectionView, willDisplayContextMenu configuration: UIContextMenuConfiguration,
+    animator: (any UIContextMenuInteractionAnimating)?
+  ) {
+    menuShown = true
+  }
+
+  func collectionView(
+    _ collectionView: UICollectionView, willEndContextMenuInteraction configuration: UIContextMenuConfiguration,
+    animator: (any UIContextMenuInteractionAnimating)?
+  ) {
+    let settle = { [weak self] in
+      guard let self else { return }
+      self.menuShown = false
+      self.schedule()
+    }
+    if let animator { animator.addCompletion(settle) } else { settle() }
+  }
 
   func collectionView(
     _ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint

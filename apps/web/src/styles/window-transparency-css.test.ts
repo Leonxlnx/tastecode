@@ -131,9 +131,9 @@ describe('window transparency CSS', () => {
     }
   })
 
-  describe('with Window background › Transparent', () => {
+  describe('with Translucent window on', () => {
     const sheet = rules(windowBackground)
-    const prefix = ':root[data-app-bg][data-theme][data-shell][data-glass]'
+    const prefix = ':root[data-app-bg][data-theme][data-shell]'
     const cleared = [
       ['body', `${prefix} body`],
       ['.shell__body', `${prefix} .shell__body`],
@@ -144,54 +144,49 @@ describe('window transparency CSS', () => {
     it.each(cleared)('clears %s above every rule that paints it', (target, selector) => {
       const winner = specificity(clearingSelector(sheet, selector))
       const opaque = opaqueRulesFor(target)
-      if (target === '.workspace-layout') {
-        // The dark sidebar glass paints every column but the rail with --bg.
-        const columns = eager
-          .flatMap((rule) => rule.selectors)
-          .filter((candidate) => candidate.endsWith('.shell__body > :not(.rail-slot)'))
-        expect(columns).toHaveLength(1)
-        opaque.push(...columns)
-      }
-      expect(opaque.length).toBeGreaterThan(0)
       for (const competitor of opaque) {
         // Ties go to app-background.css, which loads after app.css.
         expect(atLeast(winner, specificity(competitor)), `${selector} vs ${competitor}`).toBe(true)
       }
     })
 
-    it('keeps the chat pane and sidebar tinted, so text stays readable', () => {
+    it('keeps the sidebar noticeably more translucent than the main pane in both themes', () => {
       const stage = sheet.find((rule) => rule.selectors.includes(`${prefix} .stage`))
       expect(background(stage?.body ?? '')).toBe(
         'color-mix(in srgb, var(--bg) var(--app-bg-stage), transparent)',
       )
-      expect(windowBackground).toMatch(/--app-bg-stage: \d+%;/)
       const rail = sheet.find((rule) =>
         rule.selectors.includes(`${prefix} .rail-slot:not(.is-collapsed) .rail`),
       )
       expect(background(rail?.body ?? '')).toBe('var(--app-bg-rail-pane)')
       expect(windowBackground).toMatch(
-        /--app-bg-rail-pane: color-mix\(\s*in srgb,\s*var\(--bg-rail-tint\)/,
+        /--app-bg-rail-pane: color-mix\(\s*in srgb,\s*var\(--app-bg-rail-surface\) var\(--app-bg-rail\),\s*transparent\s*\);/,
       )
+      const darkStage = Number(
+        /:root\[data-app-bg\] \{[^}]*--app-bg-stage:\s*(\d+)%;/s.exec(windowBackground)?.[1],
+      )
+      const darkRail = Number(
+        /:root\[data-app-bg\] \{[^}]*--app-bg-rail:\s*(\d+)%;/s.exec(windowBackground)?.[1],
+      )
+      const lightStage = Number(
+        /:root\[data-theme='light'\]\[data-app-bg\] \{[^}]*--app-bg-stage:\s*(\d+)%;/s.exec(
+          windowBackground,
+        )?.[1],
+      )
+      const lightRail = Number(
+        /:root\[data-theme='light'\]\[data-app-bg\] \{[^}]*--app-bg-rail:\s*(\d+)%;/s.exec(
+          windowBackground,
+        )?.[1],
+      )
+      expect(darkStage - darkRail).toBeGreaterThanOrEqual(25)
+      expect(lightStage - lightRail).toBeGreaterThanOrEqual(20)
     })
 
     it('paints no layer of its own, so the OS material is the background', () => {
       const layer = read('../ui/AppBackgroundLayer.tsx')
-      expect(layer).toContain("if (mode === 'transparent' || mode === 'none') return null")
-    })
-  })
-
-  describe('with sidebar glass on in the dark desktop window', () => {
-    const glass = ":root[data-glass='on'][data-shell='desktop']:not([data-theme='light'])"
-
-    it.each([
-      ['body', `${glass} body`],
-      ['.shell__body', `${glass} .shell__body`],
-    ] as const)('clears %s above every rule that paints it', (target, selector) => {
-      const winner = specificity(clearingSelector(rules(app), selector))
-      for (const competitor of opaqueRulesFor(target)) {
-        if (competitor.includes("[data-theme='light']")) continue
-        expect(atLeast(winner, specificity(competitor)), `${selector} vs ${competitor}`).toBe(true)
-      }
+      expect(layer).toContain(
+        "if (effectiveMode === 'transparent' || effectiveMode === 'none') return null",
+      )
     })
   })
 

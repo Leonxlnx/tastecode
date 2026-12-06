@@ -42,11 +42,6 @@
   overflow-x: clip; /* the closed workspace panel rests 24px out */
 }
 
-:root[data-glass='on'][data-shell='desktop']:not([data-theme='light']) .shell__body {
-  /* The OS blur material must stay visible behind the sidebar column. */
-  background: transparent;
-}
-
 .shell.is-narrow .shell__body {
   grid-template-columns: 0 minmax(0, 1fr);
 }
@@ -121,12 +116,12 @@
 }
 
 .rail {
-  --rail-text: #dcdcda;
+  --rail-text: #e8e8e8;
   --rail-font-size: 14px;
   --rail-font-weight: 400;
   --rail-letter-spacing: -0.01em;
   /* One raised surface for the rail: the account card and the active chat. */
-  --rail-raised: color-mix(in srgb, var(--surface-2) 75%, var(--bg-rail-tint));
+  --rail-raised: color-mix(in srgb, var(--surface-3) 80%, var(--bg-rail-tint));
   --rail-raised-ring: color-mix(in srgb, var(--text) 6%, transparent);
 
   position: absolute;
@@ -148,6 +143,10 @@
   --rail-text: var(--text);
   --rail-raised: var(--bg-prompt);
   --rail-raised-ring: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+:root[data-font-size='custom'] .rail {
+  --rail-font-size: calc(14px * var(--font-size-scale, 1));
 }
 
 .rail__folder-drop {
@@ -443,7 +442,7 @@
 }
 
 .sessrow.is-active {
-  --sess-bg: color-mix(in srgb, var(--surface-2) 75%, var(--bg-rail-tint));
+  --sess-bg: color-mix(in srgb, var(--surface-3) 80%, var(--bg-rail-tint));
   box-shadow: none;
 }
 
@@ -541,8 +540,16 @@
     background: var(--control-hover);
   }
 
-  .proj__head:hover .icon-btn {
+  .proj__head:hover > .icon-btn > svg {
     opacity: 1;
+  }
+
+  /* Both actions mount on the row's first hover; they fade in then too
+     instead of popping. */
+  @starting-style {
+    .proj__head:hover :is(.dots, .icon-btn > svg) {
+      opacity: 0;
+    }
   }
 
   .proj__toggle:hover {
@@ -550,24 +557,38 @@
   }
 
   .menutrigger:hover .dots {
+    background-color: var(--proj-action-hover);
     color: var(--text);
     opacity: 1;
   }
 }
 
+/* The same 24px face as the new-chat button beside it, 2px inside the row
+   and concentric with its corners. */
 .dots {
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: var(--r-md);
+  width: 24px;
+  height: 24px;
+  border-radius: calc(var(--r-md) - 2px);
   color: var(--text-3);
   opacity: 0;
-  transition: opacity var(--dur-fast) var(--ease-out);
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    color var(--dur-hover) var(--ease-out),
+    background-color var(--dur-hover) var(--ease-out);
+}
+
+/* While its menu is open the trigger keeps its dots on the pressed face. */
+.menutrigger[aria-expanded='true'] .dots {
+  color: var(--text);
+  opacity: 1;
 }
 
 .proj__head > .menuwrap .menutrigger {
+  margin: 0 1px;
   padding: 0;
+  border-radius: calc(var(--r-md) - 2px);
   background: transparent !important;
   box-shadow: none !important;
 }
@@ -650,6 +671,9 @@
 }
 
 .proj__head {
+  /* A tint, not a surface: it darkens whatever the row sits on, so the
+     action's face reads on the opaque rail and on the frosted one alike. */
+  --proj-action-hover: color-mix(in srgb, var(--text) 7%, transparent);
   display: flex;
   align-items: center;
   gap: 1px;
@@ -664,9 +688,30 @@
   background: var(--control-hover);
 }
 
+/* A 28px target with a 24px face, so the hover fill stays inside the row.
+   The button stays opaque and its icon fades in with the row: every button's
+   transition belongs to button-feedback.css, which would make the button's
+   own opacity snap while the dots beside it fade. */
 .proj__head > .icon-btn {
   width: 28px;
   height: 28px;
+  padding: 2px;
+  opacity: 1;
+}
+
+.proj__head > .icon-btn > svg {
+  opacity: 0;
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    color var(--dur-hover) var(--ease-out);
+}
+
+.proj__head > .icon-btn:focus-visible > svg {
+  opacity: 1;
+}
+
+.proj__head > .icon-btn:is(:hover, :focus-visible) {
+  background: var(--proj-action-hover) content-box;
 }
 
 .proj__toggle {
@@ -758,13 +803,10 @@
   max-width: 100%;
 }
 
+/* Full height, scrolled by the rail: only the rows near its view are mounted. */
 .proj__sessions--virtual {
   position: relative;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overflow-anchor: none;
   contain: layout paint style;
-  scrollbar-width: thin;
 }
 
 .proj__sessions--virtual::before {
@@ -1223,7 +1265,7 @@
   grid-template-rows: minmax(0, 1fr);
   min-height: 0;
   min-width: 0;
-  --composer-overlay-height: 120px;
+  --composer-overlay-height: 66px;
 }
 
 .stage__conversation.is-new-session {
@@ -1667,24 +1709,33 @@
   padding: 4px var(--chat-gutter) 8px;
 }
 
+/* Docked, the bar's edges line up with the transcript text above it
+   (.thread__col): the same width, and the same inset in a narrow pane. */
 .composer:not(.is-new-session) {
-  padding-top: 12px;
-  padding-bottom: 12px;
+  padding: 12px calc(var(--chat-gutter) + var(--chat-text-inset));
 }
 
 .composer__box {
   position: relative;
   width: 100%;
   min-width: 0;
-  max-width: var(--chat-w);
+  max-width: calc(var(--chat-w) - 2 * var(--chat-text-inset));
   margin: 0 auto;
   border-radius: var(--r-composer);
-  /* Not promoted at rest: text in a promoted layer loses subpixel AA. */
+}
+
+/* A new chat is a compact card in the middle of the pane; the docked bar
+   spans the chat column. */
+.composer.is-new-session .composer__box {
+  max-width: var(--composer-new-w);
 }
 
 .composer__prompt {
   position: relative;
   z-index: 1;
+  /* The text on top, the controls under it; .is-inline puts them on one row. */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   background: var(--composer-surface);
   border: 1px solid var(--composer-hairline);
   border-radius: var(--r-composer);
@@ -1692,15 +1743,11 @@
   transition: border-color var(--dur-fast) var(--ease-out);
 }
 
-.composer__design-beam.is-shelved {
-  margin-top: 0;
-}
-
 .composer__prompt:focus-within {
   border-color: var(--composer-hairline-focus);
 }
 
-.composer__box.is-dropping :is(.composer__prompt, .composer__shelf--project) {
+.composer__box.is-dropping .composer__prompt {
   border-color: var(--text-2);
   background: var(--surface-2);
 }
@@ -1726,32 +1773,6 @@
   height: calc(var(--r-composer) + 2px);
   content: '';
   pointer-events: none;
-}
-
-/* New chat: shelf and prompt are one surface with one edge and shadow. */
-.is-new-session .composer__box {
-  box-shadow: var(--composer-shadow);
-}
-
-.composer__shelf--project {
-  background: var(--composer-surface);
-  border: 1px solid var(--composer-hairline);
-  border-bottom: 0;
-  transition: border-color var(--dur-fast) var(--ease-out);
-}
-
-.composer__shelf--project::after {
-  content: none;
-}
-
-.composer__box:has(.composer__prompt:focus-within) .composer__shelf--project {
-  border-color: var(--composer-hairline-focus);
-}
-
-.is-shelved .composer__prompt {
-  border-top: 0;
-  border-radius: 0 0 var(--r-composer) var(--r-composer);
-  box-shadow: none;
 }
 
 .composer__shelf .menuwrap {
@@ -2098,27 +2119,6 @@
   opacity: 1;
 }
 
-.branch-menu {
-  min-width: min(320px, calc(100vw - 16px));
-}
-
-.branch-menu__search {
-  margin: 2px 2px 4px;
-}
-
-.branch-menu__results {
-  display: grid;
-  gap: 2px;
-}
-
-.branch-menu__empty {
-  margin: 0;
-  padding: 20px 8px;
-  color: var(--text-3);
-  font-size: var(--t-sm);
-  text-align: center;
-}
-
 .composer textarea {
   display: block;
   width: 100%;
@@ -2126,12 +2126,13 @@
   border: 0;
   color: var(--text);
   font: inherit;
-  font-size: var(--t-lg);
-  line-height: 1.45;
-  min-height: 48px;
-  /* The 1px is .composer__prompt's border; the transcript column reads the
-     same inset, so its text starts where the prompt text starts. */
-  padding: 12px calc(var(--chat-text-inset) - 1px) 6px;
+  font-size: var(--t-md);
+  line-height: 20px;
+  min-height: 40px;
+  /* The 1px is .composer__prompt's border. The inline bar starts its text
+     after Attach and ends it at the controls. */
+  padding: 10px var(--composer-text-end, calc(var(--chat-text-inset) - 1px)) 10px
+    var(--composer-text-start, calc(var(--chat-text-inset) - 1px));
   resize: none;
   outline: none;
   max-height: 242px;
@@ -2321,6 +2322,7 @@
   width: 17px;
   height: 17px;
   flex: none;
+  padding: 0;
   background: none;
   border: 0;
   border-radius: var(--r-sm);
@@ -2338,7 +2340,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 9px 8px;
+  padding: 4px 8px 8px;
   /* Never wraps. Send has to stay on the row at every width, so the labels in
      the middle shrink and truncate instead. */
   flex-wrap: nowrap;
@@ -2365,7 +2367,7 @@
 .composer__dictation-options-content {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
   width: max-content;
 }
 
@@ -2425,14 +2427,14 @@
 
 :root[data-theme='light']
   .composer__design-beam:is([data-active], [data-fading])
-  :is(.composer__prompt, .composer__shelf--project) {
+  .composer__prompt {
   border-color: var(--composer-design-prompt-border);
 }
 
 .composer__design-button-beam {
   display: flex;
   flex: none;
-  border-radius: var(--r-xl);
+  border-radius: var(--r-md);
 }
 
 /* Scoped like the hover rule below: the later generic .menutrigger
@@ -2451,6 +2453,7 @@
   border: 1px solid transparent;
   box-shadow: none;
   transition:
+    background-color var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out),
     box-shadow var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out);
@@ -2470,17 +2473,44 @@
 /* Scoped under .tools so these outrank the later generic .menutrigger
    radius/padding, which ties on bare class specificity and would win. */
 .tools .composer__add {
-  width: 32px;
-  height: 32px;
+  position: relative;
+  width: 24px;
+  height: 24px;
   justify-content: center;
   padding: 0;
-  border-radius: var(--r-xl);
+  border-radius: var(--r-circle);
 }
 
 .tools :is(.composer__permission, .composer__design) {
-  min-height: 32px;
-  padding: 4px 11px;
-  border-radius: var(--r-xl);
+  position: relative;
+  min-height: 24px;
+  justify-content: center;
+  padding: 0;
+  border-radius: var(--r-md);
+}
+
+/* The 24px controls take presses from 28px. */
+.tools :is(.composer__add, .composer__permission, .composer__design)::before {
+  position: absolute;
+  inset: -2px;
+  content: '';
+}
+
+/* Permission and Design are icon squares the size of Add at every width: the
+   bar stays quiet, and their names live in the tooltip and the menu. */
+.tools .composer__permission,
+.tools .composer__design-button-beam {
+  width: var(--composer-control, 24px);
+}
+
+.tools .composer__design {
+  width: 100%;
+}
+
+/* The permission icon is an IconMorph span, so only the label goes. */
+.composer__permission .tool > span:not(.icon-morph),
+.composer__design > span {
+  display: none;
 }
 
 .tools .composer__permission .tool,
@@ -2489,22 +2519,58 @@
 }
 
 .tools .menutrigger--model-selector {
-  min-height: 32px;
-  padding: 4px 12px;
-  border-radius: var(--r-xl);
+  min-height: 24px;
+  padding: 0 6px 0 8px;
+  border-radius: var(--r-md);
 }
 
 .composer-voice-button {
-  width: 32px;
-  height: 32px;
+  width: 24px;
+  height: 24px;
   border-radius: var(--r-circle);
+}
+
+/* A docked bar with room is one row, the way a follow-up reads: Attach, the
+   text, then the controls. Dictation, a narrow pane and a draft that wraps
+   (data-wraps, set by Composer.tsx) keep the two rows. */
+@container chat-stage (min-width: 621px) {
+  .composer__prompt.is-inline:not([data-wraps]) {
+    --composer-text-end: 4px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+  }
+
+  .composer__prompt.is-inline.has-add:not([data-wraps]) {
+    /* 8px inset, the 24px disc, 8px gap. */
+    --composer-text-start: 40px;
+  }
+
+  .composer__prompt.is-inline:not([data-wraps]) > .chips {
+    grid-column: 1 / -1;
+  }
+
+  /* The textarea's 40px line, controls centred: 28px ones sat 2px high. */
+  .composer__prompt.is-inline:not([data-wraps]) > .tools {
+    min-height: 40px;
+    padding-block: 0;
+    padding-left: 4px;
+  }
+
+  .composer__prompt.is-inline:not([data-wraps])
+    .tools
+    > :is(.composer__add, .composer-skeleton-attachment) {
+    position: absolute;
+    bottom: 8px;
+    left: 8px;
+  }
 }
 
 .tools :is(.composer__add, .composer__permission) .tool:not(.tool--review):not(.tool--danger),
 .tools :is(.composer__add, .composer__permission) .tool:not(.tool--review):not(.tool--danger) svg,
 .tools .composer__design:not(.is-active),
-.tools .composer__design:not(.is-active) svg {
-  color: color-mix(in srgb, var(--text) 55%, var(--text-2));
+.tools .composer__design:not(.is-active) svg,
+.tools .model-selector__trigger-model {
+  color: var(--composer-ink);
 }
 
 @property --composer-permission-ink {
@@ -2517,7 +2583,7 @@
    snapping ahead of it. The ink moves through a registered property so the
    hover, which sets `color` directly, stays instant. */
 .tools .composer__permission .tool {
-  --composer-permission-ink: color-mix(in srgb, var(--text) 55%, var(--text-2));
+  --composer-permission-ink: var(--composer-ink);
   transition: --composer-permission-ink var(--dur-slow) var(--ease-in-out);
 }
 
@@ -2602,7 +2668,12 @@
   max-width: calc(100vw - 16px);
   max-height: min(340px, calc(100vh - 16px));
   display: grid;
+  /* One column that can shrink: by default a row is at least as wide as its
+     longest unbroken line, so a long path pushed the rows past the panel and
+     gave it a sideways scrollbar. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   padding: 3px;
   background: var(--menu-bg);
@@ -2625,18 +2696,7 @@
 .menu--compact {
   gap: 0;
   padding: 3px;
-  border-radius: var(--r-lg);
-}
-
-/* Local / Isolated are two short labels. The shared .menu floor is 260px. */
-.menu.menu--mode {
-  min-width: max-content;
-  width: max-content;
-}
-
-.menu--project-picker {
-  min-width: 0;
-  width: min(240px, calc(100vw - 16px));
+  border-radius: var(--r-popup);
 }
 
 .menu--permissions {
@@ -2646,7 +2706,7 @@
 
 .menu--compact .menu__item {
   padding: 4px 7px;
-  border-radius: var(--r-md);
+  border-radius: var(--r-popup-item);
 }
 
 .menu--settings .menu__item {
@@ -2763,14 +2823,6 @@
   flex: none;
 }
 
-.menu--project-picker .menu__label > span {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .composer__permission-option--auto-review .menu__label,
 .composer__permission-option--auto-review .menu__label > svg {
   color: var(--composer-review);
@@ -2851,8 +2903,6 @@
 }
 
 .app-select__listbox {
-  --r-popup: var(--r-lg);
-
   position: fixed;
   z-index: 90;
   display: grid;
@@ -3089,6 +3139,7 @@
   place-items: center;
   width: 22px;
   height: 22px;
+  padding: 0;
   background: none;
   border: 0;
   border-radius: var(--r-md);
@@ -3104,8 +3155,8 @@
 }
 
 .icon-btn.composer-voice-button {
-  width: 32px;
-  height: 32px;
+  width: 24px;
+  height: 24px;
   margin-left: 2px;
   background: none;
   border: 0;
@@ -3132,9 +3183,17 @@
     box-shadow: none;
   }
 
+  .tools .composer__add:hover:not(:disabled) {
+    background: var(--composer-add-bg-hover);
+  }
+
   /* Hover inks the label like every other chip instead of fading it. */
   .tools .composer__design:hover:not(:disabled),
   .tools .composer__design:hover:not(:disabled) svg {
+    color: var(--text);
+  }
+
+  .tools .menutrigger--model-selector:hover:not(:disabled) .model-selector__trigger-model {
     color: var(--text);
   }
 
@@ -3175,8 +3234,8 @@
 
 .composer__send-beam {
   display: grid;
-  width: 32px;
-  height: 32px;
+  width: 24px;
+  height: 24px;
   flex: none;
   margin-left: 2px;
   border-radius: var(--r-circle);
@@ -3186,9 +3245,10 @@
   position: relative;
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 24px;
+  height: 24px;
   flex: none;
+  padding: 0;
   background: var(--composer-orb);
   border: 0;
   border-radius: var(--r-circle);
@@ -3212,6 +3272,13 @@
   box-shadow: none;
   color: var(--text-3);
   cursor: default;
+}
+
+/* Nothing to send yet: the same light disc, a step softer, so the bar's one
+   light spot stays put instead of greying out. */
+.orb:disabled:not(.orb--stop) {
+  background: color-mix(in srgb, var(--composer-orb) 88%, var(--composer-surface));
+  color: var(--composer-on-orb);
 }
 
 .orb--stop {
@@ -3289,36 +3356,11 @@
 
 /* ---------- empty & notice ---------- */
 
-/* Icon-only chips: squares the size of Add, one gap between every control. */
+/* A narrow pane only tightens the row. */
 @container chat-stage (max-width: 620px) {
-  .tools,
-  .composer__dictation-options-content {
-    gap: 6px;
-  }
-
   .tools {
+    gap: 6px;
     padding-inline: 6px;
-  }
-
-  .tools .composer__permission,
-  .tools .composer__design-button-beam {
-    width: var(--composer-control, 32px);
-  }
-
-  .tools .composer__permission,
-  .tools .composer__design {
-    justify-content: center;
-    padding-inline: 0;
-  }
-
-  .tools .composer__design {
-    width: 100%;
-  }
-
-  /* The permission icon is an IconMorph span, so only the label goes. */
-  .composer__permission .tool > span:not(.icon-morph),
-  .composer__design > span {
-    display: none;
   }
 }
 
@@ -3596,80 +3638,4 @@
     opacity: 1;
     pointer-events: auto;
   }
-}
-
-@media (max-width: 520px) {
-  /* Below this width the pill labels cannot sit next to the model picker
-     and still fit one line. Keep the icons (their aria-labels stay intact)
-     so the whole rail reads left to right at any phone width. */
-  .tools .composer__permission .tool > span:not(.icon-morph),
-  .tools .composer__design > span {
-    display: none;
-  }
-
-  .tools :is(.composer__permission, .composer__design) {
-    padding: 5px 9px;
-  }
-}
-
-/* Translucent sidebar strength: --rail-glass (0..0.6), set in Appearance. */
-
-:root[data-glass='on'] .rail {
-  /* A thinner pane per strength step, plus a hairline edge highlight. What
-     shows through is the OS blur material behind the window (see below) —
-     never a painted gradient. */
-  background: color-mix(
-    in srgb,
-    var(--bg-rail-tint) calc(100% - var(--rail-glass, 0) * var(--rail-glass-fade, 130%)),
-    transparent
-  );
-  backdrop-filter: blur(26px) saturate(1.4);
-  -webkit-backdrop-filter: blur(26px) saturate(1.4);
-}
-
-/* The collapsed rail is a flyout over live app content, not a window-edge
-   material. Keeping its full-height backdrop blur while translating it made
-   every reveal repaint the thread and left the pane too clear to read. */
-:root[data-glass='on'] .rail-slot.is-collapsed .rail {
-  background: var(--bg-rail);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-
-/* Light chrome is deliberately opaque. Its exact colour must not depend on
-   the OS material or the glass strength. */
-:root[data-theme='light'][data-glass='on'] .rail {
-  background: color-mix(
-    in srgb,
-    var(--bg-rail-tint) calc(100% - var(--rail-glass, 0) * var(--rail-glass-fade, 20%)),
-    transparent
-  );
-}
-
-/* Below 700px the open rail is a drawer over the chat, which showed through
-   the glass: solid like the flyout. It ties the light rule, so it follows it. */
-@media (max-width: 700px) {
-  :root[data-glass='on'] .rail-slot .rail {
-    background: var(--bg-rail);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
-}
-
-/* The stage's rounded top-left corner exposes its parent. Paint that backing
-   layer too, otherwise the transparent desktop window leaves a dark wedge. */
-:root[data-theme='light'][data-glass='on'][data-shell='desktop'] .shell__body {
-  background: var(--bg-rail-tint);
-}
-
-/* Desktop acrylic/vibrancy shows through the sidebar; other columns stay opaque.
-   Browsers keep the tinted rail because they have no native material. */
-:root[data-glass='on'][data-shell='desktop']:not([data-theme='light']) body {
-  background: transparent;
-}
-
-:root[data-glass='on'][data-shell='desktop']:not([data-theme='light'])
-  .shell__body
-  > :not(.rail-slot) {
-  background: var(--bg);
 }

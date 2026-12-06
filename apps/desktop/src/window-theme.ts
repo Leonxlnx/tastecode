@@ -21,7 +21,7 @@ export function windowThemeOptions(themeValue: unknown) {
   }
   return {
     backgroundColor: '#202020',
-    titleBarOverlay: { color: '#131313', symbolColor: '#ffffff', height: TITLE_BAR_HEIGHT },
+    titleBarOverlay: { color: '#151515', symbolColor: '#ffffff', height: TITLE_BAR_HEIGHT },
   }
 }
 
