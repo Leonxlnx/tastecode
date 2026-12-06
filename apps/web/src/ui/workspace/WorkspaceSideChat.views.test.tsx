@@ -240,6 +240,32 @@ describe('Temporary chat views', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('does not start again on reconnect after a start that failed for good', async () => {
+    const { transport, live } = sideChatServer()
+    const request = vi
+      .spyOn(transport, 'request')
+      .mockRejectedValueOnce(new Error('Claude Code is signed out'))
+    render(
+      <WorkspaceSideChat
+        active
+        parentThreadId="main-1"
+        parentStatus="idle"
+        transport={transport}
+        startOptions={{}}
+      />,
+    )
+    await screen.findByText('Claude Code is signed out')
+    const scope = request.mock.calls[0]?.[2]
+    expect(scope).toMatch(/^side-view:/)
+    act(() => transport.emitState('reconnecting'))
+    await act(async () => transport.emitState('open'))
+    await settle()
+
+    // The failed start is not sent again; releasing its claim tells the server to drop the view.
+    expect(request.mock.calls.slice(1)).toEqual([['sideChat.close', { threadId: scope }, scope]])
+    expect([...live]).toEqual([])
+  })
+
   it('reclaims the mounted view on reconnect and closes by its known child ID', async () => {
     const { transport, live, histories } = sideChatServer()
     const history = [answer(1, 'Original answer')]

@@ -292,11 +292,17 @@ export function WorkspaceSideChat(props: {
         setError(undefined)
         const { threadId } =
           reclaimed ??
-          (await props.transport.request(
-            'sideChat.start',
-            { parentThreadId, ...props.startOptions },
-            lease.id,
-          ))
+          (await props.transport
+            .request('sideChat.start', { parentThreadId, ...props.startOptions }, lease.id)
+            .catch((reason: unknown) => {
+              // Only a start whose outcome is unknown may have made a chat this
+              // view owns, so only that one is sent again on reconnect.
+              if (!(reason instanceof IndeterminateRequestError) && leaseRef.current === lease) {
+                leaseRef.current = undefined
+                lease.release()
+              }
+              throw reason
+            }))
         if (generationRef.current !== generation || sideParentRef.current !== parentThreadId) {
           throw new Error('Side chat was closed before it finished starting.')
         }
