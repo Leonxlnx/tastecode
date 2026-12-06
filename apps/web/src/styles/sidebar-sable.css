@@ -649,3 +649,11 @@
 .shell:not(.is-macos) .rail__actions :is(button, input) {
   -webkit-app-region: no-drag;
 }
+
+/* Folded, the sidebar toggle stands at the window's top-left, which is where
+   the brand row lands when the sidebar slides out over the stage. The row
+   moves past the toggle there, so the two never draw over each other and its
+   drag surface (later in the document than the toggle) never covers it. */
+.shell:not(.is-macos) .rail-slot.is-collapsed .rail__brand {
+  margin-left: 36px;
+}

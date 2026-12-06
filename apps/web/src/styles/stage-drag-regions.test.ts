@@ -11,13 +11,18 @@ import { describe, expect, it } from 'vitest'
  * geometry check of the same thing lives with the design-branch audit.
  */
 const css = readFileSync(new URL('./stage-sable.css', import.meta.url), 'utf8')
+const sidebarCss = readFileSync(new URL('./sidebar-sable.css', import.meta.url), 'utf8')
 
-function rule(selector: string): string {
+function rule(selector: string, source = css): string {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   return (
-    css.match(new RegExp(`^${escaped} \\{(?<body>[\\s\\S]*?)\\n\\}`, 'm'))?.groups?.['body'] ?? ''
+    source.match(new RegExp(`^${escaped} \\{(?<body>[\\s\\S]*?)\\n\\}`, 'm'))?.groups?.['body'] ??
+    ''
   )
 }
+
+const px = (body: string, property: string) =>
+  Number(new RegExp(`(?:^|\\n)\\s*${property}: (-?[\\d.]+)px;`).exec(body)?.[1] ?? NaN)
 
 describe('window drag regions without a title bar row', () => {
   it('keeps the chat header drag surface off the sidebar toggle and the pane buttons', () => {
@@ -39,5 +44,21 @@ describe('window drag regions without a title bar row', () => {
         '.shell:not(.is-macos):has(> .panel-toggles:not(.is-workspace-open) > .panel-toggles__terminal)\n  .stagehead',
       ),
     ).toContain('--stagehead-end: calc(var(--caption-w) + 88px);')
+  })
+
+  it('keeps the folded sidebar toggle clear of the brand row the sidebar slides out with', () => {
+    // Folded, the toggle box starts one gutter in and holds a 30px button after
+    // 8px of padding: it ends 46px from the window's edge.
+    const folded = rule(
+      '.shell:not(.is-macos).is-narrow > .titlebar,\n.shell:not(.is-macos)[data-rail-fold-preview] > .titlebar',
+    )
+    expect(folded).toContain('left: var(--pane-gap);')
+    expect(rule('.shell:not(.is-macos) > .titlebar')).toContain('padding: 0 0 0 8px;')
+    // The brand row (a drag surface, later in the document) sits inside the rail's
+    // 14px padding; folded it moves past the toggle's 46px edge.
+    expect(sidebarCss).toContain('--side-pad: 14px;')
+    expect(rule('.rail .rail__actions', sidebarCss)).toContain('padding: 0 var(--side-pad) 10px;')
+    const brand = rule('.shell:not(.is-macos) .rail-slot.is-collapsed .rail__brand', sidebarCss)
+    expect(14 + px(brand, 'margin-left')).toBeGreaterThan(46)
   })
 })
