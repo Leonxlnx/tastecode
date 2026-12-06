@@ -37,6 +37,14 @@
   --bg-prompt: #1d1d21;
   --bg-shelf: #1a1a1d;
   --bg-queue: #1a1a1d;
+  /* In the conversation (Sable's timeline and code.css): the person's message
+     and code are wells, darker than the sheet with one even hairline; a card
+     that asks something (a plan, an approval) is the first panel step. */
+  --said-bg: rgb(0 0 0 / 34%);
+  --said-ring: inset 0 0 0 1px rgb(255 255 255 / 7.5%);
+  --r-said: 18px 18px 6px 18px;
+  --code-well: rgb(0 0 0 / 28%);
+  --thread-card: #121214;
   /* Panel steps above the stage, one small step per layer. */
   --surface: #18181b;
   --surface-2: #1f1f23;
@@ -453,6 +461,12 @@
     0 0 0 1px rgb(24 24 27 / 5%), 0 1px 3px -1px rgb(24 24 27 / 6%),
     0 9px 20px -14px rgb(24 24 27 / 16%);
   --shadow-sheet: var(--shadow-pane);
+  /* Paper: --surface-2 is 1.07:1 on the page, so a prompt on it had no shape;
+     one step further holds it and stays a quiet grey. */
+  --said-bg: var(--surface-3);
+  --said-ring: none;
+  --code-well: var(--surface);
+  --thread-card: var(--surface);
   --bg-prompt: #ffffff;
   --bg-shelf: #fafafa;
   --bg-queue: #ffffff;

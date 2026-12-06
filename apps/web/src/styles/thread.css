@@ -338,21 +338,18 @@ button.thread__older:hover {
   width: fit-content;
   max-width: 88%;
   margin-left: auto;
-  background: var(--surface-2);
-  border-radius: var(--r-lg);
-  padding: 7px 11px;
+  /* The person's message is a well, not a lifted card: darker than the page
+     with one even hairline, and one tight corner toward its sender (Sable's
+     .user-card). */
+  background: var(--said-bg);
+  border-radius: var(--r-said);
+  box-shadow: var(--said-ring);
+  padding: 8px 14px;
   color: var(--response-text);
   font-family: var(--font-ui);
   font-size: var(--t-md);
   font-weight: 400;
   line-height: 1.45;
-}
-
-/* Light: --surface-2 is 1.07:1 on the page, so a prompt had no bubble at all
-   and a short one read as a stray line of the answer. One step further holds
-   its shape and stays a quiet grey. */
-:root[data-theme='light'] .said {
-  background: var(--surface-3);
 }
 
 /* The prompt row always owns the action strip's height, so revealing it never
@@ -1143,7 +1140,7 @@ button.thread__older:hover {
   overflow: auto;
   margin: 8px 0 2px var(--tool-label-x);
   padding: 9px 11px;
-  background: var(--surface);
+  background: var(--code-well);
   border-radius: var(--r-lg);
 }
 
@@ -1387,7 +1384,7 @@ button.thread__older:hover {
 /* ---------- plan ---------- */
 
 .plan {
-  background: var(--surface);
+  background: var(--thread-card);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   padding: 9px 12px;
@@ -1461,7 +1458,7 @@ button.thread__older:hover {
 /* Deliberately the loudest surface in the thread. It is the only thing here
    that authorises arbitrary execution, and it blocks the agent until answered. */
 .approval {
-  background: var(--surface);
+  background: var(--thread-card);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-lg);
   padding: 12px 14px;

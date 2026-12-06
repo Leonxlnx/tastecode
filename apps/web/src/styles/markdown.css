@@ -499,7 +499,7 @@
 }
 
 .md pre {
-  background: var(--surface);
+  background: var(--code-well);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   font-size: var(--t-sm);

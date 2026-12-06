@@ -111,7 +111,9 @@ describe('radius system', () => {
     expect(sheetCss).toMatch(/:where\(\.sheet__panel\) \{[^}]*border-radius: var\(--r-dialog\)/s)
     expect(rollbackCss).toMatch(/\.rollback__sheet \{[^}]*border-radius: var\(--r-dialog\)/s)
     expect(appCss).toMatch(/\.attachment-preview__open \{[^}]*border-radius: var\(--r-xl\)/s)
-    expect(threadCss).toMatch(/\.said \{[^}]*border-radius: var\(--r-lg\)/s)
+    // The prompt takes Sable's speech corner: 18px with one tight corner toward its sender.
+    expect(threadCss).toMatch(/\.said \{[^}]*border-radius: var\(--r-said\)/s)
+    expect(tokensCss).toContain('--r-said: 18px 18px 6px 18px;')
     expect(rollbackCss).toMatch(/\.rollback__prompt \{[^}]*border-radius: var\(--r-lg\)/s)
   })
 
