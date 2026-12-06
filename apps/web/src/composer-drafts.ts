@@ -70,21 +70,21 @@ export function joinComposerDraft(
   drafts.delete(from)
   if (!moving) return
   const kept = drafts.get(to)
-  drafts.set(
-    to,
-    kept
-      ? {
-          text: [kept.text, moving.text].filter(Boolean).join('\n\n'),
-          attachments: [...new Set([...kept.attachments, ...moving.attachments])],
-          resources: [
-            ...kept.resources,
-            ...moving.resources.filter(
-              (resource) => !kept.resources.some((held) => held.key === resource.key),
-            ),
-          ],
-        }
-      : moving,
-  )
+  drafts.set(to, kept ? joinedComposerDraft(kept, moving) : moving)
+}
+
+/** Two unsent drafts as one: `kept` in front, then what `moving` adds to it. */
+export function joinedComposerDraft(kept: ComposerDraft, moving: ComposerDraft): ComposerDraft {
+  return {
+    text: [kept.text, moving.text].filter(Boolean).join('\n\n'),
+    attachments: [...new Set([...kept.attachments, ...moving.attachments])],
+    resources: [
+      ...kept.resources,
+      ...moving.resources.filter(
+        (resource) => !kept.resources.some((held) => held.key === resource.key),
+      ),
+    ],
+  }
 }
 
 const SavedComposerDraftSchema = z.object({
