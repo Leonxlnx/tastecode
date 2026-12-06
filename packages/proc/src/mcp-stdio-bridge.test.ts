@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
+import path from 'node:path'
 import { createServer, type Server } from 'node:http'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createHttpMcpBridgeLaunch } from './mcp-stdio-bridge.js'
@@ -114,5 +115,22 @@ describe('createHttpMcpBridgeLaunch', () => {
         { jsonrpc: '2.0', id: 3, error: { code: -32603, message: 'HTTP 500' } },
       ]),
     )
+  })
+})
+
+describe('bridge script on disk', () => {
+  it('is written again when a temp cleaner removed it while the app kept running', () => {
+    const script = createHttpMcpBridgeLaunch({ url: 'http://127.0.0.1:1/mcp' }).args[0]!
+    rmSync(script, { force: true })
+    const again = createHttpMcpBridgeLaunch({ url: 'http://127.0.0.1:1/mcp' }).args[0]!
+    expect(again).toBe(script)
+    expect(existsSync(again)).toBe(true)
+  })
+
+  it('is written again when its whole temp folder was removed', () => {
+    const script = createHttpMcpBridgeLaunch({ url: 'http://127.0.0.1:1/mcp' }).args[0]!
+    rmSync(path.dirname(script), { recursive: true, force: true })
+    const again = createHttpMcpBridgeLaunch({ url: 'http://127.0.0.1:1/mcp' }).args[0]!
+    expect(readFileSync(again, 'utf8')).toContain('readline')
   })
 })
