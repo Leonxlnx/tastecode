@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { IconSearch as Search } from '@tabler/icons-react'
+import { IconSearch as Search } from '../sable-icons.js'
 import { readAppBackground, subscribeAppBackground } from '../../app-background.js'
 import { canNotifyChats, isDesktop } from '../../bridge.js'
 import type { Transport } from '../../transport.js'

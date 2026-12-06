@@ -58,6 +58,7 @@ export const FONT_KEY = 'harness.font'
 export const CODE_FONT_KEY = 'harness.codeFont'
 export const FONT_SIZE_KEY = 'harness.fontSize'
 export const DEFAULT_FONT_SIZE_PX = 14.5
+export const DEFAULT_FONT_PRESET: FontPreset = 'inter'
 export const MIN_FONT_SIZE_PX = 10
 export const MAX_FONT_SIZE_PX = 24
 export const ACCENT_KEY = 'harness.accent'
@@ -104,7 +105,9 @@ export function readFontPreference(theme?: Theme): FontPreference {
   if (stored?.startsWith(LOCAL_FONT_PREFIX)) {
     return fontPreferenceForFamily(stored.slice(LOCAL_FONT_PREFIX.length)) ?? 'system'
   }
-  return 'system'
+  // Nothing chosen yet: Inter, which ships with the app. A stored value that
+  // is no longer valid still falls back to the system font.
+  return stored === null ? DEFAULT_FONT_PRESET : 'system'
 }
 
 export function fontPreferenceForFamily(family: string): LocalFontPreference | undefined {

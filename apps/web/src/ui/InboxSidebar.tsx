@@ -14,6 +14,7 @@ import {
   type RefObject,
 } from 'react'
 import '../styles/inbox-sidebar.css'
+import { IconGitPullRequest as GitPullRequest } from '@tabler/icons-react'
 import {
   IconBell as Bell,
   IconChecks as CheckCheck,
@@ -23,7 +24,6 @@ import {
   IconDots as Ellipsis,
   IconFolderPlus as FolderPlus,
   IconGitBranch as GitBranch,
-  IconGitPullRequest as GitPullRequest,
   IconPencil as Pencil,
   IconPinned as Pin,
   IconPinnedOff as PinOff,
@@ -31,7 +31,7 @@ import {
   IconEdit as SquarePen,
   IconTrash as Trash2,
   IconX as X,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import { writeClipboardText } from '../bridge.js'
 import { sessionSourcePresentation } from '../provider-presentation.js'
 import { findSession, takeProjectSessionChanges } from '../project-store.js'

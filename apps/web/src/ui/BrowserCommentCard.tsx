@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { IconClick } from '@tabler/icons-react'
+import { IconClick } from './sable-icons.js'
 import { knownViewedImagePreview, previewViewedImage } from '../bridge.js'
 import { browserCommentElementLabel, type BrowserComment } from './browser-comments.js'
 import '../styles/browser-comment.css'

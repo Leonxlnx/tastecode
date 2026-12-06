@@ -3341,9 +3341,14 @@
                   Halftone along the top edge, moving slowly as a soft light drifts through it
                   (still with reduced motion, paused while the window is hidden or out of focus, a
                   still tile where WebGL is missing), faded by Dim; a stored Dot grid or Grain falls
-                  back to None. For Image and Effect, Settings previews the whole window in
-                  miniature (title bar, sidebar, a chat and the prompt bar in the theme's colors)
-                  over the background, following every slider and color</span
+                  back to None. With None the window carries its own dither field (after Sable's
+                  backdrop): ember cells low in the window behind the sidebar and the panes, a band
+                  beside the reading column under a chat and most of the window behind the empty
+                  new-chat page; it draws 15 frames a second only while the window is focused and
+                  was touched in the last 20 seconds, and is still with reduced motion. For Image
+                  and Effect, Settings previews the whole window in miniature (title bar, sidebar, a
+                  chat and the prompt bar in the theme's colors) over the background, following
+                  every slider and color</span
                 ></span
               ></label
             >

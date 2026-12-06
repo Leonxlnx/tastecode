@@ -78,6 +78,8 @@ import {
 import { ProviderUpdateNotice } from './ui/ProviderUpdates.js'
 import { AppUpdateToast } from './ui/AppUpdateToast.js'
 import { NoticeBody } from './ui/Notice.js'
+import { HomeMark } from './ui/HomeMark.js'
+import './styles/home-sable.css'
 import { IndeterminateRequestError, Transport, type MissingServer } from './transport.js'
 import { OptimisticMutations } from './optimistic-mutations.js'
 import {
@@ -225,6 +227,7 @@ import {
   sourceKey,
   type ModelChoice,
 } from './model-catalog.js'
+import { sessionSourcePresentation } from './provider-presentation.js'
 import {
   choiceKeySource,
   chooseModelsVisibility,
@@ -425,7 +428,9 @@ const BOTTOM_TERMINAL_MOTION_MS = 260
 const BRANCH_LIST_TTL_MS = 30_000
 const NO_BRANCHES: string[] = []
 const RAIL_WIDTH_KEY = 'harness.rail.width'
-const DEFAULT_RAIL_WIDTH = 256
+/** Sable's sidebar (268px) plus the window's gutter and the gap to the stage
+ *  (8px each), which the rail holds as its own padding. */
+const DEFAULT_RAIL_WIDTH = 284
 const WORKSPACE_PANEL_WIDTH_KEY = 'harness.workspacePanel.width'
 const DEFAULT_SIDEBAR_SETTINGS: SidebarSettings = { mode: 'classic', autoSettleDays: 3 }
 type BottomTerminalPhase = 'closed' | 'opening' | 'open' | 'closing'
@@ -8706,6 +8711,12 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       title={active?.session.title}
       pinned={active?.session.pinned ?? false}
       projectPath={activePath}
+      mark={
+        active
+          ? sessionSourcePresentation(active.session.provider, active.session.agent).mark
+          : undefined
+      }
+      folder={active ? displayName(active.project) : undefined}
       checkpointCount={threadRunning ? 0 : checkpoints.length}
       worktreeBranch={active?.session.worktreeBranch}
       keybindings={keybindings}
@@ -8745,7 +8756,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       {isDesktop ? <ZoomHud /> : null}
 
       <div className="shell__body" ref={shellBody}>
-        <AppBackground covered={settingsOpen} />
+        <AppBackground covered={settingsOpen} home={!activeId && !split} />
         <Sidebar
           projects={sidebarProjects}
           projectsLoading={projectsStatus === 'loading'}
@@ -9431,6 +9442,7 @@ function Empty(props: {
   if (props.status === 'failed') {
     return (
       <div className="empty">
+        <HomeMark className="empty__mark" />
         <div className="empty__prompt" role="heading" aria-level={1}>
           Projects could not be loaded.
         </div>
@@ -9444,6 +9456,7 @@ function Empty(props: {
   if (props.withoutProject) {
     return (
       <div className="empty">
+        <HomeMark className="empty__mark" />
         <div className="empty__prompt" role="heading" aria-level={1}>
           What should we build?
         </div>
@@ -9454,6 +9467,7 @@ function Empty(props: {
   if (props.status === 'ready' && props.projects.length === 0) {
     return (
       <div className="empty">
+        <HomeMark className="empty__mark" />
         <div className="empty__prompt" role="heading" aria-level={1}>
           Add a project to start building.
         </div>
@@ -9471,6 +9485,7 @@ function Empty(props: {
       : 'a project'
   return (
     <div className="empty">
+      <HomeMark className="empty__mark" />
       <div
         className="empty__prompt"
         role="heading"

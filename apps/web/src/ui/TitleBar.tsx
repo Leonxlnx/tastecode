@@ -1,6 +1,7 @@
 import { memo } from 'react'
 import { IconLayoutSidebar as PanelLeft } from '@tabler/icons-react'
 import { DEFAULT_KEYBINDINGS, shortcutAria, type Keybindings } from '../shortcuts.js'
+import '../styles/stage-sable.css'
 
 /**
  * Title bar. Holds the window-level sidebar control.

@@ -5,7 +5,7 @@ import {
   IconChevronUp as ChevronUp,
   IconRotate as RotateCcw,
   IconX as X,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import type { LiveItemUpdate } from '../thread-store.js'
 import type { ThreadFrameStore } from '../thread-frame-store.js'
 import {

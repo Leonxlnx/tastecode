@@ -20,6 +20,13 @@ import type {
   PullRequestReviewThread,
 } from '@harness/contracts'
 import {
+  IconCircleDot as CircleDot,
+  IconGitMerge as GitMerge,
+  IconGitPullRequest as GitPullRequest,
+  IconGitPullRequestClosed as GitPullRequestClosed,
+  IconGitPullRequestDraft as GitPullRequestDraft,
+} from '@tabler/icons-react'
+import {
   IconArrowUp as ArrowUp,
   IconArrowUpRight as ArrowUpRight,
   IconRobot as Bot,
@@ -28,14 +35,9 @@ import {
   IconChevronDown as ChevronDown,
   IconChevronRight as ChevronRight,
   IconAlertCircle as CircleAlert,
-  IconCircleDot as CircleDot,
   IconClock as Clock3,
   IconDots as Ellipsis,
   IconGitBranch as GitBranch,
-  IconGitMerge as GitMerge,
-  IconGitPullRequest as GitPullRequest,
-  IconGitPullRequestClosed as GitPullRequestClosed,
-  IconGitPullRequestDraft as GitPullRequestDraft,
   IconLoader2 as LoaderCircle,
   IconMessage as MessageSquare,
   IconPencil as Pencil,
@@ -48,7 +50,7 @@ import {
   IconUsers as Users,
   IconX as X,
   IconCircleX as XCircle,
-} from '@tabler/icons-react'
+} from '../sable-icons.js'
 import type { Transport } from '../../transport.js'
 import { AppSelect } from '../AppSelect.js'
 import { EmptyState } from '../EmptyState.js'

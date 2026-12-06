@@ -89,7 +89,7 @@ describe('chat column', () => {
     expect(appCss).not.toContain('.is-shelved')
     expect(appCss).not.toMatch(/\.is-new-session \.composer__box \{[^}]*box-shadow/)
     const darkTokens = tokensCss.slice(0, tokensCss.indexOf(":root[data-theme='light']"))
-    expect(darkTokens).toContain('--composer-shadow: none;')
+    expect(darkTokens).toContain('--composer-shadow: var(--shadow-pane);')
   })
 
   it('draws a new chat as a compact card that widens to the chat column as it docks', () => {

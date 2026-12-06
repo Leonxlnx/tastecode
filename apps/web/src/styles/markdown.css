@@ -30,8 +30,11 @@
   font-weight: 550;
 }
 
+/* Sable's reading rhythm (components/markdown.css .md): an open line and most
+   of a line between blocks, a hair of tracking in. */
 .reply > .md :is(p, ul, ol, blockquote) {
-  line-height: 1.45;
+  line-height: 1.62;
+  letter-spacing: -0.003em;
 }
 
 .reply > .md pre {
@@ -41,7 +44,7 @@
 .reply > .md p,
 .reply > .md ul,
 .reply > .md ol {
-  margin-bottom: 6px;
+  margin-bottom: 10px;
 }
 
 .reply > .md li {
@@ -499,7 +502,7 @@
 }
 
 .md pre {
-  background: var(--surface);
+  background: var(--code-well);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   font-size: var(--t-sm);

@@ -24,7 +24,9 @@ describe('window background stylesheet', () => {
   })
 
   it('fades the moving canvas like the tile and drops the tile while it draws', () => {
-    for (const effect of ['dither', 'halftone']) {
+    // Dither is the stage's field now (a canvas of its own); only Halftone keeps a tile.
+    expect(sheet).toMatch(/\.app-bg\[data-effect='dither'\]::before \{\s*content: none;\s*\}/)
+    for (const effect of ['halftone']) {
       const rule = sheet.match(
         new RegExp(`\\.app-bg\\[data-effect='${effect}'\\] > \\.app-bg__motion \\{([^}]*)\\}`),
       )
@@ -39,7 +41,9 @@ describe('window background stylesheet', () => {
   })
 
   it('paints each effect in the text colour and fades it with Dim', () => {
-    for (const effect of ['dither', 'halftone']) {
+    // Dither is the stage's field now (a canvas of its own); only Halftone keeps a tile.
+    expect(sheet).toMatch(/\.app-bg\[data-effect='dither'\]::before \{\s*content: none;\s*\}/)
+    for (const effect of ['halftone']) {
       const rule = sheet.match(
         new RegExp(`\\.app-bg\\[data-effect='${effect}'\\]::before \\{([^}]*)\\}`),
       )

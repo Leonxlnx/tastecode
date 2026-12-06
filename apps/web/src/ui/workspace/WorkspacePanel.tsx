@@ -13,18 +13,20 @@ import {
   type PointerEvent,
 } from 'react'
 import {
-  IconArrowLeft as ArrowLeft,
-  IconDeviceMobile as DeviceMobile,
   IconFileDiff as FileDiff,
-  IconFolderOpen as FolderOpen,
   IconWorld as Globe2,
   IconMessageCirclePlus as MessageCirclePlus,
+  type TablerIcon,
+} from '@tabler/icons-react'
+import {
+  IconArrowLeft as ArrowLeft,
+  IconDeviceMobile as DeviceMobile,
+  IconFolderOpen as FolderOpen,
   IconSubtask as Subtask,
   IconTerminal2 as SquareTerminal,
   IconX as X,
   IconPlus as Plus,
-  type TablerIcon,
-} from '@tabler/icons-react'
+} from '../sable-icons.js'
 import type { BrowserCommand, BrowserResult, PullRequestTarget } from '@harness/contracts'
 import { isDesktop } from '../../bridge.js'
 import { receiveAgentBrowserEvents } from '../../browser-capability.js'

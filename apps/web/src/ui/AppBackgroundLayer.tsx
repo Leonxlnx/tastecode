@@ -1,11 +1,17 @@
 import { useEffect, useLayoutEffect, useState, type CSSProperties } from 'react'
-import { dimFactor, isWindowTranslucent, type AppBackground } from '../app-background.js'
+import {
+  dimFactor,
+  effectStrength,
+  isWindowTranslucent,
+  type AppBackground,
+} from '../app-background.js'
 import {
   backgroundDisplayImage,
   indexedDbBackgroundImages,
   type BackgroundImageStore,
 } from '../app-background-image.js'
 import { effectPatternStyle, type EffectPatternStyle } from '../app-background-patterns.js'
+import { AppBackgroundField } from './AppBackgroundField.js'
 import { AppBackgroundMotion } from './AppBackgroundMotion.js'
 import '../styles/app-background.css'
 
@@ -32,9 +38,21 @@ export function AppBackgroundLayer(props: {
    * tile stays, so nothing draws 30 times a second where no one can see it.
    */
   covered?: boolean | undefined
+  /**
+   * Whether the OS draws behind the window. Without it a translucent window
+   * stays solid and Style None shows the window's own field on ink.
+   */
+  material?: boolean | undefined
+  /** The empty new-chat page is showing: the field's light rises behind it. */
+  home?: boolean | undefined
 }) {
   const { mode, effect, image, dim, blur } = props.background
-  const effectiveMode = isWindowTranslucent(props.background) ? 'transparent' : mode
+  const effectiveMode =
+    mode !== 'none'
+      ? mode
+      : isWindowTranslucent(props.background) && props.material !== false
+        ? 'transparent'
+        : 'field'
   const images = props.images ?? indexedDbBackgroundImages
 
   useLayoutEffect(() => {
@@ -56,8 +74,15 @@ export function AppBackgroundLayer(props: {
   )
   const [moving, setMoving] = useState(false)
 
-  // Translucent paints nothing: the OS backdrop is the background.
-  if (effectiveMode === 'transparent' || effectiveMode === 'none') return null
+  // Style None: the window's own dither field, over the OS backdrop where the
+  // window is translucent and over ink where it is solid.
+  if (effectiveMode === 'transparent' || effectiveMode === 'field') {
+    return (
+      <div className="app-bg" data-mode={effectiveMode} aria-hidden>
+        {props.covered ? null : <AppBackgroundField surface={props.home ? 'home' : 'chat'} />}
+      </div>
+    )
+  }
   const style: LayerStyle = {
     '--app-bg-dim': dimFactor(dim),
     // The still tile stays ready underneath, for wherever the canvas cannot draw.
@@ -74,9 +99,12 @@ export function AppBackgroundLayer(props: {
       style={style}
       aria-hidden
     >
-      {effectiveMode === 'effect' && !props.covered ? (
+      {effectiveMode !== 'effect' || props.covered ? null : effect === 'dither' ? (
+        // Dither is the window's own field (Sable's), drawn as strongly as Dim says.
+        <AppBackgroundField surface={props.home ? 'home' : 'chat'} strength={effectStrength(dim)} />
+      ) : (
         <AppBackgroundMotion effect={effect} onDrawing={setMoving} />
-      ) : null}
+      )}
     </div>
   )
 }

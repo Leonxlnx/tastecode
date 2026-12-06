@@ -1,11 +1,10 @@
 import type { ApprovalMode } from '@harness/contracts'
 import {
-  IconLockOpen as LockOpen,
   IconScanEye as ScanEye,
-  IconShieldCheck as ShieldCheck,
   IconShieldQuestion as ShieldQuestion,
   type TablerIcon,
 } from '@tabler/icons-react'
+import { IconLockOpen as LockOpen, IconShieldCheck as ShieldCheck } from './sable-icons.js'
 
 export const APPROVAL_MODES: {
   id: ApprovalMode

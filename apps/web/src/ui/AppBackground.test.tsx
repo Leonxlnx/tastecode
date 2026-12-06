@@ -9,6 +9,7 @@ import {
 
 afterEach(async () => {
   cleanup()
+  document.querySelectorAll('body > .stage').forEach((stage) => stage.remove())
   localStorage.clear()
   delete window.harness
   const { resetAppBackgroundForTests } = await import('../app-background.js')
@@ -22,13 +23,37 @@ function root() {
   return document.documentElement.dataset
 }
 
+/** The app's stage, which the field's canvas is put into. */
+function addStage(): HTMLElement {
+  const stage = document.createElement('div')
+  stage.className = 'stage'
+  document.body.append(stage)
+  return stage
+}
+
 describe('AppBackground in the browser shell', () => {
-  it('stays solid in a browser even with translucency on by default', async () => {
+  it('stays solid in a browser even with translucency on by default, with its field on ink', async () => {
     const { AppBackground } = await import('./AppBackground.js')
+    const stage = addStage()
     const { container } = render(<AppBackground />)
-    await act(async () => {})
-    expect(container.innerHTML).toBe('')
-    expect(root()['appBg']).toBeUndefined()
+    // Style None draws the window's own dither field; a browser has no OS
+    // material, so it stands on the solid window.
+    await waitFor(() => expect(root()['appBg']).toBe('field'))
+    const layer = container.querySelector<HTMLElement>('.app-bg')
+    expect(layer?.dataset['mode']).toBe('field')
+    // The field lives in the stage, as in Sable, not in the layer behind the window.
+    await waitFor(() => expect(stage.querySelector('canvas.app-bg__field')).not.toBeNull())
+    expect(layer?.querySelector('canvas')).toBeNull()
+  })
+
+  it('takes the field away while Settings covers the window', async () => {
+    const { AppBackground } = await import('./AppBackground.js')
+    const stage = addStage()
+    const { container, rerender } = render(<AppBackground />)
+    await waitFor(() => expect(stage.querySelector('.app-bg__field')).not.toBeNull())
+    rerender(<AppBackground covered />)
+    expect(container.querySelector('.app-bg')).not.toBeNull()
+    expect(stage.querySelector('.app-bg__field')).toBeNull()
   })
 
   it('paints the chosen effect behind the window and removes it again', async () => {
@@ -61,9 +86,10 @@ describe('AppBackground in the browser shell', () => {
     expect(layer.style.getPropertyValue('--app-bg-pattern')).toMatch(/^url\("data:image\/svg/)
     expect(layer.style.getPropertyValue('--app-bg-pattern')).not.toBe(halftone)
 
+    // Back to None: the effect goes and the window's own field returns.
     act(() => writeAppBackground({ mode: 'none' }))
-    expect(container.querySelector('.app-bg')).toBeNull()
-    expect(root()['appBg']).toBeUndefined()
+    expect(container.querySelector<HTMLElement>('.app-bg')?.dataset['mode']).toBe('field')
+    expect(root()['appBg']).toBe('field')
     expect(root()['appBgEffect']).toBeUndefined()
   })
 })
@@ -86,7 +112,7 @@ describe('AppBackground in the desktop shell', () => {
     render(<AppBackground />)
     await act(async () => {})
     expect(getWindowMaterialSupport).not.toHaveBeenCalled()
-    expect(root()['appBg']).toBeUndefined()
+    await waitFor(() => expect(root()['appBg']).toBe('field'))
   })
 
   it.each(['vibrancy', 'material'] as const)(
@@ -96,11 +122,11 @@ describe('AppBackground in the desktop shell', () => {
       const { container } = render(<AppBackground />)
 
       await waitFor(() => expect(root()['appBg']).toBe('transparent'))
-      // Translucent paints no layer: the OS backdrop is the background.
-      expect(container.querySelector('.app-bg')).toBeNull()
+      // Translucent paints only the field: the OS backdrop is the background.
+      expect(container.querySelector<HTMLElement>('.app-bg')?.dataset['mode']).toBe('transparent')
 
       act(() => store.writeAppBackground({ translucent: false }))
-      await waitFor(() => expect(root()['appBg']).toBeUndefined())
+      await waitFor(() => expect(root()['appBg']).toBe('field'))
 
       act(() => store.writeAppBackground({ translucent: true }))
       await waitFor(() => expect(root()['appBg']).toBe('transparent'))
@@ -111,9 +137,8 @@ describe('AppBackground in the desktop shell', () => {
     const { AppBackground, getWindowMaterialSupport } = await desktop('none')
     const { container } = render(<AppBackground />)
     await waitFor(() => expect(getWindowMaterialSupport).toHaveBeenCalledTimes(1))
-    await act(async () => {})
-    expect(container.innerHTML).toBe('')
-    expect(root()['appBg']).toBeUndefined()
+    await waitFor(() => expect(root()['appBg']).toBe('field'))
+    expect(container.querySelector<HTMLElement>('.app-bg')?.dataset['mode']).toBe('field')
   })
 })
 

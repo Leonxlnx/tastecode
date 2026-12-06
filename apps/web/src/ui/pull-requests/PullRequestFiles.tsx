@@ -6,19 +6,19 @@ import type {
   PullRequestFilesResult,
   PullRequestReviewThread,
 } from '@harness/contracts'
+import { IconFileCode2 as FileCode2 } from '@tabler/icons-react'
 import {
   IconArrowUpRight as ArrowUpRight,
   IconCheck as Check,
   IconChevronRight as ChevronRight,
   IconAlertCircle as CircleAlert,
   IconDots as Ellipsis,
-  IconFileCode2 as FileCode2,
   IconLoader2 as LoaderCircle,
   IconPencil as Pencil,
   IconRotate as RotateCcw,
   IconTrash as Trash2,
   IconX as X,
-} from '@tabler/icons-react'
+} from '../sable-icons.js'
 import type { Transport } from '../../transport.js'
 import { IconMorph } from '../IconMorph.js'
 import { Markdown } from '../Markdown.js'

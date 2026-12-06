@@ -6,7 +6,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react'
-import { IconSearch as Search } from '@tabler/icons-react'
+import { IconSearch as Search } from './sable-icons.js'
 import '../styles/keybinds.css'
 import { suspendNativeMenuShortcuts } from '../bridge.js'
 import { SettingsEmpty, SettingsPage, SettingsSection } from './settings/SettingsLayout.js'

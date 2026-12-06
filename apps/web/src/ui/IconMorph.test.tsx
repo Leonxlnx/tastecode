@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { cleanup, render } from '@testing-library/react'
-import { IconCheck as Check, IconCopy as Copy } from '@tabler/icons-react'
+import { IconCheck as Check, IconCopy as Copy } from './sable-icons.js'
 import { afterEach, describe, expect, it } from 'vitest'
 import { IconMorph } from './IconMorph.js'
 

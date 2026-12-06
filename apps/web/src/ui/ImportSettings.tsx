@@ -5,12 +5,12 @@ import type {
   ChatImportScan,
   ChatImportSource,
 } from '@harness/contracts'
+import { IconFileImport as FileImport } from '@tabler/icons-react'
 import {
   IconChevronRight as ChevronRight,
-  IconFileImport as FileImport,
   IconRefresh as Refresh,
   IconSearch as Search,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import { providerMark, type ProviderMark } from '../model-catalog.js'
 import type { Transport } from '../transport.js'
 import {

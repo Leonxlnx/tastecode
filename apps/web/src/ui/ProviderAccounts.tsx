@@ -28,7 +28,7 @@ import {
   IconPencil as Pencil,
   IconTrash as Trash,
   IconUserPlus as UserPlus,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import { errorMessage } from '../boundary.js'
 import { ignoreSignIn, unignoreSignIn } from '../ignored-sign-ins.js'
 import { isDesktop, pickFolder, revealPath, openInFileManagerTitle } from '../bridge.js'

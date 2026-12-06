@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { IconSearch as Search } from '@tabler/icons-react'
+import { IconSearch as Search } from './sable-icons.js'
 import '../styles/command-palette.css'
 import { isComposingKey, isConfirmEnter } from '../shortcuts.js'
 import { useDialogFocus } from './dialog-focus.js'

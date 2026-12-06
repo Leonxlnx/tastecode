@@ -11,7 +11,7 @@ const appSource = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8')
 const composerSource = readFileSync(new URL('../ui/Composer.tsx', import.meta.url), 'utf8')
 
 describe('thread reply spacing', () => {
-  it('keeps assistant prose compact without shrinking prompts or code', () => {
+  it('sets assistant prose in the reading rhythm without shrinking prompts or code', () => {
     const thread = css.match(/^\.thread \{(?<body>[\s\S]*?)\n\}/m)?.groups?.['body']
     const reply = css.match(/\.reply \{(?<body>[\s\S]*?)\n\}/)?.groups?.['body']
     const responseMarkdown = css.match(/\.reply > \.md \{(?<body>[\s\S]*?)\n\}/)?.groups?.['body']
@@ -30,9 +30,10 @@ describe('thread reply spacing', () => {
     expect(reply).not.toContain('line-height')
     expect(responseMarkdown).toContain('font-size: var(--t-md)')
     expect(responseMarkdown).toContain('line-height: 1.52')
-    expect(proseLeading).toContain('line-height: 1.45')
+    // Was 1.45 with 6px between blocks; now Sable's reading rhythm.
+    expect(proseLeading).toContain('line-height: 1.62')
     expect(codeLeading).toContain('line-height: 1.52')
-    expect(proseSpacing).toContain('margin-bottom: 6px')
+    expect(proseSpacing).toContain('margin-bottom: 10px')
     expect(listItem).toContain('margin-block: 0')
     expect(code).toContain('font-size: var(--t-sm)')
   })

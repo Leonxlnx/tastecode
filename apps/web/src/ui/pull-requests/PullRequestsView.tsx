@@ -6,14 +6,17 @@ import type {
   PullRequestTarget,
 } from '@harness/contracts'
 import {
-  IconChevronLeft as ChevronLeft,
-  IconAlertCircle as CircleAlert,
   IconFolderCode as FolderGit2,
-  IconGitBranch as GitBranch,
   IconGitMerge as GitMerge,
   IconGitPullRequest as GitPullRequest,
   IconGitPullRequestClosed as GitPullRequestClosed,
   IconGitPullRequestDraft as GitPullRequestDraft,
+  type TablerIcon,
+} from '@tabler/icons-react'
+import {
+  IconChevronLeft as ChevronLeft,
+  IconAlertCircle as CircleAlert,
+  IconGitBranch as GitBranch,
   IconInbox as Inbox,
   IconFilter as ListFilter,
   IconMessageDots as MessageSquareText,
@@ -22,8 +25,7 @@ import {
   IconSearch as Search,
   IconUser as UserRound,
   IconX as X,
-  type TablerIcon,
-} from '@tabler/icons-react'
+} from '../sable-icons.js'
 import type { Transport } from '../../transport.js'
 import { errorMessage as messageOf } from '../../boundary.js'
 import {

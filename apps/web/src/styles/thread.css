@@ -338,14 +338,18 @@ button.thread__older:hover {
   width: fit-content;
   max-width: 88%;
   margin-left: auto;
-  background: var(--surface-2);
-  border-radius: var(--r-lg);
-  padding: 7px 11px;
+  /* The person's message is a well, not a lifted card: darker than the page
+     with one even hairline, and one tight corner toward its sender (Sable's
+     .user-card). */
+  background: var(--said-bg);
+  border-radius: var(--r-said);
+  box-shadow: var(--said-ring);
+  padding: 9px 16px;
   color: var(--response-text);
   font-family: var(--font-ui);
   font-size: var(--t-md);
   font-weight: 400;
-  line-height: 1.45;
+  line-height: 1.62;
 }
 
 /* The prompt row always owns the action strip's height, so revealing it never
@@ -527,8 +531,12 @@ button.thread__older:hover {
    A row with no icon starts on its label, which would then sit 1.5px left of
    the reply text. A class, not :has(), because these rows re-render while a
    turn streams. */
+/* The line that sums a turn's work up is the quietest in the column until it
+   is pointed at or opened (Sable's "Worked" line): the answer under it is
+   what is read. */
 .activity__summary--bare {
   margin-left: -2px;
+  color: var(--text-3);
 }
 
 /* Only the summaries that actually open respond to hover. */
@@ -543,6 +551,18 @@ button.thread__older:hover {
 .activity--duration .activity__summary {
   cursor: default;
   font-variant-numeric: tabular-nums;
+}
+
+/* The count of steps a settled turn folds up, after a dot, dimmer than the line. */
+.activity__steps {
+  color: var(--text-3);
+  opacity: 0.8;
+  white-space: nowrap;
+}
+
+.activity__steps::before {
+  margin-right: 6px;
+  content: '·';
 }
 
 .activity__glyph {
@@ -1136,7 +1156,7 @@ button.thread__older:hover {
   overflow: auto;
   margin: 8px 0 2px var(--tool-label-x);
   padding: 9px 11px;
-  background: var(--surface);
+  background: var(--code-well);
   border-radius: var(--r-lg);
 }
 
@@ -1380,7 +1400,7 @@ button.thread__older:hover {
 /* ---------- plan ---------- */
 
 .plan {
-  background: var(--surface);
+  background: var(--thread-card);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   padding: 9px 12px;
@@ -1454,7 +1474,7 @@ button.thread__older:hover {
 /* Deliberately the loudest surface in the thread. It is the only thing here
    that authorises arbitrary execution, and it blocks the agent until answered. */
 .approval {
-  background: var(--surface);
+  background: var(--thread-card);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-lg);
   padding: 12px 14px;

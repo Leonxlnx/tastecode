@@ -138,10 +138,10 @@ describe('custom colors', () => {
 })
 
 describe('font preference', () => {
-  it('defaults both appearance modes to the native system font', () => {
-    expect(readFontPreference()).toBe('system')
-    expect(readAppearancePreferences().light.font).toBe('system')
-    expect(readAppearancePreferences().dark.font).toBe('system')
+  it('defaults both appearance modes to Inter, and a broken stored value to the system font', () => {
+    expect(readFontPreference()).toBe('inter')
+    expect(readAppearancePreferences().light.font).toBe('inter')
+    expect(readAppearancePreferences().dark.font).toBe('inter')
     localStorage.setItem(FONT_KEY, 'unknown-font')
     expect(readFontPreference()).toBe('system')
   })

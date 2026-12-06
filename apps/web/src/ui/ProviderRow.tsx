@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import type { ProviderStatus } from '@harness/contracts'
-import { IconCheck as Check, IconExternalLink as ExternalLink } from '@tabler/icons-react'
+import { IconCheck as Check, IconExternalLink as ExternalLink } from './sable-icons.js'
 import { RowIssue } from './RowIssue.js'
 import { providerMark, type ProviderMark } from '../model-catalog.js'
 import { ProviderIcon } from './ProviderIcon.js'

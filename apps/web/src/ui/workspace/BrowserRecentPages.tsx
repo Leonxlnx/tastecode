@@ -1,5 +1,5 @@
 import { useRef, useSyncExternalStore, type ReactNode } from 'react'
-import { IconHistory as History, IconX as X } from '@tabler/icons-react'
+import { IconHistory as History, IconX as X } from '../sable-icons.js'
 import { compactRelativeTime, readSessionClock, subscribeSessionClock } from '../session-clock.js'
 import {
   browserVisitAddress,

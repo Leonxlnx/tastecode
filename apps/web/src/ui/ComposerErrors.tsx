@@ -5,7 +5,7 @@ import {
   IconChevronDown,
   IconInfoCircle,
   IconX,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import { Menu, MenuItem } from './Menu.js'
 import { UsageResetNotice, type UsageResetNoticeProps } from './UsageResetNotice.js'
 import '../styles/composer-provider-shelf.css'

@@ -1,4 +1,4 @@
-import { IconGitBranch as GitBranch, IconX as X } from '@tabler/icons-react'
+import { IconGitBranch as GitBranch, IconX as X } from './sable-icons.js'
 import { useDialogFocus } from './dialog-focus.js'
 import '../styles/sheet.css'
 import '../styles/checkout-discard.css'

@@ -1,5 +1,5 @@
 import { lazy, memo, Suspense, useEffect } from 'react'
-import { IconChevronDown as ChevronDown, IconBolt as Zap } from '@tabler/icons-react'
+import { IconChevronDown as ChevronDown, IconBolt as Zap } from './sable-icons.js'
 import { preloadWhenIdle } from '../idle-preload.js'
 import { Menu } from './Menu.js'
 import { ProviderIcon } from './ProviderIcon.js'
@@ -71,6 +71,7 @@ export const ModelSelector = memo(function ModelSelector(props: ModelSelectorPro
   return (
     <Menu
       align="right"
+      {...(props.drop ? { drop: props.drop } : {})}
       disabled={props.disabled}
       label={TRIGGER_LABEL}
       triggerClassName="menutrigger--model-selector"

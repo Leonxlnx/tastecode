@@ -1,5 +1,5 @@
 import type { DiffFile } from '@harness/contracts'
-import { IconChevronDown as ChevronDown, IconFolder as Folder } from '@tabler/icons-react'
+import { IconChevronDown as ChevronDown, IconFolder as Folder } from '../sable-icons.js'
 import { useMemo, useState } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { bench, describe } from 'vitest'

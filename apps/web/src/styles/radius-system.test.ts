@@ -65,8 +65,8 @@ describe('radius system', () => {
     expect(tokensCss).toContain('--r-panel: 16px;')
     expect(tokensCss).toContain('--r-dialog: 20px;')
     expect(tokensCss).toContain('--r-2xl: 20px;')
-    expect(tokensCss).toContain('--r-popup: var(--r-2xl);')
-    expect(tokensCss).toContain('--r-popup-item: var(--r-md);')
+    expect(tokensCss).toContain('--r-popup: var(--r-card);')
+    expect(tokensCss).toContain('--r-popup-item: var(--r-lg);')
 
     expect(appCss).toMatch(/\.rail__search \{[^}]*height: 26px;[^}]*border-radius: var\(--r-md\)/s)
     expect(appCss).toMatch(/\.navitem \{[^}]*border-radius: var\(--r-md\);[^}]*min-height: 26px;/s)
@@ -91,7 +91,7 @@ describe('radius system', () => {
       /\.tools :is\(\.composer__permission, \.composer__design\) \{[^}]*min-height: 24px;[^}]*border-radius: var\(--r-md\)/s,
     )
     expect(appCss).toMatch(/\.icon-btn\.titlebar__toggle \{[^}]*border-radius: var\(--r-md\);/s)
-    expect(appCss).toMatch(/\.stage \{[^}]*border-top-left-radius: var\(--r-lg\)/s)
+    expect(appCss).toMatch(/\.stage \{[^}]*border-radius: var\(--r-sheet\)/s)
     expect(appCss).toMatch(/\.rail__resize::before \{[^}]*border-top-left-radius: var\(--r-lg\)/s)
     expect(designBeamCss).toMatch(
       /\.composer__design-beam \{[^}]*--design-beam-radius: var\(--r-composer\);[^}]*--design-beam-inner-radius: calc\(var\(--r-composer\) - 1px\);/s,
@@ -111,7 +111,9 @@ describe('radius system', () => {
     expect(sheetCss).toMatch(/:where\(\.sheet__panel\) \{[^}]*border-radius: var\(--r-dialog\)/s)
     expect(rollbackCss).toMatch(/\.rollback__sheet \{[^}]*border-radius: var\(--r-dialog\)/s)
     expect(appCss).toMatch(/\.attachment-preview__open \{[^}]*border-radius: var\(--r-xl\)/s)
-    expect(threadCss).toMatch(/\.said \{[^}]*border-radius: var\(--r-lg\)/s)
+    // The prompt takes Sable's speech corner: 18px with one tight corner toward its sender.
+    expect(threadCss).toMatch(/\.said \{[^}]*border-radius: var\(--r-said\)/s)
+    expect(tokensCss).toContain('--r-said: 18px 18px 6px 18px;')
     expect(rollbackCss).toMatch(/\.rollback__prompt \{[^}]*border-radius: var\(--r-lg\)/s)
   })
 

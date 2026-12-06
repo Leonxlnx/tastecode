@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { IconClockPause, IconPlayerPlay } from '@tabler/icons-react'
+import { IconClockPause } from '@tabler/icons-react'
+import { IconPlayerPlay } from './sable-icons.js'
 import { NoticeBody } from './Notice.js'
 import '../styles/usage-reset.css'
 

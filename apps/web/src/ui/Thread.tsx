@@ -30,6 +30,7 @@ import { agentMark, providerDisplayName, providerMark } from '../provider-presen
 import { AccountLabelContext, type AccountLabel } from '../provider-accounts-state.js'
 import { ModelNameContext, type ModelName } from '../model-name.js'
 import { ProviderIcon } from './ProviderIcon.js'
+import { IconFilePencil as FilePenLine, IconWorldSearch as WorldSearch } from '@tabler/icons-react'
 import {
   IconArrowBarToDown as ArrowDownToLine,
   IconBrain as Brain,
@@ -37,7 +38,6 @@ import {
   IconAlertCircle as CircleAlert,
   IconHelpCircle as CircleQuestionMark,
   IconEye as Eye,
-  IconFilePencil as FilePenLine,
   IconHammer as Hammer,
   IconHistory as History,
   IconLibraryPhoto as Images,
@@ -50,8 +50,7 @@ import {
   IconSearch as Search,
   IconTerminal as Terminal,
   IconTool as Wrench,
-  IconWorldSearch as WorldSearch,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import {
   canPreviewViewedImages,
   knownViewedImagePreview,
@@ -3248,6 +3247,13 @@ function ActivityStack({
               : label}
           </span>
         )}
+        {/* How much work the line folds up, as Sable's "Worked 4s · 4 steps" has it. Beside the
+            label, not in it: the label stays the line's name. */}
+        {!live && !tally && completedActivity.length > 0 ? (
+          <span className="activity__steps" aria-hidden>
+            {completedActivity.length === 1 ? '1 step' : `${completedActivity.length} steps`}
+          </span>
+        ) : null}
         <ChevronRight className="activity__chevron" size={15} strokeWidth={1.8} aria-hidden />
       </button>
       <div

@@ -1,0 +1,60 @@
+/*
+ * The new-chat page as Sable's home (Sable: src/features/home/home.css and
+ * the display type of src/styles/base.css `.display`): TasteCode's mark
+ * centred over the heading, the heading in display type, then the composer in
+ * the reading column's width, the whole group a touch above true centre.
+ * The heading's words and every control stay TasteCode's.
+ */
+
+/* Sable's `.home-center`: an emptier page wants its weight a touch above the
+   true centre (its optical middle). */
+.stage__conversation.is-new-session {
+  padding-bottom: calc(11vh - 12px);
+}
+
+.stage__conversation.is-new-session > .empty {
+  gap: 0;
+  padding: 0 28px;
+}
+
+/* Sable's `.home-mark`: 36px, in the text's own ink. */
+.empty__mark {
+  display: block;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  color: var(--text);
+}
+
+/* Sable's `.home-title`: 20px under the mark, 28px over the composer. */
+.stage__conversation.is-new-session .empty__prompt {
+  margin: 20px 0 28px;
+  font-size: clamp(var(--t-xl), 3.6vw, 42px);
+  font-weight: 600;
+  letter-spacing: -0.032em;
+  line-height: 1.05;
+}
+
+/* The composer is the reading column's width (Sable's `--column`). */
+.composer.is-new-session {
+  --composer-new-w: 760px;
+  padding-top: 0;
+  padding-inline: 28px;
+}
+
+/* A wide window: the heading one display size up, the column as it is. */
+@media (min-width: 1700px) {
+  .stage__conversation.is-new-session .empty__prompt {
+    font-size: calc(42px * 1.19);
+  }
+}
+
+@media (max-height: 740px) {
+  .stage__conversation.is-new-session {
+    padding-bottom: 6vh;
+  }
+
+  .stage__conversation.is-new-session .empty__prompt {
+    margin: 16px 0 22px;
+  }
+}

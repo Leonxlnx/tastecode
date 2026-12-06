@@ -1,17 +1,15 @@
+import { IconBlocks, IconMessageCirclePlus, type TablerIcon } from '@tabler/icons-react'
 import {
   IconAdjustmentsHorizontal,
-  IconBlocks,
   IconChartBar,
   IconEdit,
   IconMessage,
-  IconMessageCirclePlus,
   IconNetwork,
   IconSearch,
   IconSettings,
   IconShieldCheck,
   IconUser,
-  type TablerIcon,
-} from '@tabler/icons-react'
+} from './ui/sable-icons.js'
 
 /**
  * A slash command TasteCode runs itself instead of sending it to the provider.

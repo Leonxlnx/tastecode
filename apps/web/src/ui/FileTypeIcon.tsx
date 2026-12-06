@@ -15,20 +15,22 @@ import {
   IconBrandTypescript,
   IconBrandVue,
   IconBraces,
+  IconFileCode,
+  IconLetterC,
+  IconMarkdown,
+  type TablerIcon,
+} from '@tabler/icons-react'
+import {
   IconCode,
   IconCoffee,
   IconDatabase,
   IconDiamond,
-  IconFileCode,
   IconFileText,
   IconFolder,
-  IconLetterC,
-  IconMarkdown,
   IconPhoto,
   IconSettings,
   IconTerminal2,
-  type TablerIcon,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import { fileReferenceKind, type FileReferenceKind } from './file-reference.js'
 
 type IconSpec = {

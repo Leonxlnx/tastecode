@@ -69,7 +69,9 @@ describe('Window background settings', () => {
     const layer = preview.querySelector<HTMLElement>(':scope > .app-bg')!
     expect(layer.dataset['mode']).toBe('effect')
     expect(layer.dataset['effect']).toBe('dither')
-    expect(layer.querySelector('canvas.app-bg__motion')).not.toBeNull()
+    // Dither is the stage's field, drawn into the miniature's own stage.
+    expect(layer.querySelector('.app-bg-field > canvas.app-bg__field')).not.toBeNull()
+    expect(layer.querySelector('canvas.app-bg__motion')).toBeNull()
     expect(preview.style.getPropertyValue('--app-bg-pattern')).toMatch(/^url\("data:image\/svg/)
     expect(preview.style.getPropertyValue('--app-bg-pattern-size')).toBe(
       'calc(16 * 100cqw / 1120) calc(448 * 100cqw / 1120)',

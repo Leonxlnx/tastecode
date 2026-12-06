@@ -1,0 +1,651 @@
+/*
+ * Sable's sidebar treatment on TasteCode's rail (Sable: src/features/sidebar/
+ * sidebar.css and footer.css). The rail's structure, rows and wording stay;
+ * this sheet draws them the way Sable draws its own:
+ *
+ * - The top actions are quiet words that come forward under the pointer
+ *   (.side-new: secondary ink, medium weight, the icon a step dimmer).
+ * - The active chat is a flat pill: one fill step and one even hairline
+ *   (.srow-pill), in place of an opaque grey block.
+ * - The account row at the foot sits right on the window's body like every
+ *   other row, with no card of its own, and takes a fill only when pointed
+ *   at or open.
+ *
+ * Selectors start at .rail so they outrank the base rules in app.css and
+ * account-card.css wherever this sheet loads.
+ */
+
+.rail .navitem {
+  min-height: 28px;
+  color: var(--text-2);
+  font-weight: 500;
+  transition: color var(--dur-hover) var(--ease-out);
+}
+
+.rail .navitem:hover,
+.rail .navitem:focus-visible,
+.rail .navitem:hover svg {
+  color: var(--text);
+}
+
+:root:not([data-theme='light']) .rail .sessrow.is-active {
+  --sess-bg: color-mix(in srgb, var(--text) 9%, transparent);
+  box-shadow: var(--press-up);
+}
+
+/* The account row (Sable: footer.css .side-foot, .account; accounts.css
+   .acs-trigger, .acs-trigger-mark, .acs-trigger-name, .acs-foot-used): one
+   30px row right on the window's body. The trigger takes a fill only under
+   the pointer or while its menu is open, and Settings is its own 30px square
+   at the end, 2px apart, so the two never light up as one. */
+.rail .rail__foot {
+  padding: 4px var(--side-pad) 8px;
+}
+
+.rail .account-card,
+.rail .account-card:has(.account-card__trigger:hover:not(:disabled)),
+.rail .account-card:has(.account-card__trigger[aria-expanded='true']) {
+  background: transparent;
+  box-shadow: none;
+}
+
+.rail .account-card__trigger.menutrigger {
+  width: calc(100% - 32px);
+  height: 30px;
+  min-height: 30px;
+  padding: 0 9px 0 5px;
+  border-radius: var(--r-md);
+  transition: background-color var(--dur-hover) var(--ease-out);
+}
+
+.rail .account-card__trigger.menutrigger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+
+.rail .account-card__trigger.menutrigger[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  box-shadow: var(--press-down);
+}
+
+.rail .account {
+  gap: 9px;
+}
+
+.account__mark {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.rail .account__mark > .account__usage-mark {
+  color: var(--text);
+}
+
+.rail .account__avatar {
+  width: 18px;
+  height: 18px;
+}
+
+.rail .account__name {
+  flex: 1;
+  color: var(--text-2);
+  font-size: var(--rail-font-size);
+  font-weight: 500;
+  line-height: normal;
+  transition: color var(--dur-hover) var(--ease-out);
+}
+
+.rail .account-card__trigger:is(:hover, [aria-expanded='true']) .account__name {
+  color: var(--text);
+}
+
+.rail .account__usage {
+  flex: none;
+  gap: 6px;
+  color: var(--text-3);
+  font-size: calc(var(--rail-font-size) - 1.5px);
+  line-height: normal;
+}
+
+.rail .account-card__trigger:is(:hover, [aria-expanded='true']) .account__usage {
+  color: var(--text-2);
+}
+
+/* Sable's short meter: 30 by 4, long and tall enough to read as one. */
+.rail .account__meter {
+  flex: none;
+  width: 30px;
+  min-width: 30px;
+  height: 4px;
+}
+
+.rail .account-card__settings {
+  right: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--r-md);
+  transition:
+    background-color var(--dur-hover) var(--ease-out),
+    color var(--dur-hover) var(--ease-out);
+}
+
+.rail .account-card__settings:hover {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  color: var(--text);
+}
+
+/* ── Sable's top block (sidebar.css: .side-top, .side-brand, .brand, .side-actions,
+   .side-new, .side-tool). One grid for everything, as in Sable: an icon column
+   16px wide centred 28px from the window's left edge (Sable: 20px from its
+   sidebar, which stands 8px in), a text column at 46px, and pills that stand
+   14px in from both edges of the rail. ── */
+
+.rail {
+  --side-pad: 14px;
+  /* Sable's quietest ink on the body (--text-4-shell): folder icons, times,
+     counts. A mix, so light and the other backdrops keep their own step. */
+  --side-ink-4: color-mix(in srgb, var(--text-3) 62%, var(--bg-rail));
+  /* Sable's --text-3 for folder names: a step under TasteCode's own. */
+  --side-ink-3: color-mix(in srgb, var(--text-3) 85%, var(--bg-rail));
+}
+
+.rail .rail__actions {
+  gap: 0;
+  padding: 0 var(--side-pad) 10px;
+  border-bottom: 0;
+}
+
+.rail .rail__actions.is-scrolled {
+  border-bottom-color: transparent;
+}
+
+.rail__brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 40px;
+  padding: 0 10px 0 5px;
+  color: var(--text);
+}
+
+.rail__brand-mark {
+  flex: none;
+}
+
+.rail__wordmark {
+  font-size: calc(var(--rail-font-size) + 2px);
+  font-weight: 620;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+.rail .rail__row {
+  gap: 2px;
+}
+
+.rail .rail__actions .rail__new-chat {
+  gap: 10px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--r-md);
+  color: var(--text-2);
+  font-size: var(--rail-font-size);
+  font-weight: 500;
+}
+
+.rail__new-icon {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  flex: none;
+  color: var(--text-3);
+  transition: color var(--dur-hover) var(--ease-out);
+}
+
+.rail .rail__new-chat > .rail__new-icon > svg {
+  color: inherit;
+}
+
+.rail .rail__actions .rail__new-chat:hover,
+.rail .rail__actions .rail__new-chat:focus-visible {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
+}
+
+.rail .rail__new-chat:is(:hover, :focus-visible) > .rail__new-icon {
+  color: var(--text);
+}
+
+.rail .rail__new-chat:active {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+
+/* Search, pull requests and new project: Sable's 30px square tools at the
+   row's end, quiet until pointed at. */
+.rail .rail__search,
+.rail .rail__tool {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: var(--r-md);
+  color: var(--text-3);
+  cursor: pointer;
+  font: inherit;
+  transition:
+    background-color var(--dur-hover) var(--ease-out),
+    color var(--dur-hover) var(--ease-out);
+}
+
+.rail .rail__search:is(:hover, :focus-visible),
+.rail .rail__tool:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
+}
+
+.rail .rail__search:active,
+.rail .rail__tool:active {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+
+/* The pull requests page is open: the tool keeps a fill, as Sable keeps a
+   pressed tool's. */
+.rail .rail__tool.rail__pull-requests.is-active {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  border: 0;
+  box-shadow: none;
+  color: var(--text);
+}
+
+.rail .rail__tool.rail__pull-requests.is-active svg {
+  color: inherit;
+}
+
+/* ── Sable's list (sidebar.css: .sgroup, .sgroup-head, .sgroup-icon,
+   .sgroup-name, .sgroup-count, .srow, .srow-mark, .srow-agent, .srow-title,
+   .srow-time). Folders are quiet headers: a muted folder icon and the name in
+   small medium type, a count at the end while folded. Chats stand on the same
+   columns as their folder (no indent): the agent's mark in the icon column,
+   the title on the text column, the time at the end in the quietest ink. ── */
+
+.rail.rail {
+  --rail-font-size: 13px;
+  --rail-letter-spacing: -0.003em;
+}
+
+:root[data-font-size='custom'] .rail.rail {
+  --rail-font-size: calc(13px * var(--font-size-scale, 1));
+}
+
+.rail .rail__body {
+  padding: 2px 8px 18px var(--side-pad);
+}
+
+/* The bar is as wide as the gap it stands in, so rows keep one right edge
+   with the actions above (Sable: .side-list::-webkit-scrollbar). */
+.rail .rail__body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.rail .rail__body::-webkit-scrollbar-thumb {
+  border-width: 1px 1px 1px 2px;
+}
+
+/* Folders: 12px between groups, open or folded. */
+.rail .proj {
+  margin-bottom: 12px;
+}
+
+.rail .proj__head {
+  height: 30px;
+  min-height: 30px;
+  border-radius: var(--r-md);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rail .proj__head:hover {
+    background: color-mix(in srgb, var(--text) 3.5%, transparent);
+  }
+}
+
+.rail .proj__toggle {
+  gap: 10px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 6px;
+  color: var(--side-ink-3);
+  font-size: calc(var(--rail-font-size) - 1px);
+  font-weight: 500;
+}
+
+/* Sable's folder and open folder (Phosphor, as in sable-icons.tsx), drawn as
+   a mask so a long project list still mounts no icon per folder. */
+.rail .proj__mark {
+  width: 15px;
+  height: 15px;
+  margin: 0 0.5px;
+  color: var(--side-ink-4);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath d='M216,72H131.31L104,44.69A15.86,15.86,0,0,0,92.69,40H40A16,16,0,0,0,24,56V200.62A15.4,15.4,0,0,0,39.38,216H216.89A15.13,15.13,0,0,0,232,200.89V88A16,16,0,0,0,216,72ZM40,56H92.69l16,16H40ZM216,200H40V88H216Z'/%3E%3C/svg%3E")
+    center / 15px 15px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath d='M216,72H131.31L104,44.69A15.86,15.86,0,0,0,92.69,40H40A16,16,0,0,0,24,56V200.62A15.4,15.4,0,0,0,39.38,216H216.89A15.13,15.13,0,0,0,232,200.89V88A16,16,0,0,0,216,72ZM40,56H92.69l16,16H40ZM216,200H40V88H216Z'/%3E%3C/svg%3E")
+    center / 15px 15px no-repeat;
+  transition: color var(--dur-hover) var(--ease-out);
+}
+
+.rail .proj[data-open='true'] > .proj__head .proj__mark {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath d='M245,110.64A16,16,0,0,0,232,104H216V88a16,16,0,0,0-16-16H130.67L102.94,51.2a16.14,16.14,0,0,0-9.6-3.2H40A16,16,0,0,0,24,64V208h0a8,8,0,0,0,8,8H211.1a8,8,0,0,0,7.59-5.47l28.49-85.47A16.05,16.05,0,0,0,245,110.64ZM93.34,64,123.2,86.4A8,8,0,0,0,128,88h72v16H69.77a16,16,0,0,0-15.18,10.94L40,158.7V64Zm112,136H43.1l26.67-80H232Z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath d='M245,110.64A16,16,0,0,0,232,104H216V88a16,16,0,0,0-16-16H130.67L102.94,51.2a16.14,16.14,0,0,0-9.6-3.2H40A16,16,0,0,0,24,64V208h0a8,8,0,0,0,8,8H211.1a8,8,0,0,0,7.59-5.47l28.49-85.47A16.05,16.05,0,0,0,245,110.64ZM93.34,64,123.2,86.4A8,8,0,0,0,128,88h72v16H69.77a16,16,0,0,0-15.18,10.94L40,158.7V64Zm112,136H43.1l26.67-80H232Z'/%3E%3C/svg%3E");
+}
+
+.rail .proj__name {
+  font-weight: 500;
+}
+
+.rail .proj__head:hover .proj__toggle,
+.rail .proj__toggle:focus-visible {
+  color: var(--text-2);
+}
+
+.rail .proj__head:hover .proj__mark,
+.rail .proj__toggle:focus-visible .proj__mark {
+  color: var(--side-ink-3);
+}
+
+.proj__count,
+.rail .proj__attention {
+  margin-left: auto;
+  color: var(--side-ink-4);
+  font-size: calc(var(--rail-font-size) - 1.5px);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+/* The count gives way to the folder's tools under the pointer. */
+@media (hover: hover) and (pointer: fine) {
+  .rail .proj__head:hover :is(.proj__count, .proj__attention) {
+    opacity: 0;
+  }
+}
+
+/* Pinned and Chats: group headers like a folder's, with their own icon. */
+.rail .section--group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 30px;
+  margin: 0;
+  padding: 0 6px;
+  border-radius: var(--r-md);
+  color: var(--side-ink-3);
+  font-size: calc(var(--rail-font-size) - 1px);
+  font-weight: 500;
+  letter-spacing: var(--rail-letter-spacing);
+  line-height: 1;
+}
+
+.section__icon {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  flex: none;
+  color: var(--side-ink-4);
+}
+
+.rail .section--group > .section__name {
+  flex: 1;
+  min-width: 0;
+}
+
+.rail .section--group > .section__add {
+  width: 22px;
+  height: 22px;
+  margin-right: -2px;
+  border-radius: calc(var(--r-md) - 4px);
+  color: var(--text-3);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rail .section--group > .section__add {
+    opacity: 0;
+    transition: opacity var(--dur-hover) var(--ease-out);
+  }
+
+  .rail .section--group:is(:hover, :focus-within) > .section__add {
+    opacity: 1;
+  }
+
+  .rail .section--group:hover {
+    background: color-mix(in srgb, var(--text) 3.5%, transparent);
+  }
+}
+
+/* Chats: no indent; one 30px pitch as before (a 29px row and a 1px gap, so
+   the virtual list's row constant holds). */
+.rail .proj__sessions,
+.rail .proj__drawer > .proj__sessions {
+  --sess-indent: 6px;
+  --sess-indicator-x: 1px;
+  row-gap: 1px;
+  margin: 0;
+}
+
+.rail .pinned-sessions {
+  margin: 0 0 12px;
+}
+
+.rail .proj__drawer[data-open='true'] > .proj__sessions {
+  padding-top: 1px;
+}
+
+.rail .sessrow,
+.rail .sess {
+  height: 29px;
+}
+
+.rail .sess {
+  gap: 10px;
+}
+
+.rail .sess__provider,
+.rail .sess__mark {
+  width: 16px;
+  height: 16px;
+}
+
+/* The agent's mark in ivory, a little back at rest and whole on the row you
+   point at or have open (Sable: .srow-agent). */
+.rail .sess__provider {
+  color: var(--text);
+  opacity: 0.72;
+  transition: opacity var(--dur-hover) var(--ease-out);
+}
+
+.rail .sessrow:is(:hover, .is-active) .sess__provider {
+  color: var(--text);
+  opacity: 1;
+}
+
+:root[data-theme='dark'] .rail .sess__title,
+.rail .sess__title {
+  color: var(--text-2);
+}
+
+.rail .sessrow:is(:hover, .is-active, .is-unread) .sess__title {
+  color: var(--text);
+}
+
+.rail .sess__time {
+  color: var(--side-ink-4);
+  font-size: calc(var(--rail-font-size) - 1.5px);
+}
+
+.rail .sessrow:is(.is-active, .is-unread) .sess__time {
+  color: var(--side-ink-3);
+}
+
+/* A running chat: Sable's small quiet ring at the row's end. */
+.rail .sess__spinner {
+  width: 12px;
+  height: 12px;
+  color: var(--text-3);
+}
+
+.rail .sess__spinner > svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Sable marks the open chat with its pill alone; the sliding bar stays
+   mounted (active-indicator.ts) but draws nothing. */
+.rail .sessrow__indicator {
+  opacity: 0;
+}
+
+.rail .proj__sessions-toggle {
+  height: 29px;
+  padding-left: calc(var(--sess-indent) + 26px);
+  color: var(--side-ink-3);
+  font-size: calc(var(--rail-font-size) - 1px);
+}
+
+.rail .proj__sessions > .rail__hint {
+  padding-left: 32px;
+  color: var(--side-ink-3);
+  font-size: calc(var(--rail-font-size) - 1px);
+}
+
+/* The folder's tools lie over the end of its header, as Sable's do
+   (.sgroup-tools), so a folded folder's count stands on the same right edge
+   as the chats' times; the name gives them room while they show. */
+.rail .proj__head {
+  position: relative;
+  padding-right: 0;
+}
+
+.rail .proj__head > .menuwrap,
+.rail .proj__head > .icon-btn {
+  position: absolute;
+  top: 1px;
+}
+
+.rail .proj__head > .icon-btn {
+  right: 1px;
+}
+
+.rail .proj__head > .menuwrap {
+  right: 29px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rail .proj__head:hover > .proj__toggle {
+    padding-right: 62px;
+  }
+}
+
+.rail .proj__head:focus-within > .proj__toggle {
+  padding-right: 62px;
+}
+
+/* The trigger no longer spans the gear, so the menu keeps the room its limits
+   had (Sable's account menu is wider than its row, too). */
+.menu.menu--account.menu--account {
+  width: min(max(var(--menu-trigger-w, 224px), 256px), calc(100vw - 16px));
+}
+
+/* A downloaded update: Sable's one quiet row above the account (footer.css
+   .update-row, .update-icon, .update-ver), in place of a green chip beside
+   it. The words say what a press does; the version or the download's
+   progress stands at the end. */
+.rail .rail__foot:has(.account-update) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+
+.rail .rail__foot > :is(.account-update, .menuwrap) {
+  order: -1;
+  margin-bottom: 2px;
+}
+
+.rail .account-update.account-update {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px 0 6px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--text) 3.5%, transparent);
+  box-shadow: none;
+  color: var(--text);
+  font-size: var(--rail-font-size);
+  font-weight: 500;
+  letter-spacing: var(--rail-letter-spacing);
+  text-align: left;
+  transition: background-color var(--dur-hover) var(--ease-out);
+}
+
+.rail .account-update.account-update > svg {
+  flex: none;
+  width: 16px;
+  color: var(--text-2);
+}
+
+.rail .account-update.account-update:hover:not(:disabled),
+.rail .account-update.account-update[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.rail .account-update.account-update:active:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+
+.rail .account-update.account-update[data-state='error'] > svg {
+  color: var(--error);
+}
+
+.account-update__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-update__end {
+  flex: none;
+  color: var(--text-3);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The waiting menu lines up with the row it now opens from. */
+.rail .rail__foot > .menuwrap > .account-update + .menu.app-update-menu,
+.menu.app-update-menu.app-update-menu {
+  width: min(256px, calc(100vw - 16px));
+}
+
+/* Without a title bar row (stage-sable.css) the sidebar runs to the window's
+   top. Its brand row then stands on the stage header's centre line, one
+   gutter down, as Sable's does beside its top bar, and it is the window's
+   drag region there, as the header is beside it. It holds no control. */
+.shell:not(.is-macos) .rail__brand {
+  height: calc(var(--pane-gap) + 42px);
+  padding-top: var(--pane-gap);
+  -webkit-app-region: drag;
+}
+
+.shell:not(.is-macos) .rail__actions :is(button, input) {
+  -webkit-app-region: no-drag;
+}

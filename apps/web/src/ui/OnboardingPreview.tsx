@@ -1,4 +1,10 @@
 import {
+  IconGitPullRequest as GitPullRequest,
+  IconLayoutBottombar as PanelBottom,
+  IconLayoutSidebarLeftCollapse as PanelLeftClose,
+  IconLayoutSidebarRight as PanelRight,
+} from '@tabler/icons-react'
+import {
   IconArrowUp as ArrowUp,
   IconChevronDown as ChevronDown,
   IconChevronRight as ChevronRight,
@@ -8,15 +14,11 @@ import {
   IconFolder as Folder,
   IconFolderOpen as FolderOpen,
   IconFolderPlus as FolderPlus,
-  IconGitPullRequest as GitPullRequest,
-  IconLayoutBottombar as PanelBottom,
-  IconLayoutSidebarLeftCollapse as PanelLeftClose,
-  IconLayoutSidebarRight as PanelRight,
   IconPalette as Palette,
   IconPencil as Pencil,
   IconPlus as Plus,
   IconSearch as Search,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import { type CSSProperties, Fragment } from 'react'
 import type { ProviderMark } from '../model-catalog.js'
 import { GeneratedAvatar } from './GeneratedAvatar.js'

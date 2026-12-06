@@ -5,7 +5,7 @@ import {
   IconInfoCircle,
   IconLoader2,
   IconX,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import '../styles/notice.css'
 
 export type NoticeTone = 'info' | 'success' | 'error' | 'progress'

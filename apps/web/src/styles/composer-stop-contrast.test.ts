@@ -22,8 +22,12 @@ describe('composer Stop button', () => {
     expect(appCss).toMatch(
       /\.orb--stop \{\s*background: var\(--composer-stop\);\s*color: var\(--composer-on-stop\);/s,
     )
-    const stops = [...tokensCss.matchAll(/--composer-stop: (#[0-9a-f]{6});/g)].map((m) => m[1]!)
-    const glyphs = [...tokensCss.matchAll(/--composer-on-stop: (#[0-9a-f]{6});/g)].map((m) => m[1]!)
+    // Stop is the send key itself with a dark square (Sable), so its two
+    // colours are the key's in both themes; the pairs below are the key's.
+    expect(tokensCss.match(/--composer-stop: var\(--composer-orb\);/g)).toHaveLength(2)
+    expect(tokensCss.match(/--composer-on-stop: var\(--composer-on-orb\);/g)).toHaveLength(2)
+    const stops = [...tokensCss.matchAll(/--composer-orb: (#[0-9a-f]{6});/g)].map((m) => m[1]!)
+    const glyphs = [...tokensCss.matchAll(/--composer-on-orb: (#[0-9a-f]{6});/g)].map((m) => m[1]!)
     expect(stops).toHaveLength(2)
     expect(glyphs).toHaveLength(2)
     // A non-text control needs 3:1 (WCAG 1.4.11); the dark theme's glyph was near 1.3:1.

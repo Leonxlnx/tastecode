@@ -1,12 +1,15 @@
-/* New chat: project, branch and workspace mode are plain labels floating above
-   the prompt card, not a band fused to its top edge. Every selector outranks
+/* New chat: project, branch and workspace mode are Sable's row of chips under
+   the home composer (Sable: src/features/composer/composer.css
+   `.home-chips-row`, `.hc`, `.hc-icon`, `.hc-caret`): quiet words with a mark
+   and a caret, no edge until pointed at, held or open. Every selector outranks
    its app.css counterpart, so the load order of the two files does not matter. */
 
 .composer__shelf.composer__shelf--context {
+  gap: 2px;
   min-height: 28px;
-  margin: 0 0 5px;
-  /* 6px is the label's own padding: its text starts where the prompt text does. */
-  padding: 0 calc(var(--chat-text-inset) - 6px);
+  margin: 10px 0 0;
+  /* 7 + the chip's 8: the first chip's mark stands on the text's edge. */
+  padding: 0 4px 0 7px;
   background: none;
   border-radius: 0;
   box-shadow: none;
@@ -30,11 +33,15 @@
 }
 
 .composer__shelf--context .shelf-control {
-  padding: 4px 6px;
-  color: var(--composer-ink);
-  font-size: var(--t-md);
+  height: 28px;
+  padding: 0 9px 0 8px;
+  border-radius: var(--r-pill);
+  color: var(--text-2);
+  font-size: var(--t-xs);
+  font-weight: 500;
   transition:
     background-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out);
 }
 
@@ -46,26 +53,46 @@
 }
 
 .composer__shelf--context .shelf-control[aria-expanded='true'] {
-  background: var(--composer-chip-bg-open);
+  background: var(--composer-chip-bg-hover);
+  box-shadow: var(--press-down);
   color: var(--text);
 }
 
 .composer__shelf--context .shelf-control__content {
-  gap: 2px;
+  gap: 7px;
 }
 
-/* The mode glyph stands a little further from its label than a chevron does. */
+.composer__shelf--context .shelf-control__icon,
 .composer__shelf--context .shelf-control--mode .icon-morph {
-  margin-right: 3px;
+  flex: none;
+  color: var(--text-3);
 }
 
-/* A wide, thin chevron: 8px across and one pixel thick. Its 16px box carries
-   4px of empty margin each side, so the right one is pulled back in. */
+/* The agent leads the row read-only (Sable's `.hc` with the agent's mark in
+   its own colours): no fill under the pointer, no caret. */
+.composer__shelf.composer__shelf--context .shelf-control--agent {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  cursor: default;
+}
+
+.composer__shelf.composer__shelf--context .shelf-control--agent:hover {
+  background: none;
+  color: var(--text-2);
+}
+
+.composer__shelf--context .shelf-control--agent .shelf-control__icon {
+  color: inherit;
+}
+
+/* A small caret in the mark's quiet tone; it turns over while the menu is open. */
 .shelf-control__content .shelf-control__chevron {
-  width: 16px;
-  height: 16px;
-  margin-right: -4px;
+  width: 12px;
+  height: 12px;
+  margin-left: -1px;
   color: var(--text-3);
+  opacity: 0.7;
   transition: transform var(--dur-fast) var(--ease-out);
 }
 
@@ -73,12 +100,9 @@
   transform: rotate(180deg);
 }
 
-/* The project picker opens over the prompt card's left edge. Opened at its
-   trigger, it sat the shelf's inset inside the card, so two matching corners
-   stood a few pixels apart and read as a broken double edge. Moved back by
-   that inset, the menu shares the card's left edge and corner. */
+/* The project picker opens at its chip, under the card. */
 .menu.menu--project-picker {
-  margin-left: calc(6px - var(--chat-text-inset));
+  margin-left: 0;
 }
 
 /* A new chat rests about three lines tall; the docked bar is one line. The

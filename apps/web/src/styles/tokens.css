@@ -17,71 +17,122 @@
 :root {
   color-scheme: dark;
 
-  --bg: #151515;
-  --bg-rail: #151515;
+  /* Ink and sheets, in Sable's order. The window's body (--bg-rail: the title
+     bar, the rail and the gutter round the sheets) is one clear step above
+     the sheets (--bg: the stage and the workspace pane), which are wells of
+     the deepest ink set into it with a small even gutter and their own
+     corner. A well casts nothing (--shadow-sheet); light keeps paper panes
+     that lie on the body. */
+  --bg: #0c0c0e;
+  --bg-rail: #141417;
+  --pane-gap: 8px;
+  --pane-line: color-mix(in srgb, var(--text) 6%, transparent);
+  --shadow-pane:
+    0 0 0 1px rgb(0 0 0 / 42%), 0 1px 3px -1px rgb(0 0 0 / 30%), 0 9px 20px -14px rgb(0 0 0 / 46%);
+  --shadow-sheet: none;
   /* Always a solid colour. The glass tint mixes this with transparent, and
      color-mix() rejects a gradient — light mode's gradient rail made the whole
      declaration invalid, so the frosted rail turned fully transparent there. */
   --bg-rail-tint: var(--bg-rail);
-  --bg-prompt: #232323;
-  --bg-shelf: #1f1f1f;
-  --bg-queue: #1f1f1f;
-  --surface: #1d1d1d;
-  --surface-2: #222222;
-  --surface-3: #2b2b2b;
-  --control-hover: #222222;
+  --bg-prompt: #1d1d21;
+  --bg-shelf: #1a1a1d;
+  --bg-queue: #1a1a1d;
+  /* In the conversation (Sable's timeline and code.css): the person's message
+     and code are wells, darker than the sheet with one even hairline; a card
+     that asks something (a plan, an approval) is the first panel step. */
+  --said-bg: rgb(0 0 0 / 34%);
+  --said-ring: inset 0 0 0 1px rgb(255 255 255 / 7.5%);
+  --r-said: 18px 18px 6px 18px;
+  --code-well: rgb(0 0 0 / 28%);
+  --thread-card: #121214;
+  /* Panel steps above the stage, one small step per layer. */
+  --surface: #18181b;
+  --surface-2: #1f1f23;
+  --surface-3: #27272c;
+  --control-hover: #1f1f23;
   --control-pressed: color-mix(in srgb, var(--text) 8%, var(--surface-2));
   --control-open-overlay: color-mix(in srgb, currentColor 12%, transparent);
-  /* Menus share the prompt bar's surface and hairline, so a menu opened over
-     the bar reads as the same material, not a grey card on a white one. */
-  --menu-bg: var(--composer-surface);
-  --menu-hover: var(--surface-3);
-  --menu-line: var(--composer-hairline);
+  /* What floats is glass, as in Sable: a menu's pane is frosted ink
+     (--menu-glass with --glass-blur, popup-motion.css) and its highlighted
+     row one step lighter, never an opaque block. --menu-bg is the tone that
+     glass has over the ink, opaque, for the parts inside a menu that must
+     cover what scrolls under them. */
+  --menu-bg: #151518;
+  --menu-glass: rgb(23 23 27 / 86%);
+  --glass-blur: blur(22px) saturate(150%);
+  --menu-hover: rgb(255 255 255 / 6%);
+  /* A menu floats over text, so its rim is one clear even hairline all the
+     way round; the bar's own edge, which lies on the bare page, stays softer. */
+  --menu-line: color-mix(in srgb, var(--text) 9%, transparent);
 
-  --line: #2b2b2b;
-  --line-strong: #3b3b3b;
-  --queue-line: #2b2b2b;
+  /* Hairlines are a share of white, so one line reads the same on every
+     panel step: 6% separates, 9% outlines a control, 15% is an edge that has
+     to be seen. */
+  --line: rgb(255 255 255 / 6%);
+  --line-strong: rgb(255 255 255 / 15%);
+  --queue-line: rgb(255 255 255 / 6%);
   /* Loading placeholders: the resting bar and the shine that passes over it.
      Light themes flip the pair so a bar still reads against a near-white page. */
   --skeleton: var(--surface-2);
   --skeleton-shine: color-mix(in srgb, var(--text-3) 18%, var(--surface-2));
 
-  --text: #f5f5f5;
+  --text: #f2f1ee;
   --response-text: color-mix(in srgb, var(--text) 90%, var(--text-2));
-  --text-2: #b4b4b4;
+  --text-2: #b2b1ad;
   /* Muted copy (section labels, meta, timestamps) still has to be read: this
      grey clears 4.5:1 on every dark surface up to --surface-2 and stays a
      clear step below --text-2. */
-  --text-3: #8f8f8f;
-  --queue-text: #f5f5f5;
-  --queue-action: #8f8f8f;
-  --queue-hover: #2b2b2b;
-  --composer-placeholder: #a0a0a0;
+  --text-3: #8f8e8a;
+  --queue-text: #f2f1ee;
+  --queue-action: #8f8e8a;
+  --queue-hover: #27272c;
+  --composer-placeholder: #a09f9b;
   --composer-review: #65b8ff;
   --composer-danger: #fe8549;
-  /* Flat: the card is told from the page by its fill and one even hairline. */
-  --composer-shadow: none;
+  /* The bar lies on its pane: an even rim, a contact line and one short soft
+     shadow that stays under it. */
+  --composer-shadow: var(--shadow-pane);
   /* The prompt bar: opaque so docked shelves and the queue tucked behind its
      top corners cannot bleed through as a horizontal seam, edged by a hairline
      instead of a grey line. */
   --composer-surface: color-mix(in srgb, var(--bg-prompt) 92%, var(--bg));
-  --composer-hairline: color-mix(in srgb, var(--text) 4%, transparent);
+  --composer-hairline: color-mix(in srgb, var(--text) 9%, transparent);
   /* A new chat is focused from the start, so this is the edge people see: a
      small step up, not a bright ring. */
-  --composer-hairline-focus: color-mix(in srgb, var(--text) 6%, transparent);
+  --composer-hairline-focus: color-mix(in srgb, var(--text) 13%, transparent);
   /* One quiet grey for every label and glyph in and above the bar. */
   --composer-ink: color-mix(in srgb, var(--text) 35%, var(--text-2));
   /* A soft fill for small controls: Attach's hover, Settings' segmented tracks. */
-  --composer-add-bg: color-mix(in srgb, var(--text) 8%, transparent);
-  --composer-add-bg-hover: color-mix(in srgb, var(--text) 14%, transparent);
+  --composer-add-bg: color-mix(in srgb, var(--text) 6%, transparent);
+  --composer-add-bg-hover: color-mix(in srgb, var(--text) 9%, transparent);
   /* Chips in the bar are ghosts: no fill until hover or while their menu is open. */
-  --composer-chip-bg-hover: color-mix(in srgb, var(--text) 7%, transparent);
-  --composer-chip-bg-open: color-mix(in srgb, var(--text) 10%, transparent);
+  --composer-chip-bg-hover: color-mix(in srgb, var(--text) 6%, transparent);
+  --composer-chip-bg-open: color-mix(in srgb, var(--text) 9%, transparent);
   --composer-orb-shadow: 0 1px 2px rgb(0 0 0 / 35%), inset 0 0 0 1px rgb(255 255 255 / 8%);
-  --composer-orb: #f2f2f2;
+  --composer-orb: #f2f1ee;
+  --composer-orb-hover: #ffffff;
   --composer-on-orb: #101010;
-  --composer-stop: #2b2b2b;
-  --composer-on-stop: #f2f2f2;
+  /* Stop is the send key itself with a dark square (Sable): it never moves. */
+  --composer-stop: var(--composer-orb);
+  --composer-on-stop: var(--composer-on-orb);
+  /* The prompt bar's pane (composer-cove.css): frosted ink, thin enough for
+     the field's colour; and the flat controls on it: one even hairline at
+     rest, a clearer one held or open, and the ivory key's short drop. */
+  --composer-pane: rgb(15 15 18 / 60%);
+  --composer-pane-solid: rgb(14 14 16);
+  --composer-blur: blur(22px) saturate(150%);
+  --press-up: inset 0 0 0 1px rgb(255 255 255 / 6%);
+  --press-down: inset 0 0 0 1px rgb(255 255 255 / 10%);
+  /* A track a part travels in (a switch, a segmented control) and the small
+     part that slides in it. */
+  --press-well: inset 0 0 0 1px rgb(255 255 255 / 5%);
+  --thumb-up: 0 1px 2px 0 rgb(0 0 0 / 35%);
+  --switch-track: rgb(255 255 255 / 12.5%);
+  --switch-track-hover: rgb(255 255 255 / 17%);
+  --switch-thumb: #d6d5d1;
+  --seg-track: rgb(0 0 0 / 26%);
+  --key-up: 0 1px 2px 0 rgb(0 0 0 / 36%), 0 4px 10px -4px rgb(0 0 0 / 50%);
+  --key-down: 0 1px 1px 0 rgb(0 0 0 / 40%);
   --composer-control-bg: var(--control-hover);
   --composer-control-bg-hover: var(--menu-hover);
   --composer-control-border: var(--chrome-border);
@@ -112,27 +163,35 @@
   --model-picker-fast-shadow: none;
   --model-picker-fast-on-bg: color-mix(in oklab, var(--light) 15%, var(--surface-3));
   --model-picker-fast-on-border: color-mix(in oklab, var(--light) 28%, var(--line-strong));
-  --shadow-flyout: 0 8px 24px -14px rgb(0 0 0 / 46%);
-  --shadow-modal: 0 20px 56px -24px rgb(0 0 0 / 52%);
+  /* Depth for what floats: a dark contact line that sharpens the rim evenly,
+     a tight near shadow and one wide soft one. A single faint drop let a menu
+     dissolve into the transcript behind it. */
+  --shadow-flyout:
+    0 0 0 1px rgb(0 0 0 / 42%), 0 2px 5px -1px rgb(0 0 0 / 38%), 0 14px 34px -12px rgb(0 0 0 / 72%),
+    0 34px 70px -34px rgb(0 0 0 / 60%);
+  --shadow-modal:
+    0 0 0 1px rgb(0 0 0 / 42%), 0 2px 5px -1px rgb(0 0 0 / 38%), 0 14px 34px -12px rgb(0 0 0 / 72%),
+    0 34px 70px -34px rgb(0 0 0 / 60%);
   --shadow-rail: 12px 0 30px -18px rgb(0 0 0 / 40%);
   /* Something resting a step above the rail: the account card, the active chat. */
   --shadow-raised: 0 1px 2px rgb(0 0 0 / 28%);
   --chrome-raised: var(--control-hover);
   --chrome-raised-hover: var(--menu-hover);
-  --chrome-recessed: #101010;
+  --chrome-recessed: #070708;
   /* Chevron for restyled native selects. A data URI cannot read currentColor,
      so each theme carries its own text-3-coloured copy. */
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238f8f8f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6%209l6%206l6%20-6'/%3E%3C/svg%3E");
-  --chrome-border: #303030;
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238f8e8a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6%209l6%206l6%20-6'/%3E%3C/svg%3E");
+  --chrome-border: rgb(255 255 255 / 9%);
   --chrome-highlight: transparent;
   --chrome-shadow: none;
   --chrome-inset-shadow: none;
-  --titlebar-bg: #151515;
+  /* The title bar belongs to the window's body, with the rail. */
+  --titlebar-bg: var(--bg-rail);
   --titlebar-symbol: #f4f4f5;
 
   /* Interactive emphasis is a light surface, not a hue. */
   --on-light: #101010;
-  --light: #f5f5f5;
+  --light: #f2f1ee;
   --on-danger: #fefefe;
 
   /* Which provider, where a page tells them apart (the Usage sheets), keyed
@@ -209,16 +268,16 @@
   --r-card: 16px;
   --r-panel: 16px;
   --r-dialog: 20px;
+  /* The stage and the workspace pane: large sheets set into the window. */
+  --r-sheet: 14px;
   /* The prompt bar and everything docked to it share one outer corner. Its
      round 28px controls sit 8px inside it, so 20px keeps the curves concentric. */
   --r-composer: var(--r-2xl);
-  /* Corners scale with size the way the prompt bar's do: its 24px chips sit at
-     8px, about a third of their height, and the bar itself stops at 20px. A
-     popup is as large as the bar, so it takes the bar's 20px; a fixed 12px
-     made a menu opened over the bar look tighter than the bar behind it. Its
-     22-30px rows keep md, the same third of their height as the bar's chips. */
-  --r-popup: var(--r-2xl);
-  --r-popup-item: var(--r-md);
+  /* What floats is one family: a menu or popover takes 16px and its rows
+     12px, concentric at the 3-4px the rows sit inside it; the prompt bar
+     and dialogs keep 20px. */
+  --r-popup: var(--r-card);
+  --r-popup-item: var(--r-lg);
   --r-pill: 999px;
   --r-circle: 50%;
 
@@ -310,9 +369,37 @@
 
   /* Menus and popovers grow out of their anchor with a soft settle and leave
      faster than they came. */
-  --ease-popup: cubic-bezier(0.2, 0.9, 0.25, 1);
-  --dur-popup-in: 160ms;
-  --dur-popup-out: 110ms;
+  --ease-popup: cubic-bezier(0.3, 0.75, 0.25, 1);
+  --dur-popup-in: 130ms;
+  --dur-popup-out: 95ms;
+  /* A dialog is a bigger pane with a longer way: 170 in, the same 95 out. */
+  --dur-dialog-in: 170ms;
+  /* A small part that travels (a switch's thumb): a soft spring that lands a
+     hair past its mark. */
+  --ease-spring-soft: linear(
+    0,
+    0.081,
+    0.26,
+    0.465,
+    0.654,
+    0.807,
+    0.917,
+    0.989,
+    1.029,
+    1.046,
+    1.049,
+    1.043,
+    1.033,
+    1.023,
+    1.015,
+    1.008,
+    1.003,
+    1,
+    0.998,
+    0.998,
+    1
+  );
+  --dur-spring-soft: 260ms;
 }
 
 :root[data-font='system'] {
@@ -407,9 +494,21 @@
   /* Light keeps the terminal a hair inset from the page, on the app's own
      neutral surface rather than a separate blue-grey slab. */
   --terminal-workspace-bg: var(--surface);
-  --bg-rail: #fcfcfc;
+  /* Paper strength of the same structure: the window's body a step darker
+     than the panes that lie on it. */
+  --bg-rail: #f1f1f3;
   /* Keep the glass tint aligned with the flat rail surface. */
-  --bg-rail-tint: #fcfcfc;
+  --bg-rail-tint: #f1f1f3;
+  --shadow-pane:
+    0 0 0 1px rgb(24 24 27 / 5%), 0 1px 3px -1px rgb(24 24 27 / 6%),
+    0 9px 20px -14px rgb(24 24 27 / 16%);
+  --shadow-sheet: var(--shadow-pane);
+  /* Paper: --surface-2 is 1.07:1 on the page, so a prompt on it had no shape;
+     one step further holds it and stays a quiet grey. */
+  --said-bg: var(--surface-3);
+  --said-ring: none;
+  --code-well: var(--surface);
+  --thread-card: var(--surface);
   --bg-prompt: #ffffff;
   --bg-shelf: #fafafa;
   --bg-queue: #ffffff;
@@ -418,6 +517,7 @@
   --surface-3: #ececef;
   --control-hover: var(--surface-2);
   --menu-bg: var(--composer-surface);
+  --menu-glass: var(--menu-bg);
   --menu-hover: var(--surface-3);
   --menu-line: var(--composer-hairline);
 
@@ -445,9 +545,22 @@
   --composer-hairline-focus: color-mix(in srgb, var(--text) 15%, transparent);
   --composer-orb-shadow: 0 1px 2px rgb(24 24 27 / 22%), inset 0 0 0 1px rgb(255 255 255 / 10%);
   --composer-orb: #18181b;
+  --composer-orb-hover: #000000;
   --composer-on-orb: #ffffff;
-  --composer-stop: #1d1d1f;
-  --composer-on-stop: #ffffff;
+  --composer-stop: var(--composer-orb);
+  --composer-on-stop: var(--composer-on-orb);
+  --composer-pane: rgb(255 255 255 / 80%);
+  --composer-pane-solid: #ffffff;
+  --press-up: inset 0 0 0 1px rgb(24 24 27 / 7%);
+  --press-down: inset 0 0 0 1px rgb(24 24 27 / 12%);
+  --press-well: none;
+  --thumb-up: 0 1px 2px 0 rgb(24 24 27 / 18%);
+  --switch-track: var(--chrome-recessed);
+  --switch-track-hover: var(--chrome-recessed);
+  --switch-thumb: var(--text-2);
+  --seg-track: var(--composer-add-bg);
+  --key-up: 0 1px 2px 0 rgb(24 24 27 / 20%), 0 4px 10px -4px rgb(24 24 27 / 28%);
+  --key-down: 0 1px 1px 0 rgb(24 24 27 / 24%);
   --composer-control-bg: var(--control-hover);
   --composer-control-bg-hover: var(--menu-hover);
   --composer-control-border: var(--chrome-border);
@@ -479,9 +592,15 @@
   --model-picker-fast-shadow: none;
   --model-picker-fast-on-bg: var(--chrome-recessed);
   --model-picker-fast-on-border: var(--line-strong);
-  /* The prompt bar's own shadow: a floating menu sits at the same height. */
-  --shadow-flyout: var(--composer-shadow);
-  --shadow-modal: 0 2px 6px rgb(24 24 27 / 7%), 0 24px 56px -30px rgb(24 24 27 / 24%);
+  /* The same three layers as dark, at paper strength: a menu is white on a
+     near-white page, and the prompt bar's resting shadow alone left it
+     without an edge over the transcript. */
+  --shadow-flyout:
+    0 0 0 1px rgb(24 24 27 / 3%), 0 2px 5px -1px rgb(24 24 27 / 8%),
+    0 14px 34px -12px rgb(24 24 27 / 20%);
+  --shadow-modal:
+    0 0 0 1px rgb(24 24 27 / 3%), 0 2px 6px rgb(24 24 27 / 8%),
+    0 24px 56px -24px rgb(24 24 27 / 26%);
   --shadow-rail: 12px 0 28px -20px rgb(24 24 27 / 16%);
   --shadow-raised: 0 1px 2px rgb(24 24 27 / 6%), 0 2px 8px -4px rgb(24 24 27 / 8%);
   --chrome-raised: var(--control-hover);
@@ -609,19 +728,24 @@ html.is-macos-font-smoothing {
   width: 10px;
   height: 10px;
 }
+/* A bar shows while the pointer is over its scroller and stays out of the
+   way otherwise: a standing grey thumb beside the chat list and the
+   transcript was the loudest thing in a resting window. The thumb is a share
+   of the text colour, so it reads the same on every surface and backdrop. */
 ::-webkit-scrollbar-thumb {
-  background: var(--surface-3);
+  background: transparent;
   border: 3px solid transparent;
   background-clip: content-box;
   border-radius: var(--r-pill);
 }
-::-webkit-scrollbar-thumb:hover {
-  /* Was a hardcoded near-black, which in the light theme jumped from a pale
-     grey to almost black on hover — the only raw hex outside a theme block. */
-  background: color-mix(in srgb, var(--text-3) 45%, var(--surface-3));
-  background-clip: content-box;
+:hover::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--text) 16%, transparent);
 }
-::-webkit-scrollbar-track {
+::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--text) 30%, transparent);
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
   background: transparent;
 }
 

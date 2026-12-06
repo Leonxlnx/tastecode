@@ -13,7 +13,7 @@ import {
   IconRefresh,
   IconSquare,
   IconX,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import {
   appUpdateInstallState,
   cancelAppUpdateInstall,
@@ -89,6 +89,15 @@ export function AppUpdateNotice() {
         : stopping
           ? `Stopping ${chatCount(install.running)} to update TasteCode`
           : `Restart to update TasteCode${state.version ? ` to ${state.version}` : ''}`
+  const words = retry
+    ? 'Retry update'
+    : downloading
+      ? 'Downloading update'
+      : preparing
+        ? 'Preparing update'
+        : stopping
+          ? `Stopping ${chatCount(install.running)}`
+          : 'Restart to update'
   const act = async (focused: boolean) => {
     setPending(true)
     setFailed(false)
@@ -118,13 +127,20 @@ export function AppUpdateNotice() {
       onClick={(event) => void act(document.activeElement === event.currentTarget)}
     >
       {busy ? (
-        <IconLoader2 size={16} className="spinner" aria-hidden />
+        <IconLoader2 size={15} className="spinner" aria-hidden />
       ) : retry ? (
-        <IconRefresh size={16} aria-hidden />
+        <IconRefresh size={15} aria-hidden />
       ) : (
-        <IconDownload size={16} aria-hidden />
+        <IconDownload size={15} aria-hidden />
       )}
-      {downloading && state.progress !== undefined ? <span>{state.progress}%</span> : null}
+      {/* Sable's update row: what a press does in words, the version (or the
+          download's progress) at the end. The full sentence stays the label. */}
+      <span className="account-update__label">{words}</span>
+      {downloading && state.progress !== undefined ? (
+        <span className="account-update__end">{state.progress}%</span>
+      ) : !busy && !retry && state.version ? (
+        <span className="account-update__end">{state.version}</span>
+      ) : null}
     </button>
   )
 }
@@ -154,8 +170,8 @@ function AppUpdateWaiting(props: { running: number; focusOnMount: boolean }) {
       onOpen={() => setConfirming(false)}
       trigger={() => (
         <>
-          <IconHourglass ref={icon} size={16} aria-hidden />
-          <span>{props.running}</span>
+          <IconHourglass ref={icon} size={15} aria-hidden />
+          <span className="account-update__label">{label}</span>
         </>
       )}
     >

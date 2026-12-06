@@ -3,7 +3,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
-import { IconCopy as Copy, IconRotate as RotateCcw, IconX as X } from '@tabler/icons-react'
+import { IconCopy as Copy, IconRotate as RotateCcw, IconX as X } from './sable-icons.js'
 import { memo, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { isMacOS, writeClipboardText } from '../bridge.js'
 import { prepareAppHaptics } from '../haptics.js'
@@ -588,7 +588,7 @@ export function terminalTheme(profile: TerminalProfile = 'app'): ITheme {
   if (profile === 'workspace') {
     const theme = dark ? WORKSPACE_DARK_THEME : GHOSTTY_LIGHT_THEME
     const background =
-      token('--terminal-workspace-bg') || theme.background || (dark ? '#151515' : '#eff1f5')
+      token('--terminal-workspace-bg') || theme.background || (dark ? '#0c0c0e' : '#eff1f5')
     return { ...theme, background, cursorAccent: background }
   }
   return {
@@ -637,10 +637,10 @@ function samePalette(current: ITheme | undefined, next: ITheme): boolean {
 /** The dark palette the reference screenshot's terminal used: a #cccccc
  * foreground and saturated ANSI hues on the app's own ground. */
 const WORKSPACE_DARK_THEME: ITheme = {
-  background: '#151515',
+  background: '#0c0c0e',
   foreground: '#cccccc',
   cursor: '#cccccc',
-  cursorAccent: '#151515',
+  cursorAccent: '#0c0c0e',
   selectionBackground: '#3b4048',
   selectionForeground: '#f2f4f8',
   selectionInactiveBackground: '#2b2f35',

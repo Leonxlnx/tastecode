@@ -3,7 +3,7 @@ import {
   IconAlertCircle as CircleAlert,
   IconCheck as Check,
   IconCopy as Copy,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import { writeClipboardText } from '../bridge.js'
 import { IconMorph } from './IconMorph.js'
 

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { IconEye as Eye, IconEyeOff as EyeOff } from '@tabler/icons-react'
+import { IconEye as Eye, IconEyeOff as EyeOff } from './sable-icons.js'
 import { IconMorph } from './IconMorph.js'
 
 /** Preview on hover or focus, then let a click keep the address visible. */

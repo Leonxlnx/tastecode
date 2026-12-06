@@ -1,0 +1,153 @@
+/*
+ * Sable's composer look on the prompt bar (Sable: src/features/composer/
+ * composer.css, "the cove", and the glass and flat-control tokens of
+ * src/styles/tokens.css). Every control and its behaviour stay TasteCode's;
+ * this sheet only draws them.
+ *
+ * - The pane: one even frosted fill, thin enough for the field's colour to
+ *   show through, the same hairline all round, a short soft shadow.
+ * - What stands on its last line is 28px and fully round, 6px from the
+ *   pane's edges: the attach disc (a fill step with one even hairline), the
+ *   model chip, the permission and design chips (bare until held or open).
+ * - The send key is the one ivory key: a flat face with a short soft drop;
+ *   with nothing to send it is a disc of the pane's own glass with a dim
+ *   arrow; stop is the same ivory key with a dark square.
+ *
+ * States swap fills and hairlines in the frame of the input; only colours
+ * and the small give in scale ease. Selectors start at .composer so they
+ * outrank the base rules in app.css wherever this sheet loads.
+ */
+
+/* The pane itself (its glass, rim and cove) is painted by ComposerCove.tsx
+   and composer-sable.css. */
+
+/* ---------- the attach disc ---------- */
+
+.composer .tools .composer__add {
+  width: 28px;
+  height: 28px;
+  background: var(--composer-add-bg);
+  box-shadow: var(--press-up);
+  transition:
+    background-color var(--dur-press) var(--ease-out),
+    color var(--dur-press) var(--ease-out),
+    scale var(--dur-press) var(--ease-out);
+}
+
+.composer .tools .composer__add:hover:not(:disabled) {
+  box-shadow: var(--press-up);
+}
+
+.composer .tools .composer__add:active:not(:disabled),
+.composer .tools .composer__add[aria-expanded='true'] {
+  background: var(--composer-add-bg-hover);
+  box-shadow: var(--press-down);
+}
+
+.composer .tools .composer__add:active:not(:disabled) {
+  scale: 0.94;
+}
+
+/* The 28px disc is its own press target now. */
+.composer .tools .composer__add::before {
+  inset: 0;
+}
+
+@container chat-stage (min-width: 621px) {
+  .composer .composer__prompt.is-inline.has-add:not([data-wraps]) {
+    /* 6px inset, the 28px disc, 8px gap. */
+    --composer-text-start: 42px;
+  }
+
+  .composer
+    .composer__prompt.is-inline:not([data-wraps])
+    .tools
+    > :is(.composer__add, .composer-skeleton-attachment) {
+    bottom: 6px;
+    left: 6px;
+  }
+}
+
+/* ---------- chips: bare until held or open ---------- */
+
+.composer .tools .menutrigger--model-selector {
+  min-height: 28px;
+  padding: 0 8px 0 10px;
+  border-radius: var(--r-pill);
+}
+
+.composer .tools :is(.composer__permission, .composer__design) {
+  min-height: 28px;
+  border-radius: var(--r-pill);
+}
+
+.composer .tools .composer__permission,
+.composer .tools .composer__design-button-beam {
+  width: max(28px, var(--composer-control, 28px));
+  border-radius: var(--r-pill);
+}
+
+.composer .tools .composer-voice-button {
+  width: 28px;
+  height: 28px;
+}
+
+.composer .tools .context-usage {
+  border-radius: var(--r-pill);
+}
+
+.composer
+  .tools
+  :is(
+    .composer__permission,
+    .composer__design,
+    .menutrigger--model-selector,
+    .composer-voice-button
+  )[aria-expanded='true'] {
+  box-shadow: var(--press-down);
+}
+
+/* ---------- the send key ---------- */
+
+.composer .orb {
+  width: 28px;
+  height: 28px;
+  transition:
+    background-color var(--dur-press) var(--ease-out),
+    color var(--dur-press) var(--ease-out),
+    scale var(--dur-press) var(--ease-out);
+}
+
+.composer .orb:not(:disabled) {
+  box-shadow: var(--key-up);
+}
+
+.composer .orb:active:not(:disabled):not(.is-stopping) {
+  box-shadow: var(--key-down);
+  scale: 0.95;
+}
+
+/* Nothing to send: a disc of the pane's own glass with a dim arrow. */
+.composer .orb:disabled:not(.orb--stop) {
+  background: var(--composer-add-bg);
+  box-shadow: var(--press-up);
+  color: var(--text-3);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .composer .orb:hover:not(:disabled):not(.is-stopping) {
+    background: var(--composer-orb-hover);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer .tools .composer__add,
+  .composer .orb {
+    transition: none;
+  }
+
+  .composer .tools .composer__add:active:not(:disabled),
+  .composer .orb:active:not(:disabled):not(.is-stopping) {
+    scale: none;
+  }
+}

@@ -8,7 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { flushSync } from 'react-dom'
-import { IconColorPicker as PickColor } from '@tabler/icons-react'
+import { IconColorPicker as PickColor } from './sable-icons.js'
 import {
   hexToHsv,
   hsvToHex,
