@@ -73,16 +73,17 @@
   --composer-placeholder: #a09f9b;
   --composer-review: #65b8ff;
   --composer-danger: #fe8549;
-  /* Flat: the card is told from the page by its fill and one even hairline. */
-  --composer-shadow: none;
+  /* The bar lies on its pane: an even rim, a contact line and one short soft
+     shadow that stays under it. */
+  --composer-shadow: var(--shadow-pane);
   /* The prompt bar: opaque so docked shelves and the queue tucked behind its
      top corners cannot bleed through as a horizontal seam, edged by a hairline
      instead of a grey line. */
   --composer-surface: color-mix(in srgb, var(--bg-prompt) 92%, var(--bg));
-  --composer-hairline: color-mix(in srgb, var(--text) 4%, transparent);
+  --composer-hairline: color-mix(in srgb, var(--text) 9%, transparent);
   /* A new chat is focused from the start, so this is the edge people see: a
      small step up, not a bright ring. */
-  --composer-hairline-focus: color-mix(in srgb, var(--text) 6%, transparent);
+  --composer-hairline-focus: color-mix(in srgb, var(--text) 13%, transparent);
   /* One quiet grey for every label and glyph in and above the bar. */
   --composer-ink: color-mix(in srgb, var(--text) 35%, var(--text-2));
   /* A soft fill for small controls: Attach's hover, Settings' segmented tracks. */
@@ -235,13 +236,11 @@
   /* The prompt bar and everything docked to it share one outer corner. Its
      round 28px controls sit 8px inside it, so 20px keeps the curves concentric. */
   --r-composer: var(--r-2xl);
-  /* Corners scale with size the way the prompt bar's do: its 24px chips sit at
-     8px, about a third of their height, and the bar itself stops at 20px. A
-     popup is as large as the bar, so it takes the bar's 20px; a fixed 12px
-     made a menu opened over the bar look tighter than the bar behind it. Its
-     22-30px rows keep md, the same third of their height as the bar's chips. */
-  --r-popup: var(--r-2xl);
-  --r-popup-item: var(--r-md);
+  /* What floats is one family: a menu or popover takes 16px and its rows
+     12px, concentric at the 3-4px the rows sit inside it; the prompt bar
+     and dialogs keep 20px. */
+  --r-popup: var(--r-card);
+  --r-popup-item: var(--r-lg);
   --r-pill: 999px;
   --r-circle: 50%;
 

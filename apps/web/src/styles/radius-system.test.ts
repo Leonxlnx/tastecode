@@ -65,8 +65,8 @@ describe('radius system', () => {
     expect(tokensCss).toContain('--r-panel: 16px;')
     expect(tokensCss).toContain('--r-dialog: 20px;')
     expect(tokensCss).toContain('--r-2xl: 20px;')
-    expect(tokensCss).toContain('--r-popup: var(--r-2xl);')
-    expect(tokensCss).toContain('--r-popup-item: var(--r-md);')
+    expect(tokensCss).toContain('--r-popup: var(--r-card);')
+    expect(tokensCss).toContain('--r-popup-item: var(--r-lg);')
 
     expect(appCss).toMatch(/\.rail__search \{[^}]*height: 26px;[^}]*border-radius: var\(--r-md\)/s)
     expect(appCss).toMatch(/\.navitem \{[^}]*border-radius: var\(--r-md\);[^}]*min-height: 26px;/s)
