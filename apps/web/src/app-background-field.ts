@@ -30,6 +30,15 @@ export const FIELD_FPS = 15
 export const REST_AFTER_MS = 20_000
 /** Dither steps of a cell's light. */
 export const FIELD_LEVELS = 6
+/**
+ * Steps on the full stage. Sable's home reads as tone with a fine grain, not
+ * as a pattern of bright cells on dark ones: neighbouring cells differ by a
+ * few percent. Many steps give that; the Bayer matrix is then only the grain.
+ */
+export const HOME_LEVELS = 32
+/** The light (0 to 1) up to which the full stage keeps FIELD_LEVELS, and from which it has HOME_LEVELS. */
+const FAINT_LIGHT = 0.07
+const TONE_LIGHT = 0.22
 const FRAME_MS = 1000 / FIELD_FPS
 const MAX_STEP_MS = 120
 /** How fast the pattern's clock runs against the wall clock (Sable's default speed, 30 of 100). */
@@ -161,6 +170,13 @@ const FOCUS_X = 0.62
  */
 export const FIELD_RISE = { chat: 0, home: 1 } as const
 export type FieldSurface = keyof typeof FIELD_RISE
+/**
+ * The full stage's light across its width, fitted to a screenshot of Sable's
+ * home (mean luminance by region: left edge 14, top 29, bottom 32, right 41
+ * of 255): nothing left of `from`, full strength from `to`, `floor` of it
+ * everywhere, `foot` more at the lower edge than at the upper.
+ */
+const HOME_SHAPE = { from: 0, to: 0.8, floor: 0.22, foot: 0.2, ease: 0.5 } as const
 /** How far up the stage a chat's band reaches, from its lower edge. */
 export const BAND_RISE = 0.38
 /** Light past the knee is rolled off to the cap: a bright pool stays ember, never orange or cream. */
@@ -187,9 +203,13 @@ function streaks(x: number, y: number, aspect: number, t: number, look: FieldLoo
     shape = foot * Math.sqrt(foot) * look.gain * (1 - home)
   }
   if (home > 0) {
-    // The full stage: brightest toward the top right (field.ts, the full streaks' `corner`).
-    const corner = (x / aspect) * 0.55 + (1 - y) * 0.45
-    shape += (0.38 + 0.95 * corner) * look.homeGain * home
+    // The full stage, measured against Sable's own (see HOME_SHAPE): near-black at the left
+    // edge, rising across to the right, a little stronger toward the foot.
+    const xn = x / aspect
+    // Full strength two thirds across, easing off again toward the right edge.
+    const across =
+      sstep(HOME_SHAPE.from, HOME_SHAPE.to, xn) * (1 - HOME_SHAPE.ease * sstep(0.7, 1, xn))
+    shape += (HOME_SHAPE.floor + across * (1 + HOME_SHAPE.foot * (y - 0.5))) * look.homeGain * home
   }
   if (shape <= 0.004) {
     point[0] = 0
@@ -223,6 +243,7 @@ const EMBER: readonly [Rgb, Rgb, Rgb, Rgb] = [
   [0xff, 0xe2, 0xbc],
 ]
 /** How far up its ramp a cell in a pool takes its hue from, and where that stops (Sable: 84 and 170 of 255). */
+const HUE_MUTE = [0, 6, 12] as const
 const HUE2_STEP = 84
 const HUE2_TOP = 170
 
@@ -250,7 +271,11 @@ for (let i = 0; i < 256; i++) {
     top = Math.max(top, light[j]!)
   }
   RAMP_LIGHT[i] = top / 255
-  for (let j = 0; j < 3; j++) RAMP_HUE[i * 3 + j] = top > 0 ? (light[j]! / top) * 255 : 0
+  // Sable's cells are a muted brown, not a pure ember: measured on its home, green and blue
+  // stand a little higher against red than the ramp alone gives (HUE_MUTE, of 255).
+  for (let j = 0; j < 3; j++) {
+    RAMP_HUE[i * 3 + j] = top > 0 ? Math.min(255, (light[j]! / top) * 255 + HUE_MUTE[j]!) : 0
+  }
 }
 
 /**
@@ -342,8 +367,8 @@ export function drawField(
   }
   // Beside a chat's column the light is faint: twice the steps there, a dim weave in place of
   // single bright cells far apart (Sable's GROUND_LEVELS).
-  const levels = look.home >= 0.5 ? FIELD_LEVELS : FIELD_LEVELS * 2
-  const alphaStep = (Math.min(1, Math.max(0, look.strength)) * 255) / levels
+  const full = look.home >= 0.5
+  const alpha = Math.min(1, Math.max(0, look.strength)) * 255
   data.fill(0, 0, firstCoarse * 2 * cols * 4)
   for (let y = firstCoarse * 2; y < rows; y++) {
     const j = y >> 1
@@ -372,6 +397,16 @@ export function drawField(
       let at = v >= 1 ? 255 : (v * 255) | 0
       // The cell's brightness above the ink, in steps: Sable's `q`.
       const m = RAMP_LIGHT[at]!
+      // Full stage: few steps where the light is faint, so the edge of a dark pocket breaks up
+      // into dither, and many where it is strong, so a lit area is tone with a fine grain.
+      const levels = full
+        ? m <= FAINT_LIGHT
+          ? FIELD_LEVELS
+          : m >= TONE_LIGHT
+            ? HOME_LEVELS
+            : FIELD_LEVELS +
+              ((HOME_LEVELS - FIELD_LEVELS) * (m - FAINT_LIGHT)) / (TONE_LIGHT - FAINT_LIGHT)
+        : FIELD_LEVELS * 2
       let step = Math.floor(m * levels + BAYER[bayerRow + (x & 7)]! + 0.5)
       if (step <= 0) {
         data[o + 3] = 0
@@ -387,7 +422,7 @@ export function drawField(
       data[o] = RAMP_HUE[c]!
       data[o + 1] = RAMP_HUE[c + 1]!
       data[o + 2] = RAMP_HUE[c + 2]!
-      data[o + 3] = step * alphaStep
+      data[o + 3] = (step * alpha) / levels
     }
   }
   return true
