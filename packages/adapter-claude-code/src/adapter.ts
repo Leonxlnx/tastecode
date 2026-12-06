@@ -1987,18 +1987,43 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
           usage: contextUsage(this.#contextTokens, contextWindow, this.#reportedModel),
         })
       }
-      if (message.is_error && 'errors' in message && message.errors.length > 0) {
-        const errors = this.#redactor.redact(message.errors.join('\n'))
-        // A stopped turn ends as an error result carrying "[ede_diagnostic]" lines; that is
-        // the expected outcome of Stop, not something to show as an error.
-        if (this.#interruptRequested) this.#log(`Claude stopped turn: ${errors}`)
-        else this.emit('event', { type: 'thread.error', threadId: this.#threadId, message: errors })
+      // Claude Code puts an "[ede_diagnostic]" line first in the errors of a run that ended
+      // without an answer (claude 2.1.333): Stop, a run cut short, or a reply that never
+      // came. It is its own telemetry, which its own clients never show.
+      const errors = ('errors' in message ? message.errors : undefined) ?? []
+      const shown = errors.filter(
+        (error) => typeof error !== 'string' || !error.startsWith('[ede_diagnostic]'),
+      )
+      const cutShort =
+        message.is_error &&
+        errors.length > 0 &&
+        shown.length === 0 &&
+        (message.terminal_reason === 'aborted_streaming' ||
+          message.terminal_reason === 'aborted_tools')
+      if (message.is_error && errors.length > 0) {
+        const text = this.#redactor.redact(errors.join('\n'))
+        if (this.#interruptRequested) this.#log(`Claude stopped turn: ${text}`)
+        else if (shown.length === 0) {
+          this.#log(`Claude ended the turn (${message.terminal_reason ?? 'no reason'}): ${text}`)
+          if (!cutShort)
+            this.emit('event', {
+              type: 'thread.error',
+              threadId: this.#threadId,
+              message: 'Claude Code ended the turn without an answer.',
+            })
+        } else
+          this.emit('event', {
+            type: 'thread.error',
+            threadId: this.#threadId,
+            message: this.#redactor.redact(shown.join('\n')),
+          })
       }
-      const status = this.#interruptRequested
-        ? 'interrupted'
-        : message.is_error
-          ? 'failed'
-          : 'completed'
+      const status =
+        this.#interruptRequested || cutShort
+          ? 'interrupted'
+          : message.is_error
+            ? 'failed'
+            : 'completed'
       this.#completeStreamingItems(status === 'completed' ? 'completed' : 'failed', status)
       // A steer cuts the run it steers short, and the CLI starts it as a run of its own, Stop
       // or not. Until every steer has started, a result ends only one run of the turn.
