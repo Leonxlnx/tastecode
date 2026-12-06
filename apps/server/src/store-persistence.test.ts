@@ -2,7 +2,7 @@ import type { DomainEvent } from '@harness/contracts'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
 
@@ -36,6 +36,84 @@ const message = (text: string, createdAt = 1): DomainEvent => ({
     text,
     createdAt,
   },
+})
+
+describe('opening a database without room for new indexes', () => {
+  function missingIndexes(indexes: string[]) {
+    const { store, location } = setup()
+    store.append('thread', message('saved reply'))
+    store.close()
+    stores.splice(stores.indexOf(store), 1)
+    const raw = new DatabaseSync(location)
+    try {
+      for (const index of indexes) raw.exec(`DROP INDEX ${index}`)
+      raw.exec('VACUUM')
+    } finally {
+      raw.close()
+    }
+    return location
+  }
+
+  function withPageLimit(location: string, check: (opened: Store, db: DatabaseSync) => void) {
+    // max_page_count belongs to a connection. Set it before the Store's first startup SQL.
+    const exec = DatabaseSync.prototype.exec
+    const limit = vi.spyOn(DatabaseSync.prototype, 'exec')
+    limit.mockImplementation(function (this: DatabaseSync, sql: string) {
+      if (limit.mock.calls.length === 1) {
+        const pages = this.prepare('PRAGMA page_count').get()!.page_count
+        exec.call(this, `PRAGMA max_page_count = ${pages}`)
+      }
+      return exec.call(this, sql)
+    })
+    let opened: Store | undefined
+    try {
+      opened = new Store(location)
+      check(opened, limit.mock.contexts[0] as DatabaseSync)
+    } finally {
+      const db = limit.mock.contexts[0] as DatabaseSync | undefined
+      limit.mockRestore()
+      if (opened) opened.close()
+      else db?.close()
+    }
+  }
+
+  it('opens saved chats without optional indexes and retries them on the next start', () => {
+    const missing = [
+      'recovery_lifecycles_started_seq',
+      'threads_due_snooze',
+      'subagent_runs_by_thread',
+    ]
+    const location = missingIndexes(missing)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const exists = (db: DatabaseSync, name: string) =>
+      db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = ?").get(name) !==
+      undefined
+    try {
+      withPageLimit(location, (opened, db) => {
+        expect(opened.history('thread').map(({ event }) => event)).toEqual([message('saved reply')])
+        for (const name of missing) expect(exists(db, name)).toBe(false)
+        expect(warn).toHaveBeenCalledTimes(1)
+      })
+      const reopened = new Store(location)
+      stores.push(reopened)
+      const inspect = new DatabaseSync(location)
+      try {
+        for (const name of missing) expect(exists(inspect, name)).toBe(true)
+        expect(warn).toHaveBeenCalledTimes(1)
+      } finally {
+        inspect.close()
+      }
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('requires the unique queued submission index even when the database cannot grow', () => {
+    const location = missingIndexes(['queued_turn_submission_id'])
+    expect(() => withPageLimit(location, () => {})).toThrow(
+      expect.objectContaining({ errcode: 13 }),
+    )
+  })
 })
 
 describe('durable history ownership', () => {
@@ -283,6 +361,56 @@ describe('durable history ownership', () => {
     expect(store.providerHistories()).toHaveLength(1)
   })
 
+  it("archives a pruned chat's sub-agent runs before deleting them", () => {
+    const { store, root } = setup()
+    // A declined run never started a chat; its full task is only in this row.
+    store.subagents.add({
+      itemId: 'declined-run',
+      parentThreadId: 'thread',
+      shortId: 'a1',
+      turnId: 'turn',
+      provider: 'codex',
+      task: 'The whole task, which the transcript card shortens',
+      state: 'declined',
+      snapshot: { id: 'a1', state: 'declined', provider: 'codex' },
+      createdAt: 1,
+    } as Parameters<typeof store.subagents.add>[0])
+    store.closeThread('thread')
+    const archive = path.join(root, 'archive.ndjson')
+    expect(store.pruneHistory(Date.now() + 1_000, archive)).toBe(1)
+
+    const runs = readFileSync(archive, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+      .filter((entry) => entry.table === 'subagent_runs')
+    expect(runs).toEqual([
+      expect.objectContaining({
+        row: expect.objectContaining({
+          item_id: 'declined-run',
+          task: 'The whole task, which the transcript card shortens',
+        }),
+      }),
+    ])
+    expect(store.subagents.get('declined-run')).toBeUndefined()
+  })
+
+  it("keeps a pruned chat's provider session out of provider history", () => {
+    const { store, root } = setup()
+    store.addThread({
+      id: 'grok-chat',
+      projectPath: root,
+      provider: 'grok',
+      title: 'Pruned',
+      providerSessionId: 'native-session',
+    } as Parameters<typeof store.addThread>[0])
+    store.closeThread('grok-chat')
+    expect(store.pruneHistory(Date.now() + 1_000, path.join(root, 'archive.ndjson'))).toBe(1)
+
+    expect(store.leftProviderSessions('grok')).toEqual(['native-session'])
+    expect(store.leftProviderSessions('codex')).toEqual([])
+  })
+
   it('retains checkpoints and undo tails for providers absent from this build', () => {
     const { store, root, location } = setup()
     const seq = store.append('thread', message('first'))
@@ -305,5 +433,146 @@ describe('durable history ownership', () => {
         commits: new Set(['a'.repeat(40), 'b'.repeat(40), 'c'.repeat(40)]),
       },
     ])
+  })
+
+  it('collects checkpoint references without reading saved undo event tails', () => {
+    const { store, root } = setup()
+    const seq = store.append('thread', message('first'))
+    store.addCheckpoint({ threadId: 'thread', seq, commit: 'a'.repeat(40), label: 'first' })
+    store.append('thread', message('x'.repeat(64 * 1024)))
+    store.saveRestoreUndo('thread', seq, 'c'.repeat(40))
+    const prepare = vi.spyOn(DatabaseSync.prototype, 'prepare')
+    try {
+      expect(store.checkpointReferences()).toEqual([
+        {
+          threadId: 'thread',
+          projectPath: root,
+          commits: new Set(['a'.repeat(40), 'c'.repeat(40)]),
+        },
+      ])
+      const queries = prepare.mock.calls.map(([sql]) => sql)
+      expect(queries.filter((sql) => /SELECT \*|events_json/.test(sql))).toEqual([])
+    } finally {
+      prepare.mockRestore()
+    }
+  })
+})
+
+describe('checkpoint reference order', () => {
+  it('keeps saved order even when an index could cover the narrow columns', () => {
+    const { store, root, location } = setup()
+    const sha = (digit: string) => digit.repeat(40)
+    for (const id of ['z', 'a', 'undo-z', 'undo-a'])
+      store.addThread({ id, projectPath: root, provider: 'codex', title: id })
+    store.addCheckpoint({ threadId: 'z', seq: 1, commit: sha('9'), label: 'z1' })
+    store.addCheckpoint({ threadId: 'a', seq: 1, commit: sha('8'), label: 'a1' })
+    store.addCheckpoint({ threadId: 'z', seq: 2, commit: sha('1'), label: 'z2' })
+    store.addCheckpoint({ threadId: 'a', seq: 2, commit: sha('2'), label: 'a2' })
+    // Undo-only references, saved z first.
+    for (const [id, commit] of [
+      ['undo-z', sha('7')],
+      ['undo-a', sha('6')],
+    ] as const) {
+      const kept = store.append(id, message(`${id} kept`))
+      store.append(id, message(`${id} undone`))
+      store.saveRestoreUndo(id, kept, commit)
+    }
+    const expected = store
+      .checkpointReferences()
+      .map((entry) => [entry.threadId, [...entry.commits]])
+    expect(expected).toEqual([
+      ['z', [sha('9'), sha('1')]],
+      ['a', [sha('8'), sha('2')]],
+      ['undo-z', [sha('7')]],
+      ['undo-a', [sha('6')]],
+    ])
+    store.close()
+    stores.splice(stores.indexOf(store), 1)
+    const raw = new DatabaseSync(location)
+    try {
+      raw.exec(`CREATE INDEX covering_checkpoints ON checkpoints (thread_id, commit_sha);
+        CREATE INDEX covering_undos ON restore_undos (thread_id, snapshot_commit, checkpoints_json)`)
+    } finally {
+      raw.close()
+    }
+    const reopened = new Store(location)
+    stores.push(reopened)
+    expect(
+      reopened.checkpointReferences().map((entry) => [entry.threadId, [...entry.commits]]),
+    ).toEqual(expected)
+  })
+})
+
+describe('keeping a chat active', () => {
+  function failKeepActiveWrites(location: string) {
+    const raw = new DatabaseSync(location)
+    try {
+      raw.exec(`CREATE TRIGGER fail_keep_active BEFORE UPDATE OF keep_active ON threads
+        WHEN NEW.keep_active <> OLD.keep_active
+        BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`)
+    } finally {
+      raw.close()
+    }
+  }
+
+  it('leaves a settled chat settled when its keep-active write fails', () => {
+    const { store, location } = setup()
+    const settled = store.settleThread('thread', 'manual', 10)
+    failKeepActiveWrites(location)
+
+    expect(() => store.setThreadKeepActive('thread', true, 20)).toThrow('database or disk is full')
+    expect(store.thread('thread')?.lifecycle).toEqual(settled)
+    expect(store.sidebarThreads().find((thread) => thread.id === 'thread')?.lifecycle).toEqual(
+      settled,
+    )
+    store.close()
+    stores.splice(stores.indexOf(store), 1)
+    const reopened = new Store(location)
+    stores.push(reopened)
+    expect(reopened.thread('thread')?.lifecycle).toEqual(settled)
+  })
+
+  it('wakes every earlier state and records the requested flag in the same write', () => {
+    const { store, root, location } = setup()
+    for (const id of ['active', 'settled', 'snoozed']) {
+      store.addThread({ id, projectPath: root, provider: 'codex', title: id })
+    }
+    store.touchThread('active', false, 5)
+    store.settleThread('settled', 'manual', 10)
+    store.snoozeThread('snoozed', 100, 10)
+
+    expect(store.setThreadKeepActive('active', true, 20)).toEqual({
+      state: 'active',
+      keepActive: true,
+    })
+    expect(store.setThreadKeepActive('settled', true, 20)).toEqual({
+      state: 'active',
+      keepActive: true,
+      wokeAt: 20,
+    })
+    expect(store.setThreadKeepActive('snoozed', false, 30)).toEqual({
+      state: 'active',
+      keepActive: false,
+      wokeAt: 30,
+    })
+    expect(store.setThreadKeepActive('settled', false, 40)).toEqual({
+      state: 'active',
+      keepActive: false,
+      wokeAt: 20,
+    })
+    expect(() => store.setThreadKeepActive('missing', true, 50)).toThrow('thread not found')
+    const expected = ['active', 'settled', 'snoozed'].map((id) => store.thread(id)?.lifecycle)
+    expect(
+      ['active', 'settled', 'snoozed'].map(
+        (id) => store.sidebarThreads().find((thread) => thread.id === id)?.lifecycle,
+      ),
+    ).toEqual(expected)
+    store.close()
+    stores.splice(stores.indexOf(store), 1)
+    const reopened = new Store(location)
+    stores.push(reopened)
+    expect(['active', 'settled', 'snoozed'].map((id) => reopened.thread(id)?.lifecycle)).toEqual(
+      expected,
+    )
   })
 })

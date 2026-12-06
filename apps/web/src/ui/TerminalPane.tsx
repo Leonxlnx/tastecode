@@ -137,6 +137,14 @@ export const TerminalPane = memo(function TerminalPane(props: TerminalPaneProps)
     const lease = terminalKey
       ? acquireTerminalLease(props.transport, JSON.stringify([target.ownerKey, terminalKey]))
       : undefined
+    const workspaceAddress = terminalKey
+      ? 'workspace:' +
+        JSON.stringify([
+          'threadId' in target.request ? target.request.threadId : target.ownerKey,
+          terminalKey,
+        ])
+      : undefined
+    let closeTarget: Promise<string> | undefined
     let terminalId: string | undefined
     let opening = false
     let attached = false
@@ -243,6 +251,14 @@ export const TerminalPane = memo(function TerminalPane(props: TerminalPaneProps)
             ...(terminalKey ? { terminalKey } : {}),
             ...openedSize,
           })
+      if (!current && workspaceAddress) {
+        // A successful late reply identifies this exact shell. A lost reply can
+        // still be reconciled by the tab key without creating another shell.
+        closeTarget = opened.then(
+          ({ terminalId }) => terminalId,
+          () => workspaceAddress,
+        )
+      }
       void opened
         .then(async ({ terminalId: openedId }) => {
           if (disposed) {
@@ -381,9 +397,11 @@ export const TerminalPane = memo(function TerminalPane(props: TerminalPaneProps)
       disposed = true
       recoveryVersion += 1
       lease?.release()
-      if (terminalId) {
-        const closingId = terminalId
-        queueMicrotask(() => closeUnleasedTerminal(closingId))
+      if (workspaceAddress && !finished) {
+        // An inactive last holder may never have opened the shell itself.
+        void Promise.resolve(terminalId ?? closeTarget ?? workspaceAddress).then(
+          closeUnleasedTerminal,
+        )
       }
       resizeCleanup.current()
       if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame)
@@ -568,9 +586,9 @@ export function terminalTheme(profile: TerminalProfile = 'app'): ITheme {
   const token = (name: string) => style.getPropertyValue(name).trim()
   const dark = document.documentElement.dataset['theme'] !== 'light'
   if (profile === 'workspace') {
-    const theme = dark ? GHOSTTY_DARK_THEME : GHOSTTY_LIGHT_THEME
+    const theme = dark ? WORKSPACE_DARK_THEME : GHOSTTY_LIGHT_THEME
     const background =
-      token('--terminal-workspace-bg') || theme.background || (dark ? '#0d0d0d' : '#eff1f5')
+      token('--terminal-workspace-bg') || theme.background || (dark ? '#151515' : '#eff1f5')
     return { ...theme, background, cursorAccent: background }
   }
   return {
@@ -616,30 +634,32 @@ function samePalette(current: ITheme | undefined, next: ITheme): boolean {
   )
 }
 
-const GHOSTTY_DARK_THEME: ITheme = {
-  background: '#0d0d0d',
-  foreground: '#d8dee9',
-  cursor: '#d8dee9',
-  cursorAccent: '#0d0d0d',
+/** The dark palette the reference screenshot's terminal used: a #cccccc
+ * foreground and saturated ANSI hues on the app's own ground. */
+const WORKSPACE_DARK_THEME: ITheme = {
+  background: '#151515',
+  foreground: '#cccccc',
+  cursor: '#cccccc',
+  cursorAccent: '#151515',
   selectionBackground: '#3b4048',
   selectionForeground: '#f2f4f8',
   selectionInactiveBackground: '#2b2f35',
-  black: '#1d1f21',
-  red: '#cc6566',
-  green: '#b6bd68',
-  yellow: '#f0c674',
-  blue: '#82a2be',
-  magenta: '#b294bb',
-  cyan: '#8abeb7',
-  white: '#c4c8c6',
-  brightBlack: '#777777',
-  brightRed: '#d54e53',
-  brightGreen: '#b9ca4b',
-  brightYellow: '#e7c547',
-  brightBlue: '#7aa6da',
-  brightMagenta: '#c397d8',
-  brightCyan: '#70c0b1',
-  brightWhite: '#ffffff',
+  black: '#000000',
+  red: '#cd3131',
+  green: '#0dbc79',
+  yellow: '#e5e510',
+  blue: '#2472c8',
+  magenta: '#bc3fbc',
+  cyan: '#11a8cd',
+  white: '#e5e5e5',
+  brightBlack: '#666666',
+  brightRed: '#f14c4c',
+  brightGreen: '#23d18b',
+  brightYellow: '#f5f543',
+  brightBlue: '#3b8eea',
+  brightMagenta: '#d670d6',
+  brightCyan: '#29b8db',
+  brightWhite: '#e5e5e5',
 }
 
 const GHOSTTY_LIGHT_THEME: ITheme = {

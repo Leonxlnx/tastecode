@@ -14,18 +14,22 @@ vi.mock('./bridge.js', () => ({
   isDesktop: true,
   setDesktopWindowChrome: bridge.setChrome,
 }))
-const choice = vi.hoisted(() => ({ mode: 'none' }))
-vi.mock('./app-background.js', () => ({ readAppBackground: () => ({ mode: choice.mode }) }))
+const choice = vi.hoisted(() => ({ mode: 'none', translucent: false }))
+vi.mock('./app-background.js', () => ({
+  readAppBackground: () => ({ mode: choice.mode, translucent: choice.translucent }),
+  isWindowTranslucent: (bg: { mode: string; translucent: boolean }) =>
+    bg.mode === 'none' && bg.translucent,
+}))
 
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   bridge.setChrome.mockClear()
   choice.mode = 'none'
+  choice.translucent = false
   document.body.replaceChildren()
   document.documentElement.removeAttribute('style')
   document.documentElement.removeAttribute('data-app-bg')
-  document.documentElement.removeAttribute('data-glass')
 })
 
 describe('opaqueHex', () => {
@@ -96,15 +100,15 @@ describe('readWindowChrome', () => {
     expect(chrome.background).toMatch(/^#[0-9a-f]{6}$/)
   })
 
-  it('asks the shell to clear the window only for Transparent', () => {
+  it('asks the shell to clear the window only while translucency is active', () => {
     vi.spyOn(document, 'elementFromPoint').mockReturnValue(null)
     expect(readWindowChrome('dark')).not.toHaveProperty('seeThrough')
-    choice.mode = 'transparent'
+    choice.translucent = true
     document.documentElement.dataset['appBg'] = 'transparent'
     const chrome = readWindowChrome('dark')
     expect(chrome.seeThrough).toBe(true)
     expect(chrome.caption).toBe(SEE_THROUGH_CAPTION)
-    // The opaque page colour still travels, for when Transparent is turned off.
+    // The opaque page colour still travels, for when translucency is turned off.
     expect(chrome.background).toMatch(/^#[0-9a-f]{6}$/)
     // A picture or an effect paints its own opaque layer over the window.
     for (const mode of ['image', 'effect']) {
@@ -114,20 +118,10 @@ describe('readWindowChrome', () => {
     }
   })
 
-  it('keeps the window opaque behind the translucent sidebar when no window background is set', () => {
-    vi.spyOn(document, 'elementFromPoint').mockReturnValue(null)
-    for (const glass of ['off', 'on']) {
-      document.documentElement.dataset['glass'] = glass
-      // A cleared window let the OS material wash the dark sidebar grey.
-      expect(readWindowChrome('dark')).not.toHaveProperty('seeThrough')
-      expect(readWindowChrome('light')).not.toHaveProperty('seeThrough')
-    }
-  })
-
   it('keeps a window that opened clear clear before the lazy layer applies', () => {
     // At startup the choice is known before data-app-bg reaches the page.
     vi.spyOn(document, 'elementFromPoint').mockReturnValue(null)
-    choice.mode = 'transparent'
+    choice.translucent = true
     expect(readWindowChrome('dark').seeThrough).toBe(true)
   })
 
@@ -229,7 +223,7 @@ describe('useWindowChrome', () => {
     )
   })
 
-  it('tells the shell when Transparent starts and stops showing the desktop', async () => {
+  it('tells the shell when translucency starts and stops showing the desktop', async () => {
     const frame = frames()
     vi.spyOn(document, 'elementFromPoint').mockReturnValue(null)
     render(<Shell theme="dark" surface="chat" frame={0} />)
@@ -238,9 +232,7 @@ describe('useWindowChrome', () => {
       expect.not.objectContaining({ seeThrough: true }),
     )
 
-    // Settings › Window background › Transparent: the choice is stored, then
-    // the layer marks the page.
-    choice.mode = 'transparent'
+    choice.translucent = true
     document.documentElement.dataset['appBg'] = 'transparent'
     await Promise.resolve()
     frame.paint()

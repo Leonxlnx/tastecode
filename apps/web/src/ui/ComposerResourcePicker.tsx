@@ -1,5 +1,7 @@
 import {
   forwardRef,
+  memo,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -192,9 +194,16 @@ export const ComposerResourcePicker = forwardRef<
     () => rankedRows(markerEntries, query, props.selectedTokens),
     [markerEntries, query, props.selectedTokens],
   )
-  const resourceSignature = filtered
-    .map(({ resource }) => `${resource.key}:${resource.available ? '1' : '0'}`)
-    .join('\u0000')
+  // A closed menu stays mounted and renders with the composer: nothing to sign.
+  const resourceSignature = useMemo(
+    () =>
+      open
+        ? filtered
+            .map(({ resource }) => `${resource.key}:${resource.available ? '1' : '0'}`)
+            .join('\u0000')
+        : '',
+    [filtered, open],
+  )
   const resolvedActiveIndex = filtered[activeIndex]?.resource.available
     ? activeIndex
     : firstAvailable(filtered)
@@ -209,6 +218,11 @@ export const ComposerResourcePicker = forwardRef<
       ?.querySelector<HTMLElement>(`[data-index="${resolvedActiveIndex}"]`)
       ?.scrollIntoView?.({ block: 'nearest' })
   }, [resolvedActiveIndex])
+
+  // Rows keep their props across renders, so moving the selection redraws two rows, not all.
+  const onSelect = useRef(props.onSelect)
+  onSelect.current = props.onSelect
+  const pick = useCallback((resource: ComposerResource) => onSelect.current(resource), [])
 
   useImperativeHandle(
     ref,
@@ -282,47 +296,16 @@ export const ComposerResourcePicker = forwardRef<
         role="listbox"
         aria-label={labels.label}
       >
-        {filtered.map(({ resource }, index) => {
-          // The same icon the resource's chip shows once it is picked.
-          const Icon =
-            resource.icon ??
-            (resource.kind === 'mcp'
-              ? MCP_ICON
-              : resource.kind === 'command' && resource.commandKind !== 'skill'
-                ? commandIcon(resource.id)
-                : SKILL_ICON)
-          const selected = index === resolvedActiveIndex
-          return (
-            <button
-              type="button"
-              role="option"
-              aria-selected={selected}
-              aria-disabled={!resource.available}
-              className={`composer-resource-picker__option${selected ? ' is-active' : ''}${resource.available ? '' : ' is-unavailable'}`}
-              data-index={index}
-              key={resource.key}
-              title={
-                resource.kind === 'command' && resource.argumentHint
-                  ? `${resource.token} ${resource.argumentHint}`
-                  : undefined
-              }
-              onMouseEnter={() => setActiveIndex(index)}
-              onClick={() => {
-                if (resource.available) props.onSelect(resource)
-              }}
-            >
-              <Icon size={15} strokeWidth={1.7} aria-hidden />
-              <span className="composer-resource-picker__copy">
-                <span className="composer-resource-picker__name">{resource.name}</span>
-                <span className="composer-resource-picker__description">
-                  {resource.unavailableReason
-                    ? `${resource.description} · ${resource.unavailableReason}`
-                    : resource.description}
-                </span>
-              </span>
-            </button>
-          )
-        })}
+        {filtered.map(({ resource }, index) => (
+          <ResourceOption
+            key={resource.key}
+            resource={resource}
+            index={index}
+            selected={index === resolvedActiveIndex}
+            onHover={setActiveIndex}
+            onPick={pick}
+          />
+        ))}
         {message ? (
           <p className="composer-resource-picker__status" role="status">
             {message}
@@ -338,6 +321,58 @@ export const ComposerResourcePicker = forwardRef<
         ) : null}
       </div>
     </div>
+  )
+})
+
+const ResourceOption = memo(function ResourceOption({
+  resource,
+  index,
+  selected,
+  onHover,
+  onPick,
+}: {
+  resource: ComposerResource
+  index: number
+  selected: boolean
+  onHover: (index: number) => void
+  onPick: (resource: ComposerResource) => void
+}) {
+  // The same icon the resource's chip shows once it is picked.
+  const Icon =
+    resource.icon ??
+    (resource.kind === 'mcp'
+      ? MCP_ICON
+      : resource.kind === 'command' && resource.commandKind !== 'skill'
+        ? commandIcon(resource.id)
+        : SKILL_ICON)
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected={selected}
+      aria-disabled={!resource.available}
+      className={`composer-resource-picker__option${selected ? ' is-active' : ''}${resource.available ? '' : ' is-unavailable'}`}
+      data-index={index}
+      title={
+        resource.kind === 'command' && resource.argumentHint
+          ? `${resource.token} ${resource.argumentHint}`
+          : undefined
+      }
+      onMouseEnter={() => onHover(index)}
+      onClick={() => {
+        if (resource.available) onPick(resource)
+      }}
+    >
+      <Icon size={15} strokeWidth={1.7} aria-hidden />
+      <span className="composer-resource-picker__copy">
+        <span className="composer-resource-picker__name">{resource.name}</span>
+        <span className="composer-resource-picker__description">
+          {resource.unavailableReason
+            ? `${resource.description} · ${resource.unavailableReason}`
+            : resource.description}
+        </span>
+      </span>
+    </button>
   )
 })
 

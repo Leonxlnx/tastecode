@@ -400,17 +400,18 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Runtime choice in Settings: the Agent SDK (default) or claude -p, with the same
-                features through either
+                >Runtime choice in Settings, separate for each account: the Agent SDK (default) or
+                claude -p, with the same features through either
                 <span class="d"
                   >claude -p runs with stream-json on stdin and stdout and TasteCode speaks the
                   protocol the SDK speaks: the same launch flags, initialize request, control
                   requests (interrupt, model, access, MCP status and servers, settings, usage) and
                   tool-permission and question callbacks, without the SDK's sdk-ts entrypoint; the
-                  server keeps the choice per provider and applies it to new and resumed chats,
-                  model lists, plan-limit reads and project inventory probes for every account, so
-                  phone chats use it too; running chats keep theirs, and custom harnesses keep their
-                  own launch</span
+                  server keeps each account's choice and applies it to that account's new and
+                  resumed chats, model lists, plan-limit reads and project inventory probes, so
+                  phone chats use it too; an account without a choice stays on the Agent SDK
+                  whatever another account chose; running chats keep theirs, and custom harnesses
+                  keep their own launch</span
                 ></span
               ></label
             >
@@ -539,7 +540,10 @@
                   background still runs (Claude Code's live task list, housekeeping tasks left out),
                   the idle release and the warm-runtime limit leave its process alone; when the work
                   ends, the turn Claude starts to report it shows once, without a prompt, and Stop
-                  ends it like any other turn; the idle window starts again when the work ends</span
+                  ends it like any other turn. The idle window starts again when the work ends. If
+                  the process ends first, the chat’s next ordinary prompt in this server session
+                  tells the agent which tasks lost their completion reports. The note lists up to
+                  ten task names and stays out of the chat history</span
                 ></span
               ></label
             >
@@ -696,7 +700,7 @@
           </li>
         </ul>
 
-        <h3>Antigravity (agy, stream-json)</h3>
+        <h3>Antigravity (agy, ACP)</h3>
         <ul class="check">
           <li>
             <label
@@ -754,14 +758,14 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Conversation resume, interrupt, permission mapping
+                >ACP sessions: resume, live approvals, reasoning items, native images and managed
+                MCP
                 <span class="d"
-                  >unreadable frames and throwing listeners are logged without ending the turn;
-                  Windows detection also finds agy in %LOCALAPPDATA%\agy\bin; a result that is not
-                  SUCCESS waits for agy's exit code, because agy 1.4.7 reports ERROR for the
-                  conversation's latest error step even when it lies in an earlier turn: exit 0
-                  completes the turn with agy's error text in the log only, any other exit (or no
-                  exit within 10 s) still shows Antigravity finished with status ERROR</span
+                  >runs agy acp over stdio JSON-RPC with session/load resume, live permission
+                  requests, model/thought_level/mode config options, native image blocks, direct
+                  HTTP MCP servers (including TasteCode's agent tools), and read-only /usage and
+                  /credits answers without disturbing the active ACP session; Windows detection also
+                  finds agy in %LOCALAPPDATA%\agy\bin</span
                 ></span
               ></label
             >
@@ -962,26 +966,26 @@
                   >Claude Code, Codex, Grok, Cursor, OpenCode, Antigravity, and Pi, in that order,
                   keep mark, identity, status, issue, and actions in stable slots across loading,
                   ready, setup, busy, and failure states; Claude Code also leads onboarding, MCP
-                  options, the search agent filter, and usage history; the roster is open type
-                  instead of a card, and a wire between the provider name and its account carries
-                  the state: solid between two terminals once an account is attached, a dotted
-                  leader while the provider waits for one, absent when the provider is not
-                  installed, flowing dashes while work is in flight, and the error colour after an
-                  announced failure; connected providers read in full ink and the rest are dimmed;
-                  hovering a row lights its wire; empty action slots stay hidden; in narrow rosters
-                  the wire steps aside and account details sit below the provider name between
-                  hairlines; primary and secondary actions share the right edge on desktop and
-                  narrow layouts; CLI versions live in the provider-mark tooltip instead of widening
-                  account rows; account labels use the same email-or-signed-in grammar; error
-                  tooltips stay inside the viewport and support keyboard dismissal; the page has the
-                  Settings v1 header, each provider is an entity row (15/550 name, 12.5 status) on
-                  the shared settings leader, its New chat defaults are settings sub-rows, and the
-                  updates line uses quiet 12.5 px buttons; every provider's Sign out is the same
-                  danger button in the same column, Kimi CLI included; a provider that is not
-                  installed offers Check again beside its setup guide or Install button; when a
-                  background re-check fails, the row keeps the known account and gets a problem dot
-                  (Could not refresh this account);
-                  <a href="./screenshots/provider-roster-wired.png">desktop</a> and
+                  options, the search agent filter, and usage history; each added provider is a soft
+                  card with no outline that reads top to bottom: its name with its account on the
+                  line under it, then its defaults as a list of names and values that all start on
+                  one line; flowing dashes run after the name only while work is in flight, and the
+                  account reads in the error colour after an announced failure; connected providers
+                  read in full ink and the rest are dimmed; empty action slots stay hidden; a quiet
+                  minus at a card's foot, shown once the card is pointed at or holds focus (always
+                  on a touch screen), takes the provider off, and further accounts follow in the
+                  same card under an inset rule, each with a minus of its own; in the Add providers
+                  picker the rows of a section join into one card; primary and secondary actions
+                  share the right edge on desktop and narrow layouts; CLI versions live in the
+                  provider-mark tooltip instead of widening account rows; account labels use the
+                  same email-or-signed-in grammar; error tooltips stay inside the viewport and
+                  support keyboard dismissal; each provider is an entity row (13/500 name, 12
+                  status), its New chat defaults are settings sub-rows in its card, and the updates
+                  line uses quiet 12 px buttons; every provider's Sign out is the same danger button
+                  in the same column, Kimi CLI included; a provider that is not installed offers
+                  Check again beside its setup guide or Install button; when a background re-check
+                  fails, the row keeps the known account and gets a problem dot (Could not refresh
+                  this account); <a href="./screenshots/provider-roster-wired.png">desktop</a> and
                   <a href="./screenshots/provider-roster-wired-390.png">390 px</a> evidence</span
                 ></span
               ></label
@@ -1099,11 +1103,12 @@
                   workspace terminal; codes are entered directly in the CLI. Sign-ins can be
                   canceled from the terminal or Settings; failure closes the terminal and keeps its
                   log behind Details. Embedded provider terminals (Settings Details, the update
-                  notice) use the workspace terminal profile (Ghostty palette, terminal font, 13 px)
-                  with a 12 px inset inside a hairline frame; with the workspace handler, a running
-                  sign-in or install offers Show terminal, which brings the one workspace view back
-                  instead of a second inline view, and asking again for an open sign-in terminal
-                  keeps its one tab</span
+                  notice) use the workspace terminal profile (saturated ANSI palette on the app
+                  background in dark, Ghostty palette in light, terminal font, 13 px) with a 12 px
+                  inset inside a hairline frame; with the workspace handler, a running sign-in or
+                  install offers Show terminal, which brings the one workspace view back instead of
+                  a second inline view, and asking again for an open sign-in terminal keeps its one
+                  tab</span
                 ></span
               ></label
             >
@@ -1243,21 +1248,27 @@
                   picker. The composer's sign-in check asks the account the next message runs on, so
                   a signed-out default account does not block Send for a chat on a signed-in further
                   account, nor the reverse. A chat's title and commit message are written through
-                  its own account when the background model is its provider's; the model picker
-                  lists the active account's models for a new chat and an open chat's own account's
-                  models; a project's MCP list and MCP sign-in come from a default-account chat
-                  only. Removing an account drops it before its processes stop and deletes a managed
-                  folder last. Plan limits, reset credits, model lists and usage are read per
-                  account: the current provider's active account is read at launch, its other
-                  signed-in accounts when the popup or Usage shows limits; the popup names the
-                  provider once and gives each account a line that opens to its full limits (the
-                  account new chats start on first and open; a closed line shows the % left of each
-                  window, such as Session and Weekly, a row each on a short gauge under the account
-                  name; a failed read says Unavailable with Retry on its line, one still loading
-                  says Checking…), the card's figure is each provider's active account, and a Usage
-                  sheet sums its accounts and lists each one with its tokens and limits. Above a
-                  provider's account lines the popup sums them into one pool (All accounts, worked
-                  out in the client from the limits it holds until the server sends one): per
+                  its own account when the background model is its provider's, with a model that
+                  account's own sign-in and plan offer; the model picker lists the active account's
+                  models for a new chat and an open chat's own account's models. Settings &gt;
+                  Models gives each signed-in account its own section (Claude Code · Work) with its
+                  own switches and starting defaults, kept as provider@account, so hiding a model on
+                  one account leaves the others alone in the picker; a failed list keeps its section
+                  with the reason and Retry; a choice made before accounts had their own switches
+                  still holds for a further account until it gets its own. An account's Model row
+                  offers that account's models. A project's MCP list and MCP sign-in come from a
+                  default-account chat only. Removing an account drops it before its processes stop
+                  and deletes a managed folder last. Plan limits, reset credits, model lists and
+                  usage are read per account: the current provider's active account is read at
+                  launch, its other signed-in accounts when the popup or Usage shows limits; the
+                  popup names the provider once and gives each account a line that opens to its full
+                  limits (the account new chats start on first and open; a closed line shows the %
+                  left of each window, such as Session and Weekly, a row each on a short gauge under
+                  the account name; a failed read says Unavailable with Retry on its line, one still
+                  loading says Checking…), the card's figure is each provider's active account, and
+                  a Usage sheet sums its accounts and lists each one with its tokens and limits.
+                  Above a provider's account lines the popup sums them into one pool (All accounts,
+                  worked out in the client from the limits it holds until the server sends one): per
                   window, Session and Weekly told apart by their length (only overall windows count,
                   not a limit on one model, and an account that reports two of one kind counts the
                   more used one), the % left of the pool, its size in the provider's cheapest plan
@@ -1350,18 +1361,18 @@
                 open task list and what git reports as changed; sized at half a character per token
                 of the model's context window as the engine reports it (OpenCode and Pi per model,
                 waited for at most two seconds) or declares it (6,000–96,000 characters, 64,000
-                without one) and within the command-line limit of Cursor and Antigravity (15,000
-                characters on Windows, 40,000 on Linux). A chat with no conversation yet sends just
-                the request. The transcript keeps only the user's words. A first turn there that
-                ends stopped or failed before any answer, or whose session goes away, sends the
-                handover again with the next prompt; a restart before the first prompt starts the
-                new provider afresh. The sessions a chat left stay its own: provider history neither
-                imports them as chats nor reads them in again. At a plan limit, other signed-in
-                providers are offered beside other accounts (Switch to Claude Code); choosing one
-                sets the chat up to switch with the failed request in the composer and sends
-                nothing. A model on another provider comes back at the effort it was last used with
-                (in a chat on Opus at xhigh, GPT-5.6 Sol comes back at its last high); another model
-                or account of the same provider keeps the current effort</span
+                without one) and within the command-line limit of Cursor (15,000 characters on
+                Windows, 40,000 on Linux). A chat with no conversation yet sends just the request.
+                The transcript keeps only the user's words. A first turn there that ends stopped or
+                failed before any answer, or whose session goes away, sends the handover again with
+                the next prompt; a restart before the first prompt starts the new provider afresh.
+                The sessions a chat left stay its own: provider history neither imports them as
+                chats nor reads them in again. At a plan limit, other signed-in providers are
+                offered beside other accounts (Switch to Claude Code); choosing one sets the chat up
+                to switch with the failed request in the composer and sends nothing. A model on
+                another provider comes back at the effort it was last used with (in a chat on Opus
+                at xhigh, GPT-5.6 Sol comes back at its last high); another model or account of the
+                same provider keeps the current effort</span
               ></label
             >
           </li>
@@ -1664,17 +1675,17 @@
                 >Selected files, drag/drop, and immediate Ctrl/Command+V image, PDF, video, and
                 ordinary file attachments gated by declared source capability (pixels, image files
                 the agent opens, and per-model image input); Codex, Claude Code, Grok, OpenCode
-                (file parts) and Cursor (--image) receive images as pixels, Antigravity gets them as
-                files its viewer opens, and Pi has none yet; raster images and videos get
-                lightweight composer previews, sent image previews above their message, and an
-                app-native full-window viewer that opens without a reveal delay or photo size
-                animation; desktop image previews and browser images offer a native Copy Image
-                context menu; links offer a native Open, separator, and Copy Link menu; selected
-                images reach ACP image blocks when the agent advertises image prompts and resource
-                links otherwise, so Grok's MCP mode no longer accepts then fails an image;
-                attachments can send without typed text and name a new session from their filenames,
-                while rejected sends restore the original draft and attachment set; in the web build
-                a drop or a paste says by name that it needs the desktop app</span
+                (file parts), Antigravity (ACP image blocks) and Cursor (--image) receive images as
+                pixels, and Pi has none yet; raster images and videos get lightweight composer
+                previews, sent image previews above their message, and an app-native full-window
+                viewer that opens without a reveal delay or photo size animation; desktop image
+                previews and browser images offer a native Copy Image context menu; links offer a
+                native Open, separator, and Copy Link menu; selected images reach ACP image blocks
+                when the agent advertises image prompts and resource links otherwise, so Grok's MCP
+                mode no longer accepts then fails an image; attachments can send without typed text
+                and name a new session from their filenames, while rejected sends restore the
+                original draft and attachment set; in the web build a drop or a paste says by name
+                that it needs the desktop app</span
               ></label
             >
           </li>
@@ -1738,30 +1749,33 @@
                   incremental parser; while a reply streams, a table shows each row once its line is
                   complete, a link appears once it closes, task lists show their boxes and file
                   names get their reference box; a screenshot a reply shows by its path on the
-                  computer loads through the server; full Markdown and syntax highlighting run from
-                  the exact source at completion; formulas written as \( \), \[ \], $x$ or $$ $$
-                  render with KaTeX from bundled fonts, while prices such as "$5 and $10" and code
-                  stay text; patched Mermaid and DOMPurify releases leave the production dependency
-                  audit clear; assistant prose uses denser type and spacing without changing
-                  prompts, headings, or code; renderer and worker share curated grammars, with
-                  plain-text fallback for other languages; replies use the full transcript width; a
-                  completing rich reply keeps its live rendering until the rich renderer has loaded
-                  and then swaps in one commit, so it never collapses into plain paragraphs; code
-                  blocks render at their real height in the frame they mount, without Streamdown's
-                  200 px placeholder, so rows below no longer jump; reply times come from one shared
-                  formatter; streamed text is laid out as it arrives and revealed a character at a
-                  time by one animation-frame clock on the CSS Custom Highlight API, about 100-180
-                  ms behind the provider, with a 3-step fading edge over the last ~12 characters
-                  (never wider than 18), replacing only the highlight ranges that moved; code chips,
-                  file reference icons and list bullets appear with their first character, and
-                  tables and code blocks show their structure first; a live table appears with its
-                  first row, so the header never lays out alone; numbered and nested lists, rules
-                  and code lines stream with their final layout; while a rich reply streams, its
-                  finished Markdown renders ahead, hidden, from its closed blocks every 300 ms, and
-                  a finished reply drains its reveal and then shows that render in place with code
-                  already highlighted, so it does not move or freeze at completion (under reduced
-                  motion the swap renders in a background render); reduced motion, a hidden window
-                  or a missing Highlight API show text as it lands</span
+                  computer loads through the server; a reply's picture is a framed preview of at
+                  most 560 × 420 px that opens in the media viewer (a linked one follows its link),
+                  and pictures in a row sit two to a line; full Markdown and syntax highlighting run
+                  from the exact source at completion; formulas written as \( \), \[ \], $x$ or $$
+                  $$ render with KaTeX from bundled fonts, while prices such as "$5 and $10" and
+                  code stay text; patched Mermaid and DOMPurify releases leave the production
+                  dependency audit clear; assistant prose uses denser type and spacing without
+                  changing prompts, headings, or code; renderer and worker share curated grammars,
+                  with plain-text fallback for other languages; replies use the full transcript
+                  width; a completing rich reply keeps its live rendering until the rich renderer
+                  has loaded and then swaps in one commit, so it never collapses into plain
+                  paragraphs; code blocks render at their real height in the frame they mount,
+                  without Streamdown's 200 px placeholder, so rows below no longer jump; reply times
+                  come from one shared formatter; streamed text is laid out as it arrives and
+                  revealed a character at a time by one animation-frame clock on the CSS Custom
+                  Highlight API, about 100-180 ms behind the provider, with a 3-step fading edge
+                  over the last ~12 characters (never wider than 18), replacing only the highlight
+                  ranges that moved; code chips, file reference icons and list bullets appear with
+                  their first character, and tables and code blocks show their structure first; a
+                  live table appears with its first row, so the header never lays out alone;
+                  numbered and nested lists, rules and code lines stream with their final layout;
+                  while a rich reply streams, its finished Markdown renders ahead, hidden, from its
+                  closed blocks every 300 ms, and a finished reply drains its reveal and then shows
+                  that render in place with code already highlighted, so it does not move or freeze
+                  at completion (under reduced motion the swap renders in a background render);
+                  reduced motion, a hidden window or a missing Highlight API show text as it
+                  lands</span
                 ></span
               ></label
             >
@@ -1933,10 +1947,9 @@
                   transcript pauses it; only an upward move, upward wheel or scroll key leaves
                   follow, and a downward scroll within 56 px of the end, or a gesture that asked for
                   the end, follows again; Jump to latest shows only beyond 160 px from the end,
-                  hides below 96 px, fades in after 120 ms and decelerates into the end; a turn sent
-                  from the end pins its prompt 24 px below the top, the answer fills the screen
-                  without scrolling and the follow then glides after it, blank room stays below a
-                  short answer until the next message, and a send from far up lands at once</span
+                  hides below 96 px, fades in after 120 ms and decelerates into the end; a new turn
+                  follows the natural end of the content with no blank room below it, short chats do
+                  not scroll into empty space, and a send from far up lands at once</span
                 ></span
               ></label
             >
@@ -2045,7 +2058,8 @@
                   (workspace.push: same-named branch, sets the upstream). Create pull request: title
                   and body from the last commit, a Draft toggle, into the default branch
                   (pullRequests.create through gh, base always set, body on stdin), then a PR chip
-                  in the Review toolbar</span
+                  in the Review toolbar (pullRequests.forCheckout, keeping the branch, upstream and
+                  ahead count when GitHub cannot be asked or the remote is another host)</span
                 ></span
               ></label
             >
@@ -2358,19 +2372,6 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Pull request chip in the chat header
-                <span class="d"
-                  >the chat checkout's pull request (number, Open, Draft, Merged or Closed, checks)
-                  opens it in Pull requests (pullRequests.forCheckout); the lookup keeps the branch,
-                  upstream and ahead count when GitHub cannot be asked or the remote is another
-                  host</span
-                ></span
-              ></label
-            >
-          </li>
-          <li>
-            <label
-              ><input type="checkbox" /><span
                 >Persistent per-session and per-day usage accounting
                 <span class="d"
                   >provider-neutral server-owned totals feed the live session and today summaries;
@@ -2463,8 +2464,8 @@
               ><input type="checkbox" /><span
                 >Resizable bottom and right tool panels
                 <span class="d"
-                  >compact 2-by-2-plus-one picker for Review, Terminal, Browser, Files, and
-                  Temporary chat that stacks into one column in a narrow right panel. Each panel has
+                  >compact picker for Review, Terminal, Browser, Files, Simulator, Temporary chat,
+                  and Agents that stacks into one column in a narrow right panel. Each panel has
                   independent tool tabs, a + menu, and an upper-right X; the right panel's X hides
                   the panel and keeps every tab, Browser page and running terminal for the next
                   open, while the bottom X still closes its tabs, and below 900 px the right panel
@@ -2527,6 +2528,26 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Interactive iOS Simulator &amp; Android Emulator panel with opt-in agent control
+                <span class="d"
+                  >on-demand setup for pinned expo-device-hub and optional agent-device in the right
+                  workspace panel and Settings › Simulator; discovers, creates, boots, and removes
+                  both iOS Simulators and Android Emulators directly inside the app (including
+                  installing/removing Android SDK Command-line Tools and system images); streams
+                  interactive WebCodecs H.264 (AVCC with MJPEG fallback on iOS, SEMU on Android) and
+                  touch/keyboard input through a ticketed loopback proxy with floating top controls
+                  and an unclipped stage, hardware buttons, appearance, text size, orientation,
+                  screenshot capture, and a tools drawer backed by typed simctl/adb actions, plus
+                  per-thread loopback MCP tools (device_list, device_open, device_screenshot,
+                  device_close) and a bound agent-device CLI launcher that auto-opens the Simulator
+                  tab when an agent opens a device</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Ephemeral Temporary chat seeded from the active conversation
                 <span class="d"
                   >normal Thread presentation and matching composer without duplicate parent-status
@@ -2546,12 +2567,14 @@
               ><input type="checkbox" /><span
                 >Start subagents on another provider
                 <span class="d"
-                  >a chat on Claude Code, Codex or OpenCode gets TasteCode's agent tools from a
-                  local MCP endpoint (127.0.0.1, a token per chat) and can start subagents on other
-                  providers and wait for them; a subagent starts like a Side chat, in the chat's
-                  checkout at its access level with the project's MCP servers, and only one level
-                  deep (Side chats and subagents get no agent tools); Grok chats do not get them; a
-                  subagent's events stay out of the chat's stream</span
+                  >a chat on any active provider (Claude Code, Codex, OpenCode, Antigravity, Grok,
+                  Cursor, Pi, or ACP) gets TasteCode's agent tools from a local MCP endpoint
+                  (127.0.0.1, a token per chat — direct HTTP, shared stdio-to-HTTP bridge for
+                  stdio-only ACP and Cursor --plugin-dir, or Pi's -e RPC extension) and can start
+                  subagents on other providers and wait for them; a subagent starts like a Side
+                  chat, in the chat's checkout at its access level with the project's MCP servers,
+                  and only one level deep (Side chats, ephemeral chats and subagents get no agent
+                  tools); a subagent's events stay out of the chat's stream</span
                 ></span
               ></label
             >
@@ -2646,12 +2669,15 @@
                   and indent under its folder mark with no guide line, an empty project's No chats
                   starts under its name, and pinned chats keep the outer gutter; one active pill
                   slides to the newly selected chat in 220 ms (it jumps under reduced motion); a
-                  project lists its first 5 chats, plus every later chat that is starting, working,
-                  needs the user, is unread or is open, each at its own place, and "Show N more"
-                  counts the chats still folded (no toggle when none is); the larger project add
-                  action stays clear of the scrollbar; drag-folding moves the intact rail and grid
-                  closed together, even before pointer release; Enter or Escape in an inline rename
-                  returns focus to the row without opening it</span
+                  project lists 5 chats: every chat that is starting, working, needs the user, is
+                  unread or is open, all of them even past 5, then the first quiet chats in the rows
+                  left over, each at its own place; "Show more" lists 15 the same way, a second
+                  "Show more" lists every chat and "Show less" folds back (no toggle when nothing is
+                  folded); a long list scrolls with the rail, never in a scroll box of its own, and
+                  mounts only the rows near the view; the larger project add action stays clear of
+                  the scrollbar; drag-folding moves the intact rail and grid closed together, even
+                  before pointer release; Enter or Escape in an inline rename returns focus to the
+                  row without opening it</span
                 ></span
               ></label
             >
@@ -2660,6 +2686,25 @@
             <label
               ><input type="checkbox" /><span
                 >Pin projects and pin sessions, pinned float to the top</span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Chats without a project
+                <span class="d"
+                  >the new-chat project picker ends with No project ("Gets a folder of its own"),
+                  and the palette offers New thread without a project; the first message asks the
+                  server (projects.createChatFolder) for an empty folder named after the local date
+                  and two random words, ~/.tastecode/threads/2026-11-01-amber-heron (under
+                  HARNESS_CONFIG_DIR when set), registers it as a project and starts the chat there,
+                  never isolated and without a branch switch; Classic lists these chats under Chats
+                  between Pinned and Projects, grouped like a project's chats and newest first, with
+                  a + for another; their folders stay out of Projects, the picker and the Inbox
+                  project filter; New chat from such a chat starts another one. Not yet on the
+                  phone, which still lists each folder as a project</span
+                ></span
               ></label
             >
           </li>
@@ -2722,9 +2767,11 @@
                 chosen order restored on reload; undragged projects stay newest first, and chats
                 imported later from another provider slot in by date
                 <span class="d"
-                  >in Classic a chat keeps its place when it starts, waits, finishes or is read;
-                  only a new chat (on top), a pin, a drag or archiving moves one, and a drop lands
-                  exactly where it was dropped</span
+                  >in Classic a project lists its chats by group: done and unread first, then the
+                  ones that need you, then working or queued, then read and idle, each group in the
+                  saved order; a chat whose turn ends goes to the top of the saved order, kept after
+                  a refresh, and an open chat that was done stays with the done chats until another
+                  opens; a drop lands exactly where it was dropped</span
                 ></span
               ></label
             >
@@ -2916,24 +2963,25 @@
                 >Custom keybinds with hints rendered in the UI
                 <span class="d"
                   >22 app, chat, project, and workspace actions; searchable editor where each action
-                  is wired to its shortcut by a dotted leader that runs while recording, turns red
-                  on a conflict and draws in when keys land, live modifier feedback while recording,
-                  conflict checks that can move a taken shortcut, per-action restore and clear,
-                  automatic persistence, reset of every default, and safe keyboard ownership for
-                  Settings and modal dialogs; the always-available top-row Options menu exposes
-                  common sidebar, terminal, workspace, chat, search, pull request, and settings
-                  actions, while the desktop File, View, Chat, Workspace, Window, and Help menus
-                  mirror the same actions and current custom accelerators. Cmd+1–9 on macOS and
-                  Ctrl+1–9 on Windows/Linux open the nine newest sessions in the first sidebar
-                  project. Cmd/Option bindings use Ctrl/Alt on Windows and Linux, with readable key
-                  labels and portable recorded Option keys. On macOS only Command is the primary
-                  modifier, so Ctrl+letter stays a text-field motion and the recorder refuses Ctrl.
-                  Direct workspace tool shortcuts work before and after the panel opens and respect
-                  modal keyboard ownership. The recorder refuses those, the number keys, find, turn
-                  navigation and the debug chord. The page has the Settings v1 header with a
-                  description and Restore defaults; groups are sections, rows sit on the shared
-                  settings leader with tones for not set, recording and refused, search is the
-                  settings text field with Clear, and no matches shows one empty line</span
+                  is one line of its section's card with its keys as a chip at the far end; a dashed
+                  line runs from the name to the keys while recording, turns red on a conflict and
+                  draws in once when keys land, live modifier feedback while recording, conflict
+                  checks that can move a taken shortcut, per-action restore and clear, automatic
+                  persistence, reset of every default, and safe keyboard ownership for Settings and
+                  modal dialogs; the always-available top-row Options menu exposes common sidebar,
+                  terminal, workspace, chat, search, pull request, and settings actions, while the
+                  desktop File, View, Chat, Workspace, Window, and Help menus mirror the same
+                  actions and current custom accelerators. Cmd+1–9 on macOS and Ctrl+1–9 on
+                  Windows/Linux open the nine newest sessions in the first sidebar project.
+                  Cmd/Option bindings use Ctrl/Alt on Windows and Linux, with readable key labels
+                  and portable recorded Option keys. On macOS only Command is the primary modifier,
+                  so Ctrl+letter stays a text-field motion and the recorder refuses Ctrl. Direct
+                  workspace tool shortcuts work before and after the panel opens and respect modal
+                  keyboard ownership. The recorder refuses those, the number keys, find, turn
+                  navigation and the debug chord. The page opens on its title with Restore defaults
+                  on the title's line and a description under it; groups are sections, rows are the
+                  shared settings rows with tones for not set, recording and refused, search is the
+                  settings text field with Clear, and no matches shows one empty card</span
                 ></span
               ></label
             >
@@ -2984,19 +3032,18 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >MCP servers page in the Settings v1 layout
+                >MCP servers page in the Settings layout
                 <span class="d"
                   >title MCP servers, like its nav label, with &lt;provider&gt; · &lt;project&gt; as
                   the description; the provider picker, Hide server by ID and Add server are page
-                  actions that wrap under the description in a narrow pane; a provider that cannot
-                  list its own servers shows an info notice (Servers from &lt;provider&gt;'s own
-                  settings are loaded in chats but can't be listed here.); errors are the shared
-                  notice with Retry and nothing added is a plain empty line; each server is an
-                  entity row (name along the leader to its state, the failure reason under it, tools
-                  behind a disclosure, switch, Edit and Remove at the far edge), read-only rows run
-                  to the column edge, and inherited servers sit in a From &lt;provider&gt; settings
-                  section; the editor is the shared form card, and the session note shows once a
-                  server or change exists</span
+                  actions on the title's line; a provider that cannot list its own servers shows an
+                  info notice (Servers from &lt;provider&gt;'s own settings are loaded in chats but
+                  can't be listed here.); errors are the shared notice with Retry and nothing added
+                  is one empty card; each server is an entity row (its state at the far end of its
+                  name's line, the failure reason under it, tools behind a disclosure, switch, Edit
+                  and a … actions menu at the far edge), the rows join into one card, and inherited
+                  servers sit in a From &lt;provider&gt; settings section; the editor is the shared
+                  form card, and the session note shows once a server or change exists</span
                 ></span
               ></label
             >
@@ -3009,6 +3056,32 @@
                   >pending until the matching completion event; a provider TasteCode cannot start
                   MCP sign-in for shows no Sign in button but a line saying to sign in through that
                   provider, and the @ menu says Sign in outside TasteCode</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Per-server MCP actions: sign in again, reconnect, sign out, remove
+                <span class="d"
+                  >each server's … menu (labelled &lt;server&gt; actions) lists only what its
+                  provider declares (signOut, reconnect, removeInherited, startOAuth); Sign in stays
+                  a button while a server waits for one. Claude Code: sign in again clears the
+                  stored sign-in first and counts only the new connection, through an open chat or,
+                  without one, a prompt-less Claude process that ends with the sign-in (10-minute
+                  limit); sign out through the open chat or claude mcp logout; reconnect restarts
+                  the connection in the project's open chats; Remove runs claude mcp remove for
+                  user/project/local servers, adds plugin servers to deniedMcpServers in Claude
+                  Code's settings.json, and is absent for claude.ai connectors and managed ones;
+                  unconfigured HTTP/SSE servers with no URL do not offer OAuth sign-in or sign-out,
+                  and a claude.ai connector cannot be signed in from TasteCode. Codex: sign in again
+                  through its app-server, sign out with codex mcp logout, remove with codex mcp
+                  remove (only servers in the user's own config.toml; others answer Codex's own
+                  reason), no reconnect. Removing an inherited server asks first, since it leaves
+                  the provider's settings for every project and outside TasteCode too; after any of
+                  these the list shows Checking &lt;provider&gt; MCP servers… until the provider's
+                  refreshed answer arrives. Grok and OpenCode offer none of these yet</span
                 ></span
               ></label
             >
@@ -3035,9 +3108,9 @@
                   place of the old provider-capability status line, and Install from folder as the
                   page action; a provider that cannot list skills gets an info notice, skill load
                   errors share one notice with a line each, and each skill is an entity row with its
-                  switch at the end of the leader; its description and folder path run the full row
-                  width, and a description longer than two lines is clamped there with Show more (or
-                  a click on the text) to open and close it; .agents/skills are listed only for
+                  switch at the far edge; its description and folder path run the full row width,
+                  and a description longer than two lines is clamped there with Show more (or a
+                  click on the text) to open and close it; .agents/skills are listed only for
                   providers whose CLI loads them (Codex), while the others show their own skill
                   inventory or unavailable; Grok and OpenCode list their skills with scope, and
                   their project skills show here</span
@@ -3097,9 +3170,9 @@
                   right until moved. On the desktop, Notifications shows Off, Needs me (the default)
                   and Also finished as the window dimmed behind OS notifications in the sidebar's
                   amber and green dots. Under Inbox a logarithmic settle scale from 1 to 90 days or
-                  never moves the Settled fold in the Inbox picture as it is dragged. The page has
-                  the Settings v1 header; setting names and notes use the row type (13.5/500 and
-                  12.5), settings sit 36 px apart</span
+                  never moves the Settled fold in the Inbox picture as it is dragged. The settings
+                  share one card with a hairline between two of them; setting names and notes use
+                  the row type (13 and 12)</span
                 ></span
               ></label
             >
@@ -3176,19 +3249,45 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Open appearance rows
+                >Code font selector
+                <span class="d"
+                  >Appearance's Text section lets users choose the monospace font for code blocks,
+                  inline code, diffs, and operational output — built-in Geist Mono and System
+                  monospace plus every installed font family, searchable inline with per-font
+                  samples and persisted in localStorage before first paint</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Interface font size selector
+                <span class="d"
+                  >Appearance includes a Text section with a custom pixel Font size control (10–24
+                  px, default 14.5 px, with step buttons, direct typing, and Reset size) saved in
+                  localStorage and applied before first paint by scaling the root type tokens and
+                  rail font size across both light and dark modes</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Appearance rows
                 <span class="d"
                   >Light mode and Dark mode each list independently saved accent, background,
-                  installed font, and sidebar translucency as open rows like the provider roster: no
-                  card or fill, a dotted leader from each name to its value that lights on hover.
-                  Accent and background show a square chip with the preset name (hex for a custom
-                  color) and open a color panel with a saturation square, the hue bar under it, a
-                  hex row typed in place and Pick from screen where the platform has one; the panel
-                  lists no presets, so a named one stays only if saved; the Light mode and Dark mode
-                  sections use the shared Settings v1 rows, and Reset colors is the section's quiet
-                  action once either color changes; font and translucency use the inline select.
-                  Trackpad haptics and font smoothing remain shared macOS controls. Custom
-                  backgrounds choose light or dark text for contrast</span
+                  installed font, and sidebar translucency as one card of rows, each name with its
+                  value at the far edge; the three theme previews share a card of their own, a third
+                  of its width each. Accent and background show a square chip with the preset name
+                  (hex for a custom color) and open a color panel with a saturation square, the hue
+                  bar under it, a hex row typed in place and Pick from screen where the platform has
+                  one; the panel lists no presets, so a named one stays only if saved; the Light
+                  mode and Dark mode sections use the shared Settings rows, and Reset colors is the
+                  section's quiet action once either color changes; font and translucency use the
+                  inline select. Trackpad haptics and font smoothing remain shared macOS controls.
+                  Custom backgrounds choose light or dark text for contrast</span
                 ></span
               ></label
             >
@@ -3377,16 +3476,28 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Settings v1 layout: open leader rows on every tab, cards only for the Usage and
-                Profile dashboards and for forms
+                >Settings layout in the app's own surfaces: the sidebar's rows in the rail, a framed
+                stage, and on every tab one centred column that opens on the page's title over soft
+                cards of rows
                 <span class="d"
-                  >setting rows 13.5/500, entity rows 15/550, sub-rows 12.5/400, with provider names
-                  aligned beside their icons; one 28 px button set (default, primary for form
-                  submit, danger, quiet, square icon), one 30x18 switch on every tab and in the
-                  provider context panel, one 28 px text field (MCP editor, avatar lab), two select
-                  looks (boxed for forms and headers, inline for leader rows), and a segmented
-                  control for the provider context window and the model list's All and None; page
-                  actions wrap inside a narrow column</span
+                  >the rail's rows, heading and search are the sidebar's (14 px, 26 px rows); the
+                  stage has the chat pane's hairline frame and rounded corner; a page is one column
+                  as wide as the new chat's prompt card, opening on its title in the new chat
+                  heading's voice (22/450), with its actions on the title's line and its description
+                  under it; the strip over the page is empty at a page's top, draws its rule once
+                  the page scrolls under it and then shows the title (13.5/550), and holds the way
+                  back of a page opened from another; rows that follow one another join into one
+                  card that is a soft fill with no outline or shadow, parted by a faint rule inset
+                  to the text edge (lists of one-line rows, such as models and shortcuts, have no
+                  rules), under a 12.5 section heading on the cards' text edge; setting rows 13 with
+                  12 notes under the name, entity rows 13/500, sub-rows 13/400 in --text-3; one 26
+                  px button set on a soft fill instead of an outline (default, primary for form
+                  submit in the send button's slab, danger, quiet, square icon), one 30x18 switch on
+                  every tab and in the provider context panel, one 28 px text field (MCP editor,
+                  avatar lab), two select looks (a field for forms, a chip for rows and a page's
+                  title line), and a segmented control for the provider context window and the model
+                  list's All and None; in a narrow window the rail becomes a strip over the
+                  page</span
                 ></span
               ></label
             >
@@ -3402,9 +3513,13 @@
                   compaction no later than 90%, Claude Code 200K or 1M and no later than 93% or Off,
                   Grok 256K); model, effort, and access apply to New chat, context settings apply
                   when a session starts or resumes, and neither changes a running session; Claude
-                  Code's Runtime row picks the Agent SDK or claude -p for every account; the
-                  defaults are settings sub-rows under the provider, with inline selects and a
-                  segmented context window picker</span
+                  Code's Runtime row picks the Agent SDK or claude -p for every account; Model and
+                  Effort each start on Last used and can pin one value independently: a pinned
+                  effort works with a last used model, lists the pinned model's own levels or else
+                  every level the provider's models offer, and lands on the nearest level a model
+                  offers; without a pinned effort the current effort carries over; the Effort row is
+                  absent where no model offers levels; the defaults are settings sub-rows under the
+                  provider, with inline selects and a segmented context window picker</span
                 ></span
               ></label
             >
@@ -3416,18 +3531,17 @@
                 each source; a source with more than 20 models is grouped by creator lab and
                 searchable
                 <span class="d"
-                  >Background work is an open section with inline selects and the shared error
-                  notice; each source is an open section (identity heading, All and None, 30 px
-                  leader rows with the 30x18 switch, hidden models muted) with the shared empty
-                  line; All and None apply as one change; a large source shows how many of its
-                  models the picker shows, a search over name, id and lab, and one collapsed row per
-                  lab with its count and, when open, its own All and None; only open labs and search
-                  hits render rows, and during a search All and None act on the matches; a source
-                  whose model list failed keeps its section with the reason and Retry, and a loading
-                  notice while it is asked again; composer pickers retain full-catalog search;
-                  failed discovery retries after reconnect without blocking an already-valid
-                  catalog; stored custom entries remain usable while creation controls are
-                  parked</span
+                  >Background work is a section with inline selects and the shared error notice;
+                  each source is a section (identity heading, All and None, a card of 34 px rows
+                  with the 30x18 switch, hidden models muted) with the shared empty card; All and
+                  None apply as one change; a large source shows how many of its models the picker
+                  shows, a search over name, id and lab, and one collapsed row per lab with its
+                  count and, when open, its own All and None; only open labs and search hits render
+                  rows, and during a search All and None act on the matches; a source whose model
+                  list failed keeps its section with the reason and Retry, and a loading notice
+                  while it is asked again; composer pickers retain full-catalog search; failed
+                  discovery retries after reconnect without blocking an already-valid catalog;
+                  stored custom entries remain usable while creation controls are parked</span
                 ></span
               ></label
             >
@@ -3523,7 +3637,7 @@
               ><input type="checkbox" /><span
                 >Data: project count and confirmed renderer-preference reset
                 <span class="d"
-                  >Data &amp; privacy, About and Debug use open leader rows; the reset row is titled
+                  >Data &amp; privacy, About and Debug use the shared rows; the reset row is titled
                   Reset app preferences, with a note on what is cleared and what stays, and a Reset…
                   button; Debug is a hidden settings category, toggled with Cmd/Ctrl+Alt+Shift+D and
                   kept unlocked across restarts until toggled off, and offers Force onboarding
@@ -3805,9 +3919,11 @@
                   taskkill failed; a process that exits stops every tree it still owns first (one
                   taskkill run, waited for while the shims are alive, so the CLI behind each shim is
                   reached), and a server that has to be force-stopped at quit is stopped with its
-                  whole tree; a short check (a version or sign-in status) that misses its time limit
-                  is no longer waited for but left to finish by itself, and one still running a
-                  minute later is stopped with a single taskkill run; CLI timeout errors name the
+                  whole tree. Quit hides the window at once while the server stops, so it no longer
+                  shows "Reconnecting". A native full-screen window on macOS stays visible until
+                  exit (#2562). A short check (a version or sign-in status) that misses its time
+                  limit is no longer waited for but left to finish by itself, and one still running
+                  a minute later is stopped with a single taskkill run; CLI timeout errors name the
                   command and the limit; media access requires explicit audio-only details from the
                   owning main renderer and main frame, with malformed, mixed, unknown, camera and
                   subframe requests denied in both Chromium checks and permission requests</span
@@ -4006,6 +4122,18 @@
             <label
               ><input type="checkbox" /><span
                 >Vendor sign-in and setup live in Settings, never a launch gate</span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >The computer stays awake while an agent works
+                <span class="d"
+                  >the screen can still turn off. Chats waiting for your approval or an answer don't
+                  count. TasteCode releases <code>prevent-app-suspension</code> one minute after the
+                  last working chat stops (#2561)</span
+                ></span
               ></label
             >
           </li>

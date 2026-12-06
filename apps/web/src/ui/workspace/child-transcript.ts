@@ -12,6 +12,8 @@ import {
 import type { Transport } from '../../transport.js'
 
 type SequencedEvent = { event: DomainEvent; seq?: number | undefined }
+/** A hidden window draws no frames; an event held for one is drawn after this. */
+const HIDDEN_DRAW_DELAY_MS = 50
 
 export type ChildTranscript = {
   frameStore: ThreadFrameStore
@@ -41,19 +43,26 @@ export function useChildTranscript(transport: Transport, threadId: string): Chil
     let loadingHistory = false
     let held: SequencedEvent[] = []
     let frame: number | undefined
+    let hiddenDraw: ReturnType<typeof setTimeout> | undefined
     let pending: PendingThreadDeltaBatch | undefined
+    /** `thread` holds events the store has not drawn yet. */
+    let owed = false
 
-    const publish = (next: ThreadState) => {
-      thread = next
-      frameStore.publish(next)
-    }
-    const flush = () => {
-      if (frame !== undefined) cancelAnimationFrame(frame)
-      frame = undefined
+    const fold = () => {
       if (!pending || pending.events.length === 0) return
       const deltas = pending.events
       pending = undefined
-      publish(reduceDeltas(thread, deltas))
+      thread = reduceDeltas(thread, deltas)
+    }
+    /** Draws what arrived since the last frame: events and streamed text, in order. */
+    const draw = () => {
+      if (frame !== undefined) cancelAnimationFrame(frame)
+      clearTimeout(hiddenDraw)
+      frame = undefined
+      hiddenDraw = undefined
+      owed = false
+      fold()
+      frameStore.publish(thread)
     }
     const apply = ({ event, seq }: SequencedEvent) => {
       if (seq !== undefined) {
@@ -62,11 +71,17 @@ export function useChildTranscript(transport: Transport, threadId: string): Chil
       }
       if (event.type === 'item.delta') {
         pending = appendThreadDelta(pending, event)
-        frame ??= requestAnimationFrame(flush)
+        frame ??= requestAnimationFrame(draw)
         return
       }
-      flush()
-      publish(reduce(thread, event))
+      // A fleet of sub-agents sends two events a tool step. They are reduced at
+      // once and drawn with the next frame, or soon after in a hidden window,
+      // which draws no frames.
+      fold()
+      thread = reduce(thread, event)
+      owed = true
+      frame ??= requestAnimationFrame(draw)
+      hiddenDraw ??= setTimeout(draw, HIDDEN_DRAW_DELAY_MS)
     }
     const load = () => {
       if (loadingHistory) return
@@ -77,7 +92,7 @@ export function useChildTranscript(transport: Transport, threadId: string): Chil
         .request('thread.history', { threadId, ...(afterSeq > 0 ? { afterSeq } : {}) })
         .then((history) => {
           if (disposed) return
-          flush()
+          fold()
           const from = history.reset ? 0 : afterSeq
           let next = reduceEventLog(from > 0 ? thread : emptyThread, history.events, from)
           for (const entry of history.events) lastSeq = Math.max(lastSeq, entry.seq)
@@ -90,7 +105,8 @@ export function useChildTranscript(transport: Transport, threadId: string): Chil
           for (const entry of arrived) {
             if (entry.seq !== undefined) lastSeq = Math.max(lastSeq, entry.seq)
           }
-          publish(next)
+          thread = next
+          draw()
           setFailure(undefined)
           setLoading(false)
         })
@@ -112,14 +128,20 @@ export function useChildTranscript(transport: Transport, threadId: string): Chil
       if (state === 'open') load()
     })
     const offGap = transport.onSequenceGap(load)
+    // An answer sent after an event must find that event drawn.
+    const offAnswer = transport.beforeAnswer?.(() => {
+      if (owed) draw()
+    })
     setLoading(true)
     load()
     return () => {
       disposed = true
       if (frame !== undefined) cancelAnimationFrame(frame)
+      clearTimeout(hiddenDraw)
       offEvents()
       offState()
       offGap()
+      offAnswer?.()
     }
   }, [attempt, frameStore, threadId, transport])
 

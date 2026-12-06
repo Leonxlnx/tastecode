@@ -2,15 +2,18 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 const css = readFileSync(new URL('./account-limits.css', import.meta.url), 'utf8')
+const cardCss = readFileSync(new URL('./account-card.css', import.meta.url), 'utf8')
 
-function rule(selector: string): string | undefined {
+function rule(selector: string, sheet = css): string | undefined {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return css.match(new RegExp(`(?:^|\\n)${escaped} \\{(?<body>[\\s\\S]*?)\\n\\}`))?.groups?.['body']
+  return sheet.match(new RegExp(`(?:^|\\n)${escaped} \\{(?<body>[\\s\\S]*?)\\n\\}`))?.groups?.[
+    'body'
+  ]
 }
 
 describe('account limits layout', () => {
   it('sets the limits in one soft scrolling well instead of ruled sections', () => {
-    const usage = rule('.account-menu__usage')
+    const usage = rule('.account-menu__usage', cardCss)
     expect(usage).toContain('gap: 14px')
     expect(usage).toContain('font-size: var(--t-xs)')
     expect(usage).toContain('border-radius: var(--r-lg)')
@@ -23,7 +26,9 @@ describe('account limits layout', () => {
     expect(usage).toContain('overflow-y: auto')
     expect(usage).toContain('overscroll-behavior: contain')
     expect(usage).toContain('min-height: 0')
-    expect(rule('.account-menu__usage:focus-visible')).toContain('outline: var(--focus-ring)')
+    expect(rule('.account-menu__usage:focus-visible', cardCss)).toContain(
+      'outline: var(--focus-ring)',
+    )
     // No hard rules between providers or under the list.
     expect(css).not.toMatch(/border-(?:top|bottom): 1px solid/)
     expect(css).not.toContain('.account-menu__source + .account-menu__source')
@@ -101,6 +106,27 @@ describe('account limits layout', () => {
     expect(css).toMatch(
       /\.account-menu__account-line > \.account-menu__chevron,\s*\.account-menu__source \.account-menu__source-chevron \{\s*transition: none;/,
     )
+  })
+
+  it('lines compact rows up on one edge and one set of columns, with no wash or chevron at rest', () => {
+    // The pool is the accounts' total on their edge, not a second raised wash in the well.
+    const pool = rule('.account-menu__pool')
+    expect(pool).toContain('padding-left: 19px')
+    expect(pool).not.toContain('background')
+    // A chevron (12px) and its gap reach the provider name's edge (13px mark, 6px gap).
+    expect(rule('.account-menu__account-line')).toContain('gap: 7px')
+    expect(rule('.account-menu__account-body')).toContain('padding-left: 19px')
+    // Chevrons show on hover, on focus and on an open line only.
+    expect(rule('.account-menu__account-line > .account-menu__chevron')).toContain('opacity: 0')
+    expect(
+      rule(
+        ".account-menu__account-line:is(:hover, :focus-visible, [aria-expanded='true'])\n  > .account-menu__chevron",
+      ),
+    ).toContain('opacity: 1')
+    // "100%" fits the value column, so every bar starts on the same column.
+    expect(rule('.account-menu__account-value')).toContain('min-width: 2.9em')
+    expect(rule('.account-menu__account-value.is-text')).toContain('min-width: calc(2.9em + 38px)')
+    expect(rule('.account-menu__glance')).toContain('gap: 10px')
   })
 
   it('fills every gauge at once when the popup opens, and not at all with reduced motion', () => {

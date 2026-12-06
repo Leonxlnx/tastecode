@@ -87,8 +87,6 @@
 }
 
 .model-selector__menu {
-  --r-popup-item: var(--r-md);
-  --r-popup: var(--r-lg);
   --model-picker-bg: var(--menu-bg);
   --model-picker-title-bg: var(--menu-bg);
   --model-picker-hover-bg: var(--menu-hover);

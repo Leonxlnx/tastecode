@@ -47,6 +47,9 @@ final class RootController: UIViewController {
   private let model = AppModel.shared
   private var current: UIViewController?
   private var shown: Screen?
+  /// Says when the computer is out of reach, over every screen of the chats.
+  private let banner = LinkBanner()
+  private var bannerTop: NSLayoutConstraint!
   /// The window the app is in, which carries the appearance.
   weak var appWindow: UIWindow? {
     didSet { applyAppearance() }
@@ -58,6 +61,14 @@ final class RootController: UIViewController {
     super.viewDidLoad()
     view.backgroundColor = .systemBackground
     view.tintColor = .label
+    banner.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(banner)
+    bannerTop = banner.topAnchor.constraint(equalTo: view.topAnchor)
+    NSLayoutConstraint.activate([
+      bannerTop,
+      banner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+      banner.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -32),
+    ])
     NotificationCenter.default.addObserver(
       self, selector: #selector(defaultsChanged), name: UserDefaults.didChangeNotification, object: nil)
   }
@@ -86,8 +97,23 @@ final class RootController: UIViewController {
     addChild(next)
     next.view.frame = view.bounds
     next.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    view.addSubview(next.view)
+    view.insertSubview(next.view, belowSubview: banner)
     next.didMove(toParent: self)
+  }
+
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    placeBanner()
+  }
+
+  /// Just under the top bar of whatever screen is up, clear of its title and buttons.
+  private func placeBanner() {
+    var top = view.safeAreaInsets.top
+    if let navigation = current as? UINavigationController, !navigation.isNavigationBarHidden {
+      top = max(top, navigation.navigationBar.convert(navigation.navigationBar.bounds, to: view).maxY)
+    }
+    let constant = top + 2
+    if bannerTop.constant != constant { bannerTop.constant = constant }
   }
 
   @objc private func defaultsChanged() {

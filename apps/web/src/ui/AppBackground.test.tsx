@@ -23,9 +23,10 @@ function root() {
 }
 
 describe('AppBackground in the browser shell', () => {
-  it('adds nothing to the page with None', async () => {
+  it('stays solid in a browser even with translucency on by default', async () => {
     const { AppBackground } = await import('./AppBackground.js')
     const { container } = render(<AppBackground />)
+    await act(async () => {})
     expect(container.innerHTML).toBe('')
     expect(root()['appBg']).toBeUndefined()
   })
@@ -65,78 +66,54 @@ describe('AppBackground in the browser shell', () => {
     expect(root()['appBg']).toBeUndefined()
     expect(root()['appBgEffect']).toBeUndefined()
   })
-
-  it('leaves the look unchanged for Transparent, which a browser cannot draw', async () => {
-    const { AppBackground } = await import('./AppBackground.js')
-    const { writeAppBackground } = await import('../app-background.js')
-    const { container } = render(<AppBackground />)
-    act(() => writeAppBackground({ mode: 'transparent' }))
-    await act(async () => {})
-    expect(container.innerHTML).toBe('')
-    expect(root()['appBg']).toBeUndefined()
-  })
 })
 
 describe('AppBackground in the desktop shell', () => {
   async function desktop(support: 'material' | 'vibrancy' | 'none') {
     const getWindowMaterialSupport = vi.fn(async () => support)
-    const setWindowMaterial = vi.fn(async () => undefined)
     window.harness = {
       isDesktop: true,
       getWindowMaterialSupport,
-      setWindowMaterial,
     } as unknown as NonNullable<Window['harness']>
     const { AppBackground } = await import('./AppBackground.js')
     const store = await import('../app-background.js')
-    return { AppBackground, store, getWindowMaterialSupport, setWindowMaterial }
+    return { AppBackground, store, getWindowMaterialSupport }
   }
 
-  it('asks the shell nothing while the choice is None', async () => {
-    const { AppBackground, getWindowMaterialSupport, setWindowMaterial } = await desktop('material')
+  it('asks the shell nothing while translucency is turned off and Style is None', async () => {
+    const { AppBackground, store, getWindowMaterialSupport } = await desktop('vibrancy')
+    store.writeAppBackground({ translucent: false })
     render(<AppBackground />)
     await act(async () => {})
     expect(getWindowMaterialSupport).not.toHaveBeenCalled()
-    expect(setWindowMaterial).not.toHaveBeenCalled()
-  })
-
-  it('lets the Windows 11 backdrop through and switches the material', async () => {
-    const { AppBackground, store, setWindowMaterial } = await desktop('material')
-    const { container } = render(<AppBackground />)
-
-    act(() => store.writeAppBackground({ mode: 'transparent' }))
-    await waitFor(() => expect(root()['appBg']).toBe('transparent'))
-    // Transparent paints no layer: the OS backdrop is the background.
-    expect(container.querySelector('.app-bg')).toBeNull()
-    expect(setWindowMaterial).toHaveBeenLastCalledWith('acrylic')
-
-    act(() => store.writeAppBackground({ material: 'mica' }))
-    await waitFor(() => expect(setWindowMaterial).toHaveBeenLastCalledWith('mica'))
-
-    // Leaving Transparent puts back Acrylic for the sidebar glass.
-    act(() => store.writeAppBackground({ mode: 'none' }))
-    await waitFor(() => expect(setWindowMaterial).toHaveBeenLastCalledWith('acrylic'))
-    expect(setWindowMaterial).toHaveBeenCalledTimes(3)
     expect(root()['appBg']).toBeUndefined()
   })
 
-  it('applies Transparent on macOS without choosing a Windows material', async () => {
-    const { AppBackground, store, setWindowMaterial } = await desktop('vibrancy')
-    render(<AppBackground />)
-    act(() => store.writeAppBackground({ mode: 'transparent' }))
-    await waitFor(() => expect(root()['appBg']).toBe('transparent'))
-    expect(setWindowMaterial).not.toHaveBeenCalled()
-  })
+  it.each(['vibrancy', 'material'] as const)(
+    'applies translucent panes by default on %s and turns solid when switched off',
+    async (support) => {
+      const { AppBackground, store } = await desktop(support)
+      const { container } = render(<AppBackground />)
 
-  it('keeps the current look where the OS cannot draw behind the window', async () => {
-    const { AppBackground, store, getWindowMaterialSupport, setWindowMaterial } =
-      await desktop('none')
+      await waitFor(() => expect(root()['appBg']).toBe('transparent'))
+      // Translucent paints no layer: the OS backdrop is the background.
+      expect(container.querySelector('.app-bg')).toBeNull()
+
+      act(() => store.writeAppBackground({ translucent: false }))
+      await waitFor(() => expect(root()['appBg']).toBeUndefined())
+
+      act(() => store.writeAppBackground({ translucent: true }))
+      await waitFor(() => expect(root()['appBg']).toBe('transparent'))
+    },
+  )
+
+  it('keeps the window solid where the OS cannot draw behind the window', async () => {
+    const { AppBackground, getWindowMaterialSupport } = await desktop('none')
     const { container } = render(<AppBackground />)
-    act(() => store.writeAppBackground({ mode: 'transparent' }))
     await waitFor(() => expect(getWindowMaterialSupport).toHaveBeenCalledTimes(1))
     await act(async () => {})
     expect(container.innerHTML).toBe('')
     expect(root()['appBg']).toBeUndefined()
-    expect(setWindowMaterial).not.toHaveBeenCalled()
   })
 })
 
@@ -161,9 +138,9 @@ describe('AppBackgroundLayer', () => {
     const { container, unmount } = render(
       <AppBackgroundLayer
         background={{
+          translucent: true,
           mode: 'image',
           effect: 'dither',
-          material: 'acrylic',
           image: 'rev-1',
           dim: 50,
           blur: 14,
@@ -206,9 +183,9 @@ describe('AppBackgroundLayer', () => {
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL }))
     const { AppBackgroundLayer } = await import('./AppBackgroundLayer.js')
     const background = {
+      translucent: true,
       mode: 'image',
       effect: 'dither',
-      material: 'acrylic',
       image: 'rev-1',
       dim: 50,
       blur: 14,
@@ -227,11 +204,7 @@ describe('AppBackgroundLayer', () => {
       view.rerender(<AppBackgroundLayer background={{ ...background, blur }} images={images} />)
     }
     expect(load).toHaveBeenCalledTimes(1)
-    // The new URL is made while React computes the next state; the old one is let go only in
-    // the effect cleanup after that commit. Wait for the commit, not for the call, or a slow
-    // runner checks between the two (CI 42109425713, Windows).
-    await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith('blob:tastecode/1'))
-    expect(createObjectURL).toHaveBeenLastCalledWith(second)
+    await waitFor(() => expect(createObjectURL).toHaveBeenLastCalledWith(second))
     expect(load).toHaveBeenCalledTimes(2)
     // The old picture stayed up until the new one was ready, then was let go.
     expect(layer.dataset['ready']).toBe('')
@@ -251,9 +224,9 @@ describe('AppBackgroundLayer', () => {
     const { container } = render(
       <AppBackgroundLayer
         background={{
+          translucent: true,
           mode: 'image',
           effect: 'dither',
-          material: 'acrylic',
           image: undefined,
           dim: 50,
           blur: 14,

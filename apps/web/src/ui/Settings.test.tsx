@@ -6,6 +6,7 @@ import { methods, type Account, type ProviderId, type ResultOf } from '@harness/
 import { customModelChoice, type ModelChoice } from '../model-catalog.js'
 import { MODEL_PICKER_LAYOUT_KEY, writeModelPickerLayout } from '../model-picker-layout.js'
 import { resetInstalls } from '../provider-install.js'
+import { providerAccountsStore } from '../provider-accounts-state.js'
 import { providerUpdatesStore } from '../provider-updates.js'
 import { SIMULATED_CHECK_MS, stopAppUpdateSimulation } from '../app-update-simulation.js'
 import {
@@ -85,8 +86,8 @@ function renderSettings(
       themePreference="system"
       onThemePreferenceChange={() => {}}
       appearancePreferences={{
-        light: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
-        dark: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
+        light: { font: 'geist', accent: 'neutral', backdrop: 'default' },
+        dark: { font: 'geist', accent: 'neutral', backdrop: 'default' },
       }}
       onAppearancePreferenceChange={() => {}}
       showMacOSFontSmoothing={false}
@@ -180,6 +181,28 @@ describe('settings viewport layout', () => {
     expect(main.scrollTop).toBe(0)
   })
 
+  it('fills the strip over a page in as the page scrolls under it, and empties it for the next page', () => {
+    const { container } = renderSettings({ initialSection: 'keybinds' })
+    const main = container.querySelector<HTMLElement>('.settings__main')!
+    const head = container.querySelector<HTMLElement>('.settings__head')!
+    expect(head.hasAttribute('data-scrolled')).toBe(false)
+
+    // Its rule first, then the title's copy once the page's own title is gone.
+    main.scrollTop = 20
+    fireEvent.scroll(main)
+    expect(head.hasAttribute('data-scrolled')).toBe(true)
+    expect(head.hasAttribute('data-titled')).toBe(false)
+    main.scrollTop = 80
+    fireEvent.scroll(main)
+    expect(head.hasAttribute('data-titled')).toBe(true)
+
+    // Another tab opens at its top with the strip empty, before any scroll event.
+    const categories = screen.getByRole('navigation', { name: 'Settings categories' })
+    fireEvent.click(within(categories).getByRole('button', { name: 'Appearance' }))
+    expect(head.hasAttribute('data-scrolled')).toBe(false)
+    expect(head.hasAttribute('data-titled')).toBe(false)
+  })
+
   it('leaves the scroller of a freshly opened page alone, so opening forces no layout', () => {
     let owner: object | null = HTMLElement.prototype
     while (owner && !Object.getOwnPropertyDescriptor(owner, 'scrollTop')) {
@@ -238,10 +261,10 @@ describe('settings viewport layout', () => {
       within(details)
         .getAllByRole('combobox')
         .map((control) => control.getAttribute('aria-label')),
-    ).toEqual(['Interface font', 'Sidebar translucency'])
+    ).toEqual(['Interface font'])
     const accent = within(details).getByRole('button', { name: 'Accent palette: #4C9DFF' })
     expect(accent.textContent).toBe('Neutral')
-    expect(within(details).getByRole('button', { name: 'Background: #0F0F0F' })).toBeTruthy()
+    expect(within(details).getByRole('button', { name: 'Background: #151515' })).toBeTruthy()
     expect(within(details).queryByRole('button', { name: 'Reset colors' })).toBeNull()
   })
 
@@ -250,8 +273,8 @@ describe('settings viewport layout', () => {
     renderSettings({
       overrides: {
         appearancePreferences: {
-          light: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
-          dark: { font: 'geist', accent: 'rose', backdrop: '#1B1A17', glass: 0 },
+          light: { font: 'geist', accent: 'neutral', backdrop: 'default' },
+          dark: { font: 'geist', accent: 'rose', backdrop: '#1B1A17' },
         },
         onAppearancePreferenceChange,
       },
@@ -271,6 +294,55 @@ describe('settings viewport layout', () => {
       accent: 'neutral',
       backdrop: 'default',
     })
+  })
+
+  it('lets the user enter or step a custom pixel font size in Appearance', () => {
+    const onFontSizePreferenceChange = vi.fn()
+    const { rerenderSettings } = renderSettings({
+      overrides: {
+        fontSizePreference: 14.5,
+        onFontSizePreferenceChange,
+      },
+    })
+
+    const input = screen.getByRole('textbox', { name: 'Font size in pixels' }) as HTMLInputElement
+    expect(input.value).toBe('14.5')
+    expect(screen.queryByRole('button', { name: 'Reset size' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Increase font size' }))
+    expect(onFontSizePreferenceChange).toHaveBeenLastCalledWith(15)
+
+    // Typing an intermediate digit below the minimum does not snap before the full number is typed.
+    fireEvent.change(input, { target: { value: '1' } })
+    expect(input.value).toBe('1')
+    expect(onFontSizePreferenceChange).toHaveBeenCalledTimes(1)
+
+    fireEvent.change(input, { target: { value: '18' } })
+    expect(onFontSizePreferenceChange).toHaveBeenLastCalledWith(18)
+
+    rerenderSettings({ fontSizePreference: 18, onFontSizePreferenceChange })
+    fireEvent.click(screen.getByRole('button', { name: 'Reset size' }))
+    expect(onFontSizePreferenceChange).toHaveBeenLastCalledWith(14.5)
+  })
+
+  it('lets the user choose a code font in Appearance', () => {
+    const onCodeFontPreferenceChange = vi.fn()
+    renderSettings({
+      overrides: {
+        codeFontPreference: 'geist-mono',
+        onCodeFontPreferenceChange,
+      },
+    })
+
+    const selector = screen.getByRole('combobox', { name: 'Code font' })
+    expect(selector.textContent).toContain('Geist Mono')
+    fireEvent.click(selector)
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Geist Mono',
+      'System monospace',
+    ])
+    fireEvent.click(screen.getByRole('option', { name: 'System monospace' }))
+    expect(onCodeFontPreferenceChange).toHaveBeenCalledWith('system-mono')
   })
 
   it('lets the terminal shortcut target the bottom panel', () => {
@@ -303,6 +375,11 @@ describe('settings panel names', () => {
 
     const heading = screen.getByRole('heading', { level: 1, name: title })
     expect(screen.getByRole('region', { name: title }).contains(heading)).toBe(true)
+    // The strip over the page carries a copy for once the title has scrolled
+    // away; it is hidden from assistive technology, which has the heading.
+    const copy = document.querySelector('.settings__head > .set-page__bar-title')!
+    expect(copy.textContent).toBe(title)
+    expect(copy.getAttribute('aria-hidden')).toBe('true')
     // The category that opened the panel carries the same name.
     const categories = screen.getByRole('navigation', { name: 'Settings categories' })
     const current = within(categories).getByRole('button', { current: 'page' })
@@ -325,6 +402,7 @@ describe('phone access in settings', () => {
   }
 
   it('shows Phone once the server says this build offers it, and hides it until then', async () => {
+    await import('./PhoneSettings.js')
     let answer: (status: typeof phoneStatus & { available?: boolean }) => void = () => {}
     const transport = new TestTransport((method) => {
       if (method !== 'phone.status') return new Promise(() => {})
@@ -670,7 +748,7 @@ describe('settings dialog keyboard behavior', () => {
     renderSettings({ onClose })
     const nestedControl = within(screen.getByRole('region', { name: 'Dark mode' })).getByRole(
       'combobox',
-      { name: 'Sidebar translucency' },
+      { name: 'Interface font' },
     )
     nestedControl.addEventListener('keydown', (event) => event.preventDefault())
 
@@ -816,6 +894,67 @@ describe('model sources that failed to load', () => {
     expect(titles()).toEqual(['Codex', 'Cursor'])
     expect(screen.getByRole('switch', { name: 'Include Composer 2 in model picker' })).toBeTruthy()
     expect(sourceList().querySelector('.set-notice')).toBeNull()
+  })
+
+  it("names the account whose models could not be listed, beside its provider's other account", async () => {
+    const transport = new TestTransport((method) => {
+      if (method === 'accounts.list') {
+        return {
+          accounts: [
+            {
+              id: 'default',
+              provider: 'claude-code',
+              label: 'Personal',
+              managed: false,
+              createdAt: 1,
+            },
+            {
+              id: 'work',
+              provider: 'claude-code',
+              label: 'Work',
+              home: '/accounts/work',
+              managed: false,
+              createdAt: 1,
+              plan: 'Max',
+            },
+          ],
+          active: {},
+        }
+      }
+      return undefined
+    })
+    const release = providerAccountsStore(transport).retain()
+    await waitFor(() => expect(providerAccountsStore(transport).snapshot().phase).toBe('ready'))
+    renderSettings({
+      initialSection: 'models',
+      transport,
+      overrides: {
+        providerStatuses: [installedProvider('claude-code', 'Claude Code')],
+        models: [
+          {
+            key: 'claude-code:opus',
+            provider: 'claude-code',
+            sourceName: 'Claude Code · Personal',
+            mark: 'anthropic',
+            model: {
+              id: 'opus',
+              displayName: 'Opus',
+              isDefault: true,
+              reasoningEfforts: [],
+              serviceTiers: [],
+            },
+          },
+        ],
+        modelErrors: {
+          'claude-code@work': { id: 'models:work', message: 'Could not load the Work models.' },
+        },
+      },
+    })
+    const work = screen.getByRole('region', { name: 'Claude Code · Work' })
+    expect(noticeText(within(work).getByRole('alert'))).toBe('Could not load the Work models.')
+    expect(within(work).getByRole('button', { name: 'Retry' })).toBeTruthy()
+    expect(screen.getByRole('switch', { name: 'Include Opus in model picker' })).toBeTruthy()
+    release()
   })
 
   it('lists failed sources instead of the empty line when nothing loaded', () => {
@@ -1665,8 +1804,8 @@ describe('model settings', () => {
         themePreference="system"
         onThemePreferenceChange={() => {}}
         appearancePreferences={{
-          light: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
-          dark: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
+          light: { font: 'geist', accent: 'neutral', backdrop: 'default' },
+          dark: { font: 'geist', accent: 'neutral', backdrop: 'default' },
         }}
         onAppearancePreferenceChange={() => {}}
         showMacOSFontSmoothing={false}
@@ -1830,8 +1969,8 @@ describe('model settings', () => {
         themePreference="system"
         onThemePreferenceChange={() => {}}
         appearancePreferences={{
-          light: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
-          dark: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
+          light: { font: 'geist', accent: 'neutral', backdrop: 'default' },
+          dark: { font: 'geist', accent: 'neutral', backdrop: 'default' },
         }}
         onAppearancePreferenceChange={() => {}}
         showMacOSFontSmoothing={false}
@@ -1894,8 +2033,8 @@ describe('model settings', () => {
         themePreference="system"
         onThemePreferenceChange={() => {}}
         appearancePreferences={{
-          light: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
-          dark: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
+          light: { font: 'geist', accent: 'neutral', backdrop: 'default' },
+          dark: { font: 'geist', accent: 'neutral', backdrop: 'default' },
         }}
         onAppearancePreferenceChange={() => {}}
         showMacOSFontSmoothing={false}
@@ -2107,8 +2246,8 @@ describe('provider settings', () => {
         themePreference="system"
         onThemePreferenceChange={() => {}}
         appearancePreferences={{
-          light: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
-          dark: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
+          light: { font: 'geist', accent: 'neutral', backdrop: 'default' },
+          dark: { font: 'geist', accent: 'neutral', backdrop: 'default' },
         }}
         onAppearancePreferenceChange={() => {}}
         showMacOSFontSmoothing={false}
@@ -2228,8 +2367,8 @@ describe('provider settings', () => {
         themePreference="system"
         onThemePreferenceChange={() => {}}
         appearancePreferences={{
-          light: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
-          dark: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
+          light: { font: 'geist', accent: 'neutral', backdrop: 'default' },
+          dark: { font: 'geist', accent: 'neutral', backdrop: 'default' },
         }}
         onAppearancePreferenceChange={() => {}}
         showMacOSFontSmoothing={false}
@@ -2387,8 +2526,8 @@ describe('provider settings', () => {
         themePreference="system"
         onThemePreferenceChange={() => {}}
         appearancePreferences={{
-          light: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
-          dark: { font: 'geist', accent: 'neutral', backdrop: 'default', glass: 0 },
+          light: { font: 'geist', accent: 'neutral', backdrop: 'default' },
+          dark: { font: 'geist', accent: 'neutral', backdrop: 'default' },
         }}
         onAppearancePreferenceChange={() => {}}
         showMacOSFontSmoothing={false}
@@ -3023,9 +3162,9 @@ describe('provider roster', () => {
       },
     })
     expect(screen.getByRole('heading', { name: 'Add providers' })).toBeTruthy()
-    // Its way back sits in the content's top-left corner.
+    // Its way back sits in the strip over the page, in the content's top-left corner.
     const back = screen.getByRole('button', { name: 'Back to Providers' })
-    expect(back.closest('.settings__back-slot')).toBeTruthy()
+    expect(back.parentElement?.className).toBe('settings__head')
     fireEvent.click(back)
     expect(screen.getByRole('heading', { name: 'Providers' })).toBeTruthy()
 
@@ -3215,6 +3354,95 @@ describe('provider roster', () => {
     fireEvent.click(within(max).getByRole('button', { name: /^Codex · Max default access/ }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: /^Ask first/ }))
     expect(onAccessChange).toHaveBeenCalledWith('codex@work-1a2b3c', 'ask')
+  })
+
+  it('gives every Claude Code account a runtime row of its own', async () => {
+    const claude: ProviderStatus = {
+      id: 'claude-code',
+      displayName: 'Claude Code',
+      installed: true,
+      auth: 'authenticated',
+      capabilities: {
+        steer: false,
+        fork: false,
+        interrupt: false,
+        reasoningItems: false,
+        approvals: false,
+        images: false,
+        multipleAccounts: true,
+        runtimes: [
+          { id: 'sdk', label: 'Agent SDK', description: 'The SDK starts Claude Code' },
+          { id: 'cli', label: 'claude -p', description: 'TasteCode starts claude -p itself' },
+        ],
+      },
+    }
+    const personal = {
+      id: 'personal-1a2b3c',
+      provider: 'claude-code',
+      label: 'Personal',
+      home: '/Users/me/.claude_personal',
+      managed: false,
+      email: 'me@example.com',
+    }
+    const second = { ...personal, id: 'side-4d5e6f', label: 'Side', email: 'side@example.com' }
+    const transport = new TestTransport(async (method, params) => {
+      if (method === 'auth.status') return { signedIn: true, email: 'me@example.com' }
+      if (method === 'providers.updates') return { updates: [], checkedAt: 0 }
+      if (method === 'models.list') return { models: [] }
+      if (method === 'accounts.detect') return { found: [] }
+      if (method === 'providers.contextSettings') return {}
+      if (method === 'providers.accountContextSettings') return { accounts: [] }
+      if (method === 'providers.runtimeSettings') return { 'claude-code': 'cli' }
+      if (method === 'providers.accountRuntimeSettings') return { accounts: [] }
+      if (method === 'providers.updateAccountRuntimeSetting') return { accounts: [params] }
+      if (method === 'accounts.list') {
+        return {
+          accounts: [
+            { id: 'default', provider: 'claude-code', label: 'Team', managed: false },
+            personal,
+            second,
+          ],
+          active: {},
+        }
+      }
+      throw new Error(`unexpected ${method}`)
+    })
+    renderSettings({
+      initialSection: 'providers',
+      transport,
+      overrides: {
+        providerStatuses: [claude],
+        acpAgents: library,
+        providerRoster: ['claude-code'],
+        onProviderRosterChange: vi.fn(),
+        providerDefaults: {
+          pins: {},
+          onPinChange: vi.fn(),
+          access: {},
+          onAccessChange: vi.fn(),
+        },
+      },
+    })
+
+    const runtime = async (name: string) =>
+      (await screen.findByRole('button', {
+        name: new RegExp(`^Claude Code · ${name} runtime: `),
+      })) as HTMLButtonElement
+    await waitFor(async () => expect((await runtime('Team')).textContent).toBe('claude -p'))
+    // Team's choice stays Team's.
+    expect((await runtime('Personal')).textContent).toBe('Agent SDK')
+    expect((await runtime('Side')).textContent).toBe('Agent SDK')
+
+    fireEvent.click(await runtime('Personal'))
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /claude -p/ }))
+    await waitFor(() =>
+      expect(transport.requests).toContainEqual({
+        method: 'providers.updateAccountRuntimeSetting',
+        params: { provider: 'claude-code', accountId: personal.id, runtime: 'cli' },
+      }),
+    )
+    await waitFor(async () => expect((await runtime('Personal')).textContent).toBe('claude -p'))
+    expect((await runtime('Side')).textContent).toBe('Agent SDK')
   })
 
   it('offers Install for an added agent that is not on this machine', () => {

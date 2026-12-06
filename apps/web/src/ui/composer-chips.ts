@@ -37,8 +37,15 @@ export type ComposerChip = {
   commentId?: string
 }
 
+/**
+ * Where a chip sits and what it shows. Without the token, which for a browser
+ * comment is its whole block: the editor and the overlay need the places on
+ * every keystroke, the token only when the prompt goes out.
+ */
+export type ComposerChipPlace = Omit<ComposerChip, 'token'>
+
 export type ComposerChipSegment =
-  { type: 'text'; text: string } | ({ type: 'chip'; mark: string } & ComposerChip)
+  { type: 'text'; text: string } | ({ type: 'chip'; mark: string } & ComposerChipPlace)
 
 const ICON_ROOM = ' '
 const GLUE = '⁠'
@@ -80,31 +87,37 @@ export function hasComposerChips(text: string): boolean {
 }
 
 export function composerChips(text: string): ComposerChip[] {
+  return composerChipPlaces(text).map(withToken)
+}
+
+function composerChipPlaces(text: string): ComposerChipPlace[] {
   if (!hasComposerChips(text)) return []
-  const chips: ComposerChip[] = []
+  const chips: ComposerChipPlace[] = []
   for (const match of text.matchAll(CHIP)) {
     const start = match.index
     const end = start + match[0].length
     const commentId = match[3]
     if (commentId) {
-      const name = match[4]!
-      const comment = browserComment(commentId)
-      // Details lost with the browser's storage: the user's words still go out.
-      const token = comment ? browserCommentBlock(comment) : name
-      chips.push({ kind: 'browser', marker: '', name, token, start, end, commentId })
+      chips.push({ kind: 'browser', marker: '', name: match[4]!, start, end, commentId })
       continue
     }
     const { marker, kind } = MARKS[match[1] as Mark]
-    const name = match[2]!
-    chips.push({ kind, marker, name, token: `${marker}${name}`, start, end })
+    chips.push({ kind, marker, name: match[2]!, start, end })
   }
   return chips
+}
+
+function withToken(chip: ComposerChipPlace): ComposerChip {
+  if (chip.commentId === undefined) return { ...chip, token: `${chip.marker}${chip.name}` }
+  const comment = browserComment(chip.commentId)
+  // Details lost with the browser's storage: the user's words still go out.
+  return { ...chip, token: comment ? browserCommentBlock(comment) : chip.name }
 }
 
 export function composerChipSegments(text: string): ComposerChipSegment[] {
   const segments: ComposerChipSegment[] = []
   let position = 0
-  for (const chip of composerChips(text)) {
+  for (const chip of composerChipPlaces(text)) {
     if (chip.start > position)
       segments.push({ type: 'text', text: text.slice(position, chip.start) })
     // Everything between the opener and the name, which for a comment includes its id.
@@ -157,7 +170,7 @@ function composerChipsAsText(
       wire +=
         segment.kind === 'browser'
           ? (browserComment(segment.commentId!)?.comment ?? segment.name)
-          : segment.token
+          : `${segment.marker}${segment.name}`
       afterToken = true
       afterBlock = false
       continue
@@ -174,7 +187,7 @@ function composerChipsAsText(
 
 /** Screenshots of the comments this draft still holds: a deleted chip takes its image along. */
 export function composerBrowserImages(text: string): string[] {
-  return composerChips(text).flatMap((chip) => {
+  return composerChipPlaces(text).flatMap((chip) => {
     const image = chip.commentId ? browserComment(chip.commentId)?.image : undefined
     return image ? [image] : []
   })
@@ -199,7 +212,8 @@ function closesToken(text: string): boolean {
 
 /** The chip the position falls strictly inside, where no caret belongs. */
 export function composerChipAround(text: string, index: number): ComposerChip | undefined {
-  return composerChips(text).find((chip) => chip.start < index && index < chip.end)
+  const chip = composerChipPlaces(text).find((place) => place.start < index && index < place.end)
+  return chip && withToken(chip)
 }
 
 /** The chip that ends exactly at the position (Backspace) or starts there (Delete). */
@@ -208,9 +222,10 @@ export function composerChipTouching(
   index: number,
   side: 'before' | 'after',
 ): ComposerChip | undefined {
-  return composerChips(text).find((chip) =>
-    side === 'before' ? chip.end === index : chip.start === index,
+  const chip = composerChipPlaces(text).find((place) =>
+    side === 'before' ? place.end === index : place.start === index,
   )
+  return chip && withToken(chip)
 }
 
 /**
@@ -272,7 +287,7 @@ export function composerSelectionOverChips(
 ): [number, number] {
   let from = start
   let to = end
-  for (const chip of composerChips(text)) {
+  for (const chip of composerChipPlaces(text)) {
     if (chip.start < from && from < chip.end) from = chip.start
     if (chip.start < to && to < chip.end) to = chip.end
   }
@@ -317,7 +332,7 @@ export function composerChipFragments(text: string): Array<[start: number, end: 
       else fragments.push([start, end])
     }
   }
-  for (const chip of composerChips(text)) {
+  for (const chip of composerChipPlaces(text)) {
     collect(chip.start)
     position = chip.end
   }
@@ -339,7 +354,7 @@ export function composerChipTokens(text: string): ReadonlySet<string> {
 export function composerTextWithoutPicks(text: string): string {
   let kept = ''
   let position = 0
-  for (const chip of composerChips(text)) {
+  for (const chip of composerChipPlaces(text)) {
     if (chip.kind === 'command' || chip.kind === 'browser') continue
     kept += text.slice(position, chip.start)
     position = text[chip.end] === ' ' ? chip.end + 1 : chip.end

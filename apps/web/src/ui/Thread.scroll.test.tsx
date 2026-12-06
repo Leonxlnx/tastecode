@@ -5,7 +5,6 @@ import type { Item } from '@harness/contracts'
 import { ThreadFrameStore } from '../thread-frame-store.js'
 import { emptyThread, reduceDeltas, type ThreadState } from '../thread-store.js'
 import { mockKeyboardModifierState } from '../test-keyboard.js'
-import { TURN_TOP_GAP } from './scroll-mode.js'
 import { Thread } from './Thread.js'
 
 const layout = vi.hoisted(() => ({
@@ -641,20 +640,7 @@ describe('Thread scroll position', () => {
   })
 
   describe('a new turn', () => {
-    /** The room left below a pinned turn, as written. */
-    const room = (scroller: HTMLElement) =>
-      Number.parseFloat(
-        scroller.querySelector<HTMLElement>('.thread__turn-room')?.style.height ?? '',
-      ) || 0
-
     beforeEach(() => {
-      // The browser's heights: the column holds the content, and the scroll
-      // also reaches through the room below it.
-      vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (
-        this: HTMLElement,
-      ) {
-        return layout.height + room(this)
-      })
       vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
         this: Element,
       ) {
@@ -681,7 +667,8 @@ describe('Thread scroll position', () => {
      * A finished chat open at its end. `send` starts a turn with a 60px
      * prompt and, like the app, asks for the end in the same render.
      */
-    function chat() {
+    function chat(initialHeight = 1_200) {
+      layout.height = initialHeight
       layout.starts = [0, 600]
       let state: ThreadState = { ...emptyThread, items: finished }
       let reveal = 0
@@ -689,7 +676,7 @@ describe('Thread scroll position', () => {
       const threadProps = props(store)
       const view = render(<Thread {...threadProps} threadId="pinned" revealRequest={reveal} />)
       const scroller = view.container.querySelector<HTMLElement>('.thread')!
-      expect(scroller.scrollTop).toBe(1_000)
+      expect(scroller.scrollTop).toBe(Math.max(0, initialHeight - 200))
       now += 1_000
       const publish = (next: ThreadState) => {
         state = next
@@ -697,7 +684,7 @@ describe('Thread scroll position', () => {
       }
       const send = ({ asked = true } = {}) => {
         layout.height += 60
-        layout.starts = [0, 600, 1_200]
+        layout.starts = [0, 600, layout.height - 60]
         state = {
           ...state,
           items: [
@@ -724,7 +711,6 @@ describe('Thread scroll position', () => {
       /** One more streamed line of the answer. */
       const line = () => {
         layout.height += 20
-        layout.starts = [0, 600, 1_200, 1_260]
         const answer: Item = {
           id: 'answer-2',
           turnId: 'turn-2',
@@ -739,73 +725,58 @@ describe('Thread scroll position', () => {
       return { view, scroller, publish, send, line, current: () => state }
     }
 
-    it('glides the prompt up to just below the top and leaves room for the answer', () => {
+    it('glides to the natural end of the new prompt without adding blank room below it', () => {
       const { scroller, send } = chat()
 
       send()
-      // The room below makes the pinned position reachable: 1176 = 1200 - 24.
-      expect(room(scroller)).toBe(1_176 - (1_260 - 200))
+      expect(scroller.querySelector('.thread__turn-room')).toBeNull()
       const tops = settle(scroller)
 
-      expect(scroller.scrollTop).toBe(1_200 - TURN_TOP_GAP)
+      expect(scroller.scrollTop).toBe(1_260 - 200)
       expect(tops.length).toBeGreaterThan(3)
       expect(steps(1_000, tops).every((move) => move >= 0)).toBe(true)
     })
 
-    it('lets the answer fill the screen without moving, then follows it', () => {
-      const { scroller, send, line } = chat()
+    it('never scrolls a short chat into empty space below its messages', () => {
+      const { scroller, send, line } = chat(100)
+
       send()
       settle(scroller)
-      const pinned = scroller.scrollTop
+      expect(scroller.scrollTop).toBe(0)
 
-      // Five lines still fit between the prompt and the bottom edge.
-      for (let lines = 0; lines < 5; lines += 1) {
-        const before = room(scroller)
-        line()
-        expect(room(scroller)).toBe(before - 20)
-        expect(scroller.scrollTop).toBe(pinned)
-        settle(scroller)
-        expect(scroller.scrollTop).toBe(pinned)
-      }
-
-      // The sixth reaches past it: the room is used up and the follow takes over.
+      // Still fits inside the 200px viewport: stays at 0.
       line()
       settle(scroller)
-      expect(room(scroller)).toBe(0)
+      expect(scroller.scrollTop).toBe(0)
+
+      // Once the answer actually overflows the viewport, follow glides after it.
+      line()
+      line()
+      line()
+      settle(scroller)
       expect(scroller.scrollTop).toBe(layout.height - 200)
     })
 
-    it('keeps the answer where it is when the turn ends', () => {
+    it('follows each streamed line and settled turn chrome to the natural end', () => {
       const { scroller, send, line, publish, current } = chat()
       send()
       settle(scroller)
-      line()
-      settle(scroller)
-      const pinned = scroller.scrollTop
 
-      // The finished turn changes its chrome; the room takes up the difference.
+      for (let lines = 0; lines < 3; lines += 1) {
+        line()
+        settle(scroller)
+        expect(scroller.scrollTop).toBe(layout.height - 200)
+      }
+
+      // The finished turn changes its chrome; follow keeps it in view at the end.
       layout.height += 36
       publish({ ...current(), running: false, activeTurn: undefined })
       settle(scroller)
 
-      expect(scroller.scrollTop).toBe(pinned)
-      expect(room(scroller)).toBeGreaterThan(0)
-    })
-
-    it('pins no hidden row: a turn with nothing shown leaves no room and ends at the content', () => {
-      // A failed Design run: the last phase's own prompt and the error the composer
-      // shows are hidden rows. Pinning one left a blank screen under the error banner.
-      const { scroller, send } = chat()
-      layout.sizes = [600, 600, 0]
-
-      send()
-      settle(scroller)
-
-      expect(room(scroller)).toBe(0)
       expect(scroller.scrollTop).toBe(layout.height - 200)
     })
 
-    it('neither pins nor moves a turn that starts on its own while the user reads further up', () => {
+    it('does not move when a turn starts on its own while the user reads further up', () => {
       const { view, scroller, send } = chat()
       fireEvent.wheel(scroller, { deltaY: -100 })
       scroller.scrollTop = 400
@@ -816,11 +787,10 @@ describe('Thread scroll position', () => {
       settle(scroller)
 
       expect(scroller.scrollTop).toBe(400)
-      expect(room(scroller)).toBe(0)
       expect(view.getByRole('button', { name: 'Jump to latest' })).toBeTruthy()
     })
 
-    it('lands at once on a prompt sent from further up than two screens', () => {
+    it('lands at once on the natural end when sending from further up than two screens', () => {
       const { view, scroller, send } = chat()
       fireEvent.wheel(scroller, { deltaY: -100 })
       scroller.scrollTop = 400
@@ -828,21 +798,10 @@ describe('Thread scroll position', () => {
 
       send()
 
-      // 776px away in a 200px viewport: no glide through the whole chat.
-      expect(scroller.scrollTop).toBe(1_200 - TURN_TOP_GAP)
+      // 660px away in a 200px viewport: no glide through the whole chat.
+      expect(scroller.scrollTop).toBe(1_260 - 200)
       expect(frames).toHaveLength(0)
       expect(view.queryByRole('button', { name: 'Jump to latest' })).toBeNull()
-    })
-
-    it('opens the chat again at its own end, without the room', () => {
-      const { view, scroller, send } = chat()
-      send()
-      settle(scroller)
-      expect(room(scroller)).toBeGreaterThan(0)
-
-      view.rerender(<Thread {...props(new ThreadFrameStore(emptyThread))} threadId="other" />)
-
-      expect(room(scroller)).toBe(0)
     })
   })
 })
