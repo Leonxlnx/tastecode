@@ -151,9 +151,18 @@
   clip-path: var(--cove-band) content-box;
 }
 
-/* Focus: the hairline a step clearer, all the way round, nothing outside. */
+/* Focus: the hairline a step clearer, all the way round, nothing outside;
+   in the dark theme a little more ink in the glass (the pane settles, it
+   never goes lighter). */
 .composer__prompt:focus-within > .composer__cove > .composer__cove-rim {
   background-color: var(--composer-hairline-focus);
+}
+
+:root:not([data-theme='light'])
+  .composer__prompt:focus-within
+  > .composer__cove
+  > .composer__cove-glass {
+  background-image: linear-gradient(rgb(9 9 11 / 14%), rgb(9 9 11 / 14%));
 }
 
 .composer__box.is-dropping .composer__cove > .composer__cove-rim {
