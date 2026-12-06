@@ -23,6 +23,7 @@ const { resizeItem, knownViewedImagePreview, previewViewedImage, revealPath, wri
   }))
 
 vi.mock('../bridge.js', () => ({
+  isMacOS: () => false,
   canPreviewViewedImages: true,
   knownViewedImagePreview,
   previewViewedImage,
@@ -45,6 +46,10 @@ vi.mock('@tanstack/react-virtual', () => ({
     measurementsCache: [],
     getOffsetForIndex: () => [0],
     scrollToIndex: () => undefined,
+    scrollToOffset: (offset: number) => {
+      const viewport = document.querySelector<HTMLElement>('.thread')
+      if (viewport) viewport.scrollTop = offset
+    },
   }),
 }))
 
@@ -453,6 +458,70 @@ describe('provider activity labels', () => {
 })
 
 describe('find in chat', () => {
+  it('reveals each Find match in a finished work section and scrolls the output into view', async () => {
+    const { container } = renderCompleted([
+      turnItem('prompt', 1, { role: 'user', text: 'Check the logs' }),
+      turnItem('note', 2, { role: 'assistant', phase: 'commentary', text: 'Inspecting logs.' }),
+      turnItem('one', 3, { type: 'command', command: 'check-one', text: 'needle-493 first' }),
+      turnItem('two', 4, { type: 'command', command: 'check-two', text: 'needle-493 second' }),
+      turnItem('answer', 5, { role: 'assistant', phase: 'final_answer', text: 'Done.' }),
+    ])
+    const viewport = container.querySelector<HTMLElement>('.thread')!
+    Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 120 })
+    const original = Element.prototype.getBoundingClientRect
+    const geometry = vi
+      .spyOn(Element.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: Element) {
+        if (this === viewport) return new DOMRect(0, 0, 500, 120)
+        const command = this.closest('.aux--command')
+        if (command) {
+          const offset = command.textContent?.includes('check-one') ? 450 : 740
+          return new DOMRect(0, offset - viewport.scrollTop, 450, 20)
+        }
+        return original.call(this)
+      })
+    try {
+      fireEvent.keyDown(window, { key: 'f', ctrlKey: true })
+      const find = await screen.findByRole('textbox', { name: 'Find in thread' })
+      fireEvent.change(find, { target: { value: 'needle-493' } })
+      expect(screen.getByText('1/2')).toBeTruthy()
+      for (const text of ['needle-493 first', 'needle-493 second']) {
+        fireEvent.keyDown(find, { key: 'Enter' })
+        await waitFor(() => {
+          const hits = screen.queryAllByText(text)
+          expect(hits).toHaveLength(1)
+          expect(hits[0]!.closest('[inert], [aria-hidden="true"]')).toBeNull()
+          const box = hits[0]!.getBoundingClientRect()
+          expect(box.top).toBeGreaterThanOrEqual(0)
+          expect(box.bottom).toBeLessThanOrEqual(viewport.clientHeight)
+        })
+        expect(document.activeElement).toBe(find)
+      }
+      expect(screen.getByText('2/2')).toBeTruthy()
+    } finally {
+      geometry.mockRestore()
+    }
+  })
+
+  it('leaves completed work collapsed when Find selects the visible answer', async () => {
+    renderCompleted([
+      turnItem('tool', 1, { type: 'command', command: 'check', text: 'Output' }),
+      turnItem('answer', 2, {
+        role: 'assistant',
+        phase: 'final_answer',
+        text: 'The visible answer.',
+      }),
+    ])
+    const summary = screen.getByRole('button', { name: /Worked for/ })
+    fireEvent.keyDown(window, { key: 'f', ctrlKey: true })
+    const find = await screen.findByRole('textbox', { name: 'Find in thread' })
+    fireEvent.change(find, { target: { value: 'visible answer' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Next match' }))
+    expect(screen.getByText('1/1')).toBeTruthy()
+    expect(summary.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByText('Output')).toBeNull()
+  })
+
   it('opens from the message field, which usually has focus, and gives its focus back', async () => {
     render(
       <>

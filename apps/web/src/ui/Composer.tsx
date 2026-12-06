@@ -1,4 +1,5 @@
 import {
+  Component,
   lazy,
   memo,
   Suspense,
@@ -16,18 +17,19 @@ import type { ApprovalMode, ProviderId, QueuedTurn, Usage } from '@harness/contr
 import type { ModelChoice } from '../model-catalog.js'
 import {
   IconArrowUp as ArrowUp,
+  IconCheck as Check,
+  IconChevronDown as ChevronDown,
   IconCornerDownRight as CornerDownRight,
   IconFile as FileIcon,
-  IconFolder as Folder,
   IconFolderPlus as FolderPlus,
   IconGitBranch as GitBranch,
   IconGripVertical as GripVertical,
   IconPhoto as ImageIcon,
   IconDeviceLaptop as Laptop,
   IconPalette as Palette,
+  IconPaperclip as Paperclip,
   IconPencil as Pencil,
   IconPlayerPlay as Play,
-  IconPlus as Plus,
   IconSquare as Square,
   IconTrash as Trash2,
   IconVideo as Video,
@@ -88,6 +90,10 @@ import { ModelSearchField } from './ModelSearchField.js'
 import { ComposerErrors, useComposerError, type ComposerError } from './ComposerErrors.js'
 import { Skeleton, SkeletonRows, SkeletonStatus } from './Skeleton.js'
 import { droppedFilePath } from './composer-dropped-file.js'
+import '../styles/composer-context.css'
+import '../styles/composer-morph.css'
+import '../styles/shelf-menu.css'
+import '../styles/branch-menu.css'
 
 const loadResourcePicker = () => import('./ComposerResourcePicker.js')
 const ComposerResourcePicker = lazy(() =>
@@ -234,8 +240,16 @@ export type WorkspaceInfo = {
 const IMAGE_RE = /\.(apng|avif|bmp|gif|ico|jpe?g|png|svg|webp)$/i
 const PREVIEWABLE_IMAGE_RE = /\.(apng|avif|bmp|gif|ico|jpe?g|png|webp)$/i
 const VIDEO_RE = /\.(avi|m4v|mkv|mov|mp4|mpe?g|ogg|ogv|webm)$/i
-const COMPOSER_MIN_HEIGHT = 48
+/** One line of prompt text in the docked bar: 20px of text, 10px above and below. */
+const COMPOSER_MIN_HEIGHT = 40
+/** A new chat's card rests about three lines tall (composer-context.css holds the same floor). */
+const COMPOSER_NEW_CHAT_MIN_HEIGHT = 66
 const COMPOSER_MAX_HEIGHT = 242
+/** Every line of the composer is 20px tall, inside 10px above and below (app.css holds the same). */
+const COMPOSER_LINE_HEIGHT = 20
+/** Hard line breaks that alone make the text taller than COMPOSER_MAX_HEIGHT (11: 260px). */
+const COMPOSER_BREAKS_OVER_MAXIMUM =
+  Math.floor((COMPOSER_MAX_HEIGHT - COMPOSER_MIN_HEIGHT) / COMPOSER_LINE_HEIGHT) + 1
 /** How long the composer's width must hold still before a draft is re-measured. */
 const COMPOSER_WIDTH_SETTLE_MS = 120
 
@@ -247,7 +261,46 @@ function composerInputOnlyInserts(previous: string, next: string, event: InputEv
   if (event.inputType !== 'insertText' && event.inputType !== 'insertFromPaste') return false
   return event.data !== null && next.length === previous.length + event.data.length
 }
+
+/**
+ * Whether the text's hard line breaks alone keep it over the composer's cap, wrapping aside.
+ * Stops at the first COMPOSER_BREAKS_OVER_MAXIMUM breaks.
+ */
+function composerBreaksExceedMaximum(text: string): boolean {
+  let breaks = 0
+  for (let index = text.indexOf('\n'); index !== -1; index = text.indexOf('\n', index + 1)) {
+    breaks += 1
+    if (breaks >= COMPOSER_BREAKS_OVER_MAXIMUM) return true
+  }
+  return false
+}
 const COMPOSER_RESOURCE_FAST_QUERY_LENGTH = 64
+
+type BranchSections = { pinned: string[]; groups: [folder: string, branches: string[]][] }
+
+/**
+ * main, the checked-out branch and other top-level branches come first; the
+ * rest sit under their folder (agent/, archive/mobile-refs/), keeping the
+ * server's alphabetical order inside each.
+ */
+function branchSections(branches: string[], active: string | undefined): BranchSections {
+  const pinned: string[] = []
+  const groups = new Map<string, string[]>()
+  for (const branch of branches) {
+    const slash = branch.lastIndexOf('/')
+    if (branch === 'main' || branch === active || slash < 0) {
+      pinned.push(branch)
+      continue
+    }
+    const folder = branch.slice(0, slash)
+    const group = groups.get(folder)
+    if (group) group.push(branch)
+    else groups.set(folder, [branch])
+  }
+  const rank = (branch: string) => (branch === 'main' ? 0 : branch === active ? 1 : 2)
+  pinned.sort((left, right) => rank(left) - rank(right))
+  return { pinned, groups: [...groups] }
+}
 
 function BranchMenu(props: {
   branches: string[]
@@ -256,22 +309,48 @@ function BranchMenu(props: {
 }) {
   const [query, setQuery] = useState('')
   const results = useRef<HTMLDivElement>(null)
-  const orderedBranches = useMemo(
-    () => [
-      ...props.branches.filter((branch) => branch === 'main'),
-      ...props.branches.filter((branch) => branch !== 'main'),
-    ],
-    [props.branches],
-  )
   const normalizedQuery = query.trim().toLocaleLowerCase()
-  const filteredBranches = normalizedQuery
-    ? orderedBranches.filter((branch) => branch.toLocaleLowerCase().includes(normalizedQuery))
-    : orderedBranches
+  const sections = useMemo(
+    () =>
+      branchSections(
+        normalizedQuery
+          ? props.branches.filter((branch) => branch.toLocaleLowerCase().includes(normalizedQuery))
+          : props.branches,
+        props.activeBranch,
+      ),
+    [props.branches, props.activeBranch, normalizedQuery],
+  )
 
   const focusResult = (edge: 'first' | 'last') => {
     const items = results.current?.querySelectorAll<HTMLButtonElement>('.menu__item')
     const target = edge === 'first' ? items?.[0] : items?.[items.length - 1]
     target?.focus()
+  }
+
+  const row = (branch: string, grouped: boolean) => {
+    const active = branch === props.activeBranch
+    const folder = branch.lastIndexOf('/') + 1
+    return (
+      <button
+        key={branch}
+        type="button"
+        role="menuitem"
+        tabIndex={-1}
+        className={`menu__item branch-menu__item${active ? ' is-active' : ''}`}
+        title={branch}
+        aria-label={branch}
+        aria-current={active || undefined}
+        onClick={() => props.onSelect(branch)}
+      >
+        <span className="branch-menu__name">
+          {!grouped && folder > 0 ? (
+            <span className="branch-menu__folder">{branch.slice(0, folder)}</span>
+          ) : null}
+          {branch.slice(folder)}
+        </span>
+        {active ? <Check size={13} aria-hidden /> : null}
+      </button>
+    )
   }
 
   return (
@@ -286,16 +365,21 @@ function BranchMenu(props: {
         onNavigate={focusResult}
       />
       <div className="branch-menu__results" ref={results}>
-        {filteredBranches.length > 0 ? (
-          filteredBranches.map((branch) => (
-            <MenuItem
-              key={branch}
-              title={branch}
-              icon={<GitBranch size={14} aria-hidden />}
-              active={branch === props.activeBranch}
-              onClick={() => props.onSelect(branch)}
-            />
-          ))
+        {sections.pinned.length > 0 || sections.groups.length > 0 ? (
+          <>
+            {sections.pinned.map((branch) => row(branch, false))}
+            {sections.pinned.length > 0 && sections.groups.length > 0 ? (
+              <div className="menu__rule" aria-hidden />
+            ) : null}
+            {sections.groups.map(([folder, branches]) => (
+              <section key={folder} className="branch-menu__group" aria-label={folder}>
+                <p className="branch-menu__heading" aria-hidden>
+                  {folder}
+                </p>
+                {branches.map((branch) => row(branch, true))}
+              </section>
+            ))}
+          </>
         ) : (
           <p className="branch-menu__empty" role="status">
             No matching branches.
@@ -305,19 +389,250 @@ function BranchMenu(props: {
     </>
   )
 }
-const COMPOSER_DOCK_ANIMATION_ID = 'harness-composer-dock'
-// --dur-dock and --ease-dock: the dock lands with the sent message's entrance
-// (also --dur-dock) instead of after it, and a move this long glides and
-// settles softly rather than covering most of its distance in the first frames.
-const COMPOSER_DOCK_MOTION_MS = 420
-const COMPOSER_DOCK_EASING = 'cubic-bezier(0.45, 0, 0.2, 1)'
 /**
- * Where the dock measures from: the prompt box itself. The shelves above it
- * (project, branch, queue) can go away in the same frame as the send, and
- * measuring the whole group made the prompt hop up by their height first.
+ * The project, branch and mode menus open 2px under their labels. The default
+ * 6px put a menu's top edge exactly on the prompt card's border, which read as
+ * one broken line; 2px lets the menu clearly overlap the card instead.
  */
-function dockRect(group: HTMLElement | null): DOMRect | null {
-  return (group?.querySelector('.composer__prompt') ?? group)?.getBoundingClientRect() ?? null
+const CONTEXT_MENU_GAP = 2
+const COMPOSER_DOCK_ANIMATION_ID = 'harness-composer-dock'
+// --dur-dock and --ease-dock: a critically damped spring. It leaves from rest,
+// glides, and settles without overshoot; the sent message's entrance runs on
+// the same clock so the turn lands as one motion.
+const COMPOSER_DOCK_MOTION_MS = 520
+const COMPOSER_DOCK_EASING =
+  'linear(0, 0.035, 0.117, 0.22, 0.328, 0.431, 0.526, 0.61, 0.682, 0.743, 0.794, 0.836, 0.87, 0.898, 0.921, 0.939, 0.954, 0.965, 0.974, 0.982, 0.987, 0.992, 0.995, 0.998, 1)'
+
+type DockPoint = { x: number; y: number }
+/** The project and branch shelf, never the copy of it fading out. */
+const LIVE_CONTEXT_SHELF = ':scope > .composer__shelf--context:not(.composer__shelf--leaving)'
+/** A control's edges: it rides the bottom corner it sits nearer to. */
+type DockControl = { left: number; right: number; bottom: number }
+/**
+ * The prompt card at one moment, measured from the prompt box itself: the
+ * shelves above it come and go in the same frame as the dock. Every part is
+ * stored relative to the card's top-left corner.
+ */
+type DockGeometry = {
+  box: DOMRect
+  card: DOMRect
+  /** Where the prompt's text starts; it moves over when Attach goes inline. */
+  text: DockPoint | undefined
+  chips: DockPoint | undefined
+  /**
+   * Each control by its element. Edges, not positions: a control can change
+   * width in the same commit (another chat's model name), and the right-hand
+   * ones are packed from the card's right edge.
+   */
+  controls: Map<Element, DockControl>
+  /** A copy of the project and branch shelf that is about to go away. */
+  leavingShelf: { node: HTMLElement; at: DockPoint; width: number } | undefined
+}
+
+function readDockGeometry(box: HTMLElement, keepShelf: boolean): DockGeometry | undefined {
+  const prompt = box.querySelector<HTMLElement>('.composer__prompt')
+  if (!prompt) return undefined
+  const card = prompt.getBoundingClientRect()
+  const from = (rect: DOMRect, dx = 0, dy = 0): DockPoint => ({
+    x: rect.left + dx - card.left,
+    y: rect.top + dy - card.top,
+  })
+  const area = prompt.querySelector('textarea')
+  let text: DockPoint | undefined
+  if (area) {
+    const style = getComputedStyle(area)
+    text = from(
+      area.getBoundingClientRect(),
+      parseFloat(style.paddingLeft) || 0,
+      parseFloat(style.paddingTop) || 0,
+    )
+  }
+  const chips = prompt.querySelector(':scope > .chips')
+  const controls = new Map<Element, DockControl>()
+  for (const control of prompt.querySelectorAll(':scope > .tools > :not(.tools__spacer)')) {
+    const rect = control.getBoundingClientRect()
+    controls.set(control, {
+      left: rect.left - card.left,
+      right: rect.right - card.left,
+      bottom: rect.bottom - card.top,
+    })
+  }
+  const shelf = keepShelf ? box.querySelector<HTMLElement>(LIVE_CONTEXT_SHELF) : null
+  const shelfRect = shelf?.getBoundingClientRect()
+  return {
+    box: box.getBoundingClientRect(),
+    card,
+    text,
+    chips: chips && chips.childElementCount > 0 ? from(chips.getBoundingClientRect()) : undefined,
+    controls,
+    leavingShelf:
+      shelf && shelfRect
+        ? {
+            node: shelf.cloneNode(true) as HTMLElement,
+            at: from(shelfRect),
+            width: shelfRect.width,
+          }
+        : undefined,
+  }
+}
+
+/**
+ * Measures the composer in React's before-mutation phase, while the screen
+ * still shows the layout it is leaving. Sending the first prompt, opening a
+ * chat from a new one and starting a new chat all switch the layout in one
+ * commit; a rect saved earlier is stale by then (a finished width change, a
+ * heading that loaded), and the motion started from the wrong place.
+ */
+class ComposerDockSnapshot extends Component<{
+  newSession: boolean
+  onSnapshot: (newSession: boolean) => void
+}> {
+  override getSnapshotBeforeUpdate(previous: { newSession: boolean }) {
+    if (previous.newSession !== this.props.newSession) this.props.onSnapshot(this.props.newSession)
+    return null
+  }
+
+  override componentDidUpdate() {}
+
+  override render() {
+    return null
+  }
+}
+
+/**
+ * Turns the card the composer was (first) into the one it is now (last). The
+ * box glides by the card's top-left corner; a plate draws the card's outline
+ * from the old size to the new one; the text and the controls ride the corner
+ * they are anchored to; a shelf that went away fades out in place on the card
+ * and one that arrived fades in. Everything but the plate's size is a
+ * transform. Returns a function that stops it and clears up.
+ */
+function morphComposer(
+  box: HTMLElement,
+  first: DockGeometry,
+  last: DockGeometry,
+  conversation: HTMLElement | null,
+): () => void {
+  const timing = { duration: COMPOSER_DOCK_MOTION_MS, easing: COMPOSER_DOCK_EASING }
+  const animations: Animation[] = []
+  const shift = (
+    element: Element | null,
+    from: DockPoint | undefined,
+    to: DockPoint | undefined,
+  ) => {
+    if (!element || !from || !to) return
+    const x = from.x - to.x
+    const y = from.y - to.y
+    if (Math.abs(x) < 0.5 && Math.abs(y) < 0.5) return
+    animations.push(
+      element.animate(
+        [{ transform: `translate(${x}px, ${y}px)` }, { transform: 'translate(0, 0)' }],
+        timing,
+      ),
+    )
+  }
+
+  const glide = box.animate(
+    [
+      {
+        transform: `translate3d(${first.card.left - last.card.left}px, ${first.card.top - last.card.top}px, 0)`,
+      },
+      { transform: 'translate3d(0, 0, 0)' },
+    ],
+    timing,
+  )
+  glide.id = COMPOSER_DOCK_ANIMATION_ID
+  animations.push(glide)
+
+  const prompt = box.querySelector<HTMLElement>('.composer__prompt')
+  const plate = prompt?.querySelector<HTMLElement>(':scope > .composer__plate')
+  if (
+    prompt &&
+    plate &&
+    (Math.abs(first.card.width - last.card.width) >= 0.5 ||
+      Math.abs(first.card.height - last.card.height) >= 0.5)
+  ) {
+    box.setAttribute('data-morphing', '')
+    animations.push(
+      plate.animate(
+        [
+          { width: `${first.card.width}px`, height: `${first.card.height}px` },
+          { width: `${last.card.width}px`, height: `${last.card.height}px` },
+        ],
+        { ...timing, fill: 'forwards' },
+      ),
+    )
+    shift(prompt.querySelector(':scope > .composer__field'), first.text, last.text)
+    shift(prompt.querySelector(':scope > .chips'), first.chips, last.chips)
+    for (const [control, to] of last.controls) {
+      const from = first.controls.get(control)
+      const rightHand = to.left + to.right > last.card.width
+      if (from)
+        shift(
+          control,
+          { x: rightHand ? from.right : from.left, y: from.bottom },
+          { x: rightHand ? to.right : to.left, y: to.bottom },
+        )
+      else
+        animations.push(
+          control.animate([{ opacity: 0 }, { opacity: 1 }], {
+            duration: COMPOSER_DOCK_MOTION_MS / 2,
+            delay: COMPOSER_DOCK_MOTION_MS / 4,
+            easing: 'ease-out',
+            fill: 'backwards',
+          }),
+        )
+    }
+  }
+
+  // The project and branch shelf is gone from the docked bar: a copy of it
+  // rides the card's top edge and fades out early in the glide.
+  let ghost: HTMLElement | undefined
+  if (first.leavingShelf) {
+    ghost = first.leavingShelf.node
+    for (const named of ghost.querySelectorAll('[id]')) named.removeAttribute('id')
+    ghost.setAttribute('aria-hidden', 'true')
+    ghost.inert = true
+    ghost.classList.add('composer__shelf--leaving')
+    ghost.style.left = `${last.card.left - last.box.left + first.leavingShelf.at.x}px`
+    ghost.style.top = `${last.card.top - last.box.top + first.leavingShelf.at.y}px`
+    ghost.style.width = `${first.leavingShelf.width}px`
+    box.append(ghost)
+    animations.push(
+      ghost.animate([{ opacity: 1 }, { opacity: 0 }], {
+        duration: COMPOSER_DOCK_MOTION_MS * 0.4,
+        easing: 'ease-out',
+        fill: 'forwards',
+      }),
+    )
+  }
+  const arrivingShelf = first.leavingShelf ? null : box.querySelector(LIVE_CONTEXT_SHELF)
+  if (arrivingShelf) {
+    animations.push(
+      arrivingShelf.animate([{ opacity: 0 }, { opacity: 1 }], {
+        duration: COMPOSER_DOCK_MOTION_MS * 0.5,
+        delay: COMPOSER_DOCK_MOTION_MS * 0.3,
+        easing: 'ease-out',
+        fill: 'backwards',
+      }),
+    )
+  }
+
+  // What the pane shows around the composer (the transcript or the new-chat
+  // heading) fades in under the glide instead of appearing at once (app.css).
+  conversation?.setAttribute('data-composer-morph', '')
+
+  let stopped = false
+  const stop = () => {
+    if (stopped) return
+    stopped = true
+    for (const animation of animations) animation.cancel()
+    box.removeAttribute('data-morphing')
+    conversation?.removeAttribute('data-composer-morph')
+    ghost?.remove()
+  }
+  void glide.finished.then(stop, () => undefined)
+  return stop
 }
 const COMPOSER_QUEUE_ANIMATION_ID = 'harness-composer-queue'
 // Match --dur-slow and --ease-rail so the panel and row reveal settle together.
@@ -391,11 +706,26 @@ export type SendAvailability =
   | 'no-provider'
 
 function QueuedMediaPreview({ attachments, text }: { attachments: string[]; text: string }) {
-  const commentImages = browserCommentImages(text, attachments)
-  const reference = attachments.find(
-    (attachment) => !commentImages.has(attachment) && previewMediaType('', attachment),
-  )
+  const reference = useMemo(() => {
+    if (attachments.length === 0) return undefined
+    const commentImages = browserCommentImages(text, attachments)
+    return attachments.find(
+      (attachment) => !commentImages.has(attachment) && previewMediaType('', attachment),
+    )
+  }, [attachments, text])
   return reference ? <QueuedMediaPreviewCard key={reference} reference={reference} /> : null
+}
+
+// A queued row names its prompt five times, and the composer renders on every
+// key while a menu is open: read each prompt's comment blocks once.
+const queuedTurnLabels = new WeakMap<QueuedTurn, { text: string; label: string }>()
+
+function queuedTurnLabel(turn: QueuedTurn): string {
+  const known = queuedTurnLabels.get(turn)
+  if (known?.text === turn.text) return known.label
+  const label = browserCommentsAsPlainText(turn.text)
+  queuedTurnLabels.set(turn, { text: turn.text, label })
+  return label
 }
 
 function QueuedMediaPreviewCard({ reference }: { reference: string }) {
@@ -563,6 +893,8 @@ function ComposerComponent(props: {
   projects: ReadonlyArray<ProjectChoice>
   projectPath: string | undefined
   projectName: string | undefined
+  /** The new chat belongs to no project; its first message gives it a folder of its own. */
+  withoutProject?: boolean | undefined
   /** The started chat this composer writes to; absent for a new chat. */
   threadId?: string | undefined
   projectsLoading?: boolean
@@ -655,6 +987,7 @@ function ComposerComponent(props: {
   onProjectChange: (path: string) => void
   /** Opens the folder picker and makes the chosen folder a project. */
   onAddProject: () => void
+  onChooseWithoutProject?: (() => void) | undefined
   onBranchChange: (branch: string) => void
   onProjectRequired: () => void
   onSetupProvider: () => void
@@ -692,6 +1025,19 @@ function ComposerComponent(props: {
     localPath?: string
   }>()
   const [voiceState, setVoiceState] = useState<ComposerVoiceState>('idle')
+  const promptBox = useRef<HTMLDivElement>(null)
+  /**
+   * A docked draft that wraps takes the bar's full width, with the controls
+   * under it. It returns to one row only once emptied or replaced, so the
+   * layout cannot flip back and forth at the wrap point. Kept on the element,
+   * not in state: typing must not re-render the composer. True when it changed.
+   */
+  const setDraftWraps = (wraps: boolean): boolean => {
+    const box = promptBox.current
+    if (!box || box.hasAttribute('data-wraps') === wraps) return false
+    box.toggleAttribute('data-wraps', wraps)
+    return true
+  }
   const [voiceError, setVoiceError] = useComposerError()
   const [queueError, setQueueError] = useComposerError()
   const editingQueue = useRef(new Set<string>())
@@ -753,12 +1099,15 @@ function ComposerComponent(props: {
   onReady.current = props.onReady
   const draftRequestRef = useRef(props.draftRequest)
   draftRequestRef.current = props.draftRequest
-  const previousComposerRect = useRef<DOMRect | null>(null)
-  const dockAnimation = useRef<Animation | null>(null)
+  const dockSnapshot = useRef<DockGeometry | undefined>(undefined)
+  const stopDock = useRef<(() => void) | undefined>(undefined)
   const mounted = useRef(true)
   // Read once per menu update, never per keystroke while the menu is closed.
   const chipTokensInDraft = useMemo(
-    () => (resourceTrigger ? composerChipTokens(textRef.current) : NO_CHIP_TOKENS),
+    () =>
+      resourceTrigger && hasComposerChips(textRef.current)
+        ? composerChipTokens(textRef.current)
+        : NO_CHIP_TOKENS,
     [resourceTrigger],
   )
   // A side chat branches off a started chat; feedback needs this build's service.
@@ -789,6 +1138,21 @@ function ComposerComponent(props: {
       screensAvailable,
     ],
   )
+
+  // An edit and the select event after it ask for the same text and caret; one
+  // answer keeps the open menu from rendering again for the second.
+  const lastTriggerLookup = useRef<{
+    text: string
+    caret: number
+    trigger: ComposerResourceTrigger | undefined
+  }>(undefined)
+  const resourceTriggerAt = (text: string, caret: number) => {
+    const last = lastTriggerLookup.current
+    if (last?.text === text && last.caret === caret) return last.trigger
+    const trigger = composerResourceTriggerAt(text, caret)
+    lastTriggerLookup.current = { text, caret, trigger }
+    return trigger
+  }
 
   const updateResourceTrigger = (trigger: ComposerResourceTrigger | undefined) => {
     setResourceTrigger(trigger)
@@ -892,7 +1256,7 @@ function ComposerComponent(props: {
     return () => {
       mounted.current = false
       if (resizeFrame.current !== undefined) window.cancelAnimationFrame(resizeFrame.current)
-      dockAnimation.current?.cancel()
+      stopDock.current?.()
       queuePanelAnimation.current?.cancel()
       for (const animation of queueRowAnimations.current.values()) animation.cancel()
       queueRowAnimations.current.clear()
@@ -928,14 +1292,23 @@ function ComposerComponent(props: {
     }
   }, [])
 
+  const queueShown = renderedQueue.items.length > 0
   useLayoutEffect(() => {
     if (props.newSession) return
     const root = composerRoot.current
     const conversation = root?.parentElement
     if (!root || !conversation?.classList.contains('stage__conversation')) return
+    const queue = queueShown ? queuePanel.current : null
 
     const updateOverlayHeight = () => {
-      const height = root.getBoundingClientRect().height
+      const box = root.getBoundingClientRect()
+      // Queued prompts hang above the box, outside the root's own height. The
+      // transcript ends above them with the room the root keeps above the box.
+      const queueTop = queue
+        ? queue.getBoundingClientRect().top -
+          (Number.parseFloat(getComputedStyle(root).paddingTop) || 0)
+        : box.top
+      const height = box.bottom - Math.min(box.top, queueTop)
       if (height > 0) {
         conversation.style.setProperty('--composer-overlay-height', `${height}px`)
       }
@@ -947,46 +1320,47 @@ function ComposerComponent(props: {
       ? new ResizeObserverConstructor(updateOverlayHeight)
       : undefined
     observer?.observe(root)
+    if (queue) observer?.observe(queue)
 
     return () => {
       observer?.disconnect()
       conversation.style.removeProperty('--composer-overlay-height')
     }
-  }, [props.newSession])
+  }, [props.newSession, queueShown])
 
-  // T3 Code's draft composer uses a FLIP transition: remember where the real
-  // composer was before send, render it in the docked layout, then animate only
-  // that positional delta. This keeps focus and textarea state on one DOM tree.
+  // The new-chat card and the docked bar are one composer, so focus and the
+  // textarea survive the switch. ComposerDockSnapshot measured the card on
+  // screen just before this commit; this measures where it is now and morphs
+  // one into the other.
+  const takeDockSnapshot = (nextNewSession: boolean) => {
+    const box = composerAnchor.current
+    // The running morph's transforms are part of where the card is on screen.
+    dockSnapshot.current = box ? readDockGeometry(box, !nextNewSession) : undefined
+  }
   useLayoutEffect(() => {
-    const group = composerAnchor.current
-    const nextRect = dockRect(group)
-    const stateChanged = previousNewSession.current !== props.newSession
-    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
-
-    dockAnimation.current?.cancel()
-    dockAnimation.current = null
-
-    const previousRect = previousComposerRect.current
-    if (stateChanged && !reduceMotion && group && previousRect && nextRect && group.animate) {
-      const x = previousRect.left - nextRect.left
-      const y = previousRect.top - nextRect.top
-      if (Math.abs(x) >= 0.5 || Math.abs(y) >= 0.5) {
-        const animation = group.animate(
-          [{ transform: `translate3d(${x}px, ${y}px, 0)` }, { transform: 'translate3d(0, 0, 0)' }],
-          { duration: COMPOSER_DOCK_MOTION_MS, easing: COMPOSER_DOCK_EASING },
-        )
-        animation.id = COMPOSER_DOCK_ANIMATION_ID
-        dockAnimation.current = animation
-        void animation.finished
-          .catch(() => undefined)
-          .then(() => {
-            if (dockAnimation.current === animation) dockAnimation.current = null
-          })
-      }
-    }
-
+    const first = dockSnapshot.current
+    dockSnapshot.current = undefined
+    if (previousNewSession.current === props.newSession) return
     previousNewSession.current = props.newSession
-    previousComposerRect.current = nextRect
+    stopDock.current?.()
+    stopDock.current = undefined
+
+    const box = composerAnchor.current
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    if (!first || !box || reduceMotion || typeof box.animate !== 'function') return
+
+    // A sent prompt leaves the box empty: rest it at one line now, not a frame
+    // later, so the bar it lands as is the bar it stays.
+    const el = area.current
+    if (!props.newSession && el && el.value === '') {
+      if (resizeFrame.current !== undefined) window.cancelAnimationFrame(resizeFrame.current)
+      resizeFrame.current = undefined
+      el.style.height = `${COMPOSER_MIN_HEIGHT}px`
+      el.style.overflowY = 'hidden'
+    }
+    const last = readDockGeometry(box, false)
+    if (!last) return
+    stopDock.current = morphComposer(box, first, last, composerRoot.current?.parentElement ?? null)
   }, [props.newSession])
 
   useLayoutEffect(() => {
@@ -1186,10 +1560,32 @@ function ComposerComponent(props: {
     const el = area.current
     if (!el) return
     const currentHeight = el.offsetHeight
+    const minHeight = props.newSession ? COMPOSER_NEW_CHAT_MIN_HEIGHT : COMPOSER_MIN_HEIGHT
+    // A resting box whose text still fits cannot change height. Its overflow
+    // is read from the layout offsetHeight just made; the height: auto
+    // measurement below forces a second layout of the composer on every key.
+    if (
+      resizeFrame.current === undefined &&
+      currentHeight === minHeight &&
+      el.scrollHeight <= currentHeight
+    ) {
+      composerAtMaximumHeight.current = false
+      el.style.overflowY = 'hidden'
+      return
+    }
     el.style.height = 'auto'
-    const contentHeight = el.scrollHeight
+    let contentHeight = el.scrollHeight
+    // The first wrap gives the text the full width; that is the box to measure.
+    if (
+      !props.newSession &&
+      contentHeight > COMPOSER_MIN_HEIGHT &&
+      el.value !== '' &&
+      setDraftWraps(true)
+    ) {
+      contentHeight = el.scrollHeight
+    }
     composerAtMaximumHeight.current = contentHeight > COMPOSER_MAX_HEIGHT
-    const nextHeight = Math.max(COMPOSER_MIN_HEIGHT, Math.min(contentHeight, COMPOSER_MAX_HEIGHT))
+    const nextHeight = Math.max(minHeight, Math.min(contentHeight, COMPOSER_MAX_HEIGHT))
     el.style.height = `${currentHeight}px`
     el.style.overflowY = contentHeight > COMPOSER_MAX_HEIGHT ? 'auto' : 'hidden'
     if (resizeFrame.current !== undefined) window.cancelAnimationFrame(resizeFrame.current)
@@ -1202,7 +1598,10 @@ function ComposerComponent(props: {
 
   const updateText = (value: string, syncArea = true, notify = true) => {
     textRef.current = value
-    if (value === '') recalledPrompt.current = undefined
+    if (value === '') {
+      recalledPrompt.current = undefined
+      setDraftWraps(false)
+    }
     if (syncArea && area.current && area.current.value !== value) area.current.value = value
     const nextHasDraftText = DRAFT_HAS_CONTENT.test(value)
     if (nextHasDraftText !== hasDraftTextRef.current) {
@@ -1251,6 +1650,8 @@ function ComposerComponent(props: {
   }
 
   const replaceDraft = (value: string, notify = false) => {
+    // Another draft is measured afresh, from one row.
+    setDraftWraps(false)
     updateText(value, true, notify)
     setResourceTrigger(undefined)
     requestAnimationFrame(() => {
@@ -1471,7 +1872,7 @@ function ComposerComponent(props: {
     setAttachments([])
   }
 
-  const addDroppedFiles = (files: File[]) => {
+  const addDroppedFiles = (files: { file: File; path: string | undefined }[]) => {
     if (!attachmentsSupportedRef.current) {
       setAttachmentError(ATTACHMENTS_UNSUPPORTED)
       return
@@ -1480,8 +1881,7 @@ function ComposerComponent(props: {
     const attachedPaths = new Set(attachments.flatMap((attachment) => attachment.path ?? []))
     const picked: PickedAttachment[] = []
     const materialized: File[] = []
-    for (const file of files) {
-      const filePath = droppedFilePath(file)
+    for (const { file, path: filePath } of files) {
       if (!filePath) {
         materialized.push(file)
         continue
@@ -1568,13 +1968,12 @@ function ComposerComponent(props: {
       (!props.attachmentsSupported && attachments.length > 0)
     )
       return false
-    if (!props.projectPath) {
+    if (!props.projectPath && !props.withoutProject) {
       props.onProjectRequired()
       return false
     }
     const el = area.current
     const currentHeight = el?.offsetHeight ?? COMPOSER_MIN_HEIGHT
-    previousComposerRect.current = dockRect(composerAnchor.current)
     // Clear before handing the text over. A send that is rejected on the spot
     // puts the words back into this chat's draft, and a later clear would
     // erase them from the saved draft while the box still showed them.
@@ -1924,8 +2323,38 @@ function ComposerComponent(props: {
     grow()
   }
 
+  const applyInput = (field: HTMLTextAreaElement, input: InputEvent) => {
+    let value = field.value
+    // An edit that cut through a chip leaves no invisible mark
+    // behind. Undo and redo only put back what the editor held,
+    // so Ctrl+Z can step back past the repair to the whole chip.
+    const repaired =
+      chipStore.get() !== '' &&
+      !input.isComposing &&
+      !repairingChips.current &&
+      !HISTORY_INPUT_TYPES.has(input.inputType)
+        ? repairComposerChips(value, field.selectionStart ?? value.length)
+        : undefined
+    if (repaired) {
+      removeChipFragments(field, value)
+      if (field.value !== repaired.text) field.value = repaired.text
+      field.setSelectionRange(repaired.caret, repaired.caret)
+      value = repaired.text
+    }
+    // A capped box keeps its height while the text stays provably over the cap:
+    // a backspace in a long paste would otherwise lay the draft out on every key.
+    const onlyInserts =
+      composerAtMaximumHeight.current &&
+      (composerInputOnlyInserts(textRef.current, value, input) ||
+        composerBreaksExceedMaximum(value))
+    updateText(value, false)
+    updateResourceTrigger(resourceTriggerAt(value, field.selectionStart ?? value.length))
+    if (!onlyInserts) grow()
+  }
+
   return (
     <>
+      <ComposerDockSnapshot newSession={props.newSession} onSnapshot={takeDockSnapshot} />
       <div
         ref={composerRoot}
         className={`composer${props.newSession ? ' is-new-session' : ''}${props.dormant ? ' is-dormant' : ''}`}
@@ -1935,14 +2364,60 @@ function ComposerComponent(props: {
           ref={composerAnchor}
           className={`composer__box ${dragging ? 'is-dropping' : ''}`}
           onDragOver={(e) => {
-            e.preventDefault()
+            if (draggedQueueId || hasDroppedFiles(e)) e.preventDefault()
             if (props.attachmentsSupported && hasDroppedFiles(e)) setDragging(true)
           }}
           onDragLeave={() => setDragging(false)}
           onDrop={(e) => {
-            e.preventDefault()
             setDragging(false)
-            if (hasDroppedFiles(e)) addDroppedFiles(Array.from(e.dataTransfer.files))
+            const el = area.current
+            if (
+              !draggedQueueId &&
+              el &&
+              e.target === el &&
+              !el.disabled &&
+              !hasDroppedFiles(e) &&
+              Array.from(e.dataTransfer.types).includes('text/plain')
+            )
+              return
+            e.preventDefault()
+            if (!hasDroppedFiles(e)) return
+            const files = Array.from(e.dataTransfer.files).map((file) => ({
+              file,
+              path: droppedFilePath(file),
+            }))
+            addDroppedFiles(files)
+            if (
+              el &&
+              e.target === el &&
+              !el.disabled &&
+              Array.from(e.dataTransfer.types).includes('text/plain')
+            ) {
+              const lines = e.dataTransfer.getData('text/plain').split(/\r?\n/)
+              // A browser drags an image as a file without a path, its URL as the text.
+              const uris = Array.from(e.dataTransfer.types).includes('text/uri-list')
+                ? e.dataTransfer
+                    .getData('text/uri-list')
+                    .split(/\r?\n/)
+                    .map((entry) => entry.trim())
+                    .filter((entry) => entry && !entry.startsWith('#'))
+                : []
+              const prose = lines.filter(
+                (line) =>
+                  !uris.includes(line.trim()) &&
+                  !files.some(({ file, path }) =>
+                    representsDroppedFile(line.trim(), file.name, path),
+                  ),
+              )
+              const text = prose.join('\n')
+              if (!text) return
+              el.focus()
+              if (document.execCommand?.('insertText', false, text)) return
+              const caret = el.selectionStart + text.length
+              el.setRangeText(text, el.selectionStart, el.selectionEnd, 'end')
+              el.setSelectionRange(caret, caret)
+              applyInput(el, new InputEvent('input', { inputType: 'insertFromDrop', data: text }))
+            }
           }}
         >
           {/* First child: the panel tucks its lower band behind the top of the box,
@@ -2008,7 +2483,7 @@ function ComposerComponent(props: {
                     type="button"
                     className="queue-row__handle"
                     title="Drag to reorder"
-                    aria-label={`Drag ${browserCommentsAsPlainText(queuedTurn.text)} to reorder`}
+                    aria-label={`Drag ${queuedTurnLabel(queuedTurn)} to reorder`}
                     onKeyDown={(event) => {
                       if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
                       event.preventDefault()
@@ -2023,11 +2498,8 @@ function ComposerComponent(props: {
                     <GripVertical size={14} aria-hidden />
                   </button>
                   <QueuedMediaPreview attachments={queuedTurn.attachments} text={queuedTurn.text} />
-                  <span
-                    className="queue-row__text"
-                    title={browserCommentsAsPlainText(queuedTurn.text)}
-                  >
-                    {browserCommentsAsPlainText(queuedTurn.text)}
+                  <span className="queue-row__text" title={queuedTurnLabel(queuedTurn)}>
+                    {queuedTurnLabel(queuedTurn)}
                   </span>
                   {props.canSteerQueue ? (
                     <button
@@ -2051,7 +2523,7 @@ function ComposerComponent(props: {
                     className="queue-row__action"
                     onClick={() => void editQueuedTurn(queuedTurn)}
                     title="Edit prompt"
-                    aria-label={`Edit ${browserCommentsAsPlainText(queuedTurn.text)}`}
+                    aria-label={`Edit ${queuedTurnLabel(queuedTurn)}`}
                   >
                     <Pencil size={14} aria-hidden />
                   </button>
@@ -2060,7 +2532,7 @@ function ComposerComponent(props: {
                     className="queue-row__action"
                     onClick={() => void removeQueuedTurn(queuedTurn.id)}
                     title="Remove from queue"
-                    aria-label={`Remove ${browserCommentsAsPlainText(queuedTurn.text)} from queue`}
+                    aria-label={`Remove ${queuedTurnLabel(queuedTurn)} from queue`}
                   >
                     <Trash2 size={14} aria-hidden />
                   </button>
@@ -2069,11 +2541,182 @@ function ComposerComponent(props: {
             </div>
           ) : null}
 
+          {/* Project, branch and workspace mode float above the prompt card as plain
+              labels. They come before the notices so a notice still docks onto
+              the card itself. */}
+          {props.newSession ? (
+            <div className="composer__shelf composer__shelf--context">
+              <Menu
+                label="Choose project"
+                drop="down"
+                gap={CONTEXT_MENU_GAP}
+                triggerClassName="shelf-control shelf-control--project"
+                panelClassName="menu--shelf menu--project-picker"
+                trigger={() => (
+                  <span className="shelf-control__content">
+                    {props.withoutProject ? (
+                      <span>No project</span>
+                    ) : props.projectName === undefined && props.projectsLoading ? (
+                      <Skeleton className="skeleton-group" width={56} height={9} />
+                    ) : (
+                      <span>{props.projectName ?? 'Choose project'}</span>
+                    )}
+                    <ChevronDown
+                      className="shelf-control__chevron"
+                      size={16}
+                      stroke={1.5}
+                      aria-hidden
+                    />
+                  </span>
+                )}
+              >
+                {(close) => (
+                  <>
+                    {props.projects.map((project) => (
+                      <MenuItem
+                        key={project.path}
+                        title={project.name ?? basename(project.path)}
+                        tooltip={project.path}
+                        icon={null}
+                        active={project.path === props.projectPath}
+                        onClick={() => {
+                          props.onProjectChange(project.path)
+                          close()
+                        }}
+                      />
+                    ))}
+                    {props.onChooseWithoutProject ? (
+                      <MenuItem
+                        title="No project"
+                        icon={null}
+                        detail="Gets a folder of its own"
+                        active={props.withoutProject === true}
+                        onClick={() => {
+                          props.onChooseWithoutProject?.()
+                          close()
+                        }}
+                      />
+                    ) : null}
+                    {props.projects.length > 0 ? <div className="menu__rule" aria-hidden /> : null}
+                    {/* With no project yet the list was empty, and no folder could be chosen here (#2194). */}
+                    <MenuItem
+                      title="New project"
+                      icon={<FolderPlus size={14} aria-hidden />}
+                      onClick={() => {
+                        close()
+                        props.onAddProject()
+                      }}
+                    />
+                  </>
+                )}
+              </Menu>
+
+              {props.branches.length > 0 ? (
+                <Menu
+                  label="Choose branch"
+                  drop="down"
+                  gap={CONTEXT_MENU_GAP}
+                  triggerClassName="shelf-control shelf-control--branch"
+                  panelRole="dialog"
+                  panelLabel="Choose branch"
+                  panelClassName="menu--shelf branch-menu"
+                  onOpen={props.onBranchMenuOpen}
+                  trigger={() => (
+                    <span className="shelf-control__content">
+                      <span>{props.branch ?? 'No branch'}</span>
+                      <ChevronDown
+                        className="shelf-control__chevron"
+                        size={16}
+                        stroke={1.5}
+                        aria-hidden
+                      />
+                    </span>
+                  )}
+                >
+                  {(close) => (
+                    <BranchMenu
+                      branches={props.branches}
+                      activeBranch={props.branch}
+                      onSelect={(branch) => {
+                        props.onBranchChange(branch)
+                        close()
+                      }}
+                    />
+                  )}
+                </Menu>
+              ) : props.branchesLoading ? (
+                <SkeletonStatus
+                  label="Loading branches"
+                  className="menutrigger shelf-control shelf-control--branch composer-skeleton-branch"
+                >
+                  <span className="shelf-control__content">
+                    <Skeleton width={64} height={9} />
+                  </span>
+                </SkeletonStatus>
+              ) : null}
+
+              {/* A chat without a project gets a fresh folder, not a git checkout to isolate. */}
+              {props.withoutProject ? null : (
+                <Menu
+                  label="Workspace mode"
+                  drop="down"
+                  gap={CONTEXT_MENU_GAP}
+                  triggerClassName="shelf-control shelf-control--mode"
+                  panelClassName="menu--shelf menu--mode"
+                  shortcutAria={shortcutAria(keybindings.toggleIsolatedSession)}
+                  trigger={() => (
+                    <span className="shelf-control__content">
+                      <IconMorph active={props.isolate ? 1 : 0}>
+                        <Laptop size={15} aria-hidden />
+                        <GitBranch size={15} aria-hidden />
+                      </IconMorph>
+                      <span>{props.isolate ? 'Isolated' : 'Local'}</span>
+                      <ChevronDown
+                        className="shelf-control__chevron"
+                        size={16}
+                        stroke={1.5}
+                        aria-hidden
+                      />
+                    </span>
+                  )}
+                >
+                  {(close) => (
+                    <>
+                      <MenuItem
+                        title="Local"
+                        icon={null}
+                        active={!props.isolate}
+                        checked={!props.isolate}
+                        onClick={() => {
+                          props.onIsolateChange(false)
+                          close()
+                        }}
+                      />
+                      <MenuItem
+                        title="Isolated"
+                        icon={null}
+                        detail={props.isolateUnavailable}
+                        disabled={props.isolateUnavailable !== undefined}
+                        active={props.isolate}
+                        checked={props.isolate}
+                        onClick={() => {
+                          props.onIsolateChange(true)
+                          close()
+                        }}
+                      />
+                    </>
+                  )}
+                </Menu>
+              )}
+            </div>
+          ) : null}
+
           <ComposerErrors
             errors={composerErrors}
             visible={props.errorsVisible ?? true}
             onDismiss={() => area.current?.focus()}
           />
+
           {resourcePickerMounted ? (
             <Suspense
               fallback={
@@ -2094,142 +2737,16 @@ function ComposerComponent(props: {
             </Suspense>
           ) : null}
 
-          <DesignBeam
-            className={`composer__design-beam${props.newSession ? ' is-shelved' : ''}`}
-            strength={1}
-            active={props.designMode}
-          >
-            {/* New chat: the beam wraps shelf and prompt, so its clip and glow follow the one surface. */}
-            {props.newSession ? (
-              <div className="composer__shelf composer__shelf--project">
-                <Menu
-                  label="Choose project"
-                  drop="down"
-                  triggerClassName="shelf-control shelf-control--project"
-                  panelClassName="menu--compact menu--project-picker"
-                  trigger={() => (
-                    <span className="shelf-control__content">
-                      <Folder size={15} aria-hidden />
-                      {props.projectName === undefined && props.projectsLoading ? (
-                        <Skeleton className="skeleton-group" width={56} height={9} />
-                      ) : (
-                        <span>{props.projectName ?? 'Choose project'}</span>
-                      )}
-                    </span>
-                  )}
-                >
-                  {(close) => (
-                    <>
-                      {props.projects.map((project) => (
-                        <MenuItem
-                          key={project.path}
-                          title={project.name ?? basename(project.path)}
-                          icon={<Folder size={14} aria-hidden />}
-                          detail={project.path}
-                          active={project.path === props.projectPath}
-                          onClick={() => {
-                            props.onProjectChange(project.path)
-                            close()
-                          }}
-                        />
-                      ))}
-                      {/* With no project yet the list was empty, and no folder could be chosen here (#2194). */}
-                      <MenuItem
-                        title="New project"
-                        icon={<FolderPlus size={14} aria-hidden />}
-                        onClick={() => {
-                          close()
-                          props.onAddProject()
-                        }}
-                      />
-                    </>
-                  )}
-                </Menu>
-
-                <Menu
-                  label="Workspace mode"
-                  drop="down"
-                  triggerClassName="shelf-control shelf-control--mode"
-                  panelClassName="menu--compact menu--mode"
-                  shortcutAria={shortcutAria(keybindings.toggleIsolatedSession)}
-                  trigger={() => (
-                    <span className="shelf-control__content">
-                      <IconMorph active={props.isolate ? 1 : 0}>
-                        <Laptop size={15} aria-hidden />
-                        <GitBranch size={15} aria-hidden />
-                      </IconMorph>
-                      <span>{props.isolate ? 'Isolated' : 'Local'}</span>
-                    </span>
-                  )}
-                >
-                  {(close) => (
-                    <>
-                      <MenuItem
-                        title="Local"
-                        icon={<Laptop size={14} aria-hidden />}
-                        checked={!props.isolate}
-                        onClick={() => {
-                          props.onIsolateChange(false)
-                          close()
-                        }}
-                      />
-                      <MenuItem
-                        title="Isolated"
-                        icon={<GitBranch size={14} aria-hidden />}
-                        detail={props.isolateUnavailable}
-                        disabled={props.isolateUnavailable !== undefined}
-                        checked={props.isolate}
-                        onClick={() => {
-                          props.onIsolateChange(true)
-                          close()
-                        }}
-                      />
-                    </>
-                  )}
-                </Menu>
-
-                {props.branches.length > 0 ? (
-                  <Menu
-                    label="Choose branch"
-                    drop="down"
-                    triggerClassName="shelf-control shelf-control--branch"
-                    panelRole="dialog"
-                    panelLabel="Choose branch"
-                    panelClassName="branch-menu"
-                    onOpen={props.onBranchMenuOpen}
-                    trigger={() => (
-                      <span className="shelf-control__content">
-                        <GitBranch size={15} aria-hidden />
-                        <span>{props.branch ?? 'No branch'}</span>
-                      </span>
-                    )}
-                  >
-                    {(close) => (
-                      <BranchMenu
-                        branches={props.branches}
-                        activeBranch={props.branch}
-                        onSelect={(branch) => {
-                          props.onBranchChange(branch)
-                          close()
-                        }}
-                      />
-                    )}
-                  </Menu>
-                ) : props.branchesLoading ? (
-                  <SkeletonStatus
-                    label="Loading branches"
-                    className="menutrigger shelf-control shelf-control--branch composer-skeleton-branch"
-                  >
-                    <span className="shelf-control__content">
-                      <Skeleton className="skeleton--icon" />
-                      <Skeleton width={64} height={9} />
-                    </span>
-                  </SkeletonStatus>
-                ) : null}
-              </div>
-            ) : null}
-
-            <div className="composer__prompt">
+          <DesignBeam className="composer__design-beam" strength={1} active={props.designMode}>
+            <div
+              ref={promptBox}
+              className={`composer__prompt${props.newSession || voiceState !== 'idle' ? '' : ' is-inline'}${
+                props.attachmentsSupported || props.attachmentsLoading ? ' has-add' : ''
+              }`}
+            >
+              {/* Draws the card's outline while it morphs between the new-chat
+                  card and the docked bar (morphComposer). */}
+              <span className="composer__plate" aria-hidden />
               <div className="chips">
                 {attachments.map((attachment) =>
                   attachment.mediaType ? (
@@ -2339,34 +2856,7 @@ function ComposerComponent(props: {
                   aria-autocomplete="list"
                   onFocus={warmUpComposer}
                   onPointerEnter={warmUpComposer}
-                  onChange={(e) => {
-                    const input = e.nativeEvent as InputEvent
-                    let value = e.target.value
-                    // An edit that cut through a chip leaves no invisible mark
-                    // behind. Undo and redo only put back what the editor held,
-                    // so Ctrl+Z can step back past the repair to the whole chip.
-                    const repaired =
-                      chipStore.get() !== '' &&
-                      !input.isComposing &&
-                      !repairingChips.current &&
-                      !HISTORY_INPUT_TYPES.has(input.inputType)
-                        ? repairComposerChips(value, e.target.selectionStart ?? value.length)
-                        : undefined
-                    if (repaired) {
-                      removeChipFragments(e.target, value)
-                      if (e.target.value !== repaired.text) e.target.value = repaired.text
-                      e.target.setSelectionRange(repaired.caret, repaired.caret)
-                      value = repaired.text
-                    }
-                    const onlyInserts =
-                      composerAtMaximumHeight.current &&
-                      composerInputOnlyInserts(textRef.current, value, e.nativeEvent as InputEvent)
-                    updateText(value, false)
-                    updateResourceTrigger(
-                      composerResourceTriggerAt(value, e.target.selectionStart ?? value.length),
-                    )
-                    if (!onlyInserts) grow()
-                  }}
+                  onChange={(e) => applyInput(e.target, e.nativeEvent as InputEvent)}
                   onKeyDown={(e) => {
                     // IME users press Escape to dismiss the candidate window;
                     // that must never reach the shortcuts below (interrupt!).
@@ -2454,7 +2944,7 @@ function ComposerComponent(props: {
                       }
                     }
                     updateResourceTrigger(
-                      composerResourceTriggerAt(textRef.current, target.selectionStart ?? 0),
+                      resourceTriggerAt(textRef.current, target.selectionStart ?? 0),
                     )
                   }}
                   onCopy={(e) => copyChips(e, false)}
@@ -2498,7 +2988,7 @@ function ComposerComponent(props: {
                     onClick={() => void pickFiles().then(attachFiles)}
                   >
                     <span className="tool tool--icon">
-                      <Plus size={16} aria-hidden />
+                      <Paperclip size={16} aria-hidden />
                     </span>
                   </button>
                 ) : props.attachmentsLoading ? (
@@ -2510,6 +3000,38 @@ function ComposerComponent(props: {
                   </SkeletonStatus>
                 ) : null}
 
+                {voiceState === 'idle' ? <span className="tools__spacer" /> : null}
+
+                {voiceState === 'idle' && props.usage?.contextWindow ? (
+                  <Suspense fallback={null}>
+                    <ContextUsage usage={props.usage} />
+                  </Suspense>
+                ) : null}
+
+                {voiceState === 'idle' && props.modelPending ? (
+                  <ModelTriggerSkeleton />
+                ) : voiceState === 'idle' && props.models.length > 0 ? (
+                  <Suspense fallback={<ModelTriggerSkeleton />}>
+                    <ModelSelector
+                      models={props.models}
+                      modelId={props.modelId}
+                      choice={props.modelChoice}
+                      effort={props.effort}
+                      serviceTier={props.serviceTier}
+                      // The active turn already captured its settings. Changes
+                      // here configure the next prompt, including a queued one.
+                      disabled={false}
+                      onOpen={props.onModelSelectorOpen}
+                      onModelChange={props.onModelChange}
+                      onEffortChange={props.onEffortChange}
+                      onServiceTierChange={props.onServiceTierChange}
+                    />
+                  </Suspense>
+                ) : voiceState === 'idle' && showModelPlaceholder ? (
+                  <ModelTriggerSkeleton />
+                ) : null}
+
+                {/* Permission and Design sit with the model on the right; Attach has the left to itself. */}
                 <div
                   className="composer__dictation-options"
                   data-hidden={voiceState !== 'idle' ? '' : undefined}
@@ -2520,6 +3042,7 @@ function ComposerComponent(props: {
                     <div className="composer__dictation-options-content">
                       <Menu
                         label="Permissions"
+                        align="right"
                         triggerTitle={
                           props.approvalLoading ? undefined : `Permissions: ${approval.short}`
                         }
@@ -2537,7 +3060,7 @@ function ComposerComponent(props: {
                                 {/* Shown instead of the skeleton where the label is hidden. */}
                                 <approval.icon
                                   className="composer-skeleton-permission__glyph"
-                                  size={13}
+                                  size={15}
                                   aria-hidden
                                 />
                               </div>
@@ -2552,7 +3075,7 @@ function ComposerComponent(props: {
                             >
                               <IconMorph active={APPROVAL_MODES.indexOf(approval)}>
                                 {APPROVAL_MODES.map((mode) => (
-                                  <mode.icon key={mode.id} size={13} aria-hidden />
+                                  <mode.icon key={mode.id} size={15} aria-hidden />
                                 ))}
                               </IconMorph>
                               <span>{approval.short}</span>
@@ -2598,6 +3121,8 @@ function ComposerComponent(props: {
                         <button
                           type="button"
                           className={`menutrigger tool composer__design${props.designMode ? ' is-active' : ''}`}
+                          // The chip shows only its icon, so the name is set here.
+                          aria-label="Creatify"
                           aria-pressed={props.designMode}
                           aria-keyshortcuts={shortcutAria(keybindings.toggleDesignMode)}
                           onFocus={preloadDesignBeamStyles}
@@ -2609,44 +3134,13 @@ function ComposerComponent(props: {
                               : 'Creatify: the agent uses the creative skill that fits, for websites, motion, sound and demos'
                           }
                         >
-                          <Palette size={13} aria-hidden />
+                          <Palette size={15} aria-hidden />
                           <span>Creatify</span>
                         </button>
                       </DesignBeam>
                     </div>
                   </div>
                 </div>
-
-                {voiceState === 'idle' ? <span className="tools__spacer" /> : null}
-
-                {voiceState === 'idle' && props.usage?.contextWindow ? (
-                  <Suspense fallback={null}>
-                    <ContextUsage usage={props.usage} />
-                  </Suspense>
-                ) : null}
-
-                {voiceState === 'idle' && props.modelPending ? (
-                  <ModelTriggerSkeleton />
-                ) : voiceState === 'idle' && props.models.length > 0 ? (
-                  <Suspense fallback={<ModelTriggerSkeleton />}>
-                    <ModelSelector
-                      models={props.models}
-                      modelId={props.modelId}
-                      choice={props.modelChoice}
-                      effort={props.effort}
-                      serviceTier={props.serviceTier}
-                      // The active turn already captured its settings. Changes
-                      // here configure the next prompt, including a queued one.
-                      disabled={false}
-                      onOpen={props.onModelSelectorOpen}
-                      onModelChange={props.onModelChange}
-                      onEffortChange={props.onEffortChange}
-                      onServiceTierChange={props.onServiceTierChange}
-                    />
-                  </Suspense>
-                ) : voiceState === 'idle' && showModelPlaceholder ? (
-                  <ModelTriggerSkeleton />
-                ) : null}
 
                 {props.voiceAvailable ? (
                   <Suspense fallback={props.running ? null : <VoiceControlSkeleton />}>
@@ -2711,7 +3205,7 @@ function ComposerComponent(props: {
                         }
                       >
                         <IconMorph active={showStop ? 1 : 0}>
-                          <ArrowUp size={16} aria-hidden />
+                          <ArrowUp size={14} aria-hidden />
                           <Square
                             className="orb__stop-glyph"
                             size={10}
@@ -2773,6 +3267,35 @@ export function insertTranscriptAtCursor(
 function basename(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean)
   return parts[parts.length - 1] ?? path
+}
+
+/** A line of a mixed drop that only names the dropped file, bare or in one pair of quotes. */
+function representsDroppedFile(text: string, name: string, path: string | undefined): boolean {
+  if (namesDroppedFile(text, name, path)) return true
+  const quoted = /^"([^"]*)"$|^'([^']*)'$/.exec(text)
+  return quoted ? namesDroppedFile(quoted[1] ?? quoted[2] ?? '', name, path) : false
+}
+
+function namesDroppedFile(text: string, name: string, path: string | undefined): boolean {
+  if (text === name || text === path) return true
+  if (!path) return false
+  let candidate = text
+  if (/^file:\/\//i.test(text)) {
+    try {
+      const url = new URL(text)
+      if (url.search || url.hash) return false
+      candidate = (url.hostname ? '//' + url.hostname : '') + decodeURIComponent(url.pathname)
+      candidate = candidate.replace(/^\/(?=[a-z]:\/)/i, '')
+    } catch {
+      return false
+    }
+  }
+  // A backslash is a separator only in Windows drive and UNC paths; on POSIX it
+  // is part of a file name, so /repo/a\b is not /repo/a/b.
+  if (!/^(?:[a-z]:[\\/]|\\\\)/i.test(path)) return candidate === path
+  const normalize = (value: string) =>
+    value.replaceAll('\\', '/').replace(/^[a-z](?=:\/)/i, (drive) => drive.toUpperCase())
+  return normalize(candidate) === normalize(path)
 }
 
 /** Queued-prompt reorders bubble up here too; only real file drags attach. */

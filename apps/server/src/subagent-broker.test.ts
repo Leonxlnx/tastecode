@@ -1,3 +1,5 @@
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DomainEvent, Item, Subagent } from '@harness/contracts'
 import { AgentToolError } from './agent-tools-mcp.js'
@@ -123,6 +125,39 @@ afterEach(() => {
 })
 
 describe('SubagentBroker', () => {
+  it('releases completed run objects while their parent can still read reports', async () => {
+    const f = fixture()
+    const retained: WeakRef<object>[] = []
+    const add = f.store.subagents.add.bind(f.store.subagents)
+    f.store.subagents.add = (run) => {
+      retained.push(new WeakRef(run))
+      add(run)
+    }
+    for (let i = 1; i <= 100; i++) {
+      f.state.parent = { ...f.state.parent, turnId: `turn-${i}` }
+      await start(f.broker)
+      await settle()
+      f.broker.childEvent(`child-${i}`, {
+        type: 'turn.completed',
+        turnId: 'child-turn',
+        status: 'completed',
+      })
+    }
+    setFlagsFromString('--expose_gc')
+    const collect = runInNewContext('gc') as () => void
+    setFlagsFromString('--noexpose_gc')
+    await settle()
+    collect()
+    expect(retained.filter((ref) => ref.deref())).toHaveLength(0)
+    expect(f.broker.list('parent')).toHaveLength(100)
+    const result = await f.broker.wait(
+      caller,
+      { agent_ids: ['a1'], return_when: 'all', timeout_seconds: 1 },
+      new AbortController().signal,
+    )
+    expect(result.agents).toMatchObject([{ result: 'All done.', changed_paths: ['src/a.ts'] }])
+  })
+
   it('starts a child at once and hands its final answer back to a wait', async () => {
     const f = fixture()
     const started = await start(f.broker)
@@ -198,6 +233,24 @@ describe('SubagentBroker', () => {
         new AbortController().signal,
       ),
     ).resolves.toEqual({ agents: [], note: 'This chat has not started any sub-agents.' })
+  })
+
+  it('keeps the full failure available until the report is removed', async () => {
+    const f = fixture()
+    const message = 'start failed '.repeat(250)
+    await start(f.broker)
+    await settle()
+    f.broker.childEvent('child-1', { type: 'thread.error', message })
+    const { agents } = await f.broker.wait(
+      caller,
+      { agent_ids: ['a1'], return_when: 'all', timeout_seconds: 1 },
+      new AbortController().signal,
+    )
+    expect(agents[0]?.error).toBe(message)
+    const itemId = f.lastRow().id
+    f.store.subagents.deleteFor('child-1')
+    expect(f.store.subagents.reportDetails(itemId)).toBeUndefined()
+    f.store.close()
   })
 
   it('refuses unknown providers and models', async () => {
@@ -376,6 +429,7 @@ describe('SubagentBroker', () => {
     expect(f.sent).toEqual([])
     expect(f.released).toEqual(['child-1'])
     expect(f.lastRow().subagent.state).toBe('interrupted')
+    expect(f.broker.list('parent')[0]?.subagent.threadId).toBe('child-1')
   })
 
   it('ends a wait on timeout or when the caller hangs up', async () => {

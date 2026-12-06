@@ -347,8 +347,21 @@ describe('NoticePresence', () => {
       return { start, end }
     }
 
+    // Settings as App lays it over the window; the stage stays mounted under it.
+    const openSettings = () => {
+      const layer = document.createElement('div')
+      layer.className = 'surface-enter'
+      const settings = document.createElement('div')
+      settings.className = 'settings'
+      layer.append(settings)
+      document.body.append(layer)
+      return layer
+    }
+
     afterEach(() => {
-      document.querySelectorAll('.split, .stage__conversation').forEach((node) => node.remove())
+      document
+        .querySelectorAll('.split, .stage__conversation, .surface-enter')
+        .forEach((node) => node.remove())
       setWindow(windowSize.width, windowSize.height)
     })
 
@@ -416,6 +429,42 @@ describe('NoticePresence', () => {
       const notice = screen.getByRole('alert')
       expect(notice.style.getPropertyValue('--notice-bottom')).toBe('')
       expect(notice.style.getPropertyValue('--notice-right')).toBe('')
+    })
+
+    it('keeps the window corner while Settings covers the docked composer', () => {
+      setWindow(1280, 860)
+      dockComposer()
+      openSettings()
+      render(
+        <NoticePresence className="notice" role="status" visible>
+          1 update
+        </NoticePresence>,
+      )
+
+      // The composer is still laid out under Settings, but out of sight.
+      const notice = screen.getByRole('status')
+      expect(notice.style.getPropertyValue('--notice-bottom')).toBe('')
+      expect(notice.style.getPropertyValue('--notice-right')).toBe('')
+    })
+
+    it('takes the corner when Settings opens over it, and the composer once it closes', async () => {
+      setWindow(1280, 860)
+      dockComposer()
+      render(
+        <NoticePresence className="notice" role="status" visible>
+          1 update
+        </NoticePresence>,
+      )
+      const notice = screen.getByRole('status')
+      expect(notice.style.getPropertyValue('--notice-bottom')).toBe('216px')
+
+      const settings = openSettings()
+      await waitFor(() => expect(notice.style.getPropertyValue('--notice-bottom')).toBe(''))
+      expect(notice.style.getPropertyValue('--notice-right')).toBe('')
+
+      settings.remove()
+      await waitFor(() => expect(notice.style.getPropertyValue('--notice-bottom')).toBe('216px'))
+      expect(notice.style.getPropertyValue('--notice-right')).toBe('236px')
     })
 
     it('moves above a composer that docks while it is open', async () => {

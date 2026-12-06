@@ -32,6 +32,8 @@ const TRICKY = [
   'Para\n#\n#x heading-like text\nPara\n***\n***x\nPara\n```\n```x`\nPara\n<div\n<divx\nPara\n1. a\n2. b\nPara\n> q\n',
   // Blocks directly after one another, without blank lines.
   '# H\n```\ncode\n```\nPara right after\n| a |\n| - |\n| 1 |\nPara after table\n- item\nPara after list',
+  // Image paragraphs that join into one block, and lines that only start like an image.
+  'Before:\n\n![a](/tmp/a.png)\n\n![b](</tmp/b c.png>)\n![c](/tmp/c.png)\n\n\n![d](/tmp/d.png)\n\nAfter.\n\n![e](/tmp/e.png)\n\n!important, not an image\n\n![f](/tmp/f.png) ![g](/tmp/g.png)\n- list\n\n![h](/tmp/h.png)\n![i](/tmp/i.png) and text',
 ]
 
 /** Feeds `chunks` one after another, as a stream does, and checks every step. */
@@ -47,14 +49,14 @@ function replay(chunks: readonly string[], check: (text: string, blocks: string[
 describe('createBlockSplitter', () => {
   it('matches a whole-text split after every delta of the streamed answer', () => {
     replay(streamedChunks(STREAMED_ANSWER), (text, blocks) => {
-      expect(blocks).toEqual(parseMarkdownIntoBlocks(text))
+      expect(blocks).toEqual(completedBlocks(text))
     })
   })
 
   it('matches a whole-text split at every character of the tricky texts', () => {
     for (const source of TRICKY) {
       replay([...source], (text, blocks) => {
-        expect(blocks, JSON.stringify(text)).toEqual(parseMarkdownIntoBlocks(text))
+        expect(blocks, JSON.stringify(text)).toEqual(completedBlocks(text))
       })
     }
   })
@@ -76,7 +78,7 @@ describe('createBlockSplitter', () => {
         index += size
       }
       replay(chunks, (text, blocks) => {
-        expect(blocks, JSON.stringify(text)).toEqual(parseMarkdownIntoBlocks(text))
+        expect(blocks, JSON.stringify(text)).toEqual(completedBlocks(text))
       })
     }
   })
@@ -121,12 +123,30 @@ describe('createBlockSplitter', () => {
   })
 })
 
+describe('completedBlocks', () => {
+  it('keeps images with only blank lines between them in one block', () => {
+    expect(completedBlocks('Intro\n\n![a](/x.png)\n\n![b](/y.png)\n![c](/z.png)\n\nAfter')).toEqual(
+      ['Intro', '\n\n', '![a](/x.png)\n\n![b](/y.png)\n![c](/z.png)', '\n\n', 'After'],
+    )
+  })
+
+  it('leaves images apart when text stands between them', () => {
+    const text = '![a](/x.png)\n\nText\n\n![b](/y.png)'
+    expect(completedBlocks(text)).toEqual(parseMarkdownIntoBlocks(text))
+  })
+})
+
 describe('closedBlockCount', () => {
   it('leaves out the last block and the blank space after it', () => {
     expect(closedBlockCount([])).toBe(0)
     expect(closedBlockCount(['Para'])).toBe(0)
     expect(closedBlockCount(['# H\n', '\n', 'Para'])).toBe(2)
     expect(closedBlockCount(['# H\n', '\n', 'Para\n', '\n\n'])).toBe(2)
+  })
+
+  it('keeps images open while the next block may still join them', () => {
+    expect(closedBlockCount(['![a](/x.png)', '\n\n', '![b'])).toBe(0)
+    expect(closedBlockCount(['![a](/x.png)', '\n\n', 'Text'])).toBe(2)
   })
 
   it('never counts a block as closed that the rest of the stream changes', () => {

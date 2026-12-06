@@ -317,19 +317,17 @@ describe('Composer loading controls', () => {
     expect(screen.queryByRole('button', { name: 'Record voice note' })).toBeNull()
   })
 
-  // The beam clips its content to its own rounded corners once its stylesheet has loaded; around
-  // the prompt alone it rounded the prompt's top corners under the shelf and split the surface.
-  it('wraps the new-chat shelf and prompt in one design beam, and only the prompt otherwise', () => {
+  // The new-chat context row floats above the prompt card, so the beam wraps only the card.
+  it('floats the new-chat context row above the design beam', () => {
     const view = renderComposer(vi.fn(), { newSession: true })
     const beam = document.querySelector('.composer__design-beam')
-    expect(beam?.classList.contains('is-shelved')).toBe(true)
-    expect(beam?.querySelector('.composer__shelf--project')).toBeTruthy()
+    expect(document.querySelector('.composer__shelf--context')).toBeTruthy()
+    expect(beam?.querySelector('.composer__shelf--context')).toBeNull()
     expect(beam?.querySelector('.composer__prompt')).toBeTruthy()
 
     view.rerenderComposer({ newSession: false })
     const chatBeam = document.querySelector('.composer__design-beam')
-    expect(chatBeam?.classList.contains('is-shelved')).toBe(false)
-    expect(document.querySelector('.composer__shelf--project')).toBeNull()
+    expect(document.querySelector('.composer__shelf--context')).toBeNull()
     expect(chatBeam?.querySelector('.composer__prompt')).toBeTruthy()
   })
 
@@ -607,119 +605,384 @@ describe('Composer draft state', () => {
 })
 
 describe('Composer docking motion', () => {
-  it('animates the bounded composer box with transform-only docking motion', () => {
-    let top = 700
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
-      () =>
-        ({
-          x: 100,
-          y: top,
-          top,
-          right: 720,
-          bottom: top + 120,
-          left: 100,
-          width: 620,
-          height: 120,
-          toJSON: () => ({}),
-        }) as DOMRect,
-    )
+  const DOCK_EASING =
+    'linear(0, 0.035, 0.117, 0.22, 0.328, 0.431, 0.526, 0.61, 0.682, 0.743, 0.794, 0.836, 0.87, 0.898, 0.921, 0.939, 0.954, 0.965, 0.974, 0.982, 0.987, 0.992, 0.995, 0.998, 1)'
 
-    const animation = {
-      id: '',
-      cancel: vi.fn(),
-      finished: new Promise<void>(() => undefined),
-    } as unknown as Animation
-    const animate = vi.fn(function (this: Element) {
-      return animation
-    })
-    const originalAnimate = Object.getOwnPropertyDescriptor(Element.prototype, 'animate')
-    Object.defineProperty(Element.prototype, 'animate', {
-      configurable: true,
-      writable: true,
-      value: animate,
-    })
-
-    try {
-      const view = renderComposer(vi.fn(), { newSession: false })
-      const box = document.querySelector('.composer__box')
-      top = 280
-
-      view.rerenderComposer({ newSession: true })
-
-      expect(animate).toHaveBeenCalledOnce()
-      expect(animate.mock.instances[0]).toBe(box)
-      expect(animate).toHaveBeenCalledWith(
-        [{ transform: 'translate3d(0px, 420px, 0)' }, { transform: 'translate3d(0, 0, 0)' }],
-        { duration: 420, easing: 'cubic-bezier(0.45, 0, 0.2, 1)' },
-      )
-    } finally {
-      if (originalAnimate) {
-        Object.defineProperty(Element.prototype, 'animate', originalAnimate)
-      } else {
-        Reflect.deleteProperty(Element.prototype, 'animate')
-      }
-    }
-  })
-})
-
-describe('Composer docking from the prompt box', () => {
-  it('docks from where the prompt box stood, so a shelf leaving above it never makes it hop', () => {
-    let shelf = true
-    let boxTop = 400
+  /**
+   * A new chat's card is 608x104 with the project shelf 36px above it; the
+   * docked bar is 808x42 at the bottom. Send sits 8px in from the card's
+   * bottom-right corner in both. Rects follow the composer's class when they
+   * are read, the way a real layout does.
+   */
+  function mockDockLayout(card = { left: 200, top: 433 }) {
+    const layout = { card }
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
       this: HTMLElement,
     ) {
-      // The project and branch shelf sits 33px above the prompt until the send.
-      const top = this.classList.contains('composer__prompt') && shelf ? boxTop + 33 : boxTop
+      const fresh = this.closest('.composer')?.classList.contains('is-new-session') ?? false
+      const prompt = fresh
+        ? { left: layout.card.left, top: layout.card.top, width: 608, height: 104 }
+        : { left: 100, top: 700, width: 808, height: 42 }
+      let rect = prompt
+      if (this.classList.contains('composer__box')) {
+        rect = fresh ? { ...prompt, top: prompt.top - 36, height: 140 } : prompt
+      } else if (this.classList.contains('composer__shelf--context')) {
+        rect = { left: prompt.left, top: prompt.top - 33, width: 300, height: 28 }
+      } else if (this.classList.contains('composer__send-beam')) {
+        rect = {
+          left: prompt.left + prompt.width - 32,
+          top: prompt.top + prompt.height - 32,
+          width: 24,
+          height: 24,
+        }
+      }
       return {
-        x: 100,
-        y: top,
-        top,
-        right: 720,
-        bottom: top + 120,
-        left: 100,
-        width: 620,
-        height: 120,
+        x: rect.left,
+        y: rect.top,
+        left: rect.left,
+        top: rect.top,
+        right: rect.left + rect.width,
+        bottom: rect.top + rect.height,
+        width: rect.width,
+        height: rect.height,
         toJSON: () => ({}),
       } as DOMRect
     })
-    const animation = {
-      id: '',
-      cancel: vi.fn(),
-      finished: new Promise<void>(() => undefined),
-    } as unknown as Animation
-    const animate = vi.fn(function (this: Element) {
-      return animation
+    return layout
+  }
+
+  function stubAnimate() {
+    let finish = () => {}
+    const finished = new Promise<void>((resolve) => {
+      finish = resolve
     })
-    const originalAnimate = Object.getOwnPropertyDescriptor(Element.prototype, 'animate')
+    const animate = vi.fn(function (this: Element, _keyframes: unknown, _options?: unknown) {
+      return { id: '', cancel: vi.fn(), finished } as unknown as Animation
+    })
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, 'animate')
     Object.defineProperty(Element.prototype, 'animate', {
       configurable: true,
       writable: true,
       value: animate,
     })
+    return {
+      animate,
+      finish: () => finish(),
+      restore: () => {
+        if (original) Object.defineProperty(Element.prototype, 'animate', original)
+        else Reflect.deleteProperty(Element.prototype, 'animate')
+      },
+    }
+  }
 
+  const callOn = (animate: ReturnType<typeof stubAnimate>['animate'], element: Element | null) =>
+    animate.mock.calls[animate.mock.instances.indexOf(element as never)]
+
+  it('morphs the card into the docked bar from where it stood when the chat opened', () => {
+    const layout = mockDockLayout()
+    const motion = stubAnimate()
     try {
       const view = renderComposer(vi.fn(), { newSession: true })
-      shelf = false
-      boxTop = 700
+      // The card moved after mount (the heading above it loaded): the motion
+      // starts from where it is at the switch, not where it first rendered.
+      layout.card = { left: 236, top: 451 }
       view.rerenderComposer({ newSession: false })
 
-      // From the prompt's own 433px, not the group's 400px: no 33px hop first.
-      expect(animate).toHaveBeenCalledWith(
-        [{ transform: 'translate3d(0px, -267px, 0)' }, { transform: 'translate3d(0, 0, 0)' }],
-        { duration: 420, easing: 'cubic-bezier(0.45, 0, 0.2, 1)' },
-      )
+      const box = document.querySelector('.composer__box')
+      expect(callOn(motion.animate, box)).toEqual([
+        [{ transform: 'translate3d(136px, -249px, 0)' }, { transform: 'translate3d(0, 0, 0)' }],
+        { duration: 520, easing: DOCK_EASING },
+      ])
+      expect(callOn(motion.animate, document.querySelector('.composer__plate'))).toEqual([
+        [
+          { width: '608px', height: '104px' },
+          { width: '808px', height: '42px' },
+        ],
+        { duration: 520, easing: DOCK_EASING, fill: 'forwards' },
+      ])
+      // Send rides the card's bottom-right corner: 200px in from the wider
+      // bar's right edge and 62px below the shorter bar's bottom at the start.
+      expect(callOn(motion.animate, document.querySelector('.composer__send-beam'))?.[0]).toEqual([
+        { transform: 'translate(-200px, 62px)' },
+        { transform: 'translate(0, 0)' },
+      ])
+      expect(box?.hasAttribute('data-morphing')).toBe(true)
     } finally {
-      if (originalAnimate) {
-        Object.defineProperty(Element.prototype, 'animate', originalAnimate)
-      } else {
-        Reflect.deleteProperty(Element.prototype, 'animate')
-      }
+      motion.restore()
+    }
+  })
+
+  it('fades a copy of the project shelf out on the docking card and clears up after', async () => {
+    mockDockLayout()
+    const motion = stubAnimate()
+    try {
+      const view = renderComposer(vi.fn(), { newSession: true })
+      view.rerenderComposer({ newSession: false })
+
+      const box = document.querySelector('.composer__box')!
+      const ghost = box.querySelector<HTMLElement>(':scope > .composer__shelf--leaving')
+      expect(ghost?.getAttribute('aria-hidden')).toBe('true')
+      // Docked, the box's top is the bar's: the copy stands 33px above it.
+      expect(ghost?.style.top).toBe('-33px')
+      expect(callOn(motion.animate, ghost)?.[0]).toEqual([{ opacity: 1 }, { opacity: 0 }])
+      const pane = document.querySelector('.composer')!.parentElement!
+      expect(pane.hasAttribute('data-composer-morph')).toBe(true)
+
+      await act(async () => motion.finish())
+
+      expect(box.querySelector('.composer__shelf--leaving')).toBeNull()
+      expect(box.hasAttribute('data-morphing')).toBe(false)
+      expect(pane.hasAttribute('data-composer-morph')).toBe(false)
+    } finally {
+      motion.restore()
+    }
+  })
+
+  it('morphs the docked bar back into the card for a new chat', () => {
+    mockDockLayout()
+    const motion = stubAnimate()
+    try {
+      const view = renderComposer(vi.fn(), { newSession: false })
+      view.rerenderComposer({ newSession: true })
+
+      expect(callOn(motion.animate, document.querySelector('.composer__box'))?.[0]).toEqual([
+        { transform: 'translate3d(-100px, 267px, 0)' },
+        { transform: 'translate3d(0, 0, 0)' },
+      ])
+      expect(
+        callOn(motion.animate, document.querySelector('.composer__shelf--context'))?.[0],
+      ).toEqual([{ opacity: 0 }, { opacity: 1 }])
+    } finally {
+      motion.restore()
+    }
+  })
+
+  it('switches at once when the system asks for reduced motion', () => {
+    mockDockLayout()
+    const motion = stubAnimate()
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn((query: string) => ({ matches: query.includes('reduce'), media: query })),
+    )
+    try {
+      const view = renderComposer(vi.fn(), { newSession: true })
+      view.rerenderComposer({ newSession: false })
+
+      expect(motion.animate).not.toHaveBeenCalled()
+      expect(document.querySelector('.composer__shelf--leaving')).toBeNull()
+    } finally {
+      motion.restore()
     }
   })
 })
 
 describe('Composer media attachments', () => {
+  it('allows native text insertion when selected prose is dropped on the textarea', () => {
+    renderComposer(vi.fn())
+    const area = screen.getByPlaceholderText('Do anything')
+    expect(
+      fireEvent.drop(area, {
+        dataTransfer: { files: [], types: ['text/plain'], getData: () => 'selected prose' },
+      }),
+    ).toBe(true)
+  })
+
+  it.each(['text/uri-list', 'text/html', 'disabled'])('consumes uneditable drops (%s)', (type) => {
+    renderComposer(vi.fn(), { disabled: type === 'disabled' })
+    const area = screen.getByRole('textbox') as HTMLTextAreaElement
+    expect(
+      fireEvent.drop(area, {
+        dataTransfer: {
+          files: [],
+          types: [type === 'disabled' ? 'text/plain' : type],
+          getData: () => 'content',
+        },
+      }),
+    ).toBe(false)
+    expect(area.value).toBe('')
+  })
+
+  it.each(['C:/work/my notes.txt', 'file:///C:/work/my%20notes.txt'])(
+    'excludes redundant mixed-drop text (%s)',
+    (text) => {
+      const send = vi.fn()
+      vi.stubGlobal('harness', { droppedFilePath: () => 'C:/work/my notes.txt' })
+      renderComposer(send)
+      const area = screen.getByPlaceholderText('Do anything')
+      fireEvent.change(area, { target: { value: 'draft' } })
+      fireEvent.drop(area, {
+        dataTransfer: {
+          files: [new File(['notes'], 'my notes.txt')],
+          types: ['Files', 'text/plain'],
+          getData: () => text,
+        },
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      expect(send).toHaveBeenCalledWith('draft', ['C:/work/my notes.txt'])
+    },
+  )
+
+  it('removes metadata lines while keeping distinct prose in a file drop', () => {
+    const send = vi.fn()
+    vi.stubGlobal('harness', { droppedFilePath: () => 'C:/work/notes.txt' })
+    renderComposer(send)
+    fireEvent.drop(screen.getByPlaceholderText('Do anything'), {
+      dataTransfer: {
+        files: [new File(['notes'], 'notes.txt')],
+        types: ['Files', 'text/plain'],
+        getData: () => 'c:/work/notes.txt\nsummarize this\n\n  see notes.txt for details',
+      },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(send).toHaveBeenCalledWith('summarize this\n\n  see notes.txt for details', [
+      'C:/work/notes.txt',
+    ])
+  })
+
+  it('opens the resource picker for fallback mixed-drop text and sends its selected chip', async () => {
+    const send = vi.fn()
+    vi.stubGlobal('harness', { droppedFilePath: () => '/work/notes.txt' })
+    renderComposer(send, { transport: populatedResourceTransport() })
+    const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    fireEvent.drop(area, {
+      dataTransfer: {
+        types: ['Files', 'text/plain'],
+        files: [new File(['notes'], 'notes.txt')],
+        getData: () => '@off',
+      },
+    })
+    fireEvent.click(await screen.findByRole('option', { name: /Official Docs/ }))
+    await findChip('mcp')
+    fireEvent.keyDown(area, { key: 'Enter' })
+    expect(send).toHaveBeenCalledWith('@officialDocs', ['/work/notes.txt'])
+  })
+
+  it('keeps the text and file of a mixed drop at the caret', () => {
+    const send = vi.fn()
+    vi.stubGlobal('harness', { droppedFilePath: () => '/work/notes.txt' })
+    renderComposer(send)
+    const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    fireEvent.change(area, { target: { value: 'ab' } })
+    area.setSelectionRange(1, 1)
+    expect(
+      fireEvent.drop(area, {
+        dataTransfer: {
+          files: [new File(['notes'], 'notes.txt')],
+          types: ['Files', 'text/plain'],
+          getData: () => 'XYZ',
+        },
+      }),
+    ).toBe(false)
+    expect(area.value).toBe('aXYZb')
+    expect(area.selectionStart).toBe(4)
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(send).toHaveBeenCalledWith('aXYZb', ['/work/notes.txt'])
+  })
+
+  it.each([
+    ['C:\\work\\notes.txt', '"C:\\work\\notes.txt"'],
+    ['C:\\work\\notes.txt', '"c:/work/notes.txt"'],
+    ['C:\\work\\notes.txt', "'file:///C:/work/notes.txt'"],
+    ['/work/notes.txt', '"/work/notes.txt"'],
+    ['/work/notes.txt', '"file:///work/notes.txt"'],
+  ])('removes a quoted path line of %s from a mixed drop (%s)', (path, line) => {
+    const send = vi.fn()
+    vi.stubGlobal('harness', { droppedFilePath: () => path })
+    renderComposer(send)
+    const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    fireEvent.drop(area, {
+      dataTransfer: {
+        files: [new File(['notes'], 'notes.txt')],
+        types: ['Files', 'text/plain'],
+        getData: () => `${line}\nsummarize this`,
+      },
+    })
+    expect(area.value).toBe('summarize this')
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(send).toHaveBeenCalledWith('summarize this', [path])
+  })
+
+  it('keeps sentences that quote the dropped file name', () => {
+    const send = vi.fn()
+    vi.stubGlobal('harness', { droppedFilePath: () => '/work/notes.txt' })
+    renderComposer(send)
+    const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    const prose = 'see "notes.txt" for details\n"notes.txt" or "notes.md"'
+    fireEvent.drop(area, {
+      dataTransfer: {
+        files: [new File(['notes'], 'notes.txt')],
+        types: ['Files', 'text/plain'],
+        getData: () => `/work/notes.txt\n${prose}`,
+      },
+    })
+    expect(area.value).toBe(prose)
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(send).toHaveBeenCalledWith(prose, ['/work/notes.txt'])
+  })
+
+  it.each(['/repo/a\\b', 'file:///repo/a%5Cb'])(
+    'keeps a POSIX line that only matches the dropped path with backslashes as separators (%s)',
+    (line) => {
+      const send = vi.fn()
+      vi.stubGlobal('harness', { droppedFilePath: () => '/repo/a/b' })
+      renderComposer(send)
+      const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+      fireEvent.drop(area, {
+        dataTransfer: {
+          files: [new File(['b'], 'b')],
+          types: ['Files', 'text/plain'],
+          getData: () => `${line}\nsummarize this`,
+        },
+      })
+      expect(area.value).toBe(`${line}\nsummarize this`)
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      expect(send).toHaveBeenCalledWith(`${line}\nsummarize this`, ['/repo/a/b'])
+    },
+  )
+
+  it.each([
+    ['https://example.com/a/photo.png', ''],
+    ['https://example.com/a/photo.png\ncompare this', 'compare this'],
+    ['https://example.com/other.png\ncompare this', 'https://example.com/other.png\ncompare this'],
+  ])(
+    'leaves out the text that only repeats the URL of a dragged file without a path (%j)',
+    async (text, kept) => {
+      vi.stubGlobal('harness', { droppedFilePath: () => undefined })
+      renderComposer(vi.fn())
+      const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+      const uriList = '# dragged image\r\nhttps://example.com/a/photo.png\r\n'
+      fireEvent.drop(area, {
+        dataTransfer: {
+          files: [new File(['png'], 'photo.png')],
+          types: ['Files', 'text/uri-list', 'text/plain'],
+          getData: (type: string) => (type === 'text/uri-list' ? uriList : text),
+        },
+      })
+      expect(area.value).toBe(kept)
+      expect(await screen.findByRole('button', { name: 'Remove photo.png' })).toBeTruthy()
+    },
+  )
+
+  it('keeps the whitespace left after removing the path line of a mixed drop', () => {
+    const send = vi.fn()
+    vi.stubGlobal('harness', { droppedFilePath: () => '/work/notes.txt' })
+    renderComposer(send)
+    const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    fireEvent.change(area, { target: { value: 'one two' } })
+    area.setSelectionRange(3, 3)
+    fireEvent.drop(area, {
+      dataTransfer: {
+        files: [new File(['notes'], 'notes.txt')],
+        types: ['Files', 'text/plain'],
+        getData: () => '/work/notes.txt\n   ',
+      },
+    })
+    expect(area.value).toBe('one    two')
+    expect(area.selectionStart).toBe(6)
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(send).toHaveBeenCalledWith('one    two', ['/work/notes.txt'])
+  })
+
   it('attaches native drops larger than 25 MiB without copying them', () => {
     const onSend = vi.fn()
     const nativeLookup = vi.fn(() => '/work/large.zip')
@@ -1688,6 +1951,42 @@ describe('Composer prompts', () => {
     expect(onSend).toHaveBeenCalledWith('echo $HOME', [])
   })
 
+  it('does not render an open menu again for the select event after an edit', async () => {
+    // The context meter renders with the composer and reads the total each time.
+    let renders = 0
+    const usage = {
+      inputTokens: 12_000,
+      cachedInputTokens: 0,
+      outputTokens: 3_000,
+      reasoningTokens: 0,
+      contextWindow: 100_000,
+      get totalTokens() {
+        renders += 1
+        return 15_000
+      },
+    }
+    renderComposer(vi.fn(), { transport: populatedResourceTransport(), usage })
+    await screen.findByRole('img', { name: /context tokens used/ })
+    const composer = screen.getByPlaceholderText<HTMLTextAreaElement>('Do anything')
+    fireEvent.change(composer, { target: { value: 'use $', selectionStart: 5 } })
+    await screen.findByRole('option', { name: /Airtable CLI/ })
+
+    renders = 0
+    fireEvent.change(composer, { target: { value: 'use $ai', selectionStart: 7 } })
+    expect(renders).toBeGreaterThan(0)
+    renders = 0
+    fireEvent.select(composer)
+    expect(renders).toBe(0)
+
+    // A caret that moves out of the token still closes the menu.
+    composer.setSelectionRange(1, 1)
+    fireEvent.select(composer)
+    expect(composer.getAttribute('aria-expanded')).toBe('false')
+    composer.setSelectionRange(7, 7)
+    fireEvent.select(composer)
+    expect(await screen.findByRole('option', { name: /Airtable CLI/ })).toBeTruthy()
+  })
+
   it('opens the resource picker from slash and invokes the selected skill canonically', async () => {
     const onSend = vi.fn()
     renderComposer(onSend, { transport: populatedResourceTransport() })
@@ -2430,6 +2729,37 @@ describe('Composer project requirement', () => {
 })
 
 describe('Composer height', () => {
+  it('keeps the transcript clear of the queued prompts above the box', () => {
+    const conversation = document.body.appendChild(document.createElement('div'))
+    conversation.className = 'stage__conversation'
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.classList.contains('composer__queue')) return queueRect(60, 50)
+      if (this.classList.contains('composer')) return queueRect(100, 120)
+      return queueRect(0, 0)
+    })
+    const overlay = () => conversation.style.getPropertyValue('--composer-overlay-height')
+
+    const view = renderComposer(
+      vi.fn(),
+      { newSession: false, running: true },
+      Composer,
+      conversation,
+    )
+    expect(overlay()).toBe('120px')
+
+    // The queue hangs 40px above the root, so the transcript ends 40px higher.
+    view.rerenderComposer({
+      queuedTurns: [{ id: 'q1', text: 'Next prompt', attachments: [], createdAt: 1 }],
+    })
+    expect(overlay()).toBe('160px')
+
+    view.rerenderComposer({ queuedTurns: [] })
+    view.unmount()
+    conversation.remove()
+  })
+
   it('skips capped insertion layout reads but still shrinks after deletion', async () => {
     renderComposer(vi.fn())
     const composer = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
@@ -2552,7 +2882,8 @@ describe('Composer height', () => {
       configurable: true,
       get: () => {
         layoutReads += 1
-        return Number.parseInt(composer.style.height, 10) || 40
+        // A new chat's box rests 66px tall.
+        return Number.parseInt(composer.style.height, 10) || 66
       },
     })
     Object.defineProperty(composer, 'scrollHeight', {
@@ -2576,7 +2907,8 @@ describe('Composer height', () => {
     fireEvent.change(composer, { target: { value: 'Send this\n'.repeat(11) } })
     await waitFor(() => expect(composer.style.height).toBe('242px'))
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    await waitFor(() => expect(composer.style.height).toBe('48px'))
+    // Sending docks the bar, so the box goes to the docked one-line height.
+    await waitFor(() => expect(composer.style.height).toBe('40px'))
 
     contentHeight = 100
     const readsAfterSend = layoutReads
@@ -2586,7 +2918,153 @@ describe('Composer height', () => {
       data: 'x',
     })
     await waitFor(() => expect(composer.style.height).toBe('100px'))
+    // Still a new chat here, so the box is not at its resting height and the
+    // overflow pre-read is skipped: one height read, one measurement.
     expect(layoutReads).toBe(readsAfterSend + 2)
+  })
+
+  it('keeps a capped box still while backspacing in a long paste', async () => {
+    renderComposer(vi.fn())
+    const composer = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    let contentHeight = 200_020
+    let layoutReads = 0
+    Object.defineProperty(composer, 'offsetHeight', {
+      configurable: true,
+      get: () => {
+        layoutReads += 1
+        // A new chat's box rests 66px tall.
+        return Number.parseInt(composer.style.height, 10) || 66
+      },
+    })
+    Object.defineProperty(composer, 'scrollHeight', {
+      configurable: true,
+      get: () => {
+        layoutReads += 1
+        return contentHeight
+      },
+    })
+    const backspace = (value: string) =>
+      fireEvent.input(composer, { target: { value }, inputType: 'deleteContentBackward' })
+
+    let value = `${'log line\n'.repeat(10_000)}${'x'.repeat(80)}`
+    fireEvent.change(composer, { target: { value } })
+    await waitFor(() => expect(composer.style.height).toBe('242px'))
+    const readsAtCap = layoutReads
+    // Every line is 20px, so 10,000 hard line breaks stay over the cap whatever is deleted here.
+    for (let key = 0; key < 50; key += 1) {
+      value = value.slice(0, -1)
+      backspace(value)
+    }
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+    expect(layoutReads).toBe(readsAtCap)
+    expect(composer.value).toBe(value)
+    expect(composer.style.height).toBe('242px')
+    expect(composer.style.overflowY).toBe('auto')
+
+    // Deleting the whole paste lets the box shrink.
+    contentHeight = 66
+    backspace('One line')
+    await waitFor(() => expect(composer.style.height).toBe('66px'))
+    expect(composer.style.overflowY).toBe('hidden')
+
+    contentHeight = 420
+    fireEvent.change(composer, { target: { value: 'line\n'.repeat(20) } })
+    await waitFor(() => expect(composer.style.height).toBe('242px'))
+    // Twelve lines are 260px: still over the cap, still not measured.
+    const readsAtTwelveLines = layoutReads
+    contentHeight = 260
+    backspace('line\n'.repeat(11))
+    expect(layoutReads).toBe(readsAtTwelveLines)
+    // Eleven lines are 240px and could fit: measured, and the box comes off the cap.
+    contentHeight = 240
+    backspace(`${'line\n'.repeat(10)}line`)
+    await waitFor(() => expect(composer.style.height).toBe('240px'))
+    expect(composer.style.overflowY).toBe('hidden')
+    expect(layoutReads).toBeGreaterThan(readsAtTwelveLines)
+
+    // A backspace before the paste's height lands keeps that pending height.
+    contentHeight = 200_020
+    value = 'log line\n'.repeat(10_000)
+    fireEvent.change(composer, { target: { value } })
+    const readsAfterPaste = layoutReads
+    backspace(value.slice(0, -1))
+    expect(layoutReads).toBe(readsAfterPaste)
+    await waitFor(() => expect(composer.style.height).toBe('242px'))
+    expect(composer.style.overflowY).toBe('auto')
+  })
+
+  it('keeps a one-line box whose text fits without the height: auto measurement', async () => {
+    renderComposer(vi.fn())
+    const composer = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    // A new chat's box rests 66px tall.
+    let contentHeight = 66
+    const heightsWhenMeasured: string[] = []
+    Object.defineProperty(composer, 'offsetHeight', {
+      configurable: true,
+      get: () => Number.parseInt(composer.style.height, 10) || 66,
+    })
+    Object.defineProperty(composer, 'scrollHeight', {
+      configurable: true,
+      get: () => {
+        heightsWhenMeasured.push(composer.style.height)
+        return contentHeight
+      },
+    })
+
+    fireEvent.change(composer, { target: { value: 'One line' } })
+    fireEvent.change(composer, { target: { value: 'One line that still fits' } })
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+    expect(heightsWhenMeasured).toEqual(['', ''])
+    expect(composer.style.height).toBe('')
+    expect(composer.style.overflowY).toBe('hidden')
+
+    contentHeight = 96
+    fireEvent.change(composer, { target: { value: 'One line\nand a second' } })
+    await waitFor(() => expect(composer.style.height).toBe('96px'))
+    expect(heightsWhenMeasured.at(-1)).toBe('auto')
+  })
+
+  it('gives a docked draft that wraps the full width until it is emptied', async () => {
+    renderComposer(vi.fn(), { newSession: false })
+    const composer = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    const prompt = composer.closest('.composer__prompt') as HTMLElement
+    let contentHeight = 40
+    Object.defineProperty(composer, 'offsetHeight', {
+      configurable: true,
+      get: () => Number.parseInt(composer.style.height, 10) || 40,
+    })
+    Object.defineProperty(composer, 'scrollHeight', {
+      configurable: true,
+      get: () => contentHeight,
+    })
+
+    // One row while the text fits on a line.
+    expect(prompt.classList.contains('is-inline')).toBe(true)
+    fireEvent.change(composer, { target: { value: 'One line' } })
+    expect(prompt.hasAttribute('data-wraps')).toBe(false)
+
+    contentHeight = 60
+    fireEvent.change(composer, { target: { value: 'A line long enough to wrap in the bar' } })
+    expect(prompt.hasAttribute('data-wraps')).toBe(true)
+
+    // Shortening it does not flip the layout back at the wrap point.
+    contentHeight = 40
+    fireEvent.change(composer, { target: { value: 'A line' } })
+    expect(prompt.hasAttribute('data-wraps')).toBe(true)
+
+    fireEvent.change(composer, { target: { value: '' } })
+    expect(prompt.hasAttribute('data-wraps')).toBe(false)
+  })
+
+  it('keeps a new chat on two rows whatever the draft', () => {
+    renderComposer(vi.fn(), { newSession: true })
+    const composer = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    const prompt = composer.closest('.composer__prompt') as HTMLElement
+    Object.defineProperty(composer, 'scrollHeight', { configurable: true, get: () => 120 })
+
+    fireEvent.change(composer, { target: { value: 'line\n'.repeat(4) } })
+    expect(prompt.classList.contains('is-inline')).toBe(false)
+    expect(prompt.hasAttribute('data-wraps')).toBe(false)
   })
 })
 
@@ -2654,23 +3132,40 @@ describe('Composer context usage', () => {
 })
 
 describe('Composer branch shelf', () => {
-  it('uses the compact project picker surface', () => {
+  it('draws the project, branch and mode menus as one shelf menu', () => {
+    renderComposer(vi.fn())
+    for (const label of ['Choose project', 'Choose branch', 'Workspace mode']) {
+      fireEvent.click(screen.getByRole('button', { name: label }))
+      const panel = document.querySelector('.menu.popup[data-popup-state="open"]')
+      expect(panel?.classList.contains('menu--shelf'), label).toBe(true)
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    }
+  })
+
+  it('lists projects by name, with the path as the tooltip', () => {
     renderComposer(vi.fn())
     fireEvent.click(screen.getByRole('button', { name: 'Choose project' }))
 
-    expect(screen.getByRole('menu').classList.contains('menu--compact')).toBe(true)
-    expect(screen.getByRole('menu').classList.contains('menu--project-picker')).toBe(true)
+    const menu = screen.getByRole('menu')
+    expect(menu.classList.contains('menu--project-picker')).toBe(true)
+    expect(menu.querySelector('.menu__desc')).toBeNull()
+    const project = screen.getByRole('menuitem', { name: 'TasteCode' })
+    expect(project.classList.contains('is-active')).toBe(true)
+    expect(project.querySelector('[title]')?.getAttribute('title')).toBe('/work/harness')
   })
 
-  it('sizes the workspace mode menu to its labels', () => {
+  it('checks the current workspace mode', () => {
     renderComposer(vi.fn())
     fireEvent.click(screen.getByRole('button', { name: 'Workspace mode' }))
 
     const menu = screen.getByRole('menu')
-    expect(menu.classList.contains('menu--compact')).toBe(true)
     expect(menu.classList.contains('menu--mode')).toBe(true)
-    expect(screen.getByRole('menuitemradio', { name: 'Local' })).toBeTruthy()
-    expect(screen.getByRole('menuitemradio', { name: 'Isolated' })).toBeTruthy()
+    const local = screen.getByRole('menuitemradio', { name: 'Local' })
+    expect(local.getAttribute('aria-checked')).toBe('true')
+    expect(local.classList.contains('is-active')).toBe(true)
+    expect(screen.getByRole('menuitemradio', { name: 'Isolated' }).classList).not.toContain(
+      'is-active',
+    )
   })
 
   it('disables Isolated with its reason when the project cannot isolate', () => {
@@ -2707,7 +3202,7 @@ describe('Composer branch shelf', () => {
 
     const dialog = screen.getByRole('dialog', { name: 'Choose branch' })
     const branchNames = Array.from(dialog.querySelectorAll('.menu__item')).map((item) =>
-      item.textContent?.trim(),
+      item.getAttribute('aria-label'),
     )
     expect(branchNames).toEqual(['main', 'feature/current', 'agent/review', 'fix/desktop'])
 
@@ -2717,6 +3212,31 @@ describe('Composer branch shelf', () => {
     expect(screen.getByRole('menuitem', { name: 'agent/review' })).toBeTruthy()
     expect(screen.queryByRole('menuitem', { name: 'main' })).toBeNull()
     expect(screen.queryByRole('menuitem', { name: 'feature/current' })).toBeNull()
+  })
+
+  it('lists other branches by name under their folder', () => {
+    renderComposer(vi.fn(), {
+      branch: 'feature/current',
+      branches: ['feature/current', 'dev', 'agent/review', 'agent/ui', 'archive/refs/old'],
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Choose branch' }))
+
+    const dialog = screen.getByRole('dialog', { name: 'Choose branch' })
+    const pinned = Array.from(dialog.querySelectorAll(':scope .branch-menu__results > .menu__item'))
+    expect(pinned.map((item) => item.textContent)).toEqual(['feature/current', 'dev'])
+
+    const groups = Array.from(dialog.querySelectorAll('.branch-menu__group')).map((group) => [
+      group.getAttribute('aria-label'),
+      Array.from(group.querySelectorAll('.menu__item')).map((item) => item.textContent),
+    ])
+    expect(groups).toEqual([
+      ['agent', ['review', 'ui']],
+      ['archive/refs', ['old']],
+    ])
+    expect(screen.getByRole('menuitem', { name: 'archive/refs/old' }).title).toBe(
+      'archive/refs/old',
+    )
   })
 })
 
@@ -3253,6 +3773,7 @@ function renderComposer(
   onSend: (text: string, attachments: string[]) => void,
   overrides: Partial<Parameters<typeof Composer>[0]> = {},
   Component: typeof Composer = Composer,
+  container?: HTMLElement,
 ) {
   let currentOverrides = overrides
   const transport = overrides.transport ?? createResourceTransport()
@@ -3305,7 +3826,7 @@ function renderComposer(
       {...currentOverrides}
     />
   )
-  const view = render(composer())
+  const view = render(composer(), container ? { container } : undefined)
   return Object.assign(view, {
     rerenderComposer(next: Partial<Parameters<typeof Composer>[0]>) {
       currentOverrides = { ...currentOverrides, ...next }
@@ -3402,6 +3923,51 @@ describe('browser annotation drafts', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit $cook this' }))
     const area = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' })
     await waitFor(() => expect(area.value).toBe('$cook this'))
+  })
+
+  it('reads queued comments once while typing in an open menu', async () => {
+    // Distinct comments so each queued row has its own labels.
+    const pins = Array.from({ length: 20 }, (_, index) => ({
+      ...comment(),
+      comment: `Make item ${index} smaller`,
+      image: `/images/${index}-pasted-image.png`,
+    }))
+    const queuedTurns = pins.map((pin, index) => ({
+      id: `q${index}`,
+      text: `Look at ${browserCommentBlock(pin)}`,
+      attachments: index % 2 === 0 ? [pin.image] : [],
+      createdAt: index,
+    }))
+    const view = renderComposer(vi.fn(), {
+      queuedTurns,
+      transport: populatedResourceTransport(),
+    })
+    const area = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' })
+    fireEvent.change(area, { target: { value: '$', selectionStart: 1 } })
+    await screen.findByRole('option', { name: /Airtable CLI/ })
+
+    const parse = vi.spyOn(JSON, 'parse')
+    for (const query of ['$a', '$ai', '$air', '$ai', '$a', '$', '$o', '$of', '$off', '$o']) {
+      fireEvent.change(area, { target: { value: query, selectionStart: query.length } })
+    }
+    // Each comment block decodes its fields as JSON strings; layout parses objects.
+    const fieldDecodes = parse.mock.calls.filter(([value]) => value.startsWith('"'))
+    parse.mockRestore()
+    expect(fieldDecodes).toHaveLength(0)
+
+    expect(screen.getByRole('button', { name: `Edit Look at ${pins[3]!.comment}` })).toBeTruthy()
+    expect(
+      screen.getByRole('button', { name: `Remove Look at ${pins[19]!.comment} from queue` }),
+    ).toBeTruthy()
+    expect(screen.getAllByTitle(`Look at ${pins[0]!.comment}`)).toHaveLength(1)
+
+    // An edited queued prompt arrives as a new entry and reads its new text.
+    const edited = { ...queuedTurns[3]!, text: `Rather ${browserCommentBlock(pins[5]!)}` }
+    view.rerenderComposer({
+      queuedTurns: queuedTurns.map((turn, index) => (index === 3 ? edited : turn)),
+    })
+    expect(screen.getByRole('button', { name: `Edit Rather ${pins[5]!.comment}` })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: `Edit Look at ${pins[3]!.comment}` })).toBeNull()
   })
 
   it('brings a queued comment back as a chip with its screenshot', async () => {
