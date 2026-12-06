@@ -313,7 +313,7 @@ describe('durable history ownership', () => {
       }
     }
 
-    it('finds the entry by its key instead of reading every link of the chat', () => {
+    it('retires a changed entry by primary key instead of reading every link of the chat', () => {
       const { store, root, location } = setup()
       const merge = imported(store, root)
       merge(
@@ -339,8 +339,10 @@ describe('durable history ownership', () => {
       } finally {
         run.mockRestore()
       }
+      // The write already reads every link of the chat, so it knows the rows to retire.
+      expect(sources.filter((sql) => /AND event_key = \?/.test(sql))).toEqual([])
       const retire = sources.find((sql) =>
-        /SET active = 0 WHERE thread_id = \? AND event_key = \?/.test(sql),
+        /SET active = 0 WHERE thread_id = \? AND event_seq = \?/.test(sql),
       )
       expect(retire).toBeDefined()
       const raw = new DatabaseSync(location)
@@ -350,11 +352,65 @@ describe('durable history ownership', () => {
         )
           .map(({ detail }) => detail)
           .join(' | ')
-        expect(plan).toContain('(event_key=? AND thread_id=?)')
+        expect(plan).toContain('(thread_id=? AND event_seq=?)')
       } finally {
         raw.close()
       }
       expect(links(location).filter((link) => link.startsWith('k7:'))).toEqual(['k7:0', 'k7:1'])
+    })
+
+    it('retires every active link of a changed key, not only its newest', () => {
+      // Writes keep one active link per key; a database that has two anyway
+      // must not keep the older one showing next to the change.
+      const { store, root, location } = setup()
+      const merge = imported(store, root)
+      merge('r1', [['a', 'a1']])
+      const raw = new DatabaseSync(location)
+      try {
+        const seq = raw
+          .prepare("INSERT INTO events (thread_id, at, payload) VALUES ('thread', 1, ?)")
+          .run(JSON.stringify(message('a duplicate'))).lastInsertRowid
+        raw
+          .prepare(
+            "INSERT INTO provider_history_events (thread_id, event_key, event_seq) VALUES ('thread', 'a', ?)",
+          )
+          .run(seq)
+      } finally {
+        raw.close()
+      }
+      expect(merge('r2', [['a', 'a2']])).toBe(true)
+      expect(links(location)).toEqual(['a:0', 'a:0', 'a:1'])
+      expect(store.history('thread').map(({ event }) => event)).toEqual([message('a2')])
+    })
+
+    it('drops the key index an earlier build of this change created', () => {
+      // A secondary index costs disk for every imported link; a database that
+      // got it from a build of this branch gives that space back on the next open.
+      const { store, root, location } = setup()
+      imported(store, root)('r1', [['a', 'a1']])
+      store.close()
+      stores.splice(stores.indexOf(store), 1)
+      const indexed = new DatabaseSync(location)
+      try {
+        indexed.exec(
+          'CREATE INDEX IF NOT EXISTS provider_history_events_by_key ON provider_history_events (event_key, thread_id)',
+        )
+      } finally {
+        indexed.close()
+      }
+      const reopened = new Store(location)
+      stores.push(reopened)
+      expect(reopened.history('thread').map(({ event }) => event)).toEqual([message('a1')])
+      const inspect = new DatabaseSync(location)
+      try {
+        expect(
+          inspect
+            .prepare("SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = ?")
+            .get('provider_history_events_by_key'),
+        ).toBeUndefined()
+      } finally {
+        inspect.close()
+      }
     })
 
     it('keeps the same active links through revisions, repeats, retirement and return', () => {

@@ -363,9 +363,6 @@ function searchRowIdPage(rowIds: SearchRowIds, start: number, end: number): numb
 /** Built after the column migrations. Missing lookup indexes only affect query speed. */
 const OPTIONAL_INDEXES = [
   'provider_history_event_seq ON provider_history_events (event_seq)',
-  // Retiring a changed imported entry looks it up by key. Key first, so a
-  // query by thread alone keeps its plan and row order.
-  'provider_history_events_by_key ON provider_history_events (event_key, thread_id)',
   'usage_events_thread_seq ON usage_events (thread_id, event_seq)',
   'usage_events_at ON usage_events (at)',
   'inbox_events_thread_seq ON inbox_events (thread_id, event_seq)',
@@ -390,6 +387,17 @@ const OPTIONAL_INDEXES = [
     WHERE owner_thread_id IS NOT NULL`,
   'subagent_runs_by_parent ON subagent_runs (parent_thread_id, created_at)',
   'subagent_runs_by_thread ON subagent_runs (thread_id) WHERE thread_id IS NOT NULL',
+]
+
+/**
+ * Indexes an earlier build created and nothing reads any more, dropped on open
+ * so their disk space comes back. No query needs them, so a build that still
+ * creates one opens the database as before.
+ */
+const RETIRED_INDEXES = [
+  // Built by a pre-release build to retire changed imported entries by key; they
+  // are now retired by primary key from the links the write already reads.
+  'provider_history_events_by_key',
 ]
 
 const SESSION_SEARCH_TABLE = `
@@ -1342,6 +1350,7 @@ export class Store {
     this.subagents = new SubagentRunTable(this.#db)
     let warned = false
     for (const statement of [
+      ...RETIRED_INDEXES.map((index) => `DROP INDEX IF EXISTS ${index}`),
       ...OPTIONAL_INDEXES.map((index) => `CREATE INDEX IF NOT EXISTS ${index}`),
       THREAD_DELETIONS_TABLE,
     ]) {
@@ -2284,16 +2293,32 @@ export class Store {
     revision: string,
     entries: Array<{ key: string; event: DomainEvent }>,
   ): boolean {
-    const previous = new Map(
-      sqliteRows<{ event_key: string; event_seq: number; payload: string; active: number }>(
-        this.#db
-          .prepare(`SELECT p.event_key, p.event_seq, p.active, e.payload FROM provider_history_events p
+    type Link = { event_key: string; event_seq: number; payload: string; active: number }
+    // A changed entry is retired by primary key from these rows: retired by key,
+    // SQLite read every link of the chat once per changed entry. A key's newest
+    // link is the one kept in `previous`; an older one still active is never
+    // written, but is noted so a change retires it too.
+    const previous = new Map<string, Link>()
+    const olderActive = new Map<string, number[]>()
+    for (const row of sqliteRows<Link>(
+      this.#db
+        .prepare(`SELECT p.event_key, p.event_seq, p.active, e.payload FROM provider_history_events p
         JOIN events e ON e.seq = p.event_seq WHERE p.thread_id = ? ORDER BY p.event_seq`),
-        threadId,
-      ).map((row) => [row.event_key, row]),
-    )
+      threadId,
+    )) {
+      const before = previous.get(row.event_key)
+      if (before?.active) {
+        const older = olderActive.get(row.event_key)
+        if (older) older.push(Number(before.event_seq))
+        else olderActive.set(row.event_key, [Number(before.event_seq)])
+      }
+      previous.set(row.event_key, row)
+    }
     const link = this.#db.prepare(
       'INSERT INTO provider_history_events (thread_id, event_key, event_seq) VALUES (?, ?, ?)',
+    )
+    const retireLink = this.#db.prepare(
+      'UPDATE provider_history_events SET active = 0 WHERE thread_id = ? AND event_seq = ?',
     )
     let changed = false
     const keys = JSON.stringify(entries.map(({ key }) => key))
@@ -2321,12 +2346,9 @@ export class Store {
           (restoredAt != null && turnAt <= Number(restoredAt)))
       )
         continue
-      if (existing)
-        this.#db
-          .prepare(
-            'UPDATE provider_history_events SET active = 0 WHERE thread_id = ? AND event_key = ?',
-          )
-          .run(threadId, key)
+      if (existing?.active) retireLink.run(threadId, existing.event_seq)
+      for (const seq of olderActive.get(key) ?? []) retireLink.run(threadId, seq)
+      olderActive.delete(key)
       const at =
         event.type === 'item.completed' || event.type === 'item.started'
           ? event.item.createdAt
