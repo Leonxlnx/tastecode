@@ -492,9 +492,15 @@
   --model-picker-fast-shadow: none;
   --model-picker-fast-on-bg: var(--chrome-recessed);
   --model-picker-fast-on-border: var(--line-strong);
-  /* The prompt bar's own shadow: a floating menu sits at the same height. */
-  --shadow-flyout: var(--composer-shadow);
-  --shadow-modal: 0 2px 6px rgb(24 24 27 / 7%), 0 24px 56px -30px rgb(24 24 27 / 24%);
+  /* The same three layers as dark, at paper strength: a menu is white on a
+     near-white page, and the prompt bar's resting shadow alone left it
+     without an edge over the transcript. */
+  --shadow-flyout:
+    0 0 0 1px rgb(24 24 27 / 3%), 0 2px 5px -1px rgb(24 24 27 / 8%),
+    0 14px 34px -12px rgb(24 24 27 / 20%);
+  --shadow-modal:
+    0 0 0 1px rgb(24 24 27 / 3%), 0 2px 6px rgb(24 24 27 / 8%),
+    0 24px 56px -24px rgb(24 24 27 / 26%);
   --shadow-rail: 12px 0 28px -20px rgb(24 24 27 / 16%);
   --shadow-raised: 0 1px 2px rgb(24 24 27 / 6%), 0 2px 8px -4px rgb(24 24 27 / 8%);
   --chrome-raised: var(--control-hover);
