@@ -48,6 +48,19 @@
 /* The window's picture arrives already blurred; the preview blurs the
    original instead, so the Blur slider shows on every step. It overhangs the
    frame so the blur never fades out at the edges. */
+/* The field in the miniature's stage: right of its sidebar, under its title bar. */
+.app-bg-preview > .app-bg > .app-bg-field {
+  top: calc(34 * var(--u));
+  left: calc(248 * var(--u));
+  z-index: auto;
+  background: var(--bg);
+}
+
+/* Its own stage then shows that field instead of covering it. */
+.app-bg-preview:has(> .app-bg[data-effect='dither']) .app-bg-preview__stage {
+  background: transparent;
+}
+
 .app-bg-preview > .app-bg[data-mode='image']::before {
   inset: calc(var(--app-bg-preview-blur, 0px) * -2);
   filter: blur(var(--app-bg-preview-blur, 0px));

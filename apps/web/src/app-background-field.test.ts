@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  BAND_RISE,
   BAYER,
   COLUMN_DEPTH,
   FIELD_LEVELS,
@@ -7,17 +8,17 @@ import {
   FIELD_RISE,
   MAX_CELLS,
   REST_AFTER_MS,
-  SIDE_GAIN_TRANSLUCENT,
   columnGain,
   ditherStep,
   drawField,
   fieldLayout,
   fieldMoves,
   fieldScratch,
+  type FieldLook,
 } from './app-background-field.js'
 
 describe('the field layout', () => {
-  it('keeps the cell while the window fits the cap and widens it past that', () => {
+  it('keeps the cell while the stage fits the cap and widens it past that', () => {
     expect(fieldLayout(600, 400)).toEqual({ cell: 6, cols: 100, rows: 67 })
     const wide = fieldLayout(2560, 1440)
     expect(wide.cell).toBeGreaterThan(6)
@@ -50,66 +51,71 @@ describe('the dither', () => {
 })
 
 describe('a frame', () => {
-  function frame(rise: number, seconds = 0) {
-    const cols = 120
-    const rows = 80
+  const cols = 180
+  const rows = 120
+
+  function frame(look: Partial<FieldLook> & Pick<FieldLook, 'home'>, seconds = 0) {
     const data = new Uint8ClampedArray(cols * rows * 4)
-    expect(drawField(data, cols, rows, seconds, { ...FIELD_LOOK, rise }, fieldScratch())).toBe(true)
-    const lit = (from: number, to: number) => {
+    expect(drawField(data, cols, rows, seconds, { ...FIELD_LOOK, ...look }, fieldScratch())).toBe(
+      true,
+    )
+    const lit = (rowFrom: number, rowTo: number, colFrom = 0, colTo = cols) => {
       let count = 0
-      for (let y = from; y < to; y++)
-        for (let x = 0; x < cols; x++) if (data[(y * cols + x) * 4 + 3]! > 0) count++
+      for (let y = rowFrom; y < rowTo; y++)
+        for (let x = colFrom; x < colTo; x++) if (data[(y * cols + x) * 4 + 3]! > 0) count++
       return count
     }
-    return { data, lit, cols, rows }
+    const light = () => {
+      let sum = 0
+      for (let i = 3; i < data.length; i += 4) sum += data[i]!
+      return sum
+    }
+    return { data, lit, light }
   }
 
-  it('leaves the window above the rise empty and lights its foot', () => {
-    const chat = frame(FIELD_RISE.chat)
-    expect(chat.lit(0, Math.floor(chat.rows * (1 - FIELD_RISE.chat)) - 2)).toBe(0)
-    expect(chat.lit(chat.rows - 12, chat.rows)).toBeGreaterThan(100)
+  it('under a chat leaves the stage above the band empty and lights its foot', () => {
+    const chat = frame({ home: FIELD_RISE.chat })
+    expect(chat.lit(0, Math.floor(rows * (1 - BAND_RISE)) - 2)).toBe(0)
+    expect(chat.lit(rows - 12, rows)).toBeGreaterThan(100)
   })
 
-  it('reaches further up behind the new-chat page than under a chat', () => {
-    const chat = frame(FIELD_RISE.chat)
-    const home = frame(FIELD_RISE.home)
-    expect(home.lit(0, home.rows)).toBeGreaterThan(chat.lit(0, chat.rows))
+  it('covers the whole stage behind the new-chat page, as Sable does', () => {
+    const home = frame({ home: FIELD_RISE.home })
+    // Light in every third of the stage's height, and well over half of all cells lit.
+    expect(home.lit(0, rows / 3)).toBeGreaterThan((cols * rows) / 9)
+    expect(home.lit(rows / 3, (2 * rows) / 3)).toBeGreaterThan((cols * rows) / 9)
+    expect(home.lit((2 * rows) / 3, rows)).toBeGreaterThan((cols * rows) / 9)
+    expect(home.lit(0, rows)).toBeGreaterThan(cols * rows * 0.5)
   })
 
-  it('never fills a patch: no cell reaches the last dither step', () => {
-    const { data } = frame(FIELD_RISE.home, 40)
-    let top = 0
-    for (let i = 3; i < data.length; i += 4) top = Math.max(top, data[i]!)
-    expect(top).toBeLessThan(255)
-    expect(top).toBeGreaterThan(0)
+  it('stays ember: no cell goes past the ramp where it turns orange and cream', () => {
+    const { data } = frame({ home: FIELD_RISE.home }, 40)
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] === 0) continue
+      // A hue with red on top and little blue; green well under red.
+      expect(data[i]).toBe(255)
+      expect(data[i + 1]!).toBeLessThan(140)
+      expect(data[i + 2]!).toBeLessThan(60)
+    }
+  })
+
+  it('draws the cells fainter as Dim takes strength away, and nothing at none', () => {
+    const full = frame({ home: 1, strength: 1 }).light()
+    const half = frame({ home: 1, strength: 0.5 }).light()
+    expect(half).toBeLessThan(full * 0.6)
+    expect(half).toBeGreaterThan(full * 0.4)
+    expect(frame({ home: 1, strength: 0 }).light()).toBe(0)
   })
 
   it('keeps the reading column of a chat clear and leaves the light beside it', () => {
-    const cols = 240
-    const rows = 150
-    const draw = (column?: { center: number; half: number; feather: number; depth: number }) => {
-      const data = new Uint8ClampedArray(cols * rows * 4)
-      drawField(
-        data,
-        cols,
-        rows,
-        0,
-        { ...FIELD_LOOK, rise: FIELD_RISE.chat, column },
-        fieldScratch(),
-      )
-      const lit = (from: number, to: number) => {
-        let count = 0
-        for (let y = 0; y < rows; y++)
-          for (let x = from; x < to; x++) if (data[(y * cols + x) * 4 + 3]! > 0) count++
-        return count
-      }
-      return lit
-    }
-    const open = draw()
-    const clear = draw({ center: 0.6, half: 0.2, feather: 0.05, depth: COLUMN_DEPTH })
+    const open = frame({ home: 0 })
+    const clear = frame({
+      home: 0,
+      column: { center: 0.6, half: 0.2, feather: 0.05, depth: COLUMN_DEPTH },
+    })
     // Inside the column far fewer cells are lit; well outside it nothing changes.
-    expect(clear(120, 168)).toBeLessThan(open(120, 168) * 0.5)
-    expect(clear(0, 60)).toBe(open(0, 60))
+    expect(clear.lit(0, rows, 90, 126)).toBeLessThan(open.lit(0, rows, 90, 126) * 0.5)
+    expect(clear.lit(0, rows, 0, 45)).toBe(open.lit(0, rows, 0, 45))
   })
 
   it('takes the light away at the middle of the column and gives it all back past its feather', () => {
@@ -121,56 +127,9 @@ describe('a frame', () => {
     expect(columnGain(0.5, { ...column, depth: 0 })).toBe(1)
   })
 
-  it('draws nothing past the stage, where the gutter and the workspace pane lie', () => {
-    const cols = 240
-    const rows = 150
-    const data = new Uint8ClampedArray(cols * rows * 4)
-    drawField(
-      data,
-      cols,
-      rows,
-      0,
-      { ...FIELD_LOOK, rise: FIELD_RISE.home, end: 0.5 },
-      fieldScratch(),
-    )
-    let inside = 0
-    let past = 0
-    for (let y = 0; y < rows; y++)
-      for (let x = 0; x < cols; x++) {
-        if (data[(y * cols + x) * 4 + 3]! === 0) continue
-        if (x < 120) inside++
-        else past++
-      }
-    expect(inside).toBeGreaterThan(100)
-    expect(past).toBe(0)
-  })
-
-  it('holds the light back beside the stage where the sidebar is thinner than it', () => {
-    const cols = 240
-    const rows = 150
-    const lit = (sideGain: number) => {
-      const data = new Uint8ClampedArray(cols * rows * 4)
-      const look = { ...FIELD_LOOK, rise: FIELD_RISE.home, start: 0.25, sideGain }
-      drawField(data, cols, rows, 0, look, fieldScratch())
-      let side = 0
-      let stage = 0
-      for (let y = 0; y < rows; y++)
-        for (let x = 0; x < cols; x++) {
-          const alpha = data[(y * cols + x) * 4 + 3]!
-          if (x < 56) side += alpha
-          else if (x >= 64) stage += alpha
-        }
-      return { side, stage }
-    }
-    const solid = lit(1)
-    const translucent = lit(SIDE_GAIN_TRANSLUCENT)
-    expect(translucent.side).toBeLessThan(solid.side * 0.6)
-    expect(translucent.stage).toBe(solid.stage)
-  })
-
   it('refuses a buffer of another size', () => {
     const data = new Uint8ClampedArray(16)
-    expect(drawField(data, 10, 10, 0, { ...FIELD_LOOK, rise: 0.5 }, fieldScratch())).toBe(false)
+    expect(drawField(data, 10, 10, 0, { ...FIELD_LOOK, home: 0 }, fieldScratch())).toBe(false)
   })
 })
 

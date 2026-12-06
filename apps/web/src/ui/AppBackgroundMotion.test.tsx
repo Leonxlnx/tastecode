@@ -104,14 +104,14 @@ describe('the moving effect', () => {
     expect(gl?.['uniform1f']).toHaveBeenCalledWith(expect.anything(), 1)
   })
 
-  it('draws Dither one buffer pixel per cell', () => {
+  it('leaves Dither to the stage field: no GL canvas along the top edge', () => {
+    // Dither used to be drawn here one buffer pixel per cell; it is Sable's
+    // field now (app-background-field.ts), which draws into the stage.
     const { container } = render(
       <AppBackgroundLayer background={{ ...effect, effect: 'dither' }} />,
     )
-    const { canvas } = canvasOf(container)
-    act(() => resize?.(1000))
-    expect([canvas.width, canvas.height]).toEqual([500, 224])
-    expect([canvas.style.width, canvas.style.height]).toEqual(['1000px', '448px'])
+    expect(container.querySelector('canvas.app-bg__motion')).toBeNull()
+    expect(gl?.['createProgram']).not.toHaveBeenCalled()
   })
 
   it('redraws in a new text colour when the theme changes', async () => {
@@ -150,10 +150,11 @@ describe('the moving effect', () => {
     const view = render(<AppBackgroundLayer background={effect} />)
     act(() => resize?.(800))
     view.rerender(<AppBackgroundLayer background={{ ...effect, effect: 'dither' }} />)
+    // Dither is not a GL effect any more: Halftone's program goes and none takes its place.
     expect(gl?.['deleteProgram']).toHaveBeenCalledTimes(1)
-    expect(canvasOf(view.container).layer.dataset['motion']).toBe('')
+    expect(view.container.querySelector<HTMLElement>('.app-bg')?.dataset['motion']).toBeUndefined()
     view.rerender(<AppBackgroundLayer background={{ ...effect, mode: 'none' }} />)
-    expect(gl?.['deleteProgram']).toHaveBeenCalledTimes(2)
+    expect(gl?.['deleteProgram']).toHaveBeenCalledTimes(1)
   })
 })
 

@@ -9,6 +9,7 @@ import {
 
 afterEach(async () => {
   cleanup()
+  document.querySelectorAll('body > .stage').forEach((stage) => stage.remove())
   localStorage.clear()
   delete window.harness
   const { resetAppBackgroundForTests } = await import('../app-background.js')
@@ -22,25 +23,37 @@ function root() {
   return document.documentElement.dataset
 }
 
+/** The app's stage, which the field's canvas is put into. */
+function addStage(): HTMLElement {
+  const stage = document.createElement('div')
+  stage.className = 'stage'
+  document.body.append(stage)
+  return stage
+}
+
 describe('AppBackground in the browser shell', () => {
   it('stays solid in a browser even with translucency on by default, with its field on ink', async () => {
     const { AppBackground } = await import('./AppBackground.js')
+    const stage = addStage()
     const { container } = render(<AppBackground />)
     // Style None draws the window's own dither field; a browser has no OS
     // material, so it stands on the solid window.
     await waitFor(() => expect(root()['appBg']).toBe('field'))
     const layer = container.querySelector<HTMLElement>('.app-bg')
     expect(layer?.dataset['mode']).toBe('field')
-    expect(layer?.querySelector('canvas.app-bg__field')).not.toBeNull()
+    // The field lives in the stage, as in Sable, not in the layer behind the window.
+    await waitFor(() => expect(stage.querySelector('canvas.app-bg__field')).not.toBeNull())
+    expect(layer?.querySelector('canvas')).toBeNull()
   })
 
   it('takes the field away while Settings covers the window', async () => {
     const { AppBackground } = await import('./AppBackground.js')
+    const stage = addStage()
     const { container, rerender } = render(<AppBackground />)
-    await waitFor(() => expect(container.querySelector('.app-bg__field')).not.toBeNull())
+    await waitFor(() => expect(stage.querySelector('.app-bg__field')).not.toBeNull())
     rerender(<AppBackground covered />)
     expect(container.querySelector('.app-bg')).not.toBeNull()
-    expect(container.querySelector('.app-bg__field')).toBeNull()
+    expect(stage.querySelector('.app-bg__field')).toBeNull()
   })
 
   it('paints the chosen effect behind the window and removes it again', async () => {

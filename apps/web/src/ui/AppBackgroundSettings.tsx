@@ -11,6 +11,7 @@ import {
   MAX_APP_BACKGROUND_BLUR,
   MAX_APP_BACKGROUND_DIM,
   nextImageRevision,
+  effectStrength,
   readAppBackground,
   requestWindowMaterialSupport,
   subscribeAppBackground,
@@ -30,6 +31,7 @@ import {
 } from '../app-background-image.js'
 import { effectPattern, type EffectPatternStyle } from '../app-background-patterns.js'
 import { isDesktop } from '../bridge.js'
+import { AppBackgroundField } from './AppBackgroundField.js'
 import { AppBackgroundMotion } from './AppBackgroundMotion.js'
 import { SettingsRow, SettingsSection } from './settings/SettingsLayout.js'
 import { SettingsSegmented } from './settings/SettingsSegmented.js'
@@ -205,6 +207,8 @@ function LevelRow(props: {
  * (app-background-settings.css builds its --u from the same number).
  */
 const PREVIEW_WINDOW_WIDTH = 1120
+/** The miniature's sidebar, in the same pixels (app-background-settings.css). */
+const PREVIEW_RAIL_WIDTH = 248
 
 type PreviewStyle = CSSProperties &
   EffectPatternStyle & {
@@ -255,13 +259,18 @@ function BackgroundPreview(props: { background: AppBackground; images: Backgroun
         data-motion={mode === 'effect' && moving ? '' : undefined}
         data-ready={url ? '' : undefined}
       >
-        {mode === 'effect' ? (
+        {mode !== 'effect' ? null : effect === 'dither' ? (
+          <AppBackgroundField
+            strength={effectStrength(dim)}
+            windowWidth={PREVIEW_WINDOW_WIDTH - PREVIEW_RAIL_WIDTH}
+          />
+        ) : (
           <AppBackgroundMotion
             effect={effect}
             windowWidth={PREVIEW_WINDOW_WIDTH}
             onDrawing={setMoving}
           />
-        ) : null}
+        )}
       </div>
       <PreviewWindow />
     </div>
