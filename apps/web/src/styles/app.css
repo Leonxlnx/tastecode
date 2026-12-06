@@ -123,6 +123,9 @@
   /* One raised surface for the rail: the account card and the active chat. */
   --rail-raised: color-mix(in srgb, var(--surface-3) 80%, var(--bg-rail-tint));
   --rail-raised-ring: color-mix(in srgb, var(--text) 6%, transparent);
+  /* Hover in the rail is a tint of the text colour, not a surface step: the
+     rail stands a step above the stage, where --surface no longer shows. */
+  --control-hover: color-mix(in srgb, var(--text) 5.5%, transparent);
 
   position: absolute;
   inset: 0 auto 0 0;
@@ -143,6 +146,7 @@
   --rail-text: var(--text);
   --rail-raised: var(--bg-prompt);
   --rail-raised-ring: color-mix(in srgb, var(--text) 8%, transparent);
+  --control-hover: var(--surface-2);
 }
 
 :root[data-font-size='custom'] .rail {
@@ -438,7 +442,7 @@
 }
 
 .sessrow:hover {
-  --sess-bg: var(--surface);
+  --sess-bg: var(--control-hover);
 }
 
 .sessrow.is-active {
