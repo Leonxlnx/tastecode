@@ -4779,16 +4779,37 @@ describe('MCP inventory', () => {
       }
     })
 
+    it('hands an open chat a server name that starts with a dash as a name', async () => {
+      const { orchestrator, sessions } = harness()
+      try {
+        // A hand-written .mcp.json or config.toml may name a server this way.
+        const first = await orchestrator.startThread('claude-code', '/repo')
+        const second = await orchestrator.startThread('claude-code', '/repo')
+
+        await orchestrator.signOutMcpServer('claude-code', '/repo', '-docs')
+        await orchestrator.reconnectMcpServer('claude-code', '/repo', '-docs')
+
+        expect(sessions[0]!.mcpSignOuts).toEqual([{ serverId: '-docs', threadId: first.id }])
+        expect(sessions[1]!.mcpReconnects).toEqual([
+          { serverId: '-docs', threadId: second.id },
+          { serverId: '-docs', threadId: second.id },
+        ])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
     it("signs out and removes with the provider's own tool when no chat runs", async () => {
       const signOutMcpServer = vi.fn(async () => {})
       const removeInheritedMcpServer = vi.fn(async () => {})
-      const { orchestrator, sessions, mcpChanges } = harness(
+      const { orchestrator, sessions, mcpChanges, store } = harness(
         undefined,
         undefined,
         undefined,
         undefined,
         { 'claude-code': { signOutMcpServer, removeInheritedMcpServer } },
       )
+      store.addProject('/repo')
       try {
         await orchestrator.signOutMcpServer('claude-code', '/repo', 'docs')
         await orchestrator.removeInheritedMcpServer('claude-code', '/repo', 'docs')
@@ -4872,6 +4893,42 @@ describe('MCP inventory', () => {
           { threadId: thread.id, servers: [], credentials: {} },
         ])
         expect(mcpChanges).toEqual([{ provider: 'codex', projectPath: '/repo' }])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it("passes a provider's MCP command only a server name and a project's folder", async () => {
+      const signOutMcpServer = vi.fn(async () => {})
+      const removeInheritedMcpServer = vi.fn(async () => {})
+      const { orchestrator, store } = harness(undefined, undefined, undefined, undefined, {
+        codex: { signOutMcpServer, removeInheritedMcpServer },
+        'claude-code': { signOutMcpServer, removeInheritedMcpServer },
+      })
+      store.addProject('/repo')
+      try {
+        // Read as an option of `codex mcp logout` / `claude mcp remove`, not as a name.
+        for (const provider of ['codex', 'claude-code'] as const) {
+          await expect(orchestrator.signOutMcpServer(provider, '/repo', '--help')).rejects.toThrow(
+            'is not an MCP server name',
+          )
+          await expect(
+            orchestrator.removeInheritedMcpServer(provider, '/repo', '-s'),
+          ).rejects.toThrow('is not an MCP server name')
+          // The command runs in this folder; one that is no project is refused.
+          await expect(orchestrator.signOutMcpServer(provider, '/gone', 'docs')).rejects.toThrow(
+            'project is not registered',
+          )
+          await expect(
+            orchestrator.removeInheritedMcpServer(provider, '/gone', 'docs'),
+          ).rejects.toThrow('project is not registered')
+        }
+        expect(signOutMcpServer).not.toHaveBeenCalled()
+        expect(removeInheritedMcpServer).not.toHaveBeenCalled()
+
+        // A name with a dash inside is an ordinary name.
+        await orchestrator.signOutMcpServer('codex', '/repo', 'my-docs')
+        expect(signOutMcpServer).toHaveBeenCalledWith('/repo', 'my-docs')
       } finally {
         await orchestrator.disposeAll()
       }

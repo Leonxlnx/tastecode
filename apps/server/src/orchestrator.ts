@@ -398,6 +398,15 @@ function assertUserMcpServerId(id: string): void {
   }
 }
 
+/**
+ * A server name a provider's own MCP command (`codex mcp logout <name>`,
+ * `claude mcp remove <name>`) gets as an argument. One that starts with "-"
+ * would be read as an option of that command instead.
+ */
+function assertMcpServerArgument(id: string): void {
+  if (id.startsWith('-')) throw new Error(`"${id}" is not an MCP server name.`)
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -1816,6 +1825,8 @@ export class Orchestrator {
       if (!control.signOutMcpServer) {
         throw new Error(`provider "${provider}" cannot sign out of an MCP server`)
       }
+      assertMcpServerArgument(serverId)
+      this.#requireProject(projectPath)
       await control.signOutMcpServer(projectPath, serverId)
     }
     await this.#afterProviderMcpChange(provider, projectPath, serverId, active?.[0])
@@ -1865,10 +1876,12 @@ export class Orchestrator {
   ): Promise<void> {
     this.#requireMcpManagement(provider)
     assertUserMcpServerId(serverId)
+    assertMcpServerArgument(serverId)
     const control = this.#controls.forProvider(provider)
     if (!control.removeInheritedMcpServer) {
       throw new Error(`provider "${provider}" cannot remove an MCP server from its own settings`)
     }
+    this.#requireProject(projectPath)
     await control.removeInheritedMcpServer(projectPath, serverId)
     this.#controls.providerMcpChanged(provider, projectPath, { removedServerId: serverId })
     if (PROVIDER_CAPABILITIES[provider].inheritedMcp) {
@@ -1959,6 +1972,11 @@ export class Orchestrator {
       stale ??= [threadId, entry]
     }
     return stale
+  }
+
+  /** A provider's MCP command runs in this folder: one of TasteCode's projects, never any path. */
+  #requireProject(projectPath: string): void {
+    if (!this.#store.project(projectPath)) throw new Error('project is not registered')
   }
 
   #requireMcpManagement(provider: ProviderId): void {
