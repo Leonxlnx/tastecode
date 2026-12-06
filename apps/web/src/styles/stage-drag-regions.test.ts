@@ -144,6 +144,18 @@ describe('window drag regions without a title bar row', () => {
     )
   })
 
+  it('keeps the narrow Settings strip clear of the window controls', () => {
+    // Up to 700px Settings lays its sidebar across the window's top (settings.css).
+    expect(readFileSync(new URL('./settings.css', import.meta.url), 'utf8')).toMatch(
+      /@media \(max-width: 700px\) \{[\s\S]*?\.settings__sidebar \{\s*grid-area: 2 \/ 1 \/ 3 \/ 2;\s*flex-flow: row wrap;/,
+    )
+    const narrow =
+      css.match(/@media \(max-width: 700px\) \{(?<body>[\s\S]*?)\n\}/)?.groups?.['body'] ?? ''
+    expect(narrow).toMatch(
+      /\.shell:not\(\.is-macos\) \.settings__sidebar \.settings-search \{\s*margin-right: var\(--caption-w\);/,
+    )
+  })
+
   it('starts the Inbox sidebar under the toggle when it slides out or is a drawer', () => {
     // The toggle's box is one gutter down and 42px tall; the Inbox column opens
     // with its search field, which must start below it.
