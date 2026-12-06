@@ -5187,8 +5187,6 @@ export class Orchestrator {
     const children = this.#subagents.stopFor(threadId)
     try {
       this.#resumeStops.advance(threadId)
-      const stopsBefore = this.#stopCounts.get(threadId) ?? 0
-      this.#stopCounts.set(threadId, stopsBefore + 1)
       // Only prompts already on their way when Stop came can start the turn it stops.
       const incoming = [...(this.#incomingSubmissions.get(threadId) ?? [])]
       // "Stop" on a thread that is not live must be a no-op, not an error the
@@ -5212,6 +5210,10 @@ export class Orchestrator {
         }
         if (incoming.length === 0) return
       }
+      // Counted only where the Stop can still reach a turn: a chat that is gone, or has
+      // nothing to stop, keeps no entry.
+      const stopsBefore = this.#stopCounts.get(threadId) ?? 0
+      this.#stopCounts.set(threadId, stopsBefore + 1)
       // An agent asked to stop before its turn exists has nothing to stop and
       // drops the request; the turn then ran to its end behind "Stopping…". A new
       // chat stopped while it starts sends its prompt and the Stop back to back,
