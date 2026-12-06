@@ -386,7 +386,9 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
       if (actionGeneration.current === mine) {
         untouchedDraft.current = false
         const keep = keepEdit && commitPlace.current === place
-        keptCommitEdit.current = keep && commitMessageNow.current !== message
+        // Only text actually kept is marked; an empty box keeps nothing.
+        keptCommitEdit.current =
+          keep && commitMessageNow.current !== message && commitMessageNow.current !== ''
         setCommitMessage((current) => (keep && current !== message ? current : ''))
         setLastCommitMessage(message)
         setComposer(undefined)
@@ -666,6 +668,8 @@ export const WorkspaceReview = memo(function WorkspaceReview(props: {
             disabled={busy !== undefined || loading}
             onMessageChange={(message) => {
               untouchedDraft.current = false
+              // Emptying the box ends a kept edit; what is typed next is a new message.
+              if (message === '') keptCommitEdit.current = false
               setCopiedCommit(false)
               setCommitMessage(message)
             }}

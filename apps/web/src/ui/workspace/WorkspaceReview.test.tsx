@@ -587,6 +587,56 @@ describe('WorkspaceReview git actions', () => {
   })
 
   it.each([
+    ['during the commit', true],
+    ['after the commit', false],
+  ] as const)(
+    'keeps a message typed after a commit across a branch change when the box was cleared %s',
+    async (_name, clearedDuringCommit) => {
+      const { state, transport, answers } = gitCheckout({
+        diff: changed,
+        checkout: lookup({ branch: 'feature/a' }),
+      })
+      let finish!: () => void
+      const gate = new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      answers['workspace.commit'] = async () => {
+        await gate
+        state.diff = { ...changed, version: 'tree-next' }
+        return { commit: 'c'.repeat(40) }
+      }
+      const review = (branch: string) => (
+        <WorkspaceReview
+          transport={transport}
+          projectPath="/repo"
+          threadId="thread-1"
+          branch={branch}
+          theme="dark"
+        />
+      )
+      const view = render(review('feature/a'))
+      await screen.findByText('src/index.ts, src/new.ts')
+      fireEvent.click(screen.getByRole('button', { name: 'Commit changes' }))
+      const field = () => screen.getByRole('textbox', { name: 'Commit message' })
+      fireEvent.change(field(), { target: { value: 'first' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Commit 2 files' }))
+      fireEvent.change(field(), { target: { value: 'x' } })
+      if (clearedDuringCommit) fireEvent.change(field(), { target: { value: '' } })
+      await act(async () => finish())
+      await screen.findByText('Committed ccccccc')
+      await screen.findByText('src/index.ts, src/new.ts')
+      fireEvent.click(screen.getByRole('button', { name: 'Commit changes' }))
+      if (!clearedDuringCommit) fireEvent.change(field(), { target: { value: '' } })
+      // A message nobody submitted stays across a branch change, as it does on dev.
+      fireEvent.change(field(), { target: { value: 'wip' } })
+      state.checkout = lookup({ branch: 'feature/b' })
+      view.rerender(review('feature/b'))
+      await act(async () => {})
+      expect((field() as HTMLTextAreaElement).value).toBe('wip')
+    },
+  )
+
+  it.each([
     ['New chat', undefined, false],
     ['New chat', undefined, true],
     ['another starting chat', 'pending:b', false],
