@@ -117,6 +117,16 @@ describe('window drag regions without a title bar row', () => {
     )
   })
 
+  it('drags the window by the empty pull request pane top, under a toolbar', () => {
+    const strip = rule('.shell:not(.is-macos) .pr-detail-pane::before')
+    expect(strip).toContain('-webkit-app-region: drag;')
+    expect(strip).toContain('pointer-events: none;')
+    expect(px(strip, 'height')).toBeLessThanOrEqual(51) // the toolbar's min-height covers it
+    expect(rule('.pr-detail-toolbar', pullRequestsCss)).toContain('min-height: 51px;')
+    expect(rule('.pr-detail-toolbar', pullRequestsCss)).toContain('z-index: 4;')
+    expect(strip).toContain('z-index: 3;')
+  })
+
   it('keeps the pull request list refresh clear of the window controls on a narrow stage', () => {
     // pull-requests.css gives the list the whole stage below 750px until one is selected.
     expect(pullRequestsCss).toMatch(

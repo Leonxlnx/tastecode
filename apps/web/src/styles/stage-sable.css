@@ -178,6 +178,19 @@
   padding-right: calc(var(--caption-w) + 16px);
 }
 
+/* With no pull request selected the detail pane is empty up to the window's
+   top: its first header height drags the window, as on macOS (a selected
+   one's toolbar covers it, and its controls come later and cut through). */
+.shell:not(.is-macos) .pr-detail-pane::before {
+  position: absolute;
+  z-index: 3;
+  inset: 0 0 auto;
+  height: 42px;
+  content: '';
+  pointer-events: none;
+  -webkit-app-region: drag;
+}
+
 .shell:not(.is-macos) .pr-detail-toolbar :is(button, a, input, select, textarea, .menu) {
   -webkit-app-region: no-drag;
 }
