@@ -21,13 +21,13 @@
 
 /** A cell's edge in CSS pixels before the cap on cells widens it. */
 export const FIELD_CELL = 6
-/** Sable's cap: a larger window gets larger cells, not more of them. */
-export const MAX_CELLS = 24000
+/** Sable's cap for a full stage: a larger window gets larger cells, not more of them. */
+export const MAX_CELLS = 44000
 export const FIELD_FPS = 15
 /** With no input for this long the field stops drawing until the next input. */
 export const REST_AFTER_MS = 20_000
 /** Dither steps of a cell's light. */
-export const FIELD_LEVELS = 4
+export const FIELD_LEVELS = 5
 const FRAME_MS = 1000 / FIELD_FPS
 const MAX_STEP_MS = 120
 /** How fast the pattern's clock runs against the wall clock (Sable's default speed, 30 of 100). */
@@ -158,7 +158,7 @@ const FOCUS_X = 0.62
 export const FIELD_RISE = { chat: 0.38, home: 0.7 } as const
 export type FieldSurface = keyof typeof FIELD_RISE
 /** The brightest a cell gets: under the last dither step, so no patch is ever solid. */
-const LIGHT_CAP = 0.74
+const LIGHT_CAP = 0.78
 
 /** Scratch for one evaluated point: the light (0 and up) and how far it sits in a pool of the second hue. */
 const point = new Float32Array(2)
@@ -253,6 +253,28 @@ export type FieldLook = {
   opacity: number
   /** How far up the window the light reaches (see FIELD_RISE). */
   rise: number
+  /** The reading column to keep clear, or undefined for none (see FieldColumn). */
+  column?: FieldColumn | undefined
+}
+
+/**
+ * A chat's reading column, as shares of the canvas's width: the field thins
+ * out behind it, so the text stands on ink and the light lies beside it
+ * (Sable's Look.column). `depth` is how much of the light the column takes
+ * away at its middle.
+ */
+export type FieldColumn = { center: number; half: number; feather: number; depth: number }
+
+/** How much of the light a chat's column takes away; the new-chat page keeps it all. */
+export const COLUMN_DEPTH = 0.8
+/** How far past the column's edge the light comes back, as a share of the column's half width. */
+export const COLUMN_FEATHER = 0.45
+
+/** The share of the light left at `x` (0 to 1 across the canvas) beside or behind `column`. */
+export function columnGain(x: number, column: FieldColumn | undefined): number {
+  if (!column || column.depth <= 0) return 1
+  const away = Math.abs(x - column.center)
+  return 1 - column.depth * (1 - sstep(column.half, column.half + column.feather, away))
 }
 
 /**
@@ -291,8 +313,9 @@ export function drawField(
     const y = (j * 2 + 0.5) / rows
     const row = j * cw
     for (let i = 0; i < cw; i++) {
-      streaks(((i * 2 + 0.5) / cols) * aspect, y, aspect, t, look.gain, look.rise)
-      light[row + i] = point[0]!
+      const across = (i * 2 + 0.5) / cols
+      streaks(across * aspect, y, aspect, t, look.gain, look.rise)
+      light[row + i] = point[0]! * columnGain(across, look.column)
       pool[row + i] = point[1]!
     }
   }
@@ -531,6 +554,33 @@ export function startFieldCanvas(canvas: HTMLCanvasElement): (() => void) | unde
   let image: ImageData | undefined
   let cols = 0
   let rows = 0
+  /** The chat column's place in the canvas, read when the stage changes size; one object, changed in place. */
+  const column: FieldColumn = { center: 0.5, half: 0, feather: 0, depth: 0 }
+  let stage: HTMLElement | null = null
+  let watcher: ResizeObserver | undefined
+
+  const readColumn = (): void => {
+    if (!stage?.isConnected) {
+      stage = document.querySelector<HTMLElement>('.stage')
+      watcher?.disconnect()
+      // The stage moves when the sidebar or the workspace pane does, with no window resize.
+      if (stage && typeof ResizeObserver === 'function') {
+        watcher = new ResizeObserver(onResize)
+        watcher.observe(stage)
+      }
+    }
+    const width = Number.parseFloat(canvas.style.width)
+    if (!stage || !(width > 0)) {
+      column.half = 0
+      return
+    }
+    const box = stage.getBoundingClientRect()
+    const measure = Number.parseFloat(getComputedStyle(stage).getPropertyValue('--chat-w'))
+    const half = Math.min(Number.isFinite(measure) && measure > 0 ? measure : 780, box.width) / 2
+    column.center = (box.left + box.width / 2) / width
+    column.half = half / width
+    column.feather = (half * COLUMN_FEATHER) / width
+  }
 
   const resize = (): void => {
     const host = canvas.parentElement
@@ -553,21 +603,30 @@ export function startFieldCanvas(canvas: HTMLCanvasElement): (() => void) | unde
   const sink: FieldSink = {
     draw(at) {
       if (!image) return
+      // The stage may mount after the field, or be replaced: find it once it is there.
+      if (!stage?.isConnected) readColumn()
       look.rise = rise
+      // The column is kept clear under a chat and fills with light as the new-chat page rises.
+      const chat = (FIELD_RISE.home - rise) / (FIELD_RISE.home - FIELD_RISE.chat)
+      column.depth = column.half > 0 && chat > 0 ? COLUMN_DEPTH * Math.min(1, chat) : 0
+      look.column = column
       if (drawField(image.data, cols, rows, at, look, scratch)) {
         context.putImageData(image, 0, 0)
       }
     },
   }
-  const onResize = (): void => {
+  function onResize(): void {
     resize()
+    readColumn()
     sink.draw(seconds)
   }
   resize()
+  readColumn()
   window.addEventListener('resize', onResize)
   const remove = addSink(sink)
   return () => {
     window.removeEventListener('resize', onResize)
+    watcher?.disconnect()
     remove()
   }
 }

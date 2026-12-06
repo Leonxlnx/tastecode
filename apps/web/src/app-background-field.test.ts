@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   BAYER,
+  COLUMN_DEPTH,
   FIELD_LEVELS,
   FIELD_LOOK,
   FIELD_RISE,
   MAX_CELLS,
   REST_AFTER_MS,
+  columnGain,
   ditherStep,
   drawField,
   fieldLayout,
@@ -79,6 +81,43 @@ describe('a frame', () => {
     for (let i = 3; i < data.length; i += 4) top = Math.max(top, data[i]!)
     expect(top).toBeLessThan(255)
     expect(top).toBeGreaterThan(0)
+  })
+
+  it('keeps the reading column of a chat clear and leaves the light beside it', () => {
+    const cols = 240
+    const rows = 150
+    const draw = (column?: { center: number; half: number; feather: number; depth: number }) => {
+      const data = new Uint8ClampedArray(cols * rows * 4)
+      drawField(
+        data,
+        cols,
+        rows,
+        0,
+        { ...FIELD_LOOK, rise: FIELD_RISE.chat, column },
+        fieldScratch(),
+      )
+      const lit = (from: number, to: number) => {
+        let count = 0
+        for (let y = 0; y < rows; y++)
+          for (let x = from; x < to; x++) if (data[(y * cols + x) * 4 + 3]! > 0) count++
+        return count
+      }
+      return lit
+    }
+    const open = draw()
+    const clear = draw({ center: 0.6, half: 0.2, feather: 0.05, depth: COLUMN_DEPTH })
+    // Inside the column far fewer cells are lit; well outside it nothing changes.
+    expect(clear(120, 168)).toBeLessThan(open(120, 168) * 0.5)
+    expect(clear(0, 60)).toBe(open(0, 60))
+  })
+
+  it('takes the light away at the middle of the column and gives it all back past its feather', () => {
+    const column = { center: 0.5, half: 0.2, feather: 0.1, depth: COLUMN_DEPTH }
+    expect(columnGain(0.5, column)).toBeCloseTo(1 - COLUMN_DEPTH)
+    expect(columnGain(0.69, column)).toBeCloseTo(1 - COLUMN_DEPTH)
+    expect(columnGain(0.81, column)).toBe(1)
+    expect(columnGain(0.5, undefined)).toBe(1)
+    expect(columnGain(0.5, { ...column, depth: 0 })).toBe(1)
   })
 
   it('refuses a buffer of another size', () => {
