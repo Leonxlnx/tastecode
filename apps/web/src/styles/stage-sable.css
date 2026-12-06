@@ -1,0 +1,132 @@
+/*
+ * Sable's stage (src/app/app.css, src/features/session/session.css): the
+ * window has no title bar of its own. The sidebar and the stage run to the
+ * window's top; the sidebar toggle stands at the stage's top-left, inside it,
+ * and the window controls at its top-right. The new-chat page has no title
+ * row at all: only those two.
+ *
+ * The title bar element stays (it holds the toggle); here it is a small strip
+ * over the stage's top-left corner instead of a row of its own. macOS has its
+ * own integrated layout in app.css and keeps it.
+ */
+
+.shell:not(.is-macos) {
+  /* What stands under the window's top edge now: the gutter above the sheets. */
+  --titlebar-h: var(--pane-gap);
+  position: relative;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.shell:not(.is-macos) > .shell__body {
+  grid-row: 1;
+}
+
+.shell:not(.is-macos) > .titlebar {
+  position: absolute;
+  z-index: 30;
+  top: var(--pane-gap);
+  left: var(--rail-w);
+  width: 44px;
+  height: 42px;
+  padding: 0 0 0 8px;
+  background: transparent;
+}
+
+/* With a window background the bar took the sidebar's pane across the window
+   (app-background.css); over the stage's corner it is clear. */
+:root[data-app-bg][data-theme][data-shell] .shell:not(.is-macos) > header.titlebar {
+  background: transparent;
+}
+
+/* Folded, the stage begins one gutter in from the window's left edge. */
+.shell:not(.is-macos).is-narrow > .titlebar,
+.shell:not(.is-macos)[data-rail-fold-preview] > .titlebar {
+  left: var(--pane-gap);
+}
+
+.shell:not(.is-macos) > .titlebar > .titlebar__drag-region {
+  display: none;
+}
+
+.shell:not(.is-macos) .workspace-layout {
+  padding-top: var(--pane-gap);
+}
+
+/* The header makes room for the toggle at its left; the window is dragged by
+   the header, as it was by the title bar, and its controls stay clickable. */
+.shell:not(.is-macos) .stagehead {
+  padding-left: 46px;
+}
+
+.shell:not(.is-macos) .stagehead__drag-region {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  display: block;
+  -webkit-app-region: drag;
+}
+
+.shell:not(.is-macos) .stagehead :is(button, input),
+.shell:not(.is-macos) .pr-list-head :is(button, input) {
+  -webkit-app-region: no-drag;
+}
+
+/* The window's own controls: the desktop shell draws them over the page's
+   top-right corner, which is the stage's (or the workspace pane's) now, as in
+   Sable. --caption-w is their width; a browser has none and it is 0. What
+   stood at that corner moves left of them: the pane buttons (where Sable has
+   its top-bar controls), the header's end, the workspace pane's tabs and its
+   close button. */
+.shell:not(.is-macos) {
+  --caption-w: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+}
+
+.shell:not(.is-macos) > .panel-toggles {
+  right: calc(var(--caption-w) + 16px);
+}
+
+.shell:not(.is-macos) > .panel-toggles.is-workspace-open {
+  right: calc(var(--caption-w) + 52px);
+}
+
+.shell:not(.is-macos):has(> .panel-toggles:not(.is-workspace-open)) .stagehead {
+  padding-right: calc(var(--caption-w) + 52px);
+}
+
+.shell:not(.is-macos):has(> .panel-toggles:not(.is-workspace-open) > .panel-toggles__terminal)
+  .stagehead {
+  padding-right: calc(var(--caption-w) + 88px);
+}
+
+.shell:not(.is-macos) .workspace-panel:not(.workspace-panel--bottom) > .workspace-panel__close {
+  right: calc(var(--caption-w) + 8px);
+}
+
+.shell:not(.is-macos):has(> .panel-toggles.is-workspace-open)
+  .workspace-panel:not(.workspace-panel--bottom)
+  > .workspace-tabs {
+  margin-right: calc(var(--caption-w) + 76px);
+}
+
+.shell:not(.is-macos):has(> .panel-toggles.is-workspace-open > .panel-toggles__terminal)
+  .workspace-panel:not(.workspace-panel--bottom)
+  > .workspace-tabs {
+  margin-right: calc(var(--caption-w) + 112px);
+}
+
+/* The new-chat page has no title: the toggle and the window's controls are
+   all its top row holds. The chat's own menu returns with a chat. */
+.stage:has(.stage__body.is-new-session) .stagehead__identity {
+  visibility: hidden;
+}
+
+/* Wherever no header is under the pointer (Settings, a page without one), the
+   gutter above the sheets still drags the window. */
+.shell:not(.is-macos)::before {
+  position: absolute;
+  z-index: 29;
+  inset: 0 0 auto;
+  height: var(--pane-gap);
+  content: '';
+  -webkit-app-region: drag;
+}
