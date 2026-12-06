@@ -7,8 +7,10 @@ import type {
 
 /**
  * Claude reports the servers its own settings, plugins and claude.ai load.
- * TasteCode adds project servers to new sessions; inherited ones stay
- * read-only, because hiding one would change Claude's own configuration.
+ * TasteCode adds project servers to new sessions. An inherited server is not
+ * hidden per project, because that would change Claude's own configuration;
+ * it is signed in to, signed out of, reconnected and removed the way Claude's
+ * own `/mcp` and `claude mcp` do it, for every project.
  */
 export const CLAUDE_MCP_CAPABILITIES: McpCapabilities = {
   inventory: true,
@@ -16,9 +18,12 @@ export const CLAUDE_MCP_CAPABILITIES: McpCapabilities = {
   update: true,
   remove: true,
   reload: false,
-  startOAuth: false,
+  startOAuth: true,
   cancelOAuth: false,
   hideInherited: false,
+  signOut: true,
+  reconnect: true,
+  removeInherited: true,
 }
 
 /** Keep unsupported provider operations out of saved project configuration too. */

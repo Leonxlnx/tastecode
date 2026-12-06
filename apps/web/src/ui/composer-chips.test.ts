@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-import { newBrowserCommentId } from './browser-comments.js'
+import {
+  browserCommentBlock,
+  newBrowserCommentId,
+  rememberBrowserComment,
+  resetBrowserComments,
+} from './browser-comments.js'
 import {
   browserCommentChipText,
   composerChipAround,
@@ -9,6 +14,7 @@ import {
   composerChipText,
   composerChipTokens,
   composerChipTouching,
+  composerCopyText,
   composerSelectionOverChips,
   composerTextWithoutPicks,
   composerWireText,
@@ -142,6 +148,52 @@ describe('composer chips', () => {
   it('keeps browser comment chips, which belong to a page and not to a provider', () => {
     const comment = browserCommentChipText({ id: newBrowserCommentId(), comment: 'Smaller' })
     expect(composerTextWithoutPicks(`${cook} ${comment} tail`)).toBe(`${comment} tail`)
+  })
+
+  it('finds chip places while typing without writing out the browser comments', () => {
+    resetBrowserComments()
+    const pins = Array.from({ length: 20 }, (_, index) => ({
+      id: newBrowserCommentId(),
+      comment: `Pin ${index} needs more room`,
+      title: 'Coffee shop',
+      url: 'http://127.0.0.1:6445/',
+      selector: `main > section:nth-child(${index}) > h2.title`,
+      text: 'Coffee worth getting up for',
+      image: `/images/${index}-pasted-image.png`,
+    }))
+    for (const pin of pins) rememberBrowserComment(pin)
+    const chips = pins.map((pin) => browserCommentChipText(pin))
+    const draft = `look ${chips.join(' and ')} then ${cook} done`
+    // A selection from the text into a chip's marks, replaced by "Z".
+    const cut = `xZ${chips[0]!.slice(3)} ${chips.slice(1).join(' ')}`
+    const inside = draft.indexOf(chips[3]!) + 3
+    const stringify = vi.spyOn(JSON, 'stringify')
+    try {
+      expect(repairComposerChips(draft, 4)).toBeUndefined()
+      expect(repairComposerChips(cut, 2)?.text.startsWith('xZPin 0')).toBe(true)
+      const segments = composerChipSegments(draft)
+      expect(segments.filter((segment) => segment.type === 'chip')).toHaveLength(21)
+      expect(composerSelectionOverChips(draft, 0, inside)).toEqual([
+        0,
+        draft.indexOf(chips[3]!) + chips[3]!.length,
+      ])
+      expect(composerTextWithoutPicks(draft)).toBe(`look ${chips.join(' and ')} then done`)
+      expect(stringify).not.toHaveBeenCalled()
+
+      // A chip the caret lands in, or one Backspace removes, still reads its whole token.
+      expect(composerChipAround(draft, inside)?.token).toBe(browserCommentBlock(pins[3]!))
+      expect(stringify.mock.calls.length).toBeGreaterThan(0)
+    } finally {
+      stringify.mockRestore()
+    }
+    expect(composerChips(draft).map((chip) => chip.token)).toEqual([
+      ...pins.map((pin) => browserCommentBlock(pin)),
+      '$cook',
+    ])
+    expect(composerCopyText(draft)).toBe(
+      `look ${pins.map((pin) => pin.comment).join(' and ')} then $cook done`,
+    )
+    resetBrowserComments()
   })
 
   it('only wakes the overlay while the draft has chips', () => {

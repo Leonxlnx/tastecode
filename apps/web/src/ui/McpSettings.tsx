@@ -7,11 +7,20 @@ import type {
   ResultOf,
 } from '@harness/contracts'
 import { McpServerConfigSchema, McpTransportSchema } from '@harness/contracts'
-import { IconAlertTriangle as AlertTriangle, IconPlus as Plus } from '@tabler/icons-react'
+import {
+  IconAlertTriangle as AlertTriangle,
+  IconDots as Ellipsis,
+  IconLogin2 as SignIn,
+  IconLogout2 as SignOut,
+  IconPlus as Plus,
+  IconRefresh as Reconnect,
+  IconTrash as Trash,
+} from '@tabler/icons-react'
 import type { Transport } from '../transport.js'
 import { useProviderWatch } from '../provider-watch.js'
 import { isComposingKey } from '../shortcuts.js'
 import { AppSelect } from './AppSelect.js'
+import { Menu, MenuItem } from './Menu.js'
 import { cachedInventory, inventoryChanged, loadInventory } from './composer-inventory.js'
 import {
   SettingsEmpty,
@@ -370,6 +379,69 @@ function ProviderMcpSettings(props: {
     )
   }
 
+  /**
+   * Sign-out, reconnect and removal from the provider's settings apply the
+   * change themselves (a provider that reloads does so on the server), so
+   * there is no reload to ask for here.
+   */
+  async function runServerAction(
+    server: McpServer,
+    action: (place: {
+      provider: ProviderId
+      projectPath: string
+      serverId: string
+    }) => Promise<unknown>,
+    success: string,
+  ): Promise<void> {
+    if (!props.projectPath) return
+    const place = { provider: props.provider, projectPath: props.projectPath, serverId: server.id }
+    setBusy((current) => new Set(current).add(server.id))
+    setError(undefined)
+    setNotice(undefined)
+    try {
+      await action(place)
+      if (!isCurrentContext()) return
+      setNotice(success)
+      await refresh()
+    } catch (cause) {
+      if (isCurrentContext()) setError(message(cause))
+    } finally {
+      if (isCurrentContext()) setBusy(without(server.id))
+    }
+  }
+
+  function signOut(server: McpServer): void {
+    void runServerAction(
+      server,
+      (place) => props.transport.request('mcp.signOut', place),
+      `Signed out of ${name(server)}.`,
+    )
+  }
+
+  function reconnect(server: McpServer): void {
+    void runServerAction(
+      server,
+      (place) => props.transport.request('mcp.reconnect', place),
+      `Reconnected ${name(server)}.`,
+    )
+  }
+
+  function removeInherited(server: McpServer, reload: boolean): void {
+    if (
+      !window.confirm(
+        `Remove ${name(server)} from ${props.providerName}’s settings? It goes for every project, and for ${props.providerName} outside TasteCode too.`,
+      )
+    )
+      return
+    void runServerAction(
+      server,
+      (place) => props.transport.request('mcp.removeInherited', place),
+      reload
+        ? `Removed ${name(server)}. Open chats drop it once they finish their current and queued messages.`
+        : `Removed ${name(server)}. Open chats keep it until they start again.`,
+    )
+  }
+
   function remove(server: McpServer): void {
     if (!props.projectPath || !window.confirm(`Remove ${name(server)} from this project?`)) return
     void applyChange(
@@ -464,6 +536,8 @@ function ProviderMcpSettings(props: {
           })
         }
         onRemove={() => remove(server)}
+        onSignOut={() => signOut(server)}
+        onReconnect={() => reconnect(server)}
       />
     ))
   )
@@ -583,7 +657,9 @@ function ProviderMcpSettings(props: {
               onSignIn={() => void signIn(server)}
               onToggle={() => toggle(server)}
               onEdit={() => undefined}
-              onRemove={() => undefined}
+              onRemove={() => removeInherited(server, currentInventory.capabilities.reload)}
+              onSignOut={() => signOut(server)}
+              onReconnect={() => reconnect(server)}
             />
           ))}
         </SettingsSection>
@@ -622,12 +698,24 @@ function ServerRow(props: {
   onToggle: () => void
   onEdit: (opener: HTMLButtonElement) => void
   onRemove: () => void
+  onSignOut: () => void
+  onReconnect: () => void
 }) {
   const auth = props.server.auth
   const startup = props.server.startup
   const inherited = props.server.scope === 'global'
-  const needsOAuth =
-    props.capabilities.startOAuth && auth?.status === 'sign_in_required' && auth.method === 'oauth'
+  // `oauth: false` is a sign-in only the provider's own place can start.
+  const oauth =
+    props.server.oauth !== false &&
+    (props.server.oauth === true ||
+      (auth !== undefined && 'method' in auth && auth.method === 'oauth'))
+  const waitsForSignIn = auth?.status === 'sign_in_required'
+  const needsOAuth = props.capabilities.startOAuth && oauth && waitsForSignIn
+  const canSignInAgain =
+    props.capabilities.startOAuth && oauth && !waitsForSignIn && props.server.enabled
+  const canSignOut = Boolean(props.capabilities.signOut) && oauth && !waitsForSignIn
+  const canReconnect =
+    Boolean(props.capabilities.reconnect) && props.server.enabled && !waitsForSignIn
   const canToggle =
     props.capabilities.remove &&
     ((!props.server.enabled && props.server.scope === 'project') ||
@@ -636,8 +724,10 @@ function ServerRow(props: {
   const [toolsOpen, setToolsOpen] = useState(false)
   const canEdit =
     props.capabilities.update && props.server.scope === 'project' && props.server.transport
-  const canRemove =
-    props.capabilities.remove && props.server.scope === 'project' && props.server.enabled
+  const canRemove = inherited
+    ? Boolean(props.capabilities.removeInherited) && props.server.removable !== false
+    : props.capabilities.remove && props.server.enabled
+  const hasMenu = canSignInAgain || canReconnect || canSignOut || canRemove
   // Project servers are the page's own list; inherited ones sit under their section.
   const Name = inherited ? 'h3' : 'h2'
   return (
@@ -731,15 +821,62 @@ function ServerRow(props: {
             Edit
           </button>
         ) : null}
-        {canRemove ? (
-          <button
-            className="set-button set-button--danger"
-            type="button"
+        {hasMenu ? (
+          <Menu
+            align="right"
+            drop="down"
+            label={`${name(props.server)} actions`}
             disabled={props.busy}
-            onClick={props.onRemove}
+            triggerClassName="set-button set-button--quiet set-button--icon"
+            panelClassName="menu--compact"
+            trigger={() => <Ellipsis size={16} aria-hidden />}
           >
-            Remove
-          </button>
+            {(close) => (
+              <>
+                {canSignInAgain ? (
+                  <MenuItem
+                    title="Sign in again"
+                    icon={<SignIn size={14} aria-hidden />}
+                    onClick={() => {
+                      close()
+                      props.onSignIn()
+                    }}
+                  />
+                ) : null}
+                {canReconnect ? (
+                  <MenuItem
+                    title="Reconnect"
+                    icon={<Reconnect size={14} aria-hidden />}
+                    onClick={() => {
+                      close()
+                      props.onReconnect()
+                    }}
+                  />
+                ) : null}
+                {canSignOut ? (
+                  <MenuItem
+                    title="Sign out"
+                    icon={<SignOut size={14} aria-hidden />}
+                    onClick={() => {
+                      close()
+                      props.onSignOut()
+                    }}
+                  />
+                ) : null}
+                {canRemove ? (
+                  <MenuItem
+                    title="Remove"
+                    icon={<Trash size={14} aria-hidden />}
+                    className="menu__item--danger"
+                    onClick={() => {
+                      close()
+                      props.onRemove()
+                    }}
+                  />
+                ) : null}
+              </>
+            )}
+          </Menu>
         ) : null}
       </div>
     </article>

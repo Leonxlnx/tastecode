@@ -444,7 +444,7 @@ export function runCli(
   command: string,
   args: string[],
   timeoutMs = 5000,
-  options: { env?: NodeJS.ProcessEnv } = {},
+  options: { env?: NodeJS.ProcessEnv; cwd?: string } = {},
 ): Promise<{ code: number | null; stdout: string; stderr?: string | undefined }> {
   const child = spawnCli(command, args, options)
   const captured = capture(child, timeoutMs, 1024 * 1024, commandLabel(command), 'leave')

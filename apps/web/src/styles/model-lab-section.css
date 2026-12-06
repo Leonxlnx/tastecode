@@ -1,41 +1,67 @@
-/* Big model sources in Settings: the search field, then one disclosure row
-   per lab on the shared leader rows; an open lab's models step in under its
-   name. */
+/* Big model sources in Settings: the search field, then one card of labs, a
+   disclosure row each; an open lab's models step in under its name. */
 
-/* The shared model search, in the 28px Settings field. */
+/* The shared model search, as a soft field over the labs' card. */
 .settings .model-labs__search {
-  gap: 6px;
-  height: 28px;
-  margin: 0 0 4px;
-  padding: 0 8px;
-  background: var(--bg);
-  border-radius: var(--r-md);
+  gap: 7px;
+  height: 30px;
+  margin: 0 0 8px;
+  padding: 0 10px;
+  background: var(--set-card);
+  border-color: transparent;
+  border-radius: var(--r-xl);
+  box-shadow: none;
 }
 
 .settings .model-labs__search:focus-within {
-  background: var(--bg);
-  border-color: var(--text-3);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--text) 8%, transparent);
+  background: var(--set-card);
+  border-color: var(--set-field-edge);
+  box-shadow: none;
 }
 
 .settings .model-labs__search input {
-  font-size: var(--t-sm);
+  font-size: var(--set-type);
 }
 
 .settings .model-labs__empty {
   margin: 0;
-  padding-block: 10px;
+  padding: 10px var(--set-inset);
   color: var(--text-3);
-  font-size: var(--t-md);
-  line-height: 1.35;
+  font-size: var(--set-type);
+  line-height: 1.4;
+}
+
+/* The labs of a source share one card, whichever of them are open: every row
+   of a lab is a square segment with the inset rule, the first lab's head
+   takes the card's top corners and the last row of the last lab its bottom
+   ones. */
+.settings .model-lab .set-row.set-row {
+  background-image: linear-gradient(var(--set-rule), var(--set-rule));
+  border-radius: 0;
+}
+
+.settings .model-lab:not(.model-lab + .model-lab) > .set-row.model-lab__head {
+  background-image: none;
+  border-top-left-radius: var(--set-radius);
+  border-top-right-radius: var(--set-radius);
+}
+
+.settings .model-lab:not(:has(+ .model-lab)) > .set-row.model-lab__head:last-child,
+.settings .model-lab:not(:has(+ .model-lab)) > .model-lab__rows > .set-row.set-row:last-child {
+  border-bottom-right-radius: var(--set-radius);
+  border-bottom-left-radius: var(--set-radius);
 }
 
 /* The whole row opens the lab: the toggle's hit area stretches over it, and
-   only All and None sit above. Its 28px pair would make the row 48px, so the
-   padding steps down as on every row with a control. */
-.settings .model-lab__head {
+   only All and None sit above. */
+.settings .set-row.model-lab__head {
   position: relative;
-  padding-block: 6px;
+  min-height: 36px;
+  padding-block: 4px;
+}
+
+.settings .set-row.model-lab__head:is(:hover, :focus-within) {
+  background-color: color-mix(in srgb, var(--text) 3.5%, var(--set-card));
 }
 
 .settings .model-lab__toggle {
@@ -55,8 +81,8 @@
 .settings .model-lab__toggle::after {
   content: '';
   position: absolute;
-  inset: 0 -8px;
-  border-radius: var(--r-md);
+  inset: 0;
+  border-radius: inherit;
 }
 
 .settings .model-lab__toggle:focus-visible {
@@ -86,7 +112,7 @@
 
 .settings .model-lab__count {
   color: var(--text-3);
-  font-size: var(--t-sm);
+  font-size: var(--set-fine);
   font-variant-numeric: tabular-nums;
 }
 
@@ -96,8 +122,8 @@
 }
 
 /* Model names line up with the lab's name, past the chevron. */
-.settings .model-lab__rows {
-  padding-left: 22px;
+.settings .model-lab__rows > .set-row {
+  padding-left: calc(var(--set-inset) + 22px);
 }
 
 @media (prefers-reduced-motion: no-preference) {

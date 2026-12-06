@@ -6,6 +6,12 @@ export const MAX_HIGHLIGHT_CHARACTERS = 64 * 1024
 export const HIGHLIGHT_QUEUE_CHARACTER_LIMIT = 256 * 1024
 export const HIGHLIGHT_QUEUE_ENTRY_LIMIT = 32
 
+export const HIGHLIGHT_LANGUAGE = /^[a-z0-9_+.#-]{1,64}$/u
+
+export function canHighlight(language: string, code: string): boolean {
+  return code.length <= MAX_HIGHLIGHT_CHARACTERS && HIGHLIGHT_LANGUAGE.test(language)
+}
+
 /** Languages an agent emits constantly. Everything else loads on demand. */
 export const COMMON_LANGUAGES = [
   'typescript',
