@@ -301,7 +301,12 @@ async function nestedRepositories(repoPath: string, scope: string): Promise<stri
   const { stdout } = await run(
     'git',
     ['ls-files', '--others', '--exclude-standard', '-z', '--', `:(literal)${scope}`],
-    { cwd: repoPath, windowsHide: true, timeout: 60_000, maxBuffer: 256 * 1024 * 1024 },
+    {
+      cwd: repoPath,
+      windowsHide: true,
+      timeout: 60_000,
+      maxBuffer: 256 * 1024 * 1024,
+    },
   )
   return stdout
     .split('\0')
@@ -435,6 +440,9 @@ export async function restoreSnapshot(
  * Files a checkpoint holds that a later snapshot of the same checkout does
  * not, although they are on disk: Git ignores them now. A path below a
  * symbolic link stays out; `git add` refuses it and the restore would fail.
+ * A file or link standing where the checkpoint has a folder is listed too:
+ * the restore deletes it to make the folder, and when Git ignores it no
+ * snapshot would hold it otherwise.
  */
 async function ignoredSinceCheckpoint(
   root: string,
@@ -467,13 +475,29 @@ async function ignoredSinceCheckpoint(
     }
     return known
   }
-  const files: string[] = []
+  const files = new Set<string>()
   for (const file of missing.split('\0').filter(Boolean)) {
-    if (!(await realFolder(path.posix.dirname(file)))) continue
+    if (!(await realFolder(path.posix.dirname(file)))) {
+      const blocker = await blockingAncestor(root, file)
+      if (blocker !== undefined) files.add(blocker)
+      continue
+    }
     const entry = await lstat(path.join(root, file)).catch(() => undefined)
-    if (entry !== undefined && !entry.isDirectory()) files.push(file)
+    if (entry !== undefined && !entry.isDirectory()) files.add(file)
   }
-  return files
+  return [...files]
+}
+
+/** The first folder of `file`'s path that is a file or a link on disk now. */
+async function blockingAncestor(root: string, file: string): Promise<string | undefined> {
+  const parts = path.posix.dirname(file).split('/')
+  for (let depth = 1; depth <= parts.length; depth += 1) {
+    const folder = parts.slice(0, depth).join('/')
+    const entry = await lstat(path.join(root, folder)).catch(() => undefined)
+    if (entry === undefined) return undefined
+    if (!entry.isDirectory()) return folder
+  }
+  return undefined
 }
 
 async function restoreTree(
@@ -490,15 +514,42 @@ async function restoreTree(
     if ((await lstat(target).catch(() => undefined))?.isDirectory()) continue
     await rm(target, { force: true })
   }
+  // A checkpoint taken before the folder held any file has nothing to write back,
+  // and git refuses a pathspec that matches nothing in the source. Removing what
+  // was added since is then the whole restore.
+  const held = await git(repoPath, [
+    'ls-tree',
+    '-r',
+    '--name-only',
+    commit,
+    '--',
+    `:(literal)${scope}`,
+  ])
+  if (held === undefined) throw new Error('could not read the checkpoint to restore')
+  if (held === '') return
   // `restore --worktree` rather than `checkout`: checkout writes the index as
   // well, so a rollback would stage everything it touched and hand the user a
   // staging area they did not arrange. Nothing here moves HEAD or the branch
   // either — a rollback restores files, it is not a commit.
-  await run('git', ['restore', '--source', commit, '--worktree', '--', `:(literal)${scope}`], {
-    cwd: repoPath,
-    windowsHide: true,
-    timeout: 60_000,
-  })
+  // --ignore-skip-worktree-bits: a file marked skip-worktree is in the snapshot
+  // with its working content, and without it git would leave the file as it is.
+  // Not in a sparse checkout: its snapshot still holds every file the checkout
+  // leaves out, and the flag would write all of them to disk.
+  const sparse =
+    (await git(repoPath, ['config', '--type=bool', '--get', 'core.sparseCheckout'])) === 'true'
+  await run(
+    'git',
+    [
+      'restore',
+      '--source',
+      commit,
+      '--worktree',
+      ...(sparse ? [] : ['--ignore-skip-worktree-bits']),
+      '--',
+      `:(literal)${scope}`,
+    ],
+    { cwd: repoPath, windowsHide: true, timeout: 60_000 },
+  )
 }
 
 /**
@@ -580,9 +631,11 @@ export async function changedSince(repoPath: string, commit: string): Promise<st
 }
 
 /**
- * How `files` (relative to `repoPath`) changed since a snapshot, as one patch
- * with paths relative to `repoPath`, the form provider turn diffs have. Empty
- * when they did not change; undefined when git cannot say.
+ * How `files` (relative to `repoPath`) changed since a snapshot, as one patch.
+ * Empty when they did not change; undefined when git cannot say. In a project
+ * that is a subfolder of its repository, paths are absolute, as Codex writes
+ * them: relative to the folder, a path such as `pkg/a.txt` can also name a file
+ * from the repository root, and Undo could not tell which one it meant.
  */
 export async function patchSince(
   repoPath: string,
@@ -599,6 +652,10 @@ export async function patchSince(
   const out = await git(
     root,
     [
+      // A nested project's headers carry its absolute path. Quoted, git escapes the bytes of
+      // a folder such as C:\Users\Jörg together with the prefix, and the turn diff card
+      // could no longer shorten the path by the project folder.
+      ...(scope === '' ? [] : ['-c', 'core.quotePath=false']),
       'diff',
       '--binary',
       '--no-color',
@@ -606,9 +663,13 @@ export async function patchSince(
       // Undo applies this patch in reverse: the user's diff.noprefix or a textconv
       // driver would give it headers or contents git apply cannot read back.
       '--no-textconv',
-      '--src-prefix=a/',
-      '--dst-prefix=b/',
-      ...(scope === '' ? [] : [`--relative=${posix(scope)}`]),
+      ...(scope === ''
+        ? ['--src-prefix=a/', '--dst-prefix=b/']
+        : [
+            `--src-prefix=a/${posix(realpathSync(repoPath))}/`,
+            `--dst-prefix=b/${posix(realpathSync(repoPath))}/`,
+            `--relative=${posix(scope)}`,
+          ]),
       commit,
       now.commit,
       '--',
@@ -693,7 +754,12 @@ export async function retainCheckpoints(
   const { stdout } = await run(
     'git',
     ['for-each-ref', '--format=%(refname) %(objectname)', prefix],
-    { cwd: repoPath, windowsHide: true, timeout: 20_000, maxBuffer: 8 * 1024 * 1024 },
+    {
+      cwd: repoPath,
+      windowsHide: true,
+      timeout: 20_000,
+      maxBuffer: 8 * 1024 * 1024,
+    },
   )
   const protectedCommits = new Set(
     stdout.split('\n').flatMap((line) => {

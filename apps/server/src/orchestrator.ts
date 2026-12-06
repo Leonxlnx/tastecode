@@ -58,6 +58,7 @@ import { decodeHistoryCursor, readHistoryPage, type HistoryPage } from './histor
 import { readIndexedNewestHistoryPage } from './history-tail.js'
 import {
   isProviderSessionMissing,
+  lostTasksNotice,
   mapProviderSession,
   DESIGN_FOLLOW_UP_NOTICE,
   RESTORE_CONTEXT_NOTICE,
@@ -206,6 +207,17 @@ export type SimulatorAgentBridge = {
   onThreadClosed(threadId: string): void
 }
 
+const SIDE_CHAT_RECONNECT_GRACE_MS = 15_000
+
+type SideChatView = {
+  connection?: object | undefined
+  expiry?: ReturnType<typeof setTimeout>
+  parent: string
+  start: Promise<Thread>
+  threadId?: string
+  released: boolean
+}
+
 type HistoryEntry = { seq: number; event: DomainEvent }
 type HistoryRead = { events: HistoryEntry[]; serializedEvents?: string | undefined }
 
@@ -245,7 +257,12 @@ type QueuedTurnEntry = QueuedTurn & {
   channel?: QueuedTurnChannel
 }
 type QueueState = { items: QueuedTurn[]; canSteer: boolean }
-type PendingTurnStart = { acceptedAt: number; submission?: UserSubmission }
+type PendingTurnStart = {
+  acceptedAt: number
+  submission?: UserSubmission
+  /** How many Stops the chat had been asked for when this turn's prompt was sent. */
+  stopsBefore: number
+}
 type QueueDrain = { queueId: string; completedTurnId?: string }
 type TurnStartBarrier = { done: Promise<void>; release: () => void; turnCompleted?: boolean }
 /** How a prompt still on its way to its session hears a Stop; set once it starts listening. */
@@ -397,6 +414,15 @@ function assertUserMcpServerId(id: string): void {
   }
 }
 
+/**
+ * A server name a provider's own MCP command (`codex mcp logout <name>`,
+ * `claude mcp remove <name>`) gets as an argument. One that starts with "-"
+ * would be read as an option of that command instead.
+ */
+function assertMcpServerArgument(id: string): void {
+  if (id.startsWith('-')) throw new Error(`"${id}" is not an MCP server name.`)
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -487,6 +513,8 @@ export class Orchestrator {
    * turn of its own when it ends. Releasing one would end that work and lose the turn.
    */
   #backgroundWorkThreads = new Set<string>()
+  /** Work whose completion the next prompt can no longer expect, across runtime replacements. */
+  #lostBackgroundTasks = new Map<string, readonly string[]>()
   /**
    * Requests an agent's runtime waits on the user for, by thread. A background agent can ask
    * after its turn ended; releasing the runtime would leave a card nothing can answer.
@@ -513,6 +541,7 @@ export class Orchestrator {
   #wrappedPrompts = new Set<string>()
   #sideThreads = new Map<string, string>()
   #sideParents = new Map<string, string>()
+  #sideViews = new Map<string, SideChatView>()
   #startingSideThreads = new Map<string, Promise<Thread>>()
   #discardedSideThreads = new Map<string, symbol>()
   /** Sub-agent chats this process runs, and the chat that started each. */
@@ -529,6 +558,11 @@ export class Orchestrator {
   #agentToolGrants = new Map<string, AgentToolsGrant>()
   #activeTurns = new Set<string>()
   #activeTurnIds = new Map<string, string>()
+  /**
+   * For each chat's active turn, how many Stops had been asked for when its prompt was sent.
+   * A Stop ends only a turn whose prompt came before it.
+   */
+  #activeTurnStopsBefore = new Map<string, number>()
   #serverOwnedUserTurns = new Set<string>()
   #suppressedUserItems = new Map<string, Set<string>>()
   #inFlightSubmissionIds = new Map<string, Set<string>>()
@@ -581,7 +615,11 @@ export class Orchestrator {
     threadId: string
     stops: OperationGeneration
     stopRequests: number
+    /** The chat's Stop count when the prompt was sent; `stops` counts only while it runs. */
+    stopCount: number
   }>()
+  /** How many Stops each chat has been asked for, for as long as the chat exists. */
+  #stopCounts = new Map<string, number>()
   /** Chats whose provider session is being replaced; nothing may start a turn meanwhile. */
   #changingProvider = new Set<string>()
   /**
@@ -1813,6 +1851,8 @@ export class Orchestrator {
       if (!control.signOutMcpServer) {
         throw new Error(`provider "${provider}" cannot sign out of an MCP server`)
       }
+      assertMcpServerArgument(serverId)
+      this.#requireProject(projectPath)
       await control.signOutMcpServer(projectPath, serverId)
     }
     await this.#afterProviderMcpChange(provider, projectPath, serverId, active?.[0])
@@ -1862,10 +1902,12 @@ export class Orchestrator {
   ): Promise<void> {
     this.#requireMcpManagement(provider)
     assertUserMcpServerId(serverId)
+    assertMcpServerArgument(serverId)
     const control = this.#controls.forProvider(provider)
     if (!control.removeInheritedMcpServer) {
       throw new Error(`provider "${provider}" cannot remove an MCP server from its own settings`)
     }
+    this.#requireProject(projectPath)
     await control.removeInheritedMcpServer(projectPath, serverId)
     this.#controls.providerMcpChanged(provider, projectPath, { removedServerId: serverId })
     if (PROVIDER_CAPABILITIES[provider].inheritedMcp) {
@@ -1956,6 +1998,11 @@ export class Orchestrator {
       stale ??= [threadId, entry]
     }
     return stale
+  }
+
+  /** A provider's MCP command runs in this folder: one of TasteCode's projects, never any path. */
+  #requireProject(projectPath: string): void {
+    if (!this.#store.project(projectPath)) throw new Error('project is not registered')
   }
 
   #requireMcpManagement(provider: ProviderId): void {
@@ -2384,13 +2431,21 @@ export class Orchestrator {
       throw new Error('This chat is already moving to another provider.')
     }
     this.#assertCanChangeProvider(threadId)
-    const approvalChange = this.#approvalChanges.get(threadId)
-    if (approvalChange) await approvalChange.catch(() => undefined)
-
+    // Taken before the first wait: a second move that came in meanwhile passed the check
+    // above, then stopped this one's new session and took the chat.
     this.#changingProvider.add(threadId)
     const panicGeneration = this.#panicGeneration
     const disposeGeneration = this.#disposeGeneration
     try {
+      const approvalChange = this.#approvalChanges.get(threadId)
+      if (approvalChange) {
+        await approvalChange.catch(() => undefined)
+        // The chat may have been closed, or started a turn, while the mode changed.
+        const current = this.#store.thread(threadId)
+        if (!current || current.closedAt !== undefined)
+          throw new Error(`no such thread: ${threadId}`)
+        this.#assertCanChangeProvider(threadId)
+      }
       // A resume already under way would attach the session the chat leaves.
       await this.#resumingThreads.get(threadId)?.catch(() => undefined)
       if (stored.worktreePath && !existsSync(stored.worktreePath)) {
@@ -2779,6 +2834,47 @@ export class Orchestrator {
   async startSideThread(
     parentThreadId: string,
     options: Pick<StartOptions, 'model' | 'serviceTier' | 'effort' | 'approval'> = {},
+    viewId?: string,
+    connection?: object,
+  ): Promise<Thread> {
+    const start = this.#ensureSideThread(parentThreadId, options)
+    if (!viewId) return start
+    clearTimeout(this.#sideViews.get(viewId)?.expiry)
+    const view: SideChatView = { parent: parentThreadId, start, released: false, connection }
+    this.#sideViews.set(viewId, view)
+    try {
+      const thread = await start
+      view.threadId = thread.id
+      return thread
+    } catch (error) {
+      if (this.#sideViews.get(viewId) === view) this.#sideViews.delete(viewId)
+      throw error
+    }
+  }
+
+  /**
+   * Re-attaches a reconnected window to a Side chat view this server still holds.
+   * It never starts one: after a restart, or once the view expired, the chat is gone.
+   */
+  async reclaimSideThread(
+    parentThreadId: string,
+    viewId: string,
+    connection?: object,
+  ): Promise<Thread> {
+    const view = this.#sideViews.get(viewId)
+    if (!view || view.released || view.parent !== parentThreadId)
+      throw new Error('Side chat view not found')
+    clearTimeout(view.expiry)
+    view.connection = connection
+    const thread = await view.start
+    if (this.#sideViews.get(viewId) !== view || view.released)
+      throw new Error('Side chat view not found')
+    return thread
+  }
+
+  async #ensureSideThread(
+    parentThreadId: string,
+    options: Pick<StartOptions, 'model' | 'serviceTier' | 'effort' | 'approval'>,
   ): Promise<Thread> {
     if (this.#panicStopping) throw new Error('Side chat start cancelled by panic stop')
     const existingId = this.#sideThreads.get(parentThreadId)
@@ -3137,6 +3233,8 @@ export class Orchestrator {
       release: () => releaseTurnStart(),
     }
     this.#turnStartBarriers.set(threadId, turnStartBarrier)
+    const disposeGeneration = this.#disposeGeneration
+    let lostTasks: readonly string[] | undefined
     try {
       this.#checkoutAccess.beginTurn(this.#repoPath(threadId), threadId)
       // Before the agent writes, not after. A checkpoint taken afterwards would
@@ -3148,6 +3246,14 @@ export class Orchestrator {
       if (this.#threads.get(threadId) !== entry) {
         throw new Error('turn cancelled because the provider session changed')
       }
+      // Changing a turn setting can replace the process. Its lost work belongs on this prompt.
+      const preparation = entry.session.prepareTurn?.(threadId, options)
+      if (preparation) {
+        await preparation
+        if (this.#threads.get(threadId) !== entry || panicGeneration !== this.#panicGeneration) {
+          throw new Error('turn cancelled during provider configuration')
+        }
+      }
       const brief = existsSync(path.join(this.#repoPath(threadId), '.taste', 'brief.json'))
       // A provider runs its own slash command only when the prompt starts with
       // it, so a command goes as typed and whatever would go in front of it waits
@@ -3156,13 +3262,25 @@ export class Orchestrator {
         (brief ||
           handover ||
           continuation ||
+          this.#lostBackgroundTasks.has(threadId) ||
           unreadSubagents !== undefined ||
           creatify !== '' ||
           this.#store.threadNeedsRestoreContext(threadId)) &&
         (await this.#isProviderCommand(threadId, entry, text))
       const words = `${text}${creatify}`
       const ownPrompt = brief ? `${DESIGN_FOLLOW_UP_NOTICE}${words}` : words
-      const prompt = unreadSubagents ? `${unreadSubagents.text}${ownPrompt}` : ownPrompt
+      let prompt = unreadSubagents ? `${unreadSubagents.text}${ownPrompt}` : ownPrompt
+      if (!command) lostTasks = this.#lostBackgroundTasks.get(threadId)
+      if (lostTasks) {
+        this.#lostBackgroundTasks.delete(threadId)
+        prompt = lostTasksNotice(lostTasks) + prompt
+        pendingStart.submission ??= {
+          id: crypto.randomUUID(),
+          text,
+          attachments,
+          createdAt: Date.now(),
+        }
+      }
       const sent = command
         ? text
         : handover
@@ -3179,6 +3297,8 @@ export class Orchestrator {
             )
       this.#notePromptWrapping(threadId, sent !== text)
       const turnId = await entry.session.sendTurn(threadId, sent, attachments, options)
+      // Once the provider accepts the prompt, a later disconnect must not repeat its note.
+      lostTasks = undefined
       if (panicGeneration !== this.#panicGeneration) {
         await entry.session.interrupt(threadId)
         throw new Error('turn cancelled by panic stop')
@@ -3204,6 +3324,16 @@ export class Orchestrator {
       }
       return turnId
     } catch (error) {
+      if (
+        lostTasks &&
+        this.#disposeGeneration === disposeGeneration &&
+        this.#store.thread(threadId)
+      ) {
+        this.#lostBackgroundTasks.set(threadId, [
+          ...lostTasks,
+          ...(this.#lostBackgroundTasks.get(threadId) ?? []),
+        ])
+      }
       if (this.#threads.get(threadId) === entry) this.#markIdleRuntimeEligible(threadId)
       this.#forgetPendingTurnStart(threadId, pendingStart)
       throw error
@@ -3263,6 +3393,7 @@ export class Orchestrator {
                   threadId,
                   stops,
                   stopRequests: stops.revision,
+                  stopCount: this.#stopCounts.get(threadId) ?? 0,
                 },
                 submit,
               ),
@@ -3304,7 +3435,7 @@ export class Orchestrator {
     // A prompt that was already on its way when the Stop came is not that.
     const sentBeforeAStop =
       tracked?.threadId === threadId && tracked.stopRequests !== tracked.stops.revision
-    if (!sentBeforeAStop) this.#heldQueues.delete(threadId)
+    if (!sentBeforeAStop) this.#releaseHeldQueue(threadId)
     if (this.#changingProvider.has(threadId)) {
       throw new Error('This chat is moving to another provider. Send again once it has moved.')
     }
@@ -3428,8 +3559,27 @@ export class Orchestrator {
   }
 
   #canSteerQueue(threadId: string): boolean {
+    // A prompt a Stop held can be sent on its own, whatever the agent supports: as a turn
+    // of its own, the way steerQueuedTurn sends it.
+    if (this.#sendsHeldQueue(threadId)) return true
     const session = this.#threads.get(threadId)?.session
     return session?.capabilities.steer === true && session.steer !== undefined
+  }
+
+  #sendsHeldQueue(threadId: string): boolean {
+    return (
+      this.#heldQueues.has(threadId) &&
+      !this.#activeTurns.has(threadId) &&
+      !this.isTurnRunning(threadId)
+    )
+  }
+
+  /** Ends a Stop's hold on the queue, and tells clients what that does to its actions. */
+  #releaseHeldQueue(threadId: string): void {
+    if (!this.#heldQueues.has(threadId)) return
+    const couldSteer = this.#canSteerQueue(threadId)
+    this.#heldQueues.delete(threadId)
+    this.#notifySteerChange(threadId, couldSteer)
   }
 
   #notifySteerChange(threadId: string, previous: boolean): void {
@@ -3712,6 +3862,9 @@ export class Orchestrator {
     if (event.type === 'turn.started') {
       this.#touchThreadRuntime(threadId)
       this.#addSidebarStatus(this.#activeTurns, threadId)
+      // A turn the agent began without a prompt of ours dates from now.
+      if (this.#activeTurnIds.get(threadId) !== event.turn.id)
+        this.#activeTurnStopsBefore.set(threadId, this.#stopCounts.get(threadId) ?? 0)
       this.#activeTurnIds.set(threadId, event.turn.id)
       this.#turnWrittenPaths.delete(threadId)
     }
@@ -3730,6 +3883,7 @@ export class Orchestrator {
       const activeTurnId =
         event.type === 'turn.completed' ? event.turnId : this.#activeTurnIds.get(threadId)
       this.#activeTurnIds.delete(threadId)
+      this.#activeTurnStopsBefore.delete(threadId)
       if (activeTurnId) this.#serverOwnedUserTurns.delete(userTurnKey(threadId, activeTurnId))
       this.#suppressedUserItems.delete(threadId)
       this.#recordedTurnDiffs.delete(threadId)
@@ -3787,6 +3941,8 @@ export class Orchestrator {
       this.#recordUserSubmission(threadId, event.turn.id, matchedStart.submission)
     }
     if (event.type === 'turn.completed' && this.#hasQueuedTurns(threadId)) {
+      // A held queue does not drain; its prompts can now be sent on their own instead.
+      if (this.#sendsHeldQueue(threadId)) this.#notifySteerChange(threadId, false)
       void this.#drainQueue(threadId)
     }
     if (event.type === 'turn.completed' || event.type === 'thread.error') {
@@ -4099,9 +4255,11 @@ export class Orchestrator {
 
   forgetDeletedThread(threadId: string): void {
     this.#forgetDeletedTurnPaths(threadId)
+    this.#lostBackgroundTasks.delete(threadId)
     this.#latestUserPrompts.delete(threadId)
     this.#wrappedPrompts.delete(threadId)
     this.#resumeStops.invalidate(threadId)
+    this.#stopCounts.delete(threadId)
     this.#runtimeGenerations.invalidate(threadId)
     this.#revokeAgentTools(threadId)
     this.#subagents.forget(threadId)
@@ -4110,12 +4268,13 @@ export class Orchestrator {
       if (parentId === threadId || childId === threadId) {
         this.#forgetDeletedTurnPaths(childId)
         this.#subagentParents.delete(childId)
+        this.#lostBackgroundTasks.delete(childId)
       }
     }
     this.#inboxProjections.delete(threadId)
     this.#staleInboxProjectionThreads.delete(threadId)
     this.#simulatorAgent?.onThreadClosed(threadId)
-    this.#heldQueues.delete(threadId)
+    this.#releaseHeldQueue(threadId)
   }
 
   #forgetDeletedTurnPaths(threadId: string): void {
@@ -4439,7 +4598,7 @@ export class Orchestrator {
     if (!this.#queueEntries(threadId).some((item) => item.id === queuedTurnId))
       throw new Error('queued prompt not found')
     if (this.#drainingQueues.has(threadId)) throw new Error('a queued prompt is already being sent')
-    this.#heldQueues.delete(threadId)
+    this.#releaseHeldQueue(threadId)
     // The agent is still ending the stopped turn: the picked prompt goes first once it has.
     const settling = this.#settlingStops.get(threadId)
     if (settling) {
@@ -5116,6 +5275,7 @@ export class Orchestrator {
           this.#resumeStops.invalidate(threadId)
           // Nothing goes out on its own after a Stop, queued prompts a resume was for included.
           if (this.#hasQueuedTurns(threadId)) this.#heldQueues.add(threadId)
+          if (this.#sendsHeldQueue(threadId)) this.#notifySteerChange(threadId, false)
           // The prompt is cancelled now; the resume it waits on may take seconds to end.
           this.#deleteSidebarStatus(this.#resumingForPrompt, threadId)
           const cancels = this.#resumeCancels.get(threadId) ?? []
@@ -5125,6 +5285,10 @@ export class Orchestrator {
         }
         if (incoming.length === 0) return
       }
+      // Counted only where the Stop can still reach a turn: a chat that is gone, or has
+      // nothing to stop, keeps no entry.
+      const stopsBefore = this.#stopCounts.get(threadId) ?? 0
+      this.#stopCounts.set(threadId, stopsBefore + 1)
       // An agent asked to stop before its turn exists has nothing to stop and
       // drops the request; the turn then ran to its end behind "Stopping…". A new
       // chat stopped while it starts sends its prompt and the Stop back to back,
@@ -5144,6 +5308,13 @@ export class Orchestrator {
       await barrier
       const entry = this.#threads.get(threadId)
       if (!entry) return
+      // While the Stop waited, the turn it was for may have ended and a prompt sent after the
+      // click started another. That one is not this Stop's to end.
+      if (
+        this.#activeTurnIds.has(threadId) &&
+        (this.#activeTurnStopsBefore.get(threadId) ?? 0) > stopsBefore
+      )
+        return
       // The chat shows the turn stopped now. An agent can take seconds to confirm a Stop,
       // or never do so, and the chat must not keep running behind "Stopping…" meanwhile.
       const stop = this.#settleStoppedTurn(threadId, entry)
@@ -5270,6 +5441,7 @@ export class Orchestrator {
     ) {
       void this.#drainQueue(threadId, stop.sendFirst)
     } else {
+      if (this.#sendsHeldQueue(threadId)) this.#notifySteerChange(threadId, false)
       this.#pruneIdleThreadRuntimes()
     }
   }
@@ -5482,11 +5654,38 @@ export class Orchestrator {
     ])
   }
 
-  async closeSideThread(threadId: string): Promise<void> {
+  disconnectSideChatViews(connection: object): void {
+    for (const [viewId, view] of this.#sideViews) {
+      if (view.connection !== connection) continue
+      view.connection = undefined
+      view.expiry = setTimeout(() => {
+        if (this.#sideViews.get(viewId) !== view) return
+        void this.closeSideThread(viewId).catch((error: unknown) =>
+          this.#onLog(`[side chat] could not close disconnected view: ${errorMessage(error)}`),
+        )
+      }, SIDE_CHAT_RECONNECT_GRACE_MS)
+      view.expiry.unref?.()
+    }
+  }
+
+  async closeSideThread(threadId: string, scope?: string): Promise<void> {
+    const viewId = scope ?? threadId
+    const view = this.#sideViews.get(viewId)
+    if (view) {
+      clearTimeout(view.expiry)
+      view.released = true
+      const child = await view.start.catch(() => undefined)
+      if (!child || this.#sideViews.get(viewId) !== view) return
+      if (!this.#hasSideChatView(child.id, view.parent)) await this.closeSideThread(child.id)
+      if (this.#sideViews.get(viewId) === view) this.#sideViews.delete(viewId)
+      return
+    }
     const stored = this.#store.thread(threadId)
     // A retry after a failed stop finds the row gone but the agent still owned.
     if (!stored) return this.#stopThreadProvider(threadId)
     if (!stored.ephemeral) throw new Error('thread is not a Side chat')
+    // After a restart only the child ID may survive. Another window can already own it.
+    if (scope && this.#hasSideChatView(threadId, stored.parentThreadId)) return
     this.#saveSideHistoryTombstone(
       {
         id: stored.id,
@@ -5525,6 +5724,21 @@ export class Orchestrator {
       if (writes.length) void Promise.allSettled(writes).then(retire)
       else retire()
     }
+    for (const [id, view] of this.#sideViews) {
+      if (view.threadId === threadId) {
+        clearTimeout(view.expiry)
+        this.#sideViews.delete(id)
+      }
+    }
+  }
+
+  #hasSideChatView(threadId: string, parent: string | undefined): boolean {
+    for (const view of this.#sideViews.values()) {
+      if (view.released || view.parent !== parent) continue
+      if (view.threadId === threadId) return true
+      if (!view.threadId && this.#sideThreads.get(view.parent) === threadId) return true
+    }
+    return false
   }
 
   #saveSideHistoryTombstone(thread: Thread, providerSessionId = thread.id): void {
@@ -5604,6 +5818,7 @@ export class Orchestrator {
     this.#deleteSidebarStatus(this.#activeTurns, threadId)
     const activeTurnId = this.#activeTurnIds.get(threadId)
     this.#activeTurnIds.delete(threadId)
+    this.#activeTurnStopsBefore.delete(threadId)
     if (activeTurnId) this.#serverOwnedUserTurns.delete(userTurnKey(threadId, activeTurnId))
     this.#suppressedUserItems.delete(threadId)
     this.#recordedTurnDiffs.delete(threadId)
@@ -5746,11 +5961,14 @@ export class Orchestrator {
     this.#idleRuntimeEligible.clear()
     this.#mcpStaleRuntimes.clear()
     this.#backgroundWorkThreads.clear()
+    this.#lostBackgroundTasks.clear()
     this.#openRequests.clear()
     this.#runtimeOperationCounts.clear()
     this.#mcpOAuthThreads.clear()
     this.#sideThreads.clear()
     this.#sideParents.clear()
+    for (const view of this.#sideViews.values()) clearTimeout(view.expiry)
+    this.#sideViews.clear()
     this.#subagentParents.clear()
     this.#startingSideThreads.clear()
     this.#discardedSideThreads.clear()
@@ -6073,6 +6291,7 @@ export class Orchestrator {
     if (this.#pendingTurnStarts.get(threadId) !== pendingStart) return
     this.#pendingTurnStarts.delete(threadId)
     this.#activeTurnIds.set(threadId, turnId)
+    this.#activeTurnStopsBefore.set(threadId, pendingStart.stopsBefore)
     const starts = this.#acceptedTurnStarts.get(threadId) ?? new Map<string, PendingTurnStart>()
     starts.set(turnId, pendingStart)
     this.#acceptedTurnStarts.set(threadId, starts)
@@ -6084,9 +6303,13 @@ export class Orchestrator {
   #beginTurnStart(threadId: string, submission?: UserSubmission): PendingTurnStart {
     const sentAt = this.#resumedPromptSentAt.get(threadId)
     this.#resumedPromptSentAt.delete(threadId)
+    // A prompt on its way since before a Stop counts from when it was sent.
+    const tracked = this.#submissionStops.getStore()
     const pending = {
       acceptedAt: sentAt ?? Date.now(),
       ...(submission ? { submission } : {}),
+      stopsBefore:
+        tracked?.threadId === threadId ? tracked.stopCount : (this.#stopCounts.get(threadId) ?? 0),
     }
     this.#pendingTurnStarts.set(threadId, pending)
     return pending
@@ -6507,6 +6730,20 @@ export class Orchestrator {
     // A replaced session's background work and requests ended with its process.
     this.#backgroundWorkThreads.delete(thread.id)
     this.#openRequests.delete(thread.id)
+    // A final loss report also counts during dispose, after the runtime has been detached.
+    const disposeGeneration = this.#disposeGeneration
+    session.onBackgroundTasksLost?.((tasks) => {
+      if (
+        !tasks.length ||
+        this.#disposeGeneration !== disposeGeneration ||
+        !this.#store.thread(thread.id)
+      )
+        return
+      this.#lostBackgroundTasks.set(thread.id, [
+        ...(this.#lostBackgroundTasks.get(thread.id) ?? []),
+        ...tasks,
+      ])
+    })
     session.onBackgroundWorkChanged?.(() => {
       if (this.#threads.get(thread.id)?.session !== session) return
       if (session.hasBackgroundWork?.() === true) {

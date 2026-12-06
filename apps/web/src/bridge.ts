@@ -240,6 +240,11 @@ async function promptBrowserPath(
   return window.prompt(fallbackPrompt)?.trim() || undefined
 }
 
+/** The menu item that shows a folder in the system's file manager, named as the system names it. */
+export function openInFileManagerTitle(): string {
+  return isMacOS() ? 'Open in Finder' : 'Open in Explorer'
+}
+
 export async function pickFolder(): Promise<string | undefined> {
   if (bridge) return bridge.pickFolder()
   return promptBrowserPath(

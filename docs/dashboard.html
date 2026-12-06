@@ -291,12 +291,33 @@
           <a href="./feature-inventory.html">Inventory</a>
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
-        <span class="meta">2026-12-05 dev 1594db62 · nightly 8a60342f · main dd8f4264</span>
+        <span class="meta">2026-12-06 dev 710c610b · nightly 8a60342f · main dd8f4264</span>
       </div>
     </div>
 
     <div class="wrap">
       <section id="scope">
+        <p>
+          December 6 on dev (710c610b, not on nightly or main): 34 pull requests merged, each after
+          a review by a second model and hosted CI on Windows and macOS; 13 of them carry an older
+          pull request with the review's fixes on top (#2458, #2459, #2460, #2461, #2463, #2464,
+          #2466, #2469, #2470, #2472, #2474 from lachlan1234564, #2489 from wave3k, and the owner's
+          #2314), and #2462, #2465, #2467, #2471, #2473 merged as they were. 82 GitHub issues
+          closed: 52 Design-mode failures from 0.5.1 that cannot happen on dev since #2447, provider
+          and account messages explained, and these fixes: Claude Code's MCP requests to TasteCode's
+          own server bypass an HTTP(S) proxy (#2684), a session started in Code Mode resumes
+          (#2685), a diagnostic-only result no longer shows as the error (#2686); Codex's "active
+          writer" refusal reads as the chat being open elsewhere (#2687) and a carry back across
+          accounts no longer overwrites the original thread (#2688); a Grok 401 names the service
+          that refused (#2689). Store: a chat that goes on in a new provider session no longer
+          breaks that provider's history refresh (#2690), a moved imported chat keeps its imported
+          turns (#2691), a changed imported entry is retired by primary key without a new index
+          (#2642). Also: MCP sign-out checks the server name and folder (#2633), the next prompt
+          hears about lost background tasks (#2591), phone link fixes (#2304, #2314), a held Enter
+          sends what it was pressed with (#2650), commit-time edits stay with their branch and chat
+          (#2651), side chats release an orphaned provider after a reconnect (#2705). Draft for
+          Leon: #2683 (Sable look before the redesign).
+        </p>
         <p>
           December 5 on dev (1594db62, not on nightly or main): 24 pull requests merged, all bug,
           performance and test fixes, each reviewed by a second model and run through hosted CI on

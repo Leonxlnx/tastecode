@@ -534,6 +534,122 @@ describe('Composer draft state', () => {
     expect(composer.value).toBe('')
   })
 
+  it('opens the model picker while an attachment is saving', async () => {
+    const onSend = vi.fn()
+    const onModelSelectorOpen = vi.fn()
+    renderComposer(onSend, {
+      onModelSelectorOpen,
+      models: [
+        {
+          key: 'codex:model',
+          provider: 'codex',
+          sourceName: 'Codex',
+          mark: 'openai',
+          model: {
+            id: 'model',
+            displayName: 'Test model',
+            isDefault: true,
+            reasoningEfforts: [],
+            serviceTiers: [],
+          },
+        },
+      ],
+    })
+    await screen.findByRole('button', { name: 'Model and reasoning' })
+    const composer = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    let finish!: (value: undefined) => void
+    bridge.savePastedFile.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    fireEvent.paste(composer, { clipboardData: { files: [new File(['notes'], 'pending.txt')] } })
+    expect(bridge.savePastedFile).toHaveBeenCalledOnce()
+    fireEvent.change(composer, { target: { value: '/model' } })
+    fireEvent.keyDown(composer, { key: 'Enter' })
+    expect(onModelSelectorOpen).toHaveBeenCalledTimes(1)
+    expect(onSend).not.toHaveBeenCalled()
+    await act(async () => finish(undefined))
+    expect(onModelSelectorOpen).toHaveBeenCalledTimes(1)
+    expect(composer.value).toBe('')
+  })
+
+  it('keeps the remaining draft when a captured save rejects before readiness', async () => {
+    const send = vi.fn()
+    const view = renderComposer(send, { sendAvailability: 'loading' })
+    const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    vi.stubGlobal('harness', {
+      droppedFilePath: (file: File) => (file.name === 'keep.txt' ? '/work/keep.txt' : undefined),
+    })
+    fireEvent.drop(area, {
+      dataTransfer: { files: [new File(['keep'], 'keep.txt')], types: ['Files'] },
+    })
+    let rejectSave!: (error: Error) => void
+    bridge.savePastedFile.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        rejectSave = reject
+      }),
+    )
+    fireEvent.paste(area, { clipboardData: { files: [new File(['missing'], 'missing.txt')] } })
+    expect(bridge.savePastedFile).toHaveBeenCalledOnce()
+    fireEvent.change(area, { target: { value: 'Use both files' } })
+    fireEvent.keyDown(area, { key: 'Enter' })
+    await act(async () => rejectSave(new Error('save failed')))
+    view.rerenderComposer({ sendAvailability: 'ready' })
+    expect(send).not.toHaveBeenCalled()
+    expect(area.value).toBe('Use both files')
+    expect(screen.getByRole('button', { name: 'Remove keep.txt' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Remove missing.txt' })).toBeNull()
+  })
+
+  it.each([true, false])(
+    'opens the ready model picker regardless of save rejection order (save first: %s)',
+    async (saveFirst) => {
+      const onSend = vi.fn()
+      const onModelSelectorOpen = vi.fn()
+      const view = renderComposer(onSend, {
+        sendAvailability: 'loading',
+        onModelSelectorOpen,
+        models: [
+          {
+            key: 'codex:model',
+            provider: 'codex',
+            sourceName: 'Codex',
+            mark: 'openai',
+            model: {
+              id: 'model',
+              displayName: 'Test model',
+              isDefault: true,
+              reasoningEfforts: [],
+              serviceTiers: [],
+            },
+          },
+        ],
+      })
+      await screen.findByRole('button', { name: 'Model and reasoning' })
+      const composer = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+      let rejectSave!: (reason: Error) => void
+      bridge.savePastedFile.mockReturnValueOnce(
+        new Promise((_, reject) => {
+          rejectSave = reject
+        }),
+      )
+      fireEvent.paste(composer, { clipboardData: { files: [new File(['notes'], 'pending.txt')] } })
+      expect(bridge.savePastedFile).toHaveBeenCalledOnce()
+      fireEvent.change(composer, { target: { value: '/model' } })
+      fireEvent.keyDown(composer, { key: 'Enter' })
+      const fail = () => act(async () => rejectSave(new Error('save failed')))
+      if (saveFirst) await fail()
+      expect(onModelSelectorOpen).not.toHaveBeenCalled()
+      view.rerenderComposer({ sendAvailability: 'ready' })
+      expect(onModelSelectorOpen).toHaveBeenCalledTimes(1)
+      expect(onSend).not.toHaveBeenCalled()
+      if (!saveFirst) await fail()
+      expect(onModelSelectorOpen).toHaveBeenCalledTimes(1)
+      expect(composer.value).toBe('')
+    },
+  )
+
   it.each([
     ['/resume', 'resume'],
     ['/continue', 'resume'],
@@ -4200,6 +4316,139 @@ describe('Composer error dismissal', () => {
 })
 
 describe('Composer Enter while Send is loading', () => {
+  it.each(['ready', 'loading'] as const)(
+    'sends only the files present at Enter when %s',
+    async (availability) => {
+      let finish!: (picked: { path: string; name: string }) => void
+      bridge.savePastedFile.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+      )
+      vi.stubGlobal('harness', {
+        droppedFilePath: (file: File) =>
+          file.name === 'pending.txt' ? undefined : '/work/' + file.name,
+      })
+      const send = vi.fn()
+      const view = renderComposer(send, { sendAvailability: availability })
+      const area = screen.getByPlaceholderText('Do anything')
+      const drop = (name: string) =>
+        fireEvent.drop(area, {
+          dataTransfer: { types: ['Files'], files: [new File(['notes'], name)] },
+        })
+      fireEvent.change(area, { target: { value: 'First' } })
+      drop('before.txt')
+      fireEvent.paste(area, { clipboardData: { files: [new File(['notes'], 'pending.txt')] } })
+      expect(bridge.savePastedFile).toHaveBeenCalledOnce()
+      fireEvent.keyDown(area, { key: 'Enter' })
+      drop('later.txt')
+      view.rerenderComposer({ sendAvailability: 'ready' })
+      expect(send).not.toHaveBeenCalled()
+      await act(async () => finish({ path: '/saved/pending.txt', name: 'pending.txt' }))
+      expect(send.mock.calls).toEqual([['First', ['/work/before.txt', '/saved/pending.txt']]])
+      fireEvent.keyDown(area, { key: 'Enter' })
+      expect(send.mock.calls[1]).toEqual(['', ['/work/later.txt']])
+    },
+  )
+
+  it.each([{ projectPath: '/another/project' }, { threadId: 'another-chat' }])(
+    'cancels a pending Enter even after returning from %j',
+    async (destination) => {
+      const send = vi.fn()
+      let finish!: (file: { path: string; name: string }) => void
+      bridge.savePastedFile.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+      )
+      const original = { projectPath: '/work/harness', threadId: 'original-chat' }
+      const view = renderComposer(send, original)
+      const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+      fireEvent.change(area, { target: { value: 'Original draft' } })
+      fireEvent.paste(area, { clipboardData: { files: [new File(['notes'], 'pending.txt')] } })
+      fireEvent.keyDown(area, { key: 'Enter' })
+      view.rerenderComposer(destination)
+      view.rerenderComposer(original)
+      await act(async () => finish({ path: '/saved/pending.txt', name: 'pending.txt' }))
+      expect(send).not.toHaveBeenCalled()
+      expect(area.value).toBe('Original draft')
+      fireEvent.keyDown(area, { key: 'Enter' })
+      expect(send.mock.calls).toEqual([['Original draft', ['/saved/pending.txt']]])
+    },
+  )
+
+  it('sends a held Enter when New chat gets its first project before Send is ready', () => {
+    const send = vi.fn()
+    const view = renderComposer(send, { sendAvailability: 'loading', projectPath: undefined })
+    const area = screen.getByPlaceholderText('Do anything')
+    fireEvent.change(area, { target: { value: 'hello' } })
+    fireEvent.keyDown(area, { key: 'Enter' })
+    view.rerenderComposer({ projectPath: '/work/project' })
+    view.rerenderComposer({ sendAvailability: 'ready' })
+    expect(send.mock.calls).toEqual([['hello', []]])
+  })
+
+  it('cancels a held Enter when its first project comes with another chat', () => {
+    const send = vi.fn()
+    const view = renderComposer(send, { sendAvailability: 'loading', projectPath: undefined })
+    const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    fireEvent.change(area, { target: { value: 'hello' } })
+    fireEvent.keyDown(area, { key: 'Enter' })
+    view.rerenderComposer({ projectPath: '/work/project', threadId: 'another-chat' })
+    view.rerenderComposer({ sendAvailability: 'ready' })
+    expect(send).not.toHaveBeenCalled()
+    expect(area.value).toBe('hello')
+  })
+
+  it('keeps a later file for the next Enter while readiness is pending', () => {
+    const send = vi.fn()
+    const view = renderComposer(send, { sendAvailability: 'loading' })
+    vi.stubGlobal('harness', { droppedFilePath: () => '/work/later.txt' })
+    const area = screen.getByPlaceholderText('Do anything')
+    fireEvent.change(area, { target: { value: 'First' } })
+    fireEvent.keyDown(area, { key: 'Enter' })
+    fireEvent.drop(area, {
+      dataTransfer: { types: ['Files'], files: [new File(['notes'], 'later.txt')] },
+    })
+    view.rerenderComposer({ sendAvailability: 'ready' })
+    expect(send.mock.calls).toEqual([['First', []]])
+    fireEvent.keyDown(area, { key: 'Enter' })
+    expect(send.mock.calls[1]).toEqual(['', ['/work/later.txt']])
+  })
+
+  it.each([
+    { availability: 'ready', saving: true },
+    { availability: 'loading', saving: true },
+    { availability: 'loading', saving: false },
+  ] as const)(
+    'drops a pending Enter once the words change, even when undone (%j)',
+    async ({ availability, saving }) => {
+      let finish: ((picked: { path: string; name: string }) => void) | undefined
+      const send = vi.fn()
+      const view = renderComposer(send, { sendAvailability: availability })
+      const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+      fireEvent.change(area, { target: { value: 'A' } })
+      if (saving) {
+        bridge.savePastedFile.mockReturnValueOnce(
+          new Promise((resolve) => {
+            finish = resolve
+          }),
+        )
+        fireEvent.paste(area, { clipboardData: { files: [new File(['notes'], 'pending.txt')] } })
+      }
+      fireEvent.keyDown(area, { key: 'Enter' })
+      fireEvent.change(area, { target: { value: 'B' } })
+      fireEvent.change(area, { target: { value: 'A' } })
+      view.rerenderComposer({ sendAvailability: 'ready' })
+      if (saving)
+        await act(async () => finish?.({ path: '/saved/pending.txt', name: 'pending.txt' }))
+      expect(send).not.toHaveBeenCalled()
+      expect(area.value).toBe('A')
+      fireEvent.keyDown(area, { key: 'Enter' })
+      expect(send.mock.calls).toEqual([['A', saving ? ['/saved/pending.txt'] : []]])
+    },
+  )
+
   it('sends the words once Send is ready', () => {
     const onSend = vi.fn()
     const view = renderComposer(onSend, { sendAvailability: 'loading' })

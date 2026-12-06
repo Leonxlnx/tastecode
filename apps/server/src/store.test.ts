@@ -1118,6 +1118,10 @@ describe('a database written by a newer build', () => {
 
     const raw = new DatabaseSync(file)
     raw.prepare(`UPDATE threads SET provider = ? WHERE id = ?`).run('provider-warned-once', 'alien')
+    // The build with that provider names it on the chat's usage rows too.
+    raw
+      .prepare(`UPDATE usage_events SET provider = ? WHERE thread_id = ?`)
+      .run('provider-warned-once', 'alien')
     raw.close()
 
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
@@ -1135,6 +1139,27 @@ describe('a database written by a newer build', () => {
       warn.mockRestore()
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
+  })
+
+  it('keeps usage with the provider and account that spent it after the chat moves', () => {
+    store.addProject('/repo')
+    store.addThread({ id: 'one', projectPath: '/repo', provider: 'codex', title: 'One' })
+    store.append('one', usage(100))
+    store.moveThreadToProvider('one', {
+      provider: 'claude-code',
+      accountId: 'work',
+      providerSessionId: 'moved-session',
+    })
+    store.append('one', usage(40))
+
+    expect(
+      store
+        .usageEvents()
+        .map(({ provider, accountId, usage }) => [provider, accountId, usage.totalTokens]),
+    ).toEqual([
+      ['codex', undefined, 100],
+      ['claude-code', 'work', 40],
+    ])
   })
 
   it('degrades rows a schema-divergent build could leave behind', () => {
@@ -1552,6 +1577,34 @@ describe('threads', () => {
       providerSessionId: 'claude-two',
     })
     expect(store.leftProviderSessions('codex')).toEqual(['codex-chat'])
+  })
+
+  it('links a chat to the new session it went on in and leaves the one before', () => {
+    store.addThread({ id: 'chat', projectPath: '/repo', provider: 'claude-code', title: 'One' })
+    const session = (id: string) => ({
+      id,
+      workspacePath: '/repo',
+      title: 'One',
+      createdAt: 1,
+      updatedAt: 1,
+      revision: 'r1',
+    })
+    store.saveProviderHistory('claude-code', 'chat', session('first'))
+    // Before the fix this second link threw: UNIQUE constraint failed: provider_history.thread_id.
+    expect(store.linkProviderHistory('claude-code', 'chat', session('second'))).toEqual(['first'])
+    expect(store.providerHistories().map((row) => [row.threadId, row.session.id])).toEqual([
+      ['chat', 'second'],
+    ])
+    expect(store.leftProviderSessions('claude-code')).toEqual(['first'])
+
+    // The same session under the provider's other spelling is relinked, not left.
+    const resolve = (id: string) => (id.startsWith('claude-') ? id.slice(7) : id)
+    store.linkProviderHistory('claude-code', 'chat', session('claude-third'))
+    expect(store.linkProviderHistory('claude-code', 'chat', session('third'), resolve)).toEqual([])
+    expect(store.providerHistories().map((row) => [row.threadId, row.session.id])).toEqual([
+      ['chat', 'third'],
+    ])
+    expect(store.leftProviderSessions('claude-code').sort()).toEqual(['first', 'second'])
   })
 
   it('refuses to delete an isolated checkout before it is discarded', () => {
@@ -3200,6 +3253,36 @@ describe('diff review decisions', () => {
 })
 
 describe('usage totals', () => {
+  it('carries the last context reading from before a page when later usage has none', () => {
+    store.addProject('/repo')
+    store.addThread({ id: 'one', projectPath: '/repo', provider: 'acp', title: 'One' })
+    const reading = store.append('one', {
+      type: 'usage.updated',
+      usage: { ...usage(40_000).usage, contextWindow: 200_000 },
+    } as DomainEvent)
+    store.append('one', usage(12))
+    const page = store.append('one', usage(13))
+
+    const carry = store.historyCarryBefore('one', page + 1)
+    expect(carry.usage?.event).toMatchObject({ usage: { totalTokens: 13 } })
+    expect(carry.contextUsage?.seq).toBe(reading)
+  })
+
+  it('carries the context reading when it is the latest usage before a page', () => {
+    store.addProject('/repo')
+    store.addThread({ id: 'one', projectPath: '/repo', provider: 'acp', title: 'One' })
+    store.append('one', usage(12))
+    const reading = store.append('one', {
+      type: 'usage.updated',
+      usage: { ...usage(40_000).usage, contextWindow: 200_000 },
+    } as DomainEvent)
+
+    const carry = store.historyCarryBefore('one', reading + 1)
+    expect(carry.usage?.seq).toBe(reading)
+    // The page's own usage may have no window; the reading must still reach it.
+    expect(carry.contextUsage?.seq).toBe(reading)
+  })
+
   it('turns cumulative Codex updates into session and daily increments', () => {
     vi.useFakeTimers()
     try {
@@ -3219,6 +3302,19 @@ describe('usage totals', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('keeps a running cost across a running total that reports none', () => {
+    store.addProject('/repo')
+    store.addThread({ id: 'one', projectPath: '/repo', provider: 'acp', title: 'One' })
+    store.append('one', usage(0, 0.1, true))
+    // ACP's context-only update: a running total without a cost.
+    store.append('one', usage(0, undefined, true))
+    store.append('one', usage(0, 0.15, true))
+
+    const summary = store.usageSummary('one', 0)
+    expect(summary.session.costUsd).toBeCloseTo(0.15, 8)
+    expect(summary.today.costUsd).toBeCloseTo(0.15, 8)
   })
 
   it('counts no context reading and seeds the day from the last cumulative update', () => {

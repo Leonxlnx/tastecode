@@ -25,6 +25,7 @@ import {
 } from '../../thread-store.js'
 import { ThreadFrameStore } from '../../thread-frame-store.js'
 import { IndeterminateRequestError, type Transport } from '../../transport.js'
+import { createWorkspaceLeases } from '../workspace-ownership.js'
 import { IconMorph } from '../IconMorph.js'
 import { SkeletonStatus, ThreadSkeleton } from '../Skeleton.js'
 import { Thread } from '../Thread.js'
@@ -59,41 +60,13 @@ let submissionSequence = 0
 // the first view that handles it, so reopening the tab does not resend it.
 const deliveredPromptRequests = new WeakSet<SideChatPromptRequest>()
 
-// Both workspace panels can show Temporary chat, and the server keeps one side
-// thread per main chat, so two views of one main chat share it. A view holds it
-// from the moment it asks the server for it, and only the last view to let go
-// closes the thread.
-type SideChatHold = { views: number; threadId?: string | undefined }
-const sideChatHolds = new WeakMap<Transport, Map<string, SideChatHold>>()
-
-function holdSideChat(transport: Transport, parentThreadId: string): void {
-  let holds = sideChatHolds.get(transport)
-  if (!holds) {
-    holds = new Map()
-    sideChatHolds.set(transport, holds)
-  }
-  const hold = holds.get(parentThreadId) ?? { views: 0 }
-  hold.views += 1
-  holds.set(parentThreadId, hold)
-}
-
-/** Records a started side thread, and says whether any view still holds it. */
-function recordSideChat(transport: Transport, parentThreadId: string, threadId: string): boolean {
-  const hold = sideChatHolds.get(transport)?.get(parentThreadId)
-  if (hold) hold.threadId = threadId
-  return hold !== undefined
-}
-
-/** Lets one view go, and returns the side thread to close once no view holds it. */
-function releaseSideChat(transport: Transport, parentThreadId: string): string | undefined {
-  const holds = sideChatHolds.get(transport)
-  const hold = holds?.get(parentThreadId)
-  if (!holds || !hold) return undefined
-  hold.views -= 1
-  if (hold.views > 0) return undefined
-  holds.delete(parentThreadId)
-  return hold.threadId
-}
+// The same claim covers both panels. It exists before the server allocates its
+// thread, so releasing it also covers a start whose reply never arrived.
+const acquireSideChat = createWorkspaceLeases(
+  (transport, viewId, childId) =>
+    transport.request('sideChat.close', { threadId: childId ?? viewId }, viewId),
+  () => `side-view:${crypto.randomUUID()}`,
+)
 
 export function WorkspaceSideChat(props: {
   active: boolean
@@ -123,7 +96,7 @@ export function WorkspaceSideChat(props: {
   frameStoreRef.current ??= new ThreadFrameStore(emptyThread)
   const sideThreadIdRef = useRef(sideThreadId)
   const sideParentRef = useRef<string | undefined>(undefined)
-  const heldParentRef = useRef<string | undefined>(undefined)
+  const leaseRef = useRef<ReturnType<typeof acquireSideChat> | undefined>(undefined)
   const startPromiseRef = useRef<Promise<string> | undefined>(undefined)
   const generationRef = useRef(0)
   const lastSeqRef = useRef(0)
@@ -174,12 +147,8 @@ export function WorkspaceSideChat(props: {
     return () => {
       if (generationRef.current === generation) generationRef.current += 1
       sideThreadIdRef.current = undefined
-      const heldParent = heldParentRef.current
-      heldParentRef.current = undefined
-      const threadId = heldParent ? releaseSideChat(props.transport, heldParent) : undefined
-      if (threadId) {
-        void props.transport.request('sideChat.close', { threadId }).catch(() => undefined)
-      }
+      leaseRef.current?.release()
+      leaseRef.current = undefined
     }
   }, [props.parentThreadId, props.transport, replaceThread])
 
@@ -252,9 +221,6 @@ export function WorkspaceSideChat(props: {
           finishHistory(threadRef.current)
         })
     }
-    const offState = props.transport.onState((state) => {
-      if (state === 'open') syncTail()
-    })
     const offGap = props.transport.onSequenceGap(syncTail)
 
     return () => {
@@ -262,7 +228,6 @@ export function WorkspaceSideChat(props: {
       pendingDeltas = undefined
       if (flushDeltasRef.current === flushDeltas) flushDeltasRef.current = undefined
       offEvents()
-      offState()
       offGap()
     }
   }, [props.parentThreadId, props.transport, replaceThread, finishHistory])
@@ -271,61 +236,133 @@ export function WorkspaceSideChat(props: {
     if (props.active) flushDeltasRef.current?.()
   }, [props.active])
 
-  const ensureSideThread = useCallback(async (): Promise<string> => {
-    if (startPromiseRef.current) return startPromiseRef.current
-    const existing = sideThreadIdRef.current
-    if (existing) return existing
-    const parentThreadId = props.parentThreadId
-    if (!parentThreadId || parentThreadId.startsWith('pending:')) {
-      throw new Error('Start the main chat before opening a side chat.')
-    }
+  const ensureSideThread = useCallback(
+    async (reconnect = false): Promise<string> => {
+      const existing = sideThreadIdRef.current
+      if (!reconnect) {
+        if (startPromiseRef.current) return startPromiseRef.current
+        if (existing) return existing
+      }
+      const parentThreadId = props.parentThreadId
+      if (!parentThreadId || parentThreadId.startsWith('pending:')) {
+        throw new Error('Start the main chat before opening a side chat.')
+      }
 
-    const generation = generationRef.current
-    setStarting(true)
-    setError(undefined)
-    if (!heldParentRef.current) {
-      heldParentRef.current = parentThreadId
-      holdSideChat(props.transport, parentThreadId)
-    }
-    const pending = props.transport
-      .request('sideChat.start', { parentThreadId, ...props.startOptions })
-      .then(async ({ threadId }) => {
-        const held = recordSideChat(props.transport, parentThreadId, threadId)
-        if (generationRef.current !== generation || sideParentRef.current !== parentThreadId) {
-          if (!held) {
-            void props.transport.request('sideChat.close', { threadId }).catch(() => undefined)
+      const generation = generationRef.current
+      if (!existing) setStarting(true)
+      if (existing) {
+        flushDeltasRef.current?.()
+        loadingHistoryRef.current = true
+      }
+      const lease = (leaseRef.current ??= acquireSideChat(props.transport, parentThreadId))
+      const start = async (): Promise<string> => {
+        const afterSeq = lastSeqRef.current
+        // The server purges temporary chats on restart and closes a view whose
+        // window stayed away. The reclaim decides whether the chat is still this
+        // window's: it only re-attaches a view the server still holds.
+        const reclaim = existing ? lease.id?.replace(/^side-view:/, 'side-reclaim:') : undefined
+        const reclaimed = reclaim
+          ? await props.transport
+              .request('sideChat.start', { parentThreadId, ...props.startOptions }, reclaim)
+              .catch(() => undefined)
+          : undefined
+        if (existing) {
+          if (generationRef.current !== generation) return existing
+          if (startPromiseRef.current !== pending) return startPromiseRef.current ?? existing
+          if (!reclaimed) {
+            // Another window may still hold the chat, or the reclaim failed in
+            // passing: read what it said meanwhile. A gone chat rejects the read,
+            // which starts nothing.
+            const history = await props.transport
+              .request('thread.history', { threadId: existing, afterSeq })
+              .catch(() => undefined)
+            if (generationRef.current !== generation || startPromiseRef.current !== pending)
+              return existing
+            let next = threadRef.current
+            if (history) {
+              next = reduceEventLog(next, history.events, afterSeq)
+              for (const entry of history.events)
+                lastSeqRef.current = Math.max(lastSeqRef.current, entry.seq)
+              if (!history.running) next = { ...next, running: false, activeTurn: undefined }
+            }
+            finishHistory(next)
+            return existing
           }
+        }
+        setError(undefined)
+        const { threadId } =
+          reclaimed ??
+          (await props.transport
+            .request('sideChat.start', { parentThreadId, ...props.startOptions }, lease.id)
+            .catch((reason: unknown) => {
+              // Only a start whose outcome is unknown may have made a chat this
+              // view owns, so only that one is sent again on reconnect.
+              if (!(reason instanceof IndeterminateRequestError) && leaseRef.current === lease) {
+                leaseRef.current = undefined
+                lease.release()
+              }
+              throw reason
+            }))
+        if (generationRef.current !== generation || sideParentRef.current !== parentThreadId) {
           throw new Error('Side chat was closed before it finished starting.')
+        }
+        if (startPromiseRef.current !== pending)
+          return startPromiseRef.current ?? sideThreadIdRef.current ?? threadId
+        lease.setResourceId(threadId)
+        const sameChild = threadId === existing
+        if (!sameChild) {
+          historyBufferRef.current = []
+          lastSeqRef.current = 0
         }
         sideThreadIdRef.current = threadId
         setSideThreadId(threadId)
         loadingHistoryRef.current = true
-        historyBufferRef.current = []
-        const history = await props.transport.request('thread.history', { threadId })
-        if (generationRef.current !== generation || sideThreadIdRef.current !== threadId)
+        const history = await props.transport.request(
+          'thread.history',
+          sameChild ? { threadId, afterSeq } : { threadId },
+        )
+        if (startPromiseRef.current !== pending || generationRef.current !== generation)
           return threadId
-        let next = reduceEventLog(emptyThread, history.events)
+        let next = reduceEventLog(
+          sameChild ? threadRef.current : emptyThread,
+          history.events,
+          sameChild ? afterSeq : 0,
+        )
         for (const entry of history.events)
           lastSeqRef.current = Math.max(lastSeqRef.current, entry.seq)
         if (!history.running) next = { ...next, running: false, activeTurn: undefined }
         finishHistory(next)
         return threadId
+      }
+      const pending: Promise<string> = start()
+        .catch((reason: unknown) => {
+          if (generationRef.current === generation && startPromiseRef.current === pending) {
+            finishHistory(threadRef.current)
+          }
+          throw reason
+        })
+        .finally(() => {
+          if (startPromiseRef.current === pending) {
+            startPromiseRef.current = undefined
+            if (generationRef.current === generation) setStarting(false)
+          }
+        })
+      startPromiseRef.current = pending
+      return pending
+    },
+    [props.parentThreadId, props.startOptions, props.transport, finishHistory],
+  )
+
+  useEffect(() => {
+    return props.transport.onState((state) => {
+      if (state !== 'open' || !leaseRef.current) return
+      const generation = generationRef.current
+      void ensureSideThread(true).catch((reason) => {
+        if (generationRef.current === generation)
+          setError(reason instanceof Error ? reason.message : String(reason))
       })
-      .catch((reason: unknown) => {
-        if (generationRef.current === generation) {
-          finishHistory(threadRef.current)
-        }
-        throw reason
-      })
-      .finally(() => {
-        if (startPromiseRef.current === pending) startPromiseRef.current = undefined
-        if (generationRef.current === generation) {
-          setStarting(false)
-        }
-      })
-    startPromiseRef.current = pending
-    return pending
-  }, [props.parentThreadId, props.startOptions, props.transport, finishHistory])
+    })
+  }, [props.transport, ensureSideThread])
 
   // Opening the tab starts its chat at once. Switching the main chat under an
   // open tab does not: each side chat is a provider process of its own (about

@@ -154,9 +154,7 @@ vi.mock('./transport.js', async (importOriginal) => {
         transport.sequenceGapListeners.add(listener)
         return () => transport.sequenceGapListeners.delete(listener)
       }
-      request(method: string, params: unknown) {
-        return transport.request(method, params)
-      }
+      request = transport.request
     },
   }
 })
@@ -1568,6 +1566,32 @@ describe('web client', () => {
       '/work/later.png',
       '/work/first.png',
     ])
+  })
+
+  it('restores a held send to its original chat after the attachment finishes elsewhere', async () => {
+    let finish!: (file: { path: string; name: string }) => void
+    const save = vi.spyOn(await import('./bridge.js'), 'savePastedFile')
+    save.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: /^New session,/ }))
+    const area = () => screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    fireEvent.paste(area(), { clipboardData: { files: [new File(['notes'], 'held.txt')] } })
+    expect(save).toHaveBeenCalledOnce()
+    submitTurn('Belongs in the existing chat')
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
+    fireEvent.change(area(), { target: { value: 'Other draft' } })
+    await act(async () => finish({ path: '/saved/held.txt', name: 'held.txt' }))
+    expect(rpcCount('thread.start')).toBe(0)
+    expect(rpcCount('thread.sendTurn')).toBe(0)
+    expect(area().value).toBe('Other draft')
+    expect(screen.queryByRole('button', { name: 'Remove held.txt' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /^New session,/ }))
+    expect(area().value).toBe('Belongs in the existing chat')
+    expect(screen.getByRole('button', { name: 'Remove held.txt' })).toBeTruthy()
   })
 
   it('brings back every unsent draft after a restart', async () => {
@@ -4229,6 +4253,7 @@ describe('web client', () => {
       expect(transport.request).toHaveBeenCalledWith(
         'sideChat.start',
         expect.objectContaining({ parentThreadId: 'untouched-thread' }),
+        expect.stringMatching(/^side-view:/),
       ),
     )
     await waitFor(() =>
@@ -9153,6 +9178,65 @@ describe('new chats', () => {
       expect(localStorage.getItem('harness.newChatDraftProject')).toBe('/work/other')
     })
 
+    function removableProject() {
+      const request = transport.request.getMockImplementation()!
+      transport.request.mockImplementation((method: string, params: unknown) => {
+        if (method === 'projects.remove') {
+          serverProjects = serverProjects.filter((project) => project.path !== '/work/project')
+          return Promise.resolve({})
+        }
+        return request(method, params)
+      })
+    }
+    const savedDrafts = () =>
+      JSON.parse(localStorage.getItem('harness.composerDrafts.v1') ?? '{}') as Record<
+        string,
+        { text: string }
+      >
+
+    it("never joins a removed project's draft to the next project's own", async () => {
+      removableProject()
+      render(<App />)
+      fireEvent.change(await screen.findByPlaceholderText('Do anything'), {
+        target: { value: 'Words for project' },
+      })
+      await chooseProject('other')
+      fireEvent.change(screen.getByPlaceholderText('Do anything'), {
+        target: { value: 'Words for other' },
+      })
+      await chooseProject('project')
+      await waitFor(() => expect(composerValue()).toBe('Words for project'))
+
+      act(() => sidebarProps().onRemoveProject('/work/project'))
+
+      await waitFor(() => expect(composerProps().projectPath).toBe('/work/other'))
+      await waitFor(() => expect(composerValue()).toBe('Words for other'))
+      // It waits under its own folder, for the folder to be added again.
+      await waitFor(() =>
+        expect(savedDrafts()['new-chat:/work/project']?.text).toBe('Words for project'),
+      )
+    })
+
+    it('keeps the waiting draft of a removed project for when it is added again', async () => {
+      removableProject()
+      const view = render(<App />)
+      fireEvent.change(await screen.findByPlaceholderText('Do anything'), {
+        target: { value: 'Words for project' },
+      })
+      await chooseProject('other')
+      await waitFor(() => expect(composerValue()).toBe(''))
+      const lists = () =>
+        transport.request.mock.calls.filter(([method]) => method === 'projects.list').length
+      const listed = lists()
+
+      act(() => sidebarProps().onRemoveProject('/work/project'))
+
+      // The removal has finished once the list is asked for again; closing saves the drafts.
+      await waitFor(() => expect(lists()).toBeGreaterThan(listed))
+      view.unmount()
+      expect(savedDrafts()['new-chat:/work/project']?.text).toBe('Words for project')
+    })
+
     it('returns the Creatify choice of a failed start to its own project', async () => {
       const request = transport.request.getMockImplementation()!
       let fail!: () => void
@@ -12439,6 +12523,192 @@ describe('new chats', () => {
     )
     expect(screen.getByRole('button', { name: 'Choose project' }).textContent).toContain(
       'Another Project',
+    )
+  })
+
+  it.each([false, true])(
+    'cancels a pending Enter after selecting No project (return: %s)',
+    async (back) => {
+      serverProjects = [
+        { path: '/work/project', name: 'TasteCode', pinned: false, createdAt: 0, sessions: [] },
+      ]
+      const request = transport.request.getMockImplementation()!
+      transport.request.mockImplementation((method, params) =>
+        method === 'projects.createChatFolder'
+          ? Promise.resolve({
+              path: '/generated/chat',
+              name: 'chat',
+              pinned: false,
+              createdAt: 1,
+              chat: true,
+            })
+          : request(method, params),
+      )
+      let finish!: (file: { path: string; name: string }) => void
+      const save = vi.spyOn(await import('./bridge.js'), 'savePastedFile')
+      save.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+      )
+      render(<App />)
+      expect((await screen.findByRole('heading')).textContent).toContain(
+        'What should we build in TasteCode?',
+      )
+      const area = screen.getByPlaceholderText('Do anything')
+      fireEvent.paste(area, { clipboardData: { files: [new File(['notes'], 'pending.txt')] } })
+      expect(save).toHaveBeenCalled()
+      submitTurn('Keep this draft')
+      fireEvent.click(screen.getByRole('button', { name: 'Choose project' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: /No project/ }))
+      if (back) {
+        fireEvent.click(screen.getByRole('button', { name: 'Choose project' }))
+        fireEvent.click(screen.getByRole('menuitem', { name: /TasteCode/ }))
+      }
+      await act(async () => finish({ path: '/saved/pending.txt', name: 'pending.txt' }))
+      expect(rpcCount('projects.createChatFolder')).toBe(0)
+      expect(rpcCount('thread.start')).toBe(0)
+      expect(rpcCount('thread.sendTurn')).toBe(0)
+    },
+  )
+
+  it.each(['No project', 'Other'])(
+    'parks a cancelled send when switching to %s',
+    async (target) => {
+      serverProjects = [
+        { path: '/work/project', name: 'TasteCode', pinned: false, createdAt: 0, sessions: [] },
+        { path: '/work/other', name: 'Other', pinned: false, createdAt: 1, sessions: [] },
+      ]
+      const choose = (name: string) => {
+        fireEvent.click(screen.getByRole('button', { name: 'Choose project' }))
+        fireEvent.click(screen.getByRole('menuitem', { name: new RegExp(name) }))
+      }
+      let finish!: (file: { path: string; name: string }) => void
+      vi.spyOn(await import('./bridge.js'), 'savePastedFile').mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+      )
+      render(<App />)
+      await screen.findByRole('heading', { name: /What should we build in TasteCode/ })
+      const area = () => screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+      fireEvent.paste(area(), { clipboardData: { files: [new File(['a'], 'private.txt')] } })
+      submitTurn('Project A text')
+      choose(target)
+      expect(area().value).toBe('')
+      fireEvent.change(area(), { target: { value: 'Second draft' } })
+      await act(async () => finish({ path: '/saved/private.txt', name: 'private.txt' }))
+      expect(screen.queryByRole('button', { name: 'Remove private.txt' })).toBeNull()
+      expect(area().value).toBe('Second draft')
+      choose('TasteCode')
+      expect(area().value).toBe('Project A text')
+      expect(screen.getByRole('button', { name: 'Remove private.txt' })).toBeTruthy()
+      choose(target)
+      expect(area().value).toBe('Second draft')
+      expect(screen.queryByRole('button', { name: 'Remove private.txt' })).toBeNull()
+      expect(rpcCount('thread.start')).toBe(0)
+      expect(rpcCount('thread.sendTurn')).toBe(0)
+    },
+  )
+
+  it('sends a held follow-up after its starting chat receives its durable id', async () => {
+    serverProjects = [
+      { path: '/work/project', name: 'TasteCode', pinned: false, createdAt: 0, sessions: [] },
+    ]
+    let releaseStart!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseStart = resolve
+    })
+    const request = transport.request.getMockImplementation()!
+    transport.request.mockImplementation(async (method, params) => {
+      if (method === 'thread.start') await gate
+      return request(method, params)
+    })
+    let finish!: (file: { path: string; name: string }) => void
+    vi.spyOn(await import('./bridge.js'), 'savePastedFile').mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    render(<App />)
+    await screen.findByPlaceholderText('Do anything')
+    submitTurn('First turn')
+    await waitFor(() => expect(rpcCount('thread.start')).toBe(1))
+    const area = screen.getByPlaceholderText('Do anything')
+    fireEvent.paste(area, { clipboardData: { files: [new File(['x'], 'follow.txt')] } })
+    submitTurn('Follow-up')
+    await act(async () => releaseStart())
+    await waitFor(() => expect(rpcCount('thread.sendTurn')).toBe(1))
+    await act(async () => finish({ path: '/saved/follow.txt', name: 'follow.txt' }))
+    await waitFor(() => expect(rpcCount('thread.sendTurn')).toBe(2))
+    expect(transport.request).toHaveBeenCalledWith(
+      'thread.sendTurn',
+      expect.objectContaining({
+        threadId: 'thread-1',
+        text: 'Follow-up',
+        attachments: ['/saved/follow.txt'],
+      }),
+    )
+  })
+
+  it('keeps a cancelled follow-up file with its chat while a later chat is still starting', async () => {
+    serverProjects = [
+      { path: '/work/project', name: 'TasteCode', pinned: false, createdAt: 0, sessions: [] },
+    ]
+    const request = transport.request.getMockImplementation()!
+    const starts: Array<() => void> = []
+    transport.request.mockImplementation(async (method, params) => {
+      if (method !== 'thread.start') return request(method, params)
+      const id = `thread-${starts.length + 1}`
+      await new Promise<void>((resolve) => starts.push(resolve))
+      serverProjects[0]!.sessions.push({ id, title: 'New session', createdAt: 1 })
+      return { threadId: id }
+    })
+    let finish!: (file: { path: string; name: string }) => void
+    vi.spyOn(await import('./bridge.js'), 'savePastedFile').mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    const area = () => screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    const removeFile = () => screen.queryAllByRole('button', { name: 'Remove follow.txt' })
+    render(<App />)
+    await screen.findByPlaceholderText('Do anything')
+    submitTurn('First prompt')
+    await waitFor(() => expect(starts).toHaveLength(1))
+    const first = sidebarProps().activeSessionId!
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
+    submitTurn('Second prompt')
+    await waitFor(() => expect(starts).toHaveLength(2))
+    const second = sidebarProps().activeSessionId!
+    await act(async () => {
+      await sidebarProps().onSelectSession(first)
+    })
+    fireEvent.paste(area(), { clipboardData: { files: [new File(['x'], 'follow.txt')] } })
+    submitTurn('Follow-up')
+    await act(async () => {
+      await sidebarProps().onSelectSession(second)
+    })
+    await act(async () => starts[0]!())
+    await waitFor(() => expect(rpcCount('thread.sendTurn')).toBe(1))
+    await act(async () => finish({ path: '/saved/follow.txt', name: 'follow.txt' }))
+    expect(removeFile()).toHaveLength(0)
+    await act(async () => {
+      await sidebarProps().onSelectSession('thread-1')
+    })
+    expect(area().value).toBe('Follow-up')
+    expect(removeFile()).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
+    expect(removeFile()).toHaveLength(0)
+    await act(async () => starts[1]!())
+    await waitFor(() => expect(rpcCount('thread.sendTurn')).toBe(2))
+    await act(async () => {
+      await sidebarProps().onSelectSession('thread-2')
+    })
+    expect(removeFile()).toHaveLength(0)
+    expect(transport.request).not.toHaveBeenCalledWith(
+      'thread.sendTurn',
+      expect.objectContaining({ text: 'Follow-up' }),
     )
   })
 

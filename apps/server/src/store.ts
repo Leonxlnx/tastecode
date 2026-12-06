@@ -1,4 +1,5 @@
 import { createCipheriv, createHash, randomBytes, randomUUID } from 'node:crypto'
+import { carriesContextWindow } from './history-replay.js'
 import {
   closeSync,
   existsSync,
@@ -389,6 +390,17 @@ const OPTIONAL_INDEXES = [
   'subagent_runs_by_thread ON subagent_runs (thread_id) WHERE thread_id IS NOT NULL',
 ]
 
+/**
+ * Indexes an earlier build created and nothing reads any more, dropped on open
+ * so their disk space comes back. No query needs them, so a build that still
+ * creates one opens the database as before.
+ */
+const RETIRED_INDEXES = [
+  // Built by a pre-release build to retire changed imported entries by key; they
+  // are now retired by primary key from the links the write already reads.
+  'provider_history_events_by_key',
+]
+
 const SESSION_SEARCH_TABLE = `
 CREATE VIRTUAL TABLE IF NOT EXISTS session_search USING fts5 (
   thread_id UNINDEXED,
@@ -488,10 +500,12 @@ CREATE TABLE IF NOT EXISTS events (
 );
 
 CREATE TABLE IF NOT EXISTS usage_events (
-  event_seq INTEGER PRIMARY KEY REFERENCES events(seq) ON DELETE CASCADE,
-  thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-  at        INTEGER NOT NULL,
-  payload   TEXT NOT NULL
+  event_seq  INTEGER PRIMARY KEY REFERENCES events(seq) ON DELETE CASCADE,
+  thread_id  TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+  at         INTEGER NOT NULL,
+  payload    TEXT NOT NULL,
+  provider   TEXT,
+  account_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS inbox_events (
@@ -689,6 +703,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS queued_turn_submission_id
  * this is for every existing one.
  */
 const ADDED_COLUMNS: Array<{ table: string; column: string; definition: string }> = [
+  // Who spent a usage report, as when it was reported: a chat can move to another provider
+  // or account later. Rows indexed before these columns, or rebuilt, read the chat's own.
+  { table: 'usage_events', column: 'provider', definition: 'TEXT' },
+  { table: 'usage_events', column: 'account_id', definition: 'TEXT' },
   { table: 'projects', column: 'pinned', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'threads', column: 'pinned', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'threads', column: 'worktree_path', definition: 'TEXT' },
@@ -730,6 +748,8 @@ type SqliteInteger = number | bigint
 type ColumnRow = { name: string }
 type StringValueRow = { value: string }
 type MigrationRow = { name: string }
+/** Who spent a usage report, as its usage_events row recorded it. */
+type UsageOwner = { provider: string; account_id: string | null }
 type ProjectRow = { path: string; name: string; pinned: SqliteInteger; created_at: SqliteInteger }
 type ProviderAccountRow = {
   provider: ProviderId
@@ -956,7 +976,7 @@ export class Store {
   #db: DatabaseSync
   #insertEvent: StatementSync
   #insertSearchEntry: StatementSync
-  #insertUsageEvent: StatementSync
+  #insertUsageEventStatement: StatementSync | undefined
   #insertInboxEvent: StatementSync
   #deleteInboxStatus: StatementSync
   #deleteInboxRequest: StatementSync
@@ -1125,10 +1145,6 @@ export class Store {
     this.#insertSearchEntry = this.#db.prepare(
       `INSERT INTO session_search (rowid, thread_id, event_seq, turn_id, created_at, text)
        VALUES (?, ?, ?, ?, ?, ?)`,
-    )
-    this.#insertUsageEvent = this.#db.prepare(
-      `INSERT OR REPLACE INTO usage_events (event_seq, thread_id, at, payload)
-       VALUES (?, ?, ?, ?)`,
     )
     this.#insertInboxEvent = this.#db.prepare(
       `INSERT OR REPLACE INTO inbox_events (event_seq, thread_id, payload) VALUES (?, ?, ?)`,
@@ -1341,6 +1357,7 @@ export class Store {
     this.subagents = new SubagentRunTable(this.#db)
     let warned = false
     for (const statement of [
+      ...RETIRED_INDEXES.map((index) => `DROP INDEX IF EXISTS ${index}`),
       ...OPTIONAL_INDEXES.map((index) => `CREATE INDEX IF NOT EXISTS ${index}`),
       THREAD_DELETIONS_TABLE,
     ]) {
@@ -2228,6 +2245,60 @@ export class Store {
     })
   }
 
+  /**
+   * Links a chat to the provider session it goes on in now. `thread_id` is
+   * unique, so a session the chat ran on before (its provider rotated it, or
+   * could not reopen it and started a new one) gives up its row and becomes
+   * one the chat left: later scans neither import it as a chat of its own nor
+   * read it into this one. What the chat read from it stays the chat's own, as
+   * a left session's turns do, so reading the new session cannot retire it.
+   * `resolve` maps a stored id to the one the provider lists, so the same
+   * session under another spelling is only relinked, never left. Returns the
+   * ids of `provider`'s sessions the chat left.
+   */
+  linkProviderHistory(
+    provider: ProviderId,
+    threadId: string,
+    session: ProviderHistorySession,
+    resolve: (id: string) => string = (id) => id,
+  ): string[] {
+    const link = (): string[] => {
+      const earlier = sqliteRows<{ provider: string; session_id: string }>(
+        this.#db.prepare(
+          `SELECT provider, session_id FROM provider_history
+           WHERE thread_id = ? AND NOT (provider = ? AND session_id = ?)`,
+        ),
+        threadId,
+        provider,
+        session.id,
+      )
+      const left = earlier.filter(
+        (row) => row.provider !== provider || resolve(row.session_id) !== session.id,
+      )
+      if (earlier.length) {
+        const leave = this.#db.prepare(
+          `INSERT INTO left_provider_sessions (provider, session_id, thread_id, left_at)
+           VALUES (?, ?, ?, ?) ON CONFLICT(provider, session_id) DO NOTHING`,
+        )
+        const now = Date.now()
+        for (const row of left) leave.run(row.provider, row.session_id, threadId, now)
+        if (left.length)
+          this.#db
+            .prepare('DELETE FROM provider_history_events WHERE thread_id = ? AND active = 1')
+            .run(threadId)
+        this.#db
+          .prepare(
+            `DELETE FROM provider_history
+             WHERE thread_id = ? AND NOT (provider = ? AND session_id = ?)`,
+          )
+          .run(threadId, provider, session.id)
+      }
+      this.saveProviderHistory(provider, threadId, session)
+      return left.flatMap((row) => (row.provider === provider ? [row.session_id] : []))
+    }
+    return this.#db.isTransaction ? link() : this.#transaction(link)
+  }
+
   /** What `provider`'s history source last listed per transcript; see ProviderHistoryListOptions. */
   providerHistoryMetadata(provider: ProviderId): Map<string, ProviderHistoryListing> {
     const listings = new Map<string, ProviderHistoryListing>()
@@ -2297,16 +2368,32 @@ export class Store {
     revision: string,
     entries: Array<{ key: string; event: DomainEvent }>,
   ): boolean {
-    const previous = new Map(
-      sqliteRows<{ event_key: string; event_seq: number; payload: string; active: number }>(
-        this.#db
-          .prepare(`SELECT p.event_key, p.event_seq, p.active, e.payload FROM provider_history_events p
+    type Link = { event_key: string; event_seq: number; payload: string; active: number }
+    // A changed entry is retired by primary key from these rows: retired by key,
+    // SQLite read every link of the chat once per changed entry. A key's newest
+    // link is the one kept in `previous`; an older one still active is never
+    // written, but is noted so a change retires it too.
+    const previous = new Map<string, Link>()
+    const olderActive = new Map<string, number[]>()
+    for (const row of sqliteRows<Link>(
+      this.#db
+        .prepare(`SELECT p.event_key, p.event_seq, p.active, e.payload FROM provider_history_events p
         JOIN events e ON e.seq = p.event_seq WHERE p.thread_id = ? ORDER BY p.event_seq`),
-        threadId,
-      ).map((row) => [row.event_key, row]),
-    )
+      threadId,
+    )) {
+      const before = previous.get(row.event_key)
+      if (before?.active) {
+        const older = olderActive.get(row.event_key)
+        if (older) older.push(Number(before.event_seq))
+        else olderActive.set(row.event_key, [Number(before.event_seq)])
+      }
+      previous.set(row.event_key, row)
+    }
     const link = this.#db.prepare(
       'INSERT INTO provider_history_events (thread_id, event_key, event_seq) VALUES (?, ?, ?)',
+    )
+    const retireLink = this.#db.prepare(
+      'UPDATE provider_history_events SET active = 0 WHERE thread_id = ? AND event_seq = ?',
     )
     let changed = false
     const keys = JSON.stringify(entries.map(({ key }) => key))
@@ -2334,12 +2421,9 @@ export class Store {
           (restoredAt != null && turnAt <= Number(restoredAt)))
       )
         continue
-      if (existing)
-        this.#db
-          .prepare(
-            'UPDATE provider_history_events SET active = 0 WHERE thread_id = ? AND event_key = ?',
-          )
-          .run(threadId, key)
+      if (existing?.active) retireLink.run(threadId, existing.event_seq)
+      for (const seq of olderActive.get(key) ?? []) retireLink.run(threadId, seq)
+      olderActive.delete(key)
       const at =
         event.type === 'item.completed' || event.type === 'item.started'
           ? event.item.createdAt
@@ -3363,6 +3447,14 @@ export class Store {
       // A chat's sub-agents go with it, as in `deleteThread`. They are never
       // closed themselves, so left behind nothing could reach or remove them.
       ids = [...new Set(candidates.flatMap((id) => [id, ...this.ownedThreadIds(id)]))]
+      // Their provider sessions stay on disk. Like a deleted chat's, they are kept out of
+      // provider history, which would otherwise import them as new chats.
+      const sessions = candidates.flatMap((id) => {
+        const thread = this.thread(id)
+        return thread && !thread.ephemeral
+          ? [{ id, provider: thread.provider, session: thread.providerSessionId ?? thread.id }]
+          : []
+      })
       // The archive is flushed to disk while the transaction still holds the
       // selected state. A failed write cannot erase even one conversation.
       this.#writeHistoryArchive(archive, ids)
@@ -3382,6 +3474,16 @@ export class Store {
         this.subagents.deleteFor(id)
         this.#db.prepare('DELETE FROM threads WHERE id = ?').run(id)
       }
+      // After the deletes: a session another remaining chat runs on is still that chat's.
+      const leave = this.#db.prepare(
+        `INSERT INTO left_provider_sessions (provider, session_id, thread_id, left_at)
+         SELECT ?, ?, ?, ? WHERE NOT EXISTS (
+           SELECT 1 FROM threads WHERE provider = ? AND COALESCE(provider_session_id, id) = ?)
+         ON CONFLICT(provider, session_id) DO NOTHING`,
+      )
+      const now = Date.now()
+      for (const { id, provider, session } of sessions)
+        leave.run(provider, session, id, now, provider, session)
     })
     for (const id of ids) {
       this.#ephemeralThreads.delete(id)
@@ -3506,6 +3608,25 @@ export class Store {
           for (const row of this.#db.prepare(`SELECT * FROM ${table}${kept}`).iterate())
             write({ table, row })
         }
+      }
+      // A sub-agent run keeps its full task and result here, and the parent's transcript
+      // only a shortened card. The rows a prune deletes with a chat, as subagents.deleteFor
+      // finds them, go in once each.
+      if (ids) {
+        const query = this.#db.prepare(
+          'SELECT * FROM subagent_runs WHERE parent_thread_id = ? OR thread_id = ?',
+        )
+        const written = new Set<string>()
+        for (const id of ids)
+          for (const row of query.iterate(id, id)) {
+            const itemId = String((row as { item_id: unknown }).item_id)
+            if (written.has(itemId)) continue
+            written.add(itemId)
+            write({ table: 'subagent_runs', row })
+          }
+      } else {
+        for (const row of this.#db.prepare('SELECT * FROM subagent_runs').iterate())
+          write({ table: 'subagent_runs', row })
       }
       fsyncSync(descriptor)
       complete = true
@@ -3946,7 +4067,7 @@ export class Store {
       const seq = this.#insertEventRow(threadId, at, serializedEvent)
       this.#indexHistory(seq, threadId, event)
       if (searchEntry) this.#indexSearchEntry(seq, threadId, at, searchEntry)
-      if (usageEvent) this.#indexUsageEvent(seq, threadId, at, serializedEvent)
+      if (usageEvent) this.#indexUsageEvent(seq, threadId, at, serializedEvent, true)
       if (inboxEvent) this.#indexInboxEvent(seq, threadId, event, serializedEvent)
       if (userSubmissionId) this.#indexUserSubmission(seq, threadId, userSubmissionId)
       if (turnDiffId !== undefined) this.#indexTurnDiff(seq, threadId, turnDiffId)
@@ -4029,7 +4150,7 @@ export class Store {
     }
     this.#indexHistory(seq, threadId, event)
     if (!this.#ephemeralThreads.has(threadId)) this.#indexEvent(seq, threadId, at, event)
-    if (event.type === 'usage.updated') this.#indexUsageEvent(seq, threadId, at, payload)
+    if (event.type === 'usage.updated') this.#indexUsageEvent(seq, threadId, at, payload, true)
     if (affectsInboxProjection(event)) this.#indexInboxEvent(seq, threadId, event, payload)
     const userSubmissionId = userSubmissionItemId(event)
     if (userSubmissionId) this.#indexUserSubmission(seq, threadId, userSubmissionId)
@@ -4134,7 +4255,26 @@ export class Store {
       seq,
     )
     const userInputs = this.#openHistoryRequests(threadId, 'user_input', error?.seq ?? 0, seq)
-    return { ...(usage ? { usage } : {}), approvals, userInputs }
+    const contextUsage = usage && this.#lastContextUsage(threadId, usage)
+    return {
+      ...(usage ? { usage } : {}),
+      ...(contextUsage ? { contextUsage } : {}),
+      approvals,
+      userInputs,
+    }
+  }
+
+  /**
+   * The latest usage with a context window, from `latest` back. Bounded: a chat whose agent
+   * never reports a window would otherwise be read to its start for every page.
+   */
+  #lastContextUsage(threadId: string, latest: ReplayEntry): ReplayEntry | undefined {
+    let entry: ReplayEntry | undefined = latest
+    for (let looked = 0; entry && looked < 64; looked += 1) {
+      if (carriesContextWindow(entry.event)) return entry
+      entry = this.#lastHistoryStateEvent(threadId, 'usage.updated', entry.seq)
+    }
+    return undefined
   }
 
   #lastHistoryStateEvent(
@@ -4622,8 +4762,34 @@ export class Store {
     }
   }
 
-  #indexUsageEvent(seq: number, threadId: string, at: number, payload: string): void {
-    this.#insertUsageEvent.run(seq, threadId, at, payload)
+  /**
+   * `reportedNow`: the event is being appended, so the chat's provider and account are the
+   * ones that spent it. A rebuild or restore of older rows cannot know and records neither,
+   * unless a rebuild passes what the row it replaces had recorded (`recorded`).
+   */
+  #indexUsageEvent(
+    seq: number,
+    threadId: string,
+    at: number,
+    payload: string,
+    reportedNow = false,
+    recorded?: UsageOwner,
+  ): void {
+    const owner = reportedNow ? this.thread(threadId) : undefined
+    // Prepared on first use: an older database gains the columns in #migrate, after the
+    // statements the constructor prepares.
+    this.#insertUsageEventStatement ??= this.#db.prepare(
+      `INSERT OR REPLACE INTO usage_events (event_seq, thread_id, at, payload, provider, account_id)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    this.#insertUsageEventStatement.run(
+      seq,
+      threadId,
+      at,
+      payload,
+      owner?.provider ?? recorded?.provider ?? null,
+      owner ? (owner.accountId ?? null) : (recorded?.account_id ?? null),
+    )
   }
 
   #indexInboxEvent(seq: number, threadId: string, event: DomainEvent, payload: string): void {
@@ -4739,7 +4905,20 @@ export class Store {
       // Deleting every full-text row first tokenizes all of them again to
       // record deletions. A new table starts with an empty index.
       if (rebuild.search) this.#db.exec(`DROP TABLE session_search; ${SESSION_SEARCH_TABLE}`)
-      if (rebuild.usage) this.#db.exec(`DELETE FROM usage_events`)
+      // The events do not say who spent a usage report; keep what its row recorded.
+      const usageOwners = new Map<number, UsageOwner>()
+      if (rebuild.usage) {
+        for (const row of sqliteRows<UsageOwner & { event_seq: number | bigint }>(
+          this.#db.prepare(
+            `SELECT event_seq, provider, account_id FROM usage_events WHERE provider IS NOT NULL`,
+          ),
+        ))
+          usageOwners.set(Number(row.event_seq), {
+            provider: row.provider,
+            account_id: row.account_id,
+          })
+        this.#db.exec(`DELETE FROM usage_events`)
+      }
       if (rebuild.inbox) this.#db.exec(`DELETE FROM inbox_events`)
       if (rebuild.userSubmission) this.#db.exec(`DELETE FROM user_submission_items`)
       if (rebuild.turnDiff) this.#db.exec(`DELETE FROM turn_diff_events`)
@@ -4761,7 +4940,7 @@ export class Store {
           const at = Number(row.at)
           if (rebuild.search) this.#indexEvent(seq, row.thread_id, at, event)
           if (rebuild.usage && event.type === 'usage.updated') {
-            this.#indexUsageEvent(seq, row.thread_id, at, row.payload)
+            this.#indexUsageEvent(seq, row.thread_id, at, row.payload, false, usageOwners.get(seq))
           }
           if (rebuild.inbox && affectsInboxProjection(event)) {
             this.#indexInboxEvent(seq, row.thread_id, event, row.payload)
@@ -4863,7 +5042,9 @@ export class Store {
       account_id: string | null
     }>(
       this.#db.prepare(
-        `SELECT u.thread_id, u.at, u.payload, t.provider, t.account_id
+        `SELECT u.thread_id, u.at, u.payload,
+                COALESCE(u.provider, t.provider) AS provider,
+                CASE WHEN u.provider IS NULL THEN t.account_id ELSE u.account_id END AS account_id
          FROM usage_events u JOIN threads t ON t.id = u.thread_id
          ORDER BY u.thread_id, u.event_seq`,
       ),
@@ -4925,7 +5106,7 @@ export class Store {
       for (const row of rows) {
         const sample = parseUsage(row.payload, threadId)
         if (!sample) continue
-        const current = sample.total
+        const current = sample.cumulative ? runningTotal(sample.total, previous) : sample.total
         const increment = sample.cumulative ? usageIncrement(current, previous) : current
         if (sample.cumulative) previous = current
         session = addUsage(session, increment)
@@ -4957,7 +5138,7 @@ export class Store {
 
       const rows = sqliteRows<ThreadPayloadRow & { provider: string }>(
         this.#db.prepare(
-          `SELECT u.thread_id, u.payload, t.provider
+          `SELECT u.thread_id, u.payload, COALESCE(u.provider, t.provider) AS provider
            FROM usage_events u JOIN threads t ON t.id = u.thread_id
            WHERE u.at >= ?
            ORDER BY u.thread_id, u.at, u.event_seq`,
@@ -4969,7 +5150,9 @@ export class Store {
         if (provider !== undefined && !counted(provider)) continue
         const sample = parseUsage(row.payload, row.thread_id)
         if (!sample) continue
-        const current = sample.total
+        const current = sample.cumulative
+          ? runningTotal(sample.total, previous.get(row.thread_id))
+          : sample.total
         const increment = sample.cumulative
           ? usageIncrement(current, previous.get(row.thread_id))
           : current
@@ -5216,6 +5399,13 @@ export class Store {
         )
       this.#db.prepare('DELETE FROM thread_runtime_state WHERE thread_id = ?').run(threadId)
       this.#db.prepare('DELETE FROM provider_history WHERE thread_id = ?').run(threadId)
+      // What the chat read from the session it left is its own from now on; still marked as
+      // read from a provider, reading the new session would retire it. A carried session
+      // is a copy that holds those turns, so there reading it replaces them.
+      if (!next.carried)
+        this.#db
+          .prepare('DELETE FROM provider_history_events WHERE thread_id = ? AND active = 1')
+          .run(threadId)
     })
     const moved = (thread: StoredThread): StoredThread => {
       const { agent: _agent, connectionId: _connectionId, accountId: _accountId, ...rest } = thread
@@ -5921,6 +6111,17 @@ function addUsage(left: UsageTotal, right: UsageTotal): UsageTotal {
     totalTokens: left.totalTokens + right.totalTokens,
     ...(hasCost ? { costUsd: (left.costUsd ?? 0) + (right.costUsd ?? 0) } : {}),
   }
+}
+
+/**
+ * A running total that reports no cost leaves the cost where the previous one put it. ACP
+ * sends context-only updates without a cost; read as $0, the next cost would look like a
+ * fresh start and count the earlier spend again.
+ */
+function runningTotal(current: UsageTotal, previous: UsageTotal | undefined): UsageTotal {
+  return current.costUsd === undefined && previous?.costUsd !== undefined
+    ? { ...current, costUsd: previous.costUsd }
+    : current
 }
 
 function usageIncrement(current: UsageTotal, previous = emptyUsage()): UsageTotal {

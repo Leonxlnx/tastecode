@@ -322,6 +322,37 @@ describe('the indexed newest history page', () => {
     store.close()
   })
 
+  it('carries the context reading the rows before the tail end with', () => {
+    const store = newStore()
+    const append = (events: DomainEvent[]) =>
+      store.appendBatchWithSerializedEvents(events.map((event) => ({ threadId: THREAD, event })))
+    const reading: DomainEvent = {
+      type: 'usage.updated',
+      usage: {
+        inputTokens: 0,
+        cachedInputTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+        totalTokens: 40_000,
+        contextWindow: 200_000,
+      },
+    }
+    append(plainTurn(0, [usage(1), reading]))
+    for (let index = 1; index < 37; index += 1) append(plainTurn(index))
+    // The tail's usage reports carry no context window.
+    const tail = [37, 38, 39].map((index) => plainTurn(index, [usage(index)]))
+    for (const turn of tail) append(turn)
+    const carry = vi.spyOn(store, 'historyCarryBefore')
+
+    // The first read holds turns 37 to 39 exactly, so the carry comes from the index.
+    const page = readIndexedNewestHistoryPage(store, THREAD, 2, tail.flat().length)
+
+    expect(carry).toHaveBeenCalledTimes(1)
+    expect(page).toEqual(expectedPage(store, 2))
+    expect(page!.events.map(({ event }) => event)).toContainEqual(reading)
+    store.close()
+  })
+
   it('leaves imported provider turns and threads another build wrote to the full read', () => {
     const location = fileLocation()
     let store = newStore(location)

@@ -63,7 +63,7 @@ import type {
   ProviderControlsOptions,
   ProviderServices,
 } from './provider-controls.js'
-import { StartupCleanupError } from './provider-session.js'
+import { lostTasksNotice, StartupCleanupError } from './provider-session.js'
 import { REPLY_STYLE_INSTRUCTIONS } from './reply-style.js'
 import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
@@ -137,6 +137,8 @@ class FakeSession implements AgentSession {
   commandReads: Array<string | undefined> = []
   emitCommandsChanged: () => void = () => {}
   backgroundWork = false
+  emitBackgroundTasksLost: (tasks: readonly string[]) => void = () => {}
+  prepareTurn?: NonNullable<AgentSession['prepareTurn']>
   emitBackgroundWorkChanged: () => void = () => {}
   emitDisconnected: () => void = () => {}
   emitProviderSessionId: (providerSessionId: string) => void = () => {}
@@ -249,6 +251,10 @@ class FakeSession implements AgentSession {
 
   hasBackgroundWork(): boolean {
     return this.backgroundWork
+  }
+
+  onBackgroundTasksLost(listener: (tasks: readonly string[]) => void): void {
+    this.emitBackgroundTasksLost = listener
   }
 
   onBackgroundWorkChanged(listener: () => void): void {
@@ -1026,6 +1032,104 @@ describe('provider usage changes', () => {
     session?.emitUsageChanged()
 
     expect(usageChanges).toEqual([])
+  })
+})
+
+describe('lost background tasks', () => {
+  const tasks = ['Read notes', 'Run checks']
+  const note = lostTasksNotice(tasks)
+
+  it.each([true, false])(
+    'delivers queued recovery once after a crash (lost work: %s)',
+    async (lost) => {
+      const { orchestrator, sessions, store } = harness()
+      try {
+        const chat = await orchestrator.startThread('codex', '/repo')
+        await orchestrator.submitTurn(chat.id, 'Start')
+        await orchestrator.submitTurn(chat.id, 'Continue')
+        const old = sessions[0]!
+        if (lost) old.emitBackgroundTasksLost(tasks)
+        old.emitDisconnected()
+        await vi.waitFor(() =>
+          expect(sessions[1]?.sent).toEqual([lost ? note + 'Continue' : 'Continue']),
+        )
+        expect(JSON.stringify(store.history(chat.id))).not.toContain('No completion report')
+        const resumed = sessions[1]!
+        resumed.emit({ type: 'turn.completed', turnId: 's2-turn', status: 'completed' })
+        await orchestrator.submitTurn(chat.id, 'Next')
+        expect(resumed.sent.at(-1)).toBe('Next')
+      } finally {
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    },
+  )
+
+  it('includes tasks lost during turn preparation and keeps them through a rejected send', async () => {
+    const { orchestrator, sessions, store } = harness()
+    try {
+      const chat = await orchestrator.startThread('codex', '/repo')
+      const other = await orchestrator.startThread('codex', '/repo')
+      const session = sessions[0]!
+      session.prepareTurn = vi
+        .fn()
+        .mockImplementationOnce(async () => session.emitBackgroundTasksLost(tasks))
+      session.sendError = new Error('Rejected')
+      await expect(orchestrator.sendTurn(chat.id, 'Try')).rejects.toThrow('Rejected')
+      session.sendError = undefined
+      await orchestrator.sendTurn(other.id, 'Elsewhere')
+      await orchestrator.sendTurn(chat.id, 'Retry')
+      expect(sessions[1]!.sent).toEqual(['Elsewhere'])
+      expect(session.sent).toEqual([note + 'Try', note + 'Retry'])
+      expect(
+        store
+          .history(chat.id)
+          .flatMap(({ event }) =>
+            event.type === 'item.completed' && event.item.role === 'user' ? [event.item.text] : [],
+          ),
+      ).toEqual(['Retry'])
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('keeps a final loss reported as an idle runtime is released', async () => {
+    vi.useFakeTimers()
+    const { orchestrator, sessions, store } = harness(undefined, undefined, 8, 1_000)
+    try {
+      const chat = await orchestrator.startThread('codex', '/repo')
+      const session = sessions[0]!
+      const dispose = vi
+        .spyOn(session, 'dispose')
+        .mockImplementationOnce(() => session.emitBackgroundTasksLost(tasks))
+      session.emit({ type: 'turn.completed', turnId: 'old', status: 'completed' })
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(dispose).toHaveBeenCalledOnce()
+      await orchestrator.submitTurn(chat.id, 'Continue')
+      expect(sessions[1]?.sent).toEqual([note + 'Continue'])
+    } finally {
+      vi.useRealTimers()
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('defers recovery for a native slash command', async () => {
+    const { orchestrator, sessions, store } = harness()
+    try {
+      const chat = await orchestrator.startThread('claude-code', '/repo')
+      const session = sessions[0]!
+      session.commands = [{ name: 'compact', description: 'Compact context' }]
+      session.emitBackgroundTasksLost(tasks)
+      const turnId = await orchestrator.sendTurn(chat.id, '/compact')
+      session.emit({ type: 'turn.completed', turnId, status: 'completed' })
+      await orchestrator.sendTurn(chat.id, 'Continue')
+      expect(session.sent).toEqual(['/compact', note + 'Continue'])
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
   })
 })
 
@@ -2479,6 +2583,225 @@ describe('default skills', () => {
 })
 
 describe('provider-neutral Side chat', () => {
+  it('releases the claim of a reloaded window after its reconnect grace period', async () => {
+    const { orchestrator, sessions, store } = harness()
+    try {
+      const parent = await orchestrator.startThread('codex', process.cwd())
+      store.append(parent.id, userMessage('parent-user', 'Hello', 'main-turn'))
+      const oldSocket = {}
+      const child = await orchestrator.startSideThread(parent.id, {}, 'side-view:first', oldSocket)
+      vi.useFakeTimers()
+      orchestrator.disconnectSideChatViews(oldSocket)
+      const next = await orchestrator.startSideThread(parent.id, {}, 'side-view:reloaded', {})
+      expect(next.id).toBe(child.id)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(sessions[1]?.disposed).toBe(false)
+      await orchestrator.closeSideThread('side-view:reloaded')
+      expect(sessions[1]?.disposed).toBe(true)
+      expect(store.thread(child.id)).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('keeps a claim reclaimed on another socket and expires it on final disconnect', async () => {
+    const { orchestrator, sessions, store } = harness()
+    try {
+      const parent = await orchestrator.startThread('codex', process.cwd())
+      store.append(parent.id, userMessage('parent-user', 'Hello', 'main-turn'))
+      const a = {}
+      const b = {}
+      const view = 'side-view:held'
+      const child = await orchestrator.startSideThread(parent.id, {}, view, a)
+      vi.useFakeTimers()
+      orchestrator.disconnectSideChatViews(a)
+      expect((await orchestrator.startSideThread(parent.id, {}, view, b)).id).toBe(child.id)
+      orchestrator.disconnectSideChatViews(a)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(sessions[1]?.disposed).toBe(false)
+      orchestrator.disconnectSideChatViews(b)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(sessions[1]?.disposed).toBe(true)
+    } finally {
+      vi.useRealTimers()
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it.each([false, true])(
+    'closes a resumed child by ID after restart (another view=%s)',
+    async (shared) => {
+      const first = harness()
+      const { store } = first
+      const parent = await first.orchestrator.startThread('codex', process.cwd())
+      store.append(parent.id, userMessage('parent-user', 'Hello', 'main-turn'))
+      const oldView = 'side-view:before-restart'
+      const child = await first.orchestrator.startSideThread(parent.id, {}, oldView, {})
+      await first.orchestrator.disposeAll()
+      const { orchestrator, sessions } = harness(undefined, store)
+      try {
+        await orchestrator.submitTurn(child.id, 'Continue.', [], {}, 'continued')
+        const newView = 'side-view:after-restart'
+        if (shared)
+          expect((await orchestrator.startSideThread(parent.id, {}, newView, {})).id).toBe(child.id)
+        await orchestrator.closeSideThread(child.id, oldView)
+        if (shared) {
+          expect(sessions[0]?.disposed).toBe(false)
+          await orchestrator.closeSideThread(child.id, newView)
+        }
+        expect(sessions[0]?.disposed).toBe(true)
+        expect(store.thread(child.id)).toBeUndefined()
+      } finally {
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    },
+  )
+
+  it('releases the matching Side chat view while its start reply is outstanding', async () => {
+    const { orchestrator, sessions, startBarriers, startedIn, store } = harness()
+    try {
+      const parent = await orchestrator.startThread('codex', process.cwd())
+      store.append(parent.id, userMessage('parent-user', 'Hello', 'main-turn'))
+      const view = 'side-view:first'
+      let resume!: () => void
+      startBarriers.push(
+        new Promise<void>((resolve) => {
+          resume = resolve
+        }),
+      )
+      const starting = orchestrator.startSideThread(parent.id, {}, view)
+      await vi.waitFor(() => expect(startedIn).toHaveLength(2))
+      const closing = orchestrator.closeSideThread(view)
+      resume()
+      await starting
+      await closing
+      expect(sessions[1]?.disposed).toBe(true)
+      await orchestrator.closeSideThread(view)
+      expect(startedIn).toHaveLength(2)
+      expect(sessions[0]?.disposed).toBe(false)
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('keeps the shared provider for a surviving view and ignores an old release after replacement', async () => {
+    const { orchestrator, sessions, store } = harness()
+    try {
+      const parent = await orchestrator.startThread('codex', process.cwd())
+      store.append(parent.id, userMessage('parent-user', 'Hello', 'main-turn'))
+      const first = await orchestrator.startSideThread(parent.id, {}, 'side-view:first')
+      const second = await orchestrator.startSideThread(parent.id, {}, 'side-view:second')
+      expect(second.id).toBe(first.id)
+      await orchestrator.closeSideThread('side-view:first')
+      expect(sessions[1]?.disposed).toBe(false)
+      await orchestrator.closeSideThread('side-view:second')
+      expect(sessions[1]?.disposed).toBe(true)
+      await orchestrator.startSideThread(parent.id, {}, 'side-view:replacement')
+      await orchestrator.closeSideThread('side-view:first')
+      await orchestrator.closeSideThread('side-view:second')
+      expect(sessions[2]?.disposed).toBe(false)
+      await orchestrator.closeSideThread('side-view:replacement')
+      expect(sessions[2]?.disposed).toBe(true)
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('does not count a disconnected provider generation as a view of its replacement', async () => {
+    const { orchestrator, sessions, store } = harness()
+    try {
+      const parent = await orchestrator.startThread('codex', process.cwd())
+      store.append(parent.id, userMessage('parent-user', 'Hello', 'main-turn'))
+      const first = await orchestrator.startSideThread(parent.id, {}, 'side-view:first')
+      sessions[1]!.emitDisconnected()
+      const replacement = await orchestrator.startSideThread(parent.id, {}, 'side-view:replacement')
+      expect(replacement.id).not.toBe(first.id)
+      await orchestrator.closeSideThread('side-view:replacement')
+      expect(sessions[2]?.disposed).toBe(true)
+      await orchestrator.closeSideThread('side-view:first')
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('re-attaches no Side chat after a full restart purged it', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-side-reclaim-restart-'))
+    const file = path.join(dir, 'harness.db')
+    try {
+      const seededStore = new Store(file)
+      const seeded = harness(undefined, seededStore)
+      const parent = await seeded.orchestrator.startThread('codex', '/repo')
+      seededStore.append(parent.id, userMessage('parent-user', 'Hello', 'main-turn'))
+      const view = 'side-view:before-restart'
+      const child = await seeded.orchestrator.startSideThread(parent.id, {}, view, {})
+      const lastSeq = seededStore.append(child.id, userMessage('side-user', 'Why?', 'side-turn'))
+      await seeded.orchestrator.disposeAll()
+      seededStore.close()
+
+      const store = new Store(file)
+      const { orchestrator, startedIn } = harness(undefined, store)
+      try {
+        // A tail read alone answers an empty page, but the thread.history route then
+        // marks the chat read, which throws for a chat without a row: the window's
+        // history read of a purged chat is rejected. Only the reclaim decides.
+        expect(await orchestrator.history(child.id, lastSeq)).toEqual([])
+        expect(() => orchestrator.markThreadRead(child.id)).toThrow('thread not found')
+        await expect(orchestrator.reclaimSideThread(parent.id, view, {})).rejects.toThrow(
+          'Side chat view not found',
+        )
+        expect(startedIn).toEqual([])
+        expect(store.thread(child.id)).toBeUndefined()
+      } finally {
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('re-attaches a held view to a new connection without starting another chat', async () => {
+    const { orchestrator, sessions, startedIn, store } = harness()
+    try {
+      const parent = await orchestrator.startThread('codex', process.cwd())
+      store.append(parent.id, userMessage('parent-user', 'Hello', 'main-turn'))
+      const oldSocket = {}
+      const newSocket = {}
+      const view = 'side-view:held'
+      const child = await orchestrator.startSideThread(parent.id, {}, view, oldSocket)
+      vi.useFakeTimers()
+      orchestrator.disconnectSideChatViews(oldSocket)
+      await expect(orchestrator.reclaimSideThread('other-parent', view, newSocket)).rejects.toThrow(
+        'Side chat view not found',
+      )
+      expect((await orchestrator.reclaimSideThread(parent.id, view, newSocket)).id).toBe(child.id)
+      orchestrator.disconnectSideChatViews(oldSocket)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(sessions[1]?.disposed).toBe(false)
+
+      orchestrator.disconnectSideChatViews(newSocket)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(sessions[1]?.disposed).toBe(true)
+      // The thread.history route rejects a read of the closed chat, as for a purged one.
+      expect(() => orchestrator.markThreadRead(child.id)).toThrow('thread not found')
+      await expect(orchestrator.reclaimSideThread(parent.id, view, {})).rejects.toThrow(
+        'Side chat view not found',
+      )
+      expect(startedIn).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
   it('does not attach a Side chat whose startup crossed Stop all', async () => {
     const { orchestrator, sessions, startBarriers, startedIn, store } = harness()
     const parent = await orchestrator.startThread('codex', '/repo')
@@ -4675,16 +4998,37 @@ describe('MCP inventory', () => {
       }
     })
 
+    it('hands an open chat a server name that starts with a dash as a name', async () => {
+      const { orchestrator, sessions } = harness()
+      try {
+        // A hand-written .mcp.json or config.toml may name a server this way.
+        const first = await orchestrator.startThread('claude-code', '/repo')
+        const second = await orchestrator.startThread('claude-code', '/repo')
+
+        await orchestrator.signOutMcpServer('claude-code', '/repo', '-docs')
+        await orchestrator.reconnectMcpServer('claude-code', '/repo', '-docs')
+
+        expect(sessions[0]!.mcpSignOuts).toEqual([{ serverId: '-docs', threadId: first.id }])
+        expect(sessions[1]!.mcpReconnects).toEqual([
+          { serverId: '-docs', threadId: second.id },
+          { serverId: '-docs', threadId: second.id },
+        ])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
     it("signs out and removes with the provider's own tool when no chat runs", async () => {
       const signOutMcpServer = vi.fn(async () => {})
       const removeInheritedMcpServer = vi.fn(async () => {})
-      const { orchestrator, sessions, mcpChanges } = harness(
+      const { orchestrator, sessions, mcpChanges, store } = harness(
         undefined,
         undefined,
         undefined,
         undefined,
         { 'claude-code': { signOutMcpServer, removeInheritedMcpServer } },
       )
+      store.addProject('/repo')
       try {
         await orchestrator.signOutMcpServer('claude-code', '/repo', 'docs')
         await orchestrator.removeInheritedMcpServer('claude-code', '/repo', 'docs')
@@ -4768,6 +5112,42 @@ describe('MCP inventory', () => {
           { threadId: thread.id, servers: [], credentials: {} },
         ])
         expect(mcpChanges).toEqual([{ provider: 'codex', projectPath: '/repo' }])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it("passes a provider's MCP command only a server name and a project's folder", async () => {
+      const signOutMcpServer = vi.fn(async () => {})
+      const removeInheritedMcpServer = vi.fn(async () => {})
+      const { orchestrator, store } = harness(undefined, undefined, undefined, undefined, {
+        codex: { signOutMcpServer, removeInheritedMcpServer },
+        'claude-code': { signOutMcpServer, removeInheritedMcpServer },
+      })
+      store.addProject('/repo')
+      try {
+        // Read as an option of `codex mcp logout` / `claude mcp remove`, not as a name.
+        for (const provider of ['codex', 'claude-code'] as const) {
+          await expect(orchestrator.signOutMcpServer(provider, '/repo', '--help')).rejects.toThrow(
+            'is not an MCP server name',
+          )
+          await expect(
+            orchestrator.removeInheritedMcpServer(provider, '/repo', '-s'),
+          ).rejects.toThrow('is not an MCP server name')
+          // The command runs in this folder; one that is no project is refused.
+          await expect(orchestrator.signOutMcpServer(provider, '/gone', 'docs')).rejects.toThrow(
+            'project is not registered',
+          )
+          await expect(
+            orchestrator.removeInheritedMcpServer(provider, '/gone', 'docs'),
+          ).rejects.toThrow('project is not registered')
+        }
+        expect(signOutMcpServer).not.toHaveBeenCalled()
+        expect(removeInheritedMcpServer).not.toHaveBeenCalled()
+
+        // A name with a dash inside is an ordinary name.
+        await orchestrator.signOutMcpServer('codex', '/repo', 'my-docs')
+        expect(signOutMcpServer).toHaveBeenCalledWith('/repo', 'my-docs')
       } finally {
         await orchestrator.disposeAll()
       }
@@ -5240,6 +5620,33 @@ describe('several sessions at once', () => {
     await expect(later).resolves.toMatchObject({ queued: true })
   })
 
+  it('leaves alone a turn that a prompt sent after the Stop started', async () => {
+    const { sessions, orchestrator } = harness()
+    const thread = await orchestrator.startThread('codex', '/repo')
+    const session = sessions[0]!
+    session.turnIds = ['t1', 't2', 't3']
+    await orchestrator.submitTurn(thread.id, 'running')
+    let prepared!: () => void
+    const preparing = new Promise<void>((resolve) => (prepared = resolve))
+    const onItsWay = orchestrator.trackSubmission(thread.id, async () => {
+      await preparing
+      return orchestrator.submitTurn(thread.id, 'on its way')
+    })
+
+    const stopping = orchestrator.interrupt(thread.id)
+    // The stopped turn ends by itself, and the user sends a new prompt after the click.
+    session.emit({ type: 'turn.completed', turnId: 't1', status: 'completed' })
+    await expect(orchestrator.submitTurn(thread.id, 'after the Stop')).resolves.toMatchObject({
+      queued: false,
+    })
+    prepared()
+    await expect(onItsWay).resolves.toMatchObject({ queued: true })
+    await expect(stopping).resolves.toBeUndefined()
+
+    expect(session.interrupted).toBe(false)
+    expect(orchestrator.isTurnRunning(thread.id)).toBe(true)
+  })
+
   it('starts no queued prompt while a Stop waits for a prompt on its way', async () => {
     const { sessions, orchestrator } = harness()
     const thread = await orchestrator.startThread('codex', '/repo')
@@ -5287,6 +5694,32 @@ describe('several sessions at once', () => {
       await new Promise((resolve) => setTimeout(resolve, 10))
       return { ...context, thread, session, queuedId: queued.queuedTurn.id }
     }
+
+    it('can be sent one by one where the agent cannot steer, and say so to clients', async () => {
+      const context = harness()
+      const { sessions, orchestrator, sessionCapabilities, queueStates } = context
+      sessionCapabilities.push({ ...CAPABILITIES, steer: false })
+      const thread = await orchestrator.startThread('grok', '/repo')
+      const session = sessions[0]!
+      session.turnIds = ['t1', 't2']
+      await orchestrator.submitTurn(thread.id, 'running')
+      const queued = await orchestrator.submitTurn(thread.id, 'held')
+      if (!queued.queued) throw new Error('expected the prompt to queue')
+      expect(orchestrator.queue(thread.id).canSteer).toBe(false)
+
+      await orchestrator.interrupt(thread.id)
+      queueStates.length = 0
+      session.emit({ type: 'turn.completed', turnId: 't1', status: 'interrupted' })
+      await new Promise((resolve) => setTimeout(resolve, 10))
+
+      expect(orchestrator.queue(thread.id).canSteer).toBe(true)
+      expect(queueStates.at(-1)).toMatchObject({ threadId: thread.id, canSteer: true })
+      await orchestrator.steerQueuedTurn(thread.id, queued.queuedTurn.id)
+      await vi.waitFor(() => expect(session.sent).toEqual(['running', 'held']))
+      // A turn runs again, which the agent cannot steer.
+      expect(orchestrator.queue(thread.id).canSteer).toBe(false)
+      await orchestrator.disposeAll()
+    })
 
     it('stay queued when the stopped turn ends', async () => {
       const { orchestrator, thread, session } = await stoppedWithQueue()
@@ -6144,6 +6577,27 @@ describe('several sessions at once', () => {
         await stopping
         await new Promise((resolve) => setTimeout(resolve, 20))
         expect(sessions).toHaveLength(1)
+      } finally {
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    })
+
+    it('lets only one of two moves go that both came during an access mode change', async () => {
+      const { orchestrator, store, open } = resumingChat(1)
+      try {
+        const changing = orchestrator.setThreadApproval('persisted-thread', 'ask')
+        const first = orchestrator.changeProvider('persisted-thread', { provider: 'grok' })
+        const second = orchestrator.changeProvider('persisted-thread', { provider: 'grok' })
+        open[0]!()
+        await changing.catch(() => undefined)
+        const [moved, refused] = await Promise.allSettled([first, second])
+
+        expect(moved).toMatchObject({ status: 'fulfilled', value: { provider: 'grok' } })
+        expect(refused).toMatchObject({ status: 'rejected' })
+        expect((refused as PromiseRejectedResult).reason.message).toMatch(
+          'already moving to another provider',
+        )
       } finally {
         await orchestrator.disposeAll()
         store.close()
