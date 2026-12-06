@@ -344,12 +344,12 @@ button.thread__older:hover {
   background: var(--said-bg);
   border-radius: var(--r-said);
   box-shadow: var(--said-ring);
-  padding: 8px 14px;
+  padding: 9px 16px;
   color: var(--response-text);
   font-family: var(--font-ui);
   font-size: var(--t-md);
   font-weight: 400;
-  line-height: 1.45;
+  line-height: 1.62;
 }
 
 /* The prompt row always owns the action strip's height, so revealing it never
