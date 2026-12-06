@@ -119,3 +119,14 @@
 .stage:has(.stage__body.is-new-session) .stagehead__identity {
   visibility: hidden;
 }
+
+/* Wherever no header is under the pointer (Settings, a page without one), the
+   gutter above the sheets still drags the window. */
+.shell:not(.is-macos)::before {
+  position: absolute;
+  z-index: 29;
+  inset: 0 0 auto;
+  height: var(--pane-gap);
+  content: '';
+  -webkit-app-region: drag;
+}
