@@ -179,6 +179,7 @@ export class TerminalOutputBuffer {
 export class TerminalManager {
   #byId = new Map<string, TerminalEntry>()
   #byThread = new Map<string, string>()
+  #closingWorkspace = new Map<string, Promise<void>>()
   #closingById = new Map<string, Promise<void>>()
   #closingByThread = new Map<string, Set<Promise<void>>>()
   #closingThreads = new Map<string, Promise<void>>()
@@ -246,14 +247,17 @@ export class TerminalManager {
   ): string {
     const args =
       globalThis.process.platform === 'win32'
-        ? ['/d', '/s', '/v:off', '/c', command]
+        ? // One command line, wrapped once for cmd /s /c. As an array, node-pty quotes the
+          // command again and turns its own quotes into \", which cmd cannot read: a CLI
+          // at a chosen path ("C:\Program Files\…") never started.
+          `/d /s /v:off /c "${command}"`
         : ['-c', command]
     return this.#spawn(key, args, cwd, columns, rows, key, env)
   }
 
   #spawn(
     key: string,
-    args: string[],
+    args: string[] | string,
     cwd: string,
     columns: number,
     rows: number,
@@ -367,6 +371,20 @@ export class TerminalManager {
   }
 
   close(terminalId: string): Promise<void> {
+    if (terminalId.startsWith('workspace:[')) {
+      const key = terminalId.slice('workspace:'.length)
+      const id = this.#byThread.get(key)
+      const entry = id ? this.#byId.get(id) : undefined
+      if (!id || !entry || entry.key === entry.threadId) {
+        return this.#closingWorkspace.get(key) ?? Promise.resolve()
+      }
+      const closing = this.close(id)
+      this.#closingWorkspace.set(key, closing)
+      void Promise.allSettled([entry.exited, closing]).then(() => {
+        if (this.#closingWorkspace.get(key) === closing) this.#closingWorkspace.delete(key)
+      })
+      return closing
+    }
     const alreadyClosing = this.#closingById.get(terminalId)
     if (alreadyClosing) return alreadyClosing
 

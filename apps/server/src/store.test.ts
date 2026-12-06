@@ -418,6 +418,20 @@ describe('provider roster', () => {
   })
 })
 
+describe('composer defaults', () => {
+  it('is null until a desktop saves one, and keeps the latest selection', () => {
+    expect(store.composerDefaults()).toBeNull()
+    const selection = {
+      provider: 'claude-code' as const,
+      model: 'claude-opus-5-5',
+      effort: 'xhigh',
+      approval: 'full' as const,
+    }
+    store.setComposerDefaults(selection)
+    expect(store.composerDefaults()).toEqual(selection)
+  })
+})
+
 describe('durable queued turns', () => {
   const queued = (id: string, text = 'Repeat this.') => ({
     id,
@@ -447,6 +461,51 @@ describe('durable queued turns', () => {
     expect(store.queuedThreadIds()).toEqual(new Set(['thread-1']))
     expect(store.deleteQueuedTurn('thread-1', 'submission-a')).toBe(true)
     expect(store.queuedThreadIds()).toEqual(new Set())
+  })
+
+  it('forgets the queue of a deleted chat and its sub-agent chats', () => {
+    store.addProject('/repo')
+    for (const id of ['thread-1', 'other']) {
+      store.addThread({ id, projectPath: '/repo', provider: 'codex', title: id })
+    }
+    for (const [id, owner] of [
+      ['child', 'thread-1'],
+      ['staged-child', 'other'],
+    ] as const) {
+      store.addThread({
+        id,
+        projectPath: '/repo',
+        provider: 'codex',
+        title: id,
+        ownerThreadId: owner,
+      })
+    }
+    for (const threadId of ['child', 'staged-child']) {
+      store.enqueueQueuedTurn({ ...queued('submission-a'), threadId })
+    }
+    expect(store.queuedThreadIds()).toEqual(new Set(['child', 'staged-child']))
+
+    store.closeThread('thread-1')
+    expect(store.queuedThreadIds()).toEqual(new Set(['child', 'staged-child']))
+    store.deleteThread('thread-1')
+    expect(store.queuedThreadIds()).toEqual(new Set(['staged-child']))
+    store.closeThread('other')
+    expect(store.queuedThreadIds()).toEqual(new Set(['staged-child']))
+    store.beginThreadDelete('other')
+    expect(store.queuedThreadIds()).toEqual(new Set())
+  })
+
+  it('keeps the queued chat ids when a chat without a queue is deleted', () => {
+    store.addProject('/repo')
+    for (const id of ['thread-1', 'plain', 'staged']) {
+      store.addThread({ id, projectPath: '/repo', provider: 'codex', title: id })
+    }
+    store.enqueueQueuedTurn(queued('submission-a'))
+    const present = store.queuedThreadIds()
+    store.deleteThread('plain')
+    store.beginThreadDelete('staged')
+    expect(store.queuedThreadIds()).toBe(present)
+    expect([...present]).toEqual(['thread-1'])
   })
 
   it('replays exact records and mutations in order after a restart', () => {
@@ -484,6 +543,46 @@ describe('durable queued turns', () => {
       expect(restarted.hasQueuedSubmission('thread-1', 'missing')).toBe(false)
     } finally {
       restarted.close()
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('keeps no unread queue mutation log and drains one an older build wrote', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-queued-log-'))
+    const file = path.join(dir, 'harness.db')
+    const logRows = () => {
+      const raw = new DatabaseSync(file)
+      try {
+        const row = raw.prepare('SELECT count(*) AS count FROM queued_turn_events').get()
+        return Number((row as { count: number }).count)
+      } finally {
+        raw.close()
+      }
+    }
+    try {
+      const seeded = new Store(file)
+      seeded.addProject('/repo')
+      seeded.addThread({ id: 'thread-1', projectPath: '/repo', provider: 'codex', title: 'Queue' })
+      seeded.enqueueQueuedTurn(queued('submission-a'))
+      seeded.enqueueQueuedTurn(queued('submission-b'))
+      seeded.moveQueuedTurn('thread-1', 'submission-b', 'up')
+      seeded.deleteQueuedTurn('thread-1', 'submission-a')
+      seeded.close()
+      expect(logRows()).toBe(0)
+
+      const raw = new DatabaseSync(file)
+      const insert = raw.prepare(
+        `INSERT INTO queued_turn_events (thread_id, queue_id, at, mutation, payload)
+         VALUES ('thread-1', 'submission-a', 1, 'enqueue', '{}')`,
+      )
+      for (let index = 0; index < 3; index += 1) insert.run()
+      raw.close()
+
+      const restarted = new Store(file)
+      expect(restarted.queuedTurns('thread-1').map(({ id }) => id)).toEqual(['submission-b'])
+      restarted.close()
+      expect(logRows()).toBe(0)
+    } finally {
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   })
@@ -560,7 +659,7 @@ describe('recovering interrupted turns', () => {
     })
   }
 
-  it('settles every process-owned lifecycle while preserving terminal and resumable state', () => {
+  it('settles every process-owned lifecycle while preserving terminal state', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-interrupted-turn-'))
     const file = path.join(dir, 'harness.db')
     const seeded = new Store(file)
@@ -588,9 +687,11 @@ describe('recovering interrupted turns', () => {
       },
     })
 
-    seedThread(seeded, 'resumable-design', 'design-turn')
-    seeded.setDesignRun('resumable-design', { phase: 'brief' })
-    seeded.append('resumable-design', userInput('design-input', 'design-turn'))
+    // A saved run of the removed Design mode no longer answers its open question
+    // after a restart, so the question is settled like any other.
+    seedThread(seeded, 'old-design', 'design-turn')
+    seeded.setDesignRun('old-design', { phase: 'brief' })
+    seeded.append('old-design', userInput('design-input', 'design-turn'))
 
     seedThread(seeded, 'closed-thread')
     seeded.closeThread('closed-thread')
@@ -598,7 +699,7 @@ describe('recovering interrupted turns', () => {
 
     const restarted = new Store(file)
     try {
-      expect(restarted.recoverInterruptedThreads()).toEqual(['thread-1', 'resumable-design'])
+      expect(restarted.recoverInterruptedThreads()).toEqual(['thread-1', 'old-design'])
       const recovered = restarted.history('thread-1').map(({ event }) => event)
       expect(
         recovered
@@ -622,14 +723,14 @@ describe('recovering interrupted turns', () => {
         ),
       ).toHaveLength(1)
       expect(restarted.thread('thread-1')?.unread).toBe(true)
-      const designEvents = restarted.history('resumable-design').map(({ event }) => event)
+      const designEvents = restarted.history('old-design').map(({ event }) => event)
       expect(designEvents).toContainEqual({
         type: 'turn.completed',
         turnId: 'design-turn',
         status: 'interrupted',
       })
-      expect(designEvents.some((event) => event.type === 'user_input.resolved')).toBe(false)
-      expect(designEvents.some((event) => event.type === 'thread.error')).toBe(false)
+      expect(designEvents).toContainEqual({ type: 'user_input.resolved', id: 'design-input' })
+      expect(designEvents.some((event) => event.type === 'thread.error')).toBe(true)
       expect(restarted.history('closed-thread')).toHaveLength(1)
 
       const recoveredLength = restarted.history('thread-1').length
@@ -1124,6 +1225,7 @@ describe('a database written by a newer build', () => {
       // still stored for a build that understands it.
       expect(reopened.claimQueuedTurn('weird', 'q2', 'normal')).toBeUndefined()
       expect(reopened.diffDecision('weird', 'hunk:1')).toBeUndefined()
+      expect(reopened.diffDecisions('weird', ['hunk:1', 'hunk:missing'])).toEqual(new Map())
     } finally {
       reopened.close()
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
@@ -1299,15 +1401,12 @@ describe('opening a database written by an older build', () => {
 })
 
 describe('design runs', () => {
-  it('replaces and removes the durable workflow payload', () => {
+  it('replaces the durable workflow payload', () => {
     store.setDesignRun('t1', { phase: 'brief', status: 'waiting' })
     expect(store.designRun('t1')).toEqual({ phase: 'brief', status: 'waiting' })
 
     store.setDesignRun('t1', { phase: 'brand', status: 'running' })
     expect(store.designRun('t1')).toEqual({ phase: 'brand', status: 'running' })
-
-    store.deleteDesignRun('t1')
-    expect(store.designRun('t1')).toBeUndefined()
   })
 })
 
@@ -1755,6 +1854,34 @@ describe('threads', () => {
     }
   })
 
+  it("keeps further accounts' own runtimes across a restart and forgets a reset one", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-account-runtime-'))
+    const file = path.join(dir, 'runtime.db')
+    const persistent = new Store(file)
+    expect(persistent.accountRuntimeSettings()).toEqual([])
+    persistent.updateAccountRuntimeSetting('claude-code', 'work-1a2b3c', 'sdk')
+    persistent.updateAccountRuntimeSetting('claude-code', 'work-1a2b3c', 'cli')
+    const saved = persistent.updateAccountRuntimeSetting('claude-code', 'side-4d5e6f', 'cli')
+    expect(Object.isFrozen(saved)).toBe(true)
+    expect(persistent.accountRuntimeSettings()).toBe(saved)
+    persistent.close()
+
+    const reopened = new Store(file)
+    try {
+      expect(reopened.accountRuntimeSettings()).toEqual([
+        { provider: 'claude-code', accountId: 'work-1a2b3c', runtime: 'cli' },
+        { provider: 'claude-code', accountId: 'side-4d5e6f', runtime: 'cli' },
+      ])
+      expect(reopened.updateAccountRuntimeSetting('claude-code', 'work-1a2b3c', null)).toEqual([
+        { provider: 'claude-code', accountId: 'side-4d5e6f', runtime: 'cli' },
+      ])
+      expect(reopened.providerRuntimeSettings()).toEqual({})
+    } finally {
+      reopened.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('keeps the chosen provider runtimes across a restart and forgets a reset one', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-runtime-'))
     const file = path.join(dir, 'runtime.db')
@@ -1903,6 +2030,168 @@ describe('events', () => {
       expect(reopened.replaySnapshotAt('t1', seq)).toBeUndefined()
       reopened.close()
     } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('leaves a saved replay of another sequence unread when asked for an older page', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-replay-at-other-'))
+    const file = path.join(dir, 'replay.db')
+    let open: Store | undefined
+    const close = () => {
+      open?.close()
+      open = undefined
+    }
+    const reopen = () => {
+      close()
+      open = new Store(file)
+      return open
+    }
+    try {
+      const seeded = reopen()
+      seeded.addProject('/repo', 'Repo')
+      seeded.addThread({ id: 't1', projectPath: '/repo', provider: 'codex', title: 'T' })
+      seeded.addThread({ id: 't2', projectPath: '/repo', provider: 'codex', title: 'T2' })
+      const seq = seeded.append('t1', message('one'))
+      const snapshot = [{ seq, event: message('x'.repeat(4096)) }]
+      seeded.saveReplaySnapshot('t1', seq, snapshot)
+      const malformedSeq = seeded.append('t2', message('two'))
+      close()
+      const raw = new DatabaseSync(file)
+      raw
+        .prepare('INSERT INTO thread_replay_snapshots (thread_id, seq, payload) VALUES (?, ?, ?)')
+        .run('t2', malformedSeq, '{not json')
+      raw.close()
+
+      const reopened = reopen()
+      const probe = new DatabaseSync(':memory:')
+      const statement = Object.getPrototypeOf(probe.prepare('SELECT 1')) as {
+        get: (...args: unknown[]) => unknown
+      }
+      probe.close()
+      const get = vi.spyOn(statement, 'get')
+      let missed: unknown
+      let readRows: unknown[]
+      try {
+        missed = reopened.replaySnapshotAt('t1', seq - 1)
+        readRows = get.mock.results.map((result) => result.value)
+      } finally {
+        get.mockRestore()
+      }
+      expect(missed).toBeUndefined()
+      // No saved payload crossed into JavaScript for a sequence it cannot serve.
+      const payloadCharacters = readRows.flatMap((row) =>
+        typeof row === 'object' && row && 'payload' in row ? [String(row.payload).length] : [],
+      )
+      expect(payloadCharacters).toEqual([])
+      expect(reopened.replaySnapshotAt('t1', seq + 1)).toBeUndefined()
+      expect(reopened.replaySnapshotAt('missing', seq)).toBeUndefined()
+      expect(reopened.replaySnapshotAt('t2', malformedSeq)).toBeUndefined()
+      // The exact sequence still reads, and the base still takes any saved sequence.
+      expect(reopened.replaySnapshotAt('t1', seq)).toEqual(snapshot)
+      const again = reopen()
+      expect(again.replaySnapshotAt('t1', seq - 1)).toBeUndefined()
+      expect(again.replaySnapshotBase('t1')).toEqual({ seq, entries: snapshot })
+    } finally {
+      close()
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('writes a replay snapshot after the read that built it, and drops one that no longer holds', () => {
+    vi.useFakeTimers()
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-replay-later-'))
+    const file = path.join(dir, 'replay.db')
+    const saved = () => {
+      const raw = new DatabaseSync(file)
+      try {
+        return raw
+          .prepare('SELECT thread_id, seq FROM thread_replay_snapshots ORDER BY rowid')
+          .all()
+          .map((row) => ({ ...row }))
+      } finally {
+        raw.close()
+      }
+    }
+    try {
+      const seeded = new Store(file)
+      seeded.addProject('/repo', 'Repo')
+      seeded.addThread({ id: 't1', projectPath: '/repo', provider: 'codex', title: 'T' })
+      seeded.addThread({ id: 't2', projectPath: '/repo', provider: 'codex', title: 'T' })
+      const seq = seeded.append('t1', message('one'))
+      const snapshot = [{ seq, event: message('cached') }]
+      expect(seeded.saveReplaySnapshot('t1', seq, snapshot)).toBe(JSON.stringify(snapshot))
+
+      // The reply is served from memory; the row is written once the reply is out.
+      expect(saved()).toEqual([])
+      expect(seeded.tailReplaySnapshotForResponse('t1')?.entries).toBe(snapshot)
+      vi.advanceTimersByTime(250)
+      expect(saved()).toEqual([{ thread_id: 't1', seq }])
+
+      // A replay that a change made obsolete before its write is never written.
+      const other = seeded.append('t2', message('two'))
+      seeded.saveReplaySnapshot('t2', other, [{ seq: other, event: message('obsolete') }])
+      seeded.closeThread('t2')
+      vi.advanceTimersByTime(1000)
+      expect(saved()).toEqual([{ thread_id: 't1', seq }])
+
+      // Closing the store writes what is still waiting.
+      const next = seeded.append('t1', message('two'))
+      seeded.saveReplaySnapshot('t1', next, [{ seq: next, event: message('newer') }])
+      seeded.close()
+      expect(saved()).toEqual([{ thread_id: 't1', seq: next }])
+    } finally {
+      vi.useRealTimers()
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('writes replays at once past the budget for unwritten ones, and all of them on close', () => {
+    vi.useFakeTimers()
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-replay-budget-'))
+    const file = path.join(dir, 'replay.db')
+    const saved = () => {
+      const raw = new DatabaseSync(file)
+      try {
+        return (
+          raw
+            .prepare('SELECT thread_id FROM thread_replay_snapshots ORDER BY rowid')
+            .all() as Array<{
+            thread_id: string
+          }>
+        ).map(({ thread_id }) => thread_id)
+      } finally {
+        raw.close()
+      }
+    }
+    try {
+      const seeded = new Store(file)
+      seeded.addProject('/repo', 'Repo')
+      const read = (threadId: string) => {
+        const seq = seeded.append(threadId, message(`thread-${threadId}`))
+        seeded.saveReplaySnapshot(threadId, seq, [{ seq, event: message(`replay-${threadId}`) }])
+      }
+      for (let index = 0; index < 20; index += 1) {
+        seeded.addThread({ id: `c${index}`, projectPath: '/repo', provider: 'codex', title: 'C' })
+        read(`c${index}`)
+      }
+      const chats = (from: number, to: number) =>
+        Array.from({ length: to - from + 1 }, (_, index) => `c${from + index}`)
+      // Sixteen cold reads wait for the timer. The seventeenth is past the budget: it is
+      // written at once, after the sixteen waiting before it.
+      expect(saved()).toEqual(chats(0, 16))
+      // Reading a waiting chat again replaces its replay; it takes no second place.
+      read('c17')
+      read('c17')
+      expect(saved()).toEqual(chats(0, 16))
+
+      vi.advanceTimersByTime(250)
+      expect(saved()).toEqual([...chats(0, 16), 'c18'])
+      // Closing writes every replay still waiting.
+      seeded.close()
+      expect(saved()).toEqual([...chats(0, 16), 'c18', 'c19', 'c17'])
+    } finally {
+      vi.useRealTimers()
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   })

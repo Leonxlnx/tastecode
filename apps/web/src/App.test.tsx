@@ -13,7 +13,7 @@ import { StrictMode, type ComponentProps } from 'react'
 import { z } from 'zod'
 import { ACCOUNT_CHECK_SEND_GRACE_MS, App, resolveSendAvailability, titleFrom } from './App.js'
 import type { NativeMenuAction, NativeMenuActionSource } from './bridge.js'
-import { DESIGN_BRIEF_ATTACHMENT } from './design-agent/briefing.js'
+import { CREATIFY_ATTACHMENT } from './creatify.js'
 import { serializeModelCatalogCache as serializeCatalogWithinLimits } from './model-catalog-cache.js'
 import { choicesFor, type ModelChoice } from './model-catalog.js'
 import { parseModelVisibility, type ModelVisibilityRecord } from './model-catalog-visibility.js'
@@ -24,7 +24,8 @@ import { resetInstalls } from './provider-install.js'
 import { PROVIDER_RECHECK_INTERVAL_MS } from './provider-recheck.js'
 import { providerUpdatesStore } from './provider-updates.js'
 import { mockKeyboardModifierState } from './test-keyboard.js'
-import { NEWEST_HISTORY_TURNS } from './thread-controller.js'
+import { NEWEST_HISTORY_TURNS, ThreadController } from './thread-controller.js'
+import { MAX_INACTIVE_THREAD_CHARACTERS, MAX_INACTIVE_THREAD_STATES } from './thread-state-cache.js'
 import { composerWireText } from './ui/composer-chips.js'
 
 const NEWEST_PAGE = { turnLimit: NEWEST_HISTORY_TURNS }
@@ -286,7 +287,7 @@ vi.mock('./ui/SessionSearch.js', async (importOriginal) => {
   return {
     ...original,
     SessionSearch: memo((props: ComponentProps<typeof original.SessionSearch>) => {
-      utilityRenders.sessionSearch()
+      utilityRenders.sessionSearch(props)
       return <original.SessionSearch {...props} />
     }),
   }
@@ -333,6 +334,18 @@ vi.mock('./bridge.js', async (importOriginal) => ({
     return shortcutPlatform.macOS
   },
 }))
+
+const requestReads = vi.hoisted(() => ({ lastRequestId: vi.fn() }))
+vi.mock('./continue-account.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./continue-account.js')>()
+  return {
+    ...original,
+    lastRequestId: (...args: Parameters<typeof original.lastRequestId>) => {
+      requestReads.lastRequestId(...args)
+      return original.lastRequestId(...args)
+    },
+  }
+})
 
 vi.mock('./voice-capability.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./voice-capability.js')>()),
@@ -977,6 +990,34 @@ async function renderWithDeferredProjectProbes(): Promise<ProjectProbe[]> {
   return probes
 }
 
+function savedChatDeletes(): unknown[] {
+  return Object.keys(localStorage)
+    .filter(
+      (key) => key === PENDING_CHAT_DELETES_KEY || key.startsWith(`${PENDING_CHAT_DELETES_KEY}:`),
+    )
+    .flatMap((key) => JSON.parse(localStorage.getItem(key)!) as unknown[])
+}
+
+/** happy-dom has no Web Locks. Mounted roots share the origin's exclusive locks. */
+function mockDeleteLocks() {
+  const held = new Set<string>()
+  async function request<T>(
+    name: string,
+    options: LockOptions | LockGrantedCallback<T>,
+    callback?: LockGrantedCallback<T>,
+  ): Promise<T> {
+    const run = typeof options === 'function' ? options : callback!
+    if (held.has(name)) return run(null)
+    held.add(name)
+    try {
+      return await run({ name, mode: 'exclusive' })
+    } finally {
+      held.delete(name)
+    }
+  }
+  vi.spyOn(navigator, 'locks', 'get').mockReturnValue({ request, query: async () => ({}) })
+}
+
 function rpcCount(method: string): number {
   return transport.request.mock.calls.filter(([called]) => called === method).length
 }
@@ -1328,6 +1369,38 @@ describe('web client', () => {
         accountCheck: { provider: 'codex', state: 'ready', account: { signedIn } },
       }),
     ).toBe(signedIn ? 'ready' : 'setup-required')
+  })
+
+  it('lets a custom ACP harness send while a stock ACP agent still needs its sign-in', () => {
+    const providers = [
+      ...contractValidServerProviders(),
+      { ...contractValidServerProviders()[0]!, id: 'acp' as const, displayName: 'ACP' },
+    ]
+    const choice = (agent: string, harness: boolean) => ({
+      key: `acp:${agent}:automatic`,
+      provider: 'acp' as const,
+      sourceName: agent,
+      mark: 'acp' as const,
+      agent: { id: agent, name: agent },
+      ...(harness ? { harness: true as const } : {}),
+      model: {
+        id: '',
+        displayName: 'Default',
+        isDefault: true,
+        reasoningEfforts: [],
+        serviceTiers: [],
+      },
+    })
+    const resolve = (selectedChoice: ReturnType<typeof choice>) =>
+      resolveSendAvailability({
+        catalog: 'ready',
+        serverBoundSession: false,
+        selectedChoice,
+        providerStatuses: providers,
+        accountCheck: { provider: 'acp', state: 'ready', account: { signedIn: false } },
+      })
+    expect(resolve(choice('design-replay', true))).toBe('ready')
+    expect(resolve(choice('devin', false))).toBe('setup-required')
   })
 
   it('keeps Send available when the account could not be confirmed', () => {
@@ -2052,20 +2125,122 @@ describe('web client', () => {
     await waitFor(() => expect(composerProps().projectPath).toBe('/work/other'))
     expect(composerProps().newSession).toBe(true)
     expect(screen.queryByTestId('thread')).toBeNull()
-    // Even a stale list must not resurrect a removed project.
-    serverProjects.push({
-      path: '/work/project',
-      name: 'project',
-      pinned: false,
-      createdAt: 0,
-      sessions: [],
-    })
     await act(async () => release({ threadId: 'late-thread' }))
     act(() => setConnectionState('open'))
     await act(async () => Promise.resolve())
     expect(sidebarProps().projects.map((project) => project.path)).toEqual(['/work/other'])
     expect(rpcCount('thread.sendTurn')).toBe(0)
     expect(transport.request).toHaveBeenCalledWith('thread.close', { threadId: 'late-thread' })
+  })
+
+  describe('a project removed here and added back by another window', () => {
+    const other = { path: '/work/other', name: 'Other', pinned: false, createdAt: 1, sessions: [] }
+    const removedProject = (): TestServerProject => ({
+      path: '/work/project',
+      name: 'project',
+      pinned: false,
+      createdAt: 0,
+      sessions: [{ id: 'restored-thread', title: 'Restored chat' }],
+    })
+    /** Lists held back by the test, each answered with what the server listed when it was asked. */
+    function serveRemovals() {
+      const request = transport.request.getMockImplementation()!
+      const held: Array<() => void> = []
+      const hold = { lists: false, removal: undefined as (() => void) | undefined }
+      transport.request.mockImplementation((method, params) => {
+        if (method === 'projects.remove') {
+          const { path } = methods['projects.remove'].params.parse(params)
+          const remove = () => {
+            serverProjects = serverProjects.filter((project) => project.path !== path)
+          }
+          if (!hold.removal) {
+            remove()
+            return Promise.resolve({})
+          }
+          return new Promise((resolve) => {
+            hold.removal = () => {
+              remove()
+              resolve({})
+            }
+          })
+        }
+        if (method === 'projects.list' && hold.lists) {
+          const listed = { projects: contractValidServerProjects() }
+          return new Promise((resolve) => held.push(() => resolve(listed)))
+        }
+        return request(method, params)
+      })
+      return { held, hold }
+    }
+    const projectNames = () => sidebarProps().projects.map((project) => project.name)
+    const chatIds = () =>
+      sidebarProps().projects.flatMap((project) => project.sessions.map(({ id }) => id))
+    const anotherClientChangedProjects = async () => {
+      const listed = rpcCount('projects.list')
+      act(() => transport.listeners.get('projects.changed')?.({}))
+      await waitFor(() => expect(rpcCount('projects.list')).toBe(listed + 1))
+    }
+
+    beforeEach(() => {
+      serverProjects = [removedProject(), other]
+    })
+
+    it('shows the project and its chats again', async () => {
+      serveRemovals()
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('Restored chat') })
+      act(() => sidebarProps().onRemoveProject('/work/project'))
+      await waitFor(() => expect(rpcCount('projects.list')).toBe(2))
+      await waitFor(() => expect(projectNames()).toEqual(['Other']))
+
+      // The other window adds the same folder back; the server announces it.
+      serverProjects = [removedProject(), other]
+      await anotherClientChangedProjects()
+
+      await waitFor(() => expect(projectNames()).toEqual(['project', 'Other']))
+      expect(chatIds()).toEqual(['restored-thread'])
+    })
+
+    it('ignores a list read before the removal, then shows the project again', async () => {
+      const { held, hold } = serveRemovals()
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('Restored chat') })
+      // A list is read while the project still exists and is delayed on its way here.
+      hold.lists = true
+      await anotherClientChangedProjects()
+      hold.lists = false
+      act(() => sidebarProps().onRemoveProject('/work/project'))
+      await waitFor(() => expect(rpcCount('projects.list')).toBe(3))
+      await waitFor(() => expect(projectNames()).toEqual(['Other']))
+
+      await act(async () => held[0]!())
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+      expect(projectNames()).toEqual(['Other'])
+      expect(chatIds()).toEqual([])
+
+      serverProjects = [removedProject(), other]
+      await anotherClientChangedProjects()
+      await waitFor(() => expect(projectNames()).toEqual(['project', 'Other']))
+      expect(chatIds()).toEqual(['restored-thread'])
+    })
+
+    it('keeps the project out while its removal is still on its way', async () => {
+      const { hold } = serveRemovals()
+      hold.removal = () => undefined
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('Restored chat') })
+      act(() => sidebarProps().onRemoveProject('/work/project'))
+      expect(projectNames()).toEqual(['Other'])
+
+      // The server still lists it: the removal has not been answered.
+      await anotherClientChangedProjects()
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+      expect(projectNames()).toEqual(['Other'])
+
+      await act(async () => hold.removal!())
+      await waitFor(() => expect(rpcCount('projects.list')).toBe(3))
+      expect(projectNames()).toEqual(['Other'])
+    })
   })
 
   it.each(['select', 'send'] as const)('cancels a pending deletion on %s', async (activity) => {
@@ -2082,7 +2257,7 @@ describe('web client', () => {
     expect(transport.request).not.toHaveBeenCalledWith('thread.delete', {
       threadId: 'untouched-thread',
     })
-    expect(localStorage.getItem(PENDING_CHAT_DELETES_KEY)).toBeNull()
+    expect(savedChatDeletes()).toHaveLength(0)
   })
 
   it.each(['number shortcut', 'next chat', 'palette'] as const)(
@@ -2149,9 +2324,106 @@ describe('web client', () => {
     expect(await screen.findByRole('option', { name: /^New session, project,/ })).toBeTruthy()
     expect(screen.queryAllByRole('option', { name: /^Doomed chat,/ })).toHaveLength(0)
 
+    // The open search keeps the server's answer from before the delete; committing the
+    // delete (here, or the ten-second Undo window running out on a slow run) must not
+    // bring the chat back into it.
     await act(async () => window.dispatchEvent(new Event('pagehide')))
     expect(transport.request).toHaveBeenCalledWith('thread.delete', {
       threadId: 'doomed-thread',
+    })
+    // One task later the answered delete has left the queue.
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)))
+    expect(screen.getByRole('option', { name: /^New session, project,/ })).toBeTruthy()
+    expect(screen.queryAllByRole('option', { name: /^Doomed chat,/ })).toHaveLength(0)
+  })
+
+  describe('chats deleted from a window that stays open', () => {
+    const chats = ['first', 'second', 'third', 'fourth'].map((name) => ({
+      id: `${name}-thread`,
+      title: `${name} chat`,
+      createdAt: 5,
+    }))
+    /** Deletes a chat and lets its Undo window end at once. */
+    const deleteNow = async (id: string) => {
+      const deleted = rpcCount('thread.delete')
+      act(() => sidebarProps().onDeleteSession(id))
+      await screen.findByText('Chat deleted')
+      await act(async () => window.dispatchEvent(new Event('pagehide')))
+      await waitFor(() => expect(rpcCount('thread.delete')).toBe(deleted + 1))
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)))
+    }
+    const openSearch = async () => {
+      fireEvent.keyDown(window, { key: 'f', metaKey: true, shiftKey: true })
+      await screen.findByRole('combobox', { name: 'Search every chat' })
+    }
+    const hiddenInSearch = () =>
+      (
+        utilityRenders.sessionSearch.mock.lastCall![0] as ComponentProps<
+          typeof import('./ui/SessionSearch.js').SessionSearch
+        >
+      ).hiddenThreadIds
+    const listedIds = () =>
+      sidebarProps().projects.flatMap((project) => project.sessions.map(({ id }) => id))
+    const refresh = async () => {
+      const listed = rpcCount('projects.list')
+      act(() => transport.listeners.get('providerHistory.changed')?.({ threadIds: [] }))
+      await waitFor(() => expect(rpcCount('projects.list')).toBe(listed + 1))
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+    }
+
+    beforeEach(() => {
+      serverProjects[0]!.sessions.push(...chats.map((chat) => ({ ...chat })))
+    })
+
+    it('hides in chat search only the chats deleted while that search was open', async () => {
+      await openNewSession()
+      await deleteNow('first-thread')
+      await deleteNow('second-thread')
+
+      // Nothing of a search that opens now can predate those deletes.
+      await openSearch()
+      expect(hiddenInSearch()).toEqual([])
+      await deleteNow('third-thread')
+      expect(hiddenInSearch()).toEqual(['third-thread'])
+
+      fireEvent.keyDown(screen.getByRole('combobox', { name: 'Search every chat' }), {
+        key: 'Escape',
+      })
+      await deleteNow('fourth-thread')
+      await openSearch()
+      expect(hiddenInSearch()).toEqual([])
+    })
+
+    it('keeps a deleted chat out of a list read before the delete, and no longer than that', async () => {
+      const request = transport.request.getMockImplementation()!
+      const hold = { lists: false }
+      const held: Array<() => void> = []
+      transport.request.mockImplementation((method, params) => {
+        if (method !== 'projects.list' || !hold.lists) return request(method, params)
+        const listed = { projects: contractValidServerProjects() }
+        return new Promise((resolve) => held.push(() => resolve(listed)))
+      })
+      await openNewSession()
+      // A list is read while the chat still exists and is delayed on its way here.
+      hold.lists = true
+      const listed = rpcCount('projects.list')
+      act(() => transport.listeners.get('providerHistory.changed')?.({ threadIds: [] }))
+      await waitFor(() => expect(rpcCount('projects.list')).toBe(listed + 1))
+      hold.lists = false
+
+      await deleteNow('first-thread')
+      await refresh()
+      expect(listedIds()).not.toContain('first-thread')
+      await act(async () => held[0]!())
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+      expect(listedIds()).not.toContain('first-thread')
+
+      // Every list that could predate the delete has arrived, so the id is no longer
+      // remembered. Ids are never reused; listing it once more only shows that here.
+      await refresh()
+      serverProjects[0]!.sessions.push({ ...chats[0]! })
+      await refresh()
+      expect(listedIds()).toContain('first-thread')
     })
   })
 
@@ -3491,6 +3763,31 @@ describe('web client', () => {
     ).toBeTruthy()
   })
 
+  it('opens the listed project when the folder was added under another spelling', async () => {
+    serverProjects = [
+      { path: '/work/site', name: 'site', pinned: false, createdAt: 0, sessions: [] },
+      { path: '/work/other', name: 'other', pinned: false, createdAt: 0, sessions: [] },
+    ]
+    pickFolder.mockResolvedValue('/work/site/')
+    const request = transport.request.getMockImplementation()!
+    transport.request.mockImplementation((method, params) => {
+      // The server answers with the project it already lists for this folder.
+      if (method === 'projects.add')
+        return Promise.resolve({ path: '/work/site', name: 'site', pinned: false, createdAt: 0 })
+      return request(method, params)
+    })
+
+    render(<App />)
+    await waitFor(() => expect(sidebarProps().projects).toHaveLength(2))
+    act(() => sidebarProps().onAddProject())
+
+    expect(
+      await screen.findByRole('heading', { name: 'What should we build in site?' }),
+    ).toBeTruthy()
+    expect(transport.request).toHaveBeenCalledWith('projects.add', { path: '/work/site/' })
+    expect(sidebarProps().activeProjectPath).toBe('/work/site')
+  })
+
   it.each(['projects.add', 'projects.list'])(
     'reports a failed %s when adding a project',
     async (failedMethod) => {
@@ -3735,6 +4032,14 @@ describe('web client', () => {
     async (platform) => {
       shortcutPlatform.macOS = platform === 'macOS'
       const modifier = shortcutPlatform.macOS ? { metaKey: true } : { ctrlKey: true }
+      // The panel, its browser and files tabs and Settings are lazy chunks. Load them first,
+      // so the one-second waits below do not depend on an earlier test having loaded them.
+      await Promise.all([
+        import('./ui/workspace/WorkspacePanel.js'),
+        import('./ui/workspace/WorkspaceBrowser.js'),
+        import('./ui/workspace/WorkspaceFiles.js'),
+        import('./ui/Settings.js'),
+      ])
       render(<App />)
 
       await screen.findByRole('button', { name: 'Show workspace tools' })
@@ -3842,6 +4147,12 @@ describe('web client', () => {
   })
 
   it('opens workspace tools from the app surface instead of native window chrome', async () => {
+    // The panel and its terminal are lazy chunks. Load them first, so the one-second waits
+    // below depend neither on an earlier test having loaded them nor on a slow first import.
+    await Promise.all([
+      import('./ui/workspace/WorkspacePanel.js'),
+      import('./ui/workspace/WorkspaceTerminal.js'),
+    ])
     render(<App />)
 
     const launcher = await screen.findByRole('button', { name: 'Show workspace tools' })
@@ -3852,7 +4163,9 @@ describe('web client', () => {
     const close = await screen.findByRole('button', { name: 'Hide workspace tools' })
     expect(close).toBe(launcher)
     expect(close.closest('.panel-toggles')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Terminal' }))
+    // The panel is a lazy chunk with a module-level cache: it renders at once only when an
+    // earlier test already loaded it, so wait for its first render here.
+    fireEvent.click(await screen.findByRole('button', { name: 'Terminal' }))
     const terminalTab = await screen.findByTestId('terminal-pane')
     expect(screen.queryByRole('button', { name: 'Expand workspace tools' })).toBeNull()
     expect(close.closest('.stage')).toBeNull()
@@ -3993,6 +4306,69 @@ describe('web client', () => {
     )
   })
 
+  it('offers a custom ACP harness, which the provider roster does not list, and starts sessions on it', async () => {
+    serverProviders = [
+      ...serverProviders,
+      { ...serverProviders[0]!, id: 'acp', displayName: 'ACP' },
+    ]
+    const request = transport.request.getMockImplementation()
+    if (!request) throw new Error('missing request mock')
+    transport.request.mockImplementation((method: string, params: unknown) => {
+      if (method === 'harnesses.list') {
+        return Promise.resolve({
+          harnesses: [
+            {
+              id: 'design-replay',
+              displayName: 'Design replay',
+              provider: 'acp',
+              command: 'node',
+              args: ['agent.mjs'],
+            },
+          ],
+        })
+      }
+      if (
+        method === 'models.list' &&
+        methods['models.list'].params.parse(params).agent === 'design-replay'
+      ) {
+        return Promise.resolve({
+          models: [
+            {
+              id: 'replay',
+              displayName: 'Replay',
+              isDefault: true,
+              reasoningEfforts: [],
+              serviceTiers: [],
+            },
+          ],
+        })
+      }
+      return request(method, params)
+    })
+
+    render(<App />)
+
+    await waitFor(() =>
+      expect(transport.request).toHaveBeenCalledWith('models.list', {
+        provider: 'acp',
+        agent: 'design-replay',
+      }),
+    )
+    expect(
+      (await screen.findByRole('button', { name: 'Model and reasoning' })).textContent,
+    ).toContain('Replay')
+    const composer = screen.getByPlaceholderText('Do anything')
+    fireEvent.change(composer, { target: { value: 'Use my own ACP agent' } })
+    fireEvent.keyDown(composer, { key: 'Enter' })
+
+    await waitFor(() =>
+      expect(transport.request).toHaveBeenCalledWith(
+        'thread.start',
+        expect.objectContaining({ provider: 'acp', agent: 'design-replay', model: 'replay' }),
+      ),
+    )
+  })
+
   it('discovers a custom Pi source and binds new sessions to its harness id', async () => {
     serverProviders = [...serverProviders, { ...serverProviders[0]!, id: 'pi', displayName: 'Pi' }]
     const request = transport.request.getMockImplementation()
@@ -4073,94 +4449,6 @@ describe('web client', () => {
     expect(await screen.findByRole('region', { name: 'Pull requests' })).toBeTruthy()
     expect(await screen.findByText('No pull requests')).toBeTruthy()
     expect(transport.request).toHaveBeenCalledWith('pullRequests.list', { refresh: false })
-  })
-
-  it('shows the chat checkout pull request in the header and opens it', async () => {
-    const request = transport.request.getMockImplementation()
-    if (!request) throw new Error('missing request mock')
-    const listed = {
-      id: 'PR_12',
-      repository: 'Blueemi/harness',
-      number: 12,
-      title: 'Teach the parser tables',
-      url: 'https://github.com/Blueemi/harness/pull/12',
-      author: { login: 'Blueemi', isBot: false },
-      updatedAt: '2026-08-09T12:00:00Z',
-      isDraft: false,
-      state: 'OPEN',
-      additions: 4,
-      deletions: 1,
-      commentsCount: 0,
-      headRefName: 'feature/tables',
-      baseRefName: 'main',
-      relationship: 'authored',
-    }
-    let state = 'OPEN'
-    transport.request.mockImplementation((method: string, params: unknown) => {
-      if (method === 'pullRequests.forCheckout') {
-        return Promise.resolve({
-          available: true,
-          branch: 'feature/tables',
-          repository: 'Blueemi/harness',
-          pullRequest: {
-            repository: 'Blueemi/harness',
-            number: 12,
-            title: 'Teach the parser tables',
-            url: 'https://github.com/Blueemi/harness/pull/12',
-            state,
-            isDraft: false,
-            checks: 'passing',
-            headRefName: 'feature/tables',
-          },
-          fetchedAt: 1,
-        })
-      }
-      if (method === 'pullRequests.list') {
-        return Promise.resolve({
-          account: { available: true, authenticated: true, login: 'Blueemi' },
-          items: [{ ...listed, id: 'PR_13', number: 13, title: 'Newer change' }, listed],
-          fetchedAt: Date.now(),
-          truncated: false,
-        })
-      }
-      if (method === 'pullRequests.detail') return new Promise(() => {})
-      return request(method, params)
-    })
-
-    await import('./ui/pull-requests/PullRequestsView.js')
-    render(<App />)
-    await act(async () => {
-      await sidebarProps().onSelectSession('untouched-thread')
-    })
-    expect(
-      await screen.findByRole('button', {
-        name: 'Pull request #12: Open, Checks passing. Show in Pull requests',
-      }),
-    ).toBeTruthy()
-    expect(transport.request).toHaveBeenCalledWith('pullRequests.forCheckout', {
-      projectPath: '/work/project',
-      threadId: 'untouched-thread',
-    })
-
-    // The agent merged it during the turn; the chip catches up when the turn ends.
-    const asked = rpcCount('pullRequests.forCheckout')
-    startTurn('untouched-thread', 'turn-1')
-    state = 'MERGED'
-    completeTurn('untouched-thread', 'turn-1')
-    expect(
-      await screen.findByRole('button', {
-        name: 'Pull request #12: Merged. Show in Pull requests',
-      }),
-    ).toBeTruthy()
-    expect(rpcCount('pullRequests.forCheckout')).toBe(asked + 1)
-
-    fireEvent.click(screen.getByRole('button', { name: /^Pull request #12:/ }))
-    expect(await screen.findByRole('region', { name: 'Pull requests' })).toBeTruthy()
-    await waitFor(() =>
-      expect(document.querySelector('.pr-list-item.is-selected')?.textContent).toContain(
-        'Teach the parser tables',
-      ),
-    )
   })
 
   it.each([
@@ -4316,6 +4604,10 @@ describe('web client', () => {
     await waitFor(() => {
       expect(transport.request).toHaveBeenCalledWith('projects.list', {})
     })
+    // An unsent New chat prompt is kept; the pull request link goes behind it.
+    fireEvent.change(await screen.findByPlaceholderText('Do anything'), {
+      target: { value: 'Unsent idea' },
+    })
     const rejected =
       (fireEvent.click(screen.getByRole('button', { name: /^New session,/ })),
       await screen.findByPlaceholderText('Do anything'))
@@ -4333,7 +4625,7 @@ describe('web client', () => {
     const composer = await screen.findByPlaceholderText('Do anything')
     await waitFor(() => {
       expect((composer as HTMLTextAreaElement).value).toBe(
-        'I wanted to work on https://github.com/Blueemi/harness/pull/1 (Add the parser).',
+        'Unsent idea\n\nI wanted to work on https://github.com/Blueemi/harness/pull/1 (Add the parser).',
       )
     })
   })
@@ -5642,6 +5934,118 @@ describe('new chats', () => {
     await waitFor(() => expect(offered()).toEqual(['work-plan-model', 'personal-plan-model']))
   })
 
+  it("picks a model only an open chat's own account offers", async () => {
+    const codex = serverProviders[0]!
+    serverProviders = [
+      { ...codex, capabilities: { ...codex.capabilities!, multipleAccounts: true } },
+    ]
+    serverProjects[0]!.sessions = [
+      {
+        id: 'chat-work',
+        title: 'Work chat',
+        provider: 'codex',
+        accountId: 'work-1a2b3c',
+        createdAt: 2,
+      },
+    ]
+    const model = (id: string): Model => ({
+      id,
+      displayName: id,
+      isDefault: id.endsWith('default'),
+      reasoningEfforts: ['low'],
+      serviceTiers: [],
+    })
+    const request = transport.request.getMockImplementation()!
+    transport.request.mockImplementation((method: string, params: unknown) => {
+      if (method === 'accounts.list') {
+        return Promise.resolve({
+          accounts: [
+            { id: 'default', provider: 'codex', label: 'Personal', managed: false },
+            {
+              id: 'work-1a2b3c',
+              provider: 'codex',
+              label: 'Work',
+              home: 'C:TasteCodeaccountscodexwork-1a2b3c',
+              managed: true,
+              email: 'work@example.test',
+            },
+          ],
+          active: {},
+        })
+      }
+      if (method === 'models.list') {
+        const { accountId } = methods['models.list'].params.parse(params)
+        return Promise.resolve({
+          models:
+            accountId === 'work-1a2b3c'
+              ? [model('work-default'), model('work-only')]
+              : [model('personal-default')],
+        })
+      }
+      return request(method, params)
+    })
+    render(<App />)
+    fireEvent.click(await waitFor(() => treeChatRow('Work chat')))
+    await waitFor(() =>
+      expect(composerProps().models.map((choice) => choice.key)).toContain('codex:work-only'),
+    )
+
+    act(() => composerProps().onModelChange('codex:work-only'))
+
+    await waitFor(() => expect(composerProps().modelId).toBe('codex:work-only'))
+  })
+
+  it('names the account a new chat starts on in its row while it starts', async () => {
+    const codex = serverProviders[0]!
+    serverProviders = [
+      { ...codex, capabilities: { ...codex.capabilities!, multipleAccounts: true } },
+    ]
+    serverProjects[0]!.sessions = []
+    const request = transport.request.getMockImplementation()!
+    let started: (value: { threadId: string }) => void = () => undefined
+    transport.request.mockImplementation((method: string, params: unknown) => {
+      if (method === 'accounts.list') {
+        return Promise.resolve({
+          accounts: [
+            { id: 'default', provider: 'codex', label: 'Personal', managed: false },
+            {
+              id: 'work-1a2b3c',
+              provider: 'codex',
+              label: 'Work',
+              home: 'C:TasteCodeaccountscodexwork-1a2b3c',
+              managed: true,
+              email: 'work@example.test',
+            },
+          ],
+          active: { codex: 'work-1a2b3c' },
+        })
+      }
+      if (method === 'thread.start') {
+        return new Promise((resolve) => (started = resolve))
+      }
+      return request(method, params)
+    })
+    const row = () =>
+      sidebarProps()
+        .projects.flatMap((project) => project.sessions)
+        .find((session) => session.title === 'Ship the queue')
+    render(<App />)
+    const composer = await screen.findByPlaceholderText('Do anything')
+    const sendButton = screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement
+    fireEvent.change(composer, { target: { value: 'Ship the queue' } })
+    await waitFor(() => expect(sendButton.disabled).toBe(false))
+    fireEvent.keyDown(composer, { key: 'Enter' })
+    await waitFor(() =>
+      expect(transport.request).toHaveBeenCalledWith(
+        'thread.start',
+        expect.objectContaining({ accountId: 'work-1a2b3c' }),
+      ),
+    )
+
+    expect(row()?.accountId).toBe('work-1a2b3c')
+    await act(async () => started({ threadId: 'thread-1' }))
+  })
+
   it('snoozes a limited chat and resumes it at reset even after another chat is opened', async () => {
     const resetAt = Date.now() + 60_000
     serverProjects[0]!.sessions = [
@@ -6407,6 +6811,312 @@ describe('new chats', () => {
     expect(transport.request).not.toHaveBeenCalledWith('thread.sendTurn', expect.anything())
   })
 
+  it('drops a saved provider switch once another chat or a newer turn took its place', async () => {
+    serverProviders = [...serverProviders, claudeCodeServerProvider()]
+    serverProjects[0]!.sessions = [
+      { id: 'chat-limited', title: 'Webhook retries', provider: 'codex', createdAt: 2 },
+      { id: 'chat-other', title: 'Release notes', provider: 'codex', createdAt: 1 },
+    ]
+    const user = (id: string, turnId: string, text: string, seq: number) => ({
+      seq,
+      event: {
+        type: 'item.completed' as const,
+        item: {
+          id,
+          turnId,
+          type: 'message' as const,
+          role: 'user' as const,
+          status: 'completed' as const,
+          text,
+          createdAt: seq,
+        },
+      },
+    })
+    const request = transport.request.getMockImplementation()
+    if (!request) throw new Error('missing request mock')
+    transport.request.mockImplementation((method: string, params: unknown) => {
+      if (method === 'models.list') {
+        const { provider } = methods['models.list'].params.parse(params)
+        return Promise.resolve({
+          models: [
+            {
+              id: provider === 'claude-code' ? 'opus' : 'gpt-6.1',
+              displayName: provider === 'claude-code' ? 'Opus' : 'GPT',
+              isDefault: true,
+              reasoningEfforts: [],
+              serviceTiers: [],
+            },
+          ],
+        })
+      }
+      if (method === 'usage.summary') {
+        const { provider } = params as { provider: string }
+        return (request(method, params) as Promise<ResultOf<'usage.summary'>>).then((summary) => ({
+          ...summary,
+          limits:
+            provider === 'codex'
+              ? [{ label: '5 hours', usedPercent: 100, resetsAt: Date.now() + 3_600_000 }]
+              : [],
+        }))
+      }
+      if (method === 'thread.history') {
+        const { threadId } = params as { threadId: string }
+        if (threadId === 'chat-other') {
+          return Promise.resolve({
+            events: [user('other-ask', 'turn-o', 'Write the release notes', 1)],
+            running: false,
+            approval: 'ask',
+          })
+        }
+        if (threadId !== 'chat-limited') return request(method, params)
+        return Promise.resolve({
+          events: [
+            user('ask', 'turn-1', 'Fix the webhook retries', 1),
+            {
+              seq: 2,
+              event: { type: 'thread.error', threadId, message: "You've hit your usage limit." },
+            },
+            { seq: 3, event: { type: 'turn.completed', turnId: 'turn-1', status: 'failed' } },
+          ],
+          running: false,
+          approval: 'ask',
+        })
+      }
+      return request(method, params)
+    })
+    const limitRow = () =>
+      waitFor(() => {
+        const row = (composerProps().errors ?? []).find(
+          (error) => error.message === "You've hit your usage limit.",
+        )
+        expect(row?.action?.label).toBe('Switch to Claude Code')
+        return row!
+      })
+    const untouched = () => {
+      expect(composerProps().modelId).toBe('codex:gpt-6.1')
+      expect(composerProps().draftRequest?.text ?? '').toBe('')
+    }
+    render(<App />)
+
+    // Another chat took the column.
+    fireEvent.click(await waitFor(() => treeChatRow('Webhook retries')))
+    const saved = await limitRow()
+    fireEvent.click(treeChatRow('Release notes'))
+    await waitFor(() => expect(composerProps().threadId).toBe('chat-other'))
+    await waitFor(() => expect(composerProps().modelId).toBe('codex:gpt-6.1'))
+    await act(async () => saved.action!.run())
+    untouched()
+
+    // A newer turn in the same chat failed again: the older offer is not this failure's.
+    fireEvent.click(treeChatRow('Webhook retries'))
+    await waitFor(() => expect(composerProps().threadId).toBe('chat-limited'))
+    const older = await limitRow()
+    emitThreadEvent(
+      'chat-limited',
+      {
+        type: 'turn.started',
+        turn: { id: 'turn-2', threadId: 'chat-limited', status: 'running', createdAt: 4 },
+      },
+      4,
+    )
+    emitThreadEvent('chat-limited', user('retry', 'turn-2', 'Try the retries again', 5).event, 5)
+    emitThreadEvent(
+      'chat-limited',
+      { type: 'thread.error', threadId: 'chat-limited', message: "You've hit your usage limit." },
+      6,
+    )
+    emitThreadEvent(
+      'chat-limited',
+      { type: 'turn.completed', turnId: 'turn-2', status: 'failed' },
+      7,
+    )
+    const newer = await limitRow()
+    expect(newer.id).not.toBe(older.id)
+    await act(async () => older.action!.run())
+    untouched()
+
+    // The offer for the failure on screen still works, with the request that failed.
+    await act(async () => newer.action!.run())
+    await waitFor(() => expect(composerProps().modelId).toBe('claude-code:opus'))
+    await waitFor(() => expect(composerProps().draftRequest?.text).toBe('Try the retries again'))
+  })
+
+  it('looks for the request to retry only while a provider switch is offered', async () => {
+    serverProjects[0]!.sessions = [
+      { id: 'chat-limited', title: 'Webhook retries', provider: 'codex', createdAt: 1 },
+    ]
+    const request = transport.request.getMockImplementation()
+    if (!request) throw new Error('missing request mock')
+    transport.request.mockImplementation((method: string, params: unknown) => {
+      if (method === 'usage.summary') {
+        return (request(method, params) as Promise<ResultOf<'usage.summary'>>).then((summary) => ({
+          ...summary,
+          limits: [{ label: '5 hours', usedPercent: 100, resetsAt: Date.now() + 3_600_000 }],
+        }))
+      }
+      if (
+        method === 'thread.history' &&
+        (params as { threadId: string }).threadId === 'chat-limited'
+      ) {
+        return Promise.resolve({
+          events: [
+            {
+              seq: 1,
+              event: {
+                type: 'item.completed',
+                item: {
+                  id: 'ask',
+                  turnId: 'turn-1',
+                  type: 'message',
+                  role: 'user',
+                  status: 'completed',
+                  text: 'Fix the webhook retries',
+                  createdAt: 1,
+                },
+              },
+            },
+            {
+              seq: 2,
+              event: {
+                type: 'thread.error',
+                threadId: 'chat-limited',
+                message: "You've hit your usage limit.",
+              },
+            },
+            { seq: 3, event: { type: 'turn.completed', turnId: 'turn-1', status: 'failed' } },
+          ],
+          running: false,
+          approval: 'ask',
+        })
+      }
+      return request(method, params)
+    })
+    requestReads.lastRequestId.mockClear()
+    render(<App />)
+
+    // Only Codex is set up: the failure offers no other provider.
+    fireEvent.click(await waitFor(() => treeChatRow('Webhook retries')))
+    await waitFor(() =>
+      expect(
+        (composerProps().errors ?? []).some(
+          (error) => error.message === "You've hit your usage limit.",
+        ),
+      ).toBe(true),
+    )
+    act(() => composerProps().onApprovalChange('full'))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(requestReads.lastRequestId).not.toHaveBeenCalled()
+  })
+
+  it('does nothing from a saved provider switch after a restore dropped its request', async () => {
+    serverProviders = [...serverProviders, claudeCodeServerProvider()]
+    serverProjects[0]!.sessions = [
+      { id: 'chat-limited', title: 'Webhook retries', provider: 'codex', createdAt: 1 },
+    ]
+    const resume = { threadId: 'chat-limited', provider: 'codex', userItemId: 'ask' }
+    localStorage.setItem(
+      'harness.usage-resumes',
+      JSON.stringify([{ ...resume, resetsAt: Date.now() + 3_600_000 }]),
+    )
+    const failedOn = (id: string, text: string) => [
+      {
+        seq: 1,
+        event: {
+          type: 'item.completed' as const,
+          item: {
+            id,
+            turnId: 'turn-1',
+            type: 'message' as const,
+            role: 'user' as const,
+            status: 'completed' as const,
+            text,
+            createdAt: 1,
+          },
+        },
+      },
+      {
+        seq: 2,
+        event: {
+          type: 'thread.error' as const,
+          threadId: 'chat-limited',
+          message: "You've hit your usage limit.",
+        },
+      },
+      { seq: 3, event: { type: 'turn.completed' as const, turnId: 'turn-1', status: 'failed' } },
+    ]
+    let restored = false
+    const request = transport.request.getMockImplementation()
+    if (!request) throw new Error('missing request mock')
+    transport.request.mockImplementation((method: string, params: unknown) => {
+      if (method === 'models.list') {
+        const { provider } = methods['models.list'].params.parse(params)
+        return Promise.resolve({
+          models: [
+            {
+              id: provider === 'claude-code' ? 'opus' : 'gpt-6.1',
+              displayName: provider === 'claude-code' ? 'Opus' : 'GPT',
+              isDefault: true,
+              reasoningEfforts: [],
+              serviceTiers: [],
+            },
+          ],
+        })
+      }
+      if (method === 'usage.summary') {
+        const { provider } = params as { provider: string }
+        return (request(method, params) as Promise<ResultOf<'usage.summary'>>).then((summary) => ({
+          ...summary,
+          limits:
+            provider === 'codex'
+              ? [{ label: '5 hours', usedPercent: 100, resetsAt: Date.now() + 3_600_000 }]
+              : [],
+        }))
+      }
+      if (method === 'thread.restore') restored = true
+      if (method === 'thread.history') {
+        const { threadId } = params as { threadId: string }
+        if (threadId !== 'chat-limited') return request(method, params)
+        // After the restore another request failed, at the same row: the same failure id.
+        return Promise.resolve({
+          events: restored
+            ? failedOn('smaller', 'Try a smaller fix')
+            : failedOn('ask', 'Fix the webhook retries'),
+          running: false,
+          approval: 'ask',
+        })
+      }
+      return request(method, params)
+    })
+    const limitRow = () =>
+      waitFor(() => {
+        const row = (composerProps().errors ?? []).find(
+          (error) => error.message === "You've hit your usage limit.",
+        )
+        expect(row?.action?.label).toBe('Switch to Claude Code')
+        return row!
+      })
+    render(<App />)
+
+    fireEvent.click(await waitFor(() => treeChatRow('Webhook retries')))
+    const saved = await limitRow()
+    await openCheckpointHistory()
+    fireEvent.click(restoreButton())
+    await waitFor(() =>
+      expect(screen.getByTestId('thread').textContent).toContain('Try a smaller fix'),
+    )
+    const current = await limitRow()
+    expect(current.id).toBe(saved.id)
+
+    await act(async () => saved.action!.run())
+    expect(composerProps().modelId).toBe('codex:gpt-6.1')
+    expect(composerProps().draftRequest?.text ?? '').toBe('')
+    expect(JSON.parse(localStorage.getItem('harness.usage-resumes') ?? '[]')).toEqual([
+      expect.objectContaining(resume),
+    ])
+  })
+
   it("names the isolated chat's checkout when its uncommitted changes stayed there", async () => {
     const codex = serverProviders[0]!
     serverProviders = [
@@ -6548,6 +7258,39 @@ describe('new chats', () => {
 
     expect(transport.request).not.toHaveBeenCalledWith('usage.summary', expect.anything())
     expect(screen.getByText('75% left')).toBeTruthy()
+  })
+
+  it('lifts a chat above the working ones when its turn finishes, and keeps it there', async () => {
+    serverProjects = [
+      {
+        path: '/work/project',
+        name: 'project',
+        pinned: false,
+        createdAt: 0,
+        sessions: [
+          { id: 'thread-a', title: 'First chat', provider: 'codex', createdAt: 2, running: false },
+          { id: 'thread-b', title: 'Second chat', provider: 'codex', createdAt: 1, running: false },
+          { id: 'thread-c', title: 'Third chat', provider: 'codex', createdAt: 0, running: false },
+        ],
+      },
+    ]
+    render(<App />)
+    await screen.findByRole('button', { name: 'Third chat, Codex' })
+    const order = () => sidebarProps().projects[0]!.sessions.map(({ id }) => id)
+
+    startTurn('thread-a', 'turn-a')
+    startTurn('thread-c', 'turn-c')
+    completeTurn('thread-c', 'turn-c')
+
+    await waitFor(() => expect(order()).toEqual(['thread-c', 'thread-a', 'thread-b']))
+    // Saved like a drag, so a refresh does not put it back by date.
+    await waitFor(() =>
+      expect(
+        SessionOrderSchema.parse(
+          JSON.parse(localStorage.getItem('harness.sessionOrder.dragged') ?? '{}'),
+        )['/work/project'],
+      ).toEqual(['thread-c', 'thread-a', 'thread-b']),
+    )
   })
 
   it('keeps a chat in its sidebar place when a turn starts in it', async () => {
@@ -6873,6 +7616,40 @@ describe('new chats', () => {
     })
   })
 
+  it('keeps delete actions from queueing the provisional ID of a starting chat', async () => {
+    serverProjects[0]!.sessions = []
+    const request = transport.request.getMockImplementation()!
+    let release!: () => void
+    const start = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    transport.request.mockImplementation(async (method, params) => {
+      if (method === 'thread.start') await start
+      return request(method, params)
+    })
+    render(<App />)
+    await screen.findByPlaceholderText('Do anything')
+    submitTurn('Check the workspace')
+    await waitFor(() => expect(sidebarProps().activeSessionId).toMatch(/^pending:/))
+    const provisional = sidebarProps().activeSessionId!
+    fireEvent.contextMenu(treeChatRow('Check the workspace'))
+    const remove = await screen.findByRole('menuitem', { name: 'Delete chat' })
+    fireEvent.click(remove)
+    act(() => sidebarProps().onArchiveProject([provisional]))
+    expect(transport.request).not.toHaveBeenCalledWith('thread.unsavedWork', {
+      threadId: provisional,
+    })
+    expect((remove as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.keyDown(remove, { key: 'Escape' })
+    await act(async () => release())
+    await waitFor(() => expect(sidebarProps().activeSessionId).toBe('thread-1'))
+    act(() => sidebarProps().onDeleteSession('thread-1'))
+    const undo = await screen.findByRole('button', { name: 'Undo' })
+    expect(transport.request).toHaveBeenCalledWith('thread.unsavedWork', { threadId: 'thread-1' })
+    fireEvent.click(undo)
+    await waitFor(() => expect(sidebarProps().activeSessionId).toBe('thread-1'))
+  })
+
   it('keeps a title the user typed while the chat was starting', async () => {
     serverProjects = [
       { path: '/work/project', name: 'project', pinned: false, createdAt: 0, sessions: [] },
@@ -6925,6 +7702,120 @@ describe('new chats', () => {
     expect(rpcCount('backgroundModel.generateTitle')).toBe(0)
   })
 
+  it.each(['first', 'second'] as const)(
+    'keeps the title and pin of a starting chat when another starts and the %s answers first',
+    async (answersFirst) => {
+      serverProjects = [
+        { path: '/work/project', name: 'project', pinned: false, createdAt: 0, sessions: [] },
+      ]
+      const request = transport.request.getMockImplementation()!
+      const starts: Array<() => void> = []
+      transport.request.mockImplementation(async (method: string, params: unknown) => {
+        if (method === 'thread.start') {
+          const id = `thread-${starts.length + 1}`
+          await new Promise<void>((resolve) => starts.push(resolve))
+          serverProjects[0]!.sessions.push({ id, title: 'New session', createdAt: 1 })
+          return { threadId: id }
+        }
+        if (method === 'thread.pin') {
+          const { threadId, pinned } = methods['thread.pin'].params.parse(params)
+          const session = serverProjects[0]!.sessions.find(({ id }) => id === threadId)
+          if (session) session.pinned = pinned
+          return {}
+        }
+        if (method === 'backgroundModel.generateTitle') return { title: '', applied: false }
+        return request(method, params)
+      })
+
+      render(<App />)
+      await screen.findByPlaceholderText('Do anything')
+      submitTurn('First prompt')
+      await waitFor(() => expect(sidebarProps().activeSessionId).toMatch(/^pending:/))
+      const first = sidebarProps().activeSessionId!
+      act(() => sidebarProps().onRenameSession(first, 'My notes'))
+      act(() => sidebarProps().onToggleSessionPin?.(first))
+
+      fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
+      submitTurn('Second prompt')
+      await waitFor(() => expect(starts).toHaveLength(2))
+      const second = sidebarProps().activeSessionId!
+      expect(second).not.toBe(first)
+
+      const order = answersFirst === 'first' ? [0, 1] : [1, 0]
+      for (const index of order) {
+        await act(async () => starts[index]!())
+        await waitFor(() => expect(rpcCount('thread.rename')).toBe(order.indexOf(index) + 1))
+      }
+
+      expect(transport.request).toHaveBeenCalledWith('thread.rename', {
+        threadId: 'thread-1',
+        title: 'My notes',
+      })
+      expect(transport.request).toHaveBeenCalledWith('thread.pin', {
+        threadId: 'thread-1',
+        pinned: true,
+      })
+      expect(transport.request).toHaveBeenCalledWith('thread.rename', {
+        threadId: 'thread-2',
+        title: 'Second prompt',
+      })
+      expect(rpcCount('thread.pin')).toBe(1)
+      // The authoritative list agrees with what the rows showed all along.
+      const listed = rpcCount('projects.list')
+      act(() => transport.listeners.get('providerHistory.changed')?.({ threadIds: [] }))
+      await waitFor(() => expect(rpcCount('projects.list')).toBeGreaterThan(listed))
+      await waitFor(() =>
+        expect(
+          sidebarProps()
+            .projects.flatMap((project) => project.sessions)
+            .map(({ id, title, pinned }) => ({ id, title, pinned: Boolean(pinned) }))
+            .sort((a, b) => a.id.localeCompare(b.id)),
+        ).toEqual([
+          { id: 'thread-1', title: 'My notes', pinned: true },
+          { id: 'thread-2', title: 'Second prompt', pinned: false },
+        ]),
+      )
+    },
+  )
+
+  it('renames and pins a chat that has its id while a later one is still starting', async () => {
+    serverProjects = [
+      { path: '/work/project', name: 'project', pinned: false, createdAt: 0, sessions: [] },
+    ]
+    const request = transport.request.getMockImplementation()!
+    const starts: Array<() => void> = []
+    transport.request.mockImplementation(async (method: string, params: unknown) => {
+      if (method !== 'thread.start') return request(method, params)
+      const id = `thread-${starts.length + 1}`
+      await new Promise<void>((resolve) => starts.push(resolve))
+      serverProjects[0]!.sessions.push({ id, title: 'New session', createdAt: 1 })
+      return { threadId: id }
+    })
+
+    render(<App />)
+    await screen.findByPlaceholderText('Do anything')
+    submitTurn('First prompt')
+    await waitFor(() => expect(starts).toHaveLength(1))
+    await act(async () => starts[0]!())
+    await waitFor(() => expect(sidebarProps().activeSessionId).toBe('thread-1'))
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
+    submitTurn('Second prompt')
+    await waitFor(() => expect(starts).toHaveLength(2))
+
+    act(() => sidebarProps().onRenameSession('thread-1', 'Settled name'))
+    act(() => sidebarProps().onToggleSessionPin?.('thread-1'))
+    await waitFor(() =>
+      expect(transport.request).toHaveBeenCalledWith('thread.rename', {
+        threadId: 'thread-1',
+        title: 'Settled name',
+      }),
+    )
+    expect(transport.request).toHaveBeenCalledWith('thread.pin', {
+      threadId: 'thread-1',
+      pinned: true,
+    })
+  })
+
   it('keeps a starting chat in the header across a project-list refresh', async () => {
     serverProjects = [
       { path: '/work/project', name: 'project', pinned: false, createdAt: 0, sessions: [] },
@@ -6965,6 +7856,88 @@ describe('new chats', () => {
     await act(async () => releaseStart?.())
     await waitFor(() => expect(header().sessionId).toBe('thread-1'))
     expect(sidebarProps().projects[0]?.sessions.map(({ id }) => id)).toEqual(['thread-1'])
+  })
+
+  it('lists a starting chat once while a permission change made during the start is saved', async () => {
+    serverProjects = [
+      { path: '/work/project', name: 'project', pinned: false, createdAt: 0, sessions: [] },
+    ]
+    const request = transport.request.getMockImplementation()!
+    let releaseStart!: () => void
+    let releaseApproval!: () => void
+    const startGate = new Promise<void>((resolve) => (releaseStart = resolve))
+    const approvalGate = new Promise<void>((resolve) => (releaseApproval = resolve))
+    transport.request.mockImplementation(async (method: string, params: unknown) => {
+      // The server records the chat at once; its reply is what the test holds.
+      const result = request(method, params)
+      if (method === 'thread.start') await startGate
+      if (method === 'thread.setApproval') await approvalGate
+      return result
+    })
+    const listedIds = () =>
+      sidebarProps().projects.flatMap((project) => project.sessions.map(({ id }) => id))
+    const refresh = async () => {
+      const listed = rpcCount('projects.list')
+      act(() => transport.listeners.get('providerHistory.changed')?.({ threadIds: [] }))
+      await waitFor(() => expect(rpcCount('projects.list')).toBe(listed + 1))
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+    }
+
+    render(<App />)
+    await screen.findByPlaceholderText('Do anything')
+    submitTurn('Investigate flaky checkout cleanup')
+    await waitFor(() => expect(sidebarProps().activeSessionId).toMatch(/^pending:/))
+    const provisional = sidebarProps().activeSessionId!
+    act(() =>
+      composerProps().onApprovalChange(composerProps().approval === 'full' ? 'ask' : 'full'),
+    )
+    await act(async () => releaseStart())
+    await waitFor(() => expect(rpcCount('thread.setApproval')).toBe(1))
+
+    // The start has answered, the permission is on its way, and another client's chat arrives.
+    serverProjects[0]!.sessions.push({ id: 'other-chat', title: 'Another chat', createdAt: 2 })
+    await refresh()
+    expect(listedIds()).toEqual([provisional, 'other-chat'])
+    expect(sessionTitles()).toEqual(['Investigate flaky checkout cleanup', 'Another chat'])
+
+    await act(async () => releaseApproval())
+    await waitFor(() => expect(sidebarProps().activeSessionId).toBe('thread-1'))
+    await refresh()
+    expect(listedIds()).toEqual(['thread-1', 'other-chat'])
+  })
+
+  it('lists a chat once after a permission change made during its start is refused', async () => {
+    serverProjects = [
+      { path: '/work/project', name: 'project', pinned: false, createdAt: 0, sessions: [] },
+    ]
+    const request = transport.request.getMockImplementation()!
+    let releaseStart!: () => void
+    const startGate = new Promise<void>((resolve) => (releaseStart = resolve))
+    transport.request.mockImplementation(async (method: string, params: unknown) => {
+      if (method === 'thread.setApproval') throw new Error('access refused')
+      const result = request(method, params)
+      if (method === 'thread.start') await startGate
+      return result
+    })
+
+    render(<App />)
+    await screen.findByPlaceholderText('Do anything')
+    submitTurn('Investigate flaky checkout cleanup')
+    await waitFor(() => expect(sidebarProps().activeSessionId).toMatch(/^pending:/))
+    act(() =>
+      composerProps().onApprovalChange(composerProps().approval === 'full' ? 'ask' : 'full'),
+    )
+    await act(async () => releaseStart())
+    await waitFor(() => expect(sidebarProps().activeSessionId).toBe('thread-1'))
+    expect(rpcCount('thread.setApproval')).toBe(1)
+
+    const listed = rpcCount('projects.list')
+    act(() => transport.listeners.get('providerHistory.changed')?.({ threadIds: [] }))
+    await waitFor(() => expect(rpcCount('projects.list')).toBeGreaterThan(listed))
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(
+      sidebarProps().projects.flatMap((project) => project.sessions.map(({ id }) => id)),
+    ).toEqual(['thread-1'])
   })
 
   it('does not load server history when a chat that is still starting is selected', async () => {
@@ -7707,7 +8680,7 @@ describe('new chats', () => {
     render(<App />)
 
     expect(document.querySelector('.stage__body.is-new-session .composer')).not.toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Design' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Creatify' }))
 
     const composer = await screen.findByPlaceholderText('Do anything')
     fireEvent.change(composer, { target: { value: 'Start building' } })
@@ -7718,77 +8691,40 @@ describe('new chats', () => {
     })
     expect(transport.request).toHaveBeenCalledWith(
       'thread.sendTurn',
-      expect.objectContaining({ attachments: [DESIGN_BRIEF_ATTACHMENT] }),
+      expect.objectContaining({ attachments: [CREATIFY_ATTACHMENT] }),
     )
     expect(document.querySelector('.stage__conversation > .composer')).not.toBeNull()
-    expect(screen.getByRole('button', { name: 'Design' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: 'Creatify' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    )
 
+    // It stays as the user set it: no answer and no error switches it off, as the
+    // Design toggle it replaced did when its run ended.
     emitThreadEvent('thread-1', {
       type: 'item.completed',
       item: {
-        id: 'design-guard',
+        id: 'answer',
         turnId: 'turn-1',
         type: 'message',
         role: 'assistant',
         status: 'completed',
-        text: 'Design mode was turned off because this request is not a website design task.',
+        text: 'Website built. Preview ready at http://127.0.0.1:5173/.',
         createdAt: 1,
       },
     })
-    expect(screen.getByRole('button', { name: 'Design' }).getAttribute('aria-pressed')).toBe(
-      'false',
-    )
-
-    // A finished or failed run releases the toggle too, so a follow-up prompt
-    // is a normal turn instead of restarting the whole design flow.
-    fireEvent.click(screen.getByRole('button', { name: 'Design' }))
-    emitThreadEvent('thread-1', {
-      type: 'item.completed',
-      item: {
-        id: 'design-complete',
-        turnId: 'turn-2',
-        type: 'message',
-        role: 'assistant',
-        status: 'completed',
-        text: 'Website built. Preview ready at http://127.0.0.1:5173/.',
-        createdAt: 2,
-      },
-    })
-    expect(screen.getByRole('button', { name: 'Design' }).getAttribute('aria-pressed')).toBe(
-      'false',
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: 'Design' }))
-    emitThreadEvent('thread-1', {
-      type: 'item.completed',
-      item: {
-        id: 'dashboard-complete',
-        turnId: 'turn-3',
-        type: 'message',
-        role: 'assistant',
-        status: 'completed',
-        text: 'Dashboard built. Preview ready at http://127.0.0.1:5173/.',
-        createdAt: 3,
-      },
-    })
-    expect(screen.getByRole('button', { name: 'Design' }).getAttribute('aria-pressed')).toBe(
-      'false',
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: 'Design' }))
     emitThreadEvent('thread-1', {
       type: 'thread.error',
       threadId: 'thread-1',
       message: 'Design mode failed: preview command is not allowed',
     })
-    expect(screen.getByRole('button', { name: 'Design' }).getAttribute('aria-pressed')).toBe(
-      'false',
+    expect(screen.getByRole('button', { name: 'Creatify' }).getAttribute('aria-pressed')).toBe(
+      'true',
     )
   })
 
-  it('sends the design brief through a provider without structured input', async () => {
-    // Briefing questions are TasteCode-owned and answered by the server, so a
-    // provider that never declares `userInput` must still be able to submit.
+  it('sends a Creatify prompt through a provider without structured input', async () => {
+    // The server adds the creative skills note itself, so a provider that never
+    // declares `userInput` must still be able to submit.
     localStorage.setItem('harness.provider', 'claude-code')
     serverProviders = [
       {
@@ -7827,7 +8763,7 @@ describe('new chats', () => {
     ]
     render(<App />)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Design' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Creatify' }))
     const composer = screen.getByPlaceholderText('Do anything')
     fireEvent.change(composer, { target: { value: 'Design a landing page' } })
     fireEvent.keyDown(composer, { key: 'Enter' })
@@ -7835,10 +8771,12 @@ describe('new chats', () => {
     await waitFor(() =>
       expect(transport.request).toHaveBeenCalledWith(
         'thread.sendTurn',
-        expect.objectContaining({ attachments: [DESIGN_BRIEF_ATTACHMENT] }),
+        expect.objectContaining({ attachments: [CREATIFY_ATTACHMENT] }),
       ),
     )
-    expect(screen.getByRole('button', { name: 'Design' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: 'Creatify' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    )
     expect(screen.queryByRole('alert')).toBeNull()
     expect((composer as HTMLTextAreaElement).value).toBe('')
   })
@@ -7969,25 +8907,89 @@ describe('new chats', () => {
     expect(start?.[1]).not.toHaveProperty('isolate')
   })
 
-  it('starts the next new chat without Design', async () => {
+  it('starts the next new chat without Creatify', async () => {
     serverProjects = [
       { path: '/work/project', name: 'project', pinned: false, createdAt: 0, sessions: [] },
     ]
     render(<App />)
     await screen.findByPlaceholderText('Do anything')
-    fireEvent.click(screen.getByRole('button', { name: 'Design' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Creatify' }))
     submitTurn('Design a landing page')
     await waitFor(() =>
       expect(transport.request).toHaveBeenCalledWith('thread.start', expect.anything()),
     )
-    expect(screen.getByRole('button', { name: 'Design' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: 'Creatify' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    )
 
     fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Design' }).getAttribute('aria-pressed')).toBe(
+      expect(screen.getByRole('button', { name: 'Creatify' }).getAttribute('aria-pressed')).toBe(
         'false',
       ),
     )
+  })
+
+  it('does not turn Creatify on for a chat that was saved with the old Design toggle on', async () => {
+    serverProjects = [
+      {
+        path: '/work/project',
+        name: 'project',
+        pinned: false,
+        createdAt: 0,
+        sessions: [{ id: 'old-chat', title: 'Old chat', provider: 'codex', createdAt: 1 }],
+      },
+    ]
+    localStorage.setItem(
+      'harness.modelByThread:old-chat',
+      JSON.stringify({ modelKey: 'codex:gpt-6.1-sol', designMode: true }),
+    )
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: /^Old chat,/ }))
+    await screen.findByTestId('thread')
+
+    expect(screen.getByRole('button', { name: 'Creatify' }).getAttribute('aria-pressed')).toBe(
+      'false',
+    )
+    // The rest of the saved setup still counts.
+    expect(JSON.parse(localStorage.getItem('harness.modelByThread:old-chat')!).modelKey).toBe(
+      'codex:gpt-6.1-sol',
+    )
+  })
+
+  it('keeps Creatify for a chat that has no saved model setup', async () => {
+    const request = transport.request.getMockImplementation()!
+    // No model to choose, so the chat never gets a saved setup to keep the choice in.
+    transport.request.mockImplementation((method: string, params: unknown) =>
+      method === 'models.list' ? Promise.resolve({ models: [] }) : request(method, params),
+    )
+    serverProjects = [
+      {
+        path: '/work/project',
+        name: 'project',
+        pinned: false,
+        createdAt: 0,
+        sessions: [{ id: 'bare-chat', title: 'Bare chat', provider: 'codex', createdAt: 1 }],
+      },
+    ]
+    const view = render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: /^Bare chat,/ }))
+    await screen.findByTestId('thread')
+    fireEvent.click(screen.getByRole('button', { name: 'Creatify' }))
+    expect(localStorage.getItem('harness.modelByThread:bare-chat')).toBeNull()
+    expect(localStorage.getItem('harness.creatifyByThread:bare-chat')).toBe('1')
+
+    view.unmount()
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: /^Bare chat,/ }))
+    await screen.findByTestId('thread')
+    expect(screen.getByRole('button', { name: 'Creatify' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    )
+
+    // Turned off again, nothing is left behind for the chat.
+    fireEvent.click(screen.getByRole('button', { name: 'Creatify' }))
+    expect(localStorage.getItem('harness.creatifyByThread:bare-chat')).toBeNull()
   })
 
   it("does not carry a failed new chat prompt into another project's new chat", async () => {
@@ -8011,6 +9013,173 @@ describe('new chats', () => {
     await waitFor(() =>
       expect((screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement).value).toBe(''),
     )
+
+    // The words wait for their own project.
+    fireEvent.click(screen.getByRole('button', { name: 'Choose project' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^project/ }))
+    await waitFor(() =>
+      expect((screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement).value).toBe(
+        'Words from a failed start',
+      ),
+    )
+  })
+
+  describe('a New chat draft per project', () => {
+    beforeEach(() => {
+      serverProjects = [
+        { path: '/work/project', name: 'project', pinned: false, createdAt: 0, sessions: [] },
+        { path: '/work/other', name: 'other', pinned: false, createdAt: 0, sessions: [] },
+      ]
+    })
+
+    const composerValue = () =>
+      (screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement).value
+    const creatifyPressed = () =>
+      screen.getByRole('button', { name: 'Creatify' }).getAttribute('aria-pressed')
+    async function chooseProject(name: string) {
+      fireEvent.click(screen.getByRole('button', { name: 'Choose project' }))
+      fireEvent.click(await screen.findByRole('menuitem', { name: new RegExp(`^${name}`) }))
+      await waitFor(() => expect(composerProps().projectPath).toBe(`/work/${name}`))
+    }
+
+    it('keeps each project its own draft in both directions', async () => {
+      render(<App />)
+      const composer = await screen.findByPlaceholderText('Do anything')
+      fireEvent.change(composer, { target: { value: 'Words for project' } })
+
+      await chooseProject('other')
+      await waitFor(() => expect(composerValue()).toBe(''))
+      fireEvent.change(screen.getByPlaceholderText('Do anything'), {
+        target: { value: 'Words for other' },
+      })
+
+      await chooseProject('project')
+      await waitFor(() => expect(composerValue()).toBe('Words for project'))
+      await chooseProject('other')
+      await waitFor(() => expect(composerValue()).toBe('Words for other'))
+    })
+
+    it('keeps a draft in its project when the project switch cannot be saved', async () => {
+      const view = render(<App />)
+      fireEvent.change(await screen.findByPlaceholderText('Do anything'), {
+        target: { value: 'Words for project' },
+      })
+      await waitFor(() =>
+        expect(localStorage.getItem('harness.composerDrafts.v1')).toContain('Words for project'),
+      )
+      expect(localStorage.getItem('harness.newChatDraftProject')).toBe('/work/project')
+      // Storage is full: the switch to the other project cannot be saved.
+      const setItem = localStorage.setItem.bind(localStorage)
+      const full = vi
+        .spyOn(localStorage, 'setItem')
+        .mockImplementation((key: string, value: string) => {
+          if (key === 'harness.newChatDraftProject')
+            throw new DOMException('full', 'QuotaExceededError')
+          setItem(key, value)
+        })
+      await chooseProject('other')
+      await waitFor(() => expect(composerValue()).toBe(''))
+      view.unmount()
+      full.mockRestore()
+
+      render(<App />)
+      await screen.findByPlaceholderText('Do anything')
+      await waitFor(() => expect(composerProps().projectPath).toBe('/work/project'))
+      await waitFor(() => expect(composerValue()).toBe('Words for project'))
+    })
+
+    it('shows a draft under its own project after a restart', async () => {
+      const view = render(<App />)
+      await screen.findByPlaceholderText('Do anything')
+      await chooseProject('other')
+      fireEvent.change(screen.getByPlaceholderText('Do anything'), {
+        target: { value: 'Words for other' },
+      })
+      view.unmount()
+
+      render(<App />)
+      await screen.findByPlaceholderText('Do anything')
+      await waitFor(() => expect(composerProps().projectPath).toBe('/work/project'))
+      await waitFor(() => expect(composerValue()).toBe(''))
+      await chooseProject('other')
+      await waitFor(() => expect(composerValue()).toBe('Words for other'))
+    })
+
+    it('joins a waiting draft into New chat when no project owns it', async () => {
+      // Saved before it was known which project the live draft belongs to.
+      localStorage.setItem(
+        'harness.composerDrafts.v1',
+        JSON.stringify({
+          'new-chat': { text: 'Live words', attachments: [], resources: [] },
+          'new-chat:/work/project': { text: 'Waiting words', attachments: [], resources: [] },
+        }),
+      )
+      render(<App />)
+      await screen.findByPlaceholderText('Do anything')
+      await waitFor(() => expect(composerValue()).toBe('Live words\n\nWaiting words'))
+      await chooseProject('other')
+      await waitFor(() => expect(composerValue()).toBe(''))
+    })
+
+    it('keeps Creatify of an unsent New chat with its project', async () => {
+      render(<App />)
+      await screen.findByPlaceholderText('Do anything')
+      fireEvent.click(screen.getByRole('button', { name: 'Creatify' }))
+      expect(creatifyPressed()).toBe('true')
+
+      await chooseProject('other')
+      await waitFor(() => expect(creatifyPressed()).toBe('false'))
+      await chooseProject('project')
+      await waitFor(() => expect(creatifyPressed()).toBe('true'))
+    })
+
+    it('gives the draft of a removed project to the project shown next', async () => {
+      const request = transport.request.getMockImplementation()!
+      transport.request.mockImplementation((method: string, params: unknown) => {
+        if (method === 'projects.remove') {
+          serverProjects = serverProjects.filter((project) => project.path !== '/work/project')
+          return Promise.resolve({})
+        }
+        return request(method, params)
+      })
+      render(<App />)
+      fireEvent.change(await screen.findByPlaceholderText('Do anything'), {
+        target: { value: 'Words of a removed project' },
+      })
+      act(() => sidebarProps().onRemoveProject('/work/project'))
+
+      await waitFor(() => expect(composerProps().projectPath).toBe('/work/other'))
+      await waitFor(() => expect(composerValue()).toBe('Words of a removed project'))
+      expect(localStorage.getItem('harness.newChatDraftProject')).toBe('/work/other')
+    })
+
+    it('returns the Creatify choice of a failed start to its own project', async () => {
+      const request = transport.request.getMockImplementation()!
+      let fail!: () => void
+      transport.request.mockImplementation((method: string, params: unknown) =>
+        method === 'thread.start'
+          ? new Promise((_, reject) => {
+              fail = () => reject(new Error('could not start'))
+            })
+          : request(method, params),
+      )
+      render(<App />)
+      await screen.findByPlaceholderText('Do anything')
+      fireEvent.click(screen.getByRole('button', { name: 'Creatify' }))
+      submitTurn('Creatify words')
+      await waitFor(() => expect(rpcCount('thread.start')).toBe(1))
+
+      act(() => sidebarProps().onNewSession('/work/other'))
+      await waitFor(() => expect(composerProps().projectPath).toBe('/work/other'))
+      await act(async () => fail())
+      await screen.findByText('could not start')
+      expect(composerValue()).toBe('')
+      expect(creatifyPressed()).toBe('false')
+
+      act(() => sidebarProps().onNewSession('/work/project'))
+      await waitFor(() => expect(composerValue()).toBe('Creatify words'))
+      expect(creatifyPressed()).toBe('true')
+    })
   })
 
   it('switches the project checkout from the branch shelf before starting a chat', async () => {
@@ -8688,18 +9857,114 @@ describe('new chats', () => {
     expect(transport.request).not.toHaveBeenCalledWith('thread.delete', expect.anything())
   })
 
+  it('keeps a deleted chat hidden through another chat changing, then restores or deletes it', async () => {
+    const nativeTimeout = globalThis.setTimeout
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(
+      (...args: Parameters<typeof setTimeout>) => {
+        if (args[1] === 10_000) args[1] = 1_000
+        return nativeTimeout(...args)
+      },
+    )
+    serverProjects.push(
+      serverProject('/work/another-project', 'Another Project', [
+        { id: 'other-thread', title: 'Other chat' },
+      ]),
+    )
+    const otherWorking = () =>
+      screen.queryAllByRole('button', { name: /^Other chat,.*working/ }).length > 0
+    const shownProject = (path: string) =>
+      sidebarProps().projects.find((project) => project.path === path)!
+
+    await openNewSession()
+    fireEvent.click(screen.getByTitle('/work/another-project'))
+    await waitFor(() => treeChatRow('Other chat'))
+    await chooseChatMenuItem('New session', 'Delete chat')
+    expect(await screen.findByText('Chat deleted')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: chatRowName('New session') })).toBeNull()
+    expect(treeChatRow('Other chat')).toBeTruthy()
+    expect(otherWorking()).toBe(false)
+    const deletedFrom = shownProject('/work/project')
+    expect(deletedFrom.sessions.map(({ id }) => id)).not.toContain('untouched-thread')
+
+    // Another chat starts working while the delete waits for Undo.
+    act(() => startTurn('other-thread', 'other-turn'))
+    await waitFor(() => expect(otherWorking()).toBe(true))
+    expect(screen.queryByRole('button', { name: chatRowName('New session') })).toBeNull()
+    expect(screen.getByText('Chat deleted')).toBeTruthy()
+    // The project holding the deleted chat is left as it was shown.
+    expect(shownProject('/work/project')).toBe(deletedFrom)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(await screen.findByRole('button', { name: chatRowName('New session') })).toBeTruthy()
+    expect(otherWorking()).toBe(true)
+    expect(shownProject('/work/project').sessions.map(({ id }) => id)).toContain('untouched-thread')
+
+    // Deleted again and left alone, it goes when the Undo window ends.
+    await chooseChatMenuItem('New session', 'Delete chat')
+    await screen.findByText('Chat deleted')
+    expect(screen.queryByRole('button', { name: chatRowName('New session') })).toBeNull()
+    await act(async () => new Promise((resolve) => nativeTimeout(resolve, 1_050)))
+    await waitFor(() =>
+      expect(transport.request).toHaveBeenCalledWith('thread.delete', {
+        threadId: 'untouched-thread',
+      }),
+    )
+    expect(screen.queryByRole('button', { name: chatRowName('New session') })).toBeNull()
+    expect(otherWorking()).toBe(true)
+  })
+
   it('saves a queued delete for the next start until Undo', async () => {
+    mockDeleteLocks()
     await openNewSession()
     await chooseChatMenuItem('New session', 'Delete chat')
     await screen.findByText('Chat deleted')
-    expect(JSON.parse(localStorage.getItem(PENDING_CHAT_DELETES_KEY)!)).toEqual([
-      { threadId: 'untouched-thread', checkout: 'keep' },
-    ])
+    expect(savedChatDeletes()).toMatchObject([{ threadId: 'untouched-thread', checkout: 'keep' }])
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
-    expect(localStorage.getItem(PENDING_CHAT_DELETES_KEY)).toBeNull()
+    expect(savedChatDeletes()).toHaveLength(0)
+  })
+
+  it('honors Undo when another renderer finishes loading a saved delete', async () => {
+    mockDeleteLocks()
+    serverProjects[0]!.sessions.push({ id: 'kept-thread', title: 'Kept chat', createdAt: 5 })
+    await openNewSession()
+    await chooseChatMenuItem('New session', 'Delete chat')
+    const undo = await screen.findByRole('button', { name: 'Undo' })
+    const request = transport.request.getMockImplementation()!
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    transport.request.mockImplementation(async (method, params) => {
+      if (method === 'projects.list') await gate
+      return request(method, params)
+    })
+    const second = render(<App />)
+    fireEvent.click(undo)
+    await act(async () => release())
+    await within(second.container).findByRole('button', { name: chatRowName('Kept chat') })
+    expect(rpcCount('thread.delete')).toBe(0)
+    expect(rpcCount('thread.discardWorktree')).toBe(0)
+  })
+
+  it('lets the owning renderer commit once while another renderer is open', async () => {
+    mockDeleteLocks()
+    await openNewSession()
+    await chooseChatMenuItem('New session', 'Delete chat')
+    await screen.findByText('Chat deleted')
+    const second = render(<App />)
+    const row = await within(second.container).findByRole('button', {
+      name: chatRowName('New session'),
+    })
+    fireEvent.click(row)
+    expect(rpcCount('thread.delete')).toBe(0)
+    expect(savedChatDeletes()).toHaveLength(1)
+    act(() => window.dispatchEvent(new Event('pagehide')))
+    await waitFor(() => expect(rpcCount('thread.delete')).toBe(1))
+    expect(savedChatDeletes()).toHaveLength(0)
   })
 
   it('finishes a delete on the next start when the app quit inside the undo window', async () => {
+    mockDeleteLocks()
     serverProjects[0]!.sessions.push({ id: 'kept-thread', title: 'Kept chat', createdAt: 5 })
     await openNewSession()
     const request = transport.request.getMockImplementation()!
@@ -8716,7 +9981,7 @@ describe('new chats', () => {
     render(<App />)
 
     await screen.findByRole('button', { name: chatRowName('Kept chat') })
-    await waitFor(() => expect(localStorage.getItem(PENDING_CHAT_DELETES_KEY)).toBeNull())
+    await waitFor(() => expect(savedChatDeletes()).toHaveLength(0))
     expect(transport.request.mock.calls.filter(([method]) => method === 'thread.delete')).toEqual([
       ['thread.delete', { threadId: 'untouched-thread' }],
     ])
@@ -8735,7 +10000,7 @@ describe('new chats', () => {
     )
     render(<App />)
     await screen.findByRole('button', { name: chatRowName('New session') })
-    await waitFor(() => expect(localStorage.getItem(PENDING_CHAT_DELETES_KEY)).toBeNull())
+    await waitFor(() => expect(savedChatDeletes()).toHaveLength(0))
     expect(rpcCount('thread.delete')).toBe(0)
   })
 
@@ -8775,7 +10040,7 @@ describe('new chats', () => {
     render(<App />)
     expect((await screen.findByRole('alert')).textContent).toBe('The chat is still starting.')
     expect(await screen.findByRole('button', { name: chatRowName('New session') })).toBeTruthy()
-    expect(localStorage.getItem(PENDING_CHAT_DELETES_KEY)).toBeNull()
+    expect(savedChatDeletes()).toHaveLength(0)
   })
 
   it('keeps a delete whose request fails for the next start', async () => {
@@ -8796,9 +10061,79 @@ describe('new chats', () => {
     await chooseChatMenuItem('New session', 'Delete chat')
     expect((await screen.findByRole('alert')).textContent).toBe('The chat is still starting.')
     expect(await screen.findByRole('button', { name: chatRowName('New session') })).toBeTruthy()
-    expect(JSON.parse(localStorage.getItem(PENDING_CHAT_DELETES_KEY)!)).toEqual([
-      { threadId: 'untouched-thread', checkout: 'keep' },
-    ])
+    expect(savedChatDeletes()).toMatchObject([{ threadId: 'untouched-thread', checkout: 'keep' }])
+  })
+
+  it.each(['select', 'send', 'undo', 'delete again'])(
+    'forgets a failed delete after %s and leaves it forgotten on restart',
+    async (activity) => {
+      mockDeleteLocks()
+      serverProjects[0]!.sessions.push({ id: 'sibling', title: 'Sibling chat', createdAt: 5 })
+      await openNewSession()
+      const send = composerProps().onSend
+      const request = transport.request.getMockImplementation()!
+      let fail = true
+      transport.request.mockImplementation((method, params) => {
+        if (method === 'thread.delete' && fail) {
+          fail = false
+          return Promise.reject(new Error('Connection closed.'))
+        }
+        return request(method, params)
+      })
+      await chooseChatMenuItem('New session', 'Delete chat')
+      await screen.findByText('Chat deleted')
+      act(() => window.dispatchEvent(new Event('pagehide')))
+      expect((await screen.findByRole('alert')).textContent).toBe('Connection closed.')
+      const row = await screen.findByRole('button', { name: chatRowName('New session') })
+      expect(savedChatDeletes()).toHaveLength(1)
+
+      if (activity === 'select') fireEvent.click(row)
+      else if (activity === 'send') {
+        act(() => send('Keep working', []))
+        await waitFor(() => expect(rpcCount('thread.sendTurn')).toBe(1))
+      } else {
+        await chooseChatMenuItem('New session', 'Delete chat')
+        const undo = await screen.findByRole('button', { name: 'Undo' })
+        if (activity === 'undo') fireEvent.click(undo)
+        else act(() => window.dispatchEvent(new Event('pagehide')))
+      }
+      await waitFor(() => expect(savedChatDeletes()).toHaveLength(0))
+      cleanup()
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('Sibling chat') })
+      if (activity !== 'delete again')
+        expect(sidebarProps().projects[0]?.sessions.map((session) => session.id)).toContain(
+          'untouched-thread',
+        )
+      expect(rpcCount('thread.delete')).toBe(activity === 'delete again' ? 2 : 1)
+    },
+  )
+
+  it('recovers unlocked deletes when the Web Lock request fails', async () => {
+    vi.spyOn(navigator, 'locks', 'get').mockReturnValue({
+      request: vi.fn().mockRejectedValue(new DOMException('Denied', 'SecurityError')),
+      query: async () => ({}),
+    })
+    serverProjects[0]!.sessions.push({ id: 'kept-thread', title: 'Kept chat', createdAt: 5 })
+    localStorage.setItem(
+      PENDING_CHAT_DELETES_KEY,
+      JSON.stringify([{ threadId: 'untouched-thread', checkout: 'keep' }]),
+    )
+    localStorage.setItem(
+      `${PENDING_CHAT_DELETES_KEY}:owned`,
+      JSON.stringify([
+        {
+          jobId: 'owned',
+          owner: 'tastecode:delete-owner:owned',
+          threadId: 'kept-thread',
+          checkout: 'keep',
+        },
+      ]),
+    )
+    render(<App />)
+    await waitFor(() => expect(rpcCount('thread.delete')).toBe(1))
+    await screen.findByRole('button', { name: chatRowName('Kept chat') })
+    expect(savedChatDeletes()).toMatchObject([{ threadId: 'kept-thread' }])
   })
 
   it('retries a delete the closed connection failed once on the next start', async () => {
@@ -8814,16 +10149,14 @@ describe('new chats', () => {
 
     cleanup()
     await waitFor(() => expect(rpcCount('thread.delete')).toBe(1))
-    expect(JSON.parse(localStorage.getItem(PENDING_CHAT_DELETES_KEY)!)).toEqual([
-      { threadId: 'untouched-thread', checkout: 'keep' },
-    ])
+    expect(savedChatDeletes()).toMatchObject([{ threadId: 'untouched-thread', checkout: 'keep' }])
 
     transport.request.mockClear()
     render(<App />)
     expect((await screen.findByRole('alert')).textContent).toBe('Connection closed.')
     expect(await screen.findByRole('button', { name: chatRowName('New session') })).toBeTruthy()
     expect(rpcCount('thread.delete')).toBe(1)
-    expect(localStorage.getItem(PENDING_CHAT_DELETES_KEY)).toBeNull()
+    expect(savedChatDeletes()).toHaveLength(0)
   })
 
   describe('a chat list that lands while a delete is on its way', () => {
@@ -8871,7 +10204,7 @@ describe('new chats', () => {
     it('keeps the chat out once the delete commits', async () => {
       const reply = await deleteWithListInFlight()
       await act(async () => reply.resolve())
-      await waitFor(() => expect(localStorage.getItem(PENDING_CHAT_DELETES_KEY)).toBeNull())
+      await waitFor(() => expect(savedChatDeletes()).toHaveLength(0))
       const lists = rpcCount('projects.list')
       act(() => transport.listeners.get('providerHistory.changed')?.({ threadIds: [] }))
       await waitFor(() => expect(rpcCount('projects.list')).toBeGreaterThan(lists))
@@ -9580,6 +10913,103 @@ describe('new chats', () => {
     })
   })
 
+  describe('Undo during a project-wide delete', () => {
+    /** Unsaved-work checks answered by the test, by chat. */
+    function holdChecks(...held: string[]) {
+      const request = transport.request.getMockImplementation()!
+      const answer = new Map<string, () => void>()
+      transport.request.mockImplementation((method, params) => {
+        if (method !== 'thread.unsavedWork') return request(method, params)
+        const { threadId } = methods[method].params.parse(params)
+        if (!held.includes(threadId)) return request(method, params)
+        return new Promise((resolve) =>
+          answer.set(threadId, () => resolve({ isolated: false, uncommitted: false })),
+        )
+      })
+      return answer
+    }
+    /** Runs the ten-second Undo window in one. */
+    function shortUndoWindow() {
+      const nativeTimeout = globalThis.setTimeout
+      vi.spyOn(globalThis, 'setTimeout').mockImplementation(
+        (...args: Parameters<typeof setTimeout>) => {
+          if (args[1] === 10_000) args[1] = 1_000
+          return nativeTimeout(...args)
+        },
+      )
+      return () => act(async () => new Promise((resolve) => nativeTimeout(resolve, 1_050)))
+    }
+    const chat = (id: string, title: string) => ({ id, title, running: false })
+    const deleted = () =>
+      transport.request.mock.calls
+        .filter(([method]) => method === 'thread.delete')
+        .map(([, params]) => (params as { threadId: string }).threadId)
+
+    beforeEach(() => {
+      serverProjects = [
+        serverProject('/work/project', 'project', [
+          chat('x', 'X chat'),
+          chat('y', 'Y chat'),
+          chat('z', 'Z chat'),
+        ]),
+      ]
+    })
+
+    it('keeps the chats that were still being checked', async () => {
+      const afterUndoWindow = shortUndoWindow()
+      const answer = holdChecks('y')
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('X chat') })
+
+      act(() => sidebarProps().onArchiveProject(['x', 'y', 'z']))
+      fireEvent.click(await screen.findByRole('button', { name: 'Undo' }))
+      expect(await screen.findByRole('button', { name: chatRowName('X chat') })).toBeTruthy()
+      await act(async () => answer.get('y')!())
+      await afterUndoWindow()
+
+      expect(screen.queryByText('Chat deleted')).toBeNull()
+      expect(sessionTitles()).toEqual(['X chat', 'Y chat', 'Z chat'])
+      expect(deleted()).toEqual([])
+      expect(rpcCount('thread.unsavedWork')).toBe(2)
+    })
+
+    it('deletes every chat when Undo is not pressed', async () => {
+      const afterUndoWindow = shortUndoWindow()
+      const answer = holdChecks('y')
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('X chat') })
+
+      act(() => sidebarProps().onArchiveProject(['x', 'y', 'z']))
+      await screen.findByRole('button', { name: 'Undo' })
+      await act(async () => answer.get('y')!())
+      await waitFor(() => expect(sessionTitles()).toEqual([]))
+      await afterUndoWindow()
+
+      await waitFor(() => expect(deleted().sort()).toEqual(['x', 'y', 'z']))
+    })
+
+    it('leaves a later, separate delete alone', async () => {
+      const afterUndoWindow = shortUndoWindow()
+      const answer = holdChecks('y', 'z')
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('X chat') })
+
+      // A project-wide delete of one chat is undone; the chat deleted on its own meanwhile
+      // was not part of it and still goes.
+      act(() => sidebarProps().onArchiveProject(['x', 'y']))
+      await screen.findByRole('button', { name: 'Undo' })
+      act(() => sidebarProps().onDeleteSession('z'))
+      fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+      await act(async () => answer.get('z')!())
+      await act(async () => answer.get('y')!())
+      await waitFor(() => expect(sessionTitles()).toEqual(['X chat', 'Y chat']))
+      await afterUndoWindow()
+
+      await waitFor(() => expect(deleted()).toEqual(['z']))
+      expect(sessionTitles()).toEqual(['X chat', 'Y chat'])
+    })
+  })
+
   it('persists chat pinning from the sidebar menu', async () => {
     serverProjects = [
       {
@@ -9676,6 +11106,123 @@ describe('new chats', () => {
       }
     },
   )
+
+  describe('a chat list read before a rename or pin', () => {
+    /** Lists and saves the test answers itself. A list answers with what the server had when asked. */
+    function holdReplies() {
+      const request = transport.request.getMockImplementation()!
+      const hold = { lists: false }
+      const lists: Array<() => void> = []
+      const saves: Array<{ method: string; answer: () => void; refuse: () => void }> = []
+      transport.request.mockImplementation((method, params) => {
+        if (method === 'projects.list' && hold.lists) {
+          const listed = { projects: contractValidServerProjects() }
+          return new Promise((resolve) => lists.push(() => resolve(listed)))
+        }
+        if (method === 'thread.rename' || method === 'thread.pin') {
+          return new Promise((resolve, reject) =>
+            saves.push({
+              method,
+              answer: () => {
+                const edit = params as { threadId: string; title?: string; pinned?: boolean }
+                for (const session of serverProjects[0]!.sessions) {
+                  if (session.id !== edit.threadId) continue
+                  if (edit.title !== undefined) session.title = edit.title
+                  if (edit.pinned !== undefined) session.pinned = edit.pinned
+                }
+                resolve({})
+              },
+              refuse: () => reject(new Error('Save was refused')),
+            }),
+          )
+        }
+        return request(method, params)
+      })
+      return { hold, lists, saves }
+    }
+    const rows = () =>
+      sidebarProps()
+        .projects.flatMap((project) => project.sessions)
+        .map(({ id, title, pinned }) => `${id}: ${title}${pinned ? ' (pinned)' : ''}`)
+    const askForList = async () => {
+      const listed = rpcCount('projects.list')
+      act(() => transport.listeners.get('providerHistory.changed')?.({ threadIds: [] }))
+      await waitFor(() => expect(rpcCount('projects.list')).toBe(listed + 1))
+    }
+    const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+
+    beforeEach(() => {
+      serverProjects = [
+        serverProject('/work/project', 'project', [
+          { id: 'x', title: 'Old title' },
+          { id: 'y', title: 'Other chat' },
+        ]),
+      ]
+    })
+
+    it('keeps the new title and pin when it arrives while they are being saved', async () => {
+      const { hold, lists, saves } = holdReplies()
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('Old title') })
+      hold.lists = true
+      await askForList()
+      hold.lists = false
+
+      act(() => sidebarProps().onRenameSession('x', 'New title'))
+      act(() => sidebarProps().onToggleSessionPin?.('y'))
+      expect(rows()).toEqual(['x: New title', 'y: Other chat (pinned)'])
+      await act(async () => lists[0]!())
+      await settle()
+      expect(rows()).toEqual(['x: New title', 'y: Other chat (pinned)'])
+
+      // Saved: the server's own list says the same from here on.
+      await act(async () => saves.forEach((save) => save.answer()))
+      await askForList()
+      await settle()
+      expect(rows()).toEqual(['x: New title', 'y: Other chat (pinned)'])
+      // With nothing being saved any more, a change made elsewhere shows.
+      serverProjects[0]!.sessions[0]!.title = 'Renamed elsewhere'
+      serverProjects[0]!.sessions[1]!.pinned = false
+      await askForList()
+      await waitFor(() => expect(rows()).toEqual(['x: Renamed elsewhere', 'y: Other chat']))
+    })
+
+    it('goes back to the saved title and pin only when the save is refused', async () => {
+      const { hold, lists, saves } = holdReplies()
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('Old title') })
+      hold.lists = true
+      await askForList()
+      hold.lists = false
+
+      act(() => sidebarProps().onRenameSession('x', 'New title'))
+      act(() => sidebarProps().onToggleSessionPin?.('y'))
+      await act(async () => lists[0]!())
+      await settle()
+      expect(rows()).toEqual(['x: New title', 'y: Other chat (pinned)'])
+
+      await act(async () => saves.forEach((save) => save.refuse()))
+      await waitFor(() => expect(rows()).toEqual(['x: Old title', 'y: Other chat']))
+      expect(await screen.findAllByText('Save was refused')).not.toHaveLength(0)
+    })
+
+    it('does not replace a newer list that arrived first', async () => {
+      const { hold, lists } = holdReplies()
+      render(<App />)
+      await screen.findByRole('button', { name: chatRowName('Old title') })
+      hold.lists = true
+      await askForList()
+      hold.lists = false
+      // Another client renames the chat; the list asked for afterwards arrives first.
+      serverProjects[0]!.sessions[0]!.title = 'Renamed elsewhere'
+      await askForList()
+      await waitFor(() => expect(rows()).toEqual(['x: Renamed elsewhere', 'y: Other chat']))
+
+      await act(async () => lists[0]!())
+      await settle()
+      expect(rows()).toEqual(['x: Renamed elsewhere', 'y: Other chat'])
+    })
+  })
 
   it('shows changed files before restoring and offers undo afterwards', async () => {
     serverProjects = [
@@ -10004,9 +11551,10 @@ describe('new chats', () => {
     const saved = new Map([
       ['harness.theme', 'dark'],
       ['harness.font', 'system'],
+      ['harness.codeFont', 'geist-mono'],
+      ['harness.fontSize', '14.5'],
       ['harness.accent', 'ocean'],
       ['harness.backdrop', 'slate'],
-      ['harness.sidebarGlass2', '42'],
       ['harness.macosFontSmoothing', 'false'],
       ['harness.terminal.open', 'false'],
       ['harness.terminal.height', '320'],
@@ -10025,6 +11573,38 @@ describe('new chats', () => {
       ([key, value]) => saved.get(String(key)) === String(value),
     )
     expect(redundantWrites).toEqual([])
+  })
+
+  it('keeps saved panel sizes when a smaller window clamps them at startup', () => {
+    const { innerHeight, innerWidth } = window
+    vi.useFakeTimers()
+    try {
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 500 })
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 800 })
+      localStorage.setItem('harness.terminal.height', '700')
+      localStorage.setItem('harness.workspacePanel.width', '900')
+      const setItem = vi.spyOn(localStorage, 'setItem')
+
+      render(
+        <StrictMode>
+          <App />
+        </StrictMode>,
+      )
+      act(() => vi.advanceTimersByTime(120))
+      window.dispatchEvent(new Event('pagehide'))
+
+      expect(
+        setItem.mock.calls.filter(
+          ([key]) => key === 'harness.terminal.height' || key === 'harness.workspacePanel.width',
+        ),
+      ).toEqual([])
+      expect(localStorage.getItem('harness.terminal.height')).toBe('700')
+      expect(localStorage.getItem('harness.workspacePanel.width')).toBe('900')
+    } finally {
+      vi.useRealTimers()
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: innerHeight })
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: innerWidth })
+    }
   })
 
   it('persists a missing default once under StrictMode', () => {
@@ -10174,8 +11754,6 @@ describe('new chats', () => {
     localStorage.setItem('harness.accent.dark', 'ocean')
     localStorage.setItem('harness.backdrop.light', '#FFFFFF')
     localStorage.setItem('harness.backdrop.dark', '#111111')
-    localStorage.setItem('harness.sidebarGlass2.light', '0')
-    localStorage.setItem('harness.sidebarGlass2.dark', '50')
     const first = render(<App />)
     openSettings()
     fireEvent.click(await screen.findByRole('button', { name: 'Appearance' }))
@@ -10186,12 +11764,10 @@ describe('new chats', () => {
     expect(document.documentElement.dataset.font).toBe('system')
     expect(document.documentElement.dataset.accent).toBe('forest')
     expect(document.documentElement.style.getPropertyValue('--custom-backdrop')).toBe('#FFFFFF')
-    expect(document.documentElement.dataset.glass).toBe('off')
     fireEvent.click(screen.getByRole('radio', { name: 'Dark' }))
     expect(document.documentElement.dataset.font).toBe('inter')
     expect(document.documentElement.dataset.accent).toBe('ocean')
     expect(document.documentElement.style.getPropertyValue('--custom-backdrop')).toBe('#111111')
-    expect(document.documentElement.style.getPropertyValue('--rail-glass')).toBe('0.5')
     first.unmount()
     render(<App />)
     expect(document.documentElement.dataset.font).toBe('inter')
@@ -10200,7 +11776,6 @@ describe('new chats', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Light' }))
     expect(document.documentElement.dataset.font).toBe('system')
     expect(document.documentElement.dataset.accent).toBe('forest')
-    expect(document.documentElement.dataset.glass).toBe('off')
   })
 
   it('persists the selected interface font', async () => {
@@ -10230,6 +11805,51 @@ describe('new chats', () => {
     render(<App />)
 
     expect(document.documentElement.dataset.font).toBe('inter')
+  })
+
+  it('persists and applies a custom pixel font size', async () => {
+    const first = render(<App />)
+    openSettings()
+    fireEvent.click(await screen.findByRole('button', { name: 'Appearance' }))
+    const input = screen.getByRole('textbox', { name: 'Font size in pixels' }) as HTMLInputElement
+    expect(input.value).toBe('14.5')
+    fireEvent.change(input, { target: { value: '16' } })
+
+    await waitFor(() => {
+      expect(localStorage.getItem('harness.fontSize')).toBe('16')
+      expect(document.documentElement.dataset.fontSize).toBe('custom')
+      expect(document.documentElement.style.getPropertyValue('--font-size-scale')).toBe(
+        String(16 / 14.5),
+      )
+    })
+
+    first.unmount()
+    render(<App />)
+
+    expect(document.documentElement.dataset.fontSize).toBe('custom')
+    expect(document.documentElement.style.getPropertyValue('--font-size-scale')).toBe(
+      String(16 / 14.5),
+    )
+  })
+
+  it('persists and applies the selected code font', async () => {
+    const first = render(<App />)
+    openSettings()
+    fireEvent.click(await screen.findByRole('button', { name: 'Appearance' }))
+    const selector = screen.getByRole('combobox', { name: 'Code font' })
+    expect(selector.textContent).toContain('Geist Mono')
+    fireEvent.click(selector)
+    fireEvent.click(screen.getByRole('option', { name: 'System monospace' }))
+
+    await waitFor(() => {
+      expect(localStorage.getItem('harness.codeFont')).toBe('system-mono')
+      expect(document.documentElement.dataset.codeFont).toBe('system-mono')
+    })
+
+    first.unmount()
+    render(<App />)
+
+    expect(document.documentElement.dataset.codeFont).toBe('system-mono')
   })
 
   it('loads, applies, and persists an installed interface font', async () => {
@@ -10805,8 +12425,9 @@ describe('new chats', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: 'Choose project' }))
-    // Both projects, then the entry that adds one.
-    expect(screen.getAllByRole('menuitem')).toHaveLength(3)
+    // Both projects, the choice of none, and the entry that adds one.
+    expect(screen.getAllByRole('menuitem')).toHaveLength(4)
+    expect(screen.getByRole('menuitem', { name: /No project/ })).toBeTruthy()
     expect(screen.getByRole('menuitem', { name: 'New project' })).toBeTruthy()
     fireEvent.click(screen.getByRole('menuitem', { name: /Another Project/ }))
 
@@ -10816,6 +12437,97 @@ describe('new chats', () => {
     expect(screen.getByRole('button', { name: 'Choose project' }).textContent).toContain(
       'Another Project',
     )
+  })
+
+  it('starts a chat without a project in a folder of its own', async () => {
+    serverProjects = [
+      { path: '/work/project', name: 'TasteCode', pinned: false, createdAt: 0, sessions: [] },
+    ]
+    const folder = {
+      path: '/home/me/.tastecode/threads/2026-11-01-amber-heron',
+      name: '2026-11-01-amber-heron',
+      pinned: false,
+      createdAt: 2,
+      chat: true as const,
+    }
+    const request = transport.request.getMockImplementation()!
+    transport.request.mockImplementation(async (method, params) => {
+      if (method !== 'projects.createChatFolder') return request(method, params)
+      serverProjects = [...serverProjects, { ...folder, sessions: [] }]
+      return folder
+    })
+
+    render(<App />)
+    expect((await screen.findByRole('heading')).textContent).toContain(
+      'What should we build in TasteCode?',
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Choose project' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /No project/ }))
+
+    expect(screen.getByRole('heading').textContent).toBe('What should we build?')
+    expect(screen.getByRole('button', { name: 'Choose project' }).textContent).toContain(
+      'No project',
+    )
+    expect(screen.queryByRole('button', { name: 'Workspace mode' })).toBeNull()
+    expect(rpcCount('projects.createChatFolder')).toBe(0)
+
+    submitTurn('Plan a weekend in Lisbon')
+    await waitFor(() => expect(rpcCount('thread.start')).toBe(1))
+    expect(rpcCount('projects.createChatFolder')).toBe(1)
+    const start = transport.request.mock.calls.find(([method]) => method === 'thread.start')
+    expect(start?.[1]).toMatchObject({ workspacePath: folder.path })
+    expect(start?.[1]).not.toHaveProperty('isolate')
+    // The chat is listed under Chats; its folder is not offered as a project.
+    expect(await screen.findByText('Chats')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
+    expect(screen.getByRole('heading').textContent).toBe('What should we build?')
+    fireEvent.click(screen.getByRole('button', { name: 'Choose project' }))
+    expect(
+      screen.getAllByRole('menuitem').map((item) => item.textContent?.includes('amber-heron')),
+    ).not.toContain(true)
+  })
+
+  it('gives the chat after a deleted chat without a project a folder of its own', async () => {
+    const old = {
+      path: '/home/me/.tastecode/threads/2026-10-30-quiet-otter',
+      name: '2026-10-30-quiet-otter',
+      pinned: false,
+      createdAt: 1,
+      chat: true as const,
+    }
+    const folder = {
+      path: '/home/me/.tastecode/threads/2026-11-01-amber-heron',
+      name: '2026-11-01-amber-heron',
+      pinned: false,
+      createdAt: 2,
+      chat: true as const,
+    }
+    serverProjects = [
+      { path: '/work/project', name: 'TasteCode', pinned: false, createdAt: 0, sessions: [] },
+      {
+        ...old,
+        sessions: [{ id: 'standalone', title: 'Lisbon trip', provider: 'codex', createdAt: 3 }],
+      },
+    ]
+    const request = transport.request.getMockImplementation()!
+    transport.request.mockImplementation(async (method, params) => {
+      if (method !== 'projects.createChatFolder') return request(method, params)
+      serverProjects = [...serverProjects, { ...folder, sessions: [] }]
+      return folder
+    })
+
+    render(<App />)
+    fireEvent.click(await waitFor(() => treeChatRow('Lisbon trip')))
+    await waitFor(() => expect(composerProps().threadId).toBe('standalone'))
+    await chooseChatMenuItem('Lisbon trip', 'Delete chat')
+    await screen.findByText('Chat deleted')
+    await waitFor(() => expect(composerProps().threadId).toBeUndefined())
+
+    submitTurn('Plan the next trip')
+    await waitFor(() => expect(rpcCount('thread.start')).toBe(1))
+    expect(rpcCount('projects.createChatFolder')).toBe(1)
+    const start = transport.request.mock.calls.find(([method]) => method === 'thread.start')
+    expect(start?.[1]).toMatchObject({ workspacePath: folder.path })
   })
 
   it('toggles an empty project without leaving the current new chat', async () => {
@@ -11038,8 +12750,6 @@ describe('new chats', () => {
           name: 'GPT-5.6 Mini',
         }),
       )
-      // A model with effort levels keeps its panel open for them.
-      fireEvent.click(model)
       fireEvent.click(within(defaults).getByRole('button', { name: /^Codex default access: / }))
       fireEvent.click(
         within(screen.getByRole('menu', { name: 'Codex default access' })).getByRole(
@@ -11054,6 +12764,7 @@ describe('new chats', () => {
       await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull())
 
       send('Use the new defaults')
+      // No effort pinned: the current one carries over instead of the model's own default.
       await waitFor(() =>
         expect(transport.request).toHaveBeenCalledWith(
           'thread.start',
@@ -11061,8 +12772,25 @@ describe('new chats', () => {
             provider: 'codex',
             approval: 'ask',
             model: 'gpt-5.6-mini',
-            effort: 'low',
+            effort: 'medium',
           }),
+        ),
+      )
+    })
+
+    it('starts a new chat on the last used model at the pinned effort, or the nearest it offers', async () => {
+      localStorage.setItem('harness.providerDefaults', JSON.stringify({ codex: { effort: 'max' } }))
+      render(<App />)
+      await waitForCatalog()
+
+      const actions = document.querySelector<HTMLElement>('.rail__actions')!
+      fireEvent.click(within(actions).getByRole('button', { name: 'New chat' }))
+      send('Use the pinned effort')
+
+      await waitFor(() =>
+        expect(transport.request).toHaveBeenCalledWith(
+          'thread.start',
+          expect.objectContaining({ provider: 'codex', model: 'gpt-6.1-sol', effort: 'high' }),
         ),
       )
     })
@@ -11204,9 +12932,9 @@ describe('new chats', () => {
           expect(
             screen.getByRole('button', { name: fast ? 'Disable fast mode' : 'Enable fast mode' }),
           ).toBeTruthy()
-          expect(screen.getByRole('button', { name: 'Design' }).getAttribute('aria-pressed')).toBe(
-            String(fast),
-          )
+          expect(
+            screen.getByRole('button', { name: 'Creatify' }).getAttribute('aria-pressed'),
+          ).toBe(String(fast))
           expect(screen.getByRole('button', { name: 'Permissions' }).textContent).toContain(
             fast ? 'Auto' : 'Ask first',
           )
@@ -11221,7 +12949,7 @@ describe('new chats', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Use GPT-5.6 Mini through Codex' }))
       fireEvent.keyDown(screen.getByRole('slider', { name: 'Reasoning effort' }), { key: 'End' })
       fireEvent.click(screen.getByRole('button', { name: 'Enable fast mode' }))
-      fireEvent.click(screen.getByRole('button', { name: 'Design' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Creatify' }))
       fireEvent.click(screen.getByRole('button', { name: 'Permissions' }))
       fireEvent.click(screen.getByRole('menuitem', { name: /Auto-approve/ }))
       await expectSetup(sameModel ? '5.6 Sol' : '5.6 Mini', 'High', true)
@@ -11246,28 +12974,7 @@ describe('new chats', () => {
       await expectSetup(sameModel ? '5.6 Sol' : '5.6 Mini', 'High', true)
       fireEvent.click(screen.getByRole('button', { name: /^Chat A,/ }))
       await expectSetup('5.6 Sol', 'Low', false)
-      emitThreadEvent('chat-b', {
-        type: 'item.completed',
-        item: {
-          id: 'design-done',
-          turnId: 'design-turn',
-          type: 'message',
-          role: 'assistant',
-          status: 'completed',
-          text: 'Website built. Checks passed.',
-          createdAt: 3,
-        },
-      })
-      expect(screen.getByRole('button', { name: 'Design' }).getAttribute('aria-pressed')).toBe(
-        'false',
-      )
-      fireEvent.click(screen.getByRole('button', { name: /^Chat B,/ }))
-      expect(screen.getByRole('button', { name: 'Design' }).getAttribute('aria-pressed')).toBe(
-        'false',
-      )
-      expect(JSON.parse(localStorage.getItem('harness.modelByThread:chat-b')!).designMode).toBe(
-        false,
-      )
+      expect(JSON.parse(localStorage.getItem('harness.modelByThread:chat-b')!).creatify).toBe(true)
     },
   )
 
@@ -11592,7 +13299,7 @@ describe('new chats', () => {
     await waitFor(() => expect(finishStart).toBeTypeOf('function'))
     fireEvent.click(screen.getByRole('button', { name: 'Model and reasoning' }))
     fireEvent.keyDown(screen.getByRole('slider', { name: 'Reasoning effort' }), { key: 'End' })
-    fireEvent.click(screen.getByRole('button', { name: 'Design' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Creatify' }))
     fireEvent.click(screen.getByRole('button', { name: 'Permissions' }))
     fireEvent.click(screen.getByRole('menuitem', { name: /Ask first/ }))
     expect(screen.getByRole('button', { name: 'Permissions' }).textContent).toContain('Ask first')
@@ -11602,7 +13309,7 @@ describe('new chats', () => {
       expect(JSON.parse(localStorage.getItem('harness.modelByThread:thread-1') ?? 'null')).toEqual({
         modelKey: 'codex:gpt-6.1-sol',
         effort: 'high',
-        designMode: true,
+        creatify: true,
       }),
     )
     expect(
@@ -11620,7 +13327,9 @@ describe('new chats', () => {
         'Effort: High',
       ),
     )
-    expect(screen.getByRole('button', { name: 'Design' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: 'Creatify' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    )
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Permissions' }).textContent).toContain(
         'Ask first',
@@ -12050,7 +13759,63 @@ describe('sidebar chat ordering', () => {
     })
   })
 
-  it('drops a chat exactly where it was dropped beside an unread chat', async () => {
+  it('keeps the chat order a second window saved for another project', async () => {
+    serverProjects = [
+      serverProject('/work/p', 'P', [
+        { id: 'p1', title: 'P one' },
+        { id: 'p2', title: 'P two' },
+      ]),
+      serverProject('/work/q', 'Q', [
+        { id: 'q1', title: 'Q one' },
+        { id: 'q2', title: 'Q two' },
+      ]),
+    ]
+    const saved = () =>
+      SessionOrderSchema.parse(
+        JSON.parse(localStorage.getItem('harness.sessionOrder.dragged') ?? '{}'),
+      )
+    const drop = async (view: HTMLElement, project: string, source: string, target: string) => {
+      // Only the project in front starts unfolded.
+      await within(view).findByRole('button', { name: chatRowName('P one') })
+      if (!within(view).queryByRole('button', { name: chatRowName(source) }))
+        fireEvent.click(within(view).getByRole('button', { name: project }))
+      const row = async (title: string) =>
+        (await within(view).findByRole('button', { name: chatRowName(title) })).closest('li')!
+      dragRow(await row(source), await row(target), 'before')
+    }
+    const listed = () =>
+      sidebarProps().projects.map((project) => project.sessions.map(({ id }) => id))
+
+    // Two windows of one app share the saved order and nothing else.
+    const first = render(<App />)
+    const second = render(<App />)
+    await drop(first.container, 'P', 'P two', 'P one')
+    await waitFor(() => expect(saved()).toEqual({ '/work/p': ['p2', 'p1'] }))
+    await drop(second.container, 'Q', 'Q two', 'Q one')
+
+    await waitFor(() =>
+      expect(saved()).toEqual({ '/work/p': ['p2', 'p1'], '/work/q': ['q2', 'q1'] }),
+    )
+    // A status change keeps the order and writes nothing.
+    emitThreadEvent('q1', {
+      type: 'turn.started',
+      turn: { id: 'turn-q', threadId: 'q1', status: 'running', createdAt: 1 },
+    })
+    expect(saved()).toEqual({ '/work/p': ['p2', 'p1'], '/work/q': ['q2', 'q1'] })
+
+    // A window opened later lists both projects as they were arranged.
+    cleanup()
+    shellRenders.sidebar.mockClear()
+    const later = render(<App />)
+    await within(later.container).findByRole('button', { name: chatRowName('P two') })
+    expect(listed()).toEqual([
+      ['p2', 'p1'],
+      ['q2', 'q1'],
+    ])
+    expect(saved()).toEqual({ '/work/p': ['p2', 'p1'], '/work/q': ['q2', 'q1'] })
+  })
+
+  it('drops a chat exactly where it was dropped beside a done chat', async () => {
     serverProjects = [
       serverProject('/work/project', 'project', [
         { id: 'thread-b', title: 'B chat' },
@@ -12062,16 +13827,16 @@ describe('sidebar chat ordering', () => {
     render(<App />)
 
     await screen.findByRole('button', { name: /^C chat,/ })
-    // The unread chat keeps its place in the tree; the band lists it again.
-    expect(sessionTitles()).toEqual(['B chat', 'C chat', 'A chat'])
-    dropChatRow('B chat', 'A chat', 'after')
+    // The done chat leads the tree.
+    expect(sessionTitles()).toEqual(['A chat', 'B chat', 'C chat'])
+    dropChatRow('C chat', 'A chat', 'after')
 
-    expect(sessionTitles()).toEqual(['C chat', 'A chat', 'B chat'])
+    expect(sessionTitles()).toEqual(['A chat', 'C chat', 'B chat'])
     await waitFor(() => {
       const order = SessionOrderSchema.parse(
         JSON.parse(localStorage.getItem('harness.sessionOrder.dragged') ?? '{}'),
       )
-      expect(order['/work/project']).toEqual(['thread-c', 'thread-a', 'thread-b'])
+      expect(order['/work/project']).toEqual(['thread-a', 'thread-c', 'thread-b'])
     })
   })
 
@@ -12095,14 +13860,16 @@ describe('sidebar chat ordering', () => {
     await screen.findByRole('button', { name: /^One pinned,/ })
     act(() => sidebarProps().onSelectSession('one-a'))
     await waitFor(() => expect(sidebarProps().activeSessionId).toBe('one-a'))
-    // The tree reads: Pinned (One pinned), Two (Two A), One (One A, One B, One unread). The
-    // band's second listing of One unread is not a stop.
+    // The tree reads: Pinned (One pinned), Two (Two A), One (One unread, One A, One B).
     await step('ArrowDown', 'one-b')
-    await step('ArrowDown', 'one-unread')
     await step('ArrowDown', 'one-pinned')
     await step('ArrowDown', 'two-a')
-    await step('ArrowUp', 'one-pinned')
-    await step('ArrowUp', 'one-unread')
+    // Opened and read, the done chat keeps its place until another chat opens,
+    // so the next step is the chat below it, not the top of the rail.
+    await step('ArrowDown', 'one-unread')
+    await step('ArrowDown', 'one-a')
+    // Left behind, it is read and goes with the read chats, after One B.
+    await step('ArrowUp', 'two-a')
   })
 
   it('moves to the previous and next chat in the order the inbox shows', async () => {
@@ -12140,6 +13907,41 @@ describe('sidebar chat ordering', () => {
     await step('ArrowDown', 'oldest')
     await step('ArrowDown', 'settled')
     await step('ArrowUp', 'oldest')
+  })
+
+  it('moves to the next chat in the order the rail shows while a Stop is on its way', async () => {
+    serverProjects = [
+      serverProject('/work/one', 'One', [
+        { id: 'x', title: 'X chat' },
+        { id: 'y', title: 'Y chat' },
+        { id: 'z', title: 'Z chat' },
+      ]),
+    ]
+    const request = transport.request.getMockImplementation()!
+    transport.request.mockImplementation((method: string, params: unknown) =>
+      method === 'thread.interrupt' ? new Promise(() => {}) : request(method, params),
+    )
+    const step = async (key: 'ArrowDown' | 'ArrowUp', expected: string) => {
+      fireEvent.keyDown(window, { key, metaKey: true, altKey: true })
+      await waitFor(() => expect(sidebarProps().activeSessionId).toBe(expected))
+    }
+
+    render(<App />)
+
+    fireEvent.click(await waitFor(() => treeChatRow('X chat')))
+    await waitFor(() => expect(sidebarProps().activeSessionId).toBe('x'))
+    startTurn('x', 'turn-x')
+    startTurn('y', 'turn-y')
+    expect(sessionTitles()).toEqual(['X chat', 'Y chat', 'Z chat'])
+
+    // The stopped chat joins the idle chats at once, below the one still working.
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(rpcCount('thread.interrupt')).toBe(1)
+    expect(sessionTitles()).toEqual(['Y chat', 'X chat', 'Z chat'])
+
+    await step('ArrowDown', 'z')
+    await step('ArrowUp', 'x')
+    await step('ArrowUp', 'y')
   })
 
   it('keeps chats imported later from another provider in date order', async () => {
@@ -12444,7 +14246,11 @@ describe('inbox lifecycle', () => {
       within(picker)
         .getAllByRole('option')
         .map((option) => option.textContent),
-    ).toEqual(['New thread in Beta/work/beta', 'New thread in Alpha/work/alpha'])
+    ).toEqual([
+      'New thread in Beta/work/beta',
+      'New thread in Alpha/work/alpha',
+      'New thread without a projectGets a folder of its own',
+    ])
   })
 
   it('stops emphasizing completed work after it is opened', async () => {
@@ -12913,10 +14719,13 @@ describe('global shortcuts', () => {
 
     fireEvent.keyDown(window, { key: 'p', metaKey: true })
 
-    expect(screen.getByRole('dialog', { name: 'Switch project' })).toBeTruthy()
+    // Run alone, this is the file's first palette open: it waits for the lazy module.
+    expect(
+      await screen.findByRole('dialog', { name: 'Switch project' }, { timeout: 15_000 }),
+    ).toBeTruthy()
     expect(screen.getAllByRole('option')).toHaveLength(3)
     expect(screen.queryByRole('option', { name: /New session/ })).toBeNull()
-  })
+  }, 20_000)
 
   it.each(
     ['macOS', 'Windows', 'Linux'].flatMap((platform) =>
@@ -13024,19 +14833,22 @@ describe('global shortcuts', () => {
     const composer = screen.getByPlaceholderText('Do anything')
     fireEvent.change(composer, { target: { value: 'Keep this draft intact' } })
 
+    // Run alone, these are the file's first palette and Settings opens: they wait for the
+    // lazy modules.
     fireEvent.keyDown(composer, { key: 'k', metaKey: true })
-    expect(screen.getByRole('dialog', { name: 'Command palette' })).toBeTruthy()
-    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Command palette' }), { key: 'Escape' })
+    const palette = await screen.findByRole(
+      'dialog',
+      { name: 'Command palette' },
+      { timeout: 15_000 },
+    )
+    fireEvent.keyDown(palette, { key: 'Escape' })
 
     fireEvent.keyDown(composer, { key: ',', metaKey: true })
-    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy()
-    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Settings' }), {
-      key: ',',
-      metaKey: true,
-    })
+    const settings = await screen.findByRole('dialog', { name: 'Settings' }, { timeout: 15_000 })
+    fireEvent.keyDown(settings, { key: ',', metaKey: true })
     expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull()
     expect((composer as HTMLTextAreaElement).value).toBe('Keep this draft intact')
-  })
+  }, 35_000)
 })
 
 describe('live sessions', () => {
@@ -13840,7 +15652,7 @@ describe('live sessions', () => {
     expect(screen.queryByLabelText('Queued prompts')).toBeNull()
   })
 
-  it('keeps a chat in its place when a turn starts in an older one', async () => {
+  it('lists a chat with the working ones when a turn starts in an older one', async () => {
     serverSidebarSettings.mode = 'classic'
     serverProjects = [
       {
@@ -13866,7 +15678,7 @@ describe('live sessions', () => {
     })
 
     expect(screen.getByRole('button', { name: 'Older session, Codex, working' })).toBeTruthy()
-    expect(sessionTitles()).toEqual(['Newer session', 'Older session'])
+    expect(sessionTitles()).toEqual(['Older session', 'Newer session'])
   })
 
   it('folds streamed deltas once per animation frame', async () => {
@@ -13889,6 +15701,8 @@ describe('live sessions', () => {
         createdAt: 0,
       },
     })
+    // The started row is drawn with its own frame; the text below asks for the next one.
+    await drawnFrame()
     const frames: FrameRequestCallback[] = []
     const requestFrame = vi
       .spyOn(window, 'requestAnimationFrame')
@@ -14394,7 +16208,7 @@ describe('live sessions', () => {
     expect(document.activeElement).toBe(inboxSearch)
   })
 
-  it('flushes pending deltas before a completion event', async () => {
+  it('draws pending deltas and the completion behind them in one frame', async () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: /^New session,/ }))
     await screen.findByTestId('thread')
@@ -14414,7 +16228,12 @@ describe('live sessions', () => {
         createdAt: 0,
       },
     })
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
+    await drawnFrame()
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      frames.push(callback)
+      return frames.length
+    })
 
     emitThreadEvent('untouched-thread', {
       type: 'item.delta',
@@ -14434,7 +16253,58 @@ describe('live sessions', () => {
       },
     })
 
+    expect(frames).toHaveLength(1)
+    expect(screen.getByTestId('thread').textContent).not.toContain('Hello')
+    act(() => frames[0]?.(16))
     expect(screen.getByTestId('thread').textContent).toContain('Hello')
+  })
+
+  it('draws rows with the next frame, and at once with an event that changes the chat status', async () => {
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: /^New session,/ }))
+    await screen.findByTestId('thread')
+    emitThreadEvent('untouched-thread', {
+      type: 'turn.started',
+      turn: { id: 'turn-1', threadId: 'untouched-thread', status: 'running', createdAt: 0 },
+    })
+    await drawnFrame()
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      frames.push(callback)
+      return frames.length
+    })
+    const say = (id: string, text: string) =>
+      emitThreadEvent('untouched-thread', {
+        type: 'item.completed',
+        item: {
+          id,
+          turnId: 'turn-1',
+          type: 'message',
+          role: 'assistant',
+          status: 'completed',
+          text,
+          createdAt: 0,
+        },
+      })
+    const shown = () => screen.getByTestId('thread').textContent
+
+    say('item-1', 'Step one')
+    say('item-2', 'Step two')
+    expect(shown()).not.toContain('Step one')
+    expect(frames).toHaveLength(1)
+    act(() => frames[0]?.(16))
+    expect(shown()).toContain('Step one')
+    expect(shown()).toContain('Step two')
+
+    // The sidebar status and the transcript change in the same render.
+    say('item-3', 'Step three')
+    expect(shown()).not.toContain('Step three')
+    emitThreadEvent('untouched-thread', {
+      type: 'turn.completed',
+      turnId: 'turn-1',
+      status: 'completed',
+    })
+    expect(shown()).toContain('Step three')
   })
 
   it('does not replay a pending delta twice when history finishes loading', async () => {
@@ -14608,7 +16478,7 @@ describe('live sessions', () => {
     expect(answered.querySelector('.sess__spinner')).not.toBeNull()
   })
 
-  it('keeps chats in place while they run and when they finish unread', async () => {
+  it('lists working chats above idle ones and a finished unread one above both', async () => {
     serverProjects = [
       {
         path: '/work/project',
@@ -14625,7 +16495,7 @@ describe('live sessions', () => {
 
     render(<App />)
     await screen.findByRole('button', { name: 'Running chat, Codex, working' })
-    expect(sessionTitles()).toEqual(['Idle chat', 'Background chat', 'Running chat'])
+    expect(sessionTitles()).toEqual(['Running chat', 'Idle chat', 'Background chat'])
 
     emitThreadEvent('background-thread', {
       type: 'turn.started',
@@ -14637,14 +16507,14 @@ describe('live sessions', () => {
       },
     })
     expect(screen.getByRole('button', { name: 'Background chat, Codex, working' })).toBeTruthy()
-    expect(sessionTitles()).toEqual(['Idle chat', 'Background chat', 'Running chat'])
+    expect(sessionTitles()).toEqual(['Background chat', 'Running chat', 'Idle chat'])
 
     emitThreadEvent('background-thread', {
       type: 'turn.completed',
       turnId: 'background-turn',
       status: 'completed',
     })
-    expect(sessionTitles()).toEqual(['Idle chat', 'Background chat', 'Running chat'])
+    expect(sessionTitles()).toEqual(['Background chat', 'Running chat', 'Idle chat'])
     expect(
       screen
         .getByRole('button', { name: 'Background chat, Codex, ready, unread' })
@@ -14864,6 +16734,11 @@ function finishQueueAnimations() {
   )) {
     fireEvent.animationEnd(row)
   }
+}
+
+/** Lets the frame that draws the events sent so far run. */
+async function drawnFrame() {
+  await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
 }
 
 function emitThreadEvent(threadId: string, event: DomainEvent, seq?: number) {
@@ -15423,13 +17298,15 @@ describe('reopening a session', () => {
   })
 
   it('reloads an evicted history after visiting more sessions than the inactive cache retains', async () => {
+    // The chat just left is always kept; every other one counts against the limits.
+    const visited = MAX_INACTIVE_THREAD_STATES + 3
     serverProjects = [
       {
         path: '/work/project',
         name: 'project',
         pinned: false,
         createdAt: 0,
-        sessions: Array.from({ length: 5 }, (_, index) => ({
+        sessions: Array.from({ length: visited }, (_, index) => ({
           id: `thread-${index + 1}`,
           title: `Thread ${index + 1}`,
           running: false,
@@ -15449,8 +17326,13 @@ describe('reopening a session', () => {
     })
 
     render(<App />)
-    for (let index = 1; index <= 5; index += 1) {
-      fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^Thread ${index},`) }))
+    await screen.findByRole('button', { name: /^Thread 1,/ })
+    for (let index = 1; index <= visited; index += 1) {
+      const name = new RegExp(`^Thread ${index},`)
+      // A project lists its first 15 chats until asked for more.
+      if (!screen.queryByRole('button', { name }))
+        fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
+      fireEvent.click(await screen.findByRole('button', { name }))
       expect(await screen.findByText(`History ${index}`)).toBeTruthy()
     }
 
@@ -15466,6 +17348,219 @@ describe('reopening a session', () => {
       'thread.history',
       expect.objectContaining({ threadId: 'thread-1', afterSeq: expect.any(Number) }),
     )
+  })
+
+  it('switches back to a chat left several chats ago from what it still holds', async () => {
+    serverProjects = [
+      {
+        path: '/work/project',
+        name: 'project',
+        pinned: false,
+        createdAt: 0,
+        sessions: Array.from({ length: 5 }, (_, index) => ({
+          id: `thread-${index + 1}`,
+          title: `Thread ${index + 1}`,
+          running: false,
+        })),
+      },
+    ]
+    const request = transport.request.getMockImplementation()
+    if (!request) throw new Error('missing request mock')
+    transport.request.mockImplementation((method: string, params: unknown) => {
+      if (method !== 'thread.history') return request(method, params)
+      const parsed = methods['thread.history'].params.parse(params)
+      const index = Number(parsed.threadId.slice('thread-'.length))
+      // Nothing new after the sequence the client holds.
+      if (parsed.afterSeq !== undefined) return Promise.resolve({ events: [], running: false })
+      return Promise.resolve({
+        events: [completedHistoryEvent(index, `${parsed.threadId}-item`, `History ${index}`)],
+        running: false,
+      })
+    })
+
+    render(<App />)
+    for (let index = 1; index <= 5; index += 1) {
+      fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^Thread ${index},`) }))
+      expect(await screen.findByText(`History ${index}`)).toBeTruthy()
+    }
+
+    transport.request.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: /^Thread 1,/ }))
+    // Shown from memory at once; only what happened since is asked for.
+    expect(screen.getByText('History 1')).toBeTruthy()
+    await waitFor(() => {
+      expect(transport.request).toHaveBeenCalledWith(
+        'thread.history',
+        expect.objectContaining({ threadId: 'thread-1', afterSeq: expect.any(Number) }),
+      )
+    })
+    expect(transport.request).not.toHaveBeenCalledWith('thread.history', {
+      threadId: 'thread-1',
+      page: NEWEST_PAGE,
+    })
+  })
+
+  it('still holds the chat left for a new chat once the new chat gets its server id', async () => {
+    serverProjects = [
+      {
+        path: '/work/project',
+        name: 'project',
+        pinned: false,
+        createdAt: 0,
+        sessions: [{ id: 'thread-a', title: 'Thread A', running: false }],
+      },
+    ]
+    // Over the whole budget for inactive chats: only the chat just left keeps it.
+    const huge = 'x'.repeat(MAX_INACTIVE_THREAD_CHARACTERS + 1)
+    const request = transport.request.getMockImplementation()
+    if (!request) throw new Error('missing request mock')
+    transport.request.mockImplementation((method: string, params: unknown) => {
+      if (method !== 'thread.history') return request(method, params)
+      const parsed = methods['thread.history'].params.parse(params)
+      if (parsed.threadId !== 'thread-a' || parsed.afterSeq !== undefined)
+        return Promise.resolve({ events: [], running: false })
+      return Promise.resolve({
+        events: [
+          completedHistoryEvent(1, 'a-big', huge),
+          completedHistoryEvent(2, 'a', 'History A'),
+        ],
+        running: false,
+      })
+    })
+
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: /^Thread A,/ }))
+    expect(await screen.findByText('History A')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
+    act(() => composerProps().onSend('First prompt', []))
+    await waitFor(() => expect(sidebarProps().activeSessionId).toBe('thread-1'))
+    await waitFor(() => expect(rpcCount('thread.sendTurn')).toBe(1))
+
+    transport.request.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: /^Thread A,/ }))
+    // Shown from memory at once; only what happened since is asked for.
+    expect(screen.getByText('History A')).toBeTruthy()
+    await waitFor(() => {
+      expect(transport.request).toHaveBeenCalledWith(
+        'thread.history',
+        expect.objectContaining({ threadId: 'thread-a', afterSeq: 2 }),
+      )
+    })
+    expect(transport.request).not.toHaveBeenCalledWith('thread.history', {
+      threadId: 'thread-a',
+      page: NEWEST_PAGE,
+    })
+  })
+
+  describe('a kept chat that went away', () => {
+    function useProjects() {
+      serverProjects = [
+        {
+          path: '/work/project',
+          name: 'project',
+          pinned: false,
+          createdAt: 0,
+          sessions: [{ id: 'thread-a', title: 'Thread A', running: false }],
+        },
+        {
+          path: '/work/other',
+          name: 'other',
+          pinned: false,
+          createdAt: 1,
+          sessions: [{ id: 'thread-b', title: 'Thread B', running: false }],
+        },
+      ]
+      const request = transport.request.getMockImplementation()
+      if (!request) throw new Error('missing request mock')
+      transport.request.mockImplementation((method: string, params: unknown) => {
+        if (method !== 'thread.history') return request(method, params)
+        const { threadId, afterSeq } = methods['thread.history'].params.parse(params)
+        if (afterSeq !== undefined) return Promise.resolve({ events: [], running: false })
+        return Promise.resolve({
+          events: [completedHistoryEvent(1, `${threadId}-item`, `History ${threadId}`)],
+          running: false,
+        })
+      })
+      return request
+    }
+    /** The App's controller: the receiver of its first activate call. */
+    function controllerSpy() {
+      const activate = vi.spyOn(ThreadController.prototype, 'activate')
+      return () => activate.mock.contexts[0] as ThreadController
+    }
+    function removeProjectOnServer(path: string) {
+      serverProjects = serverProjects.filter((project) => project.path !== path)
+    }
+
+    it('is no longer held once another window deleted it', async () => {
+      useProjects()
+      // Both chats in the one expanded project.
+      serverProjects = [
+        {
+          ...serverProjects[0]!,
+          sessions: [...serverProjects[0]!.sessions, ...serverProjects[1]!.sessions],
+        },
+      ]
+      const controller = controllerSpy()
+      render(<App />)
+      fireEvent.click(await screen.findByRole('button', { name: /^Thread A,/ }))
+      expect(await screen.findByText('History thread-a')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: /^Thread B,/ }))
+      expect(await screen.findByText('History thread-b')).toBeTruthy()
+      expect(controller().previousId).toBe('thread-a')
+      expect(controller().snapshot('thread-a')).toBeDefined()
+
+      serverProjects = serverProjects.map((project) => ({
+        ...project,
+        sessions: project.sessions.filter((session) => session.id !== 'thread-a'),
+      }))
+      act(() => transport.listeners.get('projects.changed')?.({}))
+      await waitFor(() => expect(controller().snapshot('thread-a')).toBeUndefined())
+      expect(controller().cursor('thread-a')).toBeUndefined()
+      expect(controller().previousId).toBeUndefined()
+      expect(screen.getByText('History thread-b')).toBeTruthy()
+    })
+
+    it('is no longer held once its project was removed', async () => {
+      const request = useProjects()
+      transport.request.mockImplementation((method: string, params: unknown) => {
+        if (method !== 'projects.remove') return request(method, params)
+        removeProjectOnServer('/work/project')
+        return Promise.resolve({})
+      })
+      useProjects()
+      const controller = controllerSpy()
+      render(<App />)
+      fireEvent.click(await screen.findByRole('button', { name: /^Thread A,/ }))
+      expect(await screen.findByText('History thread-a')).toBeTruthy()
+      act(() => sidebarProps().onRemoveProject('/work/project'))
+      expect(controller().previousId).toBe('thread-a')
+      await waitFor(() => expect(controller().snapshot('thread-a')).toBeUndefined())
+      expect(controller().cursor('thread-a')).toBeUndefined()
+      expect(controller().previousId).toBeUndefined()
+    })
+
+    it('stays held when removing its project failed', async () => {
+      const request = useProjects()
+      transport.request.mockImplementation((method: string, params: unknown) =>
+        method === 'projects.remove'
+          ? Promise.reject(new Error('removal refused'))
+          : request(method, params),
+      )
+      useProjects()
+      const controller = controllerSpy()
+      render(<App />)
+      fireEvent.click(await screen.findByRole('button', { name: /^Thread A,/ }))
+      expect(await screen.findByText('History thread-a')).toBeTruthy()
+      const lists = rpcCount('projects.list')
+      act(() => sidebarProps().onRemoveProject('/work/project'))
+      await waitFor(() => expect(rpcCount('projects.list')).toBe(lists + 1))
+      await act(async () => Promise.resolve())
+      expect(await screen.findByRole('button', { name: /^Thread A,/ })).toBeTruthy()
+      expect(controller().previousId).toBe('thread-a')
+      expect(controller().snapshot('thread-a')).toBeDefined()
+      expect(controller().cursor('thread-a')).toBe(1)
+    })
   })
 
   it('reloads an oversized background reply from durable history before completion', async () => {
@@ -16102,6 +18197,81 @@ describe('split view', () => {
     expect(document.querySelector('.stage__body')!.classList.contains('is-split')).toBe(true)
   })
 
+  describe('closing a pane keeps its chat as the one just left', () => {
+    // Over the whole budget for inactive chats: only the chat just left keeps it.
+    const huge = 'x'.repeat(MAX_INACTIVE_THREAD_CHARACTERS + 1)
+
+    async function openSplitAfterPinnedChat() {
+      useTwoChats([{ id: 'pinned-thread', title: 'Pinned chat', provider: 'codex', createdAt: 1 }])
+      const request = transport.request.getMockImplementation()
+      if (!request) throw new Error('missing request mock')
+      transport.request.mockImplementation((method: string, params: unknown) => {
+        if (method !== 'thread.history') return request(method, params)
+        const { threadId, afterSeq } = methods['thread.history'].params.parse(params)
+        if (afterSeq !== undefined) return Promise.resolve({ events: [], running: false })
+        return Promise.resolve({
+          events: [
+            completedHistoryEvent(1, `${threadId}-big`, huge),
+            completedHistoryEvent(2, `${threadId}-small`, `${threadId} rows`),
+          ],
+          running: false,
+        })
+      })
+      render(<App />)
+      // Leaving the pinned chat for the left one keeps the pinned chat.
+      fireEvent.click(await waitFor(() => treeChatRow('Pinned chat')))
+      expect(await screen.findByText('pinned-thread rows')).toBeTruthy()
+      fireEvent.click(treeChatRow('Left chat'))
+      expect(await screen.findByText('left-thread rows')).toBeTruthy()
+      fireEvent.contextMenu(treeChatRow('Right chat'))
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Open beside' }))
+      await waitFor(() => expect(screen.getAllByTestId('thread')).toHaveLength(2))
+      expect(await screen.findByText('right-thread rows')).toBeTruthy()
+      expect(isFocused('Right chat')).toBe(true)
+    }
+
+    async function expectHeld(title: string, threadId: string) {
+      transport.request.mockClear()
+      fireEvent.click(treeChatRow(title))
+      // Shown from memory at once; only what happened since is asked for.
+      expect(screen.getByText(`${threadId} rows`)).toBeTruthy()
+      await waitFor(() => {
+        expect(transport.request).toHaveBeenCalledWith(
+          'thread.history',
+          expect.objectContaining({ threadId, afterSeq: 2 }),
+        )
+      })
+      expect(transport.request).not.toHaveBeenCalledWith('thread.history', {
+        threadId,
+        page: NEWEST_PAGE,
+      })
+    }
+
+    it('when the focused pane is closed', async () => {
+      await openSplitAfterPinnedChat()
+      fireEvent.click(screen.getByRole('button', { name: 'Close Right chat pane' }))
+      await waitFor(() => expect(screen.getAllByTestId('thread')).toHaveLength(1))
+      expect(screen.getByTestId('thread').dataset.threadId).toBe('left-thread')
+      expect(screen.getByText('left-thread rows')).toBeTruthy()
+      await expectHeld('Right chat', 'right-thread')
+    })
+
+    it('when the other pane is closed', async () => {
+      await openSplitAfterPinnedChat()
+      fireEvent.click(screen.getByRole('button', { name: 'Close Left chat pane' }))
+      await waitFor(() => expect(screen.getAllByTestId('thread')).toHaveLength(1))
+      expect(screen.getByTestId('thread').dataset.threadId).toBe('right-thread')
+      expect(screen.getByText('right-thread rows')).toBeTruthy()
+      // A finished turn elsewhere prunes the cache before the user goes back.
+      emitThreadEvent('right-thread', {
+        type: 'turn.completed',
+        turnId: 'turn-1',
+        status: 'completed',
+      })
+      await expectHeld('Left chat', 'left-thread')
+    })
+  })
+
   it('opens a chat beside with Alt+click and keeps the open chat mounted', async () => {
     useTwoChats()
     render(<App />)
@@ -16222,6 +18392,33 @@ describe('split view', () => {
 
     await waitFor(() => expect(lastComposer(false).threadId).toBe('left-thread'))
     expect(lastComposer(true).threadId).toBe('right-thread')
+  })
+  it('shows a prompt the server sent back in its own pane after focus moved away', async () => {
+    const request = transport.request.getMockImplementation()!
+    let rejectSend!: (error: Error) => void
+    transport.request.mockImplementation((method: string, params: unknown) => {
+      if (method === 'thread.sendTurn' && rpcCount('thread.sendTurn') === 1)
+        return new Promise((_resolve, reject) => (rejectSend = reject))
+      return request(method, params)
+    })
+    await openSplit()
+    const composerIn = (title: string) =>
+      within(pane(title)).getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    fireEvent.pointerDown(transcriptIn('Left chat'), { button: 0 })
+    await waitFor(() => expect(isFocused('Left chat')).toBe(true))
+    fireEvent.change(composerIn('Left chat'), { target: { value: 'Words for the left chat' } })
+    fireEvent.keyDown(composerIn('Left chat'), { key: 'Enter' })
+    await waitFor(() => expect(rpcCount('thread.sendTurn')).toBe(1))
+
+    // Focus moves to the other pane before the server turns the prompt down.
+    fireEvent.pointerDown(transcriptIn('Right chat'), { button: 0 })
+    await waitFor(() => expect(isFocused('Right chat')).toBe(true))
+    act(() => rejectSend(new Error('rejected')))
+
+    await waitFor(() => expect(composerIn('Left chat').value).toBe('Words for the left chat'))
+    fireEvent.pointerDown(transcriptIn('Left chat'), { button: 0 })
+    await waitFor(() => expect(isFocused('Left chat')).toBe(true))
+    expect(composerIn('Left chat').value).toBe('Words for the left chat')
   })
   it('answers an approval in the unfocused pane on that pane’s chat', async () => {
     await openSplit()
@@ -16561,6 +18758,44 @@ describe('feedback entry points', () => {
     fireEvent.keyDown(commandSearch, { key: 'Escape' })
     expect(transport.request.mock.calls.some(([method]) => method === 'feedback.status')).toBe(true)
     expect(composer).toBeTruthy()
+  })
+
+  it('keeps a later feedback draft focused after an earlier submission succeeds', async () => {
+    enableFeedback()
+    let finish!: (result: { ok: true }) => void
+    const pending = new Promise((resolve) => {
+      finish = resolve
+    })
+    const base = transport.request.getMockImplementation()!
+    transport.request.mockImplementation((method, params) =>
+      method === 'feedback.submit' ? pending : base(method, params),
+    )
+    render(<App />)
+    await screen.findByPlaceholderText('Do anything')
+    fireEvent.keyDown(window, { key: 'k', metaKey: true })
+    const search = await screen.findByRole(
+      'textbox',
+      { name: 'Search commands' },
+      { timeout: 10_000 },
+    )
+    fireEvent.change(search, { target: { value: 'send feedback' } })
+    await screen.findByText('Send feedback…')
+    fireEvent.keyDown(search, { key: 'Enter' })
+    const first = await screen.findByRole('dialog', { name: 'Send feedback' })
+    fireEvent.change(within(first).getByLabelText('Message'), { target: { value: 'First draft' } })
+    fireEvent.click(within(first).getByRole('button', { name: 'Send' }))
+    expect(rpcCount('feedback.submit')).toBe(1)
+    fireEvent.click(within(first).getByRole('button', { name: 'Cancel' }))
+    submitTurn('/feedback Second draft')
+    const second = await screen.findByRole('dialog', { name: 'Send feedback' })
+    const field = within(second).getByLabelText('Message')
+    fireEvent.change(field, { target: { value: 'Second draft with edits' } })
+    await act(async () => finish({ ok: true }))
+    expect(screen.getByDisplayValue('Second draft with edits')).toBe(field)
+    expect(document.activeElement).toBe(field)
+    fireEvent.click(within(second).getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Send feedback' })).toBeNull())
+    expect(rpcCount('feedback.submit')).toBe(2)
   })
 
   it('opens the dialog from the palette and from /feedback without sending anything', async () => {

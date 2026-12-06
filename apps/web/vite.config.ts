@@ -2,10 +2,12 @@ import { fileURLToPath } from 'node:url'
 import type { Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
+import { canonicalLoopbackRedirect } from './scripts/canonical-loopback.js'
 import { sharedGrammarPlugins } from './scripts/shared-grammars.js'
 import { shippedLanguageNames } from './src/ui/shiki-languages.js'
 
 const harnessServerUrl = process.env['VITE_HARNESS_SERVER_URL'] ?? 'ws://127.0.0.1:4311'
+const DEV_PORT = 5183
 const here = (relative: string) => fileURLToPath(new URL(relative, import.meta.url))
 const grammarPlugins = sharedGrammarPlugins(here('.'), shippedLanguageNames)
 
@@ -46,9 +48,27 @@ export default defineConfig({
     react(),
     grammarPlugins.main,
     {
+      name: 'harness-canonical-loopback-origin',
+      configureServer(server) {
+        server.middlewares.use((req, res, next) => {
+          if (req.headers.upgrade) return next()
+          const port = server.config.server.port ?? DEV_PORT
+          const target = canonicalLoopbackRedirect(req.method, req.headers.host, req.url, port)
+          if (!target) return next()
+          res.statusCode = 307
+          res.setHeader('Location', target)
+          res.end()
+        })
+      },
+    },
+    {
       name: 'harness-content-security-policy',
       transformIndexHtml(html) {
-        return html.replace('__HARNESS_SERVER_ORIGIN__', new URL(harnessServerUrl).origin)
+        const serverUrl = new URL(harnessServerUrl)
+        const httpOrigin = `${serverUrl.protocol === 'wss:' ? 'https:' : 'http:'}//${serverUrl.host}`
+        return html
+          .replaceAll('__HARNESS_SERVER_ORIGIN__', serverUrl.origin)
+          .replaceAll('__HARNESS_SERVER_HTTP_ORIGIN__', httpOrigin)
       },
     },
   ],
@@ -59,12 +79,17 @@ export default defineConfig({
     // Windows, while Electron and the server both use 127.0.0.1 — the window
     // then opens on ERR_CONNECTION_REFUSED and looks like a broken build.
     host: '127.0.0.1',
-    port: 5183,
+    port: DEV_PORT,
     strictPort: true,
   },
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    // The CSP has no font-src, so a font inlined as a data: URL (KaTeX_Size3
+    // is under Vite's 4 KiB limit) is blocked by default-src 'self'. Fonts
+    // always ship as files; other assets keep Vite's default limit.
+    assetsInlineLimit: (filePath) =>
+      /\.(?:woff2?|ttf|otf|eot)(?:[?#].*)?$/i.test(filePath) ? false : undefined,
     rolldownOptions: {
       output: {
         // The shell's shared modules used to become ten tiny startup chunks.

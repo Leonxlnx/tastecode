@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
-import { createReadStream, type Stats } from 'node:fs'
+import { createReadStream, readFileSync, type Stats } from 'node:fs'
 import { open, readdir, readFile, realpath, stat, type FileHandle } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import path from 'node:path'
-import { createInterface } from 'node:readline'
+import { Worker } from 'node:worker_threads'
 import { getSessionMessages } from '@anthropic-ai/claude-agent-sdk'
 import type {
   ApprovalMode,
@@ -18,12 +19,15 @@ import {
   isInterruptMarker,
   isPrompt,
   object,
+  promptText,
   slashCommandPrompt,
   string,
   type SavedRecord,
 } from './history-items.js'
+import { splitAttachedFilePaths } from './attached-files.js'
 import { toUsage } from './events.js'
 import { withoutInlineData } from './inline-data.js'
+import { claudeProjectFolder, liveClaudeSessions } from './live-sessions.js'
 import { approvalFor } from './permission-mode.js'
 
 export type ClaudeHistoryOptions = {
@@ -31,6 +35,8 @@ export type ClaudeHistoryOptions = {
   configDir?: string
   /** The clock that decides which transcripts are recent; tests pass their own. */
   now?: () => number
+  /** Where a transcript is read off the event loop, and the module that reads it; tests pass their own. */
+  readWorker?: { fromBytes: number; url: URL }
 }
 
 // A listing stats only new transcripts and those changed within a day; the rest, which a busy
@@ -65,6 +71,10 @@ const TOKEN_OVERLAP =
 const LINE_CHUNK_BYTES = 64 * 1024
 const SCAN_CHUNK_BYTES = 1024 * 1024
 const STAT_BATCH = 32
+// Reading a transcript resolves compaction and branches over all of its rows, synchronously
+// (and once took 13-21 s for a 234 MB one in the app, during which every other request waited). From this size it runs in a worker thread: starting one costs about
+// 0.35 s, which a read on the event loop of a transcript this large costs as well.
+const WORKER_READ_BYTES = 16 * 1024 * 1024
 // A transcript that grew is read on from where it stopped only while these still match.
 const HEAD_BYTES = 4096
 const SEAM_BYTES = 256
@@ -74,21 +84,77 @@ function timestamp(value: unknown): number | undefined {
   return Number.isFinite(at) ? at : undefined
 }
 
+const CARRIAGE_RETURN = 0x0d
+
+/**
+ * Splits bytes into lines as readline does: at LF, at CRLF and at a lone CR. It holds only
+ * the line not ended yet, and whether the last byte was a CR whose LF may come next.
+ */
+export class LineSplitter {
+  #pieces: Buffer[] = []
+  #pending = 0
+  #afterReturn = false
+
+  /** The bytes of the line not ended yet. */
+  get pending(): number {
+    return this.#pending
+  }
+
+  /** The lines `chunk` ends, each as its bytes without the line end. */
+  *push(chunk: Buffer): Generator<Buffer> {
+    let cursor = 0
+    // The LF of a CRLF whose CR ended the last chunk.
+    if (this.#afterReturn && chunk[0] === LINE_FEED) cursor = 1
+    this.#afterReturn = false
+    let feed = chunk.indexOf(LINE_FEED, cursor)
+    let ret = chunk.indexOf(CARRIAGE_RETURN, cursor)
+    while (feed !== -1 || ret !== -1) {
+      const end = ret === -1 || (feed !== -1 && feed < ret) ? feed : ret
+      const piece = chunk.subarray(cursor, end)
+      yield this.#pieces.length ? Buffer.concat([...this.#pieces, piece]) : piece
+      this.#pieces = []
+      this.#pending = 0
+      cursor = end + 1
+      if (end === ret) {
+        if (cursor === chunk.length) this.#afterReturn = true
+        else if (chunk[cursor] === LINE_FEED) cursor++
+      }
+      if (feed !== -1 && feed < cursor) feed = chunk.indexOf(LINE_FEED, cursor)
+      if (ret !== -1 && ret < cursor) ret = chunk.indexOf(CARRIAGE_RETURN, cursor)
+    }
+    if (cursor < chunk.length) {
+      this.#pieces.push(chunk.subarray(cursor))
+      this.#pending += chunk.length - cursor
+    }
+  }
+
+  /** The last line, when the bytes did not end with a line end. */
+  *end(): Generator<Buffer> {
+    if (this.#pieces.length) yield Buffer.concat(this.#pieces)
+    this.#pieces = []
+    this.#pending = 0
+  }
+}
+
+/**
+ * Every row of a transcript, split into lines as readline splits them but on bytes: readline
+ * decoded the whole file into strings and ran a regular expression over them, which took
+ * longer than parsing the rows. LF and CR never occur inside a UTF-8 sequence, so decoding
+ * each line on its own gives the same text.
+ */
 async function records(file: string): Promise<SavedRecord[]> {
   const rows: SavedRecord[] = []
-  const stream = createReadStream(file, { encoding: 'utf8' })
-  const lines = createInterface({ input: stream, crlfDelay: Infinity })
+  const add = (bytes: Buffer) => {
+    const row = parseRecord(bytes.toString('utf8'))
+    if (row) rows.push(row)
+  }
+  const stream = createReadStream(file, { highWaterMark: SCAN_CHUNK_BYTES })
+  const lines = new LineSplitter()
   try {
-    for await (const line of lines) {
-      try {
-        const row = object(JSON.parse(line))
-        if (typeof row.type === 'string') rows.push(row)
-      } catch {
-        // Concurrent writes can leave the final record incomplete.
-      }
-    }
+    for await (const chunk of stream as AsyncIterable<Buffer>)
+      for (const line of lines.push(chunk)) add(line)
+    for (const line of lines.end()) add(line)
   } finally {
-    lines.close()
     stream.destroy()
   }
   return rows
@@ -474,24 +540,254 @@ function sdkRecord(row: SavedRecord): SavedRecord & { type: string } {
   }
 }
 
+function isCompactBoundary(row: SavedRecord): boolean {
+  return row.type === 'system' && row.subtype === 'compact_boundary'
+}
+
+// The row types the SDK builds its message graph from; it reads the others for delivery state.
+const GRAPH_TYPES = new Set(['user', 'assistant', 'progress', 'system', 'attachment'])
+// How often a cut that a shared identifier invalidates is moved back to before it.
+const CUT_ATTEMPTS = 8
+// A row id or parent link the cut handles: no line feed or any other control character.
+function plainId(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index)
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) return false
+  }
+  return true
+}
+
+/** Whether the SDK reads a row into its message graph: a graph type with a string id. */
+function inGraph(row: SavedRecord): boolean {
+  return typeof row.uuid === 'string' && typeof row.type === 'string' && GRAPH_TYPES.has(row.type)
+}
+
+/**
+ * Every string through which the SDK's read (getSessionMessages over a session store, Agent
+ * SDK 0.3.296) relates one row to another, except `parentUuid`: ids of rows, API messages,
+ * tool calls, queued-command deliveries and compaction-kept rows. It compares rows by these
+ * and by file order only. Taking any other string as well only makes `rowsFrom` cut less.
+ */
+function references(row: SavedRecord): string[] {
+  const found: string[] = []
+  const add = (value: unknown) => {
+    if (typeof value === 'string') found.push(value)
+  }
+  add(row.uuid)
+  add(row.sourceToolAssistantUUID)
+  add(row.deliveryId)
+  add(row.commandUuid)
+  const attachment = object(row.attachment)
+  add(attachment.delivery_id)
+  add(attachment.source_uuid)
+  const message = object(row.message)
+  add(message.id)
+  if (Array.isArray(message.content))
+    for (const block of message.content) {
+      add(object(block).id)
+      add(object(block).tool_use_id)
+    }
+  const compaction = object(row.compactMetadata)
+  const kept = object(compaction.preservedMessages)
+  const segment = object(compaction.preservedSegment)
+  add(kept.anchorUuid)
+  if (Array.isArray(kept.uuids)) kept.uuids.forEach(add)
+  add(segment.anchorUuid)
+  add(segment.headUuid)
+  add(segment.tailUuid)
+  return found
+}
+
+/**
+ * Where the SDK can start reading main-chain rows [0, end) and still return what it returns
+ * for all of them: one pass over the rows that each compaction's read shares, so a
+ * transcript compacted k times hands the SDK its rows about once instead of about k/2 times.
+ *
+ * A read over rows [cut, end) returns the same messages as one over [0, end) when no row
+ * before `cut` can take part in it. The SDK relates rows only through the strings
+ * `references` lists and parent links, so that holds when (1) no such string of a row from
+ * `cut` on occurs before `cut`, (2) every parent link from `cut` on into the rows before it
+ * is one the SDK replaces, because a compaction from `cut` on keeps that row and relinks it,
+ * and (3) a user or assistant row from `cut` on is a leaf there, so the SDK's search for the
+ * newest leaf ends among those rows and never reaches an earlier one. Then every walk, leaf,
+ * sibling, queued command and delivery count the SDK derives for rows from `cut` on is the
+ * same, and nothing it returns comes from before `cut`. A cut is tried right before the last
+ * compaction and the rows it keeps, moved back before any row that breaks (1) or (2) a few
+ * times, and otherwise the read gets every row.
+ */
+function cutter(main: SavedRecord[]): (end: number) => number {
+  const boundaries: number[] = []
+  for (const [index, row] of main.entries()) {
+    // The SDK reads only rows with a string id into its graph, and builds keys of the form
+    // `parent + LF + id`: an id with a control character, or a parent of another shape, could
+    // make two keys equal across a cut, or throw. Such a transcript is read whole.
+    if (inGraph(row) && !(plainId(row.uuid) && (row.parentUuid == null || plainId(row.parentUuid))))
+      return () => 0
+    // A compaction without a string id is not in the SDK's graph, so it starts no segment.
+    if (isCompactBoundary(row) && inGraph(row)) boundaries.push(index)
+  }
+  if (!boundaries.length) return () => 0
+  // The first row each identifier or parent link occurs in, and where each row id is.
+  const first = new Map<string, number>()
+  const at = new Map<string, number>()
+  main.forEach((row, index) => {
+    for (const id of references(row)) if (!first.has(id)) first.set(id, index)
+    if (typeof row.parentUuid === 'string' && !first.has(row.parentUuid))
+      first.set(row.parentUuid, index)
+    if (typeof row.uuid === 'string' && !at.has(row.uuid)) at.set(row.uuid, index)
+  })
+  const before = (id: string, cut: number) => (first.get(id) ?? cut) < cut
+  /** The first row before `cut` a row from it on depends on, or -1 when none does. */
+  const blocker = (cut: number, end: number): number => {
+    const graph = new Map<string, SavedRecord>()
+    for (let index = cut; index < end; index++) {
+      const row = main[index]!
+      if (inGraph(row)) graph.set(row.uuid as string, row)
+    }
+    const relinked = new Set<string>()
+    const targets = new Set<string>()
+    for (let index = cut; index < end; index++) {
+      const row = main[index]!
+      // The SDK relinks for the compactions in its graph: the last row of each id.
+      if (!isCompactBoundary(row) || !inGraph(row) || graph.get(row.uuid as string) !== row)
+        continue
+      for (const id of references(row)) targets.add(id)
+      // As the SDK relinks: kept messages when all are present, else the kept segment's head.
+      const { preservedMessages, preservedSegment } = object(sdkRecord(row).compactMetadata)
+      const kept = object(preservedMessages)
+      if (preservedMessages) {
+        const ids = kept.uuids as string[]
+        if (ids.length && ids.every((id) => graph.has(id))) for (const id of ids) relinked.add(id)
+      } else if (preservedSegment) {
+        const head = object(preservedSegment).headUuid as string
+        if (graph.has(head)) relinked.add(head)
+      }
+    }
+    let earliest = -1
+    const note = (id: string) => {
+      const index = first.get(id)!
+      if (earliest === -1 || index < earliest) earliest = index
+    }
+    const parents = new Set<string>()
+    for (let index = cut; index < end; index++) {
+      const row = main[index]!
+      for (const id of references(row)) if (before(id, cut)) note(id)
+      const parent = row.parentUuid
+      if (typeof parent !== 'string') continue
+      parents.add(parent)
+      if (before(parent, cut) && !(typeof row.uuid === 'string' && relinked.has(row.uuid)))
+        note(parent)
+    }
+    if (earliest !== -1) return earliest
+    for (let index = end - 1; index >= cut; index--) {
+      const row = main[index]!
+      if (
+        (row.type === 'user' || row.type === 'assistant') &&
+        typeof row.uuid === 'string' &&
+        graph.get(row.uuid) === row &&
+        !parents.has(row.uuid) &&
+        !targets.has(row.uuid)
+      )
+        return -1
+    }
+    return 0
+  }
+  return (end) => {
+    // The last compaction before `end`, by binary search over their ascending positions.
+    let low = 0
+    let high = boundaries.length
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if (boundaries[middle]! < end) low = middle + 1
+      else high = middle
+    }
+    if (low === 0) return 0
+    const last = boundaries[low - 1]!
+    let cut = last
+    for (const id of references(main[last]!)) {
+      const index = at.get(id)
+      if (index !== undefined && index < cut) cut = index
+    }
+    for (let attempt = 0; attempt < CUT_ATTEMPTS && cut > 0; attempt++) {
+      const earlier = blocker(cut, end)
+      if (earlier === -1) return cut
+      cut = earlier
+    }
+    return 0
+  }
+}
+
+/** A cut that falls back to every row instead of failing a read the full one would answer. */
+function safely(make: () => (end: number) => number): (end: number) => number {
+  let cut: (end: number) => number
+  try {
+    cut = make()
+  } catch {
+    return () => 0
+  }
+  return (end) => {
+    try {
+      return cut(end)
+    } catch {
+      return 0
+    }
+  }
+}
+
+// The Agent SDK versions whose session read `references` and `cutter` were checked against.
+// Any other version reads every row before each compaction, as the read did before the cut.
+export const AUDITED_AGENT_SDK_VERSIONS: readonly string[] = ['0.3.296']
+let auditedSdk: boolean | undefined
+
+/** The installed Agent SDK's version, from its package manifest, or undefined. */
+export function installedAgentSdkVersion(): string | undefined {
+  try {
+    const entry = createRequire(import.meta.url).resolve('@anthropic-ai/claude-agent-sdk')
+    const manifest = object(
+      JSON.parse(readFileSync(path.join(path.dirname(entry), 'package.json'), 'utf8')),
+    )
+    return manifest.name === '@anthropic-ai/claude-agent-sdk' ? string(manifest.version) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function auditedAgentSdk(): boolean {
+  auditedSdk ??= AUDITED_AGENT_SDK_VERSIONS.includes(installedAgentSdkVersion() ?? '')
+  return auditedSdk
+}
+
 /** The SDK owns native branch selection and parallel tool-result sibling recovery. */
 async function conversation(
   rows: SavedRecord[],
   session: ProviderHistorySession,
+  cuts = auditedAgentSdk(),
 ): Promise<SavedRecord[]> {
   const byId = new Map(
     rows.flatMap((row, index) =>
       typeof row.uuid === 'string' ? [[row.uuid, { row, index }] as const] : [],
     ),
   )
+  // The rows the SDK reads, and how many of them come before each row.
+  const main: SavedRecord[] = []
+  const mainBefore = new Int32Array(rows.length + 1)
+  rows.forEach((row, index) => {
+    if (!row.isSidechain && !row.teamName) main.push(row)
+    mainBefore[index + 1] = main.length
+  })
+  const cut = cuts ? safely(() => cutter(main)) : () => 0
   const seen = new Set<string>()
   const result: SavedRecord[] = []
-  const collect = async (prefix: SavedRecord[]): Promise<void> => {
+  /** What the SDK returns for rows [0, count), read from where nothing before matters. */
+  const collect = async (count: number): Promise<void> => {
+    const stop = mainBefore[count]!
+    const from = cut(stop)
     const messages = await getSessionMessages(session.id, {
       dir: session.workspacePath,
       includeSystemMessages: true,
       sessionStore: {
-        load: async () => prefix.filter((row) => !row.isSidechain && !row.teamName).map(sdkRecord),
+        load: async () => main.slice(from, stop).map(sdkRecord),
         append: async () => {
           throw new Error('Claude history is read-only')
         },
@@ -508,12 +804,12 @@ async function conversation(
         // Recover the earlier visible chain, without replaying discarded branches.
         const parent = byId.get(string(row.logicalParentUuid) ?? '')
         const end = parent?.index ?? entry.index - 1
-        if (end >= 0 && end < entry.index) await collect(rows.slice(0, end + 1))
+        if (end >= 0 && end < entry.index) await collect(end + 1)
       }
       if (visible(row) && !row.isCompactSummary) result.push(row)
     }
   }
-  await collect(rows)
+  await collect(rows.length)
   return result
 }
 
@@ -550,9 +846,13 @@ function observe(digest: Digest, row: SavedRecord): void {
     if (digest.prompt === undefined && isPrompt(row))
       digest.prompt = titleText(
         slashCommandPrompt(row) ??
-          contentBlocks(row)
-            .map((block) => string(block.text) ?? '')
-            .join(' '),
+          promptText(
+            // The paths of attached files are not part of what the user wrote.
+            contentBlocks(row).map(
+              (block) => splitAttachedFilePaths(string(block.text) ?? '').text,
+            ),
+            ' ',
+          ),
       )
   }
   if (row.type === 'relocated') digest.relocatedCwd = row.relocatedCwd
@@ -602,18 +902,25 @@ function fingerprintIndex(index: SavedRecord): string {
 }
 
 function eventsFor(rows: SavedRecord[], session: ProviderHistorySession): DomainEvent[] {
-  const events: DomainEvent[] = [
-    {
-      type: 'thread.started',
-      thread: {
-        id: session.id,
-        provider: 'claude-code',
-        workspacePath: session.workspacePath,
-        title: session.title,
-        createdAt: session.createdAt,
-      },
+  const events: DomainEvent[] = []
+  const projection = historyProjection(session, (event) => events.push(event))
+  projection.append(rows)
+  projection.finish()
+  // Discovery saw a conversation. A lone thread marker can mean the file was truncated since.
+  return events.length === 1 ? [] : events
+}
+
+function historyProjection(session: ProviderHistorySession, emit: (event: DomainEvent) => void) {
+  emit({
+    type: 'thread.started',
+    thread: {
+      id: session.id,
+      provider: 'claude-code',
+      workspacePath: session.workspacePath,
+      title: session.title,
+      createdAt: session.createdAt,
     },
-  ]
+  })
   const tools = new Map<string, Item>()
   const usageByMessage = new Map<string, ReturnType<typeof toUsage>>()
   let turnId: string | undefined
@@ -622,10 +929,9 @@ function eventsFor(rows: SavedRecord[], session: ProviderHistorySession): Domain
   let failed = false
   const finish = () => {
     if (!turnId) return
-    for (const usage of usageByMessage.values())
-      if (usage) events.push({ type: 'usage.updated', usage })
+    for (const usage of usageByMessage.values()) if (usage) emit({ type: 'usage.updated', usage })
     usageByMessage.clear()
-    events.push({
+    emit({
       type: 'turn.completed',
       turnId,
       status: failed ? 'failed' : completed ? 'completed' : 'interrupted',
@@ -633,55 +939,149 @@ function eventsFor(rows: SavedRecord[], session: ProviderHistorySession): Domain
     })
     turnId = undefined
   }
-  for (const row of rows) {
-    if (row.type !== 'user' && row.type !== 'assistant') continue
-    const at = timestamp(row.timestamp) ?? lastAt
-    if (isInterruptMarker(row)) {
-      // A Stop ends the turn it interrupted instead of starting one of its own; a
-      // tool result saved beside it still belongs to that turn.
-      if (!turnId) continue
-      completed = false
-    }
-    if (isPrompt(row)) finish()
-    if (!turnId) {
-      turnId = `${session.id}:${String(row.uuid)}`
-      completed = false
-      failed = false
-      events.push({
-        type: 'turn.started',
-        turn: { id: turnId, threadId: session.id, status: 'running', createdAt: at },
-      })
-    }
-    lastAt = at
-    const message = object(row.message)
-    if (row.type === 'assistant') {
-      const usage = object(message.usage)
-      const counts: Record<string, number> = {}
-      for (const key of [
-        'input_tokens',
-        'output_tokens',
-        'cache_read_input_tokens',
-        'cache_creation_input_tokens',
-      ]) {
-        if (typeof usage[key] === 'number') counts[key] = usage[key]
+  function append(rows: SavedRecord[]) {
+    for (const row of rows) {
+      if (row.type !== 'user' && row.type !== 'assistant') continue
+      const at = timestamp(row.timestamp) ?? lastAt
+      if (isInterruptMarker(row)) {
+        // A Stop ends the turn it interrupted instead of starting one of its own; a
+        // tool result saved beside it still belongs to that turn.
+        if (!turnId) continue
+        completed = false
       }
-      if (Object.keys(counts).length)
-        usageByMessage.set(string(message.id) ?? String(row.uuid), toUsage(counts))
-      completed =
-        message.stop_reason === 'end_turn' ||
-        message.stop_reason === 'stop_sequence' ||
-        message.stop_reason === 'max_tokens'
-      failed ||= row.isApiErrorMessage === true
+      if (isPrompt(row)) finish()
+      if (!turnId) {
+        turnId = `${session.id}:${String(row.uuid)}`
+        completed = false
+        failed = false
+        emit({
+          type: 'turn.started',
+          turn: { id: turnId, threadId: session.id, status: 'running', createdAt: at },
+        })
+      }
+      lastAt = at
+      const message = object(row.message)
+      if (row.type === 'assistant') {
+        const usage = object(message.usage)
+        const counts: Record<string, number> = {}
+        for (const key of [
+          'input_tokens',
+          'output_tokens',
+          'cache_read_input_tokens',
+          'cache_creation_input_tokens',
+        ]) {
+          if (typeof usage[key] === 'number') counts[key] = usage[key]
+        }
+        if (Object.keys(counts).length)
+          usageByMessage.set(string(message.id) ?? String(row.uuid), toUsage(counts))
+        completed =
+          message.stop_reason === 'end_turn' ||
+          message.stop_reason === 'stop_sequence' ||
+          message.stop_reason === 'max_tokens'
+        failed ||= row.isApiErrorMessage === true
+      }
+      for (const item of historyItems(row, turnId, at, tools))
+        emit({ type: item.status === 'started' ? 'item.started' : 'item.completed', item })
     }
-    for (const item of historyItems(row, turnId, at, tools))
-      events.push({ type: item.status === 'started' ? 'item.started' : 'item.completed', item })
   }
-  finish()
-  return events
+  return { append, finish }
+}
+
+/** A transcript's events, read whole: compaction and branches are resolved over every row. */
+export async function transcriptEvents(
+  locator: string,
+  session: ProviderHistorySession,
+  options: { cuts?: boolean } = {},
+): Promise<DomainEvent[]> {
+  return eventsFor(await conversation(await records(locator), session, options.cuts), session)
+}
+
+// One worker read at a time, across every source: each holds a heap the size of its whole
+// transcript (1.2 GB for a 234 MB one), and several large chats opened together held one each.
+// The queue holds no result, only when the worker before has exited.
+let workerSlots: Promise<void> = Promise.resolve()
+
+/**
+ * The same read in a worker thread, queued behind the one running. `open` throws when its
+ * source closed meanwhile; `running` holds the worker until it has exited, so a dispose can
+ * stop it and wait for it.
+ */
+function readInWorker(
+  url: URL,
+  locator: string,
+  session: ProviderHistorySession,
+  running: Set<Worker>,
+  open: () => void,
+): Promise<DomainEvent[]> {
+  let release!: () => void
+  const slot = new Promise<void>((resolve) => (release = resolve))
+  const turn = workerSlots
+  workerSlots = turn.then(() => slot)
+  return turn.then(() => {
+    try {
+      open()
+    } catch (error) {
+      release()
+      throw error
+    }
+    return startWorker(url, locator, session, running, release)
+  })
+}
+
+function startWorker(
+  url: URL,
+  locator: string,
+  session: ProviderHistorySession,
+  running: Set<Worker>,
+  release: () => void,
+): Promise<DomainEvent[]> {
+  return new Promise((resolve, reject) => {
+    let worker: Worker
+    try {
+      worker = new Worker(url, { workerData: { locator, session }, name: 'harness-claude-history' })
+    } catch (error) {
+      release()
+      reject(error)
+      return
+    }
+    running.add(worker)
+    let settled = false
+    const settle = (outcome: () => void) => {
+      if (settled) return
+      settled = true
+      outcome()
+    }
+    worker.on('message', (message: { events?: DomainEvent[]; error?: string }) => {
+      settle(() =>
+        message.events ? resolve(message.events) : reject(new Error(message.error ?? 'failed')),
+      )
+      void worker.terminate()
+    })
+    worker.on('error', (error) => settle(() => reject(error)))
+    // The next read starts, and a dispose returns, only once this worker is gone.
+    worker.once('exit', () => {
+      running.delete(worker)
+      settle(() => reject(new Error('Claude history read was stopped')))
+      release()
+    })
+  })
 }
 
 /** A sidechain's last read. Claude only appends, so a longer file reads on from `complete`. */
+type SidechainProjection = {
+  ids: Set<string>
+  tip: string | null
+  append: (rows: SavedRecord[]) => void
+  items: Map<string, Item>
+}
+
 type SidechainRead = {
+  projection?: SidechainProjection
+  ino: number
+  dev: number
+  birthtimeMs: number
+  sessionId: string
+  createdAt: number
   size: number
   mtimeMs: number
   /** Rows from the complete lines, as main-chain rows without inline file data. */
@@ -809,6 +1209,39 @@ async function cachedAgentId(
   return agentId
 }
 
+/** With only user/assistant nodes and one distinct id per parent-linked row, the audited
+ * SDK has exactly one leaf and no off-chain tool siblings, queued deliveries or cuts. */
+function linearRows(rows: SavedRecord[], projection: SidechainProjection): boolean {
+  let tip = projection.tip
+  const added = new Set<string>()
+  for (const row of rows) {
+    if (
+      !visibleMessage(row) ||
+      row.isCompactSummary ||
+      typeof row.uuid !== 'string' ||
+      !row.uuid ||
+      row.parentUuid !== tip ||
+      projection.ids.has(row.uuid) ||
+      added.has(row.uuid)
+    )
+      return false
+    added.add(row.uuid)
+    tip = row.uuid
+  }
+  for (const id of added) projection.ids.add(id)
+  projection.tip = tip
+  return true
+}
+
+function sidechainProjection(session: ProviderHistorySession): SidechainProjection {
+  const items = new Map<string, Item>()
+  const { append } = historyProjection(session, (event) => {
+    if (event.type === 'item.started' || event.type === 'item.completed')
+      items.set(event.item.id, event.item)
+  })
+  return { append, items, ids: new Set(), tip: null }
+}
+
 /**
  * A sidechain's items, read again only when the file changed and then only from where the
  * last read stopped. A final line without its line feed may still be mid-write: it shows
@@ -822,37 +1255,66 @@ async function readSidechain(
 ): Promise<SidechainRead> {
   const handle = await open(file, 'r')
   try {
-    const { size, mtimeMs } = await handle.stat()
-    if (previous?.size === size && previous.mtimeMs === mtimeMs) return previous
-    const resume =
-      previous && size >= previous.complete && (await unchanged(handle, previous))
+    const { size, mtimeMs, ino, dev, birthtimeMs } = await handle.stat()
+    const same =
+      previous?.ino === ino &&
+      previous.dev === dev &&
+      previous.birthtimeMs === birthtimeMs &&
+      previous.sessionId === session.id &&
+      previous.createdAt === session.createdAt
         ? previous
         : undefined
+    if (same?.size === size && same.mtimeMs === mtimeMs) return same
+    const resume = same && size > same.size && (await unchanged(handle, same)) ? same : undefined
     const from = resume?.complete ?? 0
     const complete = await completeEnd(handle, from, size)
-    const rows = resume ? [...resume.rows] : []
+    const added: SavedRecord[] = []
     for await (const line of linesForward(handle, from, complete)) {
       const row = sidechainRow(parseLine(line.bytes), agentId)
-      if (row) rows.push(row)
+      if (row) added.push(row)
     }
     const partial =
       complete < size
         ? sidechainRow(parseLine(await readAt(handle, complete, size - complete)), agentId)
         : undefined
-    const items = new Map<string, Item>()
-    const chain = await conversation(partial ? [...rows, partial] : rows, session)
-    for (const event of eventsFor(chain, session)) {
-      if (event.type === 'item.started' || event.type === 'item.completed')
-        items.set(event.item.id, event.item)
+    const head = await fingerprint(handle, 0, Math.min(HEAD_BYTES, complete))
+    const seam = await fingerprint(handle, Math.max(0, complete - SEAM_BYTES), complete)
+    const rows = resume?.rows ?? []
+    for (const row of added) rows.push(row)
+    let projection = resume?.projection
+    let items: Item[]
+    if (complete === size && projection && linearRows(added, projection)) {
+      projection.append(added)
+      items = [...projection.items.values()]
+    } else {
+      const chain = await conversation(partial ? [...rows, partial] : rows, session)
+      projection = sidechainProjection(session)
+      projection.append(chain)
+      items = [...projection.items.values()]
+      if (
+        complete !== size ||
+        !auditedAgentSdk() ||
+        !rows.length ||
+        chain.length !== rows.length ||
+        !chain.every((row, i) => row === rows[i]) ||
+        !linearRows(rows, projection)
+      )
+        projection = undefined
     }
     return {
       size,
       mtimeMs,
+      ino,
+      dev,
+      birthtimeMs,
+      sessionId: session.id,
+      createdAt: session.createdAt,
       rows,
       complete,
-      head: await fingerprint(handle, 0, Math.min(HEAD_BYTES, complete)),
-      seam: await fingerprint(handle, Math.max(0, complete - SEAM_BYTES), complete),
-      items: [...items.values()],
+      head,
+      seam,
+      items,
+      ...(projection ? { projection } : {}),
     }
   } finally {
     await handle.close()
@@ -888,14 +1350,19 @@ async function subagentTranscript(
     if (path.relative(project, file) !== relative) return []
     let reading = cache.reading.get(file)
     if (!reading) {
-      reading = readSidechain(file, agentId, session, cache.files.get(file)).finally(() =>
-        cache.reading.delete(file),
-      )
+      reading = readSidechain(file, agentId, session, cache.files.get(file))
+        .then((read) => {
+          remember(cache.files, file, read, SIDECHAIN_FILES)
+          return read
+        })
+        .catch((error: unknown) => {
+          cache.files.delete(file)
+          throw error
+        })
+        .finally(() => cache.reading.delete(file))
       cache.reading.set(file, reading)
     }
-    const read = await reading
-    remember(cache.files, file, read, SIDECHAIN_FILES)
-    return read.items
+    return (await reading).items
   } catch {
     // A new sidechain may not have been written yet, or may have been removed.
     return []
@@ -917,10 +1384,23 @@ export function createClaudeHistorySource(
       mtimeMs: number
     }
   >()
+  // Each project's sessions index, parsed again only when its size or time changed: every
+  // listing, every 15 s while the app is used, read and parsed all of them.
+  const indexes = new Map<string, { key: string; entries: SavedRecord[] }>()
   const now = options.now ?? Date.now
   let lastFullListing = -Infinity
   const validLocator = (locator: string) => isClaudeSessionFile(projects, locator)
   const subagents: SubagentCache = { files: new Map(), reading: new Map(), agents: new Map() }
+  const worker = options.readWorker ?? {
+    fromBytes: WORKER_READ_BYTES,
+    url: new URL('./history-worker.js', import.meta.url),
+  }
+  const workers = new Set<Worker>()
+  // Set by dispose: a read still validating its transcript then starts no worker.
+  let disposed = false
+  const open = () => {
+    if (disposed) throw new Error('Claude history was closed')
+  }
   return {
     resolveSessionId: (threadId) => (threadId.startsWith('claude-') ? threadId.slice(7) : threadId),
     readSubagentTranscript: (session, item) =>
@@ -929,20 +1409,30 @@ export function createClaudeHistorySource(
       const directories = await readdir(projects, { withFileTypes: true }).catch(() => [])
       const sessions = new Map<string, ProviderHistorySession>()
       const present = new Set<string>()
+      const folders = new Set<string>()
       const listedAt = now()
       const full = listedAt - lastFullListing >= FULL_LISTING_MS
       if (full) lastFullListing = listedAt
       for (const directory of directories) {
         if (!directory.isDirectory()) continue
         const project = path.join(projects, directory.name)
+        folders.add(project)
         const files = await readdir(project, { withFileTypes: true }).catch(() => [])
         let entries: SavedRecord[] = []
+        const indexFile = path.join(project, 'sessions-index.json')
         try {
-          const index = object(
-            JSON.parse(await readFile(path.join(project, 'sessions-index.json'), 'utf8')),
-          )
-          if (Array.isArray(index.entries)) entries = index.entries.map(object)
+          const info = await stat(indexFile)
+          const key = `${info.size}:${info.mtimeMs}`
+          const known = indexes.get(project)
+          // A rewrite that kept both is caught by the full listing every ten minutes.
+          if (!full && known?.key === key) entries = known.entries
+          else {
+            const index = object(JSON.parse(await readFile(indexFile, 'utf8')))
+            if (Array.isArray(index.entries)) entries = index.entries.map(object)
+            indexes.set(project, { key, entries })
+          }
         } catch {
+          indexes.delete(project)
           /* The index is optional and can be stale. Scan transcript files as well. */
         }
         const byId = new Map(entries.map((entry) => [string(entry.sessionId), entry]))
@@ -1031,21 +1521,48 @@ export function createClaudeHistorySource(
         }
       }
       for (const file of cache.keys()) if (!present.has(file)) cache.delete(file)
+      for (const project of indexes.keys()) if (!folders.has(project)) indexes.delete(project)
       return [...sessions.values()].sort(
         (a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id),
       )
+    },
+    live() {
+      return liveClaudeSessions(path.dirname(projects), (id, cwd) => {
+        if (!SESSION_FILE.test(`${id}.jsonl`)) return []
+        const files = cwd ? [path.join(projects, claudeProjectFolder(cwd), `${id}.jsonl`)] : []
+        // A session resumed from another folder keeps its transcript where it began.
+        for (const [locator, known] of cache)
+          if (known.session?.id === id && !files.includes(locator)) files.push(locator)
+        return files
+      })
     },
     async read(session) {
       const locator = session.locator
       if (!locator || path.basename(locator) !== `${session.id}.jsonl`) return []
       if (!(await validLocator(locator).catch(() => false))) return []
-      const rows = await records(locator)
-      return eventsFor(await conversation(rows, session), session)
+      open()
+      const { size } = await stat(locator)
+      open()
+      const events =
+        size < worker.fromBytes
+          ? await transcriptEvents(locator, session)
+          : await readInWorker(worker.url, locator, session, workers, open)
+      // Both readers omit a lone synthetic marker. The validated file was read,
+      // but has no complete turn yet; a missing locator above is unavailable.
+      if (!events.length)
+        throw Object.assign(new Error('Saved provider chat is incomplete'), {
+          code: 'INCOMPLETE_PROVIDER_HISTORY',
+        })
+      return events
     },
-    dispose() {
+    async dispose() {
+      disposed = true
+      const stopping = [...workers].map((running) => running.terminate())
       cache.clear()
+      indexes.clear()
       subagents.files.clear()
       subagents.agents.clear()
+      await Promise.allSettled(stopping)
     },
   }
 }

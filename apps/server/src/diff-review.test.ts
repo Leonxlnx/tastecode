@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { StatementSync } from 'node:sqlite'
 import { execFileSync } from 'node:child_process'
 import {
   existsSync,
@@ -10,7 +12,7 @@ import {
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   readSessionDiff,
   readWorkspaceDiff,
@@ -20,6 +22,7 @@ import {
   StaleDiffSnapshotError,
 } from './diff-review.js'
 import { SessionDiffSchema } from '@harness/contracts'
+import { patchSince, takeSnapshot } from './checkpoint.js'
 import { gitRepositoryTemplate, removeTestFolder } from './git-fixture.test-support.js'
 import { Store } from './store.js'
 
@@ -71,6 +74,72 @@ afterEach(() => {
 })
 
 describe('structured diff review', () => {
+  it('batches decisions while preserving the complete actionable diff', async () => {
+    const names = Array.from({ length: 100 }, (_, i) => `text-${i}.txt`)
+    const body = Array.from({ length: 100 }, (_, i) => `line ${i}\n`)
+    for (const name of names) writeFileSync(path.join(repo, name), body.join(''))
+    git('add', '.')
+    git('commit', '-qm', 'baseline')
+    for (const name of names)
+      writeFileSync(
+        path.join(repo, name),
+        body.map((line, i) => (i % 10 ? line : 'edited\n')).join(''),
+      )
+    writeFileSync(path.join(repo, 'binary.bin'), Buffer.from([0, 1]))
+    const expected = await readWorkspaceDiff(repo)
+    expected.threadId = 'thread-1'
+    expect(expected.files).toHaveLength(101)
+    expect(expected.files.flatMap((file) => file.hunks)).toHaveLength(1000)
+    const snapshot = await takeSnapshot(repo)
+    store.setDiffDecision('thread-1', 'hunk:stale', 'reject')
+    store.addThread({ id: 'other', projectPath: repo, provider: 'codex', title: 'Other' })
+    const reads = vi.spyOn(StatementSync.prototype, 'get')
+    const batches = vi.spyOn(StatementSync.prototype, 'all')
+    try {
+      for (const [i, file] of expected.files.entries()) {
+        const patch = git(
+          'diff',
+          '--binary',
+          '--no-color',
+          '--no-ext-diff',
+          '--no-textconv',
+          '--src-prefix=a/',
+          '--dst-prefix=b/',
+          '--find-renames',
+          '--unified=3',
+          'HEAD',
+          snapshot.commit,
+          '--',
+          `:(top,literal)${file.path}`,
+          `:(top,literal,exclude)${file.path}/`,
+        )
+        const id =
+          'file:' +
+          createHash('sha256')
+            .update(`file\0${file.path}\0${patch}`)
+            .digest('base64url')
+            .slice(0, 22)
+        if (i % 3 === 0) store.setDiffDecision('thread-1', id, 'accept')
+        const decision = store.diffDecision('thread-1', id)
+        if (decision) file.decision = decision
+        for (const [j, hunk] of file.hunks.entries()) {
+          const key = `hunk:${hunk.id}`
+          if (j % 3 !== 0) store.setDiffDecision('thread-1', key, j % 3 === 1 ? 'accept' : 'reject')
+          else store.setDiffDecision('other', key, 'reject')
+          const stored = store.diffDecision('thread-1', key)
+          if (stored) hunk.decision = stored
+        }
+      }
+      expect(reads.mock.calls).toHaveLength(1101)
+      reads.mockClear()
+      expect(await readSessionDiff(repo, 'thread-1', store)).toStrictEqual(expected)
+      expect(reads.mock.calls).toHaveLength(0)
+      expect(batches.mock.calls.map((args) => args.length)).toEqual([501, 501, 102])
+    } finally {
+      reads.mockRestore()
+      batches.mockRestore()
+    }
+  }, 180_000)
   it('shows real hunks for a nested project and excludes sibling changes', async () => {
     const nested = path.join(repo, 'nested project')
     mkdirSync(nested)
@@ -379,6 +448,79 @@ describe('structured diff review', () => {
 
     expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe(lines())
     expect(readFileSync(path.join(repo, 'unrelated.txt'), 'utf8')).toBe('keep this\n')
+  })
+
+  describe('in a project that is a subfolder of its repository', () => {
+    let nested: string
+    beforeEach(() => {
+      nested = path.join(repo, 'nested project')
+      mkdirSync(nested)
+      writeFileSync(path.join(nested, 'app.txt'), lines())
+      git('add', '.')
+      git('commit', '-m', 'nested')
+      writeFileSync(path.join(nested, 'app.txt'), lines({ 2: 'agent change' }))
+    })
+
+    it('reverses a patch with paths relative to the project folder', async () => {
+      // Checkpoint turn diffs and imported Codex turns name files this way.
+      const patch = git('diff', '--binary', '--no-color', '--relative=nested project')
+      expect(patch).toContain('diff --git a/app.txt b/app.txt')
+
+      await reverseUnifiedDiff(nested, patch)
+
+      expect(readFileSync(path.join(nested, 'app.txt'), 'utf8')).toBe(lines())
+    })
+
+    it('undoes the turn diff a checkpoint recorded', async () => {
+      writeFileSync(path.join(nested, 'app.txt'), lines())
+      const start = await takeSnapshot(nested)
+      writeFileSync(path.join(nested, 'app.txt'), lines({ 2: 'agent change' }))
+      writeFileSync(path.join(nested, 'created.txt'), 'created\n')
+      const patch = await patchSince(nested, start.commit, ['app.txt', 'created.txt'])
+
+      await reverseUnifiedDiff(nested, patch!)
+
+      expect(readFileSync(path.join(nested, 'app.txt'), 'utf8')).toBe(lines())
+      expect(existsSync(path.join(nested, 'created.txt'))).toBe(false)
+    })
+
+    it('reverses a patch with paths relative to the repository', async () => {
+      const patch = git('diff', '--binary', '--no-color')
+
+      await reverseUnifiedDiff(nested, patch)
+
+      expect(readFileSync(path.join(nested, 'app.txt'), 'utf8')).toBe(lines())
+    })
+
+    it('rejects one hunk', async () => {
+      const initial = await readSessionDiff(nested, 'thread-1', store)
+      const file = initial.files[0]!
+      expect(file.path).toBe('nested project/app.txt')
+
+      await reviewDiffHunk(
+        nested,
+        'thread-1',
+        initial.version,
+        file.path,
+        file.hunks[0]!.id,
+        'reject',
+        store,
+      )
+
+      expect(readFileSync(path.join(nested, 'app.txt'), 'utf8')).toBe(lines())
+    })
+
+    it('does not report an undo that changed nothing', async () => {
+      writeFileSync(path.join(repo, 'file.txt'), lines({ 3: 'outside the project' }))
+      const patch = git('diff', '--binary', '--no-color', '--', 'file.txt')
+
+      await expect(reverseUnifiedDiff(nested, patch)).rejects.toThrow(
+        'Could not apply diff decision',
+      )
+      expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe(
+        lines({ 3: 'outside the project' }),
+      )
+    })
   })
 
   it("keeps Git's own reason as the cause when a patch no longer applies", async () => {

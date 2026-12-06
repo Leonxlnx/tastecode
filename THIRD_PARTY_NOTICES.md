@@ -37,14 +37,12 @@ The table below is generated from `licenses/direct-runtime-dependencies.json` an
 | `micromark` | Markdown parsing | MIT | [source](https://github.com/micromark/micromark) |
 | `micromark-util-decode-string` | Markdown string decoding | MIT | [source](https://github.com/micromark/micromark) |
 | `node-pty` | Pseudoterminal integration | MIT | [source](https://github.com/microsoft/node-pty) |
-| `parse5` | Static preview HTML parsing | MIT | [source](https://github.com/inikulin/parse5) |
 | `qrcode-generator` | Phone pairing code | MIT | [source](https://github.com/kazuhikoarase/qrcode-generator) |
 | `react` | Renderer UI | MIT | [source](https://github.com/facebook/react) |
 | `react-dom` | Renderer DOM integration | MIT | [source](https://github.com/facebook/react) |
 | `semver` | Desktop release version ordering | ISC | [source](https://github.com/npm/node-semver) |
 | `shiki` | Syntax highlighting | MIT | [source](https://github.com/shikijs/shiki) |
 | `streamdown` | Streaming Markdown rendering | Apache-2.0 | [source](https://github.com/vercel/streamdown) |
-| `thinking-orbs` | Agent activity indicators | MIT | [source](https://github.com/Jakubantalik/thinking-orbs) |
 | `ws` | WebSocket runtime | MIT | [source](https://github.com/websockets/ws) |
 | `zod` | Runtime schema validation | MIT | [source](https://github.com/colinhacks/zod) |
 
@@ -60,6 +58,7 @@ The table below is generated from `licenses/direct-runtime-dependencies.json` an
 | taste-skill   | Default Agent Skill `design-taste-frontend`, with a local patch | [MIT](./licenses/taste-skill-MIT.txt)   | [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill)             |
 | taste-skill   | Design app-screen library, rules, `app.css` and `charts.js`     | [MIT](./licenses/taste-skill-MIT.txt)   | [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill) v2.5        |
 | cook          | Default Agent Skill `cook`, shipped unmodified                  | [MIT](./licenses/cook-MIT.txt)          | [Leonxlnx/cook](https://github.com/Leonxlnx/cook)                           |
+| earshot       | Default Agent Skill `earshot`, shipped unmodified               | [MIT](./licenses/earshot-MIT.txt)       | [Leonxlnx/earshot](https://github.com/Leonxlnx/earshot)                     |
 
 The default Agent Skills are pinned to exact commits in `packages/default-skills/skills.json`
 and ship as real files in the app's `resources/default-skills` folder, each with its own

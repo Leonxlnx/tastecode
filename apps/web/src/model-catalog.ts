@@ -13,6 +13,13 @@ export type ModelChoice = {
   connectionId?: string | undefined
   agent?: { id: string; name: string } | undefined
   /**
+   * A harness the user registered in custom-harnesses.json, not one of the
+   * provider's own agents. On ACP its source key looks like a stock agent's
+   * (`acp:<id>`), so this says that the provider roster does not govern it and
+   * that it signs in on its own.
+   */
+  harness?: true | undefined
+  /**
    * The provider account the model runs as, for a provider's other signed-in
    * accounts. Absent: the account the provider's own list stands for, which is
    * an open chat's own account or else the one new chats start on.
@@ -208,10 +215,12 @@ export function modelVisibilityDefaults(choices: readonly ModelChoice[]): ModelV
   const families = new Map<string, { newest: LineageMember; members: LineageMember[] }>()
   for (const choice of choices) {
     if (isCustomModelChoice(choice)) continue
+    // Accounts are sources of their own: one's newer model says nothing about another's plan.
     const source = sourceKey({
       provider: choice.provider,
       connectionId: choice.connectionId,
       agentId: choice.agent?.id,
+      accountId: choice.accountId,
     })
     stock.push({ choice, source })
     if (choice.model.recommended === true) curatedSources.add(source)
@@ -263,6 +272,26 @@ export function modelVisibilityDefaults(choices: readonly ModelChoice[]): ModelV
 /** A visibility the user chose for one model, and when. */
 export type ModelVisibilityOverride = { visible: boolean; at: number }
 
+/** One switch stood for all of a provider's accounts until this moment (2026-10-31). */
+const ACCOUNT_SWITCHES_SINCE = Date.UTC(2026, 9, 31, 22, 0)
+const FURTHER_ACCOUNT_SOURCE = /^([^:@]+)@[a-z0-9-]+:/
+
+/**
+ * The user's choice for one model: its own, else what they chose for the
+ * provider while that one switch stood for this account as well. A choice made
+ * on another account since then stays with that account.
+ */
+function chosenVisibility(
+  overrides: Readonly<Record<string, ModelVisibilityOverride>>,
+  key: string,
+): ModelVisibilityOverride | undefined {
+  if (Object.hasOwn(overrides, key)) return overrides[key]
+  const providerKey = key.replace(FURTHER_ACCOUNT_SOURCE, '$1:')
+  if (providerKey === key || !Object.hasOwn(overrides, providerKey)) return undefined
+  const override = overrides[providerKey]
+  return override && override.at < ACCOUNT_SWITCHES_SINCE ? override : undefined
+}
+
 /**
  * The keys hidden right now: a choice's own override when it has one, its
  * default otherwise. Showing a superseded model sticks only when the user did
@@ -278,7 +307,7 @@ export function effectiveHiddenModels(
 ): Set<string> {
   const hidden = new Set<string>()
   for (const { key } of choices) {
-    const override = Object.hasOwn(overrides, key) ? overrides[key] : undefined
+    const override = chosenVisibility(overrides, key)
     if (!override) {
       if (defaults.hidden.has(key)) hidden.add(key)
       continue
@@ -392,6 +421,31 @@ export function resolveReasoningEffort(input: {
   }
 
   return defaultReasoningEffort(input.nextModel)
+}
+
+/**
+ * Every effort level the models offer, from low to high, for a choice that
+ * is not tied to one model. Two names for one level ("xhigh", "extra-high")
+ * count once, under the name met first; a level without a known rank follows
+ * the ranked ones in catalog order.
+ */
+export function reasoningEffortLadder(models: readonly Model[]): string[] {
+  const ranked = new Map<number, string>()
+  const unranked: string[] = []
+  for (const model of models) {
+    for (const effort of model.reasoningEfforts) {
+      const rank = reasoningEffortRank(effort)
+      if (rank === undefined) {
+        if (!unranked.includes(effort)) unranked.push(effort)
+      } else if (!ranked.has(rank)) {
+        ranked.set(rank, effort)
+      }
+    }
+  }
+  return [
+    ...[...ranked.entries()].sort(([a], [b]) => a - b).map(([, effort]) => effort),
+    ...unranked,
+  ]
 }
 
 export function sourceKey(input: {

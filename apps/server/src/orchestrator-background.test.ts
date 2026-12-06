@@ -153,7 +153,7 @@ class TitleSession implements AgentSession {
   }
 }
 
-/** A chat's own session: it takes prompts, Design ones included, and never answers. */
+/** A chat's own session: it takes prompts and never answers. */
 class ChatSession implements AgentSession {
   readonly capabilities = { ...CAPABILITIES, images: true }
   readonly sent: string[] = []
@@ -187,6 +187,7 @@ function harness(
     model: string | undefined
     agent?: string | undefined
     accountHome?: string
+    runtime?: string
   }> = []
   /** What each background run was asked. */
   const prompts: string[] = []
@@ -211,6 +212,7 @@ function harness(
         model: options.model,
         agent: options.agent,
         ...(accountHome ? { accountHome } : {}),
+        ...(options.runtime ? { runtime: options.runtime } : {}),
       })
       return {
         thread: { id: 'background-thread', provider, workspacePath, createdAt: 0 },
@@ -219,7 +221,10 @@ function harness(
     },
     listModels: (agent) => {
       const key = agent ? `${provider}:${agent}` : provider
-      return read(`models:${key}`, () => vendor.models.get(key) ?? [])
+      return read(
+        `models:${key}`,
+        () => (accountHome && vendor.models.get(`${key}@work`)) || vendor.models.get(key) || [],
+      )
     },
   })
   const store = new Store(':memory:')
@@ -493,6 +498,43 @@ describe('background title source discovery', () => {
     )
   })
 
+  it('reads and starts only the providers the user added', async () => {
+    const { orchestrator, store, title, started } = harness()
+    store.setProviderRoster(['codex', 'acp:kimi'])
+
+    await expect(title()).resolves.toEqual({ title: 'Generated title', applied: true })
+    const settings = await orchestrator.backgroundModelSettings()
+
+    expect(started).toEqual([{ provider: 'codex', model: 'gpt-5.6-luna' }])
+    expect(settings.sources.map((source) => source.id)).toEqual(['codex'])
+    expect(settings.resolved).toMatchObject({ provider: 'codex', model: 'gpt-5.6-luna' })
+    expect(vendor.calls).not.toContain('account:claude-code')
+    expect(vendor.calls).not.toContain('account:grok')
+  })
+
+  it('writes nothing in the background before the user added a provider', async () => {
+    const { orchestrator, store, title, started, customHarnesses } = harness()
+    store.setProviderRoster([])
+
+    await expect(title()).rejects.toThrow('Connect a provider')
+    expect((await orchestrator.backgroundModelSettings()).sources).toEqual([])
+    expect(started).toEqual([])
+    expect(vendor.calls).toEqual([])
+
+    // A custom harness is the user's own addition, outside the roster.
+    customHarnesses.upsert({
+      id: 'fork',
+      displayName: 'Grok fork',
+      provider: 'grok',
+      command: 'grok-fork',
+      args: [],
+    })
+    vendor.models.set('grok:fork', [model('grok-4.6')])
+    expect(
+      (await orchestrator.backgroundModelSettings()).sources.map((source) => source.id),
+    ).toEqual(['grok:fork'])
+  })
+
   it('reads the account again after the cached minute and the shared model list once it ages', async () => {
     signedOut('claude-code')
     const { title } = harness()
@@ -698,42 +740,51 @@ describe('a new chat whose provider would name it', () => {
     return titling
   }
 
+  /** A project with a Design brief: every prompt goes out behind the follow-up notice. */
+  function addDesignBrief(root: string) {
+    mkdirSync(path.join(root, '.taste'))
+    writeFileSync(path.join(root, '.taste', 'brief.json'), '{}')
+  }
+
   it.each([false, true])(
-    'titles a Grok Design chat from the request, not its briefing (title asked on the way: %s)',
+    "titles a Grok chat from the request when a Design brief's preamble wraps its first prompt (title asked on the way: %s)",
     async (onItsWay) => {
       const setup = await newChat('grok')
-      const { orchestrator, store, threadId, chat, started, prompts } = setup
+      addDesignBrief(setup.root)
 
-      await expect(sendAndTitle(setup, [DESIGN_BRIEF_ATTACHMENT], onItsWay)).resolves.toEqual({
+      await expect(sendAndTitle(setup, [], onItsWay)).resolves.toEqual({
         title: 'Generated title',
         applied: true,
       })
 
-      // Grok got TasteCode's briefing, so its own name would describe that.
-      expect(chat.sent).toHaveLength(1)
-      expect(chat.sent[0]).not.toBe(request)
-      expect(prompts).toEqual([titlePrompt(request)])
-      expect(started).toEqual([{ provider: 'claude-code', model: 'claude-haiku-5-5' }])
-      expect(store.thread(threadId)?.title).toBe('Generated title')
+      // Grok got the notice in front of the words, so its own name would describe that.
+      expect(setup.chat.sent).toHaveLength(1)
+      expect(setup.chat.sent[0]).toMatch(/^This is an ordinary user turn/)
+      expect(setup.prompts).toEqual([titlePrompt(request)])
+      expect(setup.started).toEqual([{ provider: 'claude-code', model: 'claude-haiku-5-5' }])
+      expect(setup.store.thread(setup.threadId)?.title).toBe('Generated title')
       // History puts the provider's name in place only of a stand-in.
-      expect(store.provisionalTitle(threadId)).toBeUndefined()
-      expect(orchestrator.awaitsProviderTitle(threadId)).toBe(false)
+      expect(setup.store.provisionalTitle(setup.threadId)).toBeUndefined()
+      expect(setup.orchestrator.awaitsProviderTitle(setup.threadId)).toBe(false)
     },
   )
 
-  it("titles a Grok chat from the request when a Design brief's preamble wraps its first prompt", async () => {
-    const setup = await newChat('grok')
-    mkdirSync(path.join(setup.root, '.taste'))
-    writeFileSync(path.join(setup.root, '.taste', 'brief.json'), '{}')
+  it("keeps the stand-in when a Design brief's preamble goes out after the provider was left to name the chat", async () => {
+    const { orchestrator, store, threadId, chat, started, root } = await newChat('grok')
+    await expect(orchestrator.generateBackgroundTitle(threadId, request, standIn)).resolves.toEqual(
+      { title: standIn, applied: false },
+    )
+    expect(store.provisionalTitle(threadId)).toBe(standIn)
 
-    await expect(sendAndTitle(setup, [], false)).resolves.toEqual({
-      title: 'Generated title',
-      applied: true,
-    })
+    addDesignBrief(root)
+    await orchestrator.submitTurn(threadId, request)
 
-    expect(setup.chat.sent[0]).toMatch(/^This is an ordinary user turn/)
-    expect(setup.prompts).toEqual([titlePrompt(request)])
-    expect(setup.store.provisionalTitle(setup.threadId)).toBeUndefined()
+    expect(chat.sent).toHaveLength(1)
+    expect(chat.sent[0]).toMatch(/^This is an ordinary user turn/)
+    expect(store.thread(threadId)?.title).toBe(standIn)
+    expect(store.provisionalTitle(threadId)).toBeUndefined()
+    expect(orchestrator.awaitsProviderTitle(threadId)).toBe(false)
+    expect(started).toEqual([])
   })
 
   it.each([false, true])(
@@ -755,24 +806,8 @@ describe('a new chat whose provider would name it', () => {
     },
   )
 
-  it('keeps the stand-in when the Design briefing goes out after the provider was left to name the chat', async () => {
-    const { orchestrator, store, threadId, chat, started } = await newChat('grok')
-    await expect(orchestrator.generateBackgroundTitle(threadId, request, standIn)).resolves.toEqual(
-      { title: standIn, applied: false },
-    )
-    expect(store.provisionalTitle(threadId)).toBe(standIn)
-
-    await orchestrator.submitTurn(threadId, request, [DESIGN_BRIEF_ATTACHMENT])
-
-    expect(chat.sent).toHaveLength(1)
-    expect(store.thread(threadId)?.title).toBe(standIn)
-    expect(store.provisionalTitle(threadId)).toBeUndefined()
-    expect(orchestrator.awaitsProviderTitle(threadId)).toBe(false)
-    expect(started).toEqual([])
-  })
-
   it.each([false, true])(
-    'titles a Codex chat from the request as before (Design: %s)',
+    'titles a Codex chat from the request as before (old Design marker: %s)',
     async (design) => {
       const setup = await newChat('codex')
 
@@ -839,6 +874,59 @@ describe('background writing for a chat on another account', () => {
       { provider: 'claude-code', model: 'claude-haiku-4-5', accountHome: workHome },
     ])
     expect(store.provisionalTitle('thread-1')).toBeUndefined()
+  })
+
+  it("writes through the runtime each account chose, as that account's chats do", async () => {
+    signIn('claude-code', [model('claude-haiku-4-5')])
+    const { orchestrator, store, started } = harness({ mode: 'automatic' }, undefined, accounts)
+    for (const [id, accountId] of [
+      ['work-chat', 'work'],
+      ['own-chat', undefined],
+    ] as const) {
+      store.addThread({
+        id,
+        projectPath: os.tmpdir(),
+        provider: 'claude-code',
+        ...(accountId ? { accountId } : {}),
+        title: 'Queue',
+      })
+    }
+    const diff = {
+      threadId: 'workspace',
+      version: 'tree',
+      files: [{ path: 'src/queue.ts', status: 'modified' as const, binary: false, hunks: [] }],
+    }
+    const write = async () => {
+      await orchestrator.generateBackgroundCommitMessage(diff, 'work-chat')
+      await orchestrator.generateBackgroundCommitMessage(diff, 'own-chat')
+    }
+
+    // Work chose the CLI; the default account chose nothing and keeps the default.
+    store.updateAccountRuntimeSetting('claude-code', 'work', 'cli')
+    await write()
+    // Each account chooses alone: the provider's choice is the default account's only.
+    store.updateAccountRuntimeSetting('claude-code', 'work', null)
+    store.updateProviderRuntimeSettings('claude-code', 'cli')
+    await write()
+
+    expect(started).toEqual([
+      { provider: 'claude-code', model: 'claude-haiku-4-5', accountHome: workHome, runtime: 'cli' },
+      { provider: 'claude-code', model: 'claude-haiku-4-5' },
+      { provider: 'claude-code', model: 'claude-haiku-4-5', accountHome: workHome },
+      { provider: 'claude-code', model: 'claude-haiku-4-5', runtime: 'cli' },
+    ])
+  })
+
+  it("chooses a Work chat's model from the Work account's own plan", async () => {
+    signIn('claude-code', [model('claude-haiku-4-5')])
+    vendor.models.set('claude-code@work', [model('claude-haiku-5-0')])
+    const { title, started } = harness({ mode: 'automatic' }, undefined, accounts)
+
+    await title({ provider: 'claude-code', accountId: 'work' })
+
+    expect(started).toEqual([
+      { provider: 'claude-code', model: 'claude-haiku-5-0', accountHome: workHome },
+    ])
   })
 
   it("drafts a Work chat's commit message through the Work account", async () => {

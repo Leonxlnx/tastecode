@@ -1,3 +1,4 @@
+import './zod-jitless.js'
 import { StrictMode, useLayoutEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App.js'
@@ -11,11 +12,15 @@ import {
 import {
   applyAccentPreference,
   applyBackdropPreference,
+  applyCodeFontPreference,
   applyFontPreference,
+  applyFontSizePreference,
   applyTheme,
   readAccentPreference,
   readBackdropPreference,
+  readCodeFontPreference,
   readFontPreference,
+  readFontSizePreference,
   readThemePreference,
   resolveTheme,
 } from './theme.js'
@@ -31,10 +36,11 @@ const backdrop = readBackdropPreference(appearanceMode)
 applyTheme(backdropColorScheme(backdrop) ?? appearanceMode)
 applyBackdropPreference(backdrop)
 applyFontPreference(readFontPreference(appearanceMode))
+applyCodeFontPreference(readCodeFontPreference())
+applyFontSizePreference(readFontSizePreference())
 applyAccentPreference(readAccentPreference(appearanceMode))
 
-// The stylesheet needs to know whether an OS blur material exists behind the
-// window (Electron acrylic/vibrancy) — that is what the sidebar glass shows.
+// The stylesheet needs to know whether it is running inside the desktop shell.
 document.documentElement.dataset['shell'] = isDesktop ? 'desktop' : 'web'
 
 window.addEventListener('error', (event) => reportRendererError(event.error ?? event.message))

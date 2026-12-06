@@ -265,6 +265,19 @@ describe('chat import scan', () => {
     expect(chats.map(({ id }) => id)).toEqual(['codex:visible'])
   })
 
+  it('leaves out the sessions the app wrote chat titles in', async () => {
+    const site = folder('site')
+    const { service: scanner } = await service({
+      sessions: [
+        session('title', path.join(os.tmpdir(), 'tastecode-background-Ab3dE9'), 'Grok chat'),
+        session('lookalike', folder('tastecode-background-notes')),
+        session('visible', site),
+      ],
+    })
+    const { chats } = await scanner.scan()
+    expect(chats.map(({ id }) => id).sort()).toEqual(['codex:lookalike', 'codex:visible'])
+  })
+
   it('says a folder is gone instead of hiding its chats', async () => {
     const gone = path.join(root, 'deleted-folder')
     const { service: scanner } = await service({ sessions: [session('one', gone)] })
@@ -380,6 +393,78 @@ describe('T3 Code chats', () => {
     expect(store.thread('external:codex:native-1')).toBeUndefined()
   })
 
+  it.each([
+    ['header', 'UPDATE threads SET closed_at = ?, last_active_at = ?'],
+    ['transcript', 'INSERT INTO provider_history_events'],
+    ['event links', 'UPDATE provider_history SET loaded_revision'],
+    ['handover', 'UPDATE threads SET handover_pending = 1'],
+  ])('retries a copy after a disconnect during its %s write', async (_stage, statement) => {
+    const site = folder('site')
+    const t3 = folder('t3')
+    t3Database(t3, [{ id: 'one', folder: site, archived: true }])
+    const file = path.join(root, 'tastecode.db')
+    store.close()
+    store = new Store(file)
+    const first = await service({ t3 })
+    const key = 't3-code:one'
+    const id = importedThreadId('t3-code', 'one')
+    await first.service.scan()
+
+    // Closing SQLite rolls back exactly the transaction in flight. Any earlier commit survives.
+    const prepare = DatabaseSync.prototype.prepare
+    let disconnected = false
+    const disconnect = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (!disconnected && sql.startsWith(statement)) {
+        disconnected = true
+        this.close()
+      }
+      return prepare.call(this, sql)
+    })
+    try {
+      await expect(first.run([key])).resolves.toMatchObject({ failed: 1 })
+    } finally {
+      disconnect.mockRestore()
+    }
+    expect(disconnected).toBe(true)
+    first.service.close()
+    await history.close()
+    store = new Store(file)
+    const retry = await service({ t3 })
+    expect((await retry.service.scan()).chats[0]?.imported).toBe(false)
+    expect(store.thread(id)).toBeUndefined()
+    await expect(retry.run([key])).resolves.toMatchObject({ imported: 1, failed: 0 })
+    expect(store.thread(id)).toMatchObject({
+      closedAt: Date.parse('2026-10-02T10:00:00.000Z'),
+      lastActiveAt: Date.parse('2026-10-02T10:00:00.000Z'),
+    })
+    expect(store.threadNeedsHandover(id)).toBe(true)
+    expect(
+      store
+        .history(id)
+        .flatMap(({ event }) => (event.type === 'item.completed' ? [event.item.text] : [])),
+    ).toEqual(['Fix the header', 'Fixed.'])
+    expect(store.localHistory(id)).toEqual([])
+    expect((await retry.service.scan()).chats[0]?.imported).toBe(true)
+  })
+
+  it('offers a header-only copy left by an interrupted older import', async () => {
+    const site = folder('site')
+    const t3 = folder('t3')
+    t3Database(t3, [{ id: 'one', folder: site, archived: true }])
+    const id = importedThreadId('t3-code', 'one')
+    store.addProject(site)
+    store.addThread({ id, provider: 'codex', projectPath: site, title: 'one', createdAt: 1000 })
+    const retry = await service({ t3 })
+    expect((await retry.service.scan()).chats[0]?.imported).toBe(false)
+    await expect(retry.run(['t3-code:one'])).resolves.toMatchObject({ imported: 1, failed: 0 })
+    expect(store.thread(id)?.closedAt).toBe(Date.parse('2026-10-02T10:00:00.000Z'))
+    expect(store.threadNeedsHandover(id)).toBe(true)
+    expect(store.history(id).filter(({ event }) => event.type === 'item.completed')).toHaveLength(2)
+  })
+
   it('leaves no empty chat when a copy cannot be stored, so it can be imported again', async () => {
     const site = folder('site')
     const t3 = path.join(root, 't3')
@@ -387,7 +472,7 @@ describe('T3 Code chats', () => {
     const { service: scanner, run } = await service({ t3 })
     await scanner.scan()
     const threadId = importedThreadId('t3-code', 'thread')
-    vi.spyOn(store, 'mergeProviderHistory').mockImplementationOnce(() => {
+    vi.spyOn(store, 'rearmThreadHandover').mockImplementationOnce(() => {
       throw new Error('database or disk is full')
     })
     await expect(run(['t3-code:thread'])).resolves.toMatchObject({ imported: 0, failed: 1 })
@@ -604,6 +689,44 @@ describe('importing chosen chats', () => {
     expect(store.thread('external:codex:good')).toBeDefined()
   })
 
+  it('keeps an existing chat when an import from an old scan cannot read it', async () => {
+    const site = folder('site')
+    // The chat exists, but nothing has read its saved session yet.
+    store.addProviderThread('external:codex:one', 'codex', session('one', site))
+    const { service: scanner, run } = await service({
+      source: codexSource([session('one', site)], {
+        read: async () => {
+          throw new Error('locked')
+        },
+      }),
+    })
+    await scanner.scan()
+    await expect(run(['codex:one'])).resolves.toMatchObject({ failed: 1 })
+    expect(store.thread('external:codex:one')).toBeDefined()
+  })
+
+  it('still opens a chat it imported before after a retry while its source is locked', async () => {
+    const site = folder('site')
+    let readable = true
+    const { service: scanner, run } = await service({
+      source: codexSource([session('one', site)], {
+        read: async (saved) => {
+          if (!readable) throw new Error('locked')
+          return transcript(saved.id)
+        },
+      }),
+    })
+    await scanner.scan()
+    await expect(run(['codex:one'])).resolves.toMatchObject({ imported: 1 })
+
+    // The same selection again, without a new scan, while the transcript is unreadable.
+    readable = false
+    await expect(run(['codex:one'])).resolves.toMatchObject({ failed: 0 })
+    expect(store.thread('external:codex:one')).toBeDefined()
+    // Opening reads what was imported, not the locked source again.
+    await expect(history.load('external:codex:one')).resolves.toBe(false)
+  })
+
   it('imports into an existing project without announcing a new one', async () => {
     const site = folder('site')
     store.addProject(site, 'My name for it')
@@ -643,6 +766,15 @@ describe('importing chosen chats', () => {
     const { service: scanner, run } = await service({ t3 })
     await scanner.scan()
     await run(['t3-code:thread'])
+    const id = importedThreadId('t3-code', 'thread')
+    const original = store.history(id)
+    store.clearThreadHandover(id)
+    await run(['t3-code:thread'])
+    expect(store.history(id)).toEqual(original)
+    expect(store.threadNeedsHandover(id)).toBe(false)
+
+    store.saveRestoreUndo(id, 0, 'checkpoint')
+    expect(store.history(id)).toEqual([])
     await scanner.scan()
     expect(() => scanner.start(['t3-code:thread'])).toThrow('no longer listed')
   })

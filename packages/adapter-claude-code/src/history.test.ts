@@ -21,6 +21,7 @@ import {
   type ProviderHistorySession,
 } from '@harness/contracts'
 import { canCreateSymlinks } from '@harness/proc/symlink.test-support'
+import { claudeUserMessage } from './adapter.js'
 import { createClaudeHistorySource } from './history.js'
 
 const canSymlink = canCreateSymlinks()
@@ -62,6 +63,14 @@ async function fixture(rows: unknown[], id = SESSION) {
   await writeFile(file, rows.map((item) => JSON.stringify(item)).join('\n') + '\n')
   const source = createClaudeHistorySource({ configDir })
   return { configDir, project, file, source }
+}
+
+/**
+ * Resolves once the parked fixture worker runs. A fixed wait raced the read's transcript check:
+ * a dispose that came first rejected with "closed" instead of stopping a worker.
+ */
+async function workerParked(locator: string) {
+  await vi.waitFor(() => stat(`${locator}.parked`), { timeout: 4_000, interval: 10 })
 }
 
 function items(events: DomainEvent[]) {
@@ -523,6 +532,39 @@ describe('Claude Code saved history', { timeout: 20_000 }, () => {
     expect((await restarted.list(options))[0]?.title).toBe('Second summary')
   })
 
+  it('parses a sessions index again when its size or time changed, and on every full listing', async () => {
+    const f = await fixture([row('u1', 'user', 'Prompt'), row('a1', 'assistant', 'Answer', 'u1')])
+    let clock = Date.now()
+    const source = createClaudeHistorySource({ configDir: f.configDir, now: () => clock })
+    const file = path.join(f.project, 'sessions-index.json')
+    const index = (summary: string) =>
+      writeFile(file, JSON.stringify({ entries: [{ sessionId: SESSION, summary }] }))
+    // Whole seconds, which every file system keeps exactly.
+    const mtime = new Date(AT)
+    await index('First summary')
+    await utimes(file, mtime, mtime)
+    expect((await source.list())[0]?.title).toBe('First summary')
+
+    // Same size, same time: the parsed index is kept until the next full listing.
+    await index('Other summary')
+    await utimes(file, mtime, mtime)
+    clock += 60_000
+    expect((await source.list())[0]?.title).toBe('First summary')
+    clock += 10 * 60_000
+    expect((await source.list())[0]?.title).toBe('Other summary')
+
+    const later = new Date(mtime.getTime() + 2000)
+    await index('Third summary')
+    await utimes(file, later, later)
+    clock += 60_000
+    expect((await source.list())[0]?.title).toBe('Third summary')
+    await index('A longer summary')
+    await utimes(file, later, later)
+    expect((await source.list())[0]?.title).toBe('A longer summary')
+    await rm(file)
+    expect((await source.list())[0]?.title).toBe('Prompt')
+  })
+
   it('reads rows longer than a chunk at the head, around a title and at the tail', async () => {
     const at = (second: number) => new Date(AT + second * 1000).toISOString()
     const moved = path.join(os.tmpdir(), 'claude-long-moved')
@@ -571,6 +613,40 @@ describe('Claude Code saved history', { timeout: 20_000 }, () => {
       AT + 9_000_000_000_000,
     )
     expect(sessions.find((session) => session.id === SECOND)?.title).toBe('Torn')
+  })
+
+  it('reads a prompt sent with a file back as its words and the file', async () => {
+    // What claudeUserMessage sends for a prompt with an image and another file.
+    const notes = path.join(os.tmpdir(), 'claude workspace', 'notes "v2".txt')
+    const sent = (await claudeUserMessage('Describe these.', [notes])).message.content
+    const f = await fixture([
+      row('u1', 'user', [
+        ...(sent as unknown[]),
+        {
+          type: 'image',
+          source: { type: 'base64', media_type: 'image/png', data: 'AA==' },
+        },
+      ]),
+      row('a1', 'assistant', [{ type: 'text', text: 'Done.' }], 'u1'),
+    ])
+    const session = (await f.source.list())[0]!
+    const prompt = items(await f.source.read(session)).find((item) => item.role === 'user')
+
+    // The local chat shows the same: the words, and the file among the attachments.
+    expect(prompt?.text).toBe('Describe these.')
+    expect(prompt?.attachments).toEqual(['data:image/png;base64,AA==', notes])
+    // The list names the chat after the words, without the paths.
+    expect(session.title).toBe('Describe these.')
+  })
+
+  it('keeps a prompt whole that only mentions attached file paths', async () => {
+    const prose = 'Why does the app write this?\n\nAttached file paths:\n- not a quoted path'
+    const f = await fixture([row('u1', 'user', prose)])
+    const session = (await f.source.list())[0]!
+    const prompt = items(await f.source.read(session)).find((item) => item.role === 'user')
+
+    expect(prompt?.text).toBe(prose)
+    expect(prompt?.attachments).toBeUndefined()
   })
 
   it('preserves Markdown, reasoning, attachments, typed tool output, native times, and distinct turns', async () => {
@@ -840,6 +916,44 @@ describe('Claude Code saved history', { timeout: 20_000 }, () => {
     expect(events.filter((event) => event.type === 'turn.started')).toHaveLength(2)
   })
 
+  it('leaves out the reminders the Claude desktop app puts ahead of a prompt', async () => {
+    // Shapes of claude-desktop rows (claude 2.1.295 to 2.1.308): a block of reminders,
+    // then the prompt; or one string that starts with the reminder.
+    const reminder =
+      '<system-reminder>\nThe user started this session without choosing a project folder, so your working directory is a scratch workspace the app created for it.\n</system-reminder>'
+    const answer = row('a1', 'assistant', [{ type: 'text', text: 'Hello.' }], 'u1')
+    answer.message = { ...answer.message, stop_reason: 'end_turn' } as typeof answer.message
+    const f = await fixture([
+      row(
+        'u1',
+        'user',
+        [
+          { type: 'text', text: reminder },
+          { type: 'text', text: 'Where did the team move in 2026?' },
+        ],
+        null,
+        { entrypoint: 'claude-desktop' },
+      ),
+      answer,
+      row('u2', 'user', `${reminder}\n\nAnd before that?`, 'a1'),
+      row('u3', 'user', 'Quote it: <system-reminder>x</system-reminder> stays', 'u2'),
+      row('u4', 'user', reminder, 'u3'),
+    ])
+    const session = (await f.source.list())[0]!
+    expect(session.title).toBe('Where did the team move in 2026?')
+    const events = await f.source.read(session)
+    expect(
+      items(events)
+        .filter((item) => item.role === 'user')
+        .map(({ text }) => text),
+    ).toEqual([
+      'Where did the team move in 2026?',
+      'And before that?',
+      'Quote it: <system-reminder>x</system-reminder> stays',
+      reminder,
+    ])
+  })
+
   it('hides SDK task notifications while preserving identical text pasted by the user', async () => {
     // Captured Claude 2.1.273 records use origin.kind, without isMeta or isSidechain.
     const notification =
@@ -909,6 +1023,7 @@ describe('Claude Code saved history', { timeout: 20_000 }, () => {
                   type: 'image',
                   source: { type: 'base64', media_type: 'image/png', data: 'AA==' },
                 },
+                { type: 'image', file_path: 'shots/after.png' },
               ],
             },
           ],
@@ -919,15 +1034,57 @@ describe('Claude Code saved history', { timeout: 20_000 }, () => {
     const result = items(await f.source.read((await f.source.list())[0]!)).find(
       (item) => item.id === 'a1:0',
     )
+    // An inline image on a tool result is never shown and live items carry none;
+    // a file reference stays.
     expect(result).toMatchObject({
       type: 'file_change',
       path: 'src/example.ts',
       status: 'completed',
-      attachments: ['data:image/png;base64,AA=='],
+      attachments: ['shots/after.png'],
     })
-    expect(result?.text).toContain('-before\n+after')
-    expect(result?.text).toContain('Saved\n')
+    expect(result?.text).toMatch(/-before\n\+after$/)
     expect(result?.text).not.toContain('base64')
+  })
+
+  it('keeps only the diff on a finished edit and adds the error to a failed one', async () => {
+    const edit = (id: string) => ({
+      type: 'tool_use',
+      id,
+      name: 'Edit',
+      input: { file_path: 'src/example.ts', old_string: 'before', new_string: 'after' },
+    })
+    const f = await fixture([
+      row('u1', 'user', 'Edit twice'),
+      row('a1', 'assistant', [edit('done'), edit('refused')], 'u1'),
+      row(
+        'r1',
+        'user',
+        [
+          {
+            type: 'tool_result',
+            tool_use_id: 'done',
+            content: 'The file src/example.ts has been updated.\n     1→after',
+          },
+          {
+            type: 'tool_result',
+            tool_use_id: 'refused',
+            is_error: true,
+            content: 'String to replace not found in file.',
+          },
+        ],
+        'a1',
+      ),
+    ])
+    const changes = items(await f.source.read((await f.source.list())[0]!)).filter(
+      (item) => item.type === 'file_change',
+    )
+    const diff = changes.find((item) => item.id === 'a1:0')?.text
+    expect(diff).toMatch(/^diff --git /)
+    expect(diff).toMatch(/-before\n\+after$/)
+    expect(changes.find((item) => item.id === 'a1:1')).toMatchObject({
+      status: 'failed',
+      text: `${diff}\n\nString to replace not found in file.`,
+    })
   })
 
   it('isolates bad JSON, incomplete records, missing stores, and removed transcripts', async () => {
@@ -942,6 +1099,90 @@ describe('Claude Code saved history', { timeout: 20_000 }, () => {
     await rm(f.file)
     expect(await f.source.read(session)).toEqual([])
     expect(await f.source.list()).toEqual([])
+  })
+
+  it('reads a large transcript in a worker, so the event loop keeps running', async () => {
+    const f = await fixture([row('u1', 'user', 'Large')])
+    const url = new URL('./fixtures/history-worker.mjs', import.meta.url)
+    const { size } = await stat(f.file)
+    const source = createClaudeHistorySource({
+      configDir: f.configDir,
+      readWorker: { fromBytes: size, url },
+    })
+    const session = (await source.list())[0]!
+    let ticks = 0
+    const timer = setInterval(() => ticks++, 10)
+    try {
+      expect(await source.read({ ...session, title: 'busy' })).toEqual([
+        { type: 'thread.started', thread: { id: SESSION, title: f.file } },
+      ])
+    } finally {
+      clearInterval(timer)
+    }
+    // The worker held its own thread for 300 ms; this one kept firing.
+    expect(ticks).toBeGreaterThan(10)
+    await expect(source.read({ ...session, title: 'failing' })).rejects.toThrow(
+      'Transcript could not be read',
+    )
+    const stopped = source.read({ ...session, title: 'running' })
+    await workerParked(f.file)
+    source.dispose?.()
+    await expect(stopped).rejects.toThrow('stopped')
+    // A transcript under the size is read here, as before.
+    const below = createClaudeHistorySource({
+      configDir: f.configDir,
+      readWorker: { fromBytes: size + 1, url },
+    })
+    expect(items(await below.read({ ...session, title: 'busy' })).map(({ text }) => text)).toEqual([
+      'Large',
+    ])
+  })
+
+  it('runs one worker read at a time, across sources', async () => {
+    const f = await fixture([row('u1', 'user', 'Large')])
+    const url = new URL('./fixtures/history-worker.mjs', import.meta.url)
+    const session = (await createClaudeHistorySource({ configDir: f.configDir }).list())[0]!
+    const sources = [0, 1, 2].map(() =>
+      createClaudeHistorySource({ configDir: f.configDir, readWorker: { fromBytes: 0, url } }),
+    )
+    const spans = (
+      await Promise.all(sources.map((source) => source.read({ ...session, title: 'timed' })))
+    ).map((events) => {
+      const started = events[0]?.type === 'thread.started' ? (events[0].thread.title ?? '') : ''
+      return started.split('-').map(Number) as [number, number]
+    })
+    spans.sort(([a], [b]) => a - b)
+    for (let index = 1; index < spans.length; index += 1)
+      expect(spans[index]![0]).toBeGreaterThanOrEqual(spans[index - 1]![1])
+  })
+
+  it('starts no worker once disposed, and stops a parked one before it resolves', async () => {
+    const f = await fixture([row('u1', 'user', 'Large')])
+    const url = new URL('./fixtures/history-worker.mjs', import.meta.url)
+    const listing = createClaudeHistorySource({ configDir: f.configDir })
+    const session = (await listing.list())[0]!
+    const source = createClaudeHistorySource({
+      configDir: f.configDir,
+      readWorker: { fromBytes: 0, url },
+    })
+    // Disposed while the read still checks its transcript, before any worker exists.
+    const validating = source.read({ ...session, title: 'busy' })
+    await source.dispose?.()
+    await expect(validating).rejects.toThrow('closed')
+    await expect(source.read({ ...session, title: 'busy' })).rejects.toThrow('closed')
+
+    const parked = createClaudeHistorySource({
+      configDir: f.configDir,
+      readWorker: { fromBytes: 0, url },
+    })
+    const running = parked.read({ ...session, title: 'running' })
+    await workerParked(f.file)
+    let stopped = false
+    void running.catch(() => (stopped = true))
+    await parked.dispose?.()
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(stopped).toBe(true)
+    await expect(running).rejects.toThrow('stopped')
   })
 
   it('refuses transcript paths outside its configured history root', async () => {

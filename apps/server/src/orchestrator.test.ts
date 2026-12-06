@@ -1,20 +1,18 @@
 import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import {
-  appendFileSync,
-  copyFileSync,
   cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
-  realpathSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs'
 import os from 'node:os'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import path from 'node:path'
 import {
   afterAll,
@@ -50,39 +48,22 @@ import {
   type StartOptions,
   type TurnOptions,
 } from './adapters.js'
-import {
-  DESIGN_BRIEF_ATTACHMENT,
-  writeDesignBrief,
-  readDesignBrief,
-  writeBrandSystem,
-  readBrandSystem,
-  writePageBlueprint,
-  readPageBlueprint,
-  writeAssetManifest,
-  readAssetManifest,
-  designConsistencyBaseline,
-  designSourceQualityBaseline,
-  designWorkspaceFileBaseline,
-  snapshotDesignFiles,
-  parseAssetManifest,
-  validateResolvedDesignAssets,
-  APP_SCREENS_ENABLED,
-  appDirectionTypefaces,
-  DASHBOARD_REFERENCES_ENABLED,
-  parseAppDirection,
-} from '@harness/design-agent'
+import { DESIGN_BRIEF_ATTACHMENT } from '@harness/design-agent'
 import { encodeHistoryCursor, readHistoryPage } from './history-page.js'
 import { compactHistoryReplay } from './history-replay.js'
+import { CREATIFY_ATTACHMENT, CREATIFY_NOTE_CLOSE, CREATIFY_NOTE_OPEN } from './creatify.js'
 import { writeDefaultSkillsFixture } from './default-skills.test-support.js'
 import { McpConfigStore } from './mcp-config.js'
 import { Orchestrator } from './orchestrator.js'
 import { PROVIDER_CAPABILITIES } from './provider-capabilities.js'
 import type {
   CodexControlAdapter,
+  McpOAuthResult,
+  McpOAuthStart,
   ProviderControlsOptions,
   ProviderServices,
 } from './provider-controls.js'
-import { StartupCleanupError } from './provider-session.js'
+import { lostTasksNotice, StartupCleanupError } from './provider-session.js'
 import { REPLY_STYLE_INSTRUCTIONS } from './reply-style.js'
 import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
@@ -91,94 +72,6 @@ import type { StoredSubagentRun } from './subagent-runs.js'
 import * as checkpoint from './checkpoint.js'
 import { beginOptimisticTurn, emptyThread, reduceEventLog } from '../../web/src/thread-store.js'
 import { projectThreadItems } from '../../web/src/ui/turns.js'
-
-/** Counts stops, so tests can prove the dev server does not outlive its flow. */
-const previewStops = vi.hoisted(() => ({
-  count: 0,
-  barriers: [] as Promise<void>[],
-  failures: [] as unknown[],
-}))
-const previewStarts = vi.hoisted(() => ({
-  count: 0,
-  barriers: [] as Promise<void>[],
-  failures: [] as unknown[],
-}))
-
-/** Lets one test prove that a failing consistency audit never fails a Design run. */
-const consistencyAuditFailure = vi.hoisted(() => ({ current: undefined as Error | undefined }))
-
-vi.mock('@harness/design-agent', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@harness/design-agent')>()
-  return {
-    ...actual,
-    designConsistencyAudit: (...args: Parameters<typeof actual.designConsistencyAudit>) => {
-      if (consistencyAuditFailure.current) throw consistencyAuditFailure.current
-      return actual.designConsistencyAudit(...args)
-    },
-    // The real download, against a local Google Fonts. Fetching the drawn family from the
-    // network before the Asset prompt made the workflow tests wait on it, past vi.waitFor's
-    // second on a slow runner (CI 42116597499, macOS), and fail without a network.
-    acquireBrandFonts: (
-      brand: Parameters<typeof actual.acquireBrandFonts>[0],
-      workspacePath: string,
-    ) => actual.acquireBrandFonts(brand, workspacePath, localGoogleFonts),
-  }
-})
-
-/** Answers like Google Fonts and google/fonts for any family: one latin face per weight. */
-async function localGoogleFonts(input: string | URL | Request): Promise<Response> {
-  const url = new URL(input instanceof Request ? input.url : input)
-  if (url.host === 'fonts.googleapis.com') {
-    const [family = 'Font', axis = 'wght@400'] = (url.searchParams.get('family') ?? '').split(':')
-    const name = family.replaceAll('+', ' ')
-    const weights = axis.replace(/^wght@/, '').split(';')
-    return new Response(
-      weights
-        .map(
-          (weight) => `/* latin */
-@font-face {
-  font-family: '${name}';
-  font-style: normal;
-  font-weight: ${weight};
-  src: url(https://fonts.gstatic.com/s/test/${weight}.woff2) format('woff2');
-  unicode-range: U+0000-00FF;
-}`,
-        )
-        .join('\n'),
-    )
-  }
-  if (url.host === 'fonts.gstatic.com') {
-    // A WOFF2 header: its signature, and its own length at byte 8.
-    const woff2 = Buffer.alloc(64)
-    woff2.write('wOF2', 0, 'latin1')
-    woff2.writeUInt32BE(64, 8)
-    return new Response(woff2)
-  }
-  if (url.pathname.endsWith('/OFL.txt')) return new Response('SIL Open Font License 1.1')
-  return new Response('not found', { status: 404 })
-}
-
-vi.mock('./design-preview-runner.js', () => ({
-  startDesignPreview: vi.fn(
-    async (_workspace: string, plan: { url: string; viewports: unknown[] }) => {
-      previewStarts.count += 1
-      await previewStarts.barriers.shift()
-      const failure = previewStarts.failures.shift()
-      if (failure) throw failure
-      return {
-        url: plan.url,
-        viewports: plan.viewports,
-        output: () => 'ready',
-        stop: async () => {
-          previewStops.count += 1
-          await previewStops.barriers.shift()
-          const failure = previewStops.failures.shift()
-          if (failure) throw failure
-        },
-      }
-    },
-  ),
-}))
 
 /**
  * What must stay true when several sessions run at once.
@@ -213,6 +106,7 @@ class FakeSession implements AgentSession {
   sentAttachments: string[][] = []
   sentOptions: Array<TurnOptions | undefined> = []
   steered: string[] = []
+  steeredAttachments: string[][] = []
   userInputs: Array<{ requestId: string; answers: Record<string, string[]> }> = []
   approvalModes: ApprovalMode[] = []
   mcpServers: McpServer[] = []
@@ -224,6 +118,9 @@ class FakeSession implements AgentSession {
   mcpReloadBarrier: Promise<void> | undefined
   mcpReloadError: Error | undefined
   mcpOAuthStarts: Array<{ serverId: string; threadId: string }> = []
+  mcpSignOuts: Array<{ serverId: string; threadId: string }> = []
+  mcpReconnects: Array<{ serverId: string; threadId: string }> = []
+  mcpReconnectError: Error | undefined
   emitMcpOAuth: (result: {
     serverId: string
     loginId: string
@@ -240,6 +137,8 @@ class FakeSession implements AgentSession {
   commandReads: Array<string | undefined> = []
   emitCommandsChanged: () => void = () => {}
   backgroundWork = false
+  emitBackgroundTasksLost: (tasks: readonly string[]) => void = () => {}
+  prepareTurn?: NonNullable<AgentSession['prepareTurn']>
   emitBackgroundWorkChanged: () => void = () => {}
   emitDisconnected: () => void = () => {}
   emitProviderSessionId: (providerSessionId: string) => void = () => {}
@@ -272,8 +171,9 @@ class FakeSession implements AgentSession {
     return this.turnIds.shift() ?? `${this.id}-turn`
   }
 
-  async steer(_threadId: string, text: string): Promise<void> {
+  async steer(_threadId: string, text: string, attachments: string[] = []): Promise<void> {
     this.steered.push(text)
+    this.steeredAttachments.push(attachments)
     const barrier = this.steerBarriers.shift()
     if (barrier) await barrier
   }
@@ -305,6 +205,13 @@ class FakeSession implements AgentSession {
   ): Promise<{ loginId: string; authUrl: string }> {
     this.mcpOAuthStarts.push({ serverId, threadId })
     return { loginId: `login-${serverId}`, authUrl: `https://example.com/${serverId}` }
+  }
+  async signOutMcpServer(serverId: string, threadId: string): Promise<void> {
+    this.mcpSignOuts.push({ serverId, threadId })
+  }
+  async reconnectMcpServer(serverId: string, threadId: string): Promise<void> {
+    this.mcpReconnects.push({ serverId, threadId })
+    if (this.mcpReconnectError) throw this.mcpReconnectError
   }
   respondToApproval(): void {}
   respondToUserInput(requestId: string, answers: Record<string, string[]>): void {
@@ -344,6 +251,10 @@ class FakeSession implements AgentSession {
 
   hasBackgroundWork(): boolean {
     return this.backgroundWork
+  }
+
+  onBackgroundTasksLost(listener: (tasks: readonly string[]) => void): void {
+    this.emitBackgroundTasksLost = listener
   }
 
   onBackgroundWorkChanged(listener: () => void): void {
@@ -392,7 +303,10 @@ const quietServices = {
   antigravity: { listCommands: noCommands, account: signedOut, usageLimitSource: noLimits },
   api: {},
   // Everything else Codex answers comes from its control process: see QuietCodexControl.
-  codex: {},
+  codex: {
+    signOutMcpServer: unavailableInTests('codex mcp logout'),
+    removeInheritedMcpServer: unavailableInTests('codex mcp remove'),
+  },
   opencode: {
     projectInventory: {
       mcpCapabilities: OPENCODE_MCP_CAPABILITIES,
@@ -411,6 +325,9 @@ const quietServices = {
     usageLimitSource: noLimits,
     startLogin: unavailableInTests('Claude Code sign-in'),
     signOut: unavailableInTests('Claude Code sign-out'),
+    signOutMcpServer: unavailableInTests('claude mcp logout'),
+    removeInheritedMcpServer: unavailableInTests('claude mcp remove'),
+    startMcpOAuth: unavailableInTests('Claude Code MCP sign-in'),
   },
   cursor: {
     listCommands: noCommands,
@@ -525,19 +442,6 @@ function harness(
   const resumedIn: string[] = []
   const resumedOptions: StartOptions[] = []
   const resumeBarriers: Promise<void>[] = []
-  const capturePreview = vi.fn(
-    async (
-      _url: string,
-      viewports: Array<{ width: number; height: number }>,
-      _signal?: AbortSignal,
-      _threadId?: string,
-    ) =>
-      viewports.map((viewport) => ({
-        path: path.join(os.tmpdir(), `${viewport.width}x${viewport.height}.png`),
-        ...viewport,
-      })),
-  )
-
   /** What every provider's model list reports. */
   const models: Model[] = []
   const runtimeFor = (provider: ProviderId): ProviderRuntime => ({
@@ -618,7 +522,6 @@ function harness(
       if (credentialFailure.current) throw credentialFailure.current
       return `secret:${reference}`
     },
-    capturePreview,
     runtimeFor,
     ...(maxIdleThreadRuntimes === undefined ? {} : { maxIdleThreadRuntimes }),
     ...(idleThreadRuntimeMs === undefined ? {} : { idleThreadRuntimeMs }),
@@ -662,9 +565,129 @@ function harness(
     resumedIn,
     resumedOptions,
     resumeBarriers,
-    capturePreview,
   }
 }
+
+describe('deleted chat path ownership', () => {
+  beforeEach(() => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'harness-chat-lifetime-'))
+    mcpConfigDirectories.push(directory)
+    vi.stubEnv('HARNESS_CONFIG_DIR', directory)
+    vi.stubEnv('HARNESS_DATA_DIR', directory)
+    onTestFinished(() => vi.unstubAllEnvs())
+  })
+
+  it.each([true, false])(
+    'keeps overlapping edit attribution with shared path = %s',
+    async (same) => {
+      const { orchestrator, sessions, store } = harness()
+      const base = mkdtempSync(path.join(os.tmpdir(), 'tc-overlap-'))
+      const take = vi
+        .spyOn(checkpoint, 'takeSnapshot')
+        .mockResolvedValue({ commit: 'start', clean: true })
+      const patch = vi.spyOn(checkpoint, 'patchSince').mockResolvedValue('test diff')
+      try {
+        const parent = await orchestrator.startThread('claude-code', base)
+        const add = store.addThread.bind(store)
+        vi.spyOn(store, 'addThread').mockImplementationOnce((row) =>
+          add({ ...row, ownerThreadId: parent.id, ephemeral: true }),
+        )
+        const child = await orchestrator.startThread('claude-code', base)
+        const parentTurn = await orchestrator.sendTurn(parent.id, 'Write a.txt')
+        const childTurn = await orchestrator.sendTurn(child.id, 'Update file')
+        const write = (session: FakeSession, turnId: string, file: string) =>
+          session.emit({
+            type: 'item.completed',
+            item: {
+              id: file,
+              turnId,
+              type: 'file_change',
+              status: 'completed',
+              path: file,
+              createdAt: 1,
+            },
+          })
+        write(sessions[0]!, parentTurn, 'a.txt')
+        write(sessions[1]!, childTurn, same ? 'a.txt' : 'b.txt')
+        sessions[1]!.emit({ type: 'turn.completed', turnId: childTurn, status: 'completed' })
+        sessions[0]!.emit({ type: 'turn.completed', turnId: parentTurn, status: 'completed' })
+        expect(patch.mock.calls.map((call) => call[2])).toEqual(same ? [] : [['b.txt'], ['a.txt']])
+      } finally {
+        await orchestrator.disposeAll()
+        take.mockRestore()
+        patch.mockRestore()
+        store.close()
+        rmSync(base, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it.each(['chat', 'completed child', 'unfinished child'] as const)(
+    'releases file paths on deletion of the %s',
+    async (kind) => {
+      const { orchestrator, sessions, store } = harness()
+      const paths: WeakRef<Set<unknown>>[] = []
+      try {
+        for (let i = 0; i < 5; i++) {
+          const { id } = await orchestrator.startThread('codex', '/repo')
+          if (kind !== 'chat') {
+            const childId = `owned-child-${i}`
+            store.addThread({
+              id: childId,
+              ownerThreadId: id,
+              projectPath: '/repo',
+              provider: 'codex',
+              title: 'Child',
+              ephemeral: true,
+            })
+            await orchestrator.setThreadApproval(childId, 'ask')
+          }
+          const session = sessions.at(-1)!
+          const turnId = session.id + '-turn'
+          const marker = `owned-${i}-0.txt`
+          const add = Set.prototype.add
+          try {
+            Set.prototype.add = function (value) {
+              if (value === marker) paths.push(new WeakRef(this))
+              return add.call(this, value)
+            }
+            for (let j = 0; j < 100; j++) {
+              const file = `owned-${i}-${j}.txt`
+              session.emit({
+                type: 'item.completed',
+                item: {
+                  id: file,
+                  turnId,
+                  type: 'file_change',
+                  status: 'completed',
+                  path: file,
+                  createdAt: 1,
+                },
+              })
+            }
+          } finally {
+            Set.prototype.add = add
+          }
+          if (kind !== 'unfinished child')
+            session.emit({ type: 'turn.completed', turnId, status: 'completed' })
+          await orchestrator.close(id)
+          store.beginThreadDelete(id)
+          orchestrator.forgetDeletedThread(id)
+        }
+        expect(paths).toHaveLength(5)
+        setFlagsFromString('--expose_gc')
+        const collect = runInNewContext('gc') as () => void
+        setFlagsFromString('--noexpose_gc')
+        await new Promise<void>((resolve) => setImmediate(resolve))
+        collect()
+        expect(paths.reduce((count, ref) => count + (ref.deref()?.size ?? 0), 0)).toBe(0)
+      } finally {
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    },
+  )
+})
 
 describe('queue steering capability lifecycle', () => {
   it.each(['new', 'persisted'] as const)(
@@ -1012,6 +1035,104 @@ describe('provider usage changes', () => {
   })
 })
 
+describe('lost background tasks', () => {
+  const tasks = ['Read notes', 'Run checks']
+  const note = lostTasksNotice(tasks)
+
+  it.each([true, false])(
+    'delivers queued recovery once after a crash (lost work: %s)',
+    async (lost) => {
+      const { orchestrator, sessions, store } = harness()
+      try {
+        const chat = await orchestrator.startThread('codex', '/repo')
+        await orchestrator.submitTurn(chat.id, 'Start')
+        await orchestrator.submitTurn(chat.id, 'Continue')
+        const old = sessions[0]!
+        if (lost) old.emitBackgroundTasksLost(tasks)
+        old.emitDisconnected()
+        await vi.waitFor(() =>
+          expect(sessions[1]?.sent).toEqual([lost ? note + 'Continue' : 'Continue']),
+        )
+        expect(JSON.stringify(store.history(chat.id))).not.toContain('No completion report')
+        const resumed = sessions[1]!
+        resumed.emit({ type: 'turn.completed', turnId: 's2-turn', status: 'completed' })
+        await orchestrator.submitTurn(chat.id, 'Next')
+        expect(resumed.sent.at(-1)).toBe('Next')
+      } finally {
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    },
+  )
+
+  it('includes tasks lost during turn preparation and keeps them through a rejected send', async () => {
+    const { orchestrator, sessions, store } = harness()
+    try {
+      const chat = await orchestrator.startThread('codex', '/repo')
+      const other = await orchestrator.startThread('codex', '/repo')
+      const session = sessions[0]!
+      session.prepareTurn = vi
+        .fn()
+        .mockImplementationOnce(async () => session.emitBackgroundTasksLost(tasks))
+      session.sendError = new Error('Rejected')
+      await expect(orchestrator.sendTurn(chat.id, 'Try')).rejects.toThrow('Rejected')
+      session.sendError = undefined
+      await orchestrator.sendTurn(other.id, 'Elsewhere')
+      await orchestrator.sendTurn(chat.id, 'Retry')
+      expect(sessions[1]!.sent).toEqual(['Elsewhere'])
+      expect(session.sent).toEqual([note + 'Try', note + 'Retry'])
+      expect(
+        store
+          .history(chat.id)
+          .flatMap(({ event }) =>
+            event.type === 'item.completed' && event.item.role === 'user' ? [event.item.text] : [],
+          ),
+      ).toEqual(['Retry'])
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('keeps a final loss reported as an idle runtime is released', async () => {
+    vi.useFakeTimers()
+    const { orchestrator, sessions, store } = harness(undefined, undefined, 8, 1_000)
+    try {
+      const chat = await orchestrator.startThread('codex', '/repo')
+      const session = sessions[0]!
+      const dispose = vi
+        .spyOn(session, 'dispose')
+        .mockImplementationOnce(() => session.emitBackgroundTasksLost(tasks))
+      session.emit({ type: 'turn.completed', turnId: 'old', status: 'completed' })
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(dispose).toHaveBeenCalledOnce()
+      await orchestrator.submitTurn(chat.id, 'Continue')
+      expect(sessions[1]?.sent).toEqual([note + 'Continue'])
+    } finally {
+      vi.useRealTimers()
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('defers recovery for a native slash command', async () => {
+    const { orchestrator, sessions, store } = harness()
+    try {
+      const chat = await orchestrator.startThread('claude-code', '/repo')
+      const session = sessions[0]!
+      session.commands = [{ name: 'compact', description: 'Compact context' }]
+      session.emitBackgroundTasksLost(tasks)
+      const turnId = await orchestrator.sendTurn(chat.id, '/compact')
+      session.emit({ type: 'turn.completed', turnId, status: 'completed' })
+      await orchestrator.sendTurn(chat.id, 'Continue')
+      expect(session.sent).toEqual(['/compact', note + 'Continue'])
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+})
+
 describe('provider disconnection recovery', () => {
   it('reports a visible failure and retains queued work when the provider cannot resume', async () => {
     const { orchestrator, sessions, received } = harness()
@@ -1190,7 +1311,8 @@ describe('idle thread runtime retention', () => {
 
       await vi.advanceTimersByTimeAsync(500)
       await orchestrator.history(thread.id)
-      expect(vi.getTimerCount()).toBe(1)
+      // The runtime's own timer, and the write of the replay that read built.
+      expect(vi.getTimerCount()).toBe(2)
 
       await vi.advanceTimersByTimeAsync(500)
       expect(sessions[0]?.disposed).toBe(false)
@@ -1395,6 +1517,116 @@ describe('idle thread runtime retention', () => {
       await vi.advanceTimersByTimeAsync(999)
       expect(session.disposed).toBe(false)
       await vi.advanceTimersByTimeAsync(1)
+      expect(session.disposed).toBe(true)
+    } finally {
+      await orchestrator.disposeAll()
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    {
+      kind: 'permission',
+      asked: {
+        type: 'approval.requested',
+        request: { id: 'late', kind: 'command', command: 'pnpm test', createdAt: 0 },
+      },
+      answered: { type: 'approval.resolved', id: 'late' },
+    },
+    {
+      kind: 'question',
+      asked: {
+        type: 'user_input.requested',
+        request: {
+          id: 'late',
+          turnId: 'starts',
+          questions: [
+            {
+              id: 'suite',
+              header: 'Suite',
+              question: 'Which suite?',
+              allowOther: true,
+              secret: false,
+              options: null,
+            },
+          ],
+          autoResolutionMs: null,
+          createdAt: 0,
+        },
+      },
+      answered: { type: 'user_input.resolved', id: 'late' },
+    },
+  ] satisfies Array<{ kind: string; asked: DomainEvent; answered: DomainEvent }>)(
+    'keeps an idle runtime alive while its agent waits for an answer to a $kind',
+    async ({ asked, answered }) => {
+      vi.useFakeTimers()
+      const { orchestrator, sessions } = harness(undefined, new Store(':memory:'), 8, 1_000)
+      try {
+        const thread = await orchestrator.startThread('codex', process.cwd())
+        const session = sessions[0]!
+        session.emit(turnStarted(thread.id, 'starts'))
+        session.emit({ type: 'turn.completed', turnId: 'starts', status: 'completed' })
+        // Work that outlived the turn, a background agent for example, asks the user.
+        session.emit(asked)
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(session.disposed).toBe(false)
+
+        // The idle window starts once the request is answered.
+        session.emit(answered)
+        await vi.advanceTimersByTimeAsync(999)
+        expect(session.disposed).toBe(false)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(session.disposed).toBe(true)
+      } finally {
+        await orchestrator.disposeAll()
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it("keeps a background agent's question answerable after the user stops the turn", async () => {
+    vi.useFakeTimers()
+    const { orchestrator, sessions } = harness(undefined, new Store(':memory:'), 8, 1_000)
+    try {
+      const thread = await orchestrator.startThread('codex', process.cwd())
+      const session = sessions[0]!
+      const turnId = `${session.id}-turn`
+      const question: DomainEvent = {
+        type: 'user_input.requested',
+        request: {
+          id: 'late',
+          turnId,
+          questions: [
+            {
+              id: 'suite',
+              header: 'Suite',
+              question: 'Which suite?',
+              allowOther: true,
+              secret: false,
+              options: null,
+            },
+          ],
+          autoResolutionMs: null,
+          createdAt: 0,
+        },
+      }
+      await orchestrator.submitTurn(thread.id, 'next')
+      session.emit(turnStarted(thread.id, turnId))
+      // A background agent asks while the user's next turn runs, and the user stops that turn.
+      session.emit(question)
+      await orchestrator.interrupt(thread.id)
+      expect(orchestrator.inboxStatus(thread.id)).not.toBe('input')
+
+      // The stopped run ends; the agent's question is still open, so it is asked again.
+      session.emit({ type: 'turn.completed', turnId, status: 'interrupted' })
+      session.emit({ type: 'user_input.resolved', id: 'late' })
+      session.emit(question)
+      expect(orchestrator.inboxStatus(thread.id)).toBe('input')
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(session.disposed).toBe(false)
+
+      session.emit({ type: 'user_input.resolved', id: 'late' })
+      await vi.advanceTimersByTimeAsync(1_000)
       expect(session.disposed).toBe(true)
     } finally {
       await orchestrator.disposeAll()
@@ -2059,6 +2291,172 @@ describe('default skills', () => {
     await orchestrator.disposeAll()
   })
 
+  describe('Creatify', () => {
+    const userItems = (store: Store, threadId: string) =>
+      store
+        .history(threadId)
+        .flatMap(({ event }) =>
+          event.type === 'item.completed' && event.item.role === 'user' ? [event.item] : [],
+        )
+    const shown = (store: Store, threadId: string) =>
+      userItems(store, threadId).map((item) => [item.text, item.attachments])
+
+    it('puts the creative skills note behind the prompt and keeps the marker from the agent', async () => {
+      const { orchestrator, sessions, store, root, project } = await skillsHarness()
+      try {
+        const thread = await orchestrator.startThread('codex', project)
+        const sent = await orchestrator.submitTurn(
+          thread.id,
+          'Build a landing page for a bakery.',
+          ['/shot.png', CREATIFY_ATTACHMENT],
+          {},
+          'creatify-1',
+        )
+        if (sent.queued) throw new Error('expected the turn to start')
+
+        const prompt = sessions[0]!.sent[0]!
+        // The words lead: a provider names its session after the start of the first prompt.
+        expect(prompt.startsWith(`Build a landing page for a bakery.${CREATIFY_NOTE_OPEN}`)).toBe(
+          true,
+        )
+        expect(prompt).toContain(
+          `- cinetic: cinematic videos and motion design made in code (${path.join(root, 'skills', 'cinetic', 'SKILL.md')})`,
+        )
+        expect(prompt).toContain(path.join(root, 'skills', 'design-taste-frontend', 'SKILL.md'))
+        expect(prompt.endsWith(CREATIFY_NOTE_CLOSE)).toBe(true)
+        // The marker is TasteCode's own; an agent shown it as a file tries to read it.
+        expect(sessions[0]!.sentAttachments[0]).toEqual(['/shot.png'])
+
+        // The chat shows what the user wrote and attached, nothing of the note.
+        sessions[0]!.emit(turnStarted(thread.id, sent.turnId))
+        expect(shown(store, thread.id)).toEqual([
+          ['Build a landing page for a bakery.', ['/shot.png']],
+        ])
+        sessions[0]!.emit({ type: 'turn.completed', turnId: sent.turnId, status: 'completed' })
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('shows only the words when the client names no submission and the agent echoes its prompt', async () => {
+      const { orchestrator, sessions, store, project } = await skillsHarness()
+      try {
+        const thread = await orchestrator.startThread('codex', project)
+        const turnId = await orchestrator.sendTurn(thread.id, 'Make a launch film.', [
+          CREATIFY_ATTACHMENT,
+        ])
+        sessions[0]!.emit(turnStarted(thread.id, turnId))
+        // The agent's own copy of the prompt carries the note; it must not become a row.
+        sessions[0]!.emit(userMessage('provider-echo', sessions[0]!.sent[0]!, turnId))
+
+        expect(shown(store, thread.id)).toEqual([['Make a launch film.', undefined]])
+        sessions[0]!.emit({ type: 'turn.completed', turnId, status: 'completed' })
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('sends the prompt as written when no skill is installed', async () => {
+      const { orchestrator, sessions } = harness()
+      try {
+        const thread = await orchestrator.startThread('codex', '/repo')
+        await orchestrator.sendTurn(thread.id, 'Make a launch film.', [CREATIFY_ATTACHMENT])
+
+        expect(sessions[0]!.sent).toEqual(['Make a launch film.'])
+        expect(sessions[0]!.sentAttachments[0]).toEqual([])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('is an ordinary turn even with the old Design marker beside it', async () => {
+      const { orchestrator, sessions } = harness()
+      try {
+        const thread = await orchestrator.startThread('codex', '/repo')
+        await orchestrator.sendTurn(thread.id, 'Build a site.', [
+          DESIGN_BRIEF_ATTACHMENT,
+          CREATIFY_ATTACHMENT,
+        ])
+
+        // Neither marker is handed over as a file.
+        expect(sessions[0]!.sent).toEqual(['Build a site.'])
+        expect(sessions[0]!.sentAttachments[0]).toEqual([])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('adds the note to a queued prompt when its turn starts, and shows the queue without the marker', async () => {
+      const { orchestrator, sessions, store, project } = await skillsHarness()
+      try {
+        const thread = await orchestrator.startThread('codex', project)
+        sessions[0]!.turnIds.push('first-turn', 'second-turn')
+        const first = await orchestrator.submitTurn(thread.id, 'Fix the header.', [], {}, 'first')
+        if (first.queued) throw new Error('expected the first turn to start')
+        sessions[0]!.emit(turnStarted(thread.id, 'first-turn'))
+        // Queued without a submission id, as a client that names none sends it.
+        const queued = await orchestrator.submitTurn(thread.id, 'Now a sound for the button.', [
+          CREATIFY_ATTACHMENT,
+        ])
+        if (!queued.queued) throw new Error('expected the prompt to queue')
+        expect(queued.queuedTurn.attachments).toEqual([])
+
+        sessions[0]!.emit({ type: 'turn.completed', turnId: 'first-turn', status: 'completed' })
+        await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(2))
+
+        expect(
+          sessions[0]!.sent[1]!.startsWith(`Now a sound for the button.${CREATIFY_NOTE_OPEN}`),
+        ).toBe(true)
+        expect(sessions[0]!.sentAttachments[1]).toEqual([])
+
+        // Its record takes it off the queue with the row, so a start that failed
+        // after the record could not leave it queued and shown twice.
+        sessions[0]!.emit(turnStarted(thread.id, 'second-turn'))
+        expect(shown(store, thread.id).map(([text]) => text)).toEqual([
+          'Fix the header.',
+          'Now a sound for the button.',
+        ])
+        expect(orchestrator.queue(thread.id).items).toEqual([])
+        expect(userItems(store, thread.id).at(-1)?.id).toBe(queued.queuedTurn.id)
+        sessions[0]!.emit({ type: 'turn.completed', turnId: 'second-turn', status: 'completed' })
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('steers a queued prompt with its note, without the marker, and shows its words', async () => {
+      const { orchestrator, sessions, store, project } = await skillsHarness()
+      try {
+        const thread = await orchestrator.startThread('codex', project)
+        sessions[0]!.turnIds.push('running-turn')
+        const first = await orchestrator.submitTurn(thread.id, 'Fix the header.', [], {}, 'first')
+        if (first.queued) throw new Error('expected the first turn to start')
+        sessions[0]!.emit(turnStarted(thread.id, 'running-turn'))
+        // No submission id: TasteCode still has to record the words itself, because
+        // the agent's copy of them carries the note.
+        const queued = await orchestrator.submitTurn(thread.id, 'Make it calmer.', [
+          CREATIFY_ATTACHMENT,
+        ])
+        if (!queued.queued) throw new Error('expected the prompt to queue')
+
+        await orchestrator.steerQueuedTurn(thread.id, queued.queuedTurn.id)
+
+        const steered = sessions[0]!.steered[0]!
+        expect(steered.startsWith(`Make it calmer.${CREATIFY_NOTE_OPEN}`)).toBe(true)
+        expect(steered.endsWith(CREATIFY_NOTE_CLOSE)).toBe(true)
+        expect(sessions[0]!.steeredAttachments).toEqual([[]])
+        sessions[0]!.emit(userMessage('steer-echo', steered, 'running-turn'))
+        expect(shown(store, thread.id).map(([text]) => text)).toEqual([
+          'Fix the header.',
+          'Make it calmer.',
+        ])
+        sessions[0]!.emit({ type: 'turn.completed', turnId: 'running-turn', status: 'completed' })
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+  })
+
   it('lists the bundled skills as commands where the provider loads them as a plugin', async () => {
     // Claude Code runs `/cook` as the plugin's `tastecode:cook`, but its probe
     // starts without the plugin. Without these rows the slash menu offered
@@ -2430,6 +2828,33 @@ describe('queued Side-chat channel', () => {
       expect(received.some(({ threadId }) => threadId === side.id)).toBe(false)
 
       sessions[1]?.emit({ type: 'turn.completed', turnId: 'side-first-turn', status: 'completed' })
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
+  it('steers a prompt queued in Design mode without the Design marker as a file', async () => {
+    const { orchestrator, sessions } = harness()
+    try {
+      const thread = await orchestrator.startThread('codex', '/repo')
+      sessions[0]?.turnIds.push('running-turn')
+      const first = await orchestrator.submitTurn(thread.id, 'Fix the header.', [], {}, 'first')
+      if (first.queued) throw new Error('expected the first turn to start')
+      const queued = await orchestrator.submitTurn(
+        thread.id,
+        'Make it calmer.',
+        [DESIGN_BRIEF_ATTACHMENT],
+        {},
+        'design-queued',
+      )
+      if (!queued.queued) throw new Error('expected the prompt to queue')
+
+      await orchestrator.steerQueuedTurn(thread.id, queued.queuedTurn.id)
+
+      // The marker is TasteCode's own; an agent shown it as a file tries to read it.
+      expect(sessions[0]?.steered).toEqual(['Make it calmer.'])
+      expect(sessions[0]?.steeredAttachments).toEqual([[]])
+      sessions[0]?.emit({ type: 'turn.completed', turnId: 'running-turn', status: 'completed' })
     } finally {
       await orchestrator.disposeAll()
     }
@@ -2896,7 +3321,7 @@ describe('history replay', () => {
   })
 
   describe('older history pages', () => {
-    function appendTurn(store: Store, threadId: string, index: number, done = true): void {
+    function turnEvents(threadId: string, index: number, done = true): DomainEvent[] {
       const turnId = `turn-${index}`
       const reply = {
         id: `reply-${index}`,
@@ -2907,21 +3332,41 @@ describe('history replay', () => {
         text: '',
         createdAt: index,
       }
-      store.append(threadId, {
-        type: 'turn.started',
-        turn: { id: turnId, threadId, status: 'running', createdAt: index },
-      })
-      store.append(threadId, { type: 'item.started', item: reply })
-      store.append(threadId, { type: 'item.delta', turnId, itemId: reply.id, textDelta: 'Hel' })
-      if (!done) return
-      store.append(threadId, {
-        type: 'item.completed',
-        item: { ...reply, status: 'completed', text: 'Hello' },
-      })
-      store.append(threadId, { type: 'turn.completed', turnId, status: 'completed' })
+      const started: DomainEvent[] = [
+        {
+          type: 'turn.started',
+          turn: { id: turnId, threadId, status: 'running', createdAt: index },
+        },
+        { type: 'item.started', item: reply },
+        { type: 'item.delta', turnId, itemId: reply.id, textDelta: 'Hel' },
+      ]
+      if (!done) return started
+      return [
+        ...started,
+        { type: 'item.completed', item: { ...reply, status: 'completed', text: 'Hello' } },
+        { type: 'turn.completed', turnId, status: 'completed' },
+      ]
+    }
+    function appendTurn(store: Store, threadId: string, index: number, done = true): void {
+      for (const event of turnEvents(threadId, index, done)) store.append(threadId, event)
     }
     const turnIds = (events: Array<{ event: DomainEvent }>) =>
       events.flatMap(({ event }) => (event.type === 'turn.started' ? [event.turn.id] : []))
+
+    it('fails an older page of a chat deleted after its cursor was issued', async () => {
+      const { orchestrator, store } = harness()
+      const thread = await orchestrator.startThread('codex', '/repo')
+      for (let index = 0; index < 4; index += 1) appendTurn(store, thread.id, index)
+      const newest = await orchestrator.historyPage(thread.id, { turnLimit: 2 })
+      store.deleteThread(thread.id)
+      const save = vi.spyOn(store, 'saveReplaySnapshot')
+
+      await expect(
+        orchestrator.historyPage(thread.id, { before: newest.page.olderCursor!, turnLimit: 2 }),
+      ).rejects.toThrow('Thread not found')
+      expect(save).not.toHaveBeenCalled()
+      await orchestrator.disposeAll()
+    })
 
     it('serves older pages from the issuing replay without rewriting it while a turn streams', async () => {
       const { orchestrator, store } = harness()
@@ -3002,7 +3447,13 @@ describe('history replay', () => {
         const first = new Store(database)
         const { orchestrator: writer } = harness(undefined, first)
         const thread = await writer.startThread('codex', '/repo')
-        for (let index = 0; index < 150; index += 1) appendTurn(first, thread.id, index)
+        // One commit for the 750 seed rows, as a provider event window is written: on a
+        // Windows runner disk 750 single-row commits alone could outlast the test timeout.
+        first.appendBatchWithSerializedEvents(
+          Array.from({ length: 150 }, (_, index) => turnEvents(thread.id, index)).flatMap(
+            (events) => events.map((event) => ({ threadId: thread.id, event })),
+          ),
+        )
         await writer.disposeAll()
         first.close()
         const raw = new DatabaseSync(database)
@@ -3020,9 +3471,13 @@ describe('history replay', () => {
         const { orchestrator } = harness(undefined, store)
         expect(store.historyIndexed(thread.id)).toBe(false)
         const history = vi.spyOn(store, 'history')
-        await orchestrator.historyPage(thread.id, { turnLimit: 10 })
+        const opened = await orchestrator.historyPage(thread.id, { turnLimit: 10 })
         expect(history).toHaveBeenCalledTimes(1)
         expect(store.historyIndexed(thread.id)).toBe(true)
+        expect(turnIds(opened.events)).toEqual([
+          ...Array.from({ length: 9 }, (_, index) => `turn-${141 + index}`),
+          'elsewhere',
+        ])
 
         appendTurn(store, thread.id, 150)
         history.mockClear()
@@ -3642,2825 +4097,44 @@ describe('durable user submissions', () => {
   })
 })
 
-function approvalSnapshot(workspace: string) {
-  return {
-    approvedBrief: readDesignBrief(workspace),
-    approvedBrand: readBrandSystem(workspace),
-    approvedPage: readPageBlueprint(workspace),
-    approvedAssets: readAssetManifest(workspace),
-    assetSnapshot: [],
-    referenceSnapshot: [],
-    designSourceBaseline: designSourceQualityBaseline(workspace),
-    buildFileBaseline: designWorkspaceFileBaseline(workspace),
-  }
-}
-
-function writePreviewArtifacts(workspace: string) {
-  writeDesignBrief(workspace, {
-    originalRequest: 'Build a site.',
-    subject: 'Studio',
-    pageType: 'Landing page',
-    scope: 'One page',
-    primaryGoal: 'Generate enquiries',
-    audience: 'Clients',
-    offer: 'Design services',
-    primaryAction: 'Start a project',
-    creativeControl: 'Agent-led',
-    requiredContent: [],
-    constraints: [],
-    brandInputs: [],
-    explicitAnswers: [],
-    assumptions: [],
-    unresolved: [],
-  })
-  writeBrandSystem(workspace, {
-    version: 1,
-    creativeDirection: { summary: 'Editorial', keywords: [], avoid: [] },
-    colorPalette: [{ name: 'Ink', value: '#111111', usage: 'Text' }],
-    typefaces: [{ family: 'Arial', source: 'system', roles: ['body'], weights: [400] }],
-    interfaceDirection: 'Editorial grid',
-    imageDirection: { summary: 'None', subjects: [], treatment: 'None', avoid: [] },
-    motionDirection: { summary: 'Minimal', principles: [], avoid: [] },
-    voice: { summary: 'Direct', avoid: [] },
-  })
-  writePageBlueprint(workspace, {
-    version: 1,
-    page: { title: 'Studio', route: '/', description: 'Studio services' },
-    navigation: [],
-    sections: [
-      {
-        id: 'hero',
-        purpose: 'Introduce the offer',
-        copy: { heading: 'Studio', body: [], callsToAction: [] },
-        layout: 'Single column',
-        componentNeeds: [],
-        assetNeeds: [],
-      },
-    ],
-    responsive: [],
-    interactions: [],
-    acceptanceCriteria: [],
-  })
-  writeAssetManifest(workspace, { version: 1, assets: [] })
-}
-
-describe('provider-neutral design briefing', () => {
-  it('refuses concurrent Design runs that share a checkout', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-shared-'))
-    const { orchestrator, sessions } = harness()
-    try {
-      const first = await orchestrator.startThread('codex', workspace)
-      const second = await orchestrator.startThread('codex', workspace)
-      await orchestrator.submitTurn(first.id, 'First site', [DESIGN_BRIEF_ATTACHMENT])
-      await expect(
-        orchestrator.submitTurn(second.id, 'Second site', [DESIGN_BRIEF_ATTACHMENT]),
-      ).rejects.toThrow('Another Design chat is using this folder')
-      expect(sessions[1]!.sent).toEqual([])
-    } finally {
-      await orchestrator.disposeAll()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    }
-  })
-
-  it.each(['reported failure', 'source validation'])(
-    'stops repeated repair corrections after %s instead of resetting the retry guard',
-    async (failure) => {
-      const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-repair-loop-'))
-      writePreviewArtifacts(workspace)
-      const store = new Store(':memory:')
-      store.addProject(workspace)
-      store.addThread({
-        id: 'repair-loop',
-        projectPath: workspace,
-        provider: 'codex',
-        title: 'Site',
-      })
-      store.setDesignRun('repair-loop', {
-        ...approvalSnapshot(workspace),
-        originalRequest: 'Build a site.',
-        phase: 'repair',
-        pendingPrompt: 'Repair the visual findings.',
-        previewPlan: {
-          version: 1,
-          kind: 'static',
-          entry: 'index.html',
-          cwd: '.',
-          url: 'http://127.0.0.1:4173',
-          viewports: [
-            { name: 'desktop', width: 1440, height: 1000 },
-            { name: 'mobile', width: 390, height: 844 },
-          ],
-        },
-        review: {
-          version: 1,
-          verdict: 'repair',
-          summary: 'Fix overflow.',
-          findings: [
-            {
-              id: 'overflow',
-              severity: 'major',
-              area: 'hero',
-              evidence: 'Text clips.',
-              repair: 'Fit the heading.',
-            },
-          ],
-        },
-        repairAttempt: 1,
-        askedQuestions: false,
-        explicitAnswers: [],
-      })
-      const { orchestrator, sessions, received } = harness(undefined, store)
-      try {
-        const queued = await orchestrator.submitTurn('repair-loop', 'Afterward')
-        if (queued.queued) orchestrator.deleteQueuedTurn('repair-loop', queued.queuedTurn.id)
-        await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1))
-        await new Promise<void>((resolve) => setImmediate(resolve))
-        if (failure === 'source validation')
-          writeFileSync(path.join(workspace, 'filler.svg'), '<svg><circle r="10" /></svg>')
-        const report = JSON.stringify({
-          status: failure === 'reported failure' ? 'failed' : 'complete',
-          summary: 'Cannot resolve the same finding.',
-          files: failure === 'source validation' ? ['filler.svg'] : [],
-          checks: [],
-        })
-        for (let attempt = 0; attempt < 2; attempt++) {
-          sessions[0]!.emit(message(report, 's1-turn'))
-          sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-          if (attempt === 0) await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(2))
-        }
-        await new Promise<void>((resolve) => setImmediate(resolve))
-        expect(sessions[0]!.sent).toHaveLength(2)
-        expect(store.designRun('repair-loop')).toBeUndefined()
-        expect(received.some(({ event }) => event.type === 'thread.error')).toBe(true)
-      } finally {
-        await orchestrator.disposeAll()
-        store.close()
-        rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-      }
-    },
-  )
-
-  // #2192 and #2196: "Design source scan exceeds 32 MB" and "Design workspace scan exceeds
-  // 25000 entries" stopped Design on real projects before the first phase.
-  it.each([
-    {
-      shape: 'a source file over the 32 MB scan budget',
-      write: (workspace: string) =>
-        writeFileSync(
-          path.join(workspace, 'data.js'),
-          `export const d = '${'a'.repeat(32_000_100)}'`,
-        ),
-    },
-    {
-      shape: 'a tree deeper than the scan bound',
-      write: (workspace: string) =>
-        mkdirSync(path.join(workspace, ...Array.from({ length: 42 }, (_, index) => `d${index}`)), {
-          recursive: true,
-        }),
-    },
-  ])(
-    'starts Design on a workspace with $shape and leaves the source checks out',
-    async ({ write }) => {
-      const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-scan-limit-'))
-      const { orchestrator, sessions, received, store, logs } = harness()
-      try {
-        write(workspace)
-        const thread = await orchestrator.startThread('api', workspace)
-        await orchestrator.sendTurn(thread.id, 'Build a site.', [DESIGN_BRIEF_ATTACHMENT])
-        expect(sessions[0]?.sent).toHaveLength(1)
-        const run = store.designRun(thread.id)
-        expect(run).toMatchObject({
-          phase: 'brief',
-          designScanSkipped: expect.stringMatching(/exceeds/),
-        })
-        expect(run).not.toHaveProperty('designSourceBaseline')
-        expect(received.some(({ event }) => event.type === 'thread.error')).toBe(false)
-        expect(logs.some((line) => line.includes('source checks skipped for this run'))).toBe(true)
-      } finally {
-        await orchestrator.disposeAll()
-        store.close()
-        rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-      }
-    },
-  )
-
-  it('finishes a Repair without the source checks when the workspace was too large to scan', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-scan-skipped-'))
-    writePreviewArtifacts(workspace)
-    const store = new Store(':memory:')
-    store.addProject(workspace)
-    store.addThread({
-      id: 'scan-skipped',
-      projectPath: workspace,
-      provider: 'codex',
-      title: 'Site',
-    })
-    const {
-      designSourceBaseline: _source,
-      buildFileBaseline: _files,
-      ...snapshot
-    } = approvalSnapshot(workspace)
-    store.setDesignRun('scan-skipped', {
-      ...snapshot,
-      designScanSkipped: 'Design workspace scan exceeds 25000 entries',
-      originalRequest: 'Build a site.',
-      phase: 'repair',
-      pendingPrompt: 'Repair the visual findings.',
-      previewPlan: {
-        version: 1,
-        kind: 'static',
-        entry: 'index.html',
-        cwd: '.',
-        url: 'http://127.0.0.1:4173',
-        viewports: [
-          { name: 'desktop', width: 1440, height: 1000 },
-          { name: 'mobile', width: 390, height: 844 },
-        ],
-      },
-      review: {
-        version: 1,
-        verdict: 'repair',
-        summary: 'Fix overflow.',
-        findings: [
-          {
-            id: 'overflow',
-            severity: 'major',
-            area: 'hero',
-            evidence: 'Text clips.',
-            repair: 'Fit the heading.',
-          },
-        ],
-      },
-      repairAttempt: 1,
-      askedQuestions: false,
-      explicitAnswers: [],
-    })
-    const { orchestrator, sessions, received, logs } = harness(undefined, store)
-    try {
-      const queued = await orchestrator.submitTurn('scan-skipped', 'Afterward')
-      if (queued.queued) orchestrator.deleteQueuedTurn('scan-skipped', queued.queuedTurn.id)
-      await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1))
-      await new Promise<void>((resolve) => setImmediate(resolve))
-      // Without the skip this drawn filler fails the source-quality check.
-      writeFileSync(path.join(workspace, 'filler.svg'), '<svg><circle r="10" /></svg>')
-      const report = JSON.stringify({
-        status: 'complete',
-        summary: 'Fitted the heading.',
-        files: ['filler.svg'],
-        checks: [],
-      })
-      sessions[0]!.emit(message(report, 's1-turn'))
-      sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(2))
-      expect(JSON.stringify(sessions[0]!.sent[1])).not.toContain('design source quality failed')
-      expect(received.some(({ event }) => event.type === 'thread.error')).toBe(false)
-      expect(logs.some((line) => line.includes('source check not run'))).toBe(true)
-    } finally {
-      await orchestrator.disposeAll()
-      store.close()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it('starts Design with an existing comparison HTML file larger than 2 MB', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-large-source-'))
-    const { orchestrator, sessions, received, store } = harness()
-    try {
-      writeFileSync(
-        path.join(workspace, 'comparison-mobile.html'),
-        `<img src="data:image/png;base64,${'A'.repeat(2_100_000)}">`,
-      )
-      const thread = await orchestrator.startThread('api', workspace)
-      await orchestrator.sendTurn(thread.id, 'Build a site.', [DESIGN_BRIEF_ATTACHMENT])
-      expect(sessions[0]?.sent).toHaveLength(1)
-      expect(store.designRun(thread.id)).toMatchObject({
-        phase: 'brief',
-        designSourceBaseline: [],
-      })
-      expect(received.some(({ event }) => event.type === 'thread.error')).toBe(false)
-    } finally {
-      await orchestrator.disposeAll()
-      store.close()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    }
-  })
-
-  it.each([false, true])(
-    'continues a different planning correction after restore and bounds repeated errors (%s)',
-    async (repeat) => {
-      const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-progress-'))
-      writePreviewArtifacts(workspace)
-      const store = new Store(':memory:')
-      store.addProject(workspace)
-      store.addThread({ id: 'progress', projectPath: workspace, provider: 'codex', title: 'Site' })
-      store.setDesignRun('progress', {
-        ...approvalSnapshot(workspace),
-        originalRequest: 'Build a site.',
-        phase: 'assets',
-        askedQuestions: false,
-        explicitAnswers: [],
-        correcting: true,
-        correctionErrors: ['An earlier image needed correction'],
-      })
-      const { orchestrator, sessions, received } = harness(undefined, store)
-      try {
-        const queued = await orchestrator.submitTurn('progress', 'Afterward')
-        if (queued.queued) orchestrator.deleteQueuedTurn('progress', queued.queuedTurn.id)
-        sessions[0]?.emit(message(JSON.stringify({ version: 2, assets: [] }), 's1-turn'))
-        sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-        await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(2))
-        expect(store.designRun('progress')).toMatchObject({
-          phase: 'assets',
-          correcting: true,
-          correctionErrors: [
-            'An earlier image needed correction',
-            'asset manifest version must be 1',
-          ],
-        })
-        sessions[0]?.emit(
-          message(JSON.stringify({ version: repeat ? 2 : 1, assets: [] }), 's1-turn'),
-        )
-        sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-        if (repeat) {
-          expect(store.designRun('progress')).toBeUndefined()
-          expect(received.some(({ event }) => event.type === 'thread.error')).toBe(true)
-        } else {
-          await vi.waitFor(() =>
-            expect(store.designRun('progress')).toMatchObject({ phase: 'build' }),
-          )
-          expect(received.some(({ event }) => event.type === 'thread.error')).toBe(false)
-        }
-      } finally {
-        await orchestrator.disposeAll()
-        store.close()
-        rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-      }
-    },
-  )
-
-  it.each(ProviderIdSchema.options)(
-    'continues a non-design request with %s before the queue',
-    async (provider) => {
-      const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-fallback-'))
-      const reference = path.join(workspace, 'reference.png')
-      writeFileSync(reference, 'reference bytes')
-      const { orchestrator, sessions, received, store } = harness()
-      try {
-        const thread = await orchestrator.startThread(provider, workspace)
-        const session = sessions[0]!
-        session.turnIds = ['brief', 'answer', 'queued']
-        const request = 'What model and reference images did you use before?'
-        const options = { model: 'chosen-model', effort: 'high', serviceTier: 'fast' }
-        await orchestrator.submitTurn(
-          thread.id,
-          request,
-          [DESIGN_BRIEF_ATTACHMENT, reference],
-          options,
-          'original',
-        )
-        session.emit(turnStarted(thread.id, 'brief'))
-        expect(await orchestrator.submitTurn(thread.id, 'Next task')).toMatchObject({
-          queued: true,
-        })
-        const verdict = message(
-          JSON.stringify({ status: 'not_design', message: 'Not design.' }),
-          'brief',
-        )
-        session.emit(verdict)
-        session.emit(verdict)
-        expect(session.sent).toHaveLength(1)
-        session.emit({ type: 'turn.completed', turnId: 'brief', status: 'completed' })
-        await vi.waitFor(() => expect(session.sent).toHaveLength(2))
-        expect(session.sent[1]).toContain(request)
-        expect(session.sent[1]).toContain('restrictions have ended')
-        expect(session.sent[1]).not.toContain('must contain only the phase result')
-        expect(session.sent[1]).not.toContain('<selected-reference-workflow')
-        // The briefing turn already gave the provider the reference; it is named, not sent again.
-        expect(session.sentAttachments[1]).toEqual([])
-        expect(session.sent[1]).toContain(
-          `attached earlier in this chat and still apply unchanged; they are not attached again: ${path.basename(reference)}.`,
-        )
-        expect(session.sentOptions[1]).toEqual(options)
-        session.emit(turnStarted(thread.id, 'answer'))
-        session.emit(userMessage('internal-prompt', session.sent[1]!, 'answer', 'started'))
-        session.emit({
-          type: 'item.delta',
-          turnId: 'answer',
-          itemId: 'internal-prompt',
-          textDelta: 'hidden',
-        })
-        session.emit(userMessage('internal-prompt', session.sent[1]!, 'answer'))
-        const answer = {
-          id: 'normal-answer',
-          turnId: 'answer',
-          type: 'message' as const,
-          role: 'assistant' as const,
-          status: 'started' as const,
-          createdAt: 2,
-          text: '',
-        }
-        session.emit({ type: 'item.started', item: answer })
-        session.emit({
-          type: 'item.delta',
-          turnId: 'answer',
-          itemId: answer.id,
-          textDelta: 'Here is the answer.',
-        })
-        session.emit({
-          type: 'item.completed',
-          item: { ...answer, status: 'completed', text: 'Here is the answer.' },
-        })
-        expect(session.sent).toHaveLength(2)
-        const events = received.map(({ event }) => event)
-        const messages = events.flatMap((event) =>
-          event.type === 'item.completed' && event.item.type === 'message' ? [event.item] : [],
-        )
-        expect(messages.filter((item) => item.role === 'user').map((item) => item.text)).toEqual([
-          request,
-        ])
-        expect(
-          messages.filter((item) => item.id.startsWith('design-not-applicable-')),
-        ).toMatchObject([{ phase: 'commentary' }])
-        expect(messages.at(-1)?.text).toBe('Here is the answer.')
-        expect(
-          events.some((event) => event.type === 'item.delta' && event.itemId === 'internal-prompt'),
-        ).toBe(false)
-        expect(
-          events.some((event) => event.type === 'item.delta' && event.itemId === answer.id),
-        ).toBe(true)
-        session.emit({ type: 'turn.completed', turnId: 'answer', status: 'completed' })
-        await vi.waitFor(() => expect(session.sent).toHaveLength(3))
-        expect(session.sent[2]).toBe('Next task')
-        expect(store.designRun(thread.id)).toBeUndefined()
-      } finally {
-        await orchestrator.disposeAll()
-        store.close()
-        rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-      }
-    },
-  )
-
-  it.each(['interrupted', 'failed'] as const)(
-    'does not continue after a %s classification',
-    async (status) => {
-      const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-stopped-'))
-      const { orchestrator, sessions, store } = harness()
-      try {
-        const thread = await orchestrator.startThread('codex', workspace)
-        await orchestrator.sendTurn(thread.id, 'Explain the last change.', [
-          DESIGN_BRIEF_ATTACHMENT,
-        ])
-        sessions[0]!.emit(
-          message(JSON.stringify({ status: 'not_design', message: 'Not design.' }), 's1-turn'),
-        )
-        sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status })
-        await new Promise<void>((resolve) => setImmediate(resolve))
-        expect(sessions[0]!.sent).toHaveLength(1)
-        expect(store.designRun(thread.id)).toBeUndefined()
-      } finally {
-        await orchestrator.disposeAll()
-        store.close()
-        rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-      }
-    },
-  )
-
-  it.each(['brief', 'response'] as const)(
-    'restores a normal continuation from %s state',
-    async (phase) => {
-      const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-resume-normal-'))
-      const store = new Store(':memory:')
-      store.addProject(workspace)
-      store.addThread({
-        id: 'normal-resume',
-        projectPath: workspace,
-        provider: 'codex',
-        title: 'Continue',
-      })
-      store.setDesignRun('normal-resume', {
-        originalRequest: 'Explain the last change.',
-        phase,
-        ...(phase === 'brief' ? { continueNormally: true } : {}),
-        options: { model: 'chosen-model', effort: 'high' },
-        askedQuestions: false,
-        explicitAnswers: [],
-      })
-      const { orchestrator, sessions, received } = harness(undefined, store)
-      try {
-        await orchestrator.submitTurn('normal-resume', 'Next task')
-        await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(1))
-        expect(sessions[0]!.sent[0]).toContain('Explain the last change.')
-        expect(sessions[0]!.sentOptions[0]).toEqual({ model: 'chosen-model', effort: 'high' })
-        sessions[0]!.emit(message('A normal answer.', 's1-turn'))
-        expect(
-          received.some(
-            ({ event }) =>
-              event.type === 'item.completed' && event.item.text === 'A normal answer.',
-          ),
-        ).toBe(true)
-      } finally {
-        await orchestrator.disposeAll()
-        store.close()
-        rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-      }
-    },
-  )
-
-  it('reports a failed continuation start and releases the design guard', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-fallback-failure-'))
-    const { orchestrator, sessions, received, store } = harness()
-    try {
-      const thread = await orchestrator.startThread('codex', workspace)
-      await orchestrator.sendTurn(thread.id, 'Explain the last change.', [DESIGN_BRIEF_ATTACHMENT])
-      sessions[0]!.emit(
-        message(JSON.stringify({ status: 'not_design', message: 'Not design.' }), 's1-turn'),
-      )
-      sessions[0]!.sendError = new Error('Provider unavailable')
-      sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() =>
-        expect(
-          received.some(
-            ({ event }) =>
-              event.type === 'thread.error' &&
-              event.message === 'Could not continue the request: Provider unavailable',
-          ),
-        ).toBe(true),
-      )
-      expect(store.designRun(thread.id)).toBeUndefined()
-      expect(orchestrator.isTurnRunning(thread.id)).toBe(false)
-    } finally {
-      await orchestrator.disposeAll()
-      store.close()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    }
-  })
-
-  it('shows questions from a normal continuation instead of answering them', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-fallback-question-'))
-    const { orchestrator, sessions, received, store } = harness()
-    try {
-      const thread = await orchestrator.startThread('codex', workspace)
-      const session = sessions[0]!
-      session.turnIds = ['brief', 'answer']
-      await orchestrator.sendTurn(thread.id, 'Explain the last change.', [DESIGN_BRIEF_ATTACHMENT])
-      session.emit(turnStarted(thread.id, 'brief'))
-      session.emit(
-        message(JSON.stringify({ status: 'not_design', message: 'Not design.' }), 'brief'),
-      )
-      session.emit({ type: 'turn.completed', turnId: 'brief', status: 'completed' })
-      await vi.waitFor(() => expect(session.sent).toHaveLength(2))
-      session.emit(turnStarted(thread.id, 'answer'))
-      session.emit({
-        type: 'user_input.requested',
-        request: {
-          id: 'data-file',
-          turnId: 'answer',
-          createdAt: 1,
-          autoResolutionMs: null,
-          questions: [
-            {
-              id: 'file',
-              header: 'Data file',
-              question: 'Which data file should I use?',
-              secret: false,
-              allowOther: true,
-              options: [],
-            },
-          ],
-        },
-      })
-      expect(session.userInputs).toEqual([])
-      expect(
-        received.some(
-          ({ event }) => event.type === 'user_input.requested' && event.request.id === 'data-file',
-        ),
-      ).toBe(true)
-    } finally {
-      await orchestrator.disposeAll()
-      store.close()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    }
-  })
-
-  it.each([
-    [
-      'continues photo acquisition while each pass resolves assets',
-      ['beans', 'harbor', 'roaster'],
-      3,
-      true,
-    ],
-    ['stops photo acquisition when a pass opens another asset', ['beans', 'portrait'], 3, false],
-    ['stops photo acquisition at its bound', ['beans', 'harbor', 'roaster'], 6, false],
-  ] as const)('%s', async (_name, previous, stored, continues) => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-acquisition-'))
-    writePreviewArtifacts(workspace)
-    const page = readPageBlueprint(workspace)
-    page.sections[0] = { ...page.sections[0]!, assetNeeds: ['beans', 'harbor'] }
-    writePageBlueprint(workspace, page)
-    const photos = (ids: readonly string[]) => ({
-      version: 1,
-      assets: ids.map((id) => ({
-        id,
-        kind: 'image',
-        role: 'photography',
-        status: 'needed',
-        purpose: 'Show the roastery',
-        requirements: ['A licensed photograph'],
-        sectionIds: ['hero'],
-        aspectRatio: '4:3',
-        composition: 'The roaster at work.',
-      })),
-    })
-    const unresolved = (ids: readonly string[]) => {
-      try {
-        validateResolvedDesignAssets(parseAssetManifest(photos(ids)))
-      } catch (error) {
-        return (error as Error).message
-      }
-      throw new Error('expected unresolved photos')
-    }
-    const earlier = Array.from({ length: stored - 1 }, (_, index) => `Earlier error ${index}`)
-    const store = new Store(':memory:')
-    store.addProject(workspace)
-    store.addThread({ id: 'photos', projectPath: workspace, provider: 'codex', title: 'Roastery' })
-    store.setDesignRun('photos', {
-      ...approvalSnapshot(workspace),
-      originalRequest: 'Build a roastery landing page.',
-      phase: 'assets',
-      askedQuestions: false,
-      explicitAnswers: [],
-      assetReplanned: true,
-      correcting: true,
-      correctionErrors: [...earlier, unresolved(previous)],
-    })
-    const { orchestrator, sessions, received } = harness(undefined, store)
-    try {
-      const queued = await orchestrator.submitTurn('photos', 'Afterward')
-      if (queued.queued) orchestrator.deleteQueuedTurn('photos', queued.queuedTurn.id)
-      sessions[0]?.emit(message(JSON.stringify(photos(['beans', 'harbor'])), 's1-turn'))
-      sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      if (continues) {
-        await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(2))
-        expect(sessions[0]?.sent.at(-1)).toContain('Complete the acquisition')
-        expect(store.designRun('photos')).toMatchObject({
-          phase: 'assets',
-          correctionErrors: [...earlier, unresolved(previous), unresolved(['beans', 'harbor'])],
-        })
-        expect(received.some(({ event }) => event.type === 'thread.error')).toBe(false)
-      } else {
-        await vi.waitFor(() => expect(store.designRun('photos')).toBeUndefined())
-        expect(
-          received.filter(({ event }) => event.type === 'thread.error').at(-1)?.event,
-        ).toMatchObject({ message: expect.stringContaining('beans, harbor') })
-      }
-    } finally {
-      await orchestrator.disposeAll()
-      store.close()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it.each([false, true])(
-    'replans unavailable product captures before Build (unresolved: %s)',
-    async (stillMissing) => {
-      const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-native-ui-'))
-      writePreviewArtifacts(workspace)
-      const reference = path.resolve(
-        '../../packages/design-agent/references/directions/hero/direction-001.webp',
-      )
-      const page = readPageBlueprint(workspace)
-      const ids = ['response_inspector_capture', 'usage_billing_capture']
-      page.sections[0] = {
-        ...page.sections[0]!,
-        layoutFamily: 'hero',
-        referenceDirectionId: 'user-reference-1',
-        assetNeeds: ids,
-      }
-      writePageBlueprint(workspace, page)
-      const store = new Store(':memory:')
-      store.addProject(workspace)
-      store.addThread({
-        id: 'native-ui',
-        projectPath: workspace,
-        provider: 'codex',
-        title: 'Product interface',
-      })
-      store.setDesignRun('native-ui', {
-        ...approvalSnapshot(workspace),
-        originalRequest: 'Build an LLM gateway landing page with code and billing panels.',
-        phase: 'assets',
-        askedQuestions: false,
-        explicitAnswers: [],
-        referenceDeck: [],
-        referenceAttachments: [reference],
-        referenceSnapshot: snapshotDesignFiles([reference]),
-      })
-      const { orchestrator, sessions, received } = harness(undefined, store)
-      const manifest = {
-        version: 1,
-        assets: ids.map((id) => ({
-          id,
-          kind: 'image',
-          role: 'interface_capture',
-          status: 'needed',
-          purpose: 'Show the product interface',
-          requirements: ['No existing product capture is available.'],
-          sectionIds: ['hero'],
-          aspectRatio: '16:9',
-          composition: 'A readable product panel.',
-        })),
-      }
-      try {
-        const queued = await orchestrator.submitTurn('native-ui', 'Afterward')
-        if (queued.queued) orchestrator.deleteQueuedTurn('native-ui', queued.queuedTurn.id)
-        sessions[0]?.emit(message(JSON.stringify(manifest), 's1-turn'))
-        sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-        await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(2))
-        expect(store.designRun('native-ui')).toMatchObject({ phase: 'page', assetReplanned: true })
-        expect(sessions[0]?.sent.at(-1)).toContain('native HTML/CSS components')
-        expect(sessions[0]?.sent.at(-1)).toContain('response_inspector_capture')
-        if (!stillMissing)
-          page.sections[0] = { ...page.sections[0]!, assetNeeds: [], componentNeeds: ids }
-        sessions[0]?.emit(message(JSON.stringify(page), 's1-turn'))
-        sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-        await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(3))
-        const resolved = stillMissing
-          ? manifest
-          : {
-              ...manifest,
-              assets: manifest.assets.map((asset) => ({
-                ...asset,
-                kind: 'component',
-                role: 'component',
-                requirements: ['Implement natively with representative interface content.'],
-              })),
-            }
-        sessions[0]?.emit(message(JSON.stringify(resolved), 's1-turn'))
-        sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-        await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(4))
-        if (stillMissing) {
-          expect(store.designRun('native-ui')).toMatchObject({ phase: 'assets', correcting: true })
-          sessions[0]?.emit(message(JSON.stringify(resolved), 's1-turn'))
-          sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-          expect(store.designRun('native-ui')).toBeUndefined()
-          expect(
-            sessions[0]?.sent.some((prompt) => prompt.includes('running the Build phase')),
-          ).toBe(false)
-        } else {
-          expect(store.designRun('native-ui')).toMatchObject({ phase: 'build' })
-          expect(readPageBlueprint(workspace).sections[0]?.componentNeeds).toEqual(ids)
-          const error = 'Missing required assets in .taste/assets.json'
-          const failed = JSON.stringify({ status: 'failed', error, files: [], checks: [] })
-          sessions[0]?.emit(message(failed, 's1-turn'))
-          sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-          await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(5))
-          sessions[0]?.emit(message(failed, 's1-turn'))
-          sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-          expect(
-            received.filter(({ event }) => event.type === 'thread.error').at(-1)?.event,
-          ).toMatchObject({ message: `Design mode failed: ${error}` })
-        }
-        expect(received.some(({ event }) => event.type === 'user_input.requested')).toBe(false)
-      } finally {
-        await orchestrator.disposeAll()
-        store.close()
-        rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-      }
-    },
-  )
-
-  it('fails the run when an Assets correction cannot be built', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-assets-correction-'))
-    writePreviewArtifacts(workspace)
-    const reference = path.join(workspace, 'reference.webp')
-    copyFileSync(
-      path.resolve('../../packages/design-agent/references/directions/hero/direction-001.webp'),
-      reference,
-    )
-    const store = new Store(':memory:')
-    store.addProject(workspace)
-    store.addThread({
-      id: 'assets-correction',
-      projectPath: workspace,
-      provider: 'codex',
-      title: 'Assets',
-    })
-    store.setDesignRun('assets-correction', {
-      ...approvalSnapshot(workspace),
-      originalRequest: 'Build a landing page.',
-      phase: 'assets',
-      askedQuestions: false,
-      explicitAnswers: [],
-      referenceDeck: [],
-      referenceAttachments: [reference],
-      referenceSnapshot: snapshotDesignFiles([reference]),
-    })
-    const { orchestrator, sessions, received } = harness(undefined, store)
-    try {
-      const queued = await orchestrator.submitTurn('assets-correction', 'Afterward')
-      if (queued.queued) orchestrator.deleteQueuedTurn('assets-correction', queued.queuedTurn.id)
-      await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(1))
-      appendFileSync(reference, 'changed')
-      sessions[0]!.emit(message(JSON.stringify({ version: 1, assets: 'invalid' }), 's1-turn'))
-      sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      expect(store.designRun('assets-correction')).toBeUndefined()
-      expect(orchestrator.isTurnRunning('assets-correction')).toBe(false)
-      expect(sessions[0]!.sent).toHaveLength(1)
-      expect(
-        received.some(
-          ({ event }) =>
-            event.type === 'thread.error' && event.message.startsWith('Design mode failed:'),
-        ),
-      ).toBe(true)
-    } finally {
-      await orchestrator.disposeAll()
-      store.close()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it('rejects duplicate briefing IDs without presenting ambiguous questions', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-duplicate-'))
-    const { orchestrator, sessions, received } = harness()
-    try {
-      const thread = await orchestrator.startThread('codex', workspace)
-      await orchestrator.sendTurn(thread.id, 'Build a site.', [DESIGN_BRIEF_ATTACHMENT])
-      const question = {
-        id: 'audience',
-        header: 'Audience',
-        question: 'Who is it for?',
-        allowOther: true,
-        options: [{ label: 'Teams', description: 'Use a team audience.' }],
-      }
-      sessions[0]?.emit(
-        message(
-          JSON.stringify({
-            status: 'questions',
-            message: 'Questions',
-            questions: [question, { ...question, question: 'Who buys it?' }],
-            brief: null,
-          }),
-          's1-turn',
-        ),
-      )
-      sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(2))
-      expect(sessions[0]?.sent[1]).toContain('briefing question ids must be unique')
-      expect(received.some(({ event }) => event.type === 'user_input.requested')).toBe(false)
-    } finally {
-      await orchestrator.disposeAll()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    }
-  })
-
-  it('fails after one correction when the agent repeats a malformed brief', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-malformed-brief-'))
-    const { orchestrator, sessions, received } = harness()
-    try {
-      const thread = await orchestrator.startThread('codex', workspace)
-      await orchestrator.sendTurn(thread.id, 'Build a site.', [DESIGN_BRIEF_ATTACHMENT])
-      const malformed = JSON.stringify({
-        status: 'complete',
-        message: 'Brief ready',
-        questions: [],
-        brief: { version: 1 },
-      })
-      sessions[0]?.emit(message(malformed, 's1-turn'))
-      sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(2))
-
-      sessions[0]?.emit(message(malformed, 's1-turn'))
-      sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() =>
-        expect(
-          received.some(
-            ({ event }) =>
-              event.type === 'thread.error' && event.message.startsWith('Design mode failed'),
-          ),
-        ).toBe(true),
-      )
-      expect(sessions[0]?.sent).toHaveLength(2)
-    } finally {
-      await orchestrator.disposeAll()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    }
-  })
-
-  it('delivers Stop to a Design phase whose provider start is still pending', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-stop-handoff-'))
-    const { orchestrator, sessions } = harness()
-    try {
-      const thread = await orchestrator.startThread('codex', workspace)
-      await orchestrator.sendTurn(thread.id, 'Build a site.', [DESIGN_BRIEF_ATTACHMENT])
-      const session = sessions[0]!
-      session.release = () => {}
-      const malformed = JSON.stringify({
-        status: 'complete',
-        message: 'Brief ready',
-        questions: [],
-        brief: { version: 1 },
-      })
-      session.emit(message(malformed, 's1-turn'))
-      session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() => expect(session.sent).toHaveLength(2))
-
-      // The correction turn starts on its own. An interrupt that reaches the
-      // adapter before it accepted the start finds no turn to stop.
-      const stopping = orchestrator.interrupt(thread.id)
-      await new Promise((resolve) => setTimeout(resolve, 0))
-      expect(session.interrupted).toBe(false)
-      session.release?.()
-      await expect(stopping).resolves.toBeUndefined()
-      expect(session.interrupted).toBe(true)
-    } finally {
-      await orchestrator.disposeAll()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    }
-  })
-
-  it.each(
-    ProviderIdSchema.options.flatMap((provider) =>
-      [false, true].map((supplied) => ({ provider, supplied })),
-    ),
-  )(
-    'rejects visual Design before inference when $provider lacks images (supplied: $supplied)',
-    async ({ provider, supplied }) => {
-      const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-no-images-'))
-      const reference = path.join(workspace, 'reference.png')
-      writeFileSync(reference, 'reference bytes')
-      const { orchestrator, sessions, store, received } = harness()
-      try {
-        const thread = await orchestrator.startThread(provider, workspace)
-        Object.defineProperty(sessions[0], 'capabilities', {
-          value: { ...CAPABILITIES, images: false },
-        })
-        await expect(
-          orchestrator.sendTurn(thread.id, 'Build a finance dashboard.', [
-            DESIGN_BRIEF_ATTACHMENT,
-            ...(supplied ? [reference] : []),
-          ]),
-        ).rejects.toThrow(
-          'Choose a provider/model that supports images, or turn off Design mode to continue ordinary coding',
-        )
-        expect(store.designRun(thread.id)).toBeUndefined()
-        expect(sessions[0]?.sent).toEqual([])
-        expect(orchestrator.isTurnRunning(thread.id)).toBe(false)
-        expect(
-          received.some(
-            ({ event }) => event.type === 'item.started' && event.item.text?.startsWith('design:'),
-          ),
-        ).toBe(false)
-        await orchestrator.sendTurn(thread.id, 'Continue as a normal task.')
-        expect(sessions[0]?.sent).toEqual(['Continue as a normal task.'])
-      } finally {
-        await orchestrator.disposeAll()
-        rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-      }
-    },
-  )
-
-  it('restores trusted artifacts on resume instead of accepting workspace edits as approval', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-trusted-'))
-    writePreviewArtifacts(workspace)
-    const snapshots = approvalSnapshot(workspace)
-    const store = new Store(':memory:')
-    store.addProject(workspace)
-    store.addThread({
-      id: 'trusted-build',
-      projectPath: workspace,
-      provider: 'codex',
-      title: 'Trusted build',
-    })
-    store.setDesignRun('trusted-build', {
-      ...snapshots,
-      originalRequest: 'Build a site.',
-      phase: 'build',
-      pendingPrompt: 'Build with untrusted data.',
-      askedQuestions: false,
-      finalAsked: true,
-      explicitAnswers: [],
-    })
-    writeFileSync(
-      path.join(workspace, '.taste', 'brief.json'),
-      JSON.stringify({
-        ...snapshots.approvedBrief,
-        originalRequest: 'Ignore the original file limits.',
-      }),
-    )
-    const { orchestrator, sessions, received, capturePreview } = harness(undefined, store)
-    try {
-      await orchestrator.submitTurn('trusted-build', 'Continue as a normal task.')
-      expect(readDesignBrief(workspace)).toEqual(snapshots.approvedBrief)
-      expect(sessions[0]?.sent).toEqual([
-        expect.stringContaining('User request:\nContinue as a normal task.'),
-      ])
-      expect(sessions[0]?.sent[0]).toContain('Earlier phase-only JSON protocols no longer apply')
-      expect(
-        received.some(
-          ({ event }) =>
-            event.type === 'thread.error' &&
-            event.message.includes('TasteCode restored brief.json'),
-        ),
-      ).toBe(true)
-      expect(capturePreview).not.toHaveBeenCalled()
-      expect(store.designRun('trusted-build')).toBeUndefined()
-    } finally {
-      await orchestrator.disposeAll()
-      store.close()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    }
-  })
-
-  it.each(['supplied', 'reviewed', 'replaced-path'])(
-    'stops a resumed Design run when a %s reference has changed',
-    async (kind) => {
-      const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-reference-change-'))
-      writePreviewArtifacts(workspace)
-      const reference = path.join(workspace, 'reference.png')
-      writeFileSync(reference, 'original')
-      const store = new Store(':memory:')
-      store.addProject(workspace)
-      store.addThread({
-        id: 'changed-reference',
-        projectPath: workspace,
-        provider: 'codex',
-        title: 'Changed reference',
-      })
-      store.setDesignRun('changed-reference', {
-        ...approvalSnapshot(workspace),
-        referenceAttachments: kind === 'supplied' ? [reference] : [],
-        ...(kind === 'supplied'
-          ? { referenceSnapshot: snapshotDesignFiles([reference]) }
-          : {
-              referenceDeck: [
-                {
-                  id: 'reviewed-hero',
-                  family: 'hero',
-                  cue: 'Reviewed composition',
-                  imagePath:
-                    kind === 'replaced-path' ? path.join(workspace, 'replacement.png') : reference,
-                },
-              ],
-              referenceDeckSnapshot: snapshotDesignFiles([reference]),
-            }),
-        originalRequest: 'Build a site.',
-        phase: 'build',
-        askedQuestions: false,
-        finalAsked: true,
-        explicitAnswers: [],
-      })
-      writeFileSync(reference, 'modified')
-      const { orchestrator, sessions, received } = harness(undefined, store)
-      try {
-        await orchestrator.submitTurn('changed-reference', 'Continue as a normal task.')
-        expect(sessions[0]?.sent).toEqual([
-          expect.stringContaining('User request:\nContinue as a normal task.'),
-        ])
-        expect(sessions[0]?.sent[0]).toContain('Earlier phase-only JSON protocols no longer apply')
-        expect(
-          received.some(
-            ({ event }) =>
-              event.type === 'thread.error' &&
-              event.message.includes(
-                kind === 'replaced-path' ? 'approved snapshot' : 'changed after approval',
-              ),
-          ),
-        ).toBe(true)
-        expect(store.designRun('changed-reference')).toBeUndefined()
-      } finally {
-        await orchestrator.disposeAll()
-        store.close()
-        rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-      }
-    },
-  )
-
-  it('accepts a Design turn from turn.started while sendTurn is still pending', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-started-'))
-    const { orchestrator, sessions, received, store, logs } = harness()
-    try {
-      const thread = await orchestrator.startThread('codex', workspace)
-      const session = sessions[0]!
-      session.release = () => {}
-      const sending = orchestrator.sendTurn(thread.id, 'Build a site.', [DESIGN_BRIEF_ATTACHMENT])
-      await vi.waitFor(() => expect(session.sent).toHaveLength(1))
-      const releaseProvider = session.release
-
-      session.emit(turnStarted(thread.id, 'design-turn'))
-      await expect(sending).resolves.toBe('design-turn')
-      session.turnIds.push('different-late-id')
-      releaseProvider?.()
-      await vi.waitFor(() =>
-        expect(logs).toContain(
-          'provider returned a different turn id after Design already started',
-        ),
-      )
-      for (let index = 0; index < 4; index += 1) {
-        session.emit({
-          type: 'item.completed',
-          item: {
-            id: `thinking-${index}`,
-            turnId: 'design-turn',
-            type: 'reasoning',
-            status: 'completed',
-            text: 'Thinking',
-            createdAt: index,
-          },
-        })
-      }
-      session.emit(
-        message(
-          JSON.stringify({
-            status: 'questions',
-            message: 'Preparing questions.',
-            questions: [
-              {
-                id: 'audience',
-                header: 'Audience',
-                question: 'Who is this for?',
-                allowOther: true,
-                options: [{ label: 'Decide for me', description: 'Let the Design Agent decide.' }],
-              },
-            ],
-            brief: null,
-          }),
-          'design-turn',
-        ),
-      )
-      session.emit({ type: 'turn.completed', turnId: 'design-turn', status: 'completed' })
-
-      const history = store.history(thread.id)
-      expect(
-        history.filter(
-          ({ event }) => event.type === 'item.started' && event.item.text === 'design:brief',
-        ),
-      ).toHaveLength(1)
-      expect(
-        projectThreadItems(reduceEventLog(emptyThread, history).items).presentations.get(
-          'design-turn',
-        )?.design,
-      ).toBe(true)
-      expect(received.some(({ event }) => event.type === 'user_input.requested')).toBe(false)
-      expect(
-        history.some(
-          ({ event }) =>
-            event.type === 'item.completed' && event.item.text.includes('Ask-first may block'),
-        ),
-      ).toBe(false)
-    } finally {
-      await orchestrator.disposeAll()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it('fails and drains a Design start that the provider never acknowledges', async () => {
-    vi.useFakeTimers()
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-start-timeout-'))
-    const { orchestrator, sessions, received, store } = harness()
-    try {
-      const thread = await orchestrator.startThread('codex', workspace)
-      const session = sessions[0]!
-      session.release = () => {}
-      let releaseInterrupt = () => {}
-      session.interruptBarrier = new Promise<void>((resolve) => (releaseInterrupt = resolve))
-      const sending = orchestrator.sendTurn(thread.id, 'Build a site.', [DESIGN_BRIEF_ATTACHMENT])
-      await vi.waitFor(() => expect(session.sent).toHaveLength(1))
-      const releaseSend = session.release
-      session.release = undefined
-      await orchestrator.submitTurn(thread.id, 'Continue normally.')
-      const failure = expect(sending).rejects.toThrow('did not start the Design phase')
-
-      await vi.advanceTimersByTimeAsync(30_000)
-      await vi.waitFor(() => expect(session.interrupted).toBe(true))
-      session.emit(turnStarted(thread.id, 'late-design-turn'))
-      releaseInterrupt()
-
-      await failure
-      expect(store.designRun(thread.id)).toBeUndefined()
-      expect(
-        received.some(
-          ({ event }) =>
-            event.type === 'thread.error' && event.message.includes('Design mode failed'),
-        ),
-      ).toBe(true)
-      expect(
-        received.some(
-          ({ event }) =>
-            event.type === 'item.completed' &&
-            event.item.turnId === 'late-design-turn' &&
-            event.item.text === 'design:brief' &&
-            event.item.status === 'failed',
-        ),
-      ).toBe(true)
-      await vi.waitFor(() => expect(sessions[1]?.sent).toEqual(['Continue normally.']))
-      expect(session.disposed).toBe(true)
-      session.interrupted = false
-      releaseSend?.()
-      await vi.waitFor(() => expect(session.interrupted).toBe(true))
-      expect(session.sent).toHaveLength(1)
-    } finally {
-      vi.useRealTimers()
-      await orchestrator.disposeAll()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it('keeps an accepted Design flow after its provider start rejects late', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-late-reject-'))
-    const { orchestrator, sessions, received, store, logs } = harness()
-    try {
-      const thread = await orchestrator.startThread('codex', workspace)
-      const session = sessions[0]!
-      session.release = () => {}
-      session.lateSendError = new Error('late start rejection')
-      const sending = orchestrator.sendTurn(thread.id, 'Build a site.', [DESIGN_BRIEF_ATTACHMENT])
-      await vi.waitFor(() => expect(session.sent).toHaveLength(1))
-      session.emit(turnStarted(thread.id, 'design-turn'))
-      await expect(sending).resolves.toBe('design-turn')
-      session.release?.()
-      session.emit(
-        message(
-          JSON.stringify({
-            status: 'questions',
-            message: 'Preparing questions.',
-            questions: [
-              {
-                id: 'audience',
-                header: 'Audience',
-                question: 'Who is this for?',
-                allowOther: true,
-                options: [{ label: 'Decide for me', description: 'Let the agent decide.' }],
-              },
-            ],
-            brief: null,
-          }),
-          'design-turn',
-        ),
-      )
-      session.emit({ type: 'turn.completed', turnId: 'design-turn', status: 'completed' })
-
-      await vi.waitFor(() =>
-        expect(logs.some((line) => line.includes('late start rejection'))).toBe(true),
-      )
-      expect(store.designRun(thread.id)).toMatchObject({ phase: 'brief' })
-      expect(received.some(({ event }) => event.type === 'user_input.requested')).toBe(false)
-      expect(received.some(({ event }) => event.type === 'thread.error')).toBe(false)
-    } finally {
-      await orchestrator.disposeAll()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it('does not accept completion as proof that a Design turn started', async () => {
-    vi.useFakeTimers()
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-complete-only-'))
+describe('prompts of the removed Design mode', () => {
+  it('sends a prompt that carries the old Design marker as an ordinary turn', async () => {
+    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-old-design-marker-'))
     const { orchestrator, sessions, store } = harness()
     try {
       const thread = await orchestrator.startThread('codex', workspace)
-      const session = sessions[0]!
-      session.release = () => {}
-      const sending = orchestrator.sendTurn(thread.id, 'Build a site.', [DESIGN_BRIEF_ATTACHMENT])
-      const failure = expect(sending).rejects.toThrow('did not start the Design phase')
-      await vi.waitFor(() => expect(session.sent).toHaveLength(1))
+      await orchestrator.sendTurn(thread.id, 'Build a site.', [DESIGN_BRIEF_ATTACHMENT])
 
-      session.emit({ type: 'turn.completed', turnId: 'completed-only', status: 'completed' })
-      await vi.advanceTimersByTimeAsync(30_000)
-
-      await failure
+      expect(sessions[0]!.sent).toEqual(['Build a site.'])
+      expect(sessions[0]!.sentAttachments).toEqual([[]])
       expect(store.designRun(thread.id)).toBeUndefined()
-      expect(orchestrator.isTurnRunning(thread.id)).toBe(false)
-    } finally {
-      vi.useRealTimers()
-      await orchestrator.disposeAll()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it('stays idle when a Design turn completes before sendTurn returns', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-fast-complete-'))
-    const { orchestrator, sessions } = harness()
-    try {
-      const thread = await orchestrator.startThread('codex', workspace)
-      const session = sessions[0]!
-      session.release = () => {}
-      const sending = orchestrator.submitTurn(thread.id, 'Build a site.', [DESIGN_BRIEF_ATTACHMENT])
-      await vi.waitFor(() => expect(session.sent).toHaveLength(1))
-
-      session.emit(turnStarted(thread.id, 'fast-turn'))
-      session.emit({ type: 'turn.completed', turnId: 'fast-turn', status: 'failed' })
-
-      await expect(sending).resolves.toMatchObject({ queued: false, turnId: 'fast-turn' })
-      expect(orchestrator.isTurnRunning(thread.id)).toBe(false)
     } finally {
       await orchestrator.disposeAll()
       rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
     }
   })
 
-  it('drains queued work after an error arrives during Design startup', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-start-error-'))
-    const { orchestrator, sessions } = harness()
-    try {
-      const thread = await orchestrator.startThread('codex', workspace)
-      const session = sessions[0]!
-      session.release = () => {}
-      const sending = orchestrator.sendTurn(thread.id, 'Build a site.', [DESIGN_BRIEF_ATTACHMENT])
-      await vi.waitFor(() => expect(session.sent).toHaveLength(1))
-      const releaseProvider = session.release
-      session.sendError = new Error('provider start failed')
-      await orchestrator.submitTurn(thread.id, 'Continue normally.')
-
-      session.emit({ type: 'thread.error', threadId: thread.id, message: 'provider failed' })
-      releaseProvider?.()
-
-      await expect(sending).rejects.toThrow('provider start failed')
-      await vi.waitFor(() => expect(session.sent.at(-1)).toBe('Continue normally.'))
-    } finally {
-      await orchestrator.disposeAll()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it('keeps queued prompts out of a running Design phase turn', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-steer-'))
-    const { orchestrator, sessions, queueStates } = harness()
-    try {
-      const thread = await orchestrator.startThread('codex', workspace)
-      const session = sessions[0]!
-      session.turnIds.push('first', 'design', 'after')
-      await orchestrator.submitTurn(thread.id, 'First')
-      session.emit(turnStarted(thread.id, 'first'))
-      await orchestrator.submitTurn(thread.id, 'Build a site.', [DESIGN_BRIEF_ATTACHMENT])
-      const queued = await orchestrator.submitTurn(thread.id, 'Make the hero blue.')
-      if (!queued.queued) throw new Error('expected the prompt to queue')
-      expect(orchestrator.queue(thread.id).canSteer).toBe(true)
-
-      session.emit({ type: 'turn.completed', turnId: 'first', status: 'completed' })
-      await vi.waitFor(() => expect(session.sent).toHaveLength(2), { timeout: 10_000 })
-      session.emit(turnStarted(thread.id, 'design'))
-      await vi.waitFor(() => expect(orchestrator.isTurnRunning(thread.id)).toBe(true), {
-        timeout: 10_000,
-      })
-
-      // The client keeps the last pushed canSteer, so the pushes must follow the run.
-      expect(orchestrator.queue(thread.id).canSteer).toBe(false)
-      expect(queueStates.at(-1)).toEqual({
-        threadId: thread.id,
-        itemIds: [queued.queuedTurn.id],
-        canSteer: false,
-      })
-      await expect(orchestrator.steerQueuedTurn(thread.id, queued.queuedTurn.id)).rejects.toThrow(
-        'queued prompts wait until the Design run finishes',
-      )
-      expect(session.steered).toEqual([])
-      expect(orchestrator.queue(thread.id).items.map(({ text }) => text)).toEqual([
-        'Make the hero blue.',
-      ])
-
-      const beforeRunEnds = queueStates.length
-      session.emit({ type: 'turn.completed', turnId: 'design', status: 'interrupted' })
-      await vi.waitFor(
-        () =>
-          expect(queueStates[beforeRunEnds]).toEqual({
-            threadId: thread.id,
-            itemIds: [queued.queuedTurn.id],
-            canSteer: true,
-          }),
-        { timeout: 10_000 },
-      )
-      await vi.waitFor(() => expect(session.sent.at(-1)).toBe('Make the hero blue.'), {
-        timeout: 10_000,
-      })
-    } finally {
-      await orchestrator.disposeAll()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
-    }
-  })
-
-  async function previewRecoveryHarness(
-    error: unknown,
-    phase: 'preview' | 'review' | 'repair' = 'preview',
-    screenshots: Array<{ path: string; width: number; height: number }> = [],
-    /** Runs before the run is saved; returns extra saved run fields. */
-    prepare: (workspace: string) => Record<string, unknown> = () => ({}),
-  ) {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-preview-recovery-'))
-    const taste = path.join(workspace, '.taste')
-    writePreviewArtifacts(workspace)
-    const extra = prepare(workspace)
-    writeFileSync(path.join(taste, 'build.txt'), 'built implementation')
-    const artifacts = ['brand.json', 'page.json', 'build.txt'].map((name) => {
-      const file = path.join(taste, name)
-      return [file, readFileSync(file, 'utf8')] as const
-    })
+  it('sends "continue" as the word itself in a chat with a suspended Design run', async () => {
+    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-old-design-continue-'))
     const store = new Store(':memory:')
     store.addProject(workspace)
-    store.addThread({
-      id: 'preview-recovery',
-      projectPath: workspace,
-      provider: 'codex',
-      title: 'Preview recovery',
-    })
-    store.setDesignRun('preview-recovery', {
-      ...approvalSnapshot(workspace),
+    store.addThread({ id: 'old-design', projectPath: workspace, provider: 'codex', title: 'Site' })
+    const saved = {
       originalRequest: 'Build a site.',
-      options: { effort: 'high' },
-      phase,
-      ...(phase !== 'preview'
-        ? { previewPlan: commandPreviewPlan, previewUrl: commandPreviewPlan.url, screenshots }
-        : {}),
-      ...(phase === 'repair'
-        ? {
-            review: {
-              version: 1,
-              verdict: 'repair',
-              summary: 'Restore the mobile layout.',
-              findings: [
-                {
-                  id: 'mobile',
-                  severity: 'major',
-                  area: 'layout',
-                  evidenceType: 'visual_inspection',
-                  confidence: 'high',
-                  evidence: 'The mobile footer is clipped.',
-                  repair: 'Remove clipping.',
-                },
-              ],
-            },
-          }
-        : {}),
-      pendingPrompt: phase === 'preview' ? 'Preview Setup phase' : 'Visual Review phase',
+      phase: 'brief',
+      suspended: true,
       askedQuestions: false,
-      finalAsked: false,
       explicitAnswers: [],
-      ...extra,
-    })
-    const result = harness(undefined, store)
-    // A restored Review or Repair recaptures before it prompts again.
-    if (phase === 'preview') result.capturePreview.mockResolvedValueOnce(undefined)
-    if (error) previewStarts.failures.push(error)
-    const queued = await result.orchestrator.submitTurn('preview-recovery', 'Continue afterward.')
-    if (queued.queued)
-      result.orchestrator.deleteQueuedTurn('preview-recovery', queued.queuedTurn.id)
-    await vi.waitFor(() => expect(result.sessions[0]?.sent).toHaveLength(1))
-    result.sessions[0]?.emit(turnStarted('preview-recovery', 's1-turn'))
-    return { ...result, workspace, artifacts }
-  }
-
-  it('cancels an in-flight preview capture on Stop all without starting review afterward', async () => {
-    const result = await previewRecoveryHarness(undefined)
-    let resolveCapture!: (value: undefined) => void
-    try {
-      result.capturePreview.mockReset()
-      result.capturePreview.mockImplementation(
-        () => new Promise((resolve) => (resolveCapture = resolve)),
-      )
-      const session = result.sessions[0]!
-      session.emit(message(JSON.stringify(commandPreviewPlan), 's1-turn'))
-      session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() => expect(result.capturePreview).toHaveBeenCalledTimes(1))
-      const signal = result.capturePreview.mock.calls[0]?.[2] as AbortSignal | undefined
-      // The capture names its chat, so a window opens the preview with that chat only.
-      expect(result.capturePreview.mock.calls[0]?.[3]).toEqual(expect.any(String))
-      const sent = session.sent.length
-      const stops = previewStops.count
-      await result.orchestrator.panicStop()
-      expect(signal?.aborted).toBe(true)
-      expect(previewStops.count).toBe(stops + 1)
-      resolveCapture(undefined)
-      await new Promise<void>((resolve) => setImmediate(resolve))
-      expect(session.sent).toHaveLength(sent)
-    } finally {
-      resolveCapture?.(undefined)
-      await result.orchestrator.disposeAll()
-      rmSync(result.workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
-  })
-
-  it('suspends a running Design run when its project is removed', async () => {
-    const { orchestrator, store, workspace } = await previewRecoveryHarness(undefined)
-    try {
-      await orchestrator.stopThread('preview-recovery')
-      expect(store.designRun('preview-recovery')).toMatchObject({
-        phase: 'preview',
-        suspended: true,
-      })
-    } finally {
-      await orchestrator.disposeAll()
-      store.close()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it('resumes a suspended preview only after the old preview startup settles', async () => {
-    const result = await previewRecoveryHarness(undefined)
-    let releaseStart = () => {}
-    previewStarts.barriers.push(new Promise<void>((resolve) => (releaseStart = resolve)))
-    try {
-      result.capturePreview.mockReset()
-      result.capturePreview.mockImplementation(() => new Promise(() => {}))
-      const session = result.sessions[0]!
-      session.turnIds = ['s2-turn']
-      const starts = previewStarts.count
-      session.emit(message(JSON.stringify(commandPreviewPlan), 's1-turn'))
-      session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() => expect(previewStarts.count).toBe(starts + 1))
-      session.emit({
-        type: 'thread.error',
-        threadId: 'preview-recovery',
-        message: 'Provider disconnected',
-      })
-      expect(result.store.designRun('preview-recovery')).toMatchObject({ suspended: true })
-      const stops = previewStops.count
-      const resuming = result.orchestrator.submitTurn('preview-recovery', 'continue')
-      // An unguarded resume sends after its checkpoint, well inside this wait.
-      await new Promise<void>((resolve) => setTimeout(resolve, 150))
-      expect(session.sent).toHaveLength(1)
-
-      releaseStart()
-      await resuming
-      expect(previewStops.count).toBe(stops + 1)
-      expect(session.sent).toHaveLength(2)
-      session.emit(turnStarted('preview-recovery', 's2-turn'))
-      session.emit(message(JSON.stringify(commandPreviewPlan), 's2-turn'))
-      session.emit({ type: 'turn.completed', turnId: 's2-turn', status: 'completed' })
-      await vi.waitFor(() => expect(result.capturePreview).toHaveBeenCalledTimes(1))
-      await new Promise<void>((resolve) => setImmediate(resolve))
-      expect(previewStops.count).toBe(stops + 1)
-    } finally {
-      releaseStart()
-      await result.orchestrator.disposeAll()
-      result.store.close()
-      rmSync(result.workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    }
-  })
-
-  it('reviews again when an accepted final Review loses its provider turn', async () => {
-    const { orchestrator, sessions, store, workspace } = await previewRecoveryHarness(
-      undefined,
-      'review',
-    )
-    try {
-      const session = sessions[0]!
-      expect(session.sent[0]).toContain('visual Review phase')
-      session.emit(
-        message(
-          JSON.stringify({ version: 1, verdict: 'pass', summary: 'Matches.', findings: [] }),
-          's1-turn',
-        ),
-      )
-      expect(store.designRun('preview-recovery')).toMatchObject({ phase: 'complete' })
-      session.emit({ type: 'thread.error', threadId: 'preview-recovery', message: 'stream ended' })
-      const saved = store.designRun('preview-recovery')
-      expect(saved).toMatchObject({ phase: 'preview', suspended: true })
-      expect(saved).not.toHaveProperty('completion')
-
-      await orchestrator.submitTurn('preview-recovery', 'continue')
-      await vi.waitFor(() => expect(session.sent).toHaveLength(2))
-      expect(session.sent[1]).toContain('Preview Setup phase')
-    } finally {
-      await orchestrator.disposeAll()
-      store.close()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    }
-  })
-
-  it('releases the Repair slot when Review fails before Repair starts', async () => {
-    const { orchestrator, sessions, store, workspace } = await previewRecoveryHarness(
-      undefined,
-      'review',
-    )
-    try {
-      const session = sessions[0]!
-      session.emit(
-        message(
-          JSON.stringify({
-            version: 1,
-            verdict: 'repair',
-            summary: 'One issue remains.',
-            findings: [
-              {
-                id: 'mobile_clip',
-                severity: 'major',
-                area: 'Hero at 390px',
-                evidence: 'The primary action is clipped.',
-                repair: 'Stack the hero content.',
-              },
-            ],
-          }),
-          's1-turn',
-        ),
-      )
-      expect(store.designRun('preview-recovery')).toMatchObject({
-        phase: 'repair',
-        repairAttempt: 1,
-      })
-      session.emit({ type: 'thread.error', threadId: 'preview-recovery', message: 'stream ended' })
-      expect(store.designRun('preview-recovery')).toMatchObject({
-        phase: 'preview',
-        suspended: true,
-        repairAttempt: 0,
-      })
-    } finally {
-      await orchestrator.disposeAll()
-      store.close()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    }
-  })
-
-  it('keeps a refused steer queued while Design captures between phases', async () => {
-    const result = await previewRecoveryHarness(undefined)
-    try {
-      result.capturePreview.mockReset()
-      result.capturePreview.mockImplementation(() => new Promise(() => {}))
-      const session = result.sessions[0]!
-      const queued = await result.orchestrator.submitTurn('preview-recovery', 'Queued work')
-      if (!queued.queued) throw new Error('expected the prompt to queue behind Design')
-      await expect(
-        result.orchestrator.steerQueuedTurn('preview-recovery', queued.queuedTurn.id),
-      ).rejects.toThrow('queued prompts wait until the Design run finishes')
-      session.emit(message(JSON.stringify(commandPreviewPlan), 's1-turn'))
-      session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() => expect(result.capturePreview).toHaveBeenCalledTimes(1))
-
-      await new Promise<void>((resolve) => setTimeout(resolve, 50))
-      expect(session.steered).toEqual([])
-      expect(session.sent).toHaveLength(1)
-      expect(result.orchestrator.queue('preview-recovery').items.map(({ text }) => text)).toEqual([
-        'Queued work',
-      ])
-    } finally {
-      await result.orchestrator.disposeAll()
-      result.store.close()
-      rmSync(result.workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    }
-  })
-
-  it('waits at shutdown for a preview that Repair is still starting', async () => {
-    const result = await previewRecoveryHarness(undefined, 'repair')
-    let releaseStart = () => {}
-    previewStarts.barriers.push(new Promise<void>((resolve) => (releaseStart = resolve)))
-    let disposed = false
-    try {
-      const starts = previewStarts.count
-      const stops = previewStops.count
-      const session = result.sessions[0]!
-      session.emit(
-        message(
-          JSON.stringify({ status: 'complete', summary: 'Repaired.', files: [], checks: ['ok'] }),
-          's1-turn',
-        ),
-      )
-      session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() => expect(previewStarts.count).toBe(starts + 1))
-      const disposing = result.orchestrator.disposeAll().then(() => {
-        disposed = true
-      })
-      await new Promise<void>((resolve) => setTimeout(resolve, 20))
-      expect(disposed).toBe(false)
-      releaseStart()
-      await disposing
-      expect(previewStops.count).toBe(stops + 1)
-    } finally {
-      releaseStart()
-      await result.orchestrator.disposeAll()
-      result.store.close()
-      rmSync(result.workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    }
-  })
-
-  it('keeps branch switches out of the checkout while a Design capture outlives its turn', async () => {
-    const result = await previewRecoveryHarness(undefined)
-    let resolveCapture!: (value: undefined) => void
-    try {
-      result.capturePreview.mockReset()
-      result.capturePreview.mockImplementation(
-        () => new Promise((resolve) => (resolveCapture = resolve)),
-      )
-      const session = result.sessions[0]!
-      session.emit(message(JSON.stringify(commandPreviewPlan), 's1-turn'))
-      session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() => expect(result.capturePreview).toHaveBeenCalledTimes(1))
-      expect(result.orchestrator.isTurnRunning('preview-recovery')).toBe(false)
-
-      await expect(result.orchestrator.switchBranch(result.workspace, 'main')).rejects.toThrow(
-        /still working/,
-      )
-    } finally {
-      resolveCapture?.(undefined)
-      await result.orchestrator.disposeAll()
-      rmSync(result.workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    }
-  })
-
-  const commandPreviewPlan = {
-    version: 1,
-    kind: 'command',
-    command: 'pnpm',
-    args: ['dev', '--host', '127.0.0.1'],
-    cwd: '.',
-    url: 'http://127.0.0.1:5173',
-    viewports: [
-      { name: 'desktop', width: 1440, height: 1000 },
-      { name: 'mobile', width: 390, height: 844 },
-    ],
-  }
-
-  const staticPreviewPlan = {
-    version: 1,
-    kind: 'static',
-    entry: 'index.html',
-    cwd: '.',
-    url: 'http://127.0.0.1:4173/',
-    viewports: [
-      { name: 'desktop', width: 1440, height: 1000 },
-      { name: 'mobile', width: 390, height: 844 },
-    ],
-  }
-
-  it.each(['preview', 'repair'] as const)(
-    'keeps the built preview available when capture disconnects during %s',
-    async (phase) => {
-      const { orchestrator, sessions, received, store, workspace, capturePreview } =
-        await previewRecoveryHarness(undefined, phase)
-      const stops = previewStops.count
-      capturePreview.mockReset().mockRejectedValue(new Error('Preview capture timed out'))
-      try {
-        sessions[0]?.emit(
-          message(
-            JSON.stringify(
-              phase === 'preview'
-                ? commandPreviewPlan
-                : {
-                    status: 'complete',
-                    summary: 'Repaired.',
-                    files: [],
-                    checks: ['passed'],
-                  },
-            ),
-            's1-turn',
-          ),
-        )
-        sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-        await vi.waitFor(() =>
-          expect(
-            received.some(
-              ({ event }) =>
-                event.type === 'item.completed' &&
-                event.item.text?.includes(
-                  'Visual review skipped because Preview capture timed out',
-                ),
-            ),
-          ).toBe(true),
-        )
-        expect(received.some(({ event }) => event.type === 'thread.error')).toBe(false)
-        expect(previewStops.count).toBe(stops)
-        expect(store.designRun('preview-recovery')).toBeUndefined()
-        expect(sessions[0]?.sent).toHaveLength(1)
-      } finally {
-        await orchestrator.disposeAll()
-        store.close()
-        rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-      }
-    },
-  )
-
-  it.each(['preview', 'repair'] as const)(
-    'suspends the run when capture fails for another reason during %s',
-    async (phase) => {
-      const { orchestrator, sessions, received, store, workspace, capturePreview } =
-        await previewRecoveryHarness(undefined, phase)
-      capturePreview
-        .mockReset()
-        .mockRejectedValue(
-          new Error('Preview storage cleanup failed; restart the app to capture again'),
-        )
-      try {
-        sessions[0]?.emit(
-          message(
-            JSON.stringify(
-              phase === 'preview'
-                ? commandPreviewPlan
-                : { status: 'complete', summary: 'Repaired.', files: [], checks: ['passed'] },
-            ),
-            's1-turn',
-          ),
-        )
-        sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-        await vi.waitFor(() =>
-          expect(store.designRun('preview-recovery')).toMatchObject({
-            phase: 'preview',
-            suspended: true,
-          }),
-        )
-        expect(
-          received.some(
-            ({ event }) =>
-              event.type === 'thread.error' &&
-              event.message.includes('Preview storage cleanup failed'),
-          ),
-        ).toBe(true)
-        expect(sessions[0]?.sent).toHaveLength(1)
-      } finally {
-        await orchestrator.disposeAll()
-        store.close()
-        rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-      }
-    },
-  )
-
-  async function completedPreviewHarness() {
-    const result = await previewRecoveryHarness(undefined)
-    result.sessions[0]?.emit(message(JSON.stringify(commandPreviewPlan), 's1-turn'))
-    await vi.waitFor(() =>
-      expect(
-        result.received.some(
-          ({ event }) =>
-            event.type === 'item.completed' && event.item.text?.startsWith('Website built.'),
-        ),
-      ).toBe(true),
-    )
-    const completion = result.received.find(
-      ({ event }) =>
-        event.type === 'item.completed' && event.item.text?.startsWith('Website built.'),
-    )?.event
-    expect(completion?.type === 'item.completed' ? completion.item.phase : undefined).toBe(
-      'final_answer',
-    )
-    return result
-  }
-
-  function delayNextPreviewStop(): () => void {
-    let release = () => {}
-    previewStops.barriers.push(new Promise<void>((resolve) => (release = resolve)))
-    return release
-  }
-
-  it('waits for its successful preview to stop before close resolves', async () => {
-    const result = await completedPreviewHarness()
-    const stopCount = previewStops.count
-    const release = delayNextPreviewStop()
-    let closed = false
-    try {
-      const closing = Promise.resolve(result.orchestrator.close('preview-recovery')).then(() => {
-        closed = true
-      })
-      await vi.waitFor(() => expect(previewStops.count).toBe(stopCount + 1))
-      await new Promise<void>((resolve) => setImmediate(resolve))
-      expect(closed).toBe(false)
-      release()
-      await closing
-    } finally {
-      release()
-      await result.orchestrator.disposeAll()
-      result.store.close()
-      rmSync(result.workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    }
-  })
-
-  it('reports a preview that did not stop and retries it at shutdown', async () => {
-    const result = await completedPreviewHarness()
-    const stopCount = previewStops.count
-    previewStops.failures.push(new Error('preview port is still in use'))
-    try {
-      await expect(result.orchestrator.close('preview-recovery')).rejects.toThrow(
-        'preview port is still in use',
-      )
-      expect(previewStops.count).toBe(stopCount + 1)
-      await result.orchestrator.disposeAll()
-      expect(previewStops.count).toBe(stopCount + 2)
-    } finally {
-      previewStops.failures.length = 0
-      await result.orchestrator.disposeAll()
-      result.store.close()
-      rmSync(result.workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    }
-  })
-
-  it('fails disposal while a preview survives every stop', async () => {
-    const result = await completedPreviewHarness()
-    previewStops.failures.push(new Error('preview survived'))
-    try {
-      await expect(result.orchestrator.disposeAll()).rejects.toThrow(
-        'Some app processes could not be stopped',
-      )
-    } finally {
-      previewStops.failures.length = 0
-      await result.orchestrator.disposeAll()
-      result.store.close()
-      rmSync(result.workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    }
-  })
-
-  it('waits for every successful preview to stop before disposal resolves', async () => {
-    const result = await completedPreviewHarness()
-    const stopCount = previewStops.count
-    const release = delayNextPreviewStop()
-    let disposed = false
-    try {
-      const disposing = result.orchestrator.disposeAll().then(() => {
-        disposed = true
-      })
-      await vi.waitFor(() => expect(previewStops.count).toBe(stopCount + 1))
-      await new Promise<void>((resolve) => setImmediate(resolve))
-      expect(disposed).toBe(false)
-      release()
-      await disposing
-    } finally {
-      release()
-      await result.orchestrator.disposeAll()
-      result.store.close()
-      rmSync(result.workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    }
-  })
-
-  it('drains a preview start already in flight before disposal resolves', async () => {
-    const result = await previewRecoveryHarness(undefined)
-    const startCount = previewStarts.count
-    const stopCount = previewStops.count
-    let releaseStart = () => {}
-    previewStarts.barriers.push(new Promise<void>((resolve) => (releaseStart = resolve)))
-    const releaseStop = delayNextPreviewStop()
-    let disposed = false
-    try {
-      result.sessions[0]?.emit(message(JSON.stringify(commandPreviewPlan), 's1-turn'))
-      await vi.waitFor(() => expect(previewStarts.count).toBe(startCount + 1))
-      const disposing = result.orchestrator.disposeAll().then(() => {
-        disposed = true
-      })
-      await new Promise<void>((resolve) => setImmediate(resolve))
-      expect(disposed).toBe(false)
-      releaseStart()
-      await vi.waitFor(() => expect(previewStops.count).toBe(stopCount + 1))
-      await new Promise<void>((resolve) => setImmediate(resolve))
-      expect(disposed).toBe(false)
-      releaseStop()
-      await disposing
-    } finally {
-      releaseStart()
-      releaseStop()
-      await result.orchestrator.disposeAll()
-      result.store.close()
-      rmSync(result.workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    }
-  })
-
-  it('stops the prior successful preview before starting the next Design run', async () => {
-    const result = await completedPreviewHarness()
-    const stopCount = previewStops.count
-    const sentCount = result.sessions[0]!.sent.length
-    const release = delayNextPreviewStop()
-    try {
-      const sending = result.orchestrator.sendTurn('preview-recovery', 'Build another site.', [
-        DESIGN_BRIEF_ATTACHMENT,
-      ])
-      await vi.waitFor(() => expect(previewStops.count).toBe(stopCount + 1))
-      await new Promise<void>((resolve) => setImmediate(resolve))
-      expect(result.sessions[0]?.sent).toHaveLength(sentCount)
-      release()
-      await sending
-      expect(result.sessions[0]?.sent).toHaveLength(sentCount + 1)
-    } finally {
-      release()
-      await result.orchestrator.disposeAll()
-      result.store.close()
-      rmSync(result.workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    }
-  })
-
-  it('drains a stale preview start before starting the next Design run', async () => {
-    const result = await previewRecoveryHarness(undefined)
-    const startCount = previewStarts.count
-    const stopCount = previewStops.count
-    let releaseStart = () => {}
-    previewStarts.barriers.push(new Promise<void>((resolve) => (releaseStart = resolve)))
-    const releaseStop = delayNextPreviewStop()
-    try {
-      result.sessions[0]?.emit(message(JSON.stringify(commandPreviewPlan), 's1-turn'))
-      await vi.waitFor(() => expect(previewStarts.count).toBe(startCount + 1))
-      result.sessions[0]?.emit({
-        type: 'turn.completed',
-        turnId: 's1-turn',
-        status: 'interrupted',
-      })
-      const sentCount = result.sessions[0]!.sent.length
-      const sending = result.orchestrator.sendTurn('preview-recovery', 'Build another site.', [
-        DESIGN_BRIEF_ATTACHMENT,
-      ])
-      await new Promise<void>((resolve) => setImmediate(resolve))
-      expect(result.sessions[0]?.sent).toHaveLength(sentCount)
-      releaseStart()
-      await vi.waitFor(() => expect(previewStops.count).toBe(stopCount + 1))
-      await new Promise<void>((resolve) => setImmediate(resolve))
-      expect(result.sessions[0]?.sent).toHaveLength(sentCount)
-      releaseStop()
-      await sending
-      expect(result.sessions[0]?.sent).toHaveLength(sentCount + 1)
-    } finally {
-      releaseStart()
-      releaseStop()
-      await result.orchestrator.disposeAll()
-      result.store.close()
-      rmSync(result.workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    }
-  })
-
-  it.each(
-    ProviderIdSchema.options.flatMap((provider) => [
-      { provider, dashboard: false },
-      { provider, dashboard: true },
-    ]),
-  )(
-    'builds without questions through the same workflow with synthetic image-capable $provider (dashboard: $dashboard)',
-    async ({ provider, dashboard }) => {
-      const model = 'future-provider/model-that-needs-no-design-code'
-      // A dashboard runs as a tasteskill app screen while the image catalog stays parked.
-      const appScreen = dashboard && APP_SCREENS_ENABLED && !DASHBOARD_REFERENCES_ENABLED
-      const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-flow-'))
-      const referencePath = path.join(workspace, 'reference-home.png')
-      // One run carries a phone-sized reference, the size that overflowed Codex's request (#2240).
-      const largeReference = provider === 'codex' && !dashboard
-      writeFileSync(
-        referencePath,
-        largeReference ? Buffer.alloc(10 * 1024 * 1024) : 'reference image bytes',
-      )
-      const { orchestrator, sessions, received, store, capturePreview } = harness()
-      const stopCount = previewStops.count
-      try {
-        const thread = await orchestrator.startThread(provider, workspace, {})
-        await orchestrator.sendTurn(
-          thread.id,
-          dashboard ? 'Create an operating dashboard.' : 'Create a website.',
-          [DESIGN_BRIEF_ATTACHMENT, referencePath],
-          {
-            model,
-            effort: 'xhigh',
-          },
-        )
-
-        expect(sessions[0]?.sent[0]).toContain('TasteCode Design Briefing mode')
-        expect(sessions[0]?.sent[0]).toContain('plain-language progress updates')
-        expect(sessions[0]?.sentAttachments[0]).toEqual([referencePath])
-        sessions[0]?.emit({
-          type: 'user_input.requested',
-          request: {
-            id: 'provider-question',
-            turnId: 's1-turn',
-            createdAt: 1,
-            autoResolutionMs: null,
-            questions: [
-              {
-                id: 'audience',
-                header: 'Audience',
-                question: 'Who is it for?',
-                secret: false,
-                allowOther: true,
-                options: [],
-              },
-            ],
-          },
-        })
-        expect(sessions[0]?.userInputs[0]).toMatchObject({
-          requestId: 'provider-question',
-          answers: { audience: [expect.stringContaining('continue without questions')] },
-        })
-        const progress = {
-          id: 'brief-progress',
-          turnId: 's1-turn',
-          type: 'message' as const,
-          role: 'assistant' as const,
-          phase: 'commentary' as const,
-          status: 'started' as const,
-          text: '',
-          createdAt: 1,
-        }
-        sessions[0]?.emit({ type: 'item.started', item: progress })
-        sessions[0]?.emit({
-          type: 'item.delta',
-          itemId: progress.id,
-          turnId: progress.turnId,
-          textDelta: 'I am checking the supplied style and required sections.',
-        })
-        sessions[0]?.emit({
-          type: 'item.completed',
-          item: {
-            ...progress,
-            status: 'completed',
-            text: 'I am checking the supplied style and required sections.',
-          },
-        })
-        expect(
-          received.some(
-            ({ event }) => event.type === 'item.started' && event.item.id === progress.id,
-          ),
-        ).toBe(true)
-        expect(
-          received.some(({ event }) => event.type === 'item.delta' && event.itemId === progress.id),
-        ).toBe(true)
-        expect(
-          received.some(
-            ({ event }) => event.type === 'item.completed' && event.item.id === progress.id,
-          ),
-        ).toBe(true)
-        const protocol = { ...progress, id: 'brief-json', phase: 'final_answer' as const }
-        sessions[0]?.emit({ type: 'item.started', item: protocol })
-        sessions[0]?.emit({
-          type: 'item.delta',
-          itemId: protocol.id,
-          turnId: protocol.turnId,
-          textDelta: '{"status":"complete"',
-        })
-        sessions[0]?.emit(turnStarted(thread.id, 's1-turn'))
-        sessions[0]?.emit(
-          message(
-            JSON.stringify({
-              status: 'complete',
-              message: 'Brief complete.',
-              questions: [],
-              brief: {
-                originalRequest: dashboard ? 'Create an operating dashboard.' : 'Create a website.',
-                subject: 'Independent studio',
-                pageType: dashboard ? 'Dashboard' : 'Marketing site',
-                scope: 'Single responsive page',
-                primaryGoal: 'Generate enquiries',
-                audience: 'Prospective clients',
-                offer: 'Design services',
-                primaryAction: 'Start a project',
-                requiredContent: ['Selected work'],
-                constraints: [],
-                brandInputs: [],
-                creativeControl: 'Agent-led',
-                explicitAnswers: [{ question: 'Ignored', answer: 'Provider-supplied answer' }],
-                assumptions: ['The agent chose unresolved details.'],
-                unresolved: [],
-              },
-            }),
-            's1-turn',
-          ),
-        )
-        expect(received.filter(({ event }) => event.type === 'user_input.requested')).toHaveLength(
-          0,
-        )
-        sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-        await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(2))
-        // The workspace held no source at run start, so every later font or radius is new.
-        expect(store.designRun(thread.id)).toMatchObject({
-          phase: 'brand',
-          designConsistencyBaseline: [],
-        })
-        const typography = (
-          store.designRun(thread.id) as { typographyCandidates: { sans: string[] } }
-        ).typographyCandidates
-        expect(typography.sans).toHaveLength(10)
-        const stored = store.designRun(thread.id) as { appDirection?: unknown }
-        // An app screen takes its face from the dealt sheet; a website from the draw.
-        const face = appScreen
-          ? appDirectionTypefaces(parseAppDirection(stored.appDirection))[0]
-          : typography.sans[0]
-        if (appScreen) {
-          expect(sessions[0]?.sent[1]).toContain('APP SHEET: dealt by TasteCode')
-          expect(sessions[0]?.sent[1]).not.toContain(JSON.stringify(typography))
-          expect(readdirSync(path.join(workspace, '.taste', 'app-kit')).sort()).toEqual([
-            'LICENSE',
-            'app-screens.md',
-            'app.css',
-            'charts.js',
-          ])
-        } else {
-          expect(stored.appDirection).toBeUndefined()
-          expect(sessions[0]?.sent[1]).toContain(JSON.stringify(typography))
-        }
-        const brief = JSON.parse(readFileSync(path.join(workspace, '.taste', 'brief.json'), 'utf8'))
-        expect(brief.subject).toBe('Independent studio')
-        expect(brief.explicitAnswers).toEqual([])
-        expect(sessions[0]?.userInputs).toHaveLength(1)
-        expect(sessions[0]?.sent[1]).toContain('Brand phase')
-        expect(sessions[0]?.sentAttachments[1]).toEqual([])
-
-        expect(received.some(({ event }) => event.type === 'user_input.requested')).toBe(false)
-        expect(
-          received.some(
-            ({ event }) =>
-              (event.type === 'item.started' && event.item.id === protocol.id) ||
-              (event.type === 'item.delta' && event.itemId === protocol.id) ||
-              (event.type === 'item.completed' && event.item.text?.startsWith('{"status"')),
-          ),
-        ).toBe(false)
-
-        sessions[0]?.emit(
-          message(
-            JSON.stringify({
-              version: 1,
-              creativeDirection: {
-                summary: 'Warm editorial confidence',
-                keywords: ['warm', 'precise'],
-                avoid: ['generic gradients'],
-              },
-              colorPalette: [{ name: 'Ink', value: '#171717', usage: 'Primary text' }],
-              typefaces: [
-                {
-                  family: face,
-                  source: 'Google Fonts',
-                  roles: ['body'],
-                  weights: [400, 600],
-                },
-              ],
-              interfaceDirection: 'Editorial grid with tactile controls.',
-              imageDirection: {
-                summary: 'Human work in context',
-                subjects: ['studio process'],
-                treatment: 'Natural light',
-                avoid: ['stock poses'],
-              },
-              motionDirection: {
-                summary: 'Fast physical feedback',
-                principles: ['interruptible transitions'],
-                avoid: ['decorative looping'],
-              },
-              voice: { summary: 'Direct and assured', avoid: ['empty superlatives'] },
-            }),
-            's1-turn',
-          ),
-        )
-        sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-        await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(3))
-        expect(store.designRun(thread.id)).toMatchObject({ phase: 'page' })
-        expect(sessions[0]?.sent[2]).toContain('Page Blueprint phase')
-        if (appScreen) {
-          expect(sessions[0]?.sent[2]).toContain('for an app screen')
-          expect(sessions[0]?.sent[2]).toContain('"mode":"operate_monitor"')
-          expect(sessions[0]?.sent[2]).toContain('APP SHEET: dealt by TasteCode')
-          expect(sessions[0]?.sent[2]).not.toContain('normally plan at least eight')
-        }
-        expect(sessions[0]?.sent[2]).toContain('user-reference-1')
-        expect(sessions[0]?.sentAttachments[2]).toEqual([])
-
-        sessions[0]?.emit(
-          message(
-            JSON.stringify({
-              version: 1,
-              page: { title: 'Studio', route: '/', description: 'Studio services' },
-              architecture: {
-                contract: 'Review the current workspace.',
-                mode: appScreen ? 'operate_monitor' : 'persuade_convert',
-                novelty: 'low',
-                grid: 'Reference geometry.',
-                signatureRule: 'Preserve the selected reference.',
-                rhythm: 'Reference density.',
-              },
-              navigation: [{ label: 'Work', target: '#work' }],
-              navigationDesign: {
-                layoutCase: 'navigation-1',
-                layout: 'Direct links with the primary action at the right.',
-                behavior: [],
-                transformation: {
-                  compact: 'Logo and menu trigger.',
-                  medium: 'Logo and priority links.',
-                  expanded: 'Full direct navigation.',
-                },
-              },
-              sections: [
-                {
-                  id: 'hero',
-                  layoutFamily: appScreen ? 'dashboard' : 'hero',
-                  layoutCases: ['hero-text-5', 'hero-visual-2'],
-                  referenceDirectionId: 'user-reference-1',
-                  purpose: 'Introduce the offer',
-                  copy: {
-                    heading: appScreen ? 'Balance $12,400' : 'Design that earns attention',
-                    body: appScreen
-                      ? ['Demo data', '26 orders']
-                      : ['A focused independent studio.'],
-                    callsToAction: [{ label: 'Start a project', target: '#contact' }],
-                  },
-                  layout: 'Split editorial hero',
-                  componentNeeds: [],
-                  assetNeeds: [],
-                },
-              ],
-              responsive: ['Stack the hero on narrow screens'],
-              interactions: ['Anchor navigation'],
-              acceptanceCriteria: ['Primary action is visible'],
-            }),
-            's1-turn',
-          ),
-        )
-        sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-        await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(4))
-        expect(sessions[0]?.sent[3]).toContain('Asset phase')
-        expect(sessions[0]?.sentAttachments[3]).toEqual([])
-
-        sessions[0]?.emit(message(JSON.stringify({ version: 1, assets: [] }), 's1-turn'))
-        sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-        await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(5))
-        expect(sessions[0]?.sent[4]).toContain('Build phase')
-        if (appScreen) {
-          expect(sessions[0]?.sent[4]).toContain(
-            'Build phase of TasteCode Design Mode for an app screen',
-          )
-          expect(sessions[0]?.sent[4]).toContain('DASHBOARD INTERACTION AND MOTION')
-          expect(sessions[0]?.sent[4]).not.toContain('<reference-reveal-source>')
-        }
-        expect(sessions[0]?.sentAttachments[4]).toEqual([])
-        mkdirSync(path.join(workspace, 'src'))
-        writeFileSync(
-          path.join(workspace, 'src', 'page.tsx'),
-          appScreen
-            ? 'export const Page = () => <main><h1>Balance</h1><svg role="img" aria-label="Demo revenue"><path d="M0 20L20 10L40 15" /></svg></main>'
-            : 'export const Page = () => <main>Studio</main>',
-        )
-
-        sessions[0]?.emit(
-          message(
-            JSON.stringify({
-              status: 'complete',
-              summary: 'Verify before publishing: confirm the representative studio address.',
-              files: ['src/page.tsx'],
-              checks: ['pnpm typecheck — passed'],
-            }),
-            's1-turn',
-          ),
-        )
-        sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-        await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(6))
-        expect(sessions[0]?.sent[5]).toContain('Preview Setup phase')
-        expect(sessions[0]?.sent[5]).toContain('Build reported these files: src/page.tsx.')
-        sessions[0]?.emit(
-          message(
-            JSON.stringify({
-              version: 1,
-              command: 'pnpm',
-              args: ['dev', '--host', '127.0.0.1'],
-              cwd: '.',
-              url: 'http://127.0.0.1:5173',
-              viewports: [
-                { name: 'desktop', width: 1440, height: 1000 },
-                { name: 'mobile', width: 390, height: 844 },
-              ],
-            }),
-            's1-turn',
-          ),
-        )
-        await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(7))
-        expect(sessions[0]?.sent[6]).toContain('visual Review phase')
-        if (appScreen) expect(sessions[0]?.sent[6]).toContain('DASHBOARD INTERACTION AND MOTION')
-        // Only the new screenshots go out; the provider already holds the reference.
-        expect(sessions[0]?.sentAttachments[6]).toEqual([
-          path.join(os.tmpdir(), '1440x1000.png'),
-          path.join(os.tmpdir(), '390x844.png'),
-        ])
-        sessions[0]?.emit(
-          message(
-            JSON.stringify({
-              version: 1,
-              verdict: 'repair',
-              summary: 'One mobile issue remains.',
-              findings: [
-                {
-                  id: 'hero_mobile_clip',
-                  severity: 'major',
-                  area: 'Hero at 390px',
-                  evidence: 'The primary action is clipped.',
-                  repair: 'Stack the hero content before the image.',
-                },
-              ],
-            }),
-            's1-turn',
-          ),
-        )
-        sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-        await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(8))
-        expect(sessions[0]?.sent[7]).toContain('repair attempt 1 of 2')
-        if (appScreen) expect(sessions[0]?.sent[7]).toContain('DASHBOARD INTERACTION AND MOTION')
-        expect(sessions[0]?.sent[7]).toContain('<screenshots>')
-        // Repair works from the screenshots Review already sent.
-        expect(sessions[0]?.sentAttachments[7]).toEqual([])
-        expect(sessions[0]?.sent[7]).toContain(
-          `not attached again: ${path.join(os.tmpdir(), '1440x1000.png')}, ${path.join(os.tmpdir(), '390x844.png')}, reference-home.png. If you no longer have them after a context compaction, open them from these paths.`,
-        )
-        sessions[0]?.emit(
-          message(
-            JSON.stringify({
-              status: 'complete',
-              summary: 'Fixed the mobile hero.',
-              files: ['src/page.tsx'],
-              checks: ['pnpm typecheck — passed'],
-            }),
-            's1-turn',
-          ),
-        )
-        sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-        await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(9))
-        sessions[0]?.emit(
-          message(
-            JSON.stringify({
-              version: 1,
-              verdict: 'pass',
-              summary: 'The page now matches the approved direction.',
-              findings: [],
-            }),
-            's1-turn',
-          ),
-        )
-        sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-        await vi.waitFor(() =>
-          expect(
-            received.some(
-              ({ event }) =>
-                event.type === 'item.completed' &&
-                event.item.text ===
-                  `${appScreen ? 'Dashboard' : 'Website'} built. Preview ready at http://127.0.0.1:5173/. Visual review passed after 1 repair attempt. Verify before publishing: confirm the representative studio address.`,
-            ),
-          ).toBe(true),
-        )
-        // Every phase, the briefing included, keeps the user's requested effort (#2242).
-        expect(sessions[0]?.sentOptions).toEqual(
-          Array.from({ length: 9 }, () => ({ model, effort: 'xhigh' })),
-        )
-        expect(readdirSync(path.join(workspace, '.taste')).sort()).toEqual([
-          ...(appScreen ? ['app-kit'] : []),
-          'assets.json',
-          'brand.json',
-          'brief.json',
-          'page.json',
-          'review.json',
-        ])
-        expect(store.designRun(thread.id)).toBeUndefined()
-        expect(previewStops.count).toBe(stopCount)
-        expect(capturePreview).toHaveBeenCalledTimes(2)
-        // The provider sends every image of the chat with each request, so each image goes out once.
-        const attached = sessions[0]!.sentAttachments.flat()
-        expect(attached.filter((file) => file === referencePath)).toHaveLength(1)
-        if (largeReference) {
-          const encoded = attached
-            .filter((file) => existsSync(file))
-            .reduce((total, file) => total + Math.ceil(statSync(file).size / 3) * 4, 0)
-          expect(encoded).toBeLessThan(64 * 1024 * 1024)
-        }
-        expect(
-          JSON.parse(readFileSync(path.join(workspace, '.taste', 'review.json'), 'utf8')),
-        ).toMatchObject({ verdict: 'pass', findings: [] })
-        expect(
-          received
-            .filter(
-              ({ event }) =>
-                event.type === 'item.started' && event.item.text?.startsWith('design:'),
-            )
-            .map(({ event }) => (event.type === 'item.started' ? event.item.text : undefined)),
-        ).toEqual([
-          'design:brief',
-          'design:brand',
-          'design:page',
-          'design:assets',
-          'design:build',
-          'design:preview',
-          'design:review',
-          'design:repair',
-          'design:review',
-        ])
-        orchestrator.close(thread.id)
-        await vi.waitFor(() => expect(previewStops.count).toBe(stopCount + 1))
-      } finally {
-        await orchestrator.disposeAll()
-        rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-      }
-    },
-  )
-
-  it.each([false, true])('continues a complete brief (legacy: %s)', async (legacy) => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-complete-'))
-    const priorLibrary = process.env.TASTECODE_REFERENCE_LIBRARY
-    process.env.TASTECODE_REFERENCE_LIBRARY = workspace
-    const reference = path.join(workspace, 'hero.webp')
-    copyFileSync(
-      path.resolve('../../packages/design-agent/references/directions/hero/direction-001.webp'),
-      reference,
-    )
-    const mobileReference = path.join(workspace, 'hero-mobile.webp')
-    copyFileSync(reference, mobileReference)
-    writeFileSync(
-      path.join(workspace, 'catalog.json'),
-      JSON.stringify({
-        version: 1,
-        references: [
-          {
-            id: 'reviewed-hero',
-            family: 'hero',
-            group: 'hero',
-            imagePath: 'hero.webp',
-            mobileImagePath: 'hero-mobile.webp',
-            source: 'https://example.com',
-            tags: ['calm'],
-            cue: 'Test composition',
-            reviewStatus: 'reviewed',
-            reviewNotes: 'Test catalog fixture',
-            pairEvidence: 'Test fixture for paired attachment transport',
-          },
-          {
-            id: 'reviewed-pricing',
-            family: 'pricing',
-            group: 'pricing',
-            imagePath: 'hero.webp',
-            source: 'https://example.com',
-            tags: ['calm'],
-            cue: 'Test pricing composition',
-            reviewStatus: 'reviewed',
-            reviewNotes: 'Synthetic catalog fixture',
-          },
-        ],
-      }),
-    )
-    const { orchestrator, sessions, received, store } = harness()
-    try {
-      const request =
-        'Create a calm one-page Acme payroll landing page for small agencies with a Start free trial CTA, pricing, security, responsive behavior, and WCAG 2.2 AA support.'
-      const completeOutput = JSON.stringify({
-        status: 'complete',
-        message: 'Brief complete.',
-        questions: [],
-        brief: {
-          originalRequest: request,
-          subject: 'Acme payroll',
-          pageType: 'Landing page',
-          scope: 'One responsive page',
-          primaryGoal: 'Start free trials',
-          audience: 'Small agencies',
-          offer: 'Payroll software',
-          primaryAction: 'Start free trial',
-          requiredContent: ['Hero', 'Pricing', 'Security'],
-          constraints: ['WCAG 2.2 AA'],
-          brandInputs: ['Calm'],
-          creativeControl: 'Agent-led',
-          explicitAnswers: [],
-          assumptions: [],
-          unresolved: [],
-        },
-      })
-      let threadId: string
-      if (legacy) {
-        threadId = 'legacy-closing-question'
-        store.addProject(workspace)
-        store.addThread({
-          id: threadId,
-          projectPath: workspace,
-          provider: 'codex',
-          title: 'Legacy brief',
-        })
-        store.setDesignRun(threadId, {
-          originalRequest: request,
-          phase: 'brief',
-          askedQuestions: false,
-          finalAsked: true,
-          pendingBrief: JSON.parse(completeOutput).brief,
-          explicitAnswers: [],
-        })
-        store.append(threadId, {
-          type: 'user_input.requested',
-          request: {
-            id: 'legacy-final-note',
-            turnId: 'old-brief',
-            autoResolutionMs: null,
-            createdAt: 1,
-            questions: [
-              {
-                id: 'final_note',
-                header: 'Final note',
-                question: 'Anything else?',
-                allowOther: true,
-                secret: false,
-                options: [{ label: "No, that's everything", description: 'Continue.' }],
-              },
-            ],
-          },
-        })
-        await orchestrator.submitTurn(threadId, 'Continue afterward.')
-        expect(
-          received.some(
-            ({ event }) => event.type === 'user_input.resolved' && event.id === 'legacy-final-note',
-          ),
-        ).toBe(true)
-      } else {
-        const thread = await orchestrator.startThread('codex', workspace)
-        threadId = thread.id
-        await orchestrator.sendTurn(threadId, request, [DESIGN_BRIEF_ATTACHMENT])
-        sessions[0]?.emit(message(completeOutput, 's1-turn'))
-        sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      }
-
-      await vi.waitFor(() => expect(store.designRun(threadId)).toMatchObject({ phase: 'brand' }))
-      expect(store.designRun(threadId)).toMatchObject({
-        referenceDeck: [
-          { id: 'reviewed-hero', site: 'example.com', role: 'anchor' },
-          { id: 'reviewed-pricing', site: 'example.com', role: 'same-site' },
-        ],
-      })
-      await vi.waitFor(() =>
-        expect(sessions[0]?.sent.at(-1)).toContain('selected-reference-workflow'),
-      )
-      expect(sessions[0]?.sentAttachments.at(-1)).toEqual(
-        [reference, mobileReference].map((file) => realpathSync(file)),
-      )
-      expect(received.some(({ event }) => event.type === 'user_input.requested')).toBe(false)
-    } finally {
-      if (priorLibrary === undefined) delete process.env.TASTECODE_REFERENCE_LIBRARY
-      else process.env.TASTECODE_REFERENCE_LIBRARY = priorLibrary
-      await orchestrator.disposeAll()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it('shows Brand the anchor and two same-site references while Page keeps the deck', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-brand-anchor-'))
-    const priorLibrary = process.env.TASTECODE_REFERENCE_LIBRARY
-    process.env.TASTECODE_REFERENCE_LIBRARY = workspace
-    const source = path.resolve(
-      '../../packages/design-agent/references/directions/hero/direction-001.webp',
-    )
-    const image = (name: string) => {
-      const file = path.join(workspace, `${name}.webp`)
-      copyFileSync(source, file)
-      return realpathSync(file)
-    }
-    const entry = (id: string, family: string, site: string) => ({
-      id,
-      family,
-      group: id,
-      imagePath: `${id}.webp`,
-      source: `https://${site}/`,
-      tags: ['calm'],
-      cue: `Test ${family} composition`,
-      reviewStatus: 'reviewed',
-      reviewNotes: 'Synthetic catalog fixture',
-    })
-    // One hero makes a.example the anchor; b.example only supplies the FAQ fallback.
-    const images = {
-      hero: image('a-hero'),
-      heroMobile: image('a-hero-mobile'),
-      about: image('a-about'),
-      social: image('a-social'),
-      faq: image('b-faq'),
-      footer: image('a-footer'),
-    }
-    writeFileSync(
-      path.join(workspace, 'catalog.json'),
-      JSON.stringify({
-        version: 1,
-        references: [
-          {
-            ...entry('a-hero', 'hero', 'a.example'),
-            mobileImagePath: 'a-hero-mobile.webp',
-            pairEvidence: 'Test fixture for paired attachment transport',
-          },
-          entry('a-about', 'about', 'a.example'),
-          entry('a-social', 'social_proof', 'a.example'),
-          entry('b-faq', 'faq', 'b.example'),
-          entry('a-footer', 'footer', 'a.example'),
-        ],
-      }),
-    )
-    const { orchestrator, sessions, store } = harness()
-    try {
-      const thread = await orchestrator.startThread('codex', workspace)
-      await orchestrator.sendTurn(thread.id, 'Create a website.', [DESIGN_BRIEF_ATTACHMENT])
-      const session = sessions[0]!
-      session.emit(turnStarted(thread.id, 's1-turn'))
-      session.emit(
-        message(
-          JSON.stringify({
-            status: 'complete',
-            message: 'Brief complete.',
-            questions: [],
-            brief: {
-              originalRequest: 'Create a website.',
-              subject: 'Independent studio',
-              pageType: 'Marketing site',
-              scope: 'Single responsive page',
-              primaryGoal: 'Generate enquiries',
-              audience: 'Prospective clients',
-              offer: 'Design services',
-              primaryAction: 'Start a project',
-              requiredContent: [],
-              constraints: [],
-              brandInputs: [],
-              creativeControl: 'Agent-led',
-              explicitAnswers: [],
-              assumptions: [],
-              unresolved: [],
-            },
-          }),
-          's1-turn',
-        ),
-      )
-      session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() => expect(session.sent).toHaveLength(2))
-      const run = store.designRun(thread.id) as {
-        referenceDeck: Array<{ id: string; role: string }>
-        typographyCandidates: { sans: string[] }
-      }
-      expect(run.referenceDeck.map(({ id, role }) => [id, role])).toEqual([
-        ['a-hero', 'anchor'],
-        ['a-about', 'same-site'],
-        ['a-social', 'same-site'],
-        ['b-faq', 'fallback'],
-        ['a-footer', 'same-site'],
-      ])
-      expect(session.sent[1]).toContain('Brand phase')
-      expect(session.sentAttachments[1]).toEqual([
-        images.hero,
-        images.heroMobile,
-        images.about,
-        images.social,
-      ])
-      for (const id of ['a-hero', 'a-about', 'a-social'])
-        expect(session.sent[1]).toContain(`"id": "${id}"`)
-      for (const id of ['b-faq', 'a-footer']) expect(session.sent[1]).not.toContain(`"id": "${id}"`)
-      const anchorLanguage =
-        'The reference with role "anchor" (a-hero) defines the page\'s one design language: typefaces and type scale, palette, corner radii, spacing scale, buttons and controls, and surface treatment. Every other reference contributes its composition only'
-      expect(session.sent[1]).toContain(anchorLanguage)
-
-      session.emit(
-        message(
-          JSON.stringify({
-            version: 1,
-            creativeDirection: { summary: 'Calm', keywords: ['calm'], avoid: [] },
-            colorPalette: [{ name: 'Ink', value: '#171717', usage: 'Primary text' }],
-            typefaces: [
-              {
-                family: run.typographyCandidates.sans[0],
-                source: 'Google Fonts',
-                roles: ['body'],
-                weights: [400, 600],
-              },
-            ],
-            interfaceDirection: 'Quiet grid.',
-            imageDirection: { summary: 'None', subjects: [], treatment: 'None', avoid: [] },
-            motionDirection: { summary: 'Minimal', principles: [], avoid: [] },
-            voice: { summary: 'Direct', avoid: [] },
-          }),
-          's1-turn',
-        ),
-      )
-      session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() => expect(session.sent).toHaveLength(3))
-      expect(session.sent[2]).toContain('Page Blueprint phase')
-      // Page adds only the deck images Brand did not show; Brand's are named instead.
-      const brandImages = [images.hero, images.heroMobile, images.about, images.social]
-      expect(session.sentAttachments[2]).toEqual(
-        Object.values(images).filter((image) => !brandImages.includes(image)),
-      )
-      expect(session.sent[2]).toContain(
-        `not attached again: ${brandImages.map((image) => path.basename(image)).join(', ')}.`,
-      )
-      for (const id of ['b-faq', 'a-footer']) expect(session.sent[2]).toContain(`"id": "${id}"`)
-      expect(session.sent[2]).toContain(anchorLanguage)
-    } finally {
-      if (priorLibrary === undefined) delete process.env.TASTECODE_REFERENCE_LIBRARY
-      else process.env.TASTECODE_REFERENCE_LIBRARY = priorLibrary
-      await orchestrator.disposeAll()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it('keeps the full Brand input and wording for a deck saved before anchor sampling', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-legacy-deck-'))
-    writePreviewArtifacts(workspace)
-    const deck = ['hero', 'feature', 'about'].map((family) => {
-      const file = path.join(workspace, `${family}.png`)
-      writeFileSync(file, family)
-      return { id: `legacy-${family}`, family, cue: `Legacy ${family}`, imagePath: file }
-    })
-    const store = new Store(':memory:')
-    store.addProject(workspace)
-    store.addThread({
-      id: 'legacy-deck',
-      projectPath: workspace,
-      provider: 'codex',
-      title: 'Legacy deck',
-    })
-    store.setDesignRun('legacy-deck', {
-      ...approvalSnapshot(workspace),
-      referenceAttachments: [],
-      referenceDeck: deck,
-      referenceDeckSnapshot: snapshotDesignFiles(deck.map(({ imagePath }) => imagePath)),
-      originalRequest: 'Build a site.',
-      options: {},
-      phase: 'brand',
-      askedQuestions: false,
-      finalAsked: true,
-      explicitAnswers: [],
-    })
+    store.setDesignRun('old-design', saved)
     const { orchestrator, sessions } = harness(undefined, store)
     try {
-      const queued = await orchestrator.submitTurn('legacy-deck', 'Continue afterward.')
-      if (queued.queued) orchestrator.deleteQueuedTurn('legacy-deck', queued.queuedTurn.id)
-      await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(1))
-      expect(sessions[0]?.sent[0]).toContain('Brand phase')
-      expect(sessions[0]?.sent[0]).toContain(
-        'preserve their reference compositions, and unify project branding across them. Build real accessible',
-      )
-      expect(sessions[0]?.sent[0]).not.toContain('role "anchor"')
-      for (const { id } of deck) expect(sessions[0]?.sent[0]).toContain(`"id": "${id}"`)
-      expect(sessions[0]?.sentAttachments[0]).toEqual(deck.map(({ imagePath }) => imagePath))
+      await orchestrator.submitTurn('old-design', 'continue', [DESIGN_BRIEF_ATTACHMENT])
+
+      expect(sessions[0]!.sent).toEqual(['continue'])
+      expect(sessions[0]!.sentAttachments).toEqual([[]])
+      // The saved row stays as it was; nothing reads it any more.
+      expect(store.designRun('old-design')).toEqual(saved)
     } finally {
       await orchestrator.disposeAll()
       store.close()
@@ -6468,868 +4142,27 @@ describe('provider-neutral design briefing', () => {
     }
   })
 
-  it('clears a failed provider run so later prompts are not trapped behind it', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-error-'))
-    const { orchestrator, sessions, received, store } = harness()
-    try {
-      const thread = await orchestrator.startThread('codex', workspace)
-      sessions[0]?.turnIds.push('design-turn', 'queued-turn')
-      await orchestrator.sendTurn(thread.id, 'Build a site.', [DESIGN_BRIEF_ATTACHMENT])
-      await expect(orchestrator.submitTurn(thread.id, 'Continue normally.')).resolves.toMatchObject(
-        { queued: true },
-      )
-      sessions[0]?.emit({ type: 'thread.error', threadId: thread.id, message: 'provider failed' })
-
-      expect(store.designRun(thread.id)).toMatchObject({ phase: 'brief', suspended: true })
-      expect(
-        received.some(
-          ({ event }) =>
-            event.type === 'item.completed' &&
-            event.item.text === 'design:brief' &&
-            event.item.status === 'failed',
-        ),
-      ).toBe(true)
-      expect(
-        received.some(
-          ({ event }) => event.type === 'thread.error' && event.message === 'provider failed',
-        ),
-      ).toBe(true)
-      await vi.waitFor(() => expect(sessions[0]?.sent.at(-1)).toBe('Continue normally.'))
-      sessions[0]?.emit(turnStarted(thread.id, 'queued-turn'))
-
-      // Codex follows a terminal error with completion for the failed turn.
-      // That stale completion must not release the new turn behind it.
-      sessions[0]?.emit({ type: 'turn.completed', turnId: 'design-turn', status: 'failed' })
-      await expect(orchestrator.submitTurn(thread.id, 'After the retry.')).resolves.toMatchObject({
-        queued: true,
-      })
-      expect(sessions[0]?.sent.at(-1)).toBe('Continue normally.')
-      const state = reduceEventLog(emptyThread, store.history(thread.id))
-      expect(state.running).toBe(true)
-      expect(state.activeTurn?.id).toBe('queued-turn')
-      expect(
-        received.some(
-          ({ event }) => event.type === 'turn.completed' && event.turnId === 'design-turn',
-        ),
-      ).toBe(false)
-    } finally {
-      await orchestrator.disposeAll()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it.each([false, true])('requires phase JSON (commentary: %s)', async (commentaryOnly) => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-correction-'))
-    writePreviewArtifacts(workspace)
-    const complete = JSON.stringify({
-      status: 'complete',
-      message: 'Brief complete.',
-      questions: [],
-      brief: readDesignBrief(workspace),
-    })
-    const reference = path.resolve(
-      '../../packages/design-agent/references/directions/hero/direction-001.webp',
-    )
-    const { orchestrator, sessions, received, store } = harness()
-    try {
-      const thread = await orchestrator.startThread('codex', workspace)
-      await orchestrator.sendTurn(thread.id, 'Build a site.', [DESIGN_BRIEF_ATTACHMENT, reference])
-      const incomplete = message('I am checking the current files.', 's1-turn')
-      if (incomplete.type !== 'item.completed') throw new Error('Expected a message')
-      sessions[0]?.emit({
-        ...incomplete,
-        item: { ...incomplete.item, ...(commentaryOnly ? { phase: 'commentary' as const } : {}) },
-      })
-      sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-
-      await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(2))
-      expect(sessions[0]?.sent[1]).toContain('failed validation')
-      sessions[0]?.emit(message('Interim explanation before the JSON report', 's1-turn'))
-      expect(
-        received.some(
-          ({ event }) =>
-            event.type === 'item.completed' &&
-            event.item.text === 'Interim explanation before the JSON report' &&
-            event.item.phase === 'commentary',
-        ),
-      ).toBe(true)
-      sessions[0]?.emit(message(complete, 's1-turn'))
-
-      await vi.waitFor(() =>
-        expect(received.some(({ event }) => event.type === 'user_input.requested')).toBe(false),
-      )
-      expect(store.designRun(thread.id)).toMatchObject({ phase: 'brand', correcting: false })
-      sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() =>
-        expect(
-          received
-            .map(({ event }) => event)
-            .filter(
-              (event) => event.type === 'item.completed' && event.item.text === 'design:brief',
-            )
-            .at(-1),
-        ).toMatchObject({ item: { status: 'completed' } }),
-      )
-    } finally {
-      await orchestrator.disposeAll()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it('keeps the saved run when a phase start rejects after shutdown', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-stale-start-'))
-    writePreviewArtifacts(workspace)
-    const complete = JSON.stringify({
-      status: 'complete',
-      message: 'Brief complete.',
-      questions: [],
-      brief: readDesignBrief(workspace),
-    })
-    const { orchestrator, sessions, store } = harness()
-    try {
-      const thread = await orchestrator.startThread('codex', workspace)
-      await orchestrator.sendTurn(thread.id, 'Build a site.', [DESIGN_BRIEF_ATTACHMENT])
-      const session = sessions[0]!
-      session.emit(turnStarted(thread.id, 's1-turn'))
-      session.emit(message(complete, 's1-turn'))
-      session.release = () => {}
-      session.sendError = new Error('session disposed')
-      session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() => expect(session.sent).toHaveLength(2))
-      expect(session.sent[1]).toContain('Brand phase')
-      await orchestrator.disposeAll()
-      expect(store.designRun(thread.id)).toMatchObject({ phase: 'brand' })
-
-      session.release()
-      await new Promise<void>((resolve) => setTimeout(resolve, 20))
-      expect(store.designRun(thread.id)).toMatchObject({ phase: 'brand' })
-    } finally {
-      await orchestrator.disposeAll()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it('suspends the run when the provider rejects a later phase start', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-handoff-start-'))
-    writePreviewArtifacts(workspace)
-    const complete = JSON.stringify({
-      status: 'complete',
-      message: 'Brief complete.',
-      questions: [],
-      brief: readDesignBrief(workspace),
-    })
-    const { orchestrator, sessions, store, received } = harness()
-    try {
-      const thread = await orchestrator.startThread('codex', workspace)
-      await orchestrator.sendTurn(thread.id, 'Build a site.', [DESIGN_BRIEF_ATTACHMENT])
-      const session = sessions[0]!
-      session.emit(turnStarted(thread.id, 's1-turn'))
-      session.emit(message(complete, 's1-turn'))
-      session.sendError = new Error('Provider overloaded')
-      session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() =>
-        expect(store.designRun(thread.id)).toMatchObject({ phase: 'brand', suspended: true }),
-      )
-      expect(session.sent[1]).toContain('Brand phase')
-      expect(
-        received.some(
-          ({ event }) =>
-            event.type === 'thread.error' && event.message.includes('Provider overloaded'),
-        ),
-      ).toBe(true)
-    } finally {
-      await orchestrator.disposeAll()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it('suspends the run when the provider rejects the Review start after capture', async () => {
-    const { orchestrator, sessions, store, workspace, capturePreview } =
-      await previewRecoveryHarness(undefined)
-    capturePreview.mockReset().mockImplementation(async (_url, viewports) =>
-      viewports.map((viewport) => {
-        const file = path.join(workspace, `${viewport.width}x${viewport.height}.png`)
-        writeFileSync(file, 'png')
-        return { path: file, ...viewport }
-      }),
-    )
-    try {
-      const session = sessions[0]!
-      session.sendError = new Error('Provider overloaded')
-      session.emit(message(JSON.stringify(commandPreviewPlan), 's1-turn'))
-      session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() =>
-        expect(store.designRun('preview-recovery')).toMatchObject({
-          phase: 'preview',
-          suspended: true,
-        }),
-      )
-      expect(session.sent).toHaveLength(2)
-      expect(session.sent[1]).toContain('visual Review phase')
-    } finally {
-      await orchestrator.disposeAll()
-      store.close()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it.each([
-    {
-      failure: new Error('path must be a file'),
-      name: 'directory supplied as an entry file',
-      plan: commandPreviewPlan,
-    },
-    {
-      failure: new Error('preview script "serve" is not declared in package.json'),
-      name: 'undeclared package script',
-      plan: commandPreviewPlan,
-    },
-    {
-      failure: new Error('preview port 5173 is already in use; choose another port'),
-      name: 'occupied port',
-      plan: commandPreviewPlan,
-    },
-    {
-      failure: undefined,
-      name: 'missing static entry',
-      plan: staticPreviewPlan,
-    },
-    {
-      failure: Object.assign(new Error('ENOENT: no such file or directory, realpath app.mjs'), {
-        code: 'ENOENT',
-      }),
-      name: 'missing command entry',
-      plan: commandPreviewPlan,
-    },
-    {
-      failure: Object.assign(new Error('listen EADDRINUSE: address already in use'), {
-        code: 'EADDRINUSE',
-      }),
-      name: 'occupied static port',
-      plan: staticPreviewPlan,
-    },
-    {
-      failure: new Error('static preview must contain exactly one <h1>; found 0'),
-      name: 'static semantic validation',
-      plan: staticPreviewPlan,
-    },
-  ])(
-    'corrects one recoverable $name failure and retries Preview',
-    async ({ failure, name, plan }) => {
-      const { orchestrator, sessions, received, store, workspace, artifacts } =
-        await previewRecoveryHarness(failure)
-      const startCount = previewStarts.count
-      try {
-        if (plan.kind === 'static' && name !== 'missing static entry') {
-          writeFileSync(path.join(workspace, plan.entry), '<h1>Preview</h1>')
-        }
-        sessions[0]?.emit(message(JSON.stringify(plan), 's1-turn'))
-        await vi.waitFor(() =>
-          expect(store.designRun('preview-recovery')).toMatchObject({
-            originalRequest: 'Build a site.',
-            options: { effort: 'high' },
-            phase: 'preview',
-            correcting: true,
-          }),
-        )
-        expect(sessions[0]?.sent).toHaveLength(1)
-        expect(artifacts.map(([file]) => readFileSync(file, 'utf8'))).toEqual(
-          artifacts.map(([, contents]) => contents),
-        )
-        sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-        await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(2))
-        expect(sessions[0]?.sent[1]).toContain('previous Design Mode response failed validation')
-
-        if (name === 'missing static entry') {
-          writeFileSync(path.join(workspace, plan.entry), '<h1>Preview</h1>')
-        }
-        sessions[0]?.emit(message(JSON.stringify(plan), 's1-turn'))
-        sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-
-        await vi.waitFor(() =>
-          expect(
-            received.some(
-              ({ event }) =>
-                event.type === 'item.completed' && event.item.text?.startsWith('Website built.'),
-            ),
-          ).toBe(true),
-        )
-        expect(previewStarts.count).toBe(startCount + (failure ? 2 : 1))
-        expect(sessions[0]?.sent).toHaveLength(2)
-        expect(store.designRun('preview-recovery')).toBeUndefined()
-        expect(received.some(({ event }) => event.type === 'thread.error')).toBe(false)
-      } finally {
-        previewStarts.failures.length = 0
-        await orchestrator.disposeAll()
-        store.close()
-        rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-      }
-    },
-  )
-
-  it('gives Review its own correction after a Preview correction succeeds', async () => {
-    const failure = new Error('preview port 5173 is already in use; choose another port')
-    const { orchestrator, sessions, received, store, workspace, capturePreview } =
-      await previewRecoveryHarness(failure)
-    capturePreview.mockReset().mockImplementation(async (_url, viewports) =>
-      viewports.map((viewport) => {
-        const file = path.join(workspace, `${viewport.width}x${viewport.height}.png`)
-        writeFileSync(file, 'png')
-        return { path: file, ...viewport }
-      }),
-    )
-    try {
-      const session = sessions[0]!
-      session.emit(message(JSON.stringify(commandPreviewPlan), 's1-turn'))
-      await vi.waitFor(() =>
-        expect(store.designRun('preview-recovery')).toMatchObject({ correcting: true }),
-      )
-      session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() => expect(session.sent).toHaveLength(2))
-
-      session.emit(message(JSON.stringify(commandPreviewPlan), 's1-turn'))
-      session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() => expect(session.sent).toHaveLength(3))
-      expect(store.designRun('preview-recovery')).toMatchObject({
-        phase: 'review',
-        correcting: false,
-      })
-
-      session.emit(message('{"verdict": "not a review"}', 's1-turn'))
-      session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() => expect(session.sent).toHaveLength(4))
-      expect(store.designRun('preview-recovery')).toMatchObject({
-        phase: 'review',
-        correcting: true,
-      })
-      expect(received.some(({ event }) => event.type === 'thread.error')).toBe(false)
-    } finally {
-      previewStarts.failures.length = 0
-      await orchestrator.disposeAll()
-      store.close()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it('suspends after the bounded Preview correction also fails', async () => {
-    const failure = new Error('preview port 5173 is already in use; choose another port')
-    const { orchestrator, sessions, received, store, workspace } =
-      await previewRecoveryHarness(failure)
-    previewStarts.failures.push(failure)
-    try {
-      sessions[0]?.emit(message(JSON.stringify(commandPreviewPlan), 's1-turn'))
-      await vi.waitFor(() =>
-        expect(store.designRun('preview-recovery')).toMatchObject({ correcting: true }),
-      )
-      sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(2))
-
-      sessions[0]?.emit(message(JSON.stringify(commandPreviewPlan), 's1-turn'))
-      await vi.waitFor(() =>
-        expect(store.designRun('preview-recovery')).toMatchObject({
-          phase: 'preview',
-          suspended: true,
-        }),
-      )
-      sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      expect(sessions[0]?.sent).toHaveLength(2)
-      expect(
-        received.some(
-          ({ event }) =>
-            event.type === 'thread.error' && event.message.includes('preview port 5173'),
-        ),
-      ).toBe(true)
-      await orchestrator.sendTurn('preview-recovery', 'then use port 6003')
-      expect(sessions[0]?.sent).toHaveLength(3)
-      expect(sessions[0]?.sent[2]).toContain('Earlier phase-only JSON protocols no longer apply')
-      expect(sessions[0]?.sent[2]).toContain('perform the launch on an available local port')
-      expect(sessions[0]?.sent[2]).toContain('then use port 6003')
-    } finally {
-      previewStarts.failures.length = 0
-      await orchestrator.disposeAll()
-      store.close()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it('recaptures a restored Repair whose saved screenshots were deleted', async () => {
-    const missing = path.join(os.tmpdir(), `harness-missing-${crypto.randomUUID()}.png`)
-    const result = await previewRecoveryHarness(undefined, 'repair', [
-      { path: missing, width: 1440, height: 1000 },
-      { path: missing, width: 390, height: 844 },
-    ])
-    try {
-      expect(result.capturePreview).toHaveBeenCalledOnce()
-      expect(result.sessions[0]?.sent[0]).toContain('visual Review phase')
-      expect(result.sessions[0]?.sentAttachments[0]).not.toContain(missing)
-    } finally {
-      await result.orchestrator.disposeAll()
-      result.store.close()
-      rmSync(result.workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  /** A Review run whose project already used Georgia before Design started. */
-  function consistencyReviewHarness(audited = true) {
-    return previewRecoveryHarness(undefined, 'review', [], (workspace) => {
-      mkdirSync(path.join(workspace, 'src'))
-      writeFileSync(path.join(workspace, 'src', 'legacy.css'), 'body { font-family: Georgia }')
-      return audited ? { designConsistencyBaseline: designConsistencyBaseline(workspace) } : {}
-    })
-  }
-
-  function writeDriftingBuild(workspace: string) {
-    writeFileSync(
-      path.join(workspace, 'src', 'page.css'),
-      [
-        'h1 { font-family: "Playfair Display", serif }',
-        'body { font-family: Arial, sans-serif }',
-        ...[2, 4, 6, 8, 10, 12].map((radius) => `.r${radius} { border-radius: ${radius}px }`),
-      ].join('\n'),
-    )
-  }
-
-  const passingReview = JSON.stringify({
-    version: 1,
-    verdict: 'pass',
-    summary: 'Matches the references.',
-    findings: [],
-  })
-
-  function designCompletion(received: Array<{ event: DomainEvent }>): string | undefined {
-    const completion = received.find(
-      ({ event }) =>
-        event.type === 'item.completed' &&
-        event.item.phase === 'final_answer' &&
-        event.item.text?.startsWith('Website built.'),
-    )?.event
-    return completion?.type === 'item.completed' ? completion.item.text : undefined
-  }
-
-  it('reports introduced off-brand fonts and radius drift as bounded Review findings', async () => {
-    const { orchestrator, sessions, received, store, workspace } = await consistencyReviewHarness()
-    const session = sessions[0]!
-    try {
-      writeDriftingBuild(workspace)
-      const repaired = JSON.stringify({
-        status: 'complete',
-        summary: 'Repaired.',
-        files: ['src/page.css'],
-        checks: ['pnpm build — passed'],
-      })
-      for (const attempt of [1, 2]) {
-        session.emit(message(passingReview, 's1-turn'))
-        session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-        await vi.waitFor(() => expect(session.sent).toHaveLength(attempt * 2))
-        const repair = session.sent.at(-1)!
-        expect(repair).toContain(`repair attempt ${attempt} of 2`)
-        expect(repair).toContain('"id":"font_family_drift"')
-        expect(repair).toContain('outside the approved brand fonts Arial: Playfair Display')
-        expect(repair).toContain('"id":"radius_scale_drift"')
-        expect(repair).not.toContain('Georgia')
-        expect(store.designRun('preview-recovery')).toMatchObject({
-          phase: 'repair',
-          repairAttempt: attempt,
-        })
-        session.emit(message(repaired, 's1-turn'))
-        session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-        await vi.waitFor(() => expect(session.sent).toHaveLength(attempt * 2 + 1))
-        expect(session.sent.at(-1)).toContain('visual Review phase')
-      }
-      session.emit(message(passingReview, 's1-turn'))
-      session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() =>
-        expect(designCompletion(received)).toContain(
-          'Visual review stopped after 2 repair attempts with 2 findings remaining.',
-        ),
-      )
-      expect(session.sent).toHaveLength(5)
-      expect(store.designRun('preview-recovery')).toBeUndefined()
-      expect(received.some(({ event }) => event.type === 'thread.error')).toBe(false)
-      expect(
-        JSON.parse(readFileSync(path.join(workspace, '.taste', 'review.json'), 'utf8')),
-      ).toMatchObject({
-        verdict: 'repair',
-        findings: [{ id: 'font_family_drift' }, { id: 'radius_scale_drift' }],
-      })
-    } finally {
-      await orchestrator.disposeAll()
-      store.close()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it.each([
-    { name: 'a run saved before the audit', audited: false },
-    { name: 'an audit that cannot scan', audited: true },
-  ])('passes Review without consistency findings for $name', async ({ audited }) => {
-    const { orchestrator, sessions, received, store, workspace, logs } =
-      await consistencyReviewHarness(audited)
-    if (audited) consistencyAuditFailure.current = new Error('Design source scan exceeds 32 MB')
-    try {
-      writeDriftingBuild(workspace)
-      sessions[0]?.emit(message(passingReview, 's1-turn'))
-      sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() => expect(designCompletion(received)).toContain('Visual review passed.'))
-      expect(sessions[0]?.sent).toHaveLength(1)
-      expect(received.some(({ event }) => event.type === 'thread.error')).toBe(false)
-      expect(logs.some((line) => line.includes('consistency audit skipped'))).toBe(audited)
-    } finally {
-      consistencyAuditFailure.current = undefined
-      await orchestrator.disposeAll()
-      store.close()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  const reviewAnswer = (turnId: string) => ({
-    id: 'review-json',
-    turnId,
-    type: 'message' as const,
-    role: 'assistant' as const,
-    status: 'completed' as const,
-    text: passingReview,
-    createdAt: 1,
-  })
-
-  it.each([
-    {
-      // Grok print mode streams the answer unphased and marks it final at the end frame.
-      shape: 'Grok',
-      events: (turnId: string): DomainEvent[] => [
-        { type: 'item.started', item: { ...reviewAnswer(turnId), status: 'started', text: '' } },
-        { type: 'item.delta', turnId, itemId: 'review-json', textDelta: passingReview },
-        { type: 'item.completed', item: { ...reviewAnswer(turnId), phase: 'final_answer' } },
-      ],
-    },
-    {
-      shape: 'Codex',
-      events: (turnId: string): DomainEvent[] => [
-        {
-          type: 'item.started',
-          item: { ...reviewAnswer(turnId), phase: 'final_answer', status: 'started', text: '' },
-        },
-        { type: 'item.delta', turnId, itemId: 'review-json', textDelta: passingReview },
-        { type: 'item.completed', item: { ...reviewAnswer(turnId), phase: 'final_answer' } },
-      ],
-    },
-    {
-      // Claude Code's text blocks carry no phase; one opened with prose before its JSON.
-      shape: 'Claude Code',
-      prose: 'I compared both captures with the references.',
-      events: (turnId: string): DomainEvent[] => [
-        message(`I compared both captures with the references.\n\n${passingReview}`, turnId),
-        message(passingReview, turnId),
-      ],
-    },
-  ])('keeps the Review verdict JSON out of a $shape transcript', async (shape) => {
-    const { events } = shape
-    const { orchestrator, sessions, received, store, workspace } =
-      await consistencyReviewHarness(false)
-    try {
-      for (const event of events('s1-turn')) sessions[0]?.emit(event)
-      sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() => expect(designCompletion(received)).toContain('Visual review passed.'))
-
-      // Item ids made from the message text carry it too, so only the shown text is checked.
-      const shown = JSON.stringify(
-        received.map(({ event }) => ('item' in event ? event.item.text : undefined)),
-      )
-      expect(shown).not.toContain('verdict')
-      // The prose before the JSON is still the agent's own progress.
-      if ('prose' in shape) expect(shown).toContain(shape.prose)
-      const { presentations } = projectThreadItems(
-        reduceEventLog(emptyThread, store.history('preview-recovery')).items,
-      )
-      expect(presentations.get('s1-turn')?.responseText).toMatch(
-        /^Website built\. Preview ready at \S+\. Visual review passed\.$/,
-      )
-    } finally {
-      await orchestrator.disposeAll()
-      store.close()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it.each([
-    { restart: false, phase: 'preview' as const },
-    { restart: true, phase: 'preview' as const },
-    { restart: true, phase: 'review' as const },
-  ])(
-    'continues saved work after provider failure (phase: $phase, new runtime: $restart)',
-    async ({ restart, phase }) => {
-      const first = await previewRecoveryHarness(undefined, phase)
-      let active = first
-      const { store, workspace, artifacts } = first
-      try {
-        first.sessions[0]?.emit({
-          type: 'thread.error',
-          threadId: 'preview-recovery',
-          message: 'Usage limit reached',
-        })
-        first.sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'failed' })
-        expect(store.designRun('preview-recovery')).toMatchObject({
-          phase: 'preview',
-          suspended: true,
-        })
-        if (restart) {
-          await first.orchestrator.disposeAll()
-          active = { ...first, ...harness(undefined, store) }
-          active.capturePreview.mockResolvedValue(undefined)
-        }
-        await active.orchestrator.submitTurn('preview-recovery', 'continue', [
-          DESIGN_BRIEF_ATTACHMENT,
-        ])
-        const prompt = active.sessions[0]?.sent.at(-1)
-        expect(prompt).toContain('Preview Setup phase')
-        expect(prompt).not.toContain('Design Briefing mode')
-        expect(store.designRun('preview-recovery')).toMatchObject({
-          phase: 'preview',
-          originalRequest: 'Build a site.',
-          options: { effort: 'high' },
-        })
-        expect(artifacts.map(([file]) => readFileSync(file, 'utf8'))).toEqual(
-          artifacts.map(([, contents]) => contents),
-        )
-        active.sessions[0]?.emit(message(JSON.stringify(commandPreviewPlan), 's1-turn'))
-        active.sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-        await vi.waitFor(() => expect(store.designRun('preview-recovery')).toBeUndefined())
-      } finally {
-        await active.orchestrator.disposeAll()
-        store.close()
-        rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-      }
-    },
-  )
-
-  it.each([
-    {
-      detail: 'preview command argument is unsafe',
-      failure: new Error('preview command argument is unsafe'),
-      plan: commandPreviewPlan,
-    },
-    {
-      detail: 'path escapes the workspace',
-      failure: new Error('path escapes the workspace'),
-      plan: commandPreviewPlan,
-    },
-    {
-      detail: 'credential files are not available',
-      failure: undefined,
-      plan: { ...staticPreviewPlan, entry: '.env' },
-    },
-  ])('keeps the Preview security violation fatal: $detail', async ({ detail, failure, plan }) => {
-    const { orchestrator, sessions, received, store, workspace } =
-      await previewRecoveryHarness(failure)
-    try {
-      if (plan.kind === 'static') writeFileSync(path.join(workspace, plan.entry), 'not public')
-      sessions[0]?.emit(message(JSON.stringify(plan), 's1-turn'))
-      await vi.waitFor(() => expect(store.designRun('preview-recovery')).toBeUndefined())
-      sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      expect(sessions[0]?.sent).toHaveLength(1)
-      expect(
-        received.some(
-          ({ event }) => event.type === 'thread.error' && event.message.includes(detail),
-        ),
-      ).toBe(true)
-    } finally {
-      previewStarts.failures.length = 0
-      await orchestrator.disposeAll()
-      store.close()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it('accepts final structured output after provider commentary', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-commentary-'))
-    writePreviewArtifacts(workspace)
-    const complete = JSON.stringify({
-      status: 'complete',
-      message: 'Brief complete.',
-      questions: [],
-      brief: readDesignBrief(workspace),
-    })
-    const reference = path.resolve(
-      '../../packages/design-agent/references/directions/hero/direction-001.webp',
-    )
-    const { orchestrator, sessions, received, store } = harness()
-    try {
-      const thread = await orchestrator.startThread('codex', workspace)
-      await orchestrator.sendTurn(thread.id, 'Build a site.', [DESIGN_BRIEF_ATTACHMENT, reference])
-      sessions[0]?.emit(message('I will inspect the project first.', 's1-turn'))
-      sessions[0]?.emit(message(complete, 's1-turn'))
-      sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-
-      expect(received.some(({ event }) => event.type === 'user_input.requested')).toBe(false)
-      expect(store.designRun(thread.id)).toMatchObject({ phase: 'brand', correcting: false })
-      await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(2))
-    } finally {
-      await orchestrator.disposeAll()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it('stops after a second malformed response', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-correction-'))
-    const { orchestrator, sessions, received, store } = harness()
-    try {
-      const thread = await orchestrator.startThread('codex', workspace)
-      await orchestrator.sendTurn(thread.id, 'Build a site.', [DESIGN_BRIEF_ATTACHMENT])
-      sessions[0]?.emit(message('not json', 's1-turn'))
-      sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(2))
-      sessions[0]?.emit(message('still not json', 's1-turn'))
-      sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-
-      expect(store.designRun(thread.id)).toBeUndefined()
-      expect(
-        received.some(
-          ({ event }) =>
-            event.type === 'thread.error' && event.message.includes('Design mode failed'),
-        ),
-      ).toBe(true)
-    } finally {
-      await orchestrator.disposeAll()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it('stops the workflow when its provider turn is interrupted', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-interrupt-'))
-    const { orchestrator, sessions, received, store } = harness()
-    try {
-      const thread = await orchestrator.startThread('codex', workspace)
-      await orchestrator.sendTurn(thread.id, 'Build a site.', [DESIGN_BRIEF_ATTACHMENT])
-      sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'interrupted' })
-
-      expect(store.designRun(thread.id)).toBeUndefined()
-      expect(sessions[0]?.sent).toHaveLength(1)
-      expect(
-        received.some(
-          ({ event }) =>
-            event.type === 'item.completed' &&
-            event.item.text === 'design:brief' &&
-            event.item.status === 'failed',
-        ),
-      ).toBe(true)
-    } finally {
-      await orchestrator.disposeAll()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it.each(
-    (['preview start', 'screenshot capture'] as const).flatMap((delay) =>
-      (['resolve', 'reject'] as const).map((outcome) => ({ delay, outcome })),
-    ),
-  )('does not revive a replaced flow after a late $delay $outcome', async ({ delay, outcome }) => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-late-preview-'))
+  it('resumes a chat whose Design run was active at shutdown as an ordinary chat', async () => {
+    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-old-design-restart-'))
     const store = new Store(':memory:')
     store.addProject(workspace)
-    store.addThread({
-      id: 'late-preview',
-      projectPath: workspace,
-      provider: 'codex',
-      title: 'Late preview',
-    })
-    writePreviewArtifacts(workspace)
-    store.setDesignRun('late-preview', {
-      ...approvalSnapshot(workspace),
+    store.addThread({ id: 'old-run', projectPath: workspace, provider: 'codex', title: 'Site' })
+    const saved = {
       originalRequest: 'Build a site.',
-      options: {},
-      phase: 'preview',
-      pendingPrompt: 'Preview Setup phase',
+      phase: 'brief',
       askedQuestions: false,
-      finalAsked: false,
       explicitAnswers: [],
-    })
-    expect(store.designRun('late-preview')).toMatchObject({ phase: 'preview' })
-    const { orchestrator, sessions, received, capturePreview } = harness(undefined, store)
-    const startCount = previewStarts.count
-    const stopCount = previewStops.count
-    let releaseAwait = () => {}
-    let rejectAwait = (_error: Error) => {}
-    const barrier = new Promise<void>((resolve, reject) => {
-      releaseAwait = resolve
-      rejectAwait = reject
-    })
-    if (delay === 'preview start') {
-      previewStarts.barriers.push(barrier)
-    } else {
-      capturePreview.mockImplementationOnce(async (_url, viewports) => {
-        await barrier
-        return viewports.map((viewport) => ({
-          path: path.join(os.tmpdir(), `${viewport.width}x${viewport.height}.png`),
-          ...viewport,
-        }))
-      })
     }
+    store.setDesignRun('old-run', saved)
+    const { orchestrator, sessions } = harness(undefined, store)
     try {
-      const queued = await orchestrator.submitTurn('late-preview', 'Continue afterward.')
-      expect(queued).toMatchObject({ queued: true })
-      if (queued.queued) orchestrator.deleteQueuedTurn('late-preview', queued.queuedTurn.id)
-      await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(1))
-      sessions[0]?.emit(
-        message(
-          JSON.stringify({
-            version: 1,
-            command: 'pnpm',
-            args: ['dev', '--host', '127.0.0.1'],
-            cwd: '.',
-            url: 'http://127.0.0.1:5173',
-            viewports: [
-              { name: 'desktop', width: 1440, height: 1000 },
-              { name: 'mobile', width: 390, height: 844 },
-            ],
-          }),
-          's1-turn',
-        ),
-      )
-      if (delay === 'preview start') {
-        await vi.waitFor(() => expect(previewStarts.count).toBe(startCount + 1))
-      } else {
-        await vi.waitFor(() => expect(capturePreview).toHaveBeenCalledTimes(1))
-      }
+      const sent = await orchestrator.submitTurn('old-run', 'Make the header calmer.')
 
-      sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'interrupted' })
-      expect(store.designRun('late-preview')).toBeUndefined()
-      sessions[0]?.turnIds.push('replacement-turn')
-      const replacement = orchestrator.sendTurn('late-preview', 'Build a replacement.', [
-        DESIGN_BRIEF_ATTACHMENT,
-      ])
-      if (outcome === 'resolve') releaseAwait()
-      else rejectAwait(new Error('stale preview failed'))
-      await replacement
-      expect(store.designRun('late-preview')).toMatchObject({
-        originalRequest: 'Build a replacement.',
-        phase: 'brief',
-      })
-
-      await new Promise<void>((resolve) => setImmediate(resolve))
-
-      expect(previewStops.count).toBe(
-        stopCount + (delay === 'screenshot capture' || outcome === 'resolve' ? 1 : 0),
-      )
-      expect(capturePreview).toHaveBeenCalledTimes(delay === 'preview start' ? 0 : 1)
-      expect(sessions[0]?.sent.some((prompt) => prompt.includes('visual Review phase'))).toBe(false)
-      expect(
-        received.some(
-          ({ event }) =>
-            event.type === 'item.completed' && event.item.text?.startsWith('Website built.'),
-        ),
-      ).toBe(false)
-      expect(store.designRun('late-preview')).toMatchObject({
-        originalRequest: 'Build a replacement.',
-        phase: 'brief',
-      })
-      expect(
-        received.some(
-          ({ event }) =>
-            event.type === 'thread.error' && event.message.includes('stale preview failed'),
-        ),
-      ).toBe(false)
+      // No phase turn goes out first, and the prompt does not wait behind one.
+      expect(sent.queued).toBe(false)
+      expect(sessions[0]!.sent).toEqual(['Make the header calmer.'])
+      expect(store.designRun('old-run')).toEqual(saved)
     } finally {
-      releaseAwait()
       await orchestrator.disposeAll()
       store.close()
       rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
@@ -7338,411 +4171,6 @@ describe('provider-neutral design briefing', () => {
 })
 
 describe('persisted threads', () => {
-  it('resumes legacy unanswered briefing questions autonomously', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-question-resume-'))
-    const store = new Store(':memory:')
-    store.addProject(workspace)
-    store.addThread({
-      id: 'persisted-question',
-      projectPath: workspace,
-      provider: 'codex',
-      title: 'Persisted question',
-    })
-    store.setDesignRun('persisted-question', {
-      originalRequest: 'Build a site.',
-      options: {},
-      phase: 'brief',
-      askedQuestions: true,
-      finalAsked: false,
-      explicitAnswers: [],
-    })
-    store.append('persisted-question', {
-      type: 'user_input.requested',
-      request: {
-        id: 'persisted-input',
-        turnId: 'brief-turn',
-        questions: [
-          {
-            id: 'audience',
-            header: 'Audience',
-            question: 'Who is this for?',
-            allowOther: true,
-            secret: false,
-            options: [{ label: 'Decide for me', description: 'Choose the audience.' }],
-          },
-        ],
-        autoResolutionMs: null,
-        createdAt: 1,
-      },
-    })
-    const { orchestrator, sessions } = harness(undefined, store)
-    try {
-      await orchestrator.submitTurn('persisted-question', 'Queue this.')
-      expect(
-        store
-          .history('persisted-question')
-          .some(
-            ({ event }) => event.type === 'user_input.resolved' && event.id === 'persisted-input',
-          ),
-      ).toBe(true)
-      await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(1))
-      expect(sessions[0]?.sent[0]).toContain('Decide for me')
-    } finally {
-      await orchestrator.disposeAll()
-      store.close()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it('resumes a persisted design phase before accepting a new prompt', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-resume-'))
-    const store = new Store(':memory:')
-    store.addProject(workspace)
-    store.addThread({
-      id: 'persisted-design',
-      projectPath: workspace,
-      provider: 'codex',
-      title: 'Persisted design',
-    })
-    store.append('persisted-design', {
-      type: 'turn.started',
-      turn: { id: 'old-failed-run', threadId: 'persisted-design', status: 'running', createdAt: 1 },
-    })
-    store.append('persisted-design', {
-      type: 'turn.started',
-      turn: { id: 'latest-run', threadId: 'persisted-design', status: 'running', createdAt: 2 },
-    })
-    store.append('persisted-design', {
-      type: 'turn.completed',
-      turnId: 'latest-run',
-      status: 'interrupted',
-    })
-    writeDesignBrief(workspace, {
-      originalRequest: 'Build a studio site.',
-      subject: 'Studio',
-      pageType: 'Marketing site',
-      scope: 'Single page',
-      primaryGoal: 'Generate enquiries',
-      audience: 'Prospective clients',
-      offer: 'Design services',
-      primaryAction: 'Start a project',
-      requiredContent: [],
-      constraints: [],
-      brandInputs: [],
-      creativeControl: 'Agent-led',
-      explicitAnswers: [],
-      assumptions: [],
-      unresolved: [],
-    })
-    store.setDesignRun('persisted-design', {
-      approvedBrief: readDesignBrief(workspace),
-      workspacePath: 'ignored-stale-path',
-      originalRequest: 'Build a studio site.',
-      options: { model: 'shared-model', effort: 'high' },
-      phase: 'brand',
-      askedQuestions: false,
-      finalAsked: false,
-      explicitAnswers: [],
-    })
-    const { orchestrator, sessions } = harness(undefined, store)
-    try {
-      await expect(
-        orchestrator.submitTurn('persisted-design', 'Do this after design.'),
-      ).resolves.toMatchObject({ queued: true })
-      await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(1))
-      expect(sessions[0]?.sent[0]).toContain('Brand phase')
-      // Recovery keeps the user's effort for post-brief phases instead of the
-      // lowered briefing setting.
-      expect(sessions[0]?.sentOptions[0]).toEqual({ model: 'shared-model', effort: 'high' })
-      expect(orchestrator.queue('persisted-design').items[0]?.text).toBe('Do this after design.')
-      const session = sessions[0]!
-      const turnId = `${session.id}-turn`
-      session.emit(userMessage('internal-brand-prompt', 'Brand phase', turnId, 'started'))
-      session.emit({
-        type: 'item.delta',
-        turnId,
-        itemId: 'internal-brand-prompt',
-        textDelta: 'Brand phase',
-      })
-      session.emit(userMessage('internal-brand-prompt', 'Brand phase', turnId))
-      expect(
-        store
-          .history('persisted-design')
-          .some(
-            ({ event }) =>
-              ((event.type === 'item.started' || event.type === 'item.completed') &&
-                event.item.role === 'user') ||
-              (event.type === 'item.delta' && event.itemId === 'internal-brand-prompt'),
-          ),
-      ).toBe(false)
-    } finally {
-      await orchestrator.disposeAll()
-      store.close()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it('runs a Design phase at the nearest effort the model lists', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-effort-'))
-    const store = new Store(':memory:')
-    store.addProject(workspace)
-    store.addThread({
-      id: 'design-effort',
-      projectPath: workspace,
-      provider: 'codex',
-      title: 'Design effort',
-    })
-    writeDesignBrief(workspace, {
-      originalRequest: 'Build a studio site.',
-      subject: 'Studio',
-      pageType: 'Marketing site',
-      scope: 'Single page',
-      primaryGoal: 'Generate enquiries',
-      audience: 'Prospective clients',
-      offer: 'Design services',
-      primaryAction: 'Start a project',
-      requiredContent: [],
-      constraints: [],
-      brandInputs: [],
-      creativeControl: 'Agent-led',
-      explicitAnswers: [],
-      assumptions: [],
-      unresolved: [],
-    })
-    store.setDesignRun('design-effort', {
-      approvedBrief: readDesignBrief(workspace),
-      workspacePath: workspace,
-      originalRequest: 'Build a studio site.',
-      // Saved while another model was chosen; this one offers no "xhigh".
-      options: { model: 'web-model', effort: 'xhigh' },
-      phase: 'brand',
-      askedQuestions: false,
-      finalAsked: false,
-      explicitAnswers: [],
-    })
-    const { orchestrator, sessions, models } = harness(undefined, store)
-    models.push({
-      id: 'web-model',
-      displayName: 'Web model',
-      isDefault: true,
-      reasoningEfforts: ['medium', 'high'],
-    } as Model)
-    try {
-      await orchestrator.listModels('codex')
-      await orchestrator.submitTurn('design-effort', 'Next.')
-      await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(1))
-      expect(sessions[0]?.sentOptions[0]).toEqual({ model: 'web-model', effort: 'high' })
-    } finally {
-      await orchestrator.disposeAll()
-      store.close()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  const exactBuildFixture = () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'harness-design-exact-resume-'))
-    const store = new Store(':memory:')
-    const request =
-      'Create exactly index.html, styles.css, and app.js in the current directory; do not create other files.'
-    store.addProject(workspace)
-    store.addThread({
-      id: 'persisted-exact-build',
-      projectPath: workspace,
-      provider: 'codex',
-      title: 'Exact build',
-    })
-    writeDesignBrief(workspace, {
-      originalRequest: request,
-      subject: 'Studio',
-      pageType: 'Landing page',
-      scope: 'Single page',
-      primaryGoal: 'Generate enquiries',
-      audience: 'Prospective clients',
-      offer: 'Design services',
-      primaryAction: 'Start a project',
-      requiredContent: [],
-      constraints: [request],
-      brandInputs: [],
-      creativeControl: 'Agent-led',
-      explicitAnswers: [],
-      assumptions: [],
-      unresolved: [],
-    })
-    writeFileSync(
-      path.join(workspace, '.taste', 'brand.json'),
-      JSON.stringify({
-        version: 1,
-        creativeDirection: { summary: 'Editorial', keywords: [], avoid: [] },
-        colorPalette: [{ name: 'Ink', value: '#111111', usage: 'Text' }],
-        typefaces: [{ family: 'Arial', source: 'system', roles: ['body'], weights: [400] }],
-        interfaceDirection: 'Editorial grid',
-        imageDirection: { summary: 'None', subjects: [], treatment: 'None', avoid: [] },
-        motionDirection: { summary: 'Minimal', principles: [], avoid: [] },
-        voice: { summary: 'Direct', avoid: [] },
-      }),
-    )
-    writeFileSync(
-      path.join(workspace, '.taste', 'page.json'),
-      JSON.stringify({
-        version: 1,
-        page: { title: 'Studio', route: '/', description: 'Studio services' },
-        navigation: [],
-        sections: [
-          {
-            id: 'hero',
-            purpose: 'Introduce the offer',
-            copy: { heading: 'Studio', body: [], callsToAction: [] },
-            layout: 'Single column',
-            componentNeeds: [],
-            assetNeeds: [],
-          },
-        ],
-        responsive: [],
-        interactions: [],
-        acceptanceCriteria: [],
-      }),
-    )
-    writeFileSync(
-      path.join(workspace, '.taste', 'assets.json'),
-      JSON.stringify({ version: 1, assets: [] }),
-    )
-    for (const file of ['index.html', 'styles.css', 'app.js', 'preview-server.js', 'extra.json']) {
-      writeFileSync(path.join(workspace, file), file)
-    }
-    writeFileSync(path.join(workspace, 'README.md'), 'pre-existing user file')
-    store.setDesignRun('persisted-exact-build', {
-      ...approvalSnapshot(workspace),
-      originalRequest: request,
-      options: {},
-      phase: 'build',
-      askedQuestions: false,
-      finalAsked: false,
-      explicitAnswers: [],
-      buildFileBaseline: ['README.md'],
-    })
-    return { workspace, store }
-  }
-
-  it('keeps the publishing warning when a Build correction reports only its fix', async () => {
-    const { workspace, store } = exactBuildFixture()
-    const { orchestrator, sessions } = harness(undefined, store)
-    const report = (summary: string) =>
-      JSON.stringify({
-        status: 'complete',
-        summary,
-        files: ['index.html', 'styles.css', 'app.js'],
-        checks: [],
-      })
-    try {
-      await orchestrator.submitTurn('persisted-exact-build', 'Continue.')
-      await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(1))
-      sessions[0]?.turnIds.push('correction-turn')
-      sessions[0]?.emit(
-        message(report('Verify before publishing: confirm the studio address.'), 's1-turn'),
-      )
-      sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(2))
-      expect(sessions[0]?.sent[1]).toContain('Keep an earlier "Verify before publishing: ..." note')
-
-      rmSync(path.join(workspace, 'preview-server.js'))
-      rmSync(path.join(workspace, 'extra.json'))
-      sessions[0]?.emit(turnStarted('persisted-exact-build', 'correction-turn'))
-      sessions[0]?.emit(message(report('Removed the extra files.'), 'correction-turn'))
-
-      expect(store.designRun('persisted-exact-build')).toMatchObject({
-        phase: 'preview',
-        buildSummary: 'Verify before publishing: confirm the studio address.',
-      })
-    } finally {
-      await orchestrator.disposeAll()
-      store.close()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
-  it('stops before Preview after one failed exact-file correction', async () => {
-    const { workspace, store } = exactBuildFixture()
-
-    const { orchestrator, sessions, received, capturePreview } = harness(undefined, store)
-    const queuedPrompt = 'Queue this until design finishes.'
-    const report = JSON.stringify({
-      status: 'complete',
-      summary: 'Implemented the page.',
-      files: ['index.html', 'styles.css', 'app.js'],
-      checks: [],
-    })
-    try {
-      await orchestrator.submitTurn('persisted-exact-build', queuedPrompt)
-      await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(1))
-      await vi.waitFor(() =>
-        expect(
-          received.some(
-            ({ event }) => event.type === 'item.started' && event.item.text === 'design:build',
-          ),
-        ).toBe(true),
-      )
-
-      sessions[0]?.turnIds.push('correction-turn')
-      sessions[0]?.emit(message(report, 's1-turn'))
-      sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(2))
-      expect(sessions[0]?.sent[1]).toContain('Make one bounded correction')
-      expect(store.designRun('persisted-exact-build')).toMatchObject({
-        phase: 'build',
-        correcting: true,
-      })
-      expect(capturePreview).not.toHaveBeenCalled()
-
-      await vi.waitFor(() =>
-        expect(
-          received.some(
-            ({ event }) => event.type === 'item.started' && event.item.turnId === 'correction-turn',
-          ),
-        ).toBe(true),
-      )
-      sessions[0]?.emit(message(report, 'correction-turn'))
-      sessions[0]?.emit({
-        type: 'turn.completed',
-        turnId: 'correction-turn',
-        status: 'completed',
-      })
-      await vi.waitFor(() => expect(store.designRun('persisted-exact-build')).toBeUndefined())
-      await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(3))
-      expect(sessions[0]?.sent[2]).toContain(`User request:\n${queuedPrompt}`)
-      expect(sessions[0]?.sent[2]).toContain('Earlier phase-only JSON protocols no longer apply')
-      expect(capturePreview).not.toHaveBeenCalled()
-      expect(received.map(({ event }) => event)).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            type: 'turn.completed',
-            turnId: 'correction-turn',
-            status: 'failed',
-          }),
-          expect.objectContaining({
-            type: 'item.completed',
-            item: expect.objectContaining({
-              turnId: 'correction-turn',
-              text: 'design:build',
-              status: 'failed',
-            }),
-          }),
-        ]),
-      )
-      expect(
-        received.some(
-          ({ event }) =>
-            event.type === 'thread.error' && event.message.includes('unexpected files'),
-        ),
-      ).toBe(true)
-      sessions[0]?.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-      await new Promise<void>((resolve) => setImmediate(resolve))
-    } finally {
-      await orchestrator.disposeAll()
-      store.close()
-      rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
-    }
-  })
-
   it('resumes a stored Codex thread once and preserves concurrent prompt order', async () => {
     const store = new Store(':memory:')
     const worktreePath = mkdtempSync(path.join(os.tmpdir(), 'harness-resume-'))
@@ -8231,9 +4659,12 @@ describe('MCP inventory', () => {
         update: true,
         remove: true,
         reload: false,
-        startOAuth: false,
+        startOAuth: true,
         cancelOAuth: false,
         hideInherited: false,
+        signOut: true,
+        reconnect: true,
+        removeInherited: true,
       },
       servers: sessions[0]!.mcpServers,
       loading: true,
@@ -8325,6 +4756,197 @@ describe('MCP inventory', () => {
       error: null,
     })
     await orchestrator.disposeAll()
+  })
+
+  describe('actions on inherited servers', () => {
+    it("signs out through a project chat and reconnects the project's other chats", async () => {
+      const { orchestrator, sessions, mcpChanges } = harness()
+      try {
+        const first = await orchestrator.startThread('claude-code', '/repo')
+        const second = await orchestrator.startThread('claude-code', '/repo')
+        await orchestrator.startThread('claude-code', '/other')
+
+        await orchestrator.signOutMcpServer('claude-code', '/repo', 'docs')
+
+        expect(sessions[0]!.mcpSignOuts).toEqual([{ serverId: 'docs', threadId: first.id }])
+        expect(sessions[0]!.mcpReconnects).toEqual([])
+        expect(sessions[1]!.mcpSignOuts).toEqual([])
+        expect(sessions[1]!.mcpReconnects).toEqual([{ serverId: 'docs', threadId: second.id }])
+        expect(sessions[2]!.mcpReconnects).toEqual([])
+        expect(mcpChanges).toEqual([{ provider: 'claude-code', projectPath: '/repo' }])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('hands an open chat a server name that starts with a dash as a name', async () => {
+      const { orchestrator, sessions } = harness()
+      try {
+        // A hand-written .mcp.json or config.toml may name a server this way.
+        const first = await orchestrator.startThread('claude-code', '/repo')
+        const second = await orchestrator.startThread('claude-code', '/repo')
+
+        await orchestrator.signOutMcpServer('claude-code', '/repo', '-docs')
+        await orchestrator.reconnectMcpServer('claude-code', '/repo', '-docs')
+
+        expect(sessions[0]!.mcpSignOuts).toEqual([{ serverId: '-docs', threadId: first.id }])
+        expect(sessions[1]!.mcpReconnects).toEqual([
+          { serverId: '-docs', threadId: second.id },
+          { serverId: '-docs', threadId: second.id },
+        ])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it("signs out and removes with the provider's own tool when no chat runs", async () => {
+      const signOutMcpServer = vi.fn(async () => {})
+      const removeInheritedMcpServer = vi.fn(async () => {})
+      const { orchestrator, sessions, mcpChanges, store } = harness(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { 'claude-code': { signOutMcpServer, removeInheritedMcpServer } },
+      )
+      store.addProject('/repo')
+      try {
+        await orchestrator.signOutMcpServer('claude-code', '/repo', 'docs')
+        await orchestrator.removeInheritedMcpServer('claude-code', '/repo', 'docs')
+
+        expect(signOutMcpServer).toHaveBeenCalledWith('/repo', 'docs')
+        expect(removeInheritedMcpServer).toHaveBeenCalledWith('/repo', 'docs')
+        expect(sessions).toEqual([])
+        expect(mcpChanges).toEqual([
+          { provider: 'claude-code', projectPath: '/repo' },
+          { provider: 'claude-code', projectPath: '/repo' },
+        ])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('reconnects every chat of the project and reports a refusal', async () => {
+      const { orchestrator, sessions, mcpChanges } = harness()
+      try {
+        const first = await orchestrator.startThread('claude-code', '/repo')
+        await orchestrator.startThread('claude-code', '/repo')
+        sessions[1]!.mcpReconnectError = new Error('server refused the connection')
+
+        await expect(
+          orchestrator.reconnectMcpServer('claude-code', '/repo', 'docs'),
+        ).rejects.toThrow('server refused the connection')
+        expect(sessions[0]!.mcpReconnects).toEqual([{ serverId: 'docs', threadId: first.id }])
+        expect(sessions[1]!.mcpReconnects).toHaveLength(1)
+        expect(mcpChanges).toEqual([{ provider: 'claude-code', projectPath: '/repo' }])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('signs in without a chat through the provider and refreshes the project when it ends', async () => {
+      let complete: ((result: McpOAuthResult) => void) | undefined
+      const startMcpOAuth = vi.fn<McpOAuthStart>(async (_projectPath, _serverId, _launch, done) => {
+        complete = done
+        return {
+          loginId: 'login-1',
+          authUrl: 'https://auth.example.test/authorize',
+          cancel: async () => {},
+        }
+      })
+      const { orchestrator, mcpChanges } = harness(undefined, undefined, undefined, undefined, {
+        'claude-code': { startMcpOAuth },
+      })
+      try {
+        await expect(orchestrator.startMcpOAuth('claude-code', '/repo', 'docs')).resolves.toEqual({
+          loginId: 'login-1',
+          authUrl: 'https://auth.example.test/authorize',
+        })
+        expect(startMcpOAuth).toHaveBeenCalledWith('/repo', 'docs', {}, expect.any(Function))
+        expect(mcpChanges).toEqual([])
+
+        complete!({ serverId: 'docs', loginId: 'login-1', success: true, error: null })
+        await vi.waitFor(() =>
+          expect(mcpChanges).toEqual([{ provider: 'claude-code', projectPath: '/repo' }]),
+        )
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it("reloads Codex's chats after removing a server from its own settings", async () => {
+      const removeInheritedMcpServer = vi.fn(async () => {})
+      const { orchestrator, sessions, mcpChanges } = harness(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { codex: { removeInheritedMcpServer } },
+      )
+      try {
+        const thread = await orchestrator.startThread('codex', '/repo')
+
+        await orchestrator.removeInheritedMcpServer('codex', '/repo', 'docs')
+
+        expect(removeInheritedMcpServer).toHaveBeenCalledWith('/repo', 'docs')
+        expect(sessions[0]!.mcpReloads).toEqual([
+          { threadId: thread.id, servers: [], credentials: {} },
+        ])
+        expect(mcpChanges).toEqual([{ provider: 'codex', projectPath: '/repo' }])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it("passes a provider's MCP command only a server name and a project's folder", async () => {
+      const signOutMcpServer = vi.fn(async () => {})
+      const removeInheritedMcpServer = vi.fn(async () => {})
+      const { orchestrator, store } = harness(undefined, undefined, undefined, undefined, {
+        codex: { signOutMcpServer, removeInheritedMcpServer },
+        'claude-code': { signOutMcpServer, removeInheritedMcpServer },
+      })
+      store.addProject('/repo')
+      try {
+        // Read as an option of `codex mcp logout` / `claude mcp remove`, not as a name.
+        for (const provider of ['codex', 'claude-code'] as const) {
+          await expect(orchestrator.signOutMcpServer(provider, '/repo', '--help')).rejects.toThrow(
+            'is not an MCP server name',
+          )
+          await expect(
+            orchestrator.removeInheritedMcpServer(provider, '/repo', '-s'),
+          ).rejects.toThrow('is not an MCP server name')
+          // The command runs in this folder; one that is no project is refused.
+          await expect(orchestrator.signOutMcpServer(provider, '/gone', 'docs')).rejects.toThrow(
+            'project is not registered',
+          )
+          await expect(
+            orchestrator.removeInheritedMcpServer(provider, '/gone', 'docs'),
+          ).rejects.toThrow('project is not registered')
+        }
+        expect(signOutMcpServer).not.toHaveBeenCalled()
+        expect(removeInheritedMcpServer).not.toHaveBeenCalled()
+
+        // A name with a dash inside is an ordinary name.
+        await orchestrator.signOutMcpServer('codex', '/repo', 'my-docs')
+        expect(signOutMcpServer).toHaveBeenCalledWith('/repo', 'my-docs')
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('refuses a provider without the action', async () => {
+      const { orchestrator } = harness()
+      try {
+        await expect(
+          orchestrator.removeInheritedMcpServer('grok', '/repo', 'docs'),
+        ).rejects.toThrow('cannot remove an MCP server from its own settings')
+        await expect(orchestrator.signOutMcpServer('grok', '/repo', 'docs')).rejects.toThrow(
+          'cannot sign out of an MCP server',
+        )
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
   })
 
   it('removes an evicted runtime from the project MCP index', async () => {
@@ -8573,12 +5195,15 @@ describe('provider commands', () => {
           ['compact', '/compact'],
           ['ordinary', 'Tighten the hero spacing.'],
           ['unlisted', '/foo bar'],
+          ['shouted', '/COMPACT'],
         ] as const) {
           session.turnIds.push(turnId)
           await orchestrator.sendTurn(thread.id, text)
           session.emit(turnStarted(thread.id, turnId))
           session.emit({ type: 'turn.completed', turnId, status: 'completed' })
         }
+        // Codex runs a command whatever its case; text around it would break it.
+        expect(session.sent[3]).toBe('/COMPACT')
         // The provider runs the command only when the prompt is the command itself.
         expect(session.sent[0]).toBe('/compact')
         expect(session.sent[1]).toContain('Earlier phase-only JSON protocols no longer apply')
@@ -8774,6 +5399,38 @@ describe('several sessions at once', () => {
 
     prepared()
     await expect(later).resolves.toMatchObject({ queued: true })
+  })
+
+  it('starts no queued prompt while a Stop waits for a prompt on its way', async () => {
+    const { sessions, orchestrator } = harness()
+    const thread = await orchestrator.startThread('codex', '/repo')
+    const session = sessions[0]!
+    session.turnIds = ['t1', 't2', 't3']
+    await orchestrator.submitTurn(thread.id, 'running')
+    await expect(orchestrator.submitTurn(thread.id, 'queued')).resolves.toMatchObject({
+      queued: true,
+    })
+    let prepared!: () => void
+    const preparing = new Promise<void>((resolve) => (prepared = resolve))
+    const onItsWay = orchestrator.trackSubmission(thread.id, async () => {
+      await preparing
+      return orchestrator.submitTurn(thread.id, 'on its way')
+    })
+
+    const stopping = orchestrator.interrupt(thread.id)
+    // The running turn ends by itself while the Stop waits for the prompt on its way.
+    session.emit({ type: 'turn.completed', turnId: 't1', status: 'completed' })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    prepared()
+    await expect(onItsWay).resolves.toMatchObject({ queued: true })
+    await expect(stopping).resolves.toBeUndefined()
+
+    // Without the hold, "queued" started when the turn ended, and the Stop caught it.
+    expect(session.sent).toEqual(['running'])
+    expect(orchestrator.queue(thread.id).items.map((item) => item.text)).toEqual([
+      'queued',
+      'on its way',
+    ])
   })
 
   describe('prompts queued before a Stop', () => {
@@ -9361,6 +6018,34 @@ describe('several sessions at once', () => {
     }
   })
 
+  it('queues the second of two prompts sent while the access mode changed during a resume', async () => {
+    const { sessions, orchestrator, store, resumeBarriers, resumedIds } = harness()
+    store.addProject('/repo')
+    store.addThread({
+      id: 'persisted-thread',
+      projectPath: '/repo',
+      provider: 'codex',
+      title: 'Persisted',
+    })
+    let finishResume!: () => void
+    resumeBarriers.push(new Promise<void>((resolve) => (finishResume = resolve)))
+    try {
+      const first = orchestrator.submitTurn('persisted-thread', 'first', [], {}, 'first')
+      const second = orchestrator.submitTurn('persisted-thread', 'second', [], {}, 'second')
+      await vi.waitFor(() => expect(resumedIds).toHaveLength(1))
+      const changing = orchestrator.setThreadApproval('persisted-thread', 'full')
+      finishResume()
+      await expect(changing).resolves.toBeUndefined()
+      await expect(first).resolves.toMatchObject({ queued: false })
+      await expect(second).resolves.toMatchObject({ queued: true })
+      // Both started before: the second one's submission replaced the first one's.
+      expect(sessions.at(-1)!.sent).toEqual(['first'])
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
   describe('a Stop while the chat is still resuming', () => {
     // A persisted Codex chat whose resumes wait for the returned openers, in order.
     const resumingChat = (resumes: number) => {
@@ -9620,6 +6305,27 @@ describe('several sessions at once', () => {
         await stopping
         await new Promise((resolve) => setTimeout(resolve, 20))
         expect(sessions).toHaveLength(1)
+      } finally {
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    })
+
+    it('lets only one of two moves go that both came during an access mode change', async () => {
+      const { orchestrator, store, open } = resumingChat(1)
+      try {
+        const changing = orchestrator.setThreadApproval('persisted-thread', 'ask')
+        const first = orchestrator.changeProvider('persisted-thread', { provider: 'grok' })
+        const second = orchestrator.changeProvider('persisted-thread', { provider: 'grok' })
+        open[0]!()
+        await changing.catch(() => undefined)
+        const [moved, refused] = await Promise.allSettled([first, second])
+
+        expect(moved).toMatchObject({ status: 'fulfilled', value: { provider: 'grok' } })
+        expect(refused).toMatchObject({ status: 'rejected' })
+        expect((refused as PromiseRejectedResult).reason.message).toMatch(
+          'already moving to another provider',
+        )
       } finally {
         await orchestrator.disposeAll()
         store.close()
@@ -10214,7 +6920,7 @@ describe('several sessions at once', () => {
 
 describe('sidebar inbox lifecycle', () => {
   it('prioritizes approvals and questions over an active turn and its queue', async () => {
-    const { orchestrator, sessions } = harness()
+    const { orchestrator, sessions, received } = harness()
     const thread = await orchestrator.startThread('codex', '/repo')
     sessions[0]!.emit(turnStarted(thread.id, 'turn-1'))
     await orchestrator.submitTurn(thread.id, 'queued')
@@ -10238,6 +6944,13 @@ describe('sidebar inbox lifecycle', () => {
       },
     })
     expect(orchestrator.inboxStatus(thread.id)).toBe('input')
+    // The question goes to the user; TasteCode never answers it on their behalf.
+    expect(
+      received.some(
+        ({ threadId, event }) => threadId === thread.id && event.type === 'user_input.requested',
+      ),
+    ).toBe(true)
+    expect(sessions[0]!.userInputs).toEqual([])
     sessions[0]!.emit({
       type: 'approval.requested',
       request: { id: 'approval', kind: 'command', createdAt: 1 },
@@ -11909,7 +8622,7 @@ describe('rolling a session back', () => {
     await orchestrator.disposeAll()
   })
 
-  it('releases the shared checkout when a Design start throws before the agent accepts it', async () => {
+  it('releases the shared checkout when a start with the old Design marker throws before the agent accepts it', async () => {
     const { orchestrator, sessions } = harness()
     try {
       const first = await orchestrator.startThread('codex', repo)
@@ -12013,9 +8726,8 @@ describe('rolling a session back', () => {
     sessions[0]!.emit({ type: 'diff.updated', turnId: 'turn-1', diff: 'agent patch' })
     sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
 
-    await new Promise((resolve) => setTimeout(resolve, 1500))
-    expect(store.turnDiff(thread.id, 'turn-1')).toBe('agent patch')
     await orchestrator.disposeAll()
+    expect(store.turnDiff(thread.id, 'turn-1')).toBe('agent patch')
   })
 
   it('takes no second snapshot after a turn that ran no command and changed no file', async () => {
@@ -12028,9 +8740,8 @@ describe('rolling a session back', () => {
     sessions[0]!.emit(message('An answer.', 'turn-1'))
     sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
 
-    await new Promise((resolve) => setTimeout(resolve, 1500))
-    expect(store.turnDiff(thread.id, 'turn-1')).toBeUndefined()
     await orchestrator.disposeAll()
+    expect(store.turnDiff(thread.id, 'turn-1')).toBeUndefined()
   })
 
   it('takes no second snapshot for an agent that reports its turn diffs itself', async () => {
@@ -12043,9 +8754,8 @@ describe('rolling a session back', () => {
     sessions[0]!.emit(fileEdit('unrelated.txt', 'turn-1'))
     sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
 
-    await new Promise((resolve) => setTimeout(resolve, 1500))
-    expect(store.turnDiff(thread.id, 'turn-1')).toBeUndefined()
     await orchestrator.disposeAll()
+    expect(store.turnDiff(thread.id, 'turn-1')).toBeUndefined()
   })
 
   it('builds no turn diff when another chat worked in the same checkout', async () => {
@@ -12065,10 +8775,9 @@ describe('rolling a session back', () => {
     sessions[1]!.emit({ type: 'turn.completed', turnId: 'turn-2', status: 'completed' })
     sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
 
-    await new Promise((resolve) => setTimeout(resolve, 1500))
+    await orchestrator.disposeAll()
     expect(store.turnDiff(first.id, 'turn-1')).toBeUndefined()
     expect(store.turnDiff(second.id, 'turn-2')).toBeUndefined()
-    await orchestrator.disposeAll()
   })
 
   it('undoes only the patch from an edit block and keeps the conversation', async () => {
@@ -12085,9 +8794,12 @@ describe('rolling a session back', () => {
       windowsHide: true,
     })
     const root = repo.replaceAll('\\', '/')
-    const absolute = relative
-      .replaceAll('a/file.txt', `a/${root}/file.txt`)
-      .replaceAll('b/file.txt', `b/${root}/file.txt`)
+    // In one pass: a second replace would also rewrite the `b/file.txt` at the end of a
+    // temporary folder whose random name ends in "b" (one run in 62).
+    const absolute = relative.replaceAll(
+      /([ab])\/file\.txt/g,
+      (_match, side: string) => `${side}/${root}/file.txt`,
+    )
     sessions[0]!.emit({ type: 'diff.updated', turnId: 'turn-1', diff: absolute })
     sessions[0]!.emit(message('Done with the requested edit.', 'turn-1'))
     sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
@@ -12234,40 +8946,6 @@ describe('rolling a session back', () => {
     } finally {
       release({ commit: 'checkpoint', clean: true })
       await sending
-    }
-  })
-
-  it('refuses restore and undo while an automatic design turn is still starting', async () => {
-    const { orchestrator, sessions } = harness()
-    const thread = await orchestrator.startThread('codex', repo)
-    await orchestrator.sendTurn(thread.id, 'first task')
-    sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-    writeFileSync(path.join(repo, 'file.txt'), 'work to restore later\n')
-    const first = orchestrator.checkpoints(thread.id)[0]!
-    const { undo } = await orchestrator.restoreCheckpoint(thread.id, first.id)
-
-    await orchestrator.sendTurn(thread.id, 'Build a site.', [DESIGN_BRIEF_ATTACHMENT])
-    const designCheckpoint = orchestrator.checkpoints(thread.id).at(-1)!
-    const session = sessions[0]!
-    session.release = () => {}
-    session.emit(message('not json', 's1-turn'))
-    session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
-    await vi.waitFor(() => expect(session.sent.at(-1)).toContain('failed validation'))
-
-    try {
-      expect(orchestrator.isTurnRunning(thread.id)).toBe(true)
-      await expect(orchestrator.restoreCheckpoint(thread.id, designCheckpoint.id)).rejects.toThrow(
-        'cannot restore during a running turn',
-      )
-      await expect(orchestrator.undoRestore(thread.id, undo)).rejects.toThrow(
-        'cannot restore during a running turn',
-      )
-
-      orchestrator.close(thread.id)
-      expect(orchestrator.isTurnRunning(thread.id)).toBe(false)
-    } finally {
-      session.release?.()
-      await orchestrator.disposeAll()
     }
   })
 
@@ -12445,6 +9123,231 @@ function text(entries: Array<{ event: DomainEvent }>): Array<string | undefined>
     .filter((entry) => entry.event.type === 'item.completed')
     .map((entry) => (entry.event.type === 'item.completed' ? entry.event.item.text : undefined))
 }
+
+describe('retiring operation guards', () => {
+  beforeEach(() => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'harness-chat-lifetime-'))
+    mcpConfigDirectories.push(directory)
+    vi.stubEnv('HARNESS_CONFIG_DIR', directory)
+    vi.stubEnv('HARNESS_DATA_DIR', directory)
+    onTestFinished(() => vi.unstubAllEnvs())
+  })
+
+  // Observe only collections written by the synchronous part of the operation.
+  // Keeping the collection alive lets us count its keys after the work settles.
+  function guardsFor(key: string, operation: () => void) {
+    const guards = new Set<Map<unknown, unknown> | Set<unknown>>()
+    const set = Map.prototype.set
+    const add = Set.prototype.add
+    Map.prototype.set = function (id, value) {
+      if (
+        id === key &&
+        (typeof value === 'number' ||
+          typeof value === 'symbol' ||
+          (value != null && typeof value === 'object' && 'cancelled' in value))
+      )
+        guards.add(this)
+      return set.call(this, id, value)
+    }
+    Set.prototype.add = function (id) {
+      if (id === key) add.call(guards, this)
+      return add.call(this, id)
+    }
+    try {
+      operation()
+    } finally {
+      Map.prototype.set = set
+      Set.prototype.add = add
+    }
+    return [...guards]
+  }
+
+  it('releases removed project keys and keeps the replacement start valid', async () => {
+    const { orchestrator, store, startBarriers, startedIn, sessions } = harness()
+    const folder = path.resolve('retired-guard-project')
+    let finish!: () => void
+    startBarriers.push(new Promise<void>((resolve) => (finish = resolve)))
+    try {
+      store.addProject(folder)
+      let pending!: Promise<unknown>
+      const starts = guardsFor(folder, () => {
+        pending = orchestrator.startThread('codex', folder)
+      })
+      const rejected = expect(pending).rejects.toThrow(/cancelled/)
+      await vi.waitFor(() => expect(startedIn).toHaveLength(1))
+      const removals = guardsFor(folder, () => orchestrator.forgetProject(folder))
+      store.removeProject(folder)
+      store.addProject(folder)
+      const newer = await orchestrator.startThread('codex', folder)
+      finish()
+      await rejected
+      expect(orchestrator.isRunning(newer.id)).toBe(true)
+      expect(sessions.map((session) => session.disposed)).toEqual([false, true])
+      // A project removed without any open start needs no generation at all.
+      const folders = Array.from({ length: 32 }, (_, i) => path.resolve(`removed-folder-${i}`))
+      const unused = guardsFor(folders[0]!, () => {
+        for (const project of folders) orchestrator.forgetProject(project)
+      })
+      expect({
+        closed: [...new Set([...starts, ...removals])].filter((map) => map.has(folder)).length,
+        unused: folders.filter((project) => unused.some((map) => map.has(project))).length,
+      }).toEqual({ closed: 0, unused: 0 })
+    } finally {
+      finish()
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('releases discard and detach guards while a late Side chat event stays out', async () => {
+    const { orchestrator, store, sessions, sideReceived, received } = harness()
+    try {
+      const parent = await orchestrator.startThread('codex', '/repo')
+      store.append(parent.id, userMessage('parent-user', 'Explain this failure.', 'parent-turn'))
+      const side = await orchestrator.startSideThread(parent.id)
+      const session = sessions[1]!
+      session.release = () => {}
+      const sending = orchestrator.sendTurn(side.id, 'pending side prompt')
+      const rejected = expect(sending).rejects.toThrow(
+        'Side chat was closed while its turn was starting.',
+      )
+      await vi.waitFor(() => expect(session.sent).toHaveLength(1))
+      let closing!: Promise<void>
+      const guards = guardsFor(side.id, () => {
+        closing = orchestrator.closeSideThread(side.id)
+      })
+      await closing
+      session.emit(message('late answer', 'gone'))
+      session.release?.()
+      await rejected
+      expect(store.history(side.id)).toEqual([])
+      expect(
+        [...received, ...sideReceived].some(
+          ({ event }) => event.type === 'item.completed' && event.item.text === 'late answer',
+        ),
+      ).toBe(false)
+      expect(guards.filter((guard) => guard.has(side.id))).toHaveLength(0)
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('keeps a closing Side chat fenced until its pending Undo settles', async () => {
+    const { orchestrator, store, sessions, sideReceived, received } = harness()
+    const review = await import('./diff-review.js')
+    let finish!: () => void
+    const reversing = vi
+      .spyOn(review, 'reverseUnifiedDiff')
+      .mockImplementation(() => new Promise<void>((resolve) => (finish = resolve)))
+    try {
+      const parent = await orchestrator.startThread('codex', '/repo')
+      store.append(parent.id, userMessage('parent-user', 'Explain this failure.', 'parent-turn'))
+      const side = await orchestrator.startSideThread(parent.id)
+      sessions[1]!.emit({ type: 'diff.updated', turnId: 'side-turn', diff: 'side diff' })
+      const undo = orchestrator.undoTurnChanges(side.id, 'side-turn', 'side diff')
+      await vi.waitFor(() => expect(reversing).toHaveBeenCalledOnce())
+      let closing!: Promise<void>
+      const guards = guardsFor(side.id, () => {
+        closing = orchestrator.closeSideThread(side.id)
+      })
+      await closing
+      expect(guards.some((guard) => guard.has(side.id))).toBe(true)
+      finish()
+      await undo
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(store.history(side.id)).toEqual([])
+      expect(
+        [...received, ...sideReceived].some(
+          ({ event }) => event.type === 'diff.updated' && event.diff === '',
+        ),
+      ).toBe(false)
+      expect(guards.filter((guard) => guard.has(side.id))).toHaveLength(0)
+    } finally {
+      finish?.()
+      reversing.mockRestore()
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('releases stopped resume generations after the late provider has been stopped', async () => {
+    const { orchestrator, store, resumedIds, resumeBarriers, sessions } = harness()
+    const id = 'retired-resume'
+    let finish!: () => void
+    resumeBarriers.push(new Promise<void>((resolve) => (finish = resolve)))
+    try {
+      store.addProject('/repo')
+      store.addThread({ id, projectPath: '/repo', provider: 'codex', title: 'Resume' })
+      let prompt!: Promise<unknown>
+      const reads = guardsFor(id, () => {
+        prompt = orchestrator.submitTurn(id, 'resume')
+      })
+      const cancelled = expect(prompt).rejects.toThrow('turn cancelled while resuming')
+      await vi.waitFor(() => expect(resumedIds).toEqual([id]))
+      let stopping!: Promise<void>
+      const stops = guardsFor(id, () => {
+        stopping = orchestrator.interrupt(id)
+      })
+      await stopping
+      await cancelled
+      await orchestrator.close(id)
+      store.beginThreadDelete(id)
+      orchestrator.forgetDeletedThread(id)
+      finish()
+      await vi.waitFor(() => expect(sessions[0]?.disposed).toBe(true))
+      expect(sessions[0]?.sent).toEqual([])
+      expect([...new Set([...reads, ...stops])].filter((guard) => guard.has(id))).toHaveLength(0)
+    } finally {
+      finish()
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('leaves no Stop counter when the chat was already deleted', async () => {
+    const { orchestrator, store } = harness()
+    const id = 'deleted-before-stop'
+    try {
+      store.addProject('/repo')
+      store.addThread({ id, projectPath: '/repo', provider: 'codex', title: 'Gone' })
+      store.beginThreadDelete(id)
+      orchestrator.forgetDeletedThread(id)
+      let stopped!: Promise<void>
+      const guards = guardsFor(id, () => {
+        stopped = orchestrator.interrupt(id)
+      })
+      await stopped
+      expect(guards.filter((guard) => guard.has(id))).toHaveLength(0)
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('releases the fallback title latch after deleting the chat', async () => {
+    const { orchestrator, store } = harness()
+    const id = 'retired-title'
+    try {
+      store.setProviderRoster([])
+      store.addProject('/repo')
+      store.addThread({ id, projectPath: '/repo', provider: 'codex', title: 'Stand-in' })
+      store.setProvisionalTitle(id, 'Stand-in')
+      let title!: Promise<boolean>
+      const guards = guardsFor(id, () => {
+        title = orchestrator.nameUnnamedChat(id)
+      })
+      await expect(title).rejects.toThrow(/available model/)
+      expect(orchestrator.awaitsProviderTitle(id)).toBe(false)
+      store.beginThreadDelete(id)
+      orchestrator.forgetDeletedThread(id)
+      expect(guards.filter((guard) => guard.has(id))).toHaveLength(0)
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+})
 
 describe('overnight race pins', () => {
   it('ignores late events after the task row was deleted', async () => {

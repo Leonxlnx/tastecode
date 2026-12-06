@@ -116,6 +116,7 @@ export function parseModelCatalogCache(
       mark: candidate.mark,
       ...(connectionId ? { connectionId } : {}),
       ...(agent ? { agent } : {}),
+      ...(candidate.harness ? { harness: true as const } : {}),
       model: candidate.model,
     }
     const expectedKey = modelChoiceKey(
@@ -232,6 +233,7 @@ function parseCachedModelChoice(value: unknown): ModelChoice | undefined {
     mark,
     ...(connectionId === undefined ? {} : { connectionId }),
     ...(agent ? { agent } : {}),
+    ...(agent && value['harness'] === true ? { harness: true as const } : {}),
     model,
   }
 }
@@ -246,6 +248,7 @@ function parseModel(value: unknown): Model | undefined {
   const defaultReasoningEffort = value['defaultReasoningEffort']
   const rawServiceTiers = value['serviceTiers']
   const defaultServiceTier = value['defaultServiceTier']
+  const images = value['images']
   if (
     typeof id !== 'string' ||
     typeof displayName !== 'string' ||
@@ -256,7 +259,8 @@ function parseModel(value: unknown): Model | undefined {
     (rawServiceTiers !== undefined && !Array.isArray(rawServiceTiers)) ||
     (defaultServiceTier !== undefined &&
       defaultServiceTier !== null &&
-      typeof defaultServiceTier !== 'string')
+      typeof defaultServiceTier !== 'string') ||
+    (images !== undefined && typeof images !== 'boolean')
   ) {
     return undefined
   }
@@ -287,6 +291,9 @@ function parseModel(value: unknown): Model | undefined {
     ...(defaultReasoningEffort === undefined ? {} : { defaultReasoningEffort }),
     serviceTiers,
     ...(defaultServiceTier === undefined ? {} : { defaultServiceTier }),
+    // Left out, the engine's capability would decide and a model that takes no
+    // images would accept attachments until its source is listed again.
+    ...(images === undefined ? {} : { images }),
     ...parseModelMetadata(value),
   }
 }

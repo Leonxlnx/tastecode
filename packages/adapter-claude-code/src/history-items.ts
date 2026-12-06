@@ -1,4 +1,5 @@
 import type { Item } from '@harness/contracts'
+import { splitAttachedFilePaths } from './attached-files.js'
 import { toolUseItemFields } from './events.js'
 
 export type SavedRecord = Record<string, unknown>
@@ -78,6 +79,24 @@ export function slashCommandOutput(row: SavedRecord): string | undefined {
   return text === undefined ? undefined : COMMAND_OUTPUT.exec(text)?.[2]
 }
 
+// The Claude desktop app opens a prompt with what it tells the model about the session
+// (the scratch folder it made for it, for one), as system-reminder elements in a text
+// block of their own or ahead of the prompt's text. Claude never shows them. Captured
+// from claude-desktop rows of claude 2.1.295 to 2.1.308.
+const LEADING_REMINDERS = /^\s*(?:<system-reminder>[\s\S]*?<\/system-reminder>\s*)+/
+
+/**
+ * A prompt's text blocks joined as the user wrote them: reminders a client put in front
+ * of a block are left out, and so is a block that held nothing else. A prompt of only
+ * reminders keeps them, so it does not turn into an empty message.
+ */
+export function promptText(parts: readonly string[], separator = '\n'): string {
+  const written = parts
+    .map((part) => part.replace(LEADING_REMINDERS, ''))
+    .filter((part, index) => part !== '' || parts[index] === '')
+  return (written.join('').trim() ? written : parts).join(separator)
+}
+
 export function isPrompt(row: SavedRecord): boolean {
   return (
     row.type === 'user' &&
@@ -129,16 +148,27 @@ export function historyItems(
   const base = { turnId, status: 'completed' as const, createdAt: at }
   const rowItems: Item[] = []
   if (row.type === 'user' && isPrompt(row)) {
-    const attachments = blocks.flatMap((block) => {
-      const ref = attachment(block)
-      return ref ? [ref] : []
-    })
-    const text =
-      slashCommandPrompt(row) ??
-      blocks
-        .filter((block) => block.type !== 'tool_result' && !attachment(block))
-        .map((block) => string(block.text) ?? JSON.stringify(block))
-        .join('\n')
+    const command = slashCommandPrompt(row)
+    // A file that is no image went as a path at the end of the text; it is an attachment
+    // again here, so the prompt reads as it was written.
+    const written =
+      command === undefined
+        ? splitAttachedFilePaths(
+            promptText(
+              blocks
+                .filter((block) => block.type !== 'tool_result' && !attachment(block))
+                .map((block) => string(block.text) ?? JSON.stringify(block)),
+            ),
+          )
+        : { text: command, files: [] }
+    const text = written.text
+    const attachments = [
+      ...blocks.flatMap((block) => {
+        const ref = attachment(block)
+        return ref ? [ref] : []
+      }),
+      ...written.files,
+    ]
     rowItems.push({
       ...base,
       id: rowId,
@@ -193,18 +223,24 @@ export function historyItems(
               ? result.code
               : undefined
         const text = blockText(block.content)
+        // The transcript never shows a tool's attachments, and the live item carries
+        // none. An inline image here was only stored and sent on every open: a
+        // screenshot is about 0.7 MB. File and URL references stay.
         const attachments = Array.isArray(block.content)
           ? block.content.flatMap((part) => {
               const ref = attachment(object(part))
-              return ref ? [ref] : []
+              return ref && !ref.startsWith('data:') ? [ref] : []
             })
           : []
+        // A finished edit keeps its diff alone, as the live item does: the diff view
+        // would show Claude's success message as lines of the file.
+        const edited = call?.type === 'file_change' && !block.is_error
         const item: Item = {
           ...itemBase,
           ...call,
           type: call?.type ?? 'tool_call',
           status: block.is_error ? 'failed' : 'completed',
-          text: call?.text ? `${call.text}\n\n${text}` : text,
+          ...(edited ? {} : { text: call?.text ? `${call.text}\n\n${text}` : text }),
           ...(attachments.length ? { attachments } : {}),
           ...(call?.command ? { command: call.command } : {}),
           ...(call?.path ? { path: call.path } : {}),

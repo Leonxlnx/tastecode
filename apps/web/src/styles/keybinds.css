@@ -1,18 +1,16 @@
-/* Keybinds read like a shortcut card on the Settings v1 rows: each action is
-   one line, wired to its shortcut by the shared dotted leader, with the key in
-   a column of its own so every shortcut lines up under the one above. The
-   leader is the state, through the row's tone (settings-system.css): faint
-   while nothing is bound, lit while the row is pointed at, in ink while keys
-   are being recorded and red when they are refused. Recording runs it towards
-   the keys, and a shortcut that lands draws it in. */
+/* Keybinds read like a shortcut card on the Settings rows: each action is one
+   line of a section's card, its shortcut set as keys at the far end. The whole
+   line is the target, so it answers the pointer as a row of a menu does.
+   While keys are being recorded a line runs from the name towards them, and a
+   shortcut that lands draws it in once. */
 
-/* Search is the settings text field, led by its glyph, with Clear inside its
-   right end. */
+/* Search is the settings text field at the prompt bar's surface, led by its
+   glyph, with Clear inside its right end. */
 .keybind-settings__search {
   position: relative;
   display: flex;
   align-items: center;
-  margin: 0 0 28px;
+  margin: 0 0 24px;
   color: var(--text-3);
   transition: color var(--dur-fast) var(--ease-out);
 }
@@ -23,16 +21,24 @@
 
 .keybind-settings__search-icon {
   position: absolute;
-  left: 8px;
+  left: 11px;
   pointer-events: none;
 }
 
 .settings .keybind-settings__search .set-input {
-  padding-left: 28px;
+  height: 32px;
+  padding-left: 32px;
+  background: var(--set-card);
+  border-color: transparent;
+  border-radius: var(--r-xl);
+}
+
+.settings .keybind-settings__search .set-input:focus {
+  border-color: var(--set-field-edge);
 }
 
 .settings .keybind-settings__search:has(.keybind-settings__search-clear) .set-input {
-  padding-right: 56px;
+  padding-right: 60px;
 }
 
 .keybind-settings__search input::-webkit-search-cancel-button {
@@ -41,31 +47,62 @@
 
 .keybind-settings__search-clear {
   position: absolute;
-  right: 0;
+  right: 3px;
 }
 
-/* Positioned for the recorder's hit area, which stretches over the row. */
-.keybind-row {
+/* Positioned for the recorder's hit area, which stretches over the row. The
+   row keeps the span between its name and its keys, for the line recording
+   runs along it. */
+.settings .set-row.keybind-row {
+  --set-leader: color-mix(in srgb, var(--text-3) 80%, transparent);
+
   position: relative;
+  grid-template-columns: minmax(0, max-content) minmax(24px, 1fr) max-content;
+  column-gap: 0;
+  min-height: 36px;
+  padding-block: 5px;
+  /* A list of one-line actions: no rule between two of them. */
+  background-image: none;
 }
 
-/* A long name ends before the leader instead of wrapping. */
+.settings .set-row.keybind-row:is(:hover, :focus-within, [data-recording]) {
+  background-color: color-mix(in srgb, var(--text) 3.5%, var(--set-card));
+}
+
+.settings .set-row.keybind-row > .set-leader {
+  display: block;
+  height: 1px;
+  margin-inline: 14px;
+}
+
+.settings .set-row.keybind-row[data-tone='error'] {
+  --set-leader: var(--error);
+}
+
+/* A long name ends before the keys instead of wrapping. */
 .keybind-row__name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* Recording: the leader runs towards the keys, as work in flight runs along
-   the roster's wire. */
+/* The name stays in ink whatever the row's tone: the keys carry the state. */
+.settings .set-row.keybind-row .set-row__name {
+  color: var(--text);
+}
+
+/* Recording: the line runs towards the keys, as work in flight runs along a
+   provider's line. */
 .keybind-row[data-recording]:not([data-tone='error']) .set-leader {
   background: linear-gradient(90deg, var(--set-leader) 50%, transparent 50%) left center / 8px 1px
     repeat-x;
   animation: keybind-wire-flow 520ms linear infinite;
 }
 
+/* A shortcut that lands draws the line in once, and lets it go. */
 .keybind-row[data-landed] .set-leader {
-  animation: keybind-wire-draw 560ms var(--ease-out) both;
+  background: var(--set-leader);
+  animation: keybind-wire-draw 720ms var(--ease-out) both;
 }
 
 @keyframes keybind-wire-flow {
@@ -77,6 +114,15 @@
 @keyframes keybind-wire-draw {
   from {
     clip-path: inset(0 100% 0 0);
+  }
+
+  60% {
+    clip-path: inset(0);
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
   }
 }
 
@@ -100,15 +146,15 @@
 .keybind-recorder::after {
   position: absolute;
   inset: 0;
-  border-radius: var(--r-sm);
+  border-radius: inherit;
   content: '';
 }
 
-/* Keyboard focus rings the shortcut, not the row: the row is no card. */
+/* Keyboard focus rings the keys, not the line. */
 .keybind-row:not([data-recording]) .keybind-recorder:focus-visible {
-  border-radius: var(--r-xs);
+  border-radius: var(--r-sm);
   outline: var(--focus-ring);
-  outline-offset: 3px;
+  outline-offset: 2px;
 }
 
 .keybind-row[data-recording] .keybind-recorder:focus-visible {
@@ -121,6 +167,7 @@
 
 .keybind-recorder__empty {
   color: var(--text-3);
+  font-size: var(--set-fine);
   transition: color var(--dur-fast) var(--ease-out);
 }
 
@@ -128,16 +175,30 @@
   color: var(--text-2);
 }
 
+/* The keys sit on a soft fill, one chip for the whole chord. */
 .keybind-shortcut {
   display: inline-flex;
   align-items: baseline;
   justify-content: flex-end;
-  color: inherit;
+  min-width: 26px;
+  min-height: 22px;
+  padding: 2px 7px;
+  background: var(--set-fill);
+  border-radius: var(--r-sm);
+  color: var(--text-2);
   font-family: var(--font-ui);
-  font-size: inherit;
+  font-size: var(--set-fine);
   font-variant-numeric: tabular-nums;
   font-weight: 500;
   letter-spacing: 0;
+  line-height: 18px;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.keybind-row:is(:hover, :focus-within, [data-recording]) .keybind-shortcut {
+  color: var(--text);
 }
 
 .keybind-shortcut__modifier {
@@ -230,13 +291,13 @@
   min-height: 0;
   overflow-x: visible;
   overflow-y: clip;
-  font-size: var(--t-sm);
+  font-size: var(--set-fine);
   line-height: 1.45;
 }
 
 .keybind-row__note {
   max-width: 60ch;
-  margin: 2px 0 0;
+  margin: 3px 0 0;
   color: var(--text-2);
 }
 
@@ -247,7 +308,7 @@
   column-gap: 20px;
   row-gap: 8px;
   margin-top: 2px;
-  padding-bottom: 4px;
+  padding-bottom: 5px;
 }
 
 .keybind-row__hint,
@@ -266,7 +327,7 @@
   margin-left: auto;
 }
 
-/* The settings buttons: what the row asks for is outlined, the rest is quiet.
+/* The settings buttons: what the row asks for is filled, the rest is quiet.
    They sit above the row's own click target. */
 .keybind-row__action {
   position: relative;
@@ -274,10 +335,10 @@
 }
 
 .keybind-row__action:not(.set-button--quiet) {
-  min-width: 70px;
+  min-width: 64px;
 }
 
-/* A lone quiet action sits optically flush with the row's right edge. */
+/* A lone quiet action ends its label on the card's text edge. */
 .keybind-row__action.set-button--quiet:last-child {
   margin-right: -10px;
 }

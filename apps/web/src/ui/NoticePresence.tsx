@@ -33,7 +33,13 @@ const NOTICE_EDGE = 12
 const CORNER_COMPOSER =
   '.split__pane.is-end > .stage__conversation:not(.is-new-session) > .composer'
 
+// Settings opens in this layer over the whole window. The stage stays laid
+// out under it, so its composer still measures, but it is out of sight and
+// the window corner is free.
+const WINDOW_SURFACE = '.surface-enter'
+
 function dockedComposer(): HTMLElement | null {
+  if (document.querySelector(WINDOW_SURFACE)) return null
   return (
     document.querySelector<HTMLElement>(DOCKED_COMPOSER) ??
     document.querySelector<HTMLElement>(CORNER_COMPOSER)
@@ -46,10 +52,6 @@ function dockedComposer(): HTMLElement | null {
  * right-aligned with the composer box. The values land on the toast itself,
  * so measuring never restyles the rest of the document.
  */
-export function placeNoticeAboveComposer(notice: HTMLElement): void {
-  placeNoticeAbove(notice, dockedComposer())
-}
-
 function placeNoticeAbove(notice: HTMLElement, composer: HTMLElement | null): void {
   const rect = composer?.getBoundingClientRect()
   if (!composer || !rect || rect.height <= 0) {
@@ -70,7 +72,7 @@ function placeNoticeAbove(notice: HTMLElement, composer: HTMLElement | null): vo
 
 // Which composer is docked changes only with a class on one of these, or with
 // one of them coming or going.
-const DOCK_PARTS = '.stage__body, .split, .split__pane, .stage__conversation, .composer'
+const DOCK_PARTS = `.stage__body, .split, .split__pane, .stage__conversation, .composer, ${WINDOW_SURFACE}`
 
 function isDockPart(node: Node): boolean {
   return node.nodeType === Node.ELEMENT_NODE && (node as Element).matches(DOCK_PARTS)
@@ -91,8 +93,9 @@ function movesDock(record: MutationRecord): boolean {
 /**
  * The dock can change under an open notice: a notice that opened over a new
  * chat stays up while a chat opens, a split opens beside it, focus moves to
- * the other pane, or the stage comes back from another view. The notice
- * follows whichever composer is docked now.
+ * the other pane, Settings opens over the stage or closes again, or the stage
+ * comes back from another view. The notice follows whichever composer is
+ * docked now.
  */
 function keepNoticeAboveComposer(notice: HTMLElement): () => void {
   let composer: HTMLElement | null = null

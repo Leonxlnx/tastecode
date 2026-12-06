@@ -82,6 +82,8 @@ import {
   REVEAL_CLOSE_MS,
   REVEAL_EASING,
   REVEAL_OPEN_MS,
+  FindWorkContext,
+  type FindWorkMatch,
   RowMeasureContext,
   useDisclosure,
 } from './disclosure.js'
@@ -107,14 +109,7 @@ import {
   type TurnActivityGroup,
   type TurnPresentation,
 } from './turns.js'
-import {
-  activeTurnAnchor,
-  isAtBottom,
-  modeForNewTurn,
-  TURN_TOP_GAP,
-  turnRoom,
-  type ScrollMode,
-} from './scroll-mode.js'
+import { activeTurnAnchor, isAtBottom, modeForNewTurn, type ScrollMode } from './scroll-mode.js'
 import { createFollowGlide, type FollowGlide } from './scroll-follow.js'
 import { useVirtualItemKey } from './use-virtual-item-key.js'
 import { nearOlderHistoryEdge, prependedRowCount } from './older-history.js'
@@ -234,6 +229,7 @@ export const Thread = memo(function Thread(props: ThreadProps) {
   const heldHeight = useRef(0)
   const [mode, setMode] = useState<ScrollMode>('follow-end')
   const [finding, setFinding] = useState(false)
+  const [findWork, setFindWork] = useState<FindWorkMatch>()
   const completedSearchJump = useRef(0)
   const completedRevealRequest = useRef(props.revealRequest ?? 0)
   const modeRef = useRef(mode)
@@ -255,8 +251,6 @@ export const Thread = memo(function Thread(props: ThreadProps) {
     setJumpShown(next)
   }, [])
 
-  /** Index the latest turn starts at: the row a pinned prompt holds near the top. */
-  const anchorIndex = useRef(0)
   const activeAnchor = useMemo(
     () => activeTurnAnchor(thread.items, thread.activeTurn?.id, thread.liveStart),
     [thread.items, thread.activeTurn?.id, thread.liveStart],
@@ -265,7 +259,7 @@ export const Thread = memo(function Thread(props: ThreadProps) {
   /**
    * Our own scrollTop writes fire scroll events too. Without telling them
    * apart from the user's, the handler cannot let a manual scroll take over
-   * during anchor mode — the effect would just yank the viewport back on the
+   * during follow mode — the effect would just yank the viewport back on the
    * next streamed chunk, which is the most hostile thing a chat UI can do.
    *
    * We track the position we last wrote, rather than a one-shot flag: the browser may
@@ -280,9 +274,6 @@ export const Thread = memo(function Thread(props: ThreadProps) {
     extra: 0,
     clientHeight: 0,
     total: 0,
-    contentTop: 0,
-    pinned: false,
-    room: 0,
     liveUntil: 0,
     instantUntil: 0,
     holding: false,
@@ -349,8 +340,7 @@ export const Thread = memo(function Thread(props: ThreadProps) {
       jumpFrame.current = undefined
       const elapsed = last === undefined ? 16 : Math.min(64, Math.max(0, now - last))
       last = now
-      // The room below a pinned prompt counts: that end is the latest.
-      const end = Math.max(0, settledScrollHeight(el) + follow.current.room - el.clientHeight)
+      const end = Math.max(0, settledScrollHeight(el) - el.clientHeight)
       const from = el.scrollTop
       const gap = end - from
       // Within reach of the follow glide, hand over at the chase's own speed:
@@ -410,8 +400,14 @@ export const Thread = memo(function Thread(props: ThreadProps) {
   searchJumpRef.current = props.searchJump
   const searchJumpDone = useRef(props.onSearchJumpDone)
   searchJumpDone.current = props.onSearchJumpDone
+  /** The message field find was opened from, given its focus back when find closes. */
+  const findOpener = useRef<HTMLElement | null>(null)
   const closeFind = useCallback(() => {
     setFinding(false)
+    setFindWork(undefined)
+    const opener = findOpener.current
+    findOpener.current = null
+    if (opener?.isConnected) opener.focus()
     const jump = searchJumpRef.current
     // A search jump still waiting for its turn keeps the read it shares with find.
     if (!jump || completedSearchJump.current === jump.request) cancelComplete()
@@ -449,13 +445,10 @@ export const Thread = memo(function Thread(props: ThreadProps) {
       shift > 0 && offset !== null && modeRef.current !== 'follow-end'
         ? previous?.getVirtualItemForOffset(offset)
         : undefined
-    if (shift > 0) {
-      // Row indexes recorded against the old rows now name rows `shift`
-      // further down. Move them here, in render: FrameScrollFollower is a
-      // child, so its layout effect runs before this component's and would
-      // otherwise pin, measure or release the anchored turn by a stale index.
-      anchorIndex.current += shift
-      if (previous) shiftPendingScrollIndex(previous, shift)
+    if (shift > 0 && previous) {
+      // Pending scrollToIndex targets recorded against the old rows now name
+      // rows `shift` further down. Move them here, in render, before effects run.
+      shiftPendingScrollIndex(previous, shift)
     }
     prepend.current =
       shift > 0
@@ -505,6 +498,9 @@ export const Thread = memo(function Thread(props: ThreadProps) {
   // its own. Running already excludes a stop the user asked for.
   const steerPendingIndex =
     railIndex === undefined ? undefined : pendingSteerIndex(thread.items, railIndex)
+  // A working turn's last line keeps clear of the prompt bar. A finished turn
+  // ends on its answer's taller actions row, so the end never moves up.
+  const runwayEnd = railReserve + (showWorkingRail ? WORKING_TAIL_PX : 0)
 
   /**
    * The virtual list moves the scroll itself: when a row above the viewport
@@ -611,6 +607,17 @@ export const Thread = memo(function Thread(props: ThreadProps) {
     // Without it the first frame contains no rows at all, which reads as a
     // blank thread for one frame when switching sessions.
     initialRect: { width: 720, height: 800 },
+    // A chat opens at its end (FrameScrollFollower), so the first render lays
+    // out the rows there. From the top, a chat the renderer still held drew a
+    // screen of its oldest rows, Markdown and all, only for the open to scroll
+    // past them and draw the end in the next frame: a second full render.
+    // Read once, on the list's first position; an empty transcript starts at 0.
+    initialOffset: () => {
+      const list = virtualizerRef.current
+      if (!list) return 0
+      const viewport = (list.scrollRect ?? list.options.initialRect)?.height ?? 0
+      return Math.max(0, list.getTotalSize() - viewport)
+    },
     // Row positions and the runway height go to the DOM in the same callback
     // that measured a row. Through React, every wrapped line of a streamed
     // reply rendered the whole transcript again, and the runway took its new
@@ -618,7 +625,7 @@ export const Thread = memo(function Thread(props: ThreadProps) {
     // the rows it shows change.
     directDomUpdates: true,
     onChange: onVirtualChange,
-    paddingEnd: railReserve,
+    paddingEnd: runwayEnd,
   })
   virtualizerRef.current = virtualizer
   /**
@@ -637,6 +644,29 @@ export const Thread = memo(function Thread(props: ThreadProps) {
         virtualizer.resizeItem(virtualizer.indexFromElement(row), sizes[index]!)
     })
   }, [virtualizer])
+  /**
+   * The rows' ref. The list answers each row that detaches by checking every
+   * row it still holds, so a commit that unmounted many rows checked them all
+   * once per row: a chat whose work disclosures hold 1,850 hidden rows spent
+   * seconds there on every open and scroll. Rows that left are swept once,
+   * after the commit that removed them; a row that mounts is measured at once.
+   */
+  const rowSweepQueued = useRef(false)
+  const rowRef = useCallback(
+    (node: Element | null) => {
+      if (node) {
+        virtualizer.measureElement(node)
+        return
+      }
+      if (rowSweepQueued.current) return
+      rowSweepQueued.current = true
+      queueMicrotask(() => {
+        rowSweepQueued.current = false
+        virtualizer.measureElement(null)
+      })
+    },
+    [virtualizer],
+  )
   // Mocked lists in tests have no container to size.
   const sizeRunway = (virtualizer as { containerRef?: (node: HTMLElement | null) => void })
     .containerRef
@@ -678,56 +708,14 @@ export const Thread = memo(function Thread(props: ThreadProps) {
       state.measured = true
       state.clientHeight = el.clientHeight
       state.extra = settled - virtualizer.getTotalSize()
-      state.contentTop = Number.parseFloat(getComputedStyle(el).paddingTop) || 0
     },
     [settledHeight, virtualizer],
   )
-  /**
-   * Where the pinned turn's first shown row starts. Rows the transcript hides
-   * measure 0: a Design phase's own prompt and answer, or the error the
-   * composer shows instead. A failed Design run pinned such a row at the top
-   * with room below it, so the chat looked empty under the error banner while
-   * every step of the run sat just above the edge. With no shown row left in
-   * the turn, nothing is pinned and the chat ends at its last shown row.
-   */
-  const visibleStartFrom = useCallback(
-    (index: number) => {
-      const rows = virtualizer.measurementsCache
-      for (let row = index; row < rows.length; row += 1)
-        if (rows[row]?.size !== 0) return rows[row]?.start
-      return undefined
-    },
-    [virtualizer],
-  )
-  /**
-   * The settled end of the scroll, from the virtual total and what was last
-   * measured, held at a pinned prompt while its answer is shorter than the
-   * screen; and the room below the content that makes that end reachable.
-   */
-  const endAndRoom = useCallback(() => {
+  /** The settled end of the scroll, from the virtual total and what was last measured. */
+  const endOf = useCallback(() => {
     const state = follow.current
-    const natural = Math.round(virtualizer.getTotalSize() + state.extra) - state.clientHeight
-    const start = state.pinned ? visibleStartFrom(anchorIndex.current) : undefined
-    const pinned =
-      start === undefined ? undefined : Math.round(state.contentTop + start - TURN_TOP_GAP)
-    return turnRoom(natural, pinned)
-  }, [virtualizer, visibleStartFrom])
-  const endOf = useCallback(() => endAndRoom().end, [endAndRoom])
-  const roomRef = useRef<HTMLDivElement>(null)
-  /**
-   * Gives the transcript the room below its content that the end needs.
-   * Written in the same step as the change that needs it, so the scroll
-   * height stays the same while an answer grows into the room, and a scroll
-   * towards the end is never clamped short of it. Outside the column, so the
-   * settled height the follow measures never includes it.
-   */
-  const applyRoom = useCallback(() => {
-    const state = follow.current
-    const room = state.pinned && state.measured ? endAndRoom().room : 0
-    if (room === state.room) return
-    state.room = room
-    if (roomRef.current) roomRef.current.style.height = room > 0 ? `${room}px` : ''
-  }, [endAndRoom])
+    return Math.max(0, Math.round(virtualizer.getTotalSize() + state.extra) - state.clientHeight)
+  }, [virtualizer])
   const reducedMotion = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)'), [])
   /**
    * Moves the viewport to a new end. While a turn streams it glides there;
@@ -905,9 +893,14 @@ export const Thread = memo(function Thread(props: ThreadProps) {
   useEffect(() => {
     if (props.keyboardActive === false) return
     const onKey = (event: KeyboardEvent) => {
-      if (isEditableTarget(event.target)) return
+      // The chat's own message field has focus most of the time, and the key means
+      // nothing there; every other text field keeps it.
+      if (isEditableTarget(event.target) && !isChatComposerField(event.target)) return
       if (matchesShortcut(event, FIND_IN_CHAT_SHORTCUT)) {
         event.preventDefault()
+        findOpener.current = isChatComposerField(event.target)
+          ? (event.target as HTMLElement)
+          : null
         setFinding(true)
       }
     }
@@ -916,11 +909,63 @@ export const Thread = memo(function Thread(props: ThreadProps) {
   }, [props.keyboardActive])
 
   const jumpTo = useCallback(
-    (index: number) => {
+    (index: number, term: string) => {
+      stopJump()
       setMode('free')
-      virtualizer.scrollToIndex(index, { align: 'center' })
+      const item = thread.items[index]
+      const presentation = item && presentations.get(item.turnId)
+      const group = presentation && activityGroupAt(presentation.activityGroups, index)
+      if (
+        !item ||
+        !presentation?.complete ||
+        !group ||
+        !isCompactedActivity(item, index, presentation, group)
+      ) {
+        setFindWork(undefined)
+        virtualizer.scrollToIndex(index, { align: 'center' })
+        return
+      }
+      // Only a Find navigation needs to resolve the path through a nested batch.
+      const batch = groupToolRuns(group.items.filter(isWorkDisclosureItem)).find(
+        (run) => Array.isArray(run) && run.some((entry) => entry.id === item.id),
+      )
+      const match: FindWorkMatch = {
+        threadId: props.threadId,
+        leadId: thread.items[group.firstIndex]!.id,
+        itemId: item.id,
+        batchId: Array.isArray(batch) ? batch[0]?.id : undefined,
+        reveal: (node) => {
+          if (!node) return
+          const frame = requestAnimationFrame(() => {
+            const viewport = scroller.current
+            const row = node.closest<HTMLElement>('.thread__row')
+            if (!viewport || !row || !node.isConnected || node.closest('[inert]')) return
+            virtualizer.resizeItem(
+              virtualizer.indexFromElement(row),
+              Math.round(row.getBoundingClientRect().height),
+            )
+            flushListScroll()
+            const box = workMatchRect(node, term)
+            const top = viewport.getBoundingClientRect().top
+            const height = Math.max(
+              1,
+              viewport.clientHeight - (parseFloat(getComputedStyle(viewport).paddingBottom) || 0),
+            )
+            const offset =
+              box.top < top || box.bottom > top + height
+                ? box.top - top - (height - Math.min(box.height, height)) / 2
+                : 0
+            // Replace the index target so the virtualizer does not recenter the lead.
+            virtualizer.scrollToOffset(viewport.scrollTop + offset)
+            setFindWork((current) => (current === match ? undefined : current))
+          })
+          return () => cancelAnimationFrame(frame)
+        },
+      }
+      setFindWork(match)
+      virtualizer.scrollToIndex(group.firstIndex, { align: 'center' })
     },
-    [virtualizer],
+    [flushListScroll, presentations, props.threadId, stopJump, thread.items, virtualizer],
   )
 
   // The turn rail goes to a turn's start the way Alt+Up/Down does.
@@ -1139,8 +1184,8 @@ export const Thread = memo(function Thread(props: ThreadProps) {
   // whenever the thread is shorter than the viewport.
   const railIndexRef = useRef(railIndex)
   railIndexRef.current = railIndex
-  const railReserveRef = useRef(railReserve)
-  railReserveRef.current = railReserve
+  const runwayEndRef = useRef(runwayEnd)
+  runwayEndRef.current = runwayEnd
   const rail = useRef<{ element: HTMLDivElement | null; offset: number | undefined }>({
     element: null,
     offset: undefined,
@@ -1152,7 +1197,7 @@ export const Thread = memo(function Thread(props: ThreadProps) {
     if (!element) return
     const index = railIndexRef.current
     // Without a response row, over the room the runway keeps at its end.
-    const reserved = virtualizer.getTotalSize() - railReserveRef.current
+    const reserved = virtualizer.getTotalSize() - runwayEndRef.current
     const next =
       index === undefined ? reserved : (virtualizer.measurementsCache[index]?.start ?? reserved)
     if (next === offset) return
@@ -1187,17 +1232,13 @@ export const Thread = memo(function Thread(props: ThreadProps) {
     const anchor = pendingEndAnchor.current
     if (anchor) {
       pendingEndAnchor.current = undefined
-      // The room gives way first: while a pinned answer is shorter than the
-      // screen, details open into it and the end stays where it is. The
-      // scroll below is then clamped to that end, and recorded as ours.
-      applyRoom()
       writeScrollTop(element, anchor.target)
       // Not the scroll position read here: a shrinking runway has already
       // clamped it by the time this runs, which would hide the shift.
       const shift = element.scrollTop - anchor.from
       const settled = settledHeight(element)
       measureFollow(element, settled)
-      const atEnd = settled + state.room - element.scrollTop - element.clientHeight <= 1
+      const atEnd = settled - element.scrollTop - element.clientHeight <= 1
       // Opening something taller than the space above it leaves the viewport
       // short of the end. That was the user's choice; following the end now
       // would drag the summary they just clicked out of view. They did not
@@ -1223,9 +1264,6 @@ export const Thread = memo(function Thread(props: ThreadProps) {
     // A chat follows once it has been opened at its end.
     if (openedThread.current?.threadId !== threadIdRef.current) return
     if (!state.measured) measureFollow(element)
-    // Whatever the mode: a pinned answer grows into its room, so the scroll
-    // height holds still for someone reading above it too.
-    applyRoom()
 
     if (modeRef.current === 'follow-end') {
       // From the virtual total and what the last resize measured, never from
@@ -1249,7 +1287,6 @@ export const Thread = memo(function Thread(props: ThreadProps) {
     // Free: the end keeps moving away while the user reads above it.
     updateJump(endOf() - state.knownTop)
   }, [
-    applyRoom,
     endOf,
     flushListScroll,
     followTo,
@@ -1295,10 +1332,8 @@ export const Thread = memo(function Thread(props: ThreadProps) {
   // local -> durable handoff, so provider confirmation does not cause a
   // second move.
   //
-  // Someone following the end keeps following it, with the new prompt pinned
-  // near the top: the answer fills the screen below it without anything
-  // moving, then the follow glides after it. Before the first paint of the
-  // prompt, so the glide up starts from where the prompt appeared.
+  // Someone following the end keeps following the natural bottom of the
+  // transcript as the new prompt and reply arrive, with no blank room below.
   useLayoutEffect(() => {
     const el = scroller.current
     const state = follow.current
@@ -1320,12 +1355,10 @@ export const Thread = memo(function Thread(props: ThreadProps) {
     } else if (activeAnchor && anchoredTurn.current.itemId !== activeAnchor.id) {
       started = true
       anchoredTurn.current.itemId = activeAnchor.id
-      anchorIndex.current = activeAnchor.index
       // The prompt is already in the runway, so a long one would put the end
       // out of isAtBottom's reach; the mode says whether the user followed.
       const following = modeRef.current !== 'free' || !el || isAtBottom(el)
       const next = modeForNewTurn(following)
-      state.pinned = following
       if (next !== modeRef.current) {
         modeRef.current = next
         setMode(next)
@@ -1334,7 +1367,6 @@ export const Thread = memo(function Thread(props: ThreadProps) {
     if (!el || !(revealed || started)) return
     if (modeRef.current === 'follow-end') {
       if (!state.measured) measureFollow(el)
-      applyRoom()
       // Within a couple of screens the way there glides; from further up it
       // lands at once, as a long glide would only blur past the chat.
       const end = endOf()
@@ -1345,7 +1377,6 @@ export const Thread = memo(function Thread(props: ThreadProps) {
     syncFollow()
   }, [
     activeAnchor,
-    applyRoom,
     endOf,
     flushListScroll,
     measureFollow,
@@ -1372,7 +1403,12 @@ export const Thread = memo(function Thread(props: ThreadProps) {
     // of a scroll container scrolls away with the content — Ctrl+F used to
     // yank the transcript to the top just to show the find bar, and "Jump to
     // latest" rendered below the viewport exactly when it was needed.
-    <ThreadContexts measureRow={measureRow} chatImages={chatImages} projectPath={props.projectPath}>
+    <ThreadContexts
+      findWork={finding && findWork?.threadId === props.threadId ? findWork : undefined}
+      measureRow={measureRow}
+      chatImages={chatImages}
+      projectPath={props.projectPath}
+    >
       <div className="thread-shell">
         {finding ? (
           <Suspense fallback={<FindBarSkeleton />}>
@@ -1431,11 +1467,21 @@ export const Thread = memo(function Thread(props: ThreadProps) {
                 const activityGroup = presentation
                   ? activityGroupAt(presentation.activityGroups, row.index)
                   : undefined
+                if (
+                  isHiddenWorkRow(
+                    item,
+                    row.index,
+                    presentation,
+                    activityGroup,
+                    virtualizer.measurementsCache[row.index]?.size,
+                  )
+                )
+                  return null
                 return (
                   <ThreadFrameRow
                     key={row.key}
                     index={row.index}
-                    measureElement={virtualizer.measureElement}
+                    measureElement={rowRef}
                     frameStore={props.frameStore}
                     items={thread.items}
                     presentation={presentation}
@@ -1512,8 +1558,6 @@ export const Thread = memo(function Thread(props: ThreadProps) {
               />
             ) : null}
           </div>
-          {/* Blank room below a pinned prompt's answer; see applyRoom. */}
-          <div className="thread__turn-room" ref={roomRef} aria-hidden />
         </div>
 
         {props.turnRail ? (
@@ -1543,7 +1587,6 @@ export const Thread = memo(function Thread(props: ThreadProps) {
           followTo={followTo}
           measureFollow={measureFollow}
           settledHeight={settledHeight}
-          applyRoom={applyRoom}
           syncFollow={syncFollow}
           measureMountedRows={measureMountedRows}
           endOf={endOf}
@@ -1592,11 +1635,13 @@ export const Thread = memo(function Thread(props: ThreadProps) {
 
 /** What every row of a transcript reads: how to measure itself and how to load its pictures. */
 function ThreadContexts({
+  findWork,
   measureRow,
   chatImages,
   projectPath,
   children,
 }: {
+  findWork: FindWorkMatch | undefined
   measureRow: ContextType<typeof RowMeasureContext>
   chatImages: ContextType<typeof ChatImageContext>
   projectPath: string | undefined
@@ -1605,7 +1650,9 @@ function ThreadContexts({
   return (
     <ChatImageContext.Provider value={chatImages}>
       <ProjectRootContext.Provider value={projectPath}>
-        <RowMeasureContext.Provider value={measureRow}>{children}</RowMeasureContext.Provider>
+        <RowMeasureContext.Provider value={measureRow}>
+          <FindWorkContext.Provider value={findWork}>{children}</FindWorkContext.Provider>
+        </RowMeasureContext.Provider>
       </ProjectRootContext.Provider>
     </ChatImageContext.Provider>
   )
@@ -1631,7 +1678,6 @@ function FrameScrollFollower({
   followTo,
   measureFollow,
   settledHeight,
-  applyRoom,
   syncFollow,
   measureMountedRows,
   endOf,
@@ -1652,7 +1698,6 @@ function FrameScrollFollower({
   followTo: (element: HTMLElement, end: number) => void
   measureFollow: (element: HTMLElement, settled?: number) => void
   settledHeight: (element: HTMLElement) => number
-  applyRoom: () => void
   syncFollow: () => void
   measureMountedRows: () => void
   endOf: () => number
@@ -1675,7 +1720,6 @@ function FrameScrollFollower({
       // disclosure commits, while its reveal and the runway are still mid-slide.
       const viewport = follow.current.clientHeight
       measureFollow(element)
-      applyRoom()
       if (modeRef.current === 'free') updateJump(endOf() - follow.current.knownTop)
       if (modeRef.current !== 'follow-end') return
       // A viewport that changed size keeps the last line where it was at
@@ -1687,17 +1731,7 @@ function FrameScrollFollower({
     observer.observe(element)
     observer.observe(content)
     return () => observer.disconnect()
-  }, [
-    scroller,
-    modeRef,
-    follow,
-    writeScrollTop,
-    followTo,
-    measureFollow,
-    applyRoom,
-    endOf,
-    updateJump,
-  ])
+  }, [scroller, modeRef, follow, writeScrollTop, followTo, measureFollow, endOf, updateJump])
 
   // Follow every render before paint: replay and virtual row measurements can
   // change the scroll height without changing the live text frame version.
@@ -1722,9 +1756,6 @@ function FrameScrollFollower({
       // themselves in over the next frames; those corrections are not motion
       // anyone should watch, so they are written at once too.
       openedThread.current = { threadId }
-      // The chat opens at its own end; no earlier turn's room comes along.
-      state.pinned = false
-      applyRoom()
       // Landing on the end is what a request that came with the chat asked for.
       completedRevealRequest.current = revealRequest
       state.instantUntil = now + OPEN_SETTLE_MS
@@ -1760,15 +1791,6 @@ type FollowState = {
   clientHeight: number
   /** The virtual total the follow last acted on; a list change that keeps it moved nothing. */
   total: number
-  /** Where the transcript's first row starts in the scroll: the scroller's top padding. */
-  contentTop: number
-  /**
-   * The turn at anchorIndex started while the user followed the end: its
-   * prompt holds the end near the top until its answer fills the screen.
-   */
-  pinned: boolean
-  /** Blank room written below the transcript so the pinned end can be reached. */
-  room: number
   /** The end glides until this time; open while a turn runs. */
   liveUntil: number
   /** Every follow is a plain write until this time. */
@@ -1818,7 +1840,9 @@ const JUMP_HANDOVER_PX = JUMP_MIN_PX_PER_MS * JUMP_EASE_MS
 /** How long after a turn ends its last changes still glide into view. */
 const FOLLOW_SETTLE_MS = 1_200
 /** The working rail's footprint above its turn's first response: --working-rail-h in thread.css. */
-const WORKING_RAIL_PX = 42
+const WORKING_RAIL_PX = 38
+/** The extra room below a working turn's last line, above the prompt bar. */
+const WORKING_TAIL_PX = 16
 /** How long after a chat opens its rows are still measuring themselves in. */
 const OPEN_SETTLE_MS = 400
 /** A requested end at most this many viewports away glides there; a further one is written at once. */
@@ -2004,8 +2028,12 @@ const ThreadFrameRow = memo(function ThreadFrameRow({
   checkpointIndex: CheckpointIndex<Checkpoint>
   onRevertCheckpoint: ((checkpoint: Checkpoint) => void) | undefined
 }) {
-  const firstSubscribedIndex = activityGroup?.firstIndex ?? index
-  const lastSubscribedIndex = activityGroup?.lastIndex ?? index
+  // A stacked tool below the lead always renders a suppressed row. Only the
+  // disclosure needs its siblings' output. Reasoning placeholders can become visible.
+  const sibling = activityGroup && index !== activityGroup.firstIndex ? items[index] : undefined
+  const subscribedGroup = sibling && isStackedActivity(sibling) ? undefined : activityGroup
+  const firstSubscribedIndex = subscribedGroup?.firstIndex ?? index
+  const lastSubscribedIndex = subscribedGroup?.lastIndex ?? index
   const liveItems = useFrameLiveItemRange(frameStore, firstSubscribedIndex, lastSubscribedIndex)
   const item = threadItemAt(items, liveItems, index)
   if (!item) return null
@@ -2041,6 +2069,15 @@ const ThreadFrameRow = memo(function ThreadFrameRow({
         item.id.startsWith('design-not-applicable-'))) &&
     !(item.type === 'message' && item.role === 'user') &&
     !(nextVisibleItem.type === 'message' && nextVisibleItem.role === 'user')
+  const nextShownItem = compactToNext
+    ? nextItemWithARow(
+        items,
+        liveItems,
+        activityLead && activityGroup ? activityGroup.lastIndex + 1 : index + 1,
+      )
+    : undefined
+  const workToNext =
+    (activityLead || isActivity(item)) && nextShownItem !== undefined && isActivity(nextShownItem)
   const settling = settlingTurnId === item.turnId
   const railAnchor = showWorkingRail && live && presentation?.firstResponseIndex === index
   const activityComplete = presentation?.complete === true && !live && presentation.design !== true
@@ -2067,7 +2104,7 @@ const ThreadFrameRow = memo(function ThreadFrameRow({
 
   return (
     <div
-      className={`thread__row${suppressed ? ' is-suppressed' : ''}${compactToNext ? ' is-compact-to-next' : ''}${entering ? ' is-entering' : ''}${settling ? ' is-settling' : ''}${railAnchor ? ' is-rail-anchor' : ''}`}
+      className={`thread__row${suppressed ? ' is-suppressed' : ''}${compactToNext ? ' is-compact-to-next' : ''}${workToNext ? ' is-work-to-next' : ''}${entering ? ' is-entering' : ''}${settling ? ' is-settling' : ''}${railAnchor ? ' is-rail-anchor' : ''}`}
       data-index={index}
       // The virtual list writes the row's position itself (directDomUpdates).
       ref={measureElement}
@@ -2113,6 +2150,21 @@ function SteerPending() {
   )
 }
 
+/** The next item that draws anything: reasoning with no text takes no row. */
+function nextItemWithARow(
+  items: readonly Item[],
+  liveItems: ReadonlyMap<number, LiveItemUpdate>,
+  from: number,
+): Item | undefined {
+  let index = from
+  let item = threadItemAt(items, liveItems, index)
+  while (item && isBlankReasoning(item)) {
+    index += 1
+    item = threadItemAt(items, liveItems, index)
+  }
+  return item
+}
+
 /** Roughly one paragraph, for rows whose height depends on their text. */
 const DEFAULT_ROW_ESTIMATE = 72
 /** A collapsed one-line work summary: its 30px line, 8px margin and the row gap. */
@@ -2131,6 +2183,32 @@ function isCompactedActivity(
       (presentation?.complete === true &&
         isWorkDisclosureItem(item) &&
         index !== presentation.finalAnswerIndex))
+  )
+}
+
+/**
+ * A row inside a finished work disclosure other than its lead: the lead shows
+ * the whole group, so this row renders an empty, zero-height box. A long chat
+ * mounted thousands of them on open (10,532 of 10,543 rows in one), and laying
+ * them out and measuring them took seconds. One the list already takes as 0
+ * is left out; a row it still holds at another height (one that was on screen
+ * before its turn compacted) still mounts once to measure 0. Only a complete
+ * turn qualifies: a running turn's rows mount as before, also while a Stop is
+ * pending or after one was rejected, and so do an unfinished older turn's.
+ */
+export function isHiddenWorkRow(
+  item: Item,
+  index: number,
+  presentation: TurnPresentation | undefined,
+  activityGroup: TurnActivityGroup | undefined,
+  listedSize: number | undefined,
+): boolean {
+  return (
+    presentation?.complete === true &&
+    listedSize === 0 &&
+    activityGroup !== undefined &&
+    activityGroup.firstIndex !== index &&
+    isCompactedActivity(item, index, presentation, activityGroup)
   )
 }
 
@@ -2492,7 +2570,7 @@ export function providerNoticeLabel(
 }
 
 /** A call that started a subagent draws as that subagent; anything else as a plain row. */
-function ActivityRow({
+const ActivityRow = memo(function ActivityRow({
   item,
   live,
   batched = false,
@@ -2506,7 +2584,7 @@ function ActivityRow({
   ) : (
     <AuxDisclosure item={item} live={live} batched={batched} />
   )
-}
+})
 
 function loneToolCall(activity: ActivityRenderSource): Item | undefined {
   const items = activityItemsForRender(activity.group, activity.items, activity.liveItems)
@@ -2584,7 +2662,7 @@ function AuxDisclosure({
   /** In a batch, or a settled turn's work, the row's icon already says what kind of work it was. */
   batched?: boolean
 }) {
-  const disclosure = useDisclosure()
+  const disclosure = useDisclosure('item', item.id)
   const phase = item.type === 'tool_call' && designPhaseLabel(toolText(item)) !== undefined
   // An open row needs its detail anyway, so the detail answers whether it has
   // any; a closed row asks without building it.
@@ -2601,6 +2679,7 @@ function AuxDisclosure({
 
   return (
     <div
+      ref={disclosure.findRef}
       className={`aux aux--${item.type}${phase ? ' aux--phase' : ''}${live ? ' aux--live' : ''}`}
       data-expanded={disclosure.expanded}
       data-failed={isFailedActivity(item)}
@@ -2847,7 +2926,7 @@ function ReasoningDisclosure({
   /** Among the calls of a batch, a thought is named by its first line. */
   named?: boolean
 }) {
-  const disclosure = useDisclosure()
+  const disclosure = useDisclosure('item', item.id)
   const liveThinking = live && item.status === 'started'
   const labelRef = useRef<HTMLSpanElement>(null)
 
@@ -2877,6 +2956,7 @@ function ReasoningDisclosure({
 
   return (
     <div
+      ref={disclosure.findRef}
       className={`aux aux--reasoning ${live ? 'aux--live' : ''}`}
       data-expanded={disclosure.expanded}
     >
@@ -2998,7 +3078,7 @@ function ToolBatch({
   live: boolean
   projectPath: string | undefined
 }) {
-  const disclosure = useDisclosure()
+  const disclosure = useDisclosure('batch', items[0]?.id)
   const calls = items.filter(isStackedActivity)
   const tally = toolTally(calls, live)
 
@@ -3070,7 +3150,8 @@ function ActivityStack({
   projectPath: string | undefined
   settling: boolean
 }) {
-  const disclosure = useDisclosure()
+  const findWork = useContext(FindWorkContext)
+  const disclosure = useDisclosure('work', activity.items[activity.group.firstIndex]?.id)
   const completedActivity = activity.group.items.filter(isWorkDisclosureItem)
   const operationalActivity = completedActivity.filter(isStackedActivity)
   const current = live
@@ -3211,7 +3292,11 @@ function ActivityStack({
                 }
                 if (item.type === 'message') {
                   return (
-                    <div className="activity__message" key={item.id}>
+                    <div
+                      className="activity__message"
+                      key={item.id}
+                      ref={findWork?.itemId === item.id ? findWork.reveal : undefined}
+                    >
                       <Markdown text={item.text ?? ''} projectPath={projectPath} literalHtml />
                     </div>
                   )
@@ -3231,6 +3316,32 @@ function ActivityStack({
       </div>
     </div>
   )
+}
+
+function workMatchRect(root: HTMLElement, term: string): DOMRect {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.textContent ?? ''
+    const offset = text.toLowerCase().indexOf(term)
+    const element = node.parentElement
+    if (offset < 0 || !element || element.closest('[aria-hidden="true"], [inert]')) continue
+    const range = document.createRange()
+    range.setStart(node, Math.min(offset, text.length))
+    range.setEnd(node, Math.min(offset + term.length, text.length))
+    let box = range.getBoundingClientRect?.()
+    if (!box?.height) return element.getBoundingClientRect()
+    // Command output can have its own scrollport inside the transcript.
+    const output = element.closest<HTMLElement>('.aux__out')
+    if (output && output.scrollHeight > output.clientHeight) {
+      const bounds = output.getBoundingClientRect()
+      if (box.top < bounds.top || box.bottom > bounds.bottom) {
+        output.scrollTop += box.top - bounds.top - (output.clientHeight - box.height) / 2
+        box = range.getBoundingClientRect()
+      }
+    }
+    return box
+  }
+  return root.getBoundingClientRect()
 }
 
 function isWorkDisclosureItem(item: Item): boolean {
@@ -3273,11 +3384,13 @@ function toolCallHeadline(item: Item): string {
 /**
  * Tool names some agents use for reading and searching read as verbs. Any
  * other identifier stays exactly as the agent named it: `cua_repl.js` is a
- * tool, not "Cua repl.js".
+ * tool, not "Cua repl.js". The match is exact: Claude's `Grep` is an
+ * identifier like its `Read` and `Glob`, and a bare "Searched" would then be
+ * taken for one too and read "Used Searched".
  */
 function humanToolHeadline(raw: string): string {
   const space = raw.indexOf(' ')
-  const token = (space === -1 ? raw : raw.slice(0, space)).toLowerCase()
+  const token = space === -1 ? raw : raw.slice(0, space)
   const rest = space === -1 ? '' : raw.slice(space + 1)
   if (token === 'read_file') return rest ? `Read ${rest}` : 'Read file'
   if (token === 'grep' || token === 'codebase_search') {
@@ -3308,7 +3421,9 @@ function toolCallRowLabel(item: Item): string {
     const query = webSearchQuery(item)
     return query ? `Searched the web for “${query}”` : 'Searched the web'
   }
-  if (headline === 'Tool call' || !looksLikeIdentifier(headline)) return headline
+  // A read or search tool's name already became a verb ("Searched"), not an identifier.
+  const asVerb = headline !== parseToolCall(item.text).name
+  if (headline === 'Tool call' || asVerb || !looksLikeIdentifier(headline)) return headline
   const verb =
     item.status === 'failed' ? 'Failed' : item.status === 'started' ? 'Interrupted' : 'Used'
   const snippet = toolCallSnippet(item, headline)
@@ -3731,7 +3846,8 @@ function webSearchQuery(item: Item): string | undefined {
 function commandLabel(command: string | undefined): string {
   const text = inlineActivityText(command)
   const wrapped = /^(?:\S*[\\/])?(?:ba|z)?sh(?:\.exe)? -l?c (['"])([\s\S]*)\1$/.exec(text)
-  const inner = wrapped?.[2]?.trim() || powerShellCommand(text) || text
+  const inner =
+    (wrapped && unquotedPayload(wrapped[1], wrapped[2])) || powerShellCommand(text) || text
   // Claude Code starts many commands with `cd "<absolute project path>" &&`.
   // In a one-line row that path used up the width and the part that does the
   // work was cut off, so the label starts at the command after it. A relative
@@ -3746,10 +3862,16 @@ function commandLabel(command: string | undefined): string {
  */
 function powerShellCommand(text: string): string | undefined {
   const wrapped = POWERSHELL_WRAPPER.exec(text)
-  if (!wrapped) return undefined
-  const [, quote, payload = ''] = wrapped
-  // A double-quoted payload escapes `"`, `\`, `$` and backticks with a backslash;
-  // a single-quoted one closes, quotes and reopens around each `'` it contains.
+  return wrapped ? unquotedPayload(wrapped[1], wrapped[2]) : undefined
+}
+
+/**
+ * The command inside a wrapper's quotes, as it ran. The line is joined
+ * POSIX-style whatever the shell: a double-quoted payload escapes `"`, `\`,
+ * `$` and backticks with a backslash; a single-quoted one closes, quotes and
+ * reopens around each `'` it contains.
+ */
+function unquotedPayload(quote: string | undefined, payload = ''): string | undefined {
   const inner =
     quote === '"' ? payload.replace(/\\(["\\$`])/g, '$1') : payload.replace(/'"'"'|'\\''/g, "'")
   return inner.trim() || undefined
@@ -3760,6 +3882,15 @@ const POWERSHELL_WRAPPER =
 
 const LEADING_ABSOLUTE_CD =
   /^cd(?:\s+\/d)?\s+(?:"(?:[a-z]:|[\\/~])[^"]*"|'(?:[a-z]:|[\\/~])[^']*'|(?:[a-z]:|[\\/~])[^\s;&|]*)\s*(?:&&|;)\s*/i
+
+/** The message field of the chat on the stage, not a Temporary chat's in the workspace panel. */
+function isChatComposerField(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLTextAreaElement &&
+    target.closest('.composer') !== null &&
+    target.closest('.workspace-side-chat') === null
+  )
+}
 
 function inlineActivityText(text: string | undefined): string {
   return text?.replace(/\s+/g, ' ').trim() ?? ''

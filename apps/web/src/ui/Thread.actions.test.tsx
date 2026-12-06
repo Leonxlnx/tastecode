@@ -23,6 +23,7 @@ const { resizeItem, knownViewedImagePreview, previewViewedImage, revealPath, wri
   }))
 
 vi.mock('../bridge.js', () => ({
+  isMacOS: () => false,
   canPreviewViewedImages: true,
   knownViewedImagePreview,
   previewViewedImage,
@@ -45,6 +46,10 @@ vi.mock('@tanstack/react-virtual', () => ({
     measurementsCache: [],
     getOffsetForIndex: () => [0],
     scrollToIndex: () => undefined,
+    scrollToOffset: (offset: number) => {
+      const viewport = document.querySelector<HTMLElement>('.thread')
+      if (viewport) viewport.scrollTop = offset
+    },
   }),
 }))
 
@@ -449,6 +454,110 @@ describe('provider activity labels', () => {
     expect(container.querySelector('.aux__out')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Agent activity' }))
     expect(container.querySelector('.aux__out')?.textContent).toBe('provider event detail')
+  })
+})
+
+describe('find in chat', () => {
+  it('reveals each Find match in a finished work section and scrolls the output into view', async () => {
+    const { container } = renderCompleted([
+      turnItem('prompt', 1, { role: 'user', text: 'Check the logs' }),
+      turnItem('note', 2, { role: 'assistant', phase: 'commentary', text: 'Inspecting logs.' }),
+      turnItem('one', 3, { type: 'command', command: 'check-one', text: 'needle-493 first' }),
+      turnItem('two', 4, { type: 'command', command: 'check-two', text: 'needle-493 second' }),
+      turnItem('answer', 5, { role: 'assistant', phase: 'final_answer', text: 'Done.' }),
+    ])
+    const viewport = container.querySelector<HTMLElement>('.thread')!
+    Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 120 })
+    const original = Element.prototype.getBoundingClientRect
+    const geometry = vi
+      .spyOn(Element.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: Element) {
+        if (this === viewport) return new DOMRect(0, 0, 500, 120)
+        const command = this.closest('.aux--command')
+        if (command) {
+          const offset = command.textContent?.includes('check-one') ? 450 : 740
+          return new DOMRect(0, offset - viewport.scrollTop, 450, 20)
+        }
+        return original.call(this)
+      })
+    try {
+      fireEvent.keyDown(window, { key: 'f', ctrlKey: true })
+      const find = await screen.findByRole('textbox', { name: 'Find in thread' })
+      fireEvent.change(find, { target: { value: 'needle-493' } })
+      expect(screen.getByText('1/2')).toBeTruthy()
+      for (const text of ['needle-493 first', 'needle-493 second']) {
+        fireEvent.keyDown(find, { key: 'Enter' })
+        await waitFor(() => {
+          const hits = screen.queryAllByText(text)
+          expect(hits).toHaveLength(1)
+          expect(hits[0]!.closest('[inert], [aria-hidden="true"]')).toBeNull()
+          const box = hits[0]!.getBoundingClientRect()
+          expect(box.top).toBeGreaterThanOrEqual(0)
+          expect(box.bottom).toBeLessThanOrEqual(viewport.clientHeight)
+        })
+        expect(document.activeElement).toBe(find)
+      }
+      expect(screen.getByText('2/2')).toBeTruthy()
+    } finally {
+      geometry.mockRestore()
+    }
+  })
+
+  it('leaves completed work collapsed when Find selects the visible answer', async () => {
+    renderCompleted([
+      turnItem('tool', 1, { type: 'command', command: 'check', text: 'Output' }),
+      turnItem('answer', 2, {
+        role: 'assistant',
+        phase: 'final_answer',
+        text: 'The visible answer.',
+      }),
+    ])
+    const summary = screen.getByRole('button', { name: /Worked for/ })
+    fireEvent.keyDown(window, { key: 'f', ctrlKey: true })
+    const find = await screen.findByRole('textbox', { name: 'Find in thread' })
+    fireEvent.change(find, { target: { value: 'visible answer' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Next match' }))
+    expect(screen.getByText('1/1')).toBeTruthy()
+    expect(summary.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByText('Output')).toBeNull()
+  })
+
+  it('opens from the message field, which usually has focus, and gives its focus back', async () => {
+    render(
+      <>
+        <div className="composer">
+          <textarea aria-label="Message" />
+        </div>
+        <input aria-label="Search settings" />
+        <Thread
+          frameStore={
+            new ThreadFrameStore({
+              ...emptyThread,
+              items: [turnItem('prompt-1', 1, { role: 'user', text: 'Find the needle' })],
+            })
+          }
+          onDecide={() => undefined}
+          onAnswerUserInput={() => undefined}
+        />
+      </>,
+    )
+    const field = screen.getByRole('textbox', { name: 'Message' })
+
+    // Another text field keeps the key.
+    screen.getByRole('textbox', { name: 'Search settings' }).focus()
+    fireEvent.keyDown(document.activeElement!, { key: 'f', metaKey: true })
+    expect(screen.queryByRole('textbox', { name: 'Find in thread' })).toBeNull()
+
+    field.focus()
+    fireEvent.keyDown(field, { key: 'f', metaKey: true })
+    const find = await screen.findByRole('textbox', { name: 'Find in thread' })
+    await waitFor(() => expect(document.activeElement).toBe(find))
+
+    fireEvent.keyDown(find, { key: 'Escape' })
+    await waitFor(() =>
+      expect(screen.queryByRole('textbox', { name: 'Find in thread' })).toBeNull(),
+    )
+    expect(document.activeElement).toBe(field)
   })
 })
 
@@ -959,7 +1068,17 @@ describe('completed activity disclosure', () => {
         status: 'failed',
         text: 'github.search_issues\n{"query":"is:open"}\nrate limited',
       }),
-      turnItem('answer-1', 5, { role: 'assistant', phase: 'final_answer', text: 'Done.' }),
+      // Claude Code's own tool, named like its Read and Glob.
+      turnItem('tool-4', 5, {
+        type: 'tool_call',
+        text: 'Grep\n{"pattern":"focus-ring","path":"apps/web/src"}',
+      }),
+      // A snake_case search tool reads as the verb alone.
+      turnItem('tool-5', 6, {
+        type: 'tool_call',
+        text: 'codebase_search\n{"query":"focus ring"}',
+      }),
+      turnItem('answer-1', 7, { role: 'assistant', phase: 'final_answer', text: 'Done.' }),
     ])
 
     fireEvent.click(screen.getByRole('button', { name: /Worked for/ }))
@@ -971,6 +1090,8 @@ describe('completed activity disclosure', () => {
       "Used cua_repl.js · await page.screenshot({ path: 'home.png' })",
       'Searched the web for “vite hmr css”',
       'Failed github.search_issues · is:open',
+      'Used Grep · apps/web/src',
+      'Searched',
     ])
     expect(container.querySelector('code.activity__tool')?.textContent).toBe('cua_repl.js')
     // Each call keeps its arguments and output behind its own reveal.
@@ -1025,12 +1146,28 @@ describe('completed activity disclosure', () => {
       turnItem('prompt-1', 1, { role: 'user', text: 'Look' }),
       turnItem('command-1', 2, { type: 'command', command: "/bin/zsh -lc 'cat src/motion.js'" }),
       turnItem('command-2', 3, { type: 'command', command: 'bash -c "pnpm test"', exitCode: 1 }),
-      turnItem('answer-1', 4, { role: 'assistant', phase: 'final_answer', text: 'Done.' }),
+      // The joined line quotes POSIX-style, as on Windows: both ways around a quote inside.
+      turnItem('command-3', 4, {
+        type: 'command',
+        command: `/bin/zsh -lc 'rg -n '"'"'focus ring'"'"' src'`,
+      }),
+      turnItem('command-4', 5, {
+        type: 'command',
+        command: `/bin/bash -lc "git commit -m \\"fix: don't drop \\$HOME\\""`,
+      }),
+      turnItem('command-5', 6, {
+        type: 'command',
+        command: `/bin/zsh -lc 'echo '\\''done'\\'''`,
+      }),
+      turnItem('answer-1', 7, { role: 'assistant', phase: 'final_answer', text: 'Done.' }),
     ])
 
     fireEvent.click(screen.getByRole('button', { name: /Worked for/ }))
     expect(screen.getByText('cat src/motion.js')).toBeTruthy()
     expect(screen.getByText('Command failed: pnpm test')).toBeTruthy()
+    expect(screen.getByText("rg -n 'focus ring' src")).toBeTruthy()
+    expect(screen.getByText(`git commit -m "fix: don't drop $HOME"`)).toBeTruthy()
+    expect(screen.getByText("echo 'done'")).toBeTruthy()
   })
 
   it('names a command without the PowerShell that wrapped it on Windows', () => {

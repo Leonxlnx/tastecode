@@ -53,9 +53,9 @@ class FakeResizeObserver {
 }
 
 const effect: AppBackground = {
+  translucent: true,
   mode: 'effect',
   effect: 'halftone',
-  material: 'acrylic',
   image: undefined,
   dim: 50,
   blur: 14,

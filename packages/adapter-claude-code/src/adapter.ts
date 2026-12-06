@@ -1,6 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { readFileSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import type {
   CanUseTool,
@@ -25,15 +24,18 @@ import type {
   SubagentState,
   Thread,
   UserInputQuestion,
+  UserInputRequest,
 } from '@harness/contracts'
 import { JsonRpcValueSchema, killTree, spawnCli } from '@harness/proc'
 import { z } from 'zod'
 import { CLAUDE_ACCOUNT_HOME, withClaudeAccount } from './account-home.js'
+import { withAttachedFilePaths } from './attached-files.js'
 import { CLAUDE_CAPABILITIES, type ClaudeRuntime } from './capabilities.js'
 import { createClaudeCliQuery } from './cli-runtime.js'
 import { mapClaudeCommands, mapClaudeMcpServers } from './inventory.js'
 import { ClaudeMcpRedactor, prepareClaudeMcpServers } from './mcp.js'
 import { activateClaudeMcpServers, createClaudeMcpBootstrap } from './mcp-bootstrap.js'
+import { startClaudeMcpSignIn, type ClaudeMcpOAuthResult } from './mcp-auth.js'
 import {
   ClaudeEventSchema,
   contextTokens,
@@ -58,6 +60,7 @@ import {
 import { mapClaudeRateLimitEvent, type ProviderLimit } from './limits.js'
 import { PERMISSION_MODE } from './permission-mode.js'
 import { ClaudeSubagents } from './subagents.js'
+import { nextCronFire, parseCron, type CronMatch } from './cron.js'
 
 export { CLAUDE_CAPABILITIES } from './capabilities.js'
 
@@ -122,6 +125,99 @@ const TaskUpdateResultSchema = z.object({
     })
     .optional(),
 })
+
+/** A wake-up the agent scheduled holds its process when due within this, never longer. */
+const WAKE_HOLD_MS = 60 * 60_000
+/** A wake-up past its time is waited for this long, then taken as gone. */
+const WAKE_GRACE_MS = 2 * 60_000
+const DAY_MS = 24 * 60 * 60_000
+const WAKE_TOOLS = new Set(['ScheduleWakeup', 'CronCreate', 'CronDelete'])
+const ScheduleWakeupResultSchema = z.object({
+  scheduledFor: z.number().optional(),
+  stopped: z.boolean().optional(),
+})
+const CronCreateInputSchema = z.object({
+  cron: z.string(),
+  recurring: z.boolean().optional(),
+})
+const CronCreateResultSchema = z.object({
+  id: z.string().min(1),
+  recurring: z.boolean().optional(),
+  nextFireAt: z.number().optional(),
+})
+/** A recurring task fires "until deleted or auto-expired after 7 days" (CronCreateInput). */
+const CRON_EXPIRY_MS = 7 * DAY_MS
+
+/** A recurring task's expression, the CLI's offset past each match, and when it expires. */
+type CronRepeat = { matches: CronMatch; offset: number; until: number }
+type WakeChange = { key: string; at: number | undefined; repeat?: CronRepeat }
+const CronDeleteResultSchema = z.object({
+  id: z.string().optional(),
+  endedLoopWakeup: z.boolean().optional(),
+})
+const CronDeleteInputSchema = z.object({ id: z.string() })
+
+/**
+ * What a call did to the session's wake-ups, read from its result: `ScheduleWakeup` sets the
+ * dynamic loop's next one (`scheduledFor`) or ends the loop (`stopped`); `CronCreate` adds a
+ * scheduled task, due at the `nextFireAt` newer CLIs report (SDK 0.3.325 types it, 0.3.296
+ * does not) or else at the next match of its cron expression, and again at each later match
+ * while a recurring one lives; `CronDelete` drops one, and the loop's with it when it says so.
+ * A time of `undefined` is a wake-up gone.
+ */
+function claudeWakeChanges(
+  name: string,
+  input: unknown,
+  result: unknown,
+  now: number,
+): WakeChange[] {
+  const time = (value: number | undefined) =>
+    value !== undefined && Number.isFinite(value) && value > 0 ? value : undefined
+  if (name === 'ScheduleWakeup') {
+    const parsed = ScheduleWakeupResultSchema.safeParse(result)
+    if (!parsed.success) return []
+    if (parsed.data.stopped === true) return [{ key: 'loop', at: undefined }]
+    const at = time(parsed.data.scheduledFor)
+    return at === undefined ? [] : [{ key: 'loop', at }]
+  }
+  if (name === 'CronCreate') {
+    const parsed = CronCreateResultSchema.safeParse(result)
+    if (!parsed.success) return []
+    const key = `cron:${parsed.data.id}`
+    const reported = time(parsed.data.nextFireAt)
+    const cron = CronCreateInputSchema.safeParse(input)
+    const matches = cron.success ? parseCron(cron.data.cron) : undefined
+    // An expression this cannot read leaves only the time the CLI reported, as before.
+    if (!cron.success || !matches) return [{ key, at: reported }]
+    const until = now + CRON_EXPIRY_MS
+    const computed = nextCronFire(matches, now, until)
+    // A reported time includes "the scheduler's per-job offset"; later fires keep it.
+    const offset =
+      reported !== undefined &&
+      computed !== undefined &&
+      reported >= computed &&
+      reported - computed < WAKE_HOLD_MS
+        ? reported - computed
+        : 0
+    const at = reported ?? computed
+    const recurring = parsed.data.recurring ?? cron.data.recurring ?? true
+    return [{ key, at, ...(recurring ? { repeat: { matches, offset, until } } : {}) }]
+  }
+  if (name === 'CronDelete') {
+    const parsed = CronDeleteResultSchema.safeParse(result)
+    const id =
+      (parsed.success ? parsed.data.id : undefined) ||
+      CronDeleteInputSchema.safeParse(input).data?.id
+    if (!id) return []
+    return parsed.success && parsed.data.endedLoopWakeup === true
+      ? [
+          { key: `cron:${id}`, at: undefined },
+          { key: 'loop', at: undefined },
+        ]
+      : [{ key: `cron:${id}`, at: undefined }]
+  }
+  return []
+}
 
 type ClaudeTask = {
   id: string
@@ -346,6 +442,25 @@ export const CLAUDE_MODELS: Model[] = [...CURRENT_CLAUDE_MODELS, ...OLDER_CLAUDE
  */
 const lastDiscoveredClaudeModels = new Map<string, Model[]>()
 
+/**
+ * The latest running total (`total_cost_usd`) per Claude session, for this process. A query
+ * that resumes or forks a session "continues from the total its transcript saved, so the
+ * first result already carries the earlier turns" (sdk.d.ts, SDKResultSuccess). The adapter
+ * goes with its query whenever an idle chat's Claude process is released, so the total a
+ * resumed query counts from lives here.
+ */
+const lastClaudeSessionCosts = new Map<string, number>()
+const CLAUDE_SESSION_COSTS_KEPT = 1_000
+
+function rememberClaudeSessionCost(sessionId: string, total: number): void {
+  lastClaudeSessionCosts.delete(sessionId)
+  lastClaudeSessionCosts.set(sessionId, total)
+  for (const oldest of lastClaudeSessionCosts.keys()) {
+    if (lastClaudeSessionCosts.size <= CLAUDE_SESSION_COSTS_KEPT) break
+    lastClaudeSessionCosts.delete(oldest)
+  }
+}
+
 function claudeModel(
   id: string,
   displayName: string,
@@ -410,12 +525,18 @@ export type ClaudeAdapterEvents = {
   disconnected: []
   /** The session's MCP servers finished starting; a new read shows their final state. */
   mcpChanged: []
+  /** A sign-in to an MCP server this session started ended. */
+  mcpOAuth: [ClaudeMcpOAuthResult]
   /** The session reported a new command list or what its skills are. */
   commandsChanged: []
   /** Whether work the session started still runs in the background changed. */
   backgroundWorkChanged: []
+  /** The process ended before its last reported tasks delivered their results. */
+  backgroundTasksLost: [readonly string[]]
 }
 
+const CLAUDE_MCP_CONTROL_UNSUPPORTED =
+  'This Claude Code version cannot manage MCP servers from TasteCode. Update Claude Code.'
 /** Claude starts MCP servers in the background; this long is a server still worth waiting for. */
 const MCP_SETTLE_MS = 30_000
 const MCP_SETTLE_POLL_MS = 1_000
@@ -497,41 +618,30 @@ const IMAGE_MIME_TYPES = new Map<string, ImageMediaType>([
 ])
 
 /** Build one SDK user message; prompts and file contents never travel on argv. */
-export function claudeUserMessage(
+export async function claudeUserMessage(
   text: string,
   attachments: string[] = [],
   sessionId?: string,
-): SDKUserMessage {
+): Promise<SDKUserMessage> {
   const files = attachments.filter(
     (file) => !IMAGE_MIME_TYPES.has(path.extname(file).toLowerCase()),
   )
-  const prompt = files.length
-    ? `${text}\n\nAttached file paths:\n${files.map((file) => `- ${JSON.stringify(file)}`).join('\n')}`
-    : text
+  const prompt = withAttachedFilePaths(text, files)
 
+  const content: Exclude<SDKUserMessage['message']['content'], string> = [
+    { type: 'text', text: prompt },
+  ]
+  for (const file of attachments) {
+    const mediaType = IMAGE_MIME_TYPES.get(path.extname(file).toLowerCase())
+    if (mediaType)
+      content.push({
+        type: 'image',
+        source: { type: 'base64', media_type: mediaType, data: await readFile(file, 'base64') },
+      })
+  }
   return {
     type: 'user',
-    message: {
-      role: 'user',
-      content: [
-        { type: 'text', text: prompt },
-        ...attachments.flatMap((file) => {
-          const mediaType = IMAGE_MIME_TYPES.get(path.extname(file).toLowerCase())
-          return mediaType
-            ? [
-                {
-                  type: 'image' as const,
-                  source: {
-                    type: 'base64' as const,
-                    media_type: mediaType,
-                    data: readFileSync(file).toString('base64'),
-                  },
-                },
-              ]
-            : []
-        }),
-      ],
-    },
+    message: { role: 'user', content },
     parent_tool_use_id: null,
     uuid: crypto.randomUUID(),
     ...(sessionId ? { session_id: sessionId } : {}),
@@ -577,12 +687,17 @@ type PendingApproval = {
   input: ToolInput
   suggestions: NonNullable<Parameters<CanUseTool>[2]['suggestions']>
   toolUseId: string
+  request: ApprovalRequest
+  /** The sub-agent that asks (`CanUseTool` `agentID`); absent for the main agent. */
+  agentId: string | undefined
 }
 
 type PendingUserInput = {
   finish(result: PermissionResult): void
   input: ToolInput
   toolUseId: string
+  request: UserInputRequest
+  agentId: string | undefined
 }
 
 type StreamBlock = {
@@ -612,12 +727,16 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #bootstrapReady: ReturnType<typeof createClaudeMcpBootstrap> | undefined
   #redactor = new ClaudeMcpRedactor()
   #promptQueue: PromptQueue | undefined
+  #steerPreparation: Promise<void> = Promise.resolve()
+  #interruptCount = 0
   #queryGeneration = 0
   #sessionGeneration = 0
   #configuration: Promise<void> = Promise.resolve()
   #starting: Promise<void> | undefined
   readonly #processes = new Set<ReturnType<ClaudeSpawn>>()
   #activeTurnId: string | undefined
+  /** The latest turn, running or not: a question asked between turns belongs to it. */
+  #lastTurnId: string | undefined
   #interruptRequested = false
   /**
    * Steers sent during the current turn, by uuid, and whether the CLI reported that their run
@@ -646,8 +765,11 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         accepted?: boolean
       }
     | undefined
-  /** The SDK's `total_cost_usd` is a running total for the current query. */
-  #queryCostUsd = 0
+  /**
+   * The SDK's `total_cost_usd` is a running total for the current query. Undefined: a resumed
+   * query whose earlier total is not known, so its first total carries an unknown past.
+   */
+  #queryCostUsd: number | undefined = 0
   /** What the main chain's latest request held in context, or 0 before the first one. */
   #contextTokens = 0
   #disposed = false
@@ -668,7 +790,19 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #mcpPending = false
   readonly #subagents = new ClaudeSubagents((event) => this.emit('event', event))
   /** The process still runs background work that reports by starting a turn of its own. */
-  #backgroundWork = false
+  #backgroundTasks: Array<string | undefined> = []
+  /**
+   * Wake-ups the agent scheduled in this process (`loop`, `cron:<id>`), by epoch ms. Claude
+   * Code keeps them in the process: an in-memory cron "dies when this Claude session ends".
+   */
+  readonly #wakes = new Map<string, number>()
+  /** The recurring ones among them, which are due again after each fire. */
+  readonly #cronRepeats = new Map<string, CronRepeat>()
+  /** A wake-up is due within the hour, so the process holds work. */
+  #wakeHeld = false
+  #wakeTimer: ReturnType<typeof setTimeout> | undefined
+  /** ScheduleWakeup, CronCreate and CronDelete calls awaiting their result, by tool_use id. */
+  readonly #pendingWakeTools = new Map<string, { name: string; input: unknown }>()
   #tasks: ClaudeTask[] = []
   readonly #pendingTaskTools = new Map<string, PendingTaskTool>()
 
@@ -761,6 +895,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       { configDir: this.#configDir, sessionId, cwd: workspacePath },
     )
     if (!copy) throw new Error('Claude Code has no saved conversation to carry on.')
+    // The copy carries the source's total on, as a resumed session does.
+    const carried = lastClaudeSessionCosts.get(source)
+    if (carried !== undefined) rememberClaudeSessionCost(sessionId, carried)
     try {
       await this.#openSession(threadId, sessionId, workspacePath, options, 'fork')
     } catch (error) {
@@ -776,13 +913,22 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     }
   }
 
+  /** Let the owner collect losses from an effort restart before it composes this prompt. */
+  prepareTurn(threadId: string, options: ClaudeTurnOptions): Promise<void> | undefined {
+    if (!('effort' in options) || options.effort === this.#options.effort) return
+    return this.#configure(() => this.#applyTurnOptions(threadId, options))
+  }
+
   async sendTurn(
     threadId: string,
     text: string,
     attachments: string[] = [],
     options: ClaudeTurnOptions = {},
   ): Promise<string> {
-    return this.#configure(async () => this.#sendTurn(threadId, text, attachments, options))
+    const interruptCount = this.#interruptCount
+    return this.#configure(async () =>
+      this.#sendTurn(threadId, text, attachments, options, interruptCount),
+    )
   }
 
   async #sendTurn(
@@ -790,7 +936,19 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     text: string,
     attachments: string[],
     options: ClaudeTurnOptions,
+    interruptCount: number,
   ): Promise<string> {
+    await this.#applyTurnOptions(threadId, options)
+    const queue = this.#requirePromptQueue()
+    const message = await claudeUserMessage(text, attachments, this.#sessionId)
+    this.#assertThread(threadId)
+    if (queue !== this.#promptQueue || interruptCount !== this.#interruptCount)
+      throw new Error('Claude prompt preparation was interrupted')
+    queue.push(message)
+    return this.#startTurn()
+  }
+
+  async #applyTurnOptions(threadId: string, options: ClaudeTurnOptions): Promise<void> {
     this.#assertThread(threadId)
     if (this.#activeTurnId) throw new Error('Claude already has a running turn')
 
@@ -805,14 +963,13 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     }
     this.#assertThread(threadId)
     this.#options = next
-
-    this.#requirePromptQueue().push(claudeUserMessage(text, attachments, this.#sessionId))
-    return this.#startTurn()
   }
 
   #startTurn(): string {
     const turnId = `${this.#threadId}-turn-${crypto.randomUUID()}`
     this.#activeTurnId = turnId
+    this.#steerPreparation = Promise.resolve()
+    this.#lastTurnId = turnId
     this.#interruptRequested = false
     this.#turnSteers.clear()
     this.#steersOutliveRun = false
@@ -827,12 +984,26 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   async steer(threadId: string, text: string, attachments: string[] = []): Promise<void> {
     this.#assertThread(threadId)
     if (!this.#activeTurnId) throw new Error('there is no running Claude turn to steer')
-    const message = claudeUserMessage(text, attachments, this.#sessionId)
-    this.#requirePromptQueue().push({ ...message, priority: 'now' })
-    this.#turnSteers.set(message.uuid!, false)
+    const queue = this.#requirePromptQueue()
+    const turnId = this.#activeTurnId
+    const interruptCount = this.#interruptCount
+    const prepare = this.#steerPreparation.then(async () => {
+      const current = () =>
+        queue === this.#promptQueue &&
+        turnId === this.#activeTurnId &&
+        interruptCount === this.#interruptCount
+      if (!current()) throw new Error('there is no running Claude turn to steer')
+      const message = await claudeUserMessage(text, attachments, this.#sessionId)
+      if (!current()) throw new Error('there is no running Claude turn to steer')
+      queue.push({ ...message, priority: 'now' })
+      this.#turnSteers.set(message.uuid!, false)
+    })
+    this.#steerPreparation = prepare.catch(() => {})
+    return prepare
   }
 
   async interrupt(): Promise<void> {
+    this.#interruptCount++
     const turnId = this.#activeTurnId
     if (!turnId || !this.#query) return
     const query = this.#query
@@ -953,7 +1124,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       this.#log(`Could not close Claude: ${error instanceof Error ? error.message : String(error)}`)
     }
     this.#subagents.endSession()
-    this.#setBackgroundWork(false)
+    this.#endBackgroundWork()
     this.#settlePending('Claude turn was stopped.')
     this.emit('disconnected')
   }
@@ -1128,6 +1299,58 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     }
   }
 
+  /**
+   * Signs in to one of this session's MCP servers the way Claude's own `/mcp`
+   * does. This process waits for the browser's redirect, and `mcpOAuth`
+   * reports the end; the session then holds the new connection.
+   */
+  async startMcpOAuth(
+    serverId: string,
+    threadId: string,
+  ): Promise<{ loginId: string; authUrl: string }> {
+    const { query, redactor } = await this.#liveQuery(threadId)
+    const generation = this.#queryGeneration
+    const signIn = await startClaudeMcpSignIn(query, serverId, {
+      redact: (text) => redactor.redact(text),
+      isLive: () =>
+        !this.#disposed && this.#query === query && generation === this.#queryGeneration,
+      onComplete: (result) => {
+        this.emit('mcpOAuth', result)
+        this.emit('mcpChanged')
+      },
+    })
+    return { loginId: signIn.loginId, authUrl: signIn.authUrl }
+  }
+
+  /** Clears the server's stored sign-in; Claude drops this session's connection to it too. */
+  async signOutMcpServer(serverId: string, threadId: string): Promise<void> {
+    const { query, redactor } = await this.#liveQuery(threadId)
+    if (!query.mcpClearAuth) throw new Error(CLAUDE_MCP_CONTROL_UNSUPPORTED)
+    try {
+      await query.mcpClearAuth(serverId)
+    } catch (error) {
+      throw new Error(redactor.redact(error instanceof Error ? error.message : String(error)))
+    }
+    this.emit('mcpChanged')
+  }
+
+  /**
+   * Connects to the server again, with whatever sign-in is stored now. Claude
+   * refuses a server that waits for a sign-in ("Server status: needs-auth",
+   * claude 2.1.336) and its status list already says so, so that is no error.
+   */
+  async reconnectMcpServer(serverId: string, threadId: string): Promise<void> {
+    const { query, redactor } = await this.#liveQuery(threadId)
+    if (!query.reconnectMcpServer) throw new Error(CLAUDE_MCP_CONTROL_UNSUPPORTED)
+    try {
+      await query.reconnectMcpServer(serverId)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (!/^Server status: needs-auth\b/.test(message)) throw new Error(redactor.redact(message))
+    }
+    this.emit('mcpChanged')
+  }
+
   /** Some servers were still starting at the last read, and `mcpChanged` follows. */
   isMcpLoading(): boolean {
     return this.#mcpPending && this.#mcpSettling !== undefined
@@ -1139,13 +1362,97 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
    * now would lose both; `backgroundWorkChanged` follows each change.
    */
   hasBackgroundWork(): boolean {
-    return this.#backgroundWork
+    return this.#backgroundTasks.length > 0 || this.#wakeHeld
   }
 
-  #setBackgroundWork(running: boolean): void {
-    if (this.#backgroundWork === running) return
-    this.#backgroundWork = running
-    this.emit('backgroundWorkChanged')
+  /** The process ended, and with it its background work and the wake-ups it scheduled. */
+  #endBackgroundWork(): void {
+    const lost = this.#backgroundTasks.filter((label) => label !== undefined)
+    this.#changeBackgroundWork(() => {
+      this.#backgroundTasks = []
+      this.#wakes.clear()
+      this.#cronRepeats.clear()
+      clearTimeout(this.#wakeTimer)
+      this.#wakeTimer = undefined
+      this.#wakeHeld = false
+    })
+    if (lost.length) this.emit('backgroundTasksLost', lost)
+  }
+
+  #changeBackgroundWork(change: () => void): void {
+    const before = this.hasBackgroundWork()
+    change()
+    if (this.hasBackgroundWork() !== before) this.emit('backgroundWorkChanged')
+  }
+
+  /**
+   * A wake-up due within the hour holds the process, as Sable does: ending it would end the
+   * loop without a word. One timer moves the hold: it starts once the next wake-up is that
+   * near and ends WAKE_GRACE_MS past its time, unless the run it started scheduled another.
+   */
+  #holdForWakes(): void {
+    clearTimeout(this.#wakeTimer)
+    this.#wakeTimer = undefined
+    const now = Date.now()
+    let next: number | undefined
+    for (const [key, at] of this.#wakes) {
+      let due: number | undefined = at
+      if (at + WAKE_GRACE_MS <= now) {
+        // Past: a recurring task is due again at its next match, until it expires.
+        const repeat = this.#cronRepeats.get(key)
+        due = repeat
+          ? nextCronFire(
+              repeat.matches,
+              Math.max(at, now - WAKE_GRACE_MS),
+              repeat.until,
+              repeat.offset,
+            )
+          : undefined
+        if (due === undefined) {
+          this.#wakes.delete(key)
+          this.#cronRepeats.delete(key)
+          continue
+        }
+        this.#wakes.set(key, due)
+      }
+      next = Math.min(next ?? due, due)
+    }
+    const held = next !== undefined && next - now <= WAKE_HOLD_MS
+    if (next !== undefined) {
+      const changeAt = held ? next + WAKE_GRACE_MS : next - WAKE_HOLD_MS
+      // A one-shot task can be months away, past what a timer can wait: look again daily.
+      this.#wakeTimer = setTimeout(() => this.#holdForWakes(), Math.min(changeAt - now, DAY_MS))
+      this.#wakeTimer.unref?.()
+    }
+    this.#changeBackgroundWork(() => {
+      this.#wakeHeld = held
+    })
+  }
+
+  #applyWakeResult(event: ClaudeEvent): void {
+    if (this.#pendingWakeTools.size === 0) return
+    const results = (event.message?.content ?? []).filter((block) => block.type === 'tool_result')
+    const block = results.length === 1 ? results[0] : undefined
+    const call = block?.tool_use_id ? this.#pendingWakeTools.get(block.tool_use_id) : undefined
+    if (!block?.tool_use_id || !call) return
+    this.#pendingWakeTools.delete(block.tool_use_id)
+    if (block.is_error) return
+    const changes = claudeWakeChanges(call.name, call.input, event.tool_use_result, Date.now())
+    if (changes.length === 0) return
+    for (const { key, at, repeat } of changes) {
+      this.#wakes.delete(key)
+      this.#cronRepeats.delete(key)
+      if (at === undefined) continue
+      this.#wakes.set(key, at)
+      if (repeat) this.#cronRepeats.set(key, repeat)
+    }
+    // A chat that schedules many keeps the newest few.
+    for (const key of this.#wakes.keys()) {
+      if (this.#wakes.size <= 32) break
+      this.#wakes.delete(key)
+      this.#cronRepeats.delete(key)
+    }
+    this.#holdForWakes()
   }
 
   /** Commands and skills this session runs when a message starts with `/name`. */
@@ -1202,7 +1509,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#query = undefined
     this.#completeStreamingItems('failed', 'interrupted')
     this.#subagents.endSession()
-    this.#setBackgroundWork(false)
+    this.#endBackgroundWork()
     this.#activeTurnId = undefined
     this.#clearStreamingState()
     this.#options = {}
@@ -1230,6 +1537,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#disposed = false
     this.#sessionGeneration += 1
     this.#threadId = threadId
+    this.#lastTurnId = undefined
     this.#sessionId = sessionId
     this.#resumeOnRestart = resume !== false
     this.#workspacePath = workspacePath
@@ -1330,7 +1638,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
           const generation = ++this.#queryGeneration
           this.#promptQueue = promptQueue
           this.#query = query
-          this.#queryCostUsd = 0
+          this.#queryCostUsd = resume ? lastClaudeSessionCosts.get(resume) : 0
           void this.#consume(query, generation)
           await query.initializationResult()
           if (bootstrap) {
@@ -1457,10 +1765,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#query?.close()
     this.#promptQueue = undefined
     this.#query = undefined
+    // A background agent's open requests end with the closed process.
+    this.#settlePending('Claude session disconnected.')
     this.#clearStreamingState()
-    // Background agents run inside the closed process.
+    // Background agents and scheduled wake-ups run inside the closed process.
     this.#subagents.endSession()
-    this.#setBackgroundWork(false)
+    this.#endBackgroundWork()
     try {
       // An unused session has no transcript yet, so it must keep --session-id.
       await this.#startQuery(this.#resumeOnRestart ? this.#sessionId : undefined, options)
@@ -1504,7 +1814,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         this.#promptQueue?.close()
         this.#promptQueue = undefined
         this.#subagents.endSession()
-        this.#setBackgroundWork(false)
+        this.#endBackgroundWork()
         this.#settlePending('Claude session disconnected.')
         if (!this.#disposed) this.emit('disconnected')
       }
@@ -1563,6 +1873,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
           : event
       this.#emitDomainEvents(toDomainEvents(filtered, turnId, this.#toolCalls))
       noteClaudeTaskTools(this.#pendingTaskTools, event)
+      for (const block of event.message?.content ?? []) {
+        if (block.type === 'tool_use' && block.id && block.name && WAKE_TOOLS.has(block.name))
+          this.#pendingWakeTools.set(block.id, { name: block.name, input: block.input })
+      }
       this.#emitTodoPlan(event)
       return
     }
@@ -1580,6 +1894,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       }
       this.#emitDomainEvents(toDomainEvents(parsed.data, this.#activeTurnId, this.#toolCalls))
       this.#applyTaskResult(parsed.data)
+      this.#applyWakeResult(parsed.data)
       return
     }
 
@@ -1591,9 +1906,14 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       this.#resumeOnRestart = true
       // Usage tokens are per turn, but the cost is the query's running total: report only
       // this turn's share so the store can sum turns. A drop means the SDK started over.
+      // A zeroed total (a crash or startup error) says nothing about the running total.
       const total = message.total_cost_usd
-      const costUsd = total < this.#queryCostUsd ? total : total - this.#queryCostUsd
-      this.#queryCostUsd = total
+      const base = this.#queryCostUsd
+      const costUsd = !(total > 0) || base === undefined ? 0 : total < base ? total : total - base
+      if (total > 0) {
+        this.#queryCostUsd = total
+        if (this.#sessionId) rememberClaudeSessionCost(this.#sessionId, total)
+      }
       const usage = toUsage(message.usage, costUsd)
       if (usage) {
         this.emit('event', {
@@ -1645,7 +1965,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         this.#activeTurnId = undefined
       }
       this.#interruptRequested = false
-      this.#settlePending('Claude turn ended before the request was answered.')
+      // A background agent runs on after the turn that started it, and so do its requests.
+      this.#settlePending('Claude turn ended before the request was answered.', 'main')
+      this.#reannounceAgentRequests(status)
       this.#clearStreamingState()
       return
     }
@@ -1681,9 +2003,22 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       // nothing when a process starts (SDKBackgroundTasksChangedMessage, sent by claude
       // 2.1.296). When one ends, the CLI reports it in a turn of its own, prompted by a
       // <task-notification>. Ambient tasks are housekeeping and never activity.
-      this.#setBackgroundWork(
-        Array.isArray(message.tasks) && message.tasks.some((task) => task.ambient !== true),
-      )
+      this.#changeBackgroundWork(() => {
+        this.#backgroundTasks = Array.isArray(message.tasks)
+          ? message.tasks
+              .filter((task) => task && typeof task === 'object' && task.ambient !== true)
+              .map((task) => {
+                const description =
+                  typeof task.description === 'string' ? task.description : undefined
+                const id = typeof task.task_id === 'string' ? task.task_id : undefined
+                // An unnamed task still holds the runtime, but gives the next agent no label.
+                if (description === undefined && id === undefined) return undefined
+                return this.#redactor.redact(
+                  description?.trim() || id?.trim() || 'a background task',
+                )
+              })
+          : []
+      })
       return
     }
 
@@ -1740,6 +2075,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#clearStopDeadline()
     this.emit('event', { type: 'turn.completed', turnId, status })
     this.#activeTurnId = undefined
+    this.#reannounceAgentRequests(status)
   }
 
   #onStreamEvent(message: Extract<SDKMessage, { type: 'stream_event' }>): void {
@@ -1885,14 +2221,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     if ((this.#options.approval ?? 'ask') === 'full') {
       return { behavior: 'allow', updatedInput: parsedInput, toolUseID: options.toolUseID }
     }
-    if (!this.#activeTurnId) {
-      return {
-        behavior: 'deny',
-        message: 'Claude turn is no longer active.',
-        toolUseID: options.toolUseID,
-      }
-    }
-
+    // No turn needs to run: a background agent asks after the turn that started it ended.
     const id = crypto.randomUUID()
     const request = approvalRequest(id, toolName, parsedInput, options)
     return new Promise<PermissionResult>((resolve) => {
@@ -1917,6 +2246,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         input: parsedInput,
         suggestions: options.suggestions ?? [],
         toolUseId: options.toolUseID,
+        request,
+        agentId: options.agentID,
       })
       options.signal.addEventListener('abort', onAbort, { once: true })
       this.emit('event', { type: 'approval.requested', request })
@@ -1927,7 +2258,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     input: ToolInput,
     options: Parameters<CanUseTool>[2],
   ): Promise<PermissionResult> {
-    if (!this.#activeTurnId) {
+    // Asked between turns, by a background agent, it belongs to the turn that started the agent.
+    const turnId = this.#activeTurnId ?? this.#lastTurnId
+    if (!turnId) {
       return Promise.resolve({
         behavior: 'deny',
         message: 'Claude turn is no longer active.',
@@ -1943,6 +2276,13 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       })
     }
     const id = crypto.randomUUID()
+    const request: UserInputRequest = {
+      id,
+      turnId,
+      questions,
+      autoResolutionMs: null,
+      createdAt: Date.now(),
+    }
     return new Promise<PermissionResult>((resolve) => {
       let finished = false
       const finish = (result: PermissionResult) => {
@@ -1960,23 +2300,22 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
           toolUseID: options.toolUseID,
           decisionClassification: 'user_reject',
         })
-      this.#pendingUserInputs.set(id, { finish, input, toolUseId: options.toolUseID })
-      options.signal.addEventListener('abort', onAbort, { once: true })
-      this.emit('event', {
-        type: 'user_input.requested',
-        request: {
-          id,
-          turnId: this.#activeTurnId!,
-          questions,
-          autoResolutionMs: null,
-          createdAt: Date.now(),
-        },
+      this.#pendingUserInputs.set(id, {
+        finish,
+        input,
+        toolUseId: options.toolUseID,
+        request,
+        agentId: options.agentID,
       })
+      options.signal.addEventListener('abort', onAbort, { once: true })
+      this.emit('event', { type: 'user_input.requested', request })
     })
   }
 
-  #settlePending(message: string): void {
+  /** `main`: only the main agent's requests; a sub-agent's outlive the turn that started it. */
+  #settlePending(message: string, scope: 'all' | 'main' = 'all'): void {
     for (const pending of this.#pendingApprovals.values()) {
+      if (scope === 'main' && pending.agentId !== undefined) continue
       pending.finish({
         behavior: 'deny',
         message,
@@ -1985,12 +2324,35 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       })
     }
     for (const pending of this.#pendingUserInputs.values()) {
+      if (scope === 'main' && pending.agentId !== undefined) continue
       pending.finish({
         behavior: 'deny',
         message,
         toolUseID: pending.toolUseId,
         decisionClassification: 'user_reject',
       })
+    }
+  }
+
+  /**
+   * Clients drop a chat's open requests when a turn ends (approvals) or fails (both), and a
+   * Stop settles them for the user; a sub-agent's request stays open, so it is closed and
+   * asked again under the same id. A pair, because a client appends a repeated request.
+   * Questions survive a completed turn in every client, and asking again would rebuild the
+   * card and lose what the user picked or typed, so they are sent again only after a failed
+   * or stopped one.
+   */
+  #reannounceAgentRequests(status: 'completed' | 'failed' | 'interrupted'): void {
+    for (const [id, pending] of this.#pendingApprovals) {
+      if (pending.agentId === undefined) continue
+      this.emit('event', { type: 'approval.resolved', id })
+      this.emit('event', { type: 'approval.requested', request: pending.request })
+    }
+    if (status === 'completed') return
+    for (const [id, pending] of this.#pendingUserInputs) {
+      if (pending.agentId === undefined) continue
+      this.emit('event', { type: 'user_input.resolved', id })
+      this.emit('event', { type: 'user_input.requested', request: pending.request })
     }
   }
 
@@ -2022,6 +2384,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#toolCalls.clear()
     this.#streamedMessageIds.clear()
     this.#pendingTaskTools.clear()
+    this.#pendingWakeTools.clear()
   }
 
   #completeStreamingItems(status: 'completed' | 'failed', ended: SubagentState = status): void {

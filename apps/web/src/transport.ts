@@ -90,6 +90,19 @@ function asError(value: unknown): Error {
   return value instanceof Error ? value : new Error('The server returned invalid data.')
 }
 
+function closeRejectionError(event?: { code?: number; reason?: string }): Error | undefined {
+  if (event?.code !== 1008) return undefined
+  if (event.reason === 'Origin not allowed') {
+    return new Error(
+      'The server rejected this page origin. Open the app at http://127.0.0.1:5183 instead of localhost.',
+    )
+  }
+  if (event.reason === 'Access denied') {
+    return new Error('The server denied access to this connection.')
+  }
+  return undefined
+}
+
 /**
  * Client side of the wire protocol.
  *
@@ -110,6 +123,11 @@ export interface Transport {
   onMissingServer?(listener: (reason: MissingServer | undefined) => void): () => void
   on<C extends ChannelName>(channel: C, listener: (data: DataOf<C>) => void): () => void
   request<M extends MethodName>(method: M, params: ParamsOf<M>): Promise<ResultOf<M>>
+  /**
+   * Runs right before a request settles. An owner that holds pushed state back
+   * for a frame draws it here, so an answer never overtakes the pushes sent before it.
+   */
+  beforeAnswer?(listener: () => void): () => void
 }
 
 type Pending = {
@@ -163,6 +181,13 @@ export const REFUSED_SERVER_RETRY_MS = 5_000
  */
 export type MissingServer = 'other-app' | 'gone'
 
+/**
+ * The longest a desktop window waits for the server its app started to listen
+ * before it dials anyway. The desktop answers when the server listens or a
+ * start attempt ends; this only bounds an answer that never comes.
+ */
+export const OWN_SERVER_LISTEN_WAIT_MS = 5_000
+
 /** The server may have accepted a transmitted mutation before its reply was lost. */
 export class IndeterminateRequestError extends Error {
   override name = 'IndeterminateRequestError'
@@ -173,6 +198,8 @@ class WebSocketTransport implements Transport {
   /** Set when the desktop started this window's server; no other server is used. */
   #ownProtocol: string | undefined
   #missingServer: MissingServer | undefined
+  /** Until it settles the first socket is not dialed; see connect(). */
+  #serverListening: Promise<unknown> | undefined
   #missingServerListeners = new Set<(reason: MissingServer | undefined) => void>()
   #socket: WebSocket | undefined
   #pending = new Map<string, Pending>()
@@ -201,11 +228,20 @@ class WebSocketTransport implements Transport {
 
   #stateListeners = new Set<(s: ConnectionState) => void>()
   #sequenceGapListeners = new Set<(expected: number, received: number) => void>()
+  #answerListeners = new Set<() => void>()
   #channelListeners = new Map<string, Set<(data: unknown) => void>>()
 
-  constructor(url: string, options: { ownServerToken?: string | undefined } = {}) {
+  constructor(
+    url: string,
+    options: {
+      ownServerToken?: string | undefined
+      /** Settles once the server the desktop started for this window listens. */
+      serverListening?: Promise<unknown> | undefined
+    } = {},
+  ) {
     this.#url = url
     this.#ownProtocol = options.ownServerToken ? `tastecode.${options.ownServerToken}` : undefined
+    this.#serverListening = options.serverListening
   }
 
   onMissingServer(listener: (reason: MissingServer | undefined) => void): () => void {
@@ -253,7 +289,24 @@ class WebSocketTransport implements Transport {
     // paint. Fetch the full protocol validators then instead of making their
     // schemas and Zod block evaluation of the launch bundle.
     this.#loadValidation()
-    this.#open('connecting')
+    const listening = this.#serverListening
+    if (!listening) {
+      this.#open('connecting')
+      return
+    }
+    // On Windows Chromium holds a socket dialed before anything listens for
+    // ~0.5 s before it retries, which used to delay every desktop start. The
+    // open waits in the reconnect timer's slot, so close() and another
+    // connect() cancel it like a scheduled reconnect; later opens never wait.
+    this.#setState('connecting')
+    const open = () => {
+      if (this.#reconnectTimer !== timer) return
+      this.#serverListening = undefined
+      this.#open('connecting')
+    }
+    const timer = setTimeout(open, OWN_SERVER_LISTEN_WAIT_MS)
+    this.#reconnectTimer = timer
+    void listening.then(open, open)
   }
 
   close(): void {
@@ -339,6 +392,21 @@ class WebSocketTransport implements Transport {
     return () => this.#sequenceGapListeners.delete(listener)
   }
 
+  beforeAnswer(listener: () => void): () => void {
+    this.#answerListeners.add(listener)
+    return () => this.#answerListeners.delete(listener)
+  }
+
+  #announceAnswer(): void {
+    for (const listener of this.#answerListeners) {
+      try {
+        listener()
+      } catch (error) {
+        console.error('[transport] answer listener failed', error)
+      }
+    }
+  }
+
   on<C extends ChannelName>(channel: C, listener: (data: DataOf<C>) => void): () => void {
     let set = this.#channelListeners.get(channel)
     if (!set) {
@@ -362,10 +430,12 @@ class WebSocketTransport implements Transport {
       const finish = (result: ResultOf<M>) => {
         if (!this.#pending.has(id)) return
         this.#removePending(id)
+        this.#announceAnswer()
         resolve(result)
       }
       const fail = (error: Error) => {
         this.#removePending(id)
+        this.#announceAnswer()
         reject(error)
       }
       this.#pending.set(id, {
@@ -376,6 +446,7 @@ class WebSocketTransport implements Transport {
           const message = sent
             ? 'The server did not reply. The operation may have completed; refresh before trying again.'
             : 'The request expired before it could be sent. Try again when connected.'
+          this.#announceAnswer()
           reject(sent ? new IndeterminateRequestError(message) : new Error(message))
           if (sent && !this.#closedByUs) this.#restartSocket()
         }, TRANSPORT_LIMITS.requestTimeoutMs),
@@ -528,7 +599,7 @@ class WebSocketTransport implements Transport {
       this.#receive(String(event.data), socket)
     }
 
-    socket.onclose = () => {
+    socket.onclose = (event) => {
       if (this.#socket !== socket) return
       this.#clearConnectTimer()
       // Calls already transmitted on this socket can never be answered — the
@@ -536,7 +607,7 @@ class WebSocketTransport implements Transport {
       // a session got stuck at "starting" forever. Requests still queued
       // survive and flush on reconnect.
       this.#socket = undefined
-      this.#rejectInFlight()
+      this.#rejectInFlight(closeRejectionError(event))
       if (this.#closedByUs) return
       if (!opened && this.#ownServerGone()) return
       this.#scheduleReconnect()
@@ -568,14 +639,14 @@ class WebSocketTransport implements Transport {
     this.#scheduleReconnect(immediate)
   }
 
-  #rejectInFlight(): void {
+  #rejectInFlight(error?: Error): void {
     this.#cancelCaptures()
     this.#validationQueue = []
     this.#validationBytes = 0
     for (const id of this.#inFlight) {
       const call = this.#pending.get(id)
       if (call) {
-        call.reject(new IndeterminateRequestError('Connection to the server was lost.'))
+        call.reject(error ?? new IndeterminateRequestError('Connection to the server was lost.'))
       }
     }
     this.#inFlight.clear()

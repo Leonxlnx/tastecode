@@ -145,6 +145,51 @@ describe('model catalog cache', () => {
     expect(parseModelCatalogCache(JSON.stringify(cached))).toBeUndefined()
   })
 
+  it('keeps whether a model takes images', () => {
+    const declared = choicesFor(
+      { provider: 'opencode', sourceName: 'OpenCode', mark: 'opencode' },
+      [
+        { ...model, id: 'deepseek/deepseek-chat', images: false },
+        { ...model, id: 'openai/gpt-5.6-sol', isDefault: false, images: true },
+        { ...model, id: 'local/unknown', isDefault: false },
+      ],
+    )
+    expect(parseModelCatalogCache(serializeModelCatalogCache(declared))?.models).toEqual(declared)
+
+    const cached = JSON.parse(serializeModelCatalogCache([declared[0]!])!) as {
+      models: Array<{ model: Record<string, unknown> }>
+    }
+    cached.models[0]!.model['images'] = 'no'
+    expect(parseModelCatalogCache(JSON.stringify(cached))).toBeUndefined()
+  })
+
+  it('keeps which ACP source is a user harness rather than a stock agent', () => {
+    const harness = choicesFor(
+      {
+        provider: 'acp',
+        sourceName: 'Design replay',
+        mark: 'acp',
+        agent: { id: 'design-replay', name: 'Design replay' },
+        harness: true,
+      },
+      [model],
+    )
+    const stock = choicesFor(
+      {
+        provider: 'acp',
+        sourceName: 'Devin',
+        mark: 'devin',
+        agent: { id: 'devin', name: 'Devin' },
+      },
+      [model],
+    )
+    const parsed = parseModelCatalogCache(serializeModelCatalogCache([...harness, ...stock]))
+    expect(parsed?.models.map((choice) => [choice.agent?.id, choice.harness])).toEqual([
+      ['design-replay', true],
+      ['devin', undefined],
+    ])
+  })
+
   it('keeps the lineage and curation an adapter declared', () => {
     const declared = choicesFor(
       { provider: 'opencode', sourceName: 'OpenCode', mark: 'opencode' },

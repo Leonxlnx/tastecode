@@ -1,5 +1,13 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { IPty } from 'node-pty'
@@ -13,6 +21,63 @@ import {
 } from './terminal.js'
 
 describe('TerminalManager', () => {
+  it.each(['owner', 'project:/workspace'])(
+    'closes the lost workspace open for %s without spawning or touching another owner',
+    async (owner) => {
+      const kill = vi.fn()
+      const shells: ReturnType<typeof controlledPty>[] = []
+      const manager = new TerminalManager(
+        { onOutput: () => {}, onExit: () => {} },
+        {
+          spawnPty: () => {
+            const shell = controlledPty({
+              kill: () => {
+                kill()
+                shell.emitExit(0)
+              },
+            })
+            shells.push(shell)
+            return shell
+          },
+          processes: { inspect: () => [], list: async () => [], signal: vi.fn() },
+        },
+      )
+      const address = 'workspace:' + JSON.stringify([owner, 'tab'])
+      const lost = manager.open(owner, process.cwd(), 80, 24, 'tab')
+      const otherOwner = manager.open('other', process.cwd(), 80, 24, 'tab')
+      const otherTab = manager.open(owner, process.cwd(), 80, 24, 'other')
+      try {
+        await manager.close(address)
+        await manager.close(address)
+        expect(kill).toHaveBeenCalledTimes(1)
+        expect(manager.status(lost).status).toBe('exited')
+        expect(manager.status(otherOwner).status).toBe('running')
+        expect(manager.status(otherTab).status).toBe('running')
+        expect(shells).toHaveLength(3)
+      } finally {
+        for (const shell of shells) shell.emitExit(0)
+      }
+    },
+  )
+
+  it('joins a workspace key close until the original PTY exits', async () => {
+    const kill = vi.fn()
+    const shell = controlledPty({ kill })
+    const manager = new TerminalManager(
+      { onOutput: () => {}, onExit: () => {} },
+      {
+        spawnPty: () => shell,
+        processes: { inspect: () => [], list: async () => [], signal: vi.fn() },
+      },
+    )
+    manager.open('owner', process.cwd(), 80, 24, 'tab')
+    const closing = manager.close('workspace:["owner","tab"]')
+    expect(manager.close('workspace:["owner","tab"]')).toBe(closing)
+    expect(kill).toHaveBeenCalledTimes(1)
+    shell.emitExit(0)
+    await closing
+  })
+
   it('retains bounded output and exit state for a reconnect without relaunching', () => {
     const pty = controlledPty()
     const spawn = vi.fn(() => pty)
@@ -904,6 +969,42 @@ describe('TerminalManager', () => {
       removeTemporaryDirectory(cwd)
     }
   }, 15_000)
+
+  it.runIf(process.platform === 'win32')(
+    'runs a CLI from a quoted path with spaces, the form a chosen executable path takes',
+    async () => {
+      const cwd = mkdtempSync(path.join(os.tmpdir(), 'harness-terminal-quoted-'))
+      let output = ''
+      let finished: (exitCode: number | null) => void = () => {}
+      const exited = new Promise<number | null>((resolve) => {
+        finished = resolve
+      })
+      const manager = new TerminalManager({
+        onOutput: (_terminalId, data) => (output += data),
+        onExit: (_terminalId, exitCode) => finished(exitCode),
+      })
+      // A copy of node.exe in a folder with a space stands for C:\Program Files\….
+      const folder = path.join(cwd, 'with space')
+      mkdirSync(folder)
+      const executable = path.join(folder, 'tool.exe')
+      copyFileSync(process.execPath, executable)
+      try {
+        manager.run(
+          'login:probe',
+          `"${executable}" -e "console.log('quoted-path-ran')"`,
+          cwd,
+          80,
+          24,
+        )
+        await expect(within(exited)).resolves.toBe(0)
+        expect(output).toContain('quoted-path-ran')
+      } finally {
+        await manager.closeAll()
+        removeTemporaryDirectory(cwd)
+      }
+    },
+    30_000,
+  )
 
   it('closes the PTY when its session closes', async () => {
     const cwd = mkdtempSync(path.join(os.tmpdir(), 'harness-terminal-close-'))

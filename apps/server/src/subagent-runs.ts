@@ -1,5 +1,6 @@
 import { ProviderIdSchema, SubagentSchema } from '@harness/contracts'
 import type { Item, ProviderId, Subagent } from '@harness/contracts'
+import { sliceCodeUnits } from './slice-code-units.js'
 import type { DatabaseSync, StatementSync } from './sqlite.js'
 
 /** The task as the row's tool call shows it, sent with every update. */
@@ -55,6 +56,13 @@ export type StoredSubagentRun = {
   followUp?: string
 }
 
+type SessionReportDetails = {
+  error?: string
+  changedPaths?: string[]
+  /** A stopped start acquired its child id after the final row was published. */
+  threadId?: string
+}
+
 type RunRow = {
   item_id: string
   parent_thread_id: string
@@ -96,10 +104,17 @@ CREATE TABLE IF NOT EXISTS subagent_runs (
   follow_up        TEXT,
   UNIQUE (parent_thread_id, short_id)
 );
-CREATE INDEX IF NOT EXISTS subagent_runs_by_parent
-  ON subagent_runs (parent_thread_id, created_at);
-CREATE INDEX IF NOT EXISTS subagent_runs_by_thread
-  ON subagent_runs (thread_id) WHERE thread_id IS NOT NULL;
+CREATE TEMP TABLE IF NOT EXISTS subagent_session_reports (
+  item_id TEXT PRIMARY KEY, details TEXT NOT NULL
+);
+CREATE TEMP TRIGGER IF NOT EXISTS remove_subagent_session_report
+AFTER DELETE ON main.subagent_runs BEGIN
+  DELETE FROM subagent_session_reports WHERE item_id = OLD.item_id;
+END;
+CREATE TEMP TRIGGER IF NOT EXISTS reopen_subagent_session_report
+AFTER UPDATE OF state ON main.subagent_runs WHEN NEW.state = 'running' BEGIN
+  DELETE FROM subagent_session_reports WHERE item_id = NEW.item_id;
+END;
 `
 
 const STATES = new Set<string>([
@@ -160,6 +175,26 @@ export class SubagentRunTable {
       run.deliveredAt ?? null,
       run.followUp ?? null,
     )
+  }
+
+  /** Session-only report fields previously held by the running broker. */
+  saveReportDetails(itemId: string, details: SessionReportDetails): void {
+    this.#db
+      .prepare(
+        'INSERT OR REPLACE INTO subagent_session_reports (item_id, details) SELECT item_id, ? FROM subagent_runs WHERE item_id = ?',
+      )
+      .run(JSON.stringify(details), itemId)
+  }
+
+  reportDetails(itemId: string): SessionReportDetails | undefined {
+    const row = this.#db
+      .prepare('SELECT details FROM subagent_session_reports WHERE item_id = ?')
+      .get(itemId) as { details: string } | undefined
+    return row && (JSON.parse(row.details) as SessionReportDetails)
+  }
+
+  clearSessionReports(): void {
+    this.#db.exec('DELETE FROM subagent_session_reports')
   }
 
   /** Changes the fields given; the others keep their values. */
@@ -276,8 +311,11 @@ export function shorten(text: string, limit: number): string {
   if (text.length <= limit) return text
   const marker = '\n\n[… shortened by TasteCode …]\n\n'
   const keep = limit - marker.length
-  const head = Math.ceil(keep / 2)
-  return `${text.slice(0, head)}${marker}${text.slice(text.length - (keep - head))}`
+  const head = sliceCodeUnits(text, Math.ceil(keep / 2))
+  let tail = text.slice(text.length - (keep - head.length))
+  // Neither cut may split an emoji: the tail must not start on a low surrogate.
+  if (/^[\uDC00-\uDFFF]/.test(tail)) tail = tail.slice(1)
+  return `${head}${marker}${tail}`
 }
 
 function toRun(row: RunRow): StoredSubagentRun | undefined {

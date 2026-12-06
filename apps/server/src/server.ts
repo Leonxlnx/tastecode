@@ -1,3 +1,5 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import os from 'node:os'
 import path from 'node:path'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { isIPv4 } from 'node:net'
@@ -41,6 +43,8 @@ import { DEFAULT_PORT } from './server-config.js'
 import { Store } from './store.js'
 import { createProjectListProjector, type ProjectListState } from './project-list.js'
 import { browseFolders } from './project-browser.js'
+import { createChatFolder, isChatFolder, repositoryCandidates } from './chat-folder.js'
+import { chatFoldersRoot } from './product-paths.js'
 import {
   DEFAULT_PHONE_PORT,
   PHONE_METHODS,
@@ -66,9 +70,16 @@ import { parseFrequentMethodParams, parseRequestEnvelope } from './request-envel
 import { createHistoryResponseProjector } from './history-response.js'
 import { InvalidHistoryCursorError } from './history-page.js'
 import { createSerializedResultCache, serializeSuccessResponse } from './response-serializer.js'
-import { ChatImportService, openCodeChatReader } from './chat-import.js'
+import { ChatImportService } from './chat-import.js'
 import { createT3CodeReader } from './chat-import-t3.js'
-import { ProviderHistory } from './provider-history.js'
+import { SimulatorService } from './simulator/service.js'
+import { createSimulatorHubProxy } from './simulator/proxy.js'
+import {
+  SIMULATOR_AGENT_INSTRUCTIONS,
+  SIMULATOR_MCP_SERVER_ID,
+  SimulatorMcpServer,
+} from './simulator/mcp.js'
+import { addProjectFolder, ProviderHistory, withOpenTurn } from './provider-history.js'
 import { HistoryRefreshSchedule } from './history-refresh-schedule.js'
 import { STREAM_QUIET_BACKGROUND_WAIT_MS, StreamQuiet } from './stream-quiet.js'
 
@@ -115,6 +126,7 @@ const LIST_CHANGES: ReadonlySet<MethodName> = new Set<MethodName>([
   'thread.delete',
   'thread.changeProvider',
   'projects.add',
+  'projects.createChatFolder',
   'projects.pin',
   'projects.rename',
   'projects.remove',
@@ -173,11 +185,23 @@ export function startServer(
   }
   restoreProviderExecutablePaths(store)
   const ownWindow = options.instanceToken ? instanceProtocol(options.instanceToken) : undefined
+  let httpServer: ReturnType<typeof createServer>
   let wss: WebSocketServer
+  let handleHttpRequest: (req: IncomingMessage, res: ServerResponse) => Promise<void> = async (
+    _req,
+    res,
+  ) => {
+    res.writeHead(404).end('Not Found')
+  }
   try {
+    httpServer = createServer((req, res) => {
+      void handleHttpRequest(req, res).catch(() => {
+        if (!res.headersSent) res.writeHead(500).end('Internal Server Error')
+        else res.destroy()
+      })
+    })
     wss = new WebSocketServer({
-      port,
-      host,
+      noServer: true,
       // Another window's handshake still completes, so it hears why it is closed.
       ...(ownWindow
         ? {
@@ -186,6 +210,11 @@ export function startServer(
           }
         : {}),
     })
+    // Preserve listener event and address contracts on `wss` for callers and tests.
+    Object.defineProperty(wss, 'address', { value: () => httpServer.address() })
+    httpServer.on('listening', () => wss.emit('listening'))
+    httpServer.on('error', (error) => wss.emit('error', error))
+    httpServer.listen(port, host)
   } catch (error) {
     try {
       store.close()
@@ -194,7 +223,45 @@ export function startServer(
     }
     throw error
   }
+  const boundPort = () => {
+    const address = httpServer.address()
+    return address && typeof address !== 'string' ? address.port : port
+  }
   const push = new PushBus<ClientSocket>()
+  const simulatorDataRoot =
+    databasePath === ':memory:'
+      ? path.join(os.tmpdir(), 'tastecode-simulator-memory')
+      : path.dirname(databasePath)
+  const simulator = new SimulatorService({
+    dataRoot: simulatorDataRoot,
+    settings: {
+      read: () => store.simulatorSettings(),
+      write: (value) => store.setSimulatorSettings(value),
+    },
+    serverOrigin: () => ({
+      httpOrigin: `http://${host}:${boundPort()}`,
+      wsOrigin: `ws://${host}:${boundPort()}`,
+    }),
+    onStateChanged: (state) => push.broadcast('simulator.changed', state),
+    onOpened: (event) => push.broadcast('simulator.opened', event),
+    onLog: (line) => console.log(`[simulator] ${line}`),
+  })
+  const simulatorProxy = createSimulatorHubProxy({
+    simulator,
+    allowedOrigin: (origin) => allowedOrigin(origin, options.accessToken, rendererOrigin),
+  })
+  const simulatorMcp = new SimulatorMcpServer(simulator, () => `http://${host}:${boundPort()}`)
+  handleHttpRequest = async (req, res) => {
+    if (await simulatorMcp.handleHttp(req, res)) return
+    if (await simulatorProxy.handleHttp(req, res)) return
+    res.writeHead(404, { 'content-type': 'text/plain' }).end('Not Found')
+  }
+  httpServer.on('upgrade', (request, socket, head) => {
+    if (simulatorProxy.handleUpgrade(request, socket, head)) return
+    wss.handleUpgrade(request, socket, head, (ws) => {
+      wss.emit('connection', ws, request)
+    })
+  })
   const accounts = new ProviderAccounts(store, {
     root: path.join(path.dirname(databasePath), 'accounts'),
     onChanged: (provider) => push.broadcast('accounts.changed', { provider }),
@@ -239,7 +306,12 @@ export function startServer(
   })
 
   reportStartupMilestone('server-store-ready')
-  store.recoverInterruptedThreads()
+  // Chats TasteCode ran a turn in that ended before the history service existed, a restart
+  // first: their saved sessions may still show that turn as under way.
+  const ownTurnsBeforeHistory = new Set<string>(store.recoverInterruptedThreads())
+  let ownTurnEnded = (threadId: string) => {
+    ownTurnsBeforeHistory.add(threadId)
+  }
   reportStartupMilestone('server-recovery-ready')
   let pullRequests: Promise<PullRequestService> | undefined
   const pullRequestService = () =>
@@ -298,6 +370,7 @@ export function startServer(
       if (event.type === 'item.delta') streamQuiet.noteDelta()
       else if (event.type === 'turn.completed') {
         turnEndedInCheckout(threadId)
+        ownTurnEnded(threadId)
         // A stopped or finished turn ends its browser commands and clears the window's bar.
         browserCommands.cancelThread(threadId)
         if (orchestrator.awaitsProviderTitle(threadId)) void nameUnnamedChat(threadId)
@@ -327,6 +400,16 @@ export function startServer(
     agentTools: true,
     browserTools: {
       run: (caller, request, signal) => browserCommands.run(caller.threadId, request, signal),
+    },
+    simulatorAgent: {
+      serverId: SIMULATOR_MCP_SERVER_ID,
+      instructions: SIMULATOR_AGENT_INSTRUCTIONS,
+      mcpConfigForThread: (threadId) => simulatorMcp.mcpConfigForThread(threadId),
+      rebindThread: (fromId, toThreadId) => simulatorMcp.rebindThread(fromId, toThreadId),
+      onThreadClosed: (threadId) => {
+        simulatorMcp.revokeThread(threadId)
+        void simulator.closeThreadSessions(threadId).catch(() => undefined)
+      },
     },
     onQueue: (threadId, state) => push.broadcast('thread.queue', { threadId, ...state }),
     onLog: (line) => console.log(`[agent] ${line}`),
@@ -369,13 +452,6 @@ export function startServer(
       if (setupTerminals.delete(terminalId)) invalidateCliProbes()
       push.broadcast('terminal.exit', { terminalId, exitCode })
     },
-    capturePreview: (url, viewports, signal, threadId) =>
-      previewCapture.available
-        ? previewCapture.capture(url, viewports, signal, threadId)
-        : Promise.resolve(undefined),
-    // A preview on the control port or the trusted renderer's port would pass
-    // the Origin check whenever nothing else holds that port.
-    reservedPreviewPorts: new Set([port, ...httpOriginPort(rendererOrigin)]),
     beforeLimitRead: () => streamQuiet.whenQuiet(),
     accounts,
   })
@@ -401,8 +477,10 @@ export function startServer(
     },
   })
   const checkpointProtection = orchestrator.protectStoredCheckpoints()
+  const chatFolders = chatFoldersRoot()
   const projectList = createProjectListProjector({
     includeDefaults: process.env['HARNESS_PROJECT_LIST_INCLUDE_DEFAULTS'] === '1',
+    isChatFolder: (projectPath) => isChatFolder(chatFolders, projectPath),
   })
   const serializeProjectList = createSerializedResultCache()
   const historyResponse = createHistoryResponseProjector()
@@ -410,6 +488,7 @@ export function startServer(
   const projectListState: ProjectListState = {
     isTurnRunning: (threadId) => orchestrator.isTurnRunning(threadId),
     inboxStatus: (threadId, queued, unread) => orchestrator.inboxStatus(threadId, queued, unread),
+    isRunningElsewhere: (threadId) => providerHistoryReady?.runningElsewhere(threadId) ?? false,
     revision: () => orchestrator.sidebarStatusRevision(),
     changesSince: (revision) => orchestrator.sidebarStatusChangesSince(revision),
   }
@@ -452,9 +531,40 @@ export function startServer(
           accountHome === undefined ? {} : { root: accountHome },
         ),
     },
+    {
+      provider: 'opencode',
+      name: 'OpenCode',
+      load: async (accountHome?: string) =>
+        (await import('@harness/adapter-opencode/history')).createOpenCodeHistorySource(
+          accountHome === undefined ? {} : { root: accountHome },
+        ),
+    },
+    {
+      provider: 'cursor',
+      name: 'Cursor',
+      load: async () =>
+        (await import('@harness/adapter-cursor/history')).createCursorHistorySource(),
+    },
+    {
+      provider: 'pi',
+      name: 'Pi',
+      // TasteCode cannot reopen a Pi session; an imported chat goes on in a new one.
+      resumes: false,
+      load: async () => (await import('@harness/adapter-pi/history')).createPiHistorySource(),
+    },
+    {
+      provider: 'antigravity',
+      name: 'Antigravity',
+      // TasteCode cannot reopen an Antigravity conversation; an imported chat goes on in a new one.
+      resumes: false,
+      load: async () =>
+        (await import('@harness/adapter-antigravity/history')).createAntigravityHistorySource(),
+    },
   ] satisfies Array<{
     provider: ProviderId
     name: string
+    /** False when TasteCode cannot reopen the provider's saved sessions. */
+    resumes?: boolean
     load(accountHome?: string): Promise<ProviderHistorySource>
   }>
   /** Why a source failed to load, keyed by the id prefix of the chats it imports. */
@@ -464,22 +574,35 @@ export function startServer(
       (results) =>
         new ProviderHistory(
           store,
-          historySources.flatMap(({ provider, load }, index) => {
+          historySources.flatMap((source, index) => {
+            const { provider, load } = source
             const result = results[index]!
             if (result.status === 'fulfilled')
-              return [{ provider, history: result.value, forAccount: load }]
+              return [
+                {
+                  provider,
+                  history: result.value,
+                  forAccount: load,
+                  ...('resumes' in source ? { resumes: source.resumes } : {}),
+                },
+              ]
             unavailableHistory.set(`external:${provider}:`, result.reason)
             console.log(`[history] ${provider} history could not be loaded`)
             return []
           }),
           {
             isBusy: (threadId) => orchestrator.isTurnRunning(threadId),
+            worksInBackground: (threadId) => orchestrator.hasBackgroundWork(threadId),
             canImport: () => historySessionStarts === 0,
             changed: (threadIds) => {
               if (!historyClosing) {
                 lifecycleScheduler.changed()
                 push.broadcast('providerHistory.changed', { threadIds })
               }
+            },
+            // An open chat reads what its running session saved since; the others wait.
+            grew: (threadIds) => {
+              if (!historyClosing) push.broadcast('providerHistory.changed', { threadIds })
             },
             log: (message) => console.log(`[history] ${message}`),
             accountHome: (threadId) => {
@@ -494,18 +617,43 @@ export function startServer(
   let providerHistory: Promise<ProviderHistory> | undefined
   /** The same service once it exists, for checks that must not wait for it. */
   let providerHistoryReady: ProviderHistory | undefined
-  /**
-   * Chats this server run started. Their provider sessions began after the
-   * launch, so until a scan links one to its saved session there are no turns
-   * taken outside TasteCode to merge, and a turn need not wait for the scan.
-   */
-  const startedThisRun = new Set<string>()
   const historySchedule = new HistoryRefreshSchedule(async () => {
     if (historyClosing || !providerHistory) return false
     // A timed refresh can read an index for hundreds of milliseconds; not mid-stream.
     await streamQuiet.whenQuiet(STREAM_QUIET_BACKGROUND_WAIT_MS)
     return historyClosing ? false : (await providerHistory).refresh()
   })
+  // A chat whose turn runs outside TasteCode, in its provider's CLI or app, shows as
+  // working, and its transcript is read again as the provider saves more of it.
+  const LIVE_POLL_MS = 3_000
+  let livePoll: ReturnType<typeof setTimeout> | undefined
+  const scheduleLivePoll = () => {
+    clearTimeout(livePoll)
+    livePoll = setTimeout(() => {
+      void pollLiveSessions().finally(() => {
+        if (!historyClosing) scheduleLivePoll()
+      })
+    }, LIVE_POLL_MS)
+  }
+  async function pollLiveSessions(): Promise<void> {
+    const history = providerHistoryReady
+    if (!history || historyClosing) return
+    try {
+      const changed = await history.pollLive()
+      if (!changed.length || historyClosing) return
+      for (const threadId of changed) orchestrator.invalidateImportedHistory(threadId)
+      lifecycleScheduler.changed()
+      push.broadcast('providerHistory.changed', { threadIds: changed })
+      announceListChange()
+    } catch {
+      // The next poll asks again.
+    }
+  }
+  /** The name of the app a chat's outside turn runs in, for messages. */
+  const elsewhereName = (threadId: string) => {
+    const provider = store.thread(threadId)?.provider
+    return historySources.find((source) => source.provider === provider)?.name ?? 'another app'
+  }
   const refreshProviderHistory = () => {
     // Before background work starts, its first scan will pick the change up.
     if (historyClosing) return
@@ -526,10 +674,20 @@ export function startServer(
     // before adapter revisions and ownership have been refreshed.
     const initial = service.then(async (history) => {
       providerHistoryReady = history
+      history.ranHere(ownTurnsBeforeHistory)
+      ownTurnsBeforeHistory.clear()
+      ownTurnEnded = (threadId) => history.ranHere([threadId])
       await history.refresh()
       return history
     })
     historySchedule.start()
+    void initial.then(
+      () => {
+        if (!historyClosing) scheduleLivePoll()
+      },
+      // A history service that could not start has nothing to poll.
+      () => undefined,
+    )
     void initial
       .then(async (history) => {
         initialProviderHistorySettled = true
@@ -579,6 +737,10 @@ export function startServer(
     // are gone. Clearing that up at startup means the next session on that path
     // starts instead of failing with a message about our own leftovers.
     void orchestrator.recoverWorktrees().catch(() => undefined)
+    // Chats deleted before a quit or crash are already hidden; their rows go now.
+    void store.finishThreadDeletes().catch((error: unknown) => {
+      if (!historyClosing) console.error(`[server] deleting chats failed: ${messageOf(error)}`)
+    })
   }
 
   /** Import outside changes before a history read, without holding a native chat on the first scan. */
@@ -596,7 +758,12 @@ export function startServer(
     historySchedule.activity()
     // A first scan of a large history took minutes, and a new chat's first
     // message waited for it although it had nothing to merge.
-    if (startedThisRun.has(threadId) && !providerHistoryReady?.hasCopy(threadId)) return
+    if (
+      !providerHistoryReady?.hasCopy(threadId) &&
+      (store.threadMarkedThisRun(threadId, 'started') ||
+        (!threadId.startsWith('external:') && !store.thread(threadId)))
+    )
+      return
     let history: ProviderHistory
     try {
       if (!providerHistory) throw new Error('Provider history is closed')
@@ -624,11 +791,16 @@ export function startServer(
       return providerHistory ?? Promise.reject(new Error('Provider history is closed'))
     },
     providerNames: new Map(historySources.map(({ provider, name }) => [provider, name])),
+    copiedProviders: new Set(
+      historySources.flatMap((source) =>
+        'resumes' in source && source.resumes === false ? [source.provider] : [],
+      ),
+    ),
     readers: [
+      // OpenCode's saved chats come from its history source, like the other providers'.
       createT3CodeReader({
         attachmentsDir: path.join(path.dirname(databasePath), 'imported-attachments'),
       }),
-      openCodeChatReader(),
     ],
     changed: (threadIds) => {
       lifecycleScheduler.changed()
@@ -701,7 +873,6 @@ export function startServer(
   })
 
   let listChange: ReturnType<typeof setTimeout> | undefined
-  /** Coalesces a burst (a new chat is started, renamed and titled within moments). */
   /**
    * A chat left for its provider to name still has its stand-in title after a
    * turn: history is read first, so a name the provider did write wins, and
@@ -716,6 +887,7 @@ export function startServer(
     }
   }
 
+  /** Coalesces a burst (a new chat is started, renamed and titled within moments). */
   function announceListChange(): void {
     listChange ??= setTimeout(() => {
       listChange = undefined
@@ -891,7 +1063,10 @@ export function startServer(
       case 'pullRequests.list': {
         const p = parseParams(method, params)
         return (await pullRequestService()).list(
-          store.projects().map((project) => project.path),
+          repositoryCandidates(
+            chatFolders,
+            store.projects().map((project) => project.path),
+          ),
           p.refresh ?? false,
         )
       }
@@ -914,7 +1089,10 @@ export function startServer(
         return (await pullRequestService()).detail(
           p.repository,
           p.number,
-          store.projects().map((project) => project.path),
+          repositoryCandidates(
+            chatFolders,
+            store.projects().map((project) => project.path),
+          ),
           p.refresh ?? false,
         )
       }
@@ -996,6 +1174,19 @@ export function startServer(
       case 'providers.updateRuntimeSettings': {
         const p = parseParams(method, params)
         return orchestrator.updateRuntimeSettings(p.provider, p.runtime)
+      }
+
+      case 'providers.accountRuntimeSettings':
+        parseParams(method, params)
+        return { accounts: [...orchestrator.accountRuntimeSettings()] }
+
+      case 'providers.updateAccountRuntimeSetting': {
+        const p = parseParams(method, params)
+        return {
+          accounts: [
+            ...orchestrator.updateAccountRuntimeSetting(p.provider, p.accountId, p.runtime),
+          ],
+        }
       }
 
       case 'providers.accountContextSettings':
@@ -1130,6 +1321,24 @@ export function startServer(
       case 'mcp.cancelOAuth': {
         const p = parseParams(method, params)
         return orchestrator.cancelMcpOAuth(p.provider)
+      }
+
+      case 'mcp.signOut': {
+        const p = parseParams(method, params)
+        await orchestrator.signOutMcpServer(p.provider, p.projectPath, p.serverId)
+        return {}
+      }
+
+      case 'mcp.reconnect': {
+        const p = parseParams(method, params)
+        await orchestrator.reconnectMcpServer(p.provider, p.projectPath, p.serverId)
+        return {}
+      }
+
+      case 'mcp.removeInherited': {
+        const p = parseParams(method, params)
+        await orchestrator.removeInheritedMcpServer(p.provider, p.projectPath, p.serverId)
+        return {}
       }
 
       case 'skills.list': {
@@ -1381,9 +1590,14 @@ export function startServer(
 
       case 'projects.add': {
         const p = parseParams(method, params)
-        const project = store.addProject(p.path, p.name)
+        const project = addProjectFolder(store, p.path, p.name)
         refreshProviderHistory()
         return project
+      }
+
+      case 'projects.createChatFolder': {
+        const project = store.addProject(createChatFolder(chatFolders))
+        return { ...project, chat: true as const }
       }
 
       case 'projects.pin': {
@@ -1534,9 +1748,17 @@ export function startServer(
         // Closing ends a running turn, so nothing the provider still writes can
         // land in the chat; its saved session is kept out of history imports.
         await orchestrator.close(p.threadId)
-        store.deleteThread(p.threadId, { keepSessionOut: true })
+        store.beginThreadDelete(p.threadId, { keepSessionOut: true })
         orchestrator.forgetDeletedThread(p.threadId)
         lifecycleScheduler.changed()
+        // The chat is gone for every reader, so every client hears it now, not
+        // after a long chat's rows. Those go in small transactions, with other
+        // requests answered between them. A failure leaves them under a durable
+        // mark for the next delete or start; the user has no chat left to retry.
+        announceListChange()
+        await store.finishThreadDeletes().catch((error: unknown) => {
+          console.error(`[server] removing a deleted chat's rows failed: ${messageOf(error)}`)
+        })
         return {}
       }
 
@@ -1544,14 +1766,20 @@ export function startServer(
         const p = parseParams(method, params)
         historySchedule.activity()
         await loadProviderHistoryForRead(p.threadId)
+        // A turn running outside TasteCode keeps no end until its provider saves one.
+        const elsewhere =
+          !orchestrator.isTurnRunning(p.threadId) &&
+          providerHistoryReady?.runningElsewhere(p.threadId) === true
+        const openTurn = elsewhere ? providerHistoryReady?.openTurn(p.threadId) : undefined
         if (p.page) {
           const history = await orchestrator.historyPage(p.threadId, p.page)
           const running = orchestrator.isTurnRunning(p.threadId)
           const approval = store.threadApproval(p.threadId) ?? 'ask'
           if (p.page.before === undefined) orchestrator.markThreadRead(p.threadId)
           return {
-            events: history.events,
+            events: withOpenTurn(history.events, openTurn),
             running,
+            ...(elsewhere ? { runningElsewhere: true } : {}),
             approval,
             ...(history.reset ? { reset: true } : {}),
             page: history.page,
@@ -1569,6 +1797,13 @@ export function startServer(
         const approval = store.threadApproval(p.threadId) ?? 'ask'
         const result = historyResponse(history.events, running, approval)
         orchestrator.markThreadRead(p.threadId)
+        if (elsewhere)
+          return {
+            ...result,
+            events: withOpenTurn(history.events, openTurn),
+            runningElsewhere: true,
+            ...(reset ? { reset: true } : {}),
+          }
         if (reset) return { ...result, reset: true }
         return serializeHistory(
           result,
@@ -1679,7 +1914,7 @@ export function startServer(
           effort: p.effort,
           approval: p.approval,
         })
-        startedThisRun.add(thread.id)
+        store.markThreadThisRun(thread.id, 'started')
         return { threadId: thread.id }
       }
 
@@ -1702,7 +1937,7 @@ export function startServer(
           continueFrom: p.continueFrom,
           isolate: p.isolate,
         })
-        startedThisRun.add(thread.id)
+        store.markThreadThisRun(thread.id, 'started')
         store.setThreadSettings(thread.id, p)
         const earlierChanges = orchestrator.earlierChanges(thread.id)
         return { threadId: thread.id, ...(earlierChanges ? { earlierChanges } : {}) }
@@ -1724,7 +1959,7 @@ export function startServer(
         // not run now: it reads every saved session, and the first turn on
         // the new provider is about to start.
         providerHistoryReady?.forget(p.threadId)
-        startedThisRun.add(p.threadId)
+        store.markThreadThisRun(p.threadId, 'started')
         historySchedule.activity()
         store.setThreadSettings(p.threadId, p)
         announceSettings(p.threadId)
@@ -1780,6 +2015,10 @@ export function startServer(
 
       case 'thread.sendTurn': {
         const p = parseParams(method, params)
+        if (providerHistoryReady?.runningElsewhere(p.threadId))
+          throw new Error(
+            `This chat is running in ${elsewhereName(p.threadId)} right now. Send your message when that turn ends.`,
+          )
         // A Stop sent right behind the prompt waits for it, history read included.
         const result = await orchestrator.trackSubmission(p.threadId, async () => {
           await loadProviderHistory(p.threadId)
@@ -1837,6 +2076,8 @@ export function startServer(
 
       case 'thread.interrupt': {
         const p = parseParams(method, params)
+        if (providerHistoryReady?.runningElsewhere(p.threadId))
+          throw new Error(`This turn runs in ${elsewhereName(p.threadId)}. Stop it there.`)
         await orchestrator.interrupt(p.threadId)
         return {}
       }
@@ -1870,6 +2111,18 @@ export function startServer(
         if (JSON.stringify(keys) !== JSON.stringify(store.providerRoster())) {
           store.setProviderRoster(keys)
           push.broadcast('providers.roster', { keys })
+        }
+        return {}
+      }
+
+      case 'composer.defaults':
+        return { defaults: store.composerDefaults() }
+
+      case 'composer.setDefaults': {
+        const { defaults } = parseParams(method, params)
+        if (JSON.stringify(defaults) !== JSON.stringify(store.composerDefaults())) {
+          store.setComposerDefaults(defaults)
+          push.broadcast('composer.defaults', { defaults })
         }
         return {}
       }
@@ -1927,6 +2180,50 @@ export function startServer(
         return settings
       }
 
+      case 'simulator.state':
+        return simulator.state()
+
+      case 'simulator.configure':
+        return simulator.configure(parseParams(method, params))
+
+      case 'simulator.list':
+        return simulator.list()
+
+      case 'simulator.open':
+        return simulator.open({ ...parseParams(method, params), openedBy: 'user' })
+
+      case 'simulator.close':
+        await simulator.close(parseParams(method, params))
+        return {}
+
+      case 'simulator.shutdown':
+        await simulator.shutdown(parseParams(method, params).deviceId)
+        return {}
+
+      case 'simulator.hubAccess':
+        return simulator.mintHubAccess()
+
+      case 'simulator.detail':
+        return simulator.detail(parseParams(method, params).deviceId)
+
+      case 'simulator.action':
+        return simulator.action(parseParams(method, params))
+
+      case 'simulator.newOptions':
+        return simulator.newOptions()
+
+      case 'simulator.create':
+        return simulator.create(parseParams(method, params))
+
+      case 'simulator.remove':
+        return simulator.remove(parseParams(method, params))
+
+      case 'simulator.installAndroid':
+        return simulator.installAndroid(parseParams(method, params))
+
+      case 'simulator.uninstallAndroidImage':
+        return simulator.uninstallAndroidImage(parseParams(method, params).packageId)
+
       default:
         // The contract can declare a method before this server routes it (a
         // newer client, or a contract that landed ahead of its handler). Say
@@ -1952,7 +2249,10 @@ export function startServer(
     )
   }
 
-  console.log(`[server] listening on ws://${host}:${port}`)
+  // The desktop opens its window's socket on this line. Printed when the
+  // port is bound, not when listen() was asked for: a socket dialed in
+  // between is refused, and on Windows Chromium retries it only ~0.5 s later.
+  wss.once('listening', () => console.log(`[server] listening on ws://${host}:${port}`))
 
   return {
     port,
@@ -1960,6 +2260,7 @@ export function startServer(
       historyClosing = true
       clearTimeout(backgroundTimer)
       historySchedule.stop()
+      clearTimeout(livePoll)
       cliProbe.waitBeforeReads(undefined)
       // Terminal jobs get a fixed shutdown budget; waiting on provider history
       // first would spend it. disposeAll below waits for the same close.
@@ -1972,12 +2273,19 @@ export function startServer(
       const orchestratorClosed = orchestrator.disposeAll()
       clearTimeout(listChange)
       await phoneAccess.close().catch(() => undefined)
+      simulatorProxy.close()
+      simulatorMcp.clear()
       for (const socket of wss.clients) socket.terminate()
       const results = await Promise.allSettled([
         orchestratorClosed,
+        simulator.dispose(),
         stopModelListings(),
         checkpointProtection,
         new Promise<void>((resolve) => wss.close(() => resolve())),
+        new Promise<void>((resolve) => {
+          httpServer.closeAllConnections()
+          httpServer.close(() => resolve())
+        }),
       ])
       try {
         store.close()
@@ -2045,11 +2353,6 @@ export function allowedOrigin(
     return false
   }
   return Boolean(accessToken) || origin === rendererOrigin
-}
-
-function httpOriginPort(origin: string): number[] {
-  const url = URL.parse(origin)
-  return url?.protocol === 'http:' ? [Number(url.port || 80)] : []
 }
 
 function workspaceForRequest(

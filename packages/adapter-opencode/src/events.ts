@@ -53,6 +53,10 @@ export class OpenCodeEventMapper {
   readonly #v2Tools = new Map<string, { name: string; input?: Record<string, JsonRpcValue> }>()
   /** The user's own messages: their parts repeat the prompt and are no answer. */
   readonly #userMessages = new Set<string>()
+  /** The model of each answer, for the step that reports its usage without one. */
+  readonly #messageModels = new Map<string, string>()
+  /** Answers whose usage is already reported. */
+  readonly #usageReported = new Set<string>()
 
   constructor(turnId: string, model?: string) {
     this.#turnId = turnId
@@ -74,8 +78,16 @@ export class OpenCodeEventMapper {
         this.#userMessages.add(info.id)
         return []
       }
-      if (info.role === 'assistant' && info.time.completed) {
-        return [usage(info.tokens, info.cost, `${info.providerID}/${info.modelID}`)]
+      if (info.role === 'assistant') {
+        const model = `${info.providerID}/${info.modelID}`
+        this.#messageModels.set(info.id, model)
+        // opencode 1.18.31 sends a finished answer twice, after the `step-finish` part
+        // that already carried its counts. Every report is added to the chat's total,
+        // so one answer is reported once.
+        if (info.time.completed && !this.#usageReported.has(info.id)) {
+          this.#usageReported.add(info.id)
+          return [usage(info.tokens, info.cost, model)]
+        }
       }
     }
     if (event.type === 'session.diff') {
@@ -115,7 +127,10 @@ export class OpenCodeEventMapper {
     if (event.type === 'session.tool.failed') return this.#v2Tool(data, 'failed')
     // v2 emits both `session.step.ended` and a cumulative
     // `session.usage.updated` for the same step. The latter is the stable
-    // turn-level value; mapping both would publish every usage update twice.
+    // value; mapping both would publish every usage update twice. It carries
+    // the session's totals so far, so it is marked cumulative: the server adds
+    // only what grew since the last one, where adding each would count every
+    // earlier step again.
     if (event.type === 'session.usage.updated') return [v2Usage(data, this.#model)]
     return []
   }
@@ -275,7 +290,12 @@ export class OpenCodeEventMapper {
       return events
     }
     if (part.type === 'tool') return this.#tool(part)
-    if (part.type === 'step-finish') return [usage(part.tokens, part.cost)]
+    if (part.type === 'step-finish') {
+      // The finished answer can arrive before its step, and a part can be sent again.
+      if (this.#usageReported.has(part.messageID)) return []
+      this.#usageReported.add(part.messageID)
+      return [usage(part.tokens, part.cost, this.#messageModels.get(part.messageID))]
+    }
     return []
   }
 
@@ -367,6 +387,7 @@ function v2Usage(data: Record<string, JsonRpcValue>, model?: string): DomainEven
       totalTokens: input + number(cache['read']) + number(cache['write']) + normalizedOutput,
       costUsd: number(data['cost']),
       inputIncludesCached: false,
+      cumulative: true,
     },
   }
 }

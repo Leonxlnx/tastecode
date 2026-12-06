@@ -17,6 +17,7 @@ import {
   type StopAgentArgs,
   type WaitForAgentsArgs,
 } from './agent-tools-mcp.js'
+import { sliceCodeUnits } from './slice-code-units.js'
 import { SUBAGENT_LIMITS } from './subagent-limits.js'
 import {
   FINISHED_SUBAGENT_STATES,
@@ -178,7 +179,7 @@ export class SubagentBroker implements AgentToolsBroker {
   #live = new Map<string, LiveRun>()
   #byChild = new Map<string, LiveRun>()
   /** Sub-agent chats the user sent a prompt whose turn has not started yet, with that prompt. */
-  #prompted = new Map<string, string>()
+  #prompted = new Map<string, { parentThreadId: string; text: string }>()
   /** Waits to wake when one of a parent's runs changes state. */
   #waiters = new Map<string, Set<() => void>>()
   /** Starts waiting for the user's answer, by the approval id the parent shows. */
@@ -368,7 +369,6 @@ export class SubagentBroker implements AgentToolsBroker {
     return this.#report(live.run)
   }
 
-  /** A child chat's event; the orchestrator passes no `item.delta`. */
   /**
    * The user sent a sub-agent's chat a prompt of their own, from the Agents tab. The
    * turn it starts reopens the run if it has finished by then, so its row runs again
@@ -376,9 +376,12 @@ export class SubagentBroker implements AgentToolsBroker {
    * reopens a run: a turn that starts late after a Stop must not.
    */
   userPrompted(threadId: string, text: string): void {
-    if (!this.#disposed && this.#runs.forThread(threadId)) this.#prompted.set(threadId, text)
+    if (this.#disposed) return
+    const run = this.#runs.forThread(threadId)
+    if (run) this.#prompted.set(threadId, { parentThreadId: run.parentThreadId, text })
   }
 
+  /** A child chat's event; the orchestrator passes no `item.delta`. */
   childEvent(threadId: string, event: DomainEvent): void {
     const live =
       this.#byChild.get(threadId) ??
@@ -543,8 +546,10 @@ export class SubagentBroker implements AgentToolsBroker {
       this.#live.delete(itemId)
       if (live.run.threadId) {
         this.#byChild.delete(live.run.threadId)
-        this.#prompted.delete(live.run.threadId)
       }
+    }
+    for (const [child, prompt] of this.#prompted) {
+      if (prompt.parentThreadId === parentThreadId) this.#prompted.delete(child)
     }
     this.#allowed.delete(parentThreadId)
   }
@@ -553,16 +558,25 @@ export class SubagentBroker implements AgentToolsBroker {
   list(parentThreadId: string): ThreadSubagent[] {
     return this.#runs.ofParent(parentThreadId).map((run) => {
       const live = this.#live.get(run.itemId)
+      const lateChild =
+        !run.snapshot.threadId && run.threadId
+          ? this.#runs.reportDetails(run.itemId)?.threadId
+          : undefined
       return {
         itemId: run.itemId,
         createdAt: run.createdAt,
-        subagent: live ? this.#snapshot(live) : run.snapshot,
+        subagent: live
+          ? this.#snapshot(live)
+          : lateChild
+            ? { ...run.snapshot, threadId: lateChild }
+            : run.snapshot,
       }
     })
   }
 
   dispose(): void {
     this.#disposed = true
+    this.#runs.clearSessionReports()
     for (const live of this.#live.values()) clearTimeout(live.timer)
     for (const waiters of this.#waiters.values()) for (const wake of waiters) wake()
   }
@@ -610,14 +624,15 @@ export class SubagentBroker implements AgentToolsBroker {
   }
 
   #reopen(threadId: string): LiveRun | undefined {
-    const prompt = this.#prompted.get(threadId)
+    const prompt = this.#prompted.get(threadId)?.text
     if (this.#disposed || !this.#prompted.delete(threadId) || prompt === undefined) return undefined
     const stored = this.#runs.forThread(threadId)
     if (!stored) return undefined
     let live = this.#live.get(stored.itemId)
     if (!live) {
-      // A run from before a restart: its counts live only in its stored row.
+      // A settled run resumes from the counts in its final row.
       live = this.#track(stored)
+      live.changedPaths = this.#runs.reportDetails(stored.itemId)?.changedPaths ?? []
       live.tools = stored.snapshot.toolUses ?? 0
       live.tokens = stored.snapshot.tokens ?? 0
       // Its row kept the time it worked; the whole of it ended when it finished.
@@ -676,6 +691,12 @@ export class SubagentBroker implements AgentToolsBroker {
     // Stopped while its chat was starting: the chat stays, without a task, and
     // the agent process it just started ends instead of idling until the parent closes.
     if (live.stopRequested || FINISHED_SUBAGENT_STATES.has(live.run.state)) {
+      if (!this.#disposed) {
+        this.#runs.saveReportDetails(live.run.itemId, {
+          ...this.#runs.reportDetails(live.run.itemId),
+          threadId,
+        })
+      }
       await this.#host.releaseChild(threadId).catch(() => undefined)
       return
     }
@@ -738,12 +759,20 @@ export class SubagentBroker implements AgentToolsBroker {
     live.inputs.clear()
     const result = answer?.trim() ? shorten(answer.trim(), SUBAGENT_LIMITS.resultCharacters) : ''
     if (result) live.run.result = result
+    if (live.error || live.changedPaths.length) {
+      this.#runs.saveReportDetails(live.run.itemId, {
+        ...(live.error ? { error: live.error } : {}),
+        ...(live.changedPaths.length ? { changedPaths: live.changedPaths } : {}),
+      })
+    }
     this.#runs.update(live.run.itemId, {
       state,
       finishedAt: at,
       ...(result ? { result } : {}),
     })
     this.#flush(live)
+    if (FINISHED_SUBAGENT_STATES.has(live.run.state) && this.#live.get(live.run.itemId) === live)
+      this.#live.delete(live.run.itemId)
     this.#wake(live.run.parentThreadId)
   }
 
@@ -865,7 +894,8 @@ export class SubagentBroker implements AgentToolsBroker {
         : run.state === 'running' && this.#needsUser(run)
           ? 'needs_user'
           : run.state
-    const error = live?.error ?? (run.state === 'failed' ? run.snapshot.summary : undefined)
+    const details = live ?? (finished ? this.#runs.reportDetails(run.itemId) : undefined)
+    const error = details?.error ?? (run.state === 'failed' ? run.snapshot.summary : undefined)
     const tokens = live?.tokens ?? run.snapshot.tokens
     return {
       agent_id: run.shortId,
@@ -875,9 +905,7 @@ export class SubagentBroker implements AgentToolsBroker {
       ...(run.name ? { name: run.name } : {}),
       ...(finished && run.result ? { result: run.result } : {}),
       ...(finished && !run.result && error ? { error } : {}),
-      ...(finished && live && live.changedPaths.length > 0
-        ? { changed_paths: live.changedPaths }
-        : {}),
+      ...(finished && details?.changedPaths?.length ? { changed_paths: details.changedPaths } : {}),
       ...(run.followUp ? { user_follow_up: run.followUp } : {}),
       ...(finished && run.finishedAt !== undefined
         ? { duration_seconds: Math.round((this.#workedMs(run) ?? 0) / 1_000) }
@@ -922,7 +950,7 @@ function toolLabel(item: Item): string {
 
 function oneLine(text: string, limit: number): string {
   const line = text.replace(/\s+/g, ' ').trim()
-  return line.length > limit ? `${line.slice(0, limit - 1)}…` : line
+  return line.length > limit ? `${sliceCodeUnits(line, limit - 1)}…` : line
 }
 
 function errorText(error: unknown): string {
