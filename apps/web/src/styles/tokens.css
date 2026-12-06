@@ -36,7 +36,9 @@
      the bar reads as the same material, not a grey card on a white one. */
   --menu-bg: var(--composer-surface);
   --menu-hover: var(--surface-3);
-  --menu-line: var(--composer-hairline);
+  /* A menu floats over text, so its rim is one clear even hairline all the
+     way round; the bar's own edge, which lies on the bare page, stays softer. */
+  --menu-line: color-mix(in srgb, var(--text) 9%, transparent);
 
   --line: #2b2b2b;
   --line-strong: #3b3b3b;
@@ -112,8 +114,15 @@
   --model-picker-fast-shadow: none;
   --model-picker-fast-on-bg: color-mix(in oklab, var(--light) 15%, var(--surface-3));
   --model-picker-fast-on-border: color-mix(in oklab, var(--light) 28%, var(--line-strong));
-  --shadow-flyout: 0 8px 24px -14px rgb(0 0 0 / 46%);
-  --shadow-modal: 0 20px 56px -24px rgb(0 0 0 / 52%);
+  /* Depth for what floats: a dark contact line that sharpens the rim evenly,
+     a tight near shadow and one wide soft one. A single faint drop let a menu
+     dissolve into the transcript behind it. */
+  --shadow-flyout:
+    0 0 0 1px rgb(0 0 0 / 36%), 0 2px 5px -1px rgb(0 0 0 / 34%),
+    0 14px 34px -12px rgb(0 0 0 / 62%);
+  --shadow-modal:
+    0 0 0 1px rgb(0 0 0 / 36%), 0 2px 5px -1px rgb(0 0 0 / 34%),
+    0 14px 34px -12px rgb(0 0 0 / 62%), 0 34px 70px -34px rgb(0 0 0 / 55%);
   --shadow-rail: 12px 0 30px -18px rgb(0 0 0 / 40%);
   /* Something resting a step above the rail: the account card, the active chat. */
   --shadow-raised: 0 1px 2px rgb(0 0 0 / 28%);
