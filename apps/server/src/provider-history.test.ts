@@ -2050,6 +2050,51 @@ describe('provider history integration', () => {
     ])
   })
 
+  it('shows the turns a forked session copied once after an imported chat moves to it', async () => {
+    const sessions = [metadata('orig')]
+    // A fork copies the earlier turns under its own ids and times, then goes on.
+    const fork = (): DomainEvent[] => [
+      ...transcript('fork', '**Bold**\n\n```ts\nconst x = 1\n```', 601_000),
+      ...transcript('fork-next', 'After the fork', 700_000)
+        .slice(1)
+        .map((event) =>
+          event.type === 'item.completed' &&
+          event.item.type === 'message' &&
+          event.item.role === 'user'
+            ? { ...event, item: { ...event.item, text: 'Go on' } }
+            : event,
+        ),
+    ]
+    const source: ProviderHistorySource = {
+      list: vi.fn(async () => sessions),
+      read: vi.fn(async (session) => (session.id === 'fork' ? fork() : transcript(session.id))),
+    }
+    const history = new ProviderHistory(store, [{ provider: 'codex', history: source }], {
+      isBusy: () => false,
+      changed: vi.fn(),
+      log: vi.fn(),
+    })
+    histories.push(history)
+    await history.refresh()
+    await history.load('external:codex:orig')
+
+    store.moveThreadToProvider('external:codex:orig', {
+      provider: 'codex',
+      providerSessionId: 'fork',
+      carried: true,
+    })
+    sessions.push({ ...metadata('fork'), createdAt: 600_000, updatedAt: 700_000 })
+    await history.refresh()
+    await history.load('external:codex:orig')
+
+    expect(messages('external:codex:orig').map((item) => item.text)).toEqual([
+      'Hello',
+      '**Bold**\n\n```ts\nconst x = 1\n```',
+      'Go on',
+      'After the fork',
+    ])
+  })
+
   it('opens a native chat whose provider copy is gone, and reads the copy again once it changes', async () => {
     store.addThread({
       id: 'local',
