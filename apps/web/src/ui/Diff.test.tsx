@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Transport } from '../transport.js'
 import { Diff, parseDiff, undoQuestion } from './Diff.js'
+import { ProjectRootContext } from './project-relative-path.js'
 
 const DIFF = `diff --git a/src/app.ts b/src/app.ts
 index 1a2b3c4..5d6e7f8 100644
@@ -27,6 +28,25 @@ describe('change summary', () => {
 
     expect(screen.getByText('@@ -1 +1 @@')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy()
+  })
+
+  it('names the files of a nested project from the project folder', () => {
+    // A checkpoint diff of a project inside a repository names files by absolute path.
+    const nested = `diff --git a/C:/work/repo/pkg/src/app.ts b/C:/work/repo/pkg/src/app.ts
+--- a/C:/work/repo/pkg/src/app.ts
++++ b/C:/work/repo/pkg/src/app.ts
+@@ -1 +1 @@
+-start(3000)
++start(4311)`
+    render(
+      <ProjectRootContext.Provider value="C:\work\repo\pkg">
+        <Diff diff={nested} />
+      </ProjectRootContext.Provider>,
+    )
+
+    expect(screen.getByText('src/')).toBeTruthy()
+    expect(screen.getByText('app.ts')).toBeTruthy()
+    expect(screen.queryByText(/C:\/work/)).toBeNull()
   })
 
   it('keeps large change sets to three rows until expanded', () => {
