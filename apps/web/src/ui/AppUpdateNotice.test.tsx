@@ -137,7 +137,8 @@ it('waits for running chats and installs by itself when the last one ends', asyn
     name: 'Installs when 2 chats finish. Update options',
   })
   expect(waiting.title).toBe('Installs when 2 chats finish')
-  expect(waiting.textContent).toBe('2')
+  // Sable's update row says what it waits for in words.
+  expect(waiting.textContent).toBe('Installs when 2 chats finish')
   expect(document.activeElement).toBe(waiting)
   expect(bridge.install).not.toHaveBeenCalled()
 
@@ -168,7 +169,7 @@ it('stops the running chats after one confirmation on Install now', async () => 
   fireEvent.click(
     await screen.findByRole('button', { name: 'Installs when 2 chats finish. Update options' }),
   )
-  expect(screen.getByText('Installs when 2 chats finish')).toBeTruthy()
+  expect(screen.getAllByText('Installs when 2 chats finish')).toHaveLength(2)
   fireEvent.click(await screen.findByRole('menuitem', { name: /Install now/ }))
   expect(gate.stopRunningChats).not.toHaveBeenCalled()
   const stop = screen.getByRole('menuitem', { name: 'Stop 2 chats and install' })

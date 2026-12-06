@@ -559,3 +559,79 @@
 .menu.menu--account.menu--account {
   width: min(max(var(--menu-trigger-w, 224px), 256px), calc(100vw - 16px));
 }
+
+/* A downloaded update: Sable's one quiet row above the account (footer.css
+   .update-row, .update-icon, .update-ver), in place of a green chip beside
+   it. The words say what a press does; the version or the download's
+   progress stands at the end. */
+.rail .rail__foot:has(.account-update) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+
+.rail .rail__foot > :is(.account-update, .menuwrap) {
+  order: -1;
+  margin-bottom: 2px;
+}
+
+.rail .account-update.account-update {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px 0 6px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--text) 3.5%, transparent);
+  box-shadow: none;
+  color: var(--text);
+  font-size: var(--rail-font-size);
+  font-weight: 500;
+  letter-spacing: var(--rail-letter-spacing);
+  text-align: left;
+  transition: background-color var(--dur-hover) var(--ease-out);
+}
+
+.rail .account-update.account-update > svg {
+  flex: none;
+  width: 16px;
+  color: var(--text-2);
+}
+
+.rail .account-update.account-update:hover:not(:disabled),
+.rail .account-update.account-update[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.rail .account-update.account-update:active:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+
+.rail .account-update.account-update[data-state='error'] > svg {
+  color: var(--error);
+}
+
+.account-update__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-update__end {
+  flex: none;
+  color: var(--text-3);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The waiting menu lines up with the row it now opens from. */
+.rail .rail__foot > .menuwrap > .account-update + .menu.app-update-menu,
+.menu.app-update-menu.app-update-menu {
+  width: min(256px, calc(100vw - 16px));
+}
