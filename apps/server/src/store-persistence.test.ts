@@ -361,6 +361,56 @@ describe('durable history ownership', () => {
     expect(store.providerHistories()).toHaveLength(1)
   })
 
+  it("archives a pruned chat's sub-agent runs before deleting them", () => {
+    const { store, root } = setup()
+    // A declined run never started a chat; its full task is only in this row.
+    store.subagents.add({
+      itemId: 'declined-run',
+      parentThreadId: 'thread',
+      shortId: 'a1',
+      turnId: 'turn',
+      provider: 'codex',
+      task: 'The whole task, which the transcript card shortens',
+      state: 'declined',
+      snapshot: { id: 'a1', state: 'declined', provider: 'codex' },
+      createdAt: 1,
+    } as Parameters<typeof store.subagents.add>[0])
+    store.closeThread('thread')
+    const archive = path.join(root, 'archive.ndjson')
+    expect(store.pruneHistory(Date.now() + 1_000, archive)).toBe(1)
+
+    const runs = readFileSync(archive, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+      .filter((entry) => entry.table === 'subagent_runs')
+    expect(runs).toEqual([
+      expect.objectContaining({
+        row: expect.objectContaining({
+          item_id: 'declined-run',
+          task: 'The whole task, which the transcript card shortens',
+        }),
+      }),
+    ])
+    expect(store.subagents.get('declined-run')).toBeUndefined()
+  })
+
+  it("keeps a pruned chat's provider session out of provider history", () => {
+    const { store, root } = setup()
+    store.addThread({
+      id: 'grok-chat',
+      projectPath: root,
+      provider: 'grok',
+      title: 'Pruned',
+      providerSessionId: 'native-session',
+    } as Parameters<typeof store.addThread>[0])
+    store.closeThread('grok-chat')
+    expect(store.pruneHistory(Date.now() + 1_000, path.join(root, 'archive.ndjson'))).toBe(1)
+
+    expect(store.leftProviderSessions('grok')).toEqual(['native-session'])
+    expect(store.leftProviderSessions('codex')).toEqual([])
+  })
+
   it('retains checkpoints and undo tails for providers absent from this build', () => {
     const { store, root, location } = setup()
     const seq = store.append('thread', message('first'))
@@ -450,5 +500,79 @@ describe('checkpoint reference order', () => {
     expect(
       reopened.checkpointReferences().map((entry) => [entry.threadId, [...entry.commits]]),
     ).toEqual(expected)
+  })
+})
+
+describe('keeping a chat active', () => {
+  function failKeepActiveWrites(location: string) {
+    const raw = new DatabaseSync(location)
+    try {
+      raw.exec(`CREATE TRIGGER fail_keep_active BEFORE UPDATE OF keep_active ON threads
+        WHEN NEW.keep_active <> OLD.keep_active
+        BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`)
+    } finally {
+      raw.close()
+    }
+  }
+
+  it('leaves a settled chat settled when its keep-active write fails', () => {
+    const { store, location } = setup()
+    const settled = store.settleThread('thread', 'manual', 10)
+    failKeepActiveWrites(location)
+
+    expect(() => store.setThreadKeepActive('thread', true, 20)).toThrow('database or disk is full')
+    expect(store.thread('thread')?.lifecycle).toEqual(settled)
+    expect(store.sidebarThreads().find((thread) => thread.id === 'thread')?.lifecycle).toEqual(
+      settled,
+    )
+    store.close()
+    stores.splice(stores.indexOf(store), 1)
+    const reopened = new Store(location)
+    stores.push(reopened)
+    expect(reopened.thread('thread')?.lifecycle).toEqual(settled)
+  })
+
+  it('wakes every earlier state and records the requested flag in the same write', () => {
+    const { store, root, location } = setup()
+    for (const id of ['active', 'settled', 'snoozed']) {
+      store.addThread({ id, projectPath: root, provider: 'codex', title: id })
+    }
+    store.touchThread('active', false, 5)
+    store.settleThread('settled', 'manual', 10)
+    store.snoozeThread('snoozed', 100, 10)
+
+    expect(store.setThreadKeepActive('active', true, 20)).toEqual({
+      state: 'active',
+      keepActive: true,
+    })
+    expect(store.setThreadKeepActive('settled', true, 20)).toEqual({
+      state: 'active',
+      keepActive: true,
+      wokeAt: 20,
+    })
+    expect(store.setThreadKeepActive('snoozed', false, 30)).toEqual({
+      state: 'active',
+      keepActive: false,
+      wokeAt: 30,
+    })
+    expect(store.setThreadKeepActive('settled', false, 40)).toEqual({
+      state: 'active',
+      keepActive: false,
+      wokeAt: 20,
+    })
+    expect(() => store.setThreadKeepActive('missing', true, 50)).toThrow('thread not found')
+    const expected = ['active', 'settled', 'snoozed'].map((id) => store.thread(id)?.lifecycle)
+    expect(
+      ['active', 'settled', 'snoozed'].map(
+        (id) => store.sidebarThreads().find((thread) => thread.id === id)?.lifecycle,
+      ),
+    ).toEqual(expected)
+    store.close()
+    stores.splice(stores.indexOf(store), 1)
+    const reopened = new Store(location)
+    stores.push(reopened)
+    expect(['active', 'settled', 'snoozed'].map((id) => reopened.thread(id)?.lifecycle)).toEqual(
+      expected,
+    )
   })
 })

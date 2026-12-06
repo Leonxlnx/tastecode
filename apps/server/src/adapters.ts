@@ -101,6 +101,8 @@ export interface AgentSession {
    * model rather than declaring one window in its capabilities.
    */
   modelContextWindow?(model: string | undefined): Promise<number | undefined>
+  /** Apply settings that may end the current process before the owner composes a prompt. */
+  prepareTurn?(threadId: string, options: TurnOptions): void | Promise<void>
   sendTurn(
     threadId: string,
     text: string,
@@ -156,6 +158,8 @@ export interface AgentSession {
   hasBackgroundWork?(): boolean
   /** The answer of `hasBackgroundWork` may have changed. */
   onBackgroundWorkChanged?(listener: () => void): (() => void) | void
+  /** Final task descriptions from a process that ended, including during dispose or reconfiguration. */
+  onBackgroundTasksLost?(listener: (tasks: readonly string[]) => void): void
   /** The session cannot accept more work; its terminal events have already been emitted. */
   onDisconnected?(listener: () => void): () => void
   /** Provider reported or rotated the opaque identity needed after a restart. */
@@ -1058,6 +1062,7 @@ function claudeRuntime(
   // A custom harness may run another account, whose limit windows are not the default account's.
   const sessionFor = (adapter: ClaudeCodeAdapter, agent: string | undefined): AgentSession => ({
     capabilities: adapter.capabilities,
+    prepareTurn: (threadId, options) => adapter.prepareTurn(threadId, options),
     sendTurn: (threadId, text, attachments, turnOptions) =>
       adapter.sendTurn(threadId, text, attachments, turnOptions),
     steer: (threadId, text, attachments) => adapter.steer(threadId, text, attachments),
@@ -1082,6 +1087,7 @@ function claudeRuntime(
       return () => adapter.off('commandsChanged', listener)
     },
     hasBackgroundWork: () => adapter.hasBackgroundWork(),
+    onBackgroundTasksLost: (listener) => adapter.on('backgroundTasksLost', listener),
     onBackgroundWorkChanged: (listener) => {
       adapter.on('backgroundWorkChanged', listener)
       return () => adapter.off('backgroundWorkChanged', listener)

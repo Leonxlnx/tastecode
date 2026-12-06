@@ -58,6 +58,7 @@ import { decodeHistoryCursor, readHistoryPage, type HistoryPage } from './histor
 import { readIndexedNewestHistoryPage } from './history-tail.js'
 import {
   isProviderSessionMissing,
+  lostTasksNotice,
   mapProviderSession,
   DESIGN_FOLLOW_UP_NOTICE,
   RESTORE_CONTEXT_NOTICE,
@@ -397,6 +398,15 @@ function assertUserMcpServerId(id: string): void {
   }
 }
 
+/**
+ * A server name a provider's own MCP command (`codex mcp logout <name>`,
+ * `claude mcp remove <name>`) gets as an argument. One that starts with "-"
+ * would be read as an option of that command instead.
+ */
+function assertMcpServerArgument(id: string): void {
+  if (id.startsWith('-')) throw new Error(`"${id}" is not an MCP server name.`)
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -487,6 +497,8 @@ export class Orchestrator {
    * turn of its own when it ends. Releasing one would end that work and lose the turn.
    */
   #backgroundWorkThreads = new Set<string>()
+  /** Work whose completion the next prompt can no longer expect, across runtime replacements. */
+  #lostBackgroundTasks = new Map<string, readonly string[]>()
   /**
    * Requests an agent's runtime waits on the user for, by thread. A background agent can ask
    * after its turn ended; releasing the runtime would leave a card nothing can answer.
@@ -1813,6 +1825,8 @@ export class Orchestrator {
       if (!control.signOutMcpServer) {
         throw new Error(`provider "${provider}" cannot sign out of an MCP server`)
       }
+      assertMcpServerArgument(serverId)
+      this.#requireProject(projectPath)
       await control.signOutMcpServer(projectPath, serverId)
     }
     await this.#afterProviderMcpChange(provider, projectPath, serverId, active?.[0])
@@ -1862,10 +1876,12 @@ export class Orchestrator {
   ): Promise<void> {
     this.#requireMcpManagement(provider)
     assertUserMcpServerId(serverId)
+    assertMcpServerArgument(serverId)
     const control = this.#controls.forProvider(provider)
     if (!control.removeInheritedMcpServer) {
       throw new Error(`provider "${provider}" cannot remove an MCP server from its own settings`)
     }
+    this.#requireProject(projectPath)
     await control.removeInheritedMcpServer(projectPath, serverId)
     this.#controls.providerMcpChanged(provider, projectPath, { removedServerId: serverId })
     if (PROVIDER_CAPABILITIES[provider].inheritedMcp) {
@@ -1956,6 +1972,11 @@ export class Orchestrator {
       stale ??= [threadId, entry]
     }
     return stale
+  }
+
+  /** A provider's MCP command runs in this folder: one of TasteCode's projects, never any path. */
+  #requireProject(projectPath: string): void {
+    if (!this.#store.project(projectPath)) throw new Error('project is not registered')
   }
 
   #requireMcpManagement(provider: ProviderId): void {
@@ -2384,13 +2405,21 @@ export class Orchestrator {
       throw new Error('This chat is already moving to another provider.')
     }
     this.#assertCanChangeProvider(threadId)
-    const approvalChange = this.#approvalChanges.get(threadId)
-    if (approvalChange) await approvalChange.catch(() => undefined)
-
+    // Taken before the first wait: a second move that came in meanwhile passed the check
+    // above, then stopped this one's new session and took the chat.
     this.#changingProvider.add(threadId)
     const panicGeneration = this.#panicGeneration
     const disposeGeneration = this.#disposeGeneration
     try {
+      const approvalChange = this.#approvalChanges.get(threadId)
+      if (approvalChange) {
+        await approvalChange.catch(() => undefined)
+        // The chat may have been closed, or started a turn, while the mode changed.
+        const current = this.#store.thread(threadId)
+        if (!current || current.closedAt !== undefined)
+          throw new Error(`no such thread: ${threadId}`)
+        this.#assertCanChangeProvider(threadId)
+      }
       // A resume already under way would attach the session the chat leaves.
       await this.#resumingThreads.get(threadId)?.catch(() => undefined)
       if (stored.worktreePath && !existsSync(stored.worktreePath)) {
@@ -3137,6 +3166,8 @@ export class Orchestrator {
       release: () => releaseTurnStart(),
     }
     this.#turnStartBarriers.set(threadId, turnStartBarrier)
+    const disposeGeneration = this.#disposeGeneration
+    let lostTasks: readonly string[] | undefined
     try {
       this.#checkoutAccess.beginTurn(this.#repoPath(threadId), threadId)
       // Before the agent writes, not after. A checkpoint taken afterwards would
@@ -3148,6 +3179,14 @@ export class Orchestrator {
       if (this.#threads.get(threadId) !== entry) {
         throw new Error('turn cancelled because the provider session changed')
       }
+      // Changing a turn setting can replace the process. Its lost work belongs on this prompt.
+      const preparation = entry.session.prepareTurn?.(threadId, options)
+      if (preparation) {
+        await preparation
+        if (this.#threads.get(threadId) !== entry || panicGeneration !== this.#panicGeneration) {
+          throw new Error('turn cancelled during provider configuration')
+        }
+      }
       const brief = existsSync(path.join(this.#repoPath(threadId), '.taste', 'brief.json'))
       // A provider runs its own slash command only when the prompt starts with
       // it, so a command goes as typed and whatever would go in front of it waits
@@ -3156,13 +3195,25 @@ export class Orchestrator {
         (brief ||
           handover ||
           continuation ||
+          this.#lostBackgroundTasks.has(threadId) ||
           unreadSubagents !== undefined ||
           creatify !== '' ||
           this.#store.threadNeedsRestoreContext(threadId)) &&
         (await this.#isProviderCommand(threadId, entry, text))
       const words = `${text}${creatify}`
       const ownPrompt = brief ? `${DESIGN_FOLLOW_UP_NOTICE}${words}` : words
-      const prompt = unreadSubagents ? `${unreadSubagents.text}${ownPrompt}` : ownPrompt
+      let prompt = unreadSubagents ? `${unreadSubagents.text}${ownPrompt}` : ownPrompt
+      if (!command) lostTasks = this.#lostBackgroundTasks.get(threadId)
+      if (lostTasks) {
+        this.#lostBackgroundTasks.delete(threadId)
+        prompt = lostTasksNotice(lostTasks) + prompt
+        pendingStart.submission ??= {
+          id: crypto.randomUUID(),
+          text,
+          attachments,
+          createdAt: Date.now(),
+        }
+      }
       const sent = command
         ? text
         : handover
@@ -3179,6 +3230,8 @@ export class Orchestrator {
             )
       this.#notePromptWrapping(threadId, sent !== text)
       const turnId = await entry.session.sendTurn(threadId, sent, attachments, options)
+      // Once the provider accepts the prompt, a later disconnect must not repeat its note.
+      lostTasks = undefined
       if (panicGeneration !== this.#panicGeneration) {
         await entry.session.interrupt(threadId)
         throw new Error('turn cancelled by panic stop')
@@ -3204,6 +3257,16 @@ export class Orchestrator {
       }
       return turnId
     } catch (error) {
+      if (
+        lostTasks &&
+        this.#disposeGeneration === disposeGeneration &&
+        this.#store.thread(threadId)
+      ) {
+        this.#lostBackgroundTasks.set(threadId, [
+          ...lostTasks,
+          ...(this.#lostBackgroundTasks.get(threadId) ?? []),
+        ])
+      }
       if (this.#threads.get(threadId) === entry) this.#markIdleRuntimeEligible(threadId)
       this.#forgetPendingTurnStart(threadId, pendingStart)
       throw error
@@ -4018,6 +4081,11 @@ export class Orchestrator {
     return this.#threads.has(threadId)
   }
 
+  /** Whether the agent works on after its turn ended, such as a background sub-agent. */
+  hasBackgroundWork(threadId: string): boolean {
+    return this.#backgroundWorkThreads.has(threadId)
+  }
+
   /** Whether the agent is inside a turn, rather than merely attached to the session. */
   isTurnRunning(threadId: string): boolean {
     return (
@@ -4094,6 +4162,7 @@ export class Orchestrator {
 
   forgetDeletedThread(threadId: string): void {
     this.#forgetDeletedTurnPaths(threadId)
+    this.#lostBackgroundTasks.delete(threadId)
     this.#latestUserPrompts.delete(threadId)
     this.#wrappedPrompts.delete(threadId)
     this.#resumeStops.invalidate(threadId)
@@ -4105,6 +4174,7 @@ export class Orchestrator {
       if (parentId === threadId || childId === threadId) {
         this.#forgetDeletedTurnPaths(childId)
         this.#subagentParents.delete(childId)
+        this.#lostBackgroundTasks.delete(childId)
       }
     }
     this.#inboxProjections.delete(threadId)
@@ -5741,6 +5811,7 @@ export class Orchestrator {
     this.#idleRuntimeEligible.clear()
     this.#mcpStaleRuntimes.clear()
     this.#backgroundWorkThreads.clear()
+    this.#lostBackgroundTasks.clear()
     this.#openRequests.clear()
     this.#runtimeOperationCounts.clear()
     this.#mcpOAuthThreads.clear()
@@ -6502,6 +6573,20 @@ export class Orchestrator {
     // A replaced session's background work and requests ended with its process.
     this.#backgroundWorkThreads.delete(thread.id)
     this.#openRequests.delete(thread.id)
+    // A final loss report also counts during dispose, after the runtime has been detached.
+    const disposeGeneration = this.#disposeGeneration
+    session.onBackgroundTasksLost?.((tasks) => {
+      if (
+        !tasks.length ||
+        this.#disposeGeneration !== disposeGeneration ||
+        !this.#store.thread(thread.id)
+      )
+        return
+      this.#lostBackgroundTasks.set(thread.id, [
+        ...(this.#lostBackgroundTasks.get(thread.id) ?? []),
+        ...tasks,
+      ])
+    })
     session.onBackgroundWorkChanged?.(() => {
       if (this.#threads.get(thread.id)?.session !== session) return
       if (session.hasBackgroundWork?.() === true) {

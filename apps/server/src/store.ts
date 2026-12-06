@@ -1003,6 +1003,7 @@ export class Store {
   #settleThreadStatement: StatementSync
   #settleInactiveThreadStatement: StatementSync
   #activateThreadStatement: StatementSync
+  #keepThreadActiveStatement: StatementSync
   #wakeSnoozedThreadStatement: StatementSync
   #touchActiveThreadStatement: StatementSync
   #touchThreadStatement: StatementSync
@@ -1011,6 +1012,7 @@ export class Store {
   #oldestActiveThread: StatementSync
   #inactiveThreadCandidates: StatementSync
   #readReplaySnapshotBase: StatementSync
+  #readReplaySnapshotAt: StatementSync
   #readTailReplaySnapshot: StatementSync
   #writeReplaySnapshot: StatementSync
   #pruneReplaySnapshots: StatementSync
@@ -1465,6 +1467,12 @@ export class Store {
        woke_at = CASE WHEN lifecycle_state = 'active' THEN woke_at ELSE ? END
        WHERE id = ? RETURNING woke_at, keep_active`,
     )
+    this.#keepThreadActiveStatement = this.#db.prepare(
+      `UPDATE threads SET lifecycle_state = 'active', lifecycle_at = NULL,
+       lifecycle_reason = NULL, wake_at = NULL,
+       woke_at = CASE WHEN lifecycle_state = 'active' THEN woke_at ELSE ? END, keep_active = ?
+       WHERE id = ? RETURNING woke_at, keep_active`,
+    )
     this.#wakeSnoozedThreadStatement = this.#db.prepare(
       `UPDATE threads SET lifecycle_state = 'active', lifecycle_at = NULL,
        lifecycle_reason = NULL, wake_at = NULL, woke_at = ?, last_active_at = ?
@@ -1503,6 +1511,10 @@ export class Store {
     )
     this.#readReplaySnapshotBase = this.#db.prepare(
       `SELECT seq, payload FROM thread_replay_snapshots WHERE thread_id = ?`,
+    )
+    // A replay saved at another sequence is useless here; leave its payload unread.
+    this.#readReplaySnapshotAt = this.#db.prepare(
+      `SELECT seq, payload FROM thread_replay_snapshots WHERE thread_id = ? AND seq = ?`,
     )
     this.#readTailReplaySnapshot = this.#db.prepare(
       `SELECT snapshot.seq, snapshot.payload
@@ -1596,10 +1608,14 @@ export class Store {
       if (!Number.isSafeInteger(through)) {
         this.#db.prepare(`DELETE FROM history_keys WHERE key = ?`).run(HISTORY_INDEX_COMPLETE_KEY)
       } else if (last > through) {
+        // An unclean exit leaves a short gap: read just its rows by sequence.
+        // A long one, such as an older build used for a while, costs less as
+        // one walk of the thread index than as a read of all its rows.
+        const events = (last - through) * 16 <= last ? 'events NOT INDEXED' : 'events'
         this.#db
           .prepare(
             `DELETE FROM history_keys WHERE key = ? AND thread_id IN
-               (SELECT DISTINCT thread_id FROM events WHERE seq > ?)`,
+               (SELECT DISTINCT thread_id FROM ${events} WHERE seq > ?)`,
           )
           .run(HISTORY_INDEX_COMPLETE_KEY, through)
       }
@@ -2418,10 +2434,16 @@ export class Store {
   }
 
   setThreadKeepActive(id: string, keepActive: boolean, at = Date.now()): ThreadLifecycle {
-    const lifecycle = this.activateThread(id, at)
-    this.#db.prepare(`UPDATE threads SET keep_active = ? WHERE id = ?`).run(keepActive ? 1 : 0, id)
-    const wokeAt = lifecycle.state === 'active' ? lifecycle.wokeAt : undefined
-    const updated = activeLifecycle(keepActive, wokeAt)
+    // One write: a failure must not leave the chat woken without the flag that
+    // keeps it from settling again.
+    const row = sqliteRow<ActiveLifecycleRow>(
+      this.#keepThreadActiveStatement,
+      at,
+      keepActive ? 1 : 0,
+      id,
+    )
+    if (!row) throw new Error('thread not found')
+    const updated = toActiveLifecycle(row)
     this.#updateCachedThread(id, (thread) => ({ ...thread, lifecycle: updated }))
     this.#updateSidebarThread(id, (thread) =>
       thread.lifecycle === updated ? thread : { ...thread, lifecycle: updated },
@@ -3169,6 +3191,7 @@ export class Store {
         this.#forgetReplaySnapshot(threadId)
         this.#cacheThread(threadId, undefined)
       }
+      this.#forgetQueuedThreadIds(ids)
       this.#invalidateSidebarThreads()
     } catch (error) {
       this.#db.exec('ROLLBACK')
@@ -3252,7 +3275,20 @@ export class Store {
       this.#forgetReplaySnapshot(threadId)
       this.#cacheThread(threadId, undefined)
     }
+    this.#forgetQueuedThreadIds(ids)
     this.#invalidateSidebarThreads()
+  }
+
+  /**
+   * Deleting a chat removes its queued turns with it. Only a set that still
+   * names one of the chats is read again, so the project list keeps its
+   * source otherwise.
+   */
+  #forgetQueuedThreadIds(ids: readonly string[]): void {
+    const cached = this.#queuedThreadIdsCache
+    if (cached && ids.some((threadId) => cached.has(threadId))) {
+      this.#queuedThreadIdsCache = undefined
+    }
   }
 
   /**
@@ -3327,6 +3363,14 @@ export class Store {
       // A chat's sub-agents go with it, as in `deleteThread`. They are never
       // closed themselves, so left behind nothing could reach or remove them.
       ids = [...new Set(candidates.flatMap((id) => [id, ...this.ownedThreadIds(id)]))]
+      // Their provider sessions stay on disk. Like a deleted chat's, they are kept out of
+      // provider history, which would otherwise import them as new chats.
+      const sessions = candidates.flatMap((id) => {
+        const thread = this.thread(id)
+        return thread && !thread.ephemeral
+          ? [{ id, provider: thread.provider, session: thread.providerSessionId ?? thread.id }]
+          : []
+      })
       // The archive is flushed to disk while the transaction still holds the
       // selected state. A failed write cannot erase even one conversation.
       this.#writeHistoryArchive(archive, ids)
@@ -3346,6 +3390,16 @@ export class Store {
         this.subagents.deleteFor(id)
         this.#db.prepare('DELETE FROM threads WHERE id = ?').run(id)
       }
+      // After the deletes: a session another remaining chat runs on is still that chat's.
+      const leave = this.#db.prepare(
+        `INSERT INTO left_provider_sessions (provider, session_id, thread_id, left_at)
+         SELECT ?, ?, ?, ? WHERE NOT EXISTS (
+           SELECT 1 FROM threads WHERE provider = ? AND COALESCE(provider_session_id, id) = ?)
+         ON CONFLICT(provider, session_id) DO NOTHING`,
+      )
+      const now = Date.now()
+      for (const { id, provider, session } of sessions)
+        leave.run(provider, session, id, now, provider, session)
     })
     for (const id of ids) {
       this.#ephemeralThreads.delete(id)
@@ -3470,6 +3524,25 @@ export class Store {
           for (const row of this.#db.prepare(`SELECT * FROM ${table}${kept}`).iterate())
             write({ table, row })
         }
+      }
+      // A sub-agent run keeps its full task and result here, and the parent's transcript
+      // only a shortened card. The rows a prune deletes with a chat, as subagents.deleteFor
+      // finds them, go in once each.
+      if (ids) {
+        const query = this.#db.prepare(
+          'SELECT * FROM subagent_runs WHERE parent_thread_id = ? OR thread_id = ?',
+        )
+        const written = new Set<string>()
+        for (const id of ids)
+          for (const row of query.iterate(id, id)) {
+            const itemId = String((row as { item_id: unknown }).item_id)
+            if (written.has(itemId)) continue
+            written.add(itemId)
+            write({ table: 'subagent_runs', row })
+          }
+      } else {
+        for (const row of this.#db.prepare('SELECT * FROM subagent_runs').iterate())
+          write({ table: 'subagent_runs', row })
       }
       fsyncSync(descriptor)
       complete = true
@@ -4199,7 +4272,7 @@ export class Store {
       return cached.entries
     }
     this.#writeUnsavedReplaySnapshot(threadId)
-    const row = sqliteRow<ReplaySnapshotRow>(this.#readReplaySnapshotBase, threadId)
+    const row = sqliteRow<ReplaySnapshotRow>(this.#readReplaySnapshotAt, threadId, seq)
     if (!row || Number(row.seq) !== seq) return undefined
     return this.#cacheReplaySnapshot(threadId, seq, row.payload, seq === this.lastSeq(threadId))
   }
