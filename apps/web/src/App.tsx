@@ -425,7 +425,9 @@ const BOTTOM_TERMINAL_MOTION_MS = 260
 const BRANCH_LIST_TTL_MS = 30_000
 const NO_BRANCHES: string[] = []
 const RAIL_WIDTH_KEY = 'harness.rail.width'
-const DEFAULT_RAIL_WIDTH = 256
+/** Sable's sidebar (268px) plus the window's gutter and the gap to the stage
+ *  (8px each), which the rail holds as its own padding. */
+const DEFAULT_RAIL_WIDTH = 284
 const WORKSPACE_PANEL_WIDTH_KEY = 'harness.workspacePanel.width'
 const DEFAULT_SIDEBAR_SETTINGS: SidebarSettings = { mode: 'classic', autoSettleDays: 3 }
 type BottomTerminalPhase = 'closed' | 'opening' | 'open' | 'closing'

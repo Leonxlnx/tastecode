@@ -11,8 +11,9 @@ const accountCardCss = readFileSync(new URL('./account-card.css', import.meta.ur
 const inboxCss = readFileSync(new URL('./inbox-sidebar.css', import.meta.url), 'utf8')
 
 describe('sidebar theme CSS', () => {
-  it('uses the quieter rail width for new and legacy profiles', () => {
-    expect(appSource).toContain('const DEFAULT_RAIL_WIDTH = 256')
+  it("uses Sable's sidebar width for new and legacy profiles", () => {
+    // Sable's 268px sidebar plus the window's gutter and the gap to the stage.
+    expect(appSource).toContain('const DEFAULT_RAIL_WIDTH = 284')
     expect(appSource).toContain('if (stored === 248 || stored === 276) return DEFAULT_RAIL_WIDTH')
   })
 
