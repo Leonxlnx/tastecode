@@ -121,11 +121,10 @@
      a tight near shadow and one wide soft one. A single faint drop let a menu
      dissolve into the transcript behind it. */
   --shadow-flyout:
-    0 0 0 1px rgb(0 0 0 / 36%), 0 2px 5px -1px rgb(0 0 0 / 34%),
-    0 14px 34px -12px rgb(0 0 0 / 62%);
+    0 0 0 1px rgb(0 0 0 / 36%), 0 2px 5px -1px rgb(0 0 0 / 34%), 0 14px 34px -12px rgb(0 0 0 / 62%);
   --shadow-modal:
-    0 0 0 1px rgb(0 0 0 / 36%), 0 2px 5px -1px rgb(0 0 0 / 34%),
-    0 14px 34px -12px rgb(0 0 0 / 62%), 0 34px 70px -34px rgb(0 0 0 / 55%);
+    0 0 0 1px rgb(0 0 0 / 36%), 0 2px 5px -1px rgb(0 0 0 / 34%), 0 14px 34px -12px rgb(0 0 0 / 62%),
+    0 34px 70px -34px rgb(0 0 0 / 55%);
   --shadow-rail: 12px 0 30px -18px rgb(0 0 0 / 40%);
   /* Something resting a step above the rail: the account card, the active chat. */
   --shadow-raised: 0 1px 2px rgb(0 0 0 / 28%);

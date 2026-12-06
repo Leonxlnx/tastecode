@@ -123,8 +123,7 @@
   /* One raised surface for the rail: the account card and the active chat. */
   --rail-raised: color-mix(in srgb, var(--surface-3) 80%, var(--bg-rail-tint));
   --rail-raised-ring: color-mix(in srgb, var(--text) 6%, transparent);
-  /* Hover in the rail is a tint of the text colour, not a surface step: the
-     rail stands a step above the stage, where --surface no longer shows. */
+  /* A tint: surface steps do not show on the lifted rail. */
   --control-hover: color-mix(in srgb, var(--text) 5.5%, transparent);
 
   position: absolute;
