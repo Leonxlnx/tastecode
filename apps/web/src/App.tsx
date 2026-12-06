@@ -8745,7 +8745,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       {isDesktop ? <ZoomHud /> : null}
 
       <div className="shell__body" ref={shellBody}>
-        <AppBackground covered={settingsOpen} />
+        <AppBackground covered={settingsOpen} home={!activeId && !split} />
         <Sidebar
           projects={sidebarProjects}
           projectsLoading={projectsStatus === 'loading'}

@@ -70,6 +70,37 @@
   --app-bg-rail: 78%;
 }
 
+/* Style None: the window's own dither field (app-background-field.ts, after
+   Sable's backdrop) behind panes that let a share of it through. Solid window:
+   the field on the ink of the window's body. */
+:root[data-app-bg='field'] {
+  --app-bg-stage: 58%;
+  --app-bg-rail: 70%;
+}
+
+:root[data-theme='light'][data-app-bg='field'] {
+  --app-bg-stage: 72%;
+  --app-bg-rail: 72%;
+}
+
+:root[data-app-bg] {
+  /* How much of the field's light the canvas keeps. Over the OS material the
+     panes are denser, so the field is drawn stronger to read the same. */
+  --app-bg-field: 0.7;
+}
+
+:root[data-app-bg='transparent'] {
+  --app-bg-field: 0.9;
+}
+
+:root[data-theme='light'][data-app-bg] {
+  --app-bg-field: 0.3;
+}
+
+:root[data-theme='light'][data-app-bg='transparent'] {
+  --app-bg-field: 0.5;
+}
+
 /* ---------- the layer ---------- */
 
 .app-bg {
@@ -80,6 +111,30 @@
   background: var(--bg);
   pointer-events: none;
   contain: strict;
+}
+
+/* The window's body under the field: ink when solid, the OS material when
+   translucent. */
+.app-bg[data-mode='field'] {
+  background: var(--bg-rail);
+}
+
+.app-bg[data-mode='transparent'] {
+  background: transparent;
+}
+
+/* One buffer pixel per cell, scaled up with hard edges; it sizes itself and
+   stands on the window's lower edge, where its light is. */
+.app-bg__field {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  display: block;
+  image-rendering: pixelated;
+  opacity: var(--app-bg-field);
+  /* Not in the gutter round the panes: at full strength there it would frame
+     them in colour. */
+  clip-path: inset(0 calc(var(--app-bg-field-over, 0px) + var(--pane-gap)) var(--pane-gap) 0);
 }
 
 .app-bg::before,

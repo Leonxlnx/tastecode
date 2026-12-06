@@ -12,13 +12,18 @@ const AppBackgroundLayer = lazy(() =>
 )
 
 /**
- * Settings › Appearance › Window background, applied to the window. When
- * translucent is off and Style is None it renders nothing, loads nothing and
- * asks the desktop shell nothing. Memoised with one rarely changing prop, so
+ * Settings › Appearance › Window background, applied to the window. With
+ * Style None the window shows its own dither field (app-background-field.ts),
+ * over the OS backdrop when translucent and over ink otherwise; with
+ * translucency off it asks the desktop shell nothing. Memoised with one rarely changing prop, so
  * the shell re-rendering on a streamed delta never reaches it. `covered`:
  * Settings is open over the window.
  */
-export const AppBackground = memo(function AppBackground(props: { covered?: boolean | undefined }) {
+export const AppBackground = memo(function AppBackground(props: {
+  covered?: boolean | undefined
+  /** The empty new-chat page is showing (see AppBackgroundLayer). */
+  home?: boolean | undefined
+}) {
   const background = useSyncExternalStore(
     subscribeAppBackground,
     readAppBackground,
@@ -34,14 +39,18 @@ export const AppBackground = memo(function AppBackground(props: { covered?: bool
     if (translucent) void requestWindowMaterialSupport()
   }, [translucent])
 
-  if (background.mode === 'none') {
-    if (!background.translucent) return null
-    // Where the OS cannot draw behind the window, keep the window solid.
-    if (support === undefined || support === 'none') return null
-  }
+  // Until the desktop shell says what the OS can draw, a translucent window
+  // paints nothing, so it never shows the solid look for a frame first.
+  if (background.mode === 'none' && background.translucent && support === undefined) return null
   return (
     <Suspense fallback={null}>
-      <AppBackgroundLayer background={background} covered={props.covered} />
+      <AppBackgroundLayer
+        background={background}
+        covered={props.covered}
+        home={props.home}
+        // Where the OS cannot draw behind the window, keep the window solid.
+        material={support !== undefined && support !== 'none'}
+      />
     </Suspense>
   )
 })
