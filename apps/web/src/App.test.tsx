@@ -11750,6 +11750,7 @@ describe('new chats', () => {
 
   it('saves mode appearance independently without applying inactive edits', async () => {
     localStorage.setItem('harness.theme', 'light')
+    localStorage.setItem('harness.font.light', 'system')
     localStorage.setItem('harness.accent.light', 'forest')
     localStorage.setItem('harness.accent.dark', 'ocean')
     localStorage.setItem('harness.backdrop.light', '#FFFFFF')
@@ -11779,6 +11780,8 @@ describe('new chats', () => {
   })
 
   it('persists the selected interface font', async () => {
+    // Start from an explicit system font; an untouched profile now opens in Inter.
+    localStorage.setItem('harness.font', 'system')
     const first = render(<App />)
     openSettings()
     fireEvent.click(await screen.findByRole('button', { name: 'Appearance' }))
