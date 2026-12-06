@@ -3215,6 +3215,21 @@ describe('usage totals', () => {
     expect(carry.contextUsage?.seq).toBe(reading)
   })
 
+  it('carries the context reading when it is the latest usage before a page', () => {
+    store.addProject('/repo')
+    store.addThread({ id: 'one', projectPath: '/repo', provider: 'acp', title: 'One' })
+    store.append('one', usage(12))
+    const reading = store.append('one', {
+      type: 'usage.updated',
+      usage: { ...usage(40_000).usage, contextWindow: 200_000 },
+    } as DomainEvent)
+
+    const carry = store.historyCarryBefore('one', reading + 1)
+    expect(carry.usage?.seq).toBe(reading)
+    // The page's own usage may have no window; the reading must still reach it.
+    expect(carry.contextUsage?.seq).toBe(reading)
+  })
+
   it('turns cumulative Codex updates into session and daily increments', () => {
     vi.useFakeTimers()
     try {

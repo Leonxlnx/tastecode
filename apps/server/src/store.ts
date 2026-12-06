@@ -4138,7 +4138,7 @@ export class Store {
     const contextUsage = usage && this.#lastContextUsage(threadId, usage)
     return {
       ...(usage ? { usage } : {}),
-      ...(contextUsage && contextUsage !== usage ? { contextUsage } : {}),
+      ...(contextUsage ? { contextUsage } : {}),
       approvals,
       userInputs,
     }

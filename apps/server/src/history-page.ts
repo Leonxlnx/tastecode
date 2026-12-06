@@ -7,7 +7,7 @@ type HistoryEntry = { seq: number; event: DomainEvent }
 /** What the rows before a cut still hold open: the latest usage and unanswered requests. */
 export type HistoryCarry = {
   usage?: HistoryEntry | undefined
-  /** The latest usage with a context window, when the latest usage has none. */
+  /** The latest usage with a context window; `usage` itself when that has one. */
   contextUsage?: HistoryEntry | undefined
   approvals: ReadonlyMap<string, HistoryEntry>
   userInputs: ReadonlyMap<string, HistoryEntry>
