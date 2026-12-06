@@ -262,7 +262,22 @@ export type FieldLook = {
    * Undefined: the whole width.
    */
   end?: number | undefined
+  /**
+   * Where the stage begins, as a share of the canvas's width, and how much of
+   * the light the sidebar before it keeps. Over the OS material the sidebar's
+   * pane is thinner than the stage's, so the same light would read stronger
+   * beside the stage than in it; it is held back there (SIDE_GAIN_TRANSLUCENT).
+   */
+  start?: number | undefined
+  sideGain?: number | undefined
 }
+
+/**
+ * The sidebar's share of the light in a translucent window: its pane passes
+ * 44% and the stage's 18% (app-background.css), so 0.3 leaves the sidebar no
+ * stronger than the stage.
+ */
+export const SIDE_GAIN_TRANSLUCENT = 0.3
 
 /**
  * A chat's reading column, as shares of the canvas's width: the field thins
@@ -322,7 +337,8 @@ export function drawField(
     for (let i = 0; i < cw; i++) {
       const across = (i * 2 + 0.5) / cols
       streaks(across * aspect, y, aspect, t, look.gain, look.rise)
-      light[row + i] = point[0]! * columnGain(across, look.column)
+      const side = look.start !== undefined && across < look.start ? (look.sideGain ?? 1) : 1
+      light[row + i] = point[0]! * columnGain(across, look.column) * side
       pool[row + i] = point[1]!
     }
   }
@@ -566,8 +582,9 @@ export function startFieldCanvas(canvas: HTMLCanvasElement): (() => void) | unde
   let rows = 0
   /** The chat column's place in the canvas, read when the stage changes size; one object, changed in place. */
   const column: FieldColumn = { center: 0.5, half: 0, feather: 0, depth: 0 }
-  /** The stage's right edge as a share of the canvas's width, or undefined without a stage. */
+  /** The stage's edges as shares of the canvas's width, or undefined without a stage. */
   let end: number | undefined
+  let start: number | undefined
   let stage: HTMLElement | null = null
   let watcher: ResizeObserver | undefined
 
@@ -585,6 +602,7 @@ export function startFieldCanvas(canvas: HTMLCanvasElement): (() => void) | unde
     if (!stage || !(width > 0)) {
       column.half = 0
       end = undefined
+      start = undefined
       return
     }
     const box = stage.getBoundingClientRect()
@@ -594,6 +612,7 @@ export function startFieldCanvas(canvas: HTMLCanvasElement): (() => void) | unde
     column.half = half / width
     column.feather = (half * COLUMN_FEATHER) / width
     end = (box.right - 1) / width
+    start = box.left / width
   }
 
   const resize = (): void => {
@@ -627,6 +646,9 @@ export function startFieldCanvas(canvas: HTMLCanvasElement): (() => void) | unde
       column.depth = column.half > 0 && chat > 0 ? COLUMN_DEPTH * Math.min(1, chat) : 0
       look.column = column
       look.end = end
+      look.start = start
+      look.sideGain =
+        canvas.parentElement?.dataset['mode'] === 'transparent' ? SIDE_GAIN_TRANSLUCENT : 1
       if (drawField(image.data, cols, rows, at, look, scratch)) {
         context.putImageData(image, 0, 0)
       }

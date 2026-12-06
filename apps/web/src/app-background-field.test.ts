@@ -7,6 +7,7 @@ import {
   FIELD_RISE,
   MAX_CELLS,
   REST_AFTER_MS,
+  SIDE_GAIN_TRANSLUCENT,
   columnGain,
   ditherStep,
   drawField,
@@ -142,6 +143,29 @@ describe('a frame', () => {
       }
     expect(inside).toBeGreaterThan(100)
     expect(past).toBe(0)
+  })
+
+  it('holds the light back beside the stage where the sidebar is thinner than it', () => {
+    const cols = 240
+    const rows = 150
+    const lit = (sideGain: number) => {
+      const data = new Uint8ClampedArray(cols * rows * 4)
+      const look = { ...FIELD_LOOK, rise: FIELD_RISE.home, start: 0.25, sideGain }
+      drawField(data, cols, rows, 0, look, fieldScratch())
+      let side = 0
+      let stage = 0
+      for (let y = 0; y < rows; y++)
+        for (let x = 0; x < cols; x++) {
+          const alpha = data[(y * cols + x) * 4 + 3]!
+          if (x < 56) side += alpha
+          else if (x >= 64) stage += alpha
+        }
+      return { side, stage }
+    }
+    const solid = lit(1)
+    const translucent = lit(SIDE_GAIN_TRANSLUCENT)
+    expect(translucent.side).toBeLessThan(solid.side * 0.6)
+    expect(translucent.stage).toBe(solid.stage)
   })
 
   it('refuses a buffer of another size', () => {
