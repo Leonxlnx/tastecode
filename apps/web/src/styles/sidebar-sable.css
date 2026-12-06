@@ -658,9 +658,20 @@
   margin-left: 36px;
 }
 
+/* The Inbox sidebar has no brand row: its search field opens the column, right
+   where the toggle stands. Folded, it leaves the toggle its row and starts
+   under it. */
+.shell:not(.is-macos) .rail-slot.is-collapsed .inbox-toolbar {
+  padding-top: calc(var(--pane-gap) + 42px);
+}
+
 /* Up to 700px the sidebar is always a drawer under the toggle (stage-sable.css). */
 @media (max-width: 700px) {
   .shell:not(.is-macos) .rail__brand {
     margin-left: 36px;
+  }
+
+  .shell:not(.is-macos) .inbox-toolbar {
+    padding-top: calc(var(--pane-gap) + 42px);
   }
 }

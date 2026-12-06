@@ -133,4 +133,17 @@ describe('window drag regions without a title bar row', () => {
       /\.shell:not\(\.is-macos\) \.rail__brand \{\s*margin-left: 36px;/,
     )
   })
+
+  it('starts the Inbox sidebar under the toggle when it slides out or is a drawer', () => {
+    // The toggle's box is one gutter down and 42px tall; the Inbox column opens
+    // with its search field, which must start below it.
+    const inbox = '.shell:not(.is-macos) .rail-slot.is-collapsed .inbox-toolbar'
+    expect(rule(inbox, sidebarCss)).toContain('padding-top: calc(var(--pane-gap) + 42px);')
+    const narrow =
+      sidebarCss.match(/@media \(max-width: 700px\) \{(?<body>[\s\S]*?)\n\}/)?.groups?.['body'] ??
+      ''
+    expect(narrow).toMatch(
+      /\.shell:not\(\.is-macos\) \.inbox-toolbar \{\s*padding-top: calc\(var\(--pane-gap\) \+ 42px\);/,
+    )
+  })
 })
