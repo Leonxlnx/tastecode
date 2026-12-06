@@ -3,9 +3,13 @@ import os from 'node:os'
 import path from 'node:path'
 import { ItemSchema, type Item, type ProviderHistorySession } from '@harness/contracts'
 import { canCreateSymlinks } from '@harness/proc/symlink.test-support'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createClaudeHistorySource } from './history.js'
 import { contentBlocks, object, type SavedRecord } from './history-items.js'
+
+vi.mock('./history-items.js', { spy: true })
+import { historyItems } from './history-items.js'
+const projected = vi.mocked(historyItems)
 
 const SESSION = 'ff4ab293-d6bc-45e9-a7c5-8cf7e348a239'
 const FOREGROUND = 'a07e72187d97f2b90'
@@ -178,6 +182,57 @@ describe('Claude subagent history', () => {
     // A rewritten file is read again from its first byte.
     await writeFile(f.file, JSON.stringify(f.side[0]) + '\n')
     expect(await f.read()).toEqual([first[0]])
+  })
+
+  it('projects only newly appended linear rows and replays ambiguous changes', async () => {
+    const f = await fixture()
+    const oracle = () =>
+      createClaudeHistorySource({ configDir: f.configDir }).readSubagentTranscript!(
+        f.session,
+        f.item,
+      )
+    const write = (rows: SavedRecord[]) =>
+      writeFile(f.file, rows.map((row) => JSON.stringify(row)).join('\r\n') + '\r\n')
+    const rows = Array.from({ length: 64 }, (_, i) => ({
+      ...f.side[0],
+      uuid: String(i),
+      parentUuid: i ? String(i - 1) : null,
+    }))
+    await write(rows)
+    await f.read()
+    projected.mockClear()
+    const append = (row: SavedRecord) => appendFile(f.file, JSON.stringify(row) + '\r\n')
+    for (let i = 64; i < 72; i++) {
+      await append({ ...rows[0], uuid: String(i), parentUuid: String(i - 1) })
+      await f.read()
+    }
+    const calls = projected.mock.calls.length
+    expect(await f.read()).toEqual(await oracle())
+    expect(calls).toBe(8)
+
+    let parent = '71'
+    for (const [index, original] of f.side.entries()) {
+      const row = { ...original, parentUuid: parent, uuid: 'tool-' + index }
+      const bytes = JSON.stringify(row)
+      await appendFile(f.file, bytes.slice(0, -3))
+      expect(await f.read()).toEqual(await oracle())
+      await appendFile(f.file, bytes.slice(-3) + '\r\n')
+      expect(await f.read()).toEqual(await oracle())
+      parent = row.uuid
+    }
+    await append({ ...rows[0], uuid: 'fork', parentUuid: '2' })
+    expect(await f.read()).toEqual(await oracle())
+    await append({
+      type: 'system',
+      subtype: 'compact_boundary',
+      uuid: 'cut',
+      parentUuid: null,
+      logicalParentUuid: 'fork',
+    })
+    await append({ ...rows[0], uuid: 'after-cut', parentUuid: 'cut' })
+    expect(await f.read()).toEqual(await oracle())
+    await write(rows.slice(0, 3))
+    expect(await f.read()).toEqual(await oracle())
   })
 
   it('replaces inline images and files with short placeholders', async () => {

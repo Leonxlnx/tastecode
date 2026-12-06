@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   APP_BACKGROUND_KEY,
+  APP_TRANSLUCENT_KEY,
   readAppBackground,
   resetAppBackgroundForTests,
   writeAppBackground,
@@ -35,13 +36,20 @@ function choice(name: string) {
 }
 
 describe('Window background settings', () => {
-  it('offers None, Transparent, Image and Effect with None chosen', () => {
+  it('offers an on/off Translucent window switch (on by default) and None, Image, Effect styles', () => {
     render(<AppBackgroundSettings images={fakeImages()} />)
+    const toggle = screen.getByRole('switch', { name: 'Translucent window' })
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    expect(localStorage.getItem(APP_TRANSLUCENT_KEY)).toBe('off')
+
     const group = screen.getByRole('radiogroup', { name: 'Window background' })
     expect(
       Array.from(group.querySelectorAll('[role="radio"]')).map((option) => option.textContent),
-    ).toEqual(['None', 'Transparent', 'Image', 'Effect'])
+    ).toEqual(['None', 'Image', 'Effect'])
     expect(choice('None').getAttribute('aria-checked')).toBe('true')
+    expect(screen.queryByRole('radiogroup', { name: 'Window material' })).toBeNull()
     expect(screen.queryByRole('radiogroup', { name: 'Background effect' })).toBeNull()
   })
 
@@ -94,20 +102,10 @@ describe('Window background settings', () => {
     expect(preview.textContent).toBe('')
   })
 
-  it('shows no preview for None or Transparent', () => {
+  it('shows no preview for None and notes when the browser cannot blur behind the window', async () => {
     render(<AppBackgroundSettings images={fakeImages()} />)
     expect(screen.queryByRole('img', { name: /Preview/ })).toBeNull()
-    fireEvent.click(choice('Transparent'))
-    expect(screen.queryByRole('img', { name: /Preview/ })).toBeNull()
-  })
-
-  it('says so when Transparent cannot be drawn here', async () => {
-    render(<AppBackgroundSettings images={fakeImages()} />)
-    fireEvent.click(choice('Transparent'))
-    expect(
-      await screen.findByText(/Only the desktop app can show what is behind the window/),
-    ).toBeTruthy()
-    expect(screen.queryByRole('radiogroup', { name: 'Window material' })).toBeNull()
+    expect(await screen.findByText(/Only the desktop app can blur behind the window/)).toBeTruthy()
   })
 
   it('stores a picked image and points the background at it', async () => {
