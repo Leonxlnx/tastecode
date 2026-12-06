@@ -225,6 +225,7 @@ import {
   sourceKey,
   type ModelChoice,
 } from './model-catalog.js'
+import { sessionSourcePresentation } from './provider-presentation.js'
 import {
   choiceKeySource,
   chooseModelsVisibility,
@@ -8706,6 +8707,12 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       title={active?.session.title}
       pinned={active?.session.pinned ?? false}
       projectPath={activePath}
+      mark={
+        active
+          ? sessionSourcePresentation(active.session.provider, active.session.agent).mark
+          : undefined
+      }
+      folder={active ? displayName(active.project) : undefined}
       checkpointCount={threadRunning ? 0 : checkpoints.length}
       worktreeBranch={active?.session.worktreeBranch}
       keybindings={keybindings}
