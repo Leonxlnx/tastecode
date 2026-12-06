@@ -2229,6 +2229,60 @@ export class Store {
     })
   }
 
+  /**
+   * Links a chat to the provider session it goes on in now. `thread_id` is
+   * unique, so a session the chat ran on before (its provider rotated it, or
+   * could not reopen it and started a new one) gives up its row and becomes
+   * one the chat left: later scans neither import it as a chat of its own nor
+   * read it into this one. What the chat read from it stays the chat's own, as
+   * a left session's turns do, so reading the new session cannot retire it.
+   * `resolve` maps a stored id to the one the provider lists, so the same
+   * session under another spelling is only relinked, never left. Returns the
+   * ids of `provider`'s sessions the chat left.
+   */
+  linkProviderHistory(
+    provider: ProviderId,
+    threadId: string,
+    session: ProviderHistorySession,
+    resolve: (id: string) => string = (id) => id,
+  ): string[] {
+    const link = (): string[] => {
+      const earlier = sqliteRows<{ provider: string; session_id: string }>(
+        this.#db.prepare(
+          `SELECT provider, session_id FROM provider_history
+           WHERE thread_id = ? AND NOT (provider = ? AND session_id = ?)`,
+        ),
+        threadId,
+        provider,
+        session.id,
+      )
+      const left = earlier.filter(
+        (row) => row.provider !== provider || resolve(row.session_id) !== session.id,
+      )
+      if (earlier.length) {
+        const leave = this.#db.prepare(
+          `INSERT INTO left_provider_sessions (provider, session_id, thread_id, left_at)
+           VALUES (?, ?, ?, ?) ON CONFLICT(provider, session_id) DO NOTHING`,
+        )
+        const now = Date.now()
+        for (const row of left) leave.run(row.provider, row.session_id, threadId, now)
+        if (left.length)
+          this.#db
+            .prepare('DELETE FROM provider_history_events WHERE thread_id = ? AND active = 1')
+            .run(threadId)
+        this.#db
+          .prepare(
+            `DELETE FROM provider_history
+             WHERE thread_id = ? AND NOT (provider = ? AND session_id = ?)`,
+          )
+          .run(threadId, provider, session.id)
+      }
+      this.saveProviderHistory(provider, threadId, session)
+      return left.flatMap((row) => (row.provider === provider ? [row.session_id] : []))
+    }
+    return this.#db.isTransaction ? link() : this.#transaction(link)
+  }
+
   /** What `provider`'s history source last listed per transcript; see ProviderHistoryListOptions. */
   providerHistoryMetadata(provider: ProviderId): Map<string, ProviderHistoryListing> {
     const listings = new Map<string, ProviderHistoryListing>()
@@ -3364,6 +3418,14 @@ export class Store {
       // A chat's sub-agents go with it, as in `deleteThread`. They are never
       // closed themselves, so left behind nothing could reach or remove them.
       ids = [...new Set(candidates.flatMap((id) => [id, ...this.ownedThreadIds(id)]))]
+      // Their provider sessions stay on disk. Like a deleted chat's, they are kept out of
+      // provider history, which would otherwise import them as new chats.
+      const sessions = candidates.flatMap((id) => {
+        const thread = this.thread(id)
+        return thread && !thread.ephemeral
+          ? [{ id, provider: thread.provider, session: thread.providerSessionId ?? thread.id }]
+          : []
+      })
       // The archive is flushed to disk while the transaction still holds the
       // selected state. A failed write cannot erase even one conversation.
       this.#writeHistoryArchive(archive, ids)
@@ -3383,6 +3445,16 @@ export class Store {
         this.subagents.deleteFor(id)
         this.#db.prepare('DELETE FROM threads WHERE id = ?').run(id)
       }
+      // After the deletes: a session another remaining chat runs on is still that chat's.
+      const leave = this.#db.prepare(
+        `INSERT INTO left_provider_sessions (provider, session_id, thread_id, left_at)
+         SELECT ?, ?, ?, ? WHERE NOT EXISTS (
+           SELECT 1 FROM threads WHERE provider = ? AND COALESCE(provider_session_id, id) = ?)
+         ON CONFLICT(provider, session_id) DO NOTHING`,
+      )
+      const now = Date.now()
+      for (const { id, provider, session } of sessions)
+        leave.run(provider, session, id, now, provider, session)
     })
     for (const id of ids) {
       this.#ephemeralThreads.delete(id)
@@ -3507,6 +3579,25 @@ export class Store {
           for (const row of this.#db.prepare(`SELECT * FROM ${table}${kept}`).iterate())
             write({ table, row })
         }
+      }
+      // A sub-agent run keeps its full task and result here, and the parent's transcript
+      // only a shortened card. The rows a prune deletes with a chat, as subagents.deleteFor
+      // finds them, go in once each.
+      if (ids) {
+        const query = this.#db.prepare(
+          'SELECT * FROM subagent_runs WHERE parent_thread_id = ? OR thread_id = ?',
+        )
+        const written = new Set<string>()
+        for (const id of ids)
+          for (const row of query.iterate(id, id)) {
+            const itemId = String((row as { item_id: unknown }).item_id)
+            if (written.has(itemId)) continue
+            written.add(itemId)
+            write({ table: 'subagent_runs', row })
+          }
+      } else {
+        for (const row of this.#db.prepare('SELECT * FROM subagent_runs').iterate())
+          write({ table: 'subagent_runs', row })
       }
       fsyncSync(descriptor)
       complete = true
@@ -5236,6 +5327,13 @@ export class Store {
         )
       this.#db.prepare('DELETE FROM thread_runtime_state WHERE thread_id = ?').run(threadId)
       this.#db.prepare('DELETE FROM provider_history WHERE thread_id = ?').run(threadId)
+      // What the chat read from the session it left is its own from now on; still marked as
+      // read from a provider, reading the new session would retire it. A carried session
+      // is a copy that holds those turns, so there reading it replaces them.
+      if (!next.carried)
+        this.#db
+          .prepare('DELETE FROM provider_history_events WHERE thread_id = ? AND active = 1')
+          .run(threadId)
     })
     const moved = (thread: StoredThread): StoredThread => {
       const { agent: _agent, connectionId: _connectionId, accountId: _accountId, ...rest } = thread

@@ -16,6 +16,7 @@ import {
   DESIGN_PHASE_NOTICE,
   designPhaseLanguageReminder,
   designPhaseNotice,
+  lostTasksNotice,
   DESIGN_FOLLOW_UP_NOTICE,
   RESTORE_CONTEXT_NOTICE,
 } from './provider-session.js'
@@ -2005,6 +2006,95 @@ describe('provider history integration', () => {
     expect(history.hasCopy('external:codex:orig')).toBe(true)
   })
 
+  it('keeps what an imported chat read before it moved once its new session is read', async () => {
+    const codex: ProviderHistorySource = {
+      list: vi.fn(async () => [metadata('orig')]),
+      read: vi.fn(async (session) => transcript(session.id)),
+    }
+    const claudeSessions: ProviderHistorySession[] = []
+    const claude: ProviderHistorySource = {
+      list: vi.fn(async () => claudeSessions),
+      // The new session holds only what was asked there; the earlier turns went as a handover.
+      read: vi.fn(async (session) => transcript(session.id, 'From Claude', 90_000)),
+    }
+    const history = new ProviderHistory(
+      store,
+      [
+        { provider: 'codex', history: codex },
+        { provider: 'claude-code', history: claude },
+      ],
+      { isBusy: () => false, changed: vi.fn(), log: vi.fn() },
+    )
+    histories.push(history)
+    await history.refresh()
+    await history.load('external:codex:orig')
+    expect(messages('external:codex:orig').map((item) => item.text)).toEqual([
+      'Hello',
+      '**Bold**\n\n```ts\nconst x = 1\n```',
+    ])
+
+    store.moveThreadToProvider('external:codex:orig', {
+      provider: 'claude-code',
+      providerSessionId: 'claude-new',
+    })
+    history.forget('external:codex:orig')
+    claudeSessions.push({ ...metadata('claude-new'), createdAt: 80_000, updatedAt: 90_000 })
+    await history.refresh()
+    await history.load('external:codex:orig')
+
+    expect(messages('external:codex:orig').map((item) => item.text)).toEqual([
+      'Hello',
+      '**Bold**\n\n```ts\nconst x = 1\n```',
+      'Hello',
+      'From Claude',
+    ])
+  })
+
+  it('shows the turns a forked session copied once after an imported chat moves to it', async () => {
+    const sessions = [metadata('orig')]
+    // A fork copies the earlier turns under its own ids and times, then goes on.
+    const fork = (): DomainEvent[] => [
+      ...transcript('fork', '**Bold**\n\n```ts\nconst x = 1\n```', 601_000),
+      ...transcript('fork-next', 'After the fork', 700_000)
+        .slice(1)
+        .map((event) =>
+          event.type === 'item.completed' &&
+          event.item.type === 'message' &&
+          event.item.role === 'user'
+            ? { ...event, item: { ...event.item, text: 'Go on' } }
+            : event,
+        ),
+    ]
+    const source: ProviderHistorySource = {
+      list: vi.fn(async () => sessions),
+      read: vi.fn(async (session) => (session.id === 'fork' ? fork() : transcript(session.id))),
+    }
+    const history = new ProviderHistory(store, [{ provider: 'codex', history: source }], {
+      isBusy: () => false,
+      changed: vi.fn(),
+      log: vi.fn(),
+    })
+    histories.push(history)
+    await history.refresh()
+    await history.load('external:codex:orig')
+
+    store.moveThreadToProvider('external:codex:orig', {
+      provider: 'codex',
+      providerSessionId: 'fork',
+      carried: true,
+    })
+    sessions.push({ ...metadata('fork'), createdAt: 600_000, updatedAt: 700_000 })
+    await history.refresh()
+    await history.load('external:codex:orig')
+
+    expect(messages('external:codex:orig').map((item) => item.text)).toEqual([
+      'Hello',
+      '**Bold**\n\n```ts\nconst x = 1\n```',
+      'Go on',
+      'After the fork',
+    ])
+  })
+
   it('opens a native chat whose provider copy is gone, and reads the copy again once it changes', async () => {
     store.addThread({
       id: 'local',
@@ -2457,6 +2547,39 @@ describe('a chat that ran in TasteCode before it was imported', () => {
     ])
   })
 
+  it('hides the lost background tasks notice on import and matches the local echo', () => {
+    const note = lostTasksNotice(['Read "notes"\n\nagain'])
+    const prompt = RESTORE_CONTEXT_NOTICE + note + unreadResults + words
+    expect(imported(prompt)[0]).toEqual(['user', words])
+    expect(shown('local-thread', turn('native', prompt, 'Done'), typed(words))).toEqual([])
+    const ownWords =
+      lostTasksNotice(['my build']).replace('"my build"', 'my build') + 'Please check it.'
+    expect(imported(ownWords)[0]).toEqual(['user', ownWords])
+  })
+
+  it('shortens a long lost task label without splitting a character', () => {
+    const prefix = 'x'.repeat(118)
+    const note = lostTasksNotice([prefix + '🚀 build'])
+    expect(note).toContain(JSON.stringify(prefix + '…'))
+    expect(imported(note + words)[0]).toEqual(['user', words])
+  })
+
+  it('lists the first ten lost tasks, counts the rest and hides the capped note on import', () => {
+    const tasks = Array.from({ length: 13 }, (_, index) => `task ${index + 1}`)
+    const note = lostTasksNotice(tasks)
+    expect(note).toContain(
+      tasks
+        .slice(0, 10)
+        .map((task) => JSON.stringify(task))
+        .join(', ') + ' and 3 more',
+    )
+    expect(note).not.toContain('task 11')
+    expect(imported(note + words)[0]).toEqual(['user', words])
+    expect(shown('local-thread', turn('native', note + words, 'Done'), typed(words))).toEqual([])
+    const similar = note.replace(' and 3 more', ' and several more') + words
+    expect(imported(similar)[0]).toEqual(['user', similar])
+  })
+
   it('takes off a restore notice and unread sub-agent results in front', () => {
     expect(
       imported(`${RESTORE_CONTEXT_NOTICE}${unreadResults}${DESIGN_FOLLOW_UP_NOTICE}${words}`)[0],
@@ -2576,6 +2699,21 @@ describe('a chat that ran in TasteCode before it was imported', () => {
     expect(shown('local-thread', other, local)).toHaveLength(2)
     const fewer = withFiles(turn('native', words, 'Done'), ['/work/notes.txt'])
     expect(shown('local-thread', fewer, local)).toHaveLength(2)
+  })
+
+  it('keeps a turn whose picture stands where a prompt of its own had a text file', () => {
+    const withFiles = (events: DomainEvent[], attachments: string[]) =>
+      events.map((event): DomainEvent =>
+        event.type === 'item.completed' && event.item.role === 'user'
+          ? { ...event, item: { ...event.item, attachments } }
+          : event,
+      )
+    // The same words sent here with a text file, and in the provider with an image.
+    const local = withFiles(typed(words), ['/work/notes.md'])
+    const native = withFiles(turn('native', words, 'The image shows a diagram'), [
+      'data:image/png;base64,AA==',
+    ])
+    expect(shown('local-thread', native, local)).toHaveLength(2)
   })
 
   it('leaves the provider rows of a chat run here as they were saved', () => {
@@ -2707,5 +2845,192 @@ describe('an empty provider listing', () => {
     expect(left).toHaveBeenCalledOnce()
     expect(hooks.changed).toHaveBeenCalledWith(['external:codex:native'])
     expect(store.thread('external:codex:native')?.title).toBe('From the provider')
+  })
+})
+
+describe('a chat that went on in a new provider session', () => {
+  /** A transcript whose one turn was taken outside TasteCode. */
+  const outside = (id: string): DomainEvent[] =>
+    transcript(id, 'From outside', 90_000).map((event) =>
+      event.type === 'item.completed' && event.item.type === 'message' && event.item.role === 'user'
+        ? { ...event, item: { ...event.item, text: 'Go on' } }
+        : event,
+    )
+  function setupMoved(sessions: ProviderHistorySession[]) {
+    const source: ProviderHistorySource = {
+      list: vi.fn(async () => sessions),
+      read: vi.fn(async (session) =>
+        session.id === 'next' ? outside('next') : transcript(session.id),
+      ),
+      dispose: vi.fn(),
+    }
+    const hooks = { isBusy: vi.fn(() => false), changed: vi.fn(), log: vi.fn() }
+    const history = new ProviderHistory(store, [{ provider: 'codex', history: source }], hooks)
+    histories.push(history)
+    return { history, source, hooks }
+  }
+  const linked = (threadId: string) =>
+    store
+      .providerHistories()
+      .filter((row) => row.threadId === threadId)
+      .map((row) => row.session.id)
+
+  it('links an imported chat to its new session and keeps importing new sessions', async () => {
+    const sessions = [metadata('orig')]
+    const { history, hooks } = setupMoved(sessions)
+    await history.refresh()
+    await history.load('external:codex:orig')
+    store.setProviderSessionId('external:codex:orig', 'next')
+    sessions.push(
+      { ...metadata('next'), createdAt: 80_000, updatedAt: 90_000 },
+      { ...metadata('other'), createdAt: 100_000 },
+    )
+
+    await history.refresh()
+
+    expect(hooks.log).not.toHaveBeenCalled()
+    expect(store.threads().map((thread) => thread.id)).toEqual([
+      'external:codex:other',
+      'external:codex:orig',
+    ])
+    expect(linked('external:codex:orig')).toEqual(['next'])
+    // What the chat read from its first session stays; the new one adds its outside turn.
+    await history.load('external:codex:orig')
+    expect(messages('external:codex:orig').map((item) => item.text)).toEqual([
+      'Hello',
+      '**Bold**\n\n```ts\nconst x = 1\n```',
+      'Go on',
+      'From outside',
+    ])
+  })
+
+  it('does not link a chat back to the session it left earlier in the same listing', async () => {
+    const sessions = [metadata('orig')]
+    const { history, hooks } = setupMoved(sessions)
+    await history.refresh()
+    await history.load('external:codex:orig')
+    store.setProviderSessionId('external:codex:orig', 'next')
+    // Newest first, and the session the chat left was written since the last listing.
+    sessions.splice(
+      0,
+      1,
+      { ...metadata('next'), createdAt: 80_000, updatedAt: 90_000 },
+      { ...metadata('orig'), revision: '2', updatedAt: 70_000 },
+    )
+
+    await history.refresh()
+
+    expect(hooks.log).not.toHaveBeenCalled()
+    expect(linked('external:codex:orig')).toEqual(['next'])
+    expect(store.leftProviderSessions('codex')).toEqual(['orig'])
+    await history.load('external:codex:orig')
+    expect(messages('external:codex:orig').map((item) => item.text)).toEqual([
+      'Hello',
+      '**Bold**\n\n```ts\nconst x = 1\n```',
+      'Go on',
+      'From outside',
+    ])
+  })
+
+  it('does not merge a read of the session a chat left while the read ran', async () => {
+    const sessions = [metadata('orig')]
+    let finish: (() => void) | undefined
+    const source: ProviderHistorySource = {
+      list: vi.fn(async () => sessions),
+      read: vi.fn(async (session) => {
+        if (session.id === 'next') return []
+        if (session.revision === '2') await new Promise<void>((resolve) => (finish = resolve))
+        return transcript(session.id)
+      }),
+    }
+    const history = new ProviderHistory(store, [{ provider: 'codex', history: source }], {
+      isBusy: () => false,
+      changed: vi.fn(),
+      log: vi.fn(),
+    })
+    histories.push(history)
+    await history.refresh()
+    await history.load('external:codex:orig')
+    sessions[0] = { ...metadata('orig'), revision: '2' }
+    await history.refresh()
+    const loading = history.load('external:codex:orig')
+    await vi.waitFor(() => expect(finish).toBeDefined())
+
+    // While that read runs, the chat goes on in a new session and a listing links it.
+    store.setProviderSessionId('external:codex:orig', 'next')
+    sessions.push({ ...metadata('next'), createdAt: 80_000, updatedAt: 90_000 })
+    await history.refresh()
+    expect(linked('external:codex:orig')).toEqual(['next'])
+    finish!()
+    await loading
+
+    expect(messages('external:codex:orig').map((item) => item.text)).toEqual([
+      'Hello',
+      '**Bold**\n\n```ts\nconst x = 1\n```',
+    ])
+    // Stored once too: the stale read added no second copy of the turns.
+    const stored = store
+      .history('external:codex:orig')
+      .filter(({ event }) => event.type === 'item.completed' && event.item.type === 'message')
+    expect(stored).toHaveLength(2)
+  })
+
+  it('keeps the session an imported chat left out of its chats after a restart', async () => {
+    const sessions = [metadata('orig')]
+    const first = setupMoved(sessions)
+    await first.history.refresh()
+    store.setProviderSessionId('external:codex:orig', 'next')
+    sessions.push({ ...metadata('next'), createdAt: 80_000, updatedAt: 90_000 })
+    await first.history.refresh()
+    await histories.pop()!.close()
+
+    sessions.push({ ...metadata('other'), createdAt: 100_000 })
+    const { history, hooks } = setupMoved(sessions)
+    await history.refresh()
+
+    expect(hooks.log).not.toHaveBeenCalled()
+    expect(store.threads().map((thread) => thread.id)).toEqual([
+      'external:codex:other',
+      'external:codex:orig',
+    ])
+    expect(linked('external:codex:orig')).toEqual(['next'])
+    expect(history.savedSessions('codex')?.map(({ session }) => session.id)).toEqual([
+      'next',
+      'other',
+    ])
+  })
+
+  it('links a TasteCode chat whose provider session changed, without importing the old one', async () => {
+    store.addThread({
+      id: 'local',
+      provider: 'codex',
+      providerSessionId: 'native',
+      projectPath: process.cwd(),
+      title: 'Existing',
+    })
+    const sessions = [metadata('native')]
+    const first = setupMoved(sessions)
+    await first.history.refresh()
+    expect(linked('local')).toEqual(['native'])
+    store.setProviderSessionId('local', 'next')
+    sessions.push(
+      { ...metadata('next'), createdAt: 80_000, updatedAt: 90_000 },
+      { ...metadata('other'), createdAt: 100_000 },
+    )
+    await first.history.refresh()
+    expect(first.hooks.log).not.toHaveBeenCalled()
+    expect(linked('local')).toEqual(['next'])
+    await histories.pop()!.close()
+
+    const { history, hooks } = setupMoved(sessions)
+    await history.refresh()
+
+    expect(hooks.log).not.toHaveBeenCalled()
+    expect(
+      store
+        .threads()
+        .map((thread) => thread.id)
+        .sort(),
+    ).toEqual(['external:codex:other', 'local'])
   })
 })

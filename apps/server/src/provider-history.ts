@@ -18,6 +18,7 @@ import {
   DESIGN_FOLLOW_UP_NOTICE,
   DESIGN_PHASE_MARKER,
   RESTORE_CONTEXT_NOTICE,
+  withoutLostTasksNotice,
 } from './provider-session.js'
 import { withoutUnreadSubagentResults } from './subagent-broker.js'
 
@@ -557,6 +558,7 @@ export class ProviderHistory {
               .leftProviderSessions(provider)
               .map((id) => history.resolveSessionId?.(id) ?? id),
           )
+          const resolve = (id: string) => history.resolveSessionId?.(id) ?? id
           const changed: string[] = []
           const imported: Imported[] = []
           const repair = new Set<string>()
@@ -639,7 +641,13 @@ export class ProviderHistory {
                 native ?? (previous ? this.store.thread(previous.threadId) : undefined)
               if (existing?.ephemeral) {
                 const internal = { ...session, internal: true }
-                this.store.saveProviderHistory(provider, existing.id, internal)
+                const gone = this.store.linkProviderHistory(
+                  provider,
+                  existing.id,
+                  internal,
+                  resolve,
+                )
+                for (const id of gone) left.add(resolve(id))
                 imported.push({
                   provider,
                   threadId: existing.id,
@@ -684,13 +692,24 @@ export class ProviderHistory {
                 loadedRevision:
                   !repairing && previous?.threadId === threadId ? previous.loadedRevision : null,
               }
-              this.store.saveProviderHistory(provider, threadId, session)
+              // A chat that went on in a new session is linked to that one from now on. The
+              // session it left is skipped from here on, also later in this listing.
+              const gone = this.store.linkProviderHistory(provider, threadId, session, resolve)
+              for (const id of gone) left.add(resolve(id))
               imported.push(entry)
               changed.push(threadId)
               if (repairing) repair.add(threadId)
             }
           })
-          for (const entry of imported) this.#remember(entry)
+          for (const entry of imported) {
+            // The session a chat went on from no longer leads to it, also in live polls.
+            const before = this.#byThread.get(entry.threadId)
+            if (before && before.session.id !== entry.session.id) {
+              const key = `${before.provider}:${before.session.id}`
+              if (this.#entries.get(key) === before) this.#entries.delete(key)
+            }
+            this.#remember(entry)
+          }
           if (changed.length) {
             anyChanged = true
             this.hooks.changed(changed)
@@ -758,6 +777,14 @@ export class ProviderHistory {
           !this.#byThread.has(threadId)
         )
           return changed
+        // A listing linked the chat to another session while this read ran: the session
+        // read is one the chat left, and its turns are the chat's own already.
+        const linked = this.#byThread.get(threadId)!
+        if (linked.provider !== provider) return changed
+        if (linked.session.id !== current.session.id) {
+          entry = linked
+          continue
+        }
         const duplicateId = `external:${provider}:${current.session.id}`
         if (
           duplicateId !== threadId &&
@@ -1209,7 +1236,7 @@ function shownWords(text: string): string {
   let words = withoutRestoreNotice(text) ?? text
   // A continued chat's first prompt carries the earlier conversation before the
   // user's words.
-  words = withoutContinuationContext(words)
+  words = withoutLostTasksNotice(withoutContinuationContext(words))
   // Sub-agent results the agent had not read go in front of the user's words.
   words = withoutUnreadSubagentResults(words)
   // The Design follow-up envelope, matched by its whole text.
@@ -1239,7 +1266,7 @@ function sameUserMessage(left: Item, right: Item): boolean {
   let text = withoutRestoreNotice(right.text)
   // A continued chat's first prompt carries the earlier conversation before the
   // user's words; local history keeps only the words.
-  if (text !== undefined) text = withoutContinuationContext(text)
+  if (text !== undefined) text = withoutLostTasksNotice(withoutContinuationContext(text))
   // Sub-agent results the agent had not read go in front of the user's words.
   if (text !== undefined) text = withoutUnreadSubagentResults(text)
   // Native logs contain our Design follow-up envelope; local history keeps only
@@ -1260,7 +1287,9 @@ function sameUserMessage(left: Item, right: Item): boolean {
 /**
  * A provider such as Claude saves an attached picture's bytes, not the path it came from,
  * and may keep pictures apart from the other files, so the order is the provider's own:
- * every saved path is one the prompt had, and each picture stands for one of the rest.
+ * every saved path is one the prompt had, and each picture stands for one of the rest,
+ * which has to be a picture too. Otherwise two prompts with the same words, one with a
+ * text file and one with an image, would be taken for one and a turn would be dropped.
  */
 function sameAttachments(local: readonly string[], native: readonly string[]): boolean {
   if (local.length !== native.length) return false
@@ -1275,5 +1304,11 @@ function sameAttachments(local: readonly string[], native: readonly string[]): b
     if (at === -1) return false
     unmatched.splice(at, 1)
   }
-  return unmatched.length === pictures
+  return unmatched.length === pictures && unmatched.every(isPicture)
+}
+
+const PICTURE = /\.(?:png|jpe?g|gif|webp|bmp|heic|heif|avif|tiff?)$/i
+
+function isPicture(attachment: string): boolean {
+  return attachment.startsWith('data:image/') || PICTURE.test(attachment)
 }
