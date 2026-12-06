@@ -23,6 +23,7 @@ import {
   claudeUserMessage,
 } from './adapter.js'
 import type { ClaudeQueryFactory, ClaudeQueryRuntime } from './sdk-runtime.js'
+import { transcriptEvents } from './history.js'
 import { createClaudeMcpBootstrap } from './mcp-bootstrap.js'
 import { claudeProjectFolder } from './session-copy.js'
 import { Store } from '../../../apps/server/src/store.js'
@@ -1745,6 +1746,300 @@ describe('Claude Agent SDK session', () => {
     adapter.dispose()
   })
 
+  it('shows a turn that ended on an API error as an error, as its saved history does', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    const thread = await adapter.startThread('/repo')
+    const turnId = await adapter.sendTurn(thread.id, 'Hello')
+    const text =
+      'API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Claude Code 2.1.278 does not support this model; version 2.1.280 or newer is required.","details":{"error_code":"claude_code_version_too_old"}}}'
+    // Claude Code answers a refused request with a synthetic assistant message that
+    // names the error, then a `success` result with is_error and the same text.
+    fake.queries[0]!.emitMessage(apiErrorMessage(text, 'invalid_request'))
+    fake.queries[0]!.emitMessage(apiErrorResult(text))
+    await tick()
+
+    expect(messageTexts(events)).toEqual([])
+    expect(
+      events.flatMap((event) =>
+        event.type === 'item.completed' && event.item.type === 'error' ? [event.item] : [],
+      ),
+    ).toEqual([expect.objectContaining({ turnId, type: 'error', status: 'completed', text })])
+    expect(events.filter((event) => event.type === 'turn.completed')).toEqual([
+      { type: 'turn.completed', turnId, status: 'failed' },
+    ])
+    // The chat shows it as its error, with the offers that come with one.
+    expect(events.reduce(reduce, emptyThread).error?.message).toBe(text)
+    adapter.dispose()
+  })
+
+  it.each([
+    ['an API error', true, false],
+    ['an API error the user stopped', true, true],
+    ['no API error', false, false],
+  ])(
+    'shows one error when the session ends before the result of a run with %s',
+    async (_case, apiError, stopped) => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      const thread = await adapter.startThread('/repo')
+      const turnId = await adapter.sendTurn(thread.id, 'Hello')
+      const text = 'API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}'
+      if (apiError) fake.queries[0]!.emitMessage(apiErrorMessage(text, 'overloaded'))
+      await tick()
+      if (stopped) await adapter.interrupt()
+      fake.queries[0]!.close()
+      await tick()
+
+      // The run ended on the API error, so that is the turn's one error, not the session's
+      // end after it. After a Stop the turn ends as stopped; the text stays the answer it was.
+      const ended = 'Claude Code session ended before the turn completed.'
+      const error = apiError && !stopped ? text : ended
+      expect(messageTexts(events)).toEqual(stopped ? [{ turnId, text }] : [])
+      expect(events.filter((event) => event.type === 'thread.error')).toEqual([
+        expect.objectContaining({ message: error }),
+      ])
+      expect(events.filter((event) => event.type === 'turn.completed')).toEqual([
+        { type: 'turn.completed', turnId, status: stopped ? 'interrupted' : 'failed' },
+      ])
+      const state = events.reduce(reduce, emptyThread)
+      expect(state.items.filter((item) => item.type === 'error').map((item) => item.text)).toEqual([
+        error,
+      ])
+      expect(state.error?.message).toBe(error)
+      adapter.dispose()
+    },
+  )
+
+  it.each([
+    ['a result that says the run succeeded', false],
+    ['an answer after it', true],
+  ] as const)(
+    'keeps an API error that the turn went on from as the text it came as (%s)',
+    async (_variant, answered) => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      const thread = await adapter.startThread('/repo')
+      const turnId = await adapter.sendTurn(thread.id, 'Hello')
+      const text = 'API Error: 500 {"type":"error","error":{"type":"api_error"}}'
+      fake.queries[0]!.emitMessage(apiErrorMessage(text, 'server_error'))
+      if (answered) fake.queries[0]!.emitMessage(assistantMessage('message-b', 'Done'))
+      fake.queries[0]!.emitMessage(resultMessage(false))
+      await tick()
+
+      expect(messageTexts(events)).toEqual([
+        { turnId, text },
+        ...(answered ? [{ turnId, text: 'Done' }] : []),
+      ])
+      expect(
+        events.some((event) => event.type === 'item.completed' && event.item.type === 'error'),
+      ).toBe(false)
+      expect(events.filter((event) => event.type === 'turn.completed')).toEqual([
+        { type: 'turn.completed', turnId, status: 'completed' },
+      ])
+      expect(events.reduce(reduce, emptyThread).error).toBeUndefined()
+      adapter.dispose()
+    },
+  )
+
+  it.each([
+    ['the steer runs', true],
+    ['the steer is cancelled without a run', false],
+  ] as const)(
+    'shows an API error that ended a run as the turn error unless a steer carries the turn on (%s)',
+    async (_variant, steerRuns) => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      try {
+        const thread = await adapter.startThread('/repo')
+        const query = fake.queries[0]!
+        const prompts = fake.inputs[0]!.prompt[Symbol.asyncIterator]()
+        query.emitMessage(initMessage(['msg_lifecycle_v1']))
+        const turnId = await adapter.sendTurn(thread.id, 'A')
+        const prompt = (await prompts.next()).value!
+        await adapter.steer(thread.id, 'B')
+        const steer = (await prompts.next()).value!
+        const text = 'API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}'
+        query.emitMessage(lifecycle(steer.uuid!, 'queued'))
+        query.emitMessage(apiErrorMessage(text, 'overloaded'))
+        query.emitMessage(apiErrorResult(text))
+        query.emitMessage(lifecycle(prompt.uuid!, 'cancelled'))
+        if (steerRuns) {
+          query.emitMessage(lifecycle(steer.uuid!, 'started'))
+          query.emitMessage(assistantMessage('message-b', 'Answer to B'))
+          query.emitMessage(resultMessage(false))
+          query.emitMessage(lifecycle(steer.uuid!, 'completed'))
+        } else {
+          query.emitMessage(lifecycle(steer.uuid!, 'cancelled'))
+        }
+        await tick()
+
+        const errors = events.flatMap((event) =>
+          event.type === 'item.completed' && event.item.type === 'error' ? [event.item.text] : [],
+        )
+        expect(messageTexts(events)).toEqual(
+          steerRuns
+            ? [
+                { turnId, text },
+                { turnId, text: 'Answer to B' },
+              ]
+            : [],
+        )
+        expect(errors).toEqual(steerRuns ? [] : [text])
+        expect(events.filter((event) => event.type === 'turn.completed')).toEqual([
+          { type: 'turn.completed', turnId, status: steerRuns ? 'completed' : 'failed' },
+        ])
+        expect(events.reduce(reduce, emptyThread).error?.message).toBe(steerRuns ? undefined : text)
+      } finally {
+        await adapter.dispose()
+      }
+    },
+  )
+
+  it('shows a turn that ended on an API error as its saved transcript does', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const live: DomainEvent[] = []
+    adapter.on('event', (event) => live.push(event))
+    const thread = await adapter.startThread('/repo')
+    await adapter.sendTurn(thread.id, 'Hello')
+    const text =
+      'API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Claude Code 2.1.278 does not support this model; version 2.1.280 or newer is required.","details":{"error_code":"claude_code_version_too_old"}}}'
+    fake.queries[0]!.emitMessage(assistantMessage('message-a', 'Reading the files'))
+    fake.queries[0]!.emitMessage(apiErrorMessage(text, 'invalid_request'))
+    fake.queries[0]!.emitMessage(apiErrorResult(text))
+    await tick()
+    adapter.dispose()
+
+    // The same turn as claude 2.1.332 saves it: the made-up message carries
+    // isApiErrorMessage, its `error` and the model `<synthetic>`.
+    const session = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    const at = Date.parse('2026-12-05T10:00:00.000Z')
+    const saved = (
+      uuid: string,
+      parentUuid: string | null,
+      type: 'user' | 'assistant',
+      message: Record<string, unknown>,
+      extra: Record<string, unknown> = {},
+    ) => ({
+      type,
+      uuid,
+      parentUuid,
+      sessionId: session,
+      cwd: '/repo',
+      timestamp: new Date(at).toISOString(),
+      message: { role: type, ...message },
+      ...extra,
+    })
+    const dir = mkdtempSync(path.join(tmpdir(), 'claude-api-error-'))
+    try {
+      const file = path.join(dir, `${session}.jsonl`)
+      const rows = [
+        saved('u1', null, 'user', { content: 'Hello' }),
+        saved('a1', 'u1', 'assistant', {
+          id: 'message-a',
+          model: 'claude-opus-5',
+          content: [{ type: 'text', text: 'Reading the files' }],
+          stop_reason: null,
+        }),
+        saved(
+          'a2',
+          'a1',
+          'assistant',
+          {
+            id: 'synthetic-1',
+            model: '<synthetic>',
+            type: 'message',
+            content: [{ type: 'text', text }],
+            stop_reason: 'stop_sequence',
+            usage: { input_tokens: 0, output_tokens: 0 },
+          },
+          { error: 'invalid_request', isApiErrorMessage: true },
+        ),
+      ]
+      writeFileSync(file, rows.map((row) => JSON.stringify(row)).join('\n') + '\n')
+      const replay = await transcriptEvents(file, {
+        id: session,
+        locator: file,
+        revision: 'r',
+        workspacePath: '/repo',
+        title: 'Hello',
+        createdAt: at,
+        updatedAt: at,
+      })
+
+      // What the chat shows: the answer's rows (the server adds the prompt to a live
+      // turn), the turn's outcome and the chat's error.
+      const shown = (events: DomainEvent[]) => {
+        const state = events.reduce(reduce, emptyThread)
+        return {
+          items: state.items
+            .filter((item) => item.role !== 'user')
+            .map(({ type, role, status, text }) => ({ type, role, status, text })),
+          turns: events.flatMap((event) => (event.type === 'turn.completed' ? [event.status] : [])),
+          error: state.error?.message,
+          running: state.running,
+        }
+      }
+      expect(shown(live)).toEqual(shown(replay))
+      expect(shown(live)).toEqual({
+        items: [
+          { type: 'message', role: 'assistant', status: 'completed', text: 'Reading the files' },
+          { type: 'error', role: 'assistant', status: 'completed', text },
+        ],
+        turns: ['failed'],
+        error: text,
+        running: false,
+      })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps an API error that a Stop caused as the answer it was', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    const thread = await adapter.startThread('/repo')
+    const turnId = await adapter.sendTurn(thread.id, 'Hello')
+    await adapter.interrupt()
+    fake.queries[0]!.emitMessage(apiErrorMessage('API Error: Request was aborted.', 'unknown'))
+    await tick()
+
+    expect(messageTexts(events)).toEqual([{ turnId, text: 'API Error: Request was aborted.' }])
+    expect(
+      events.some((event) => event.type === 'item.completed' && event.item.type === 'error'),
+    ).toBe(false)
+    adapter.dispose()
+  })
+
+  it('books a turn that ended on an API error to the model that ran it', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    const thread = await adapter.startThread('/repo')
+    await adapter.sendTurn(thread.id, 'Hello')
+    fake.queries[0]!.emitMessage(assistantMessage('message-a', 'Reading the files'))
+    fake.queries[0]!.emitMessage(apiErrorMessage('API Error: 529 overloaded', 'overloaded'))
+    fake.queries[0]!.emitMessage(apiErrorResult('API Error: 529 overloaded'))
+    await tick()
+
+    expect(events.filter((event) => event.type === 'usage.updated')).toEqual([
+      { type: 'usage.updated', usage: expect.objectContaining({ model: 'claude-opus-5' }) },
+    ])
+    adapter.dispose()
+  })
+
   it('keeps an accepted Stop standing when a repeat Stop of the same run fails', async () => {
     const fake = harness()
     const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
@@ -3288,6 +3583,31 @@ function assistantMessage(id: string, text: string): SDKMessage {
       content: [{ type: 'text', text }],
     },
   } as unknown as SDKMessage
+}
+
+/** The assistant message Claude Code makes up for a request the API refused. */
+function apiErrorMessage(text: string, error: string): SDKMessage {
+  // SAFETY: The adapter reads only the envelope, error, message id, model and content.
+  return {
+    type: 'assistant',
+    parent_tool_use_id: null,
+    error,
+    uuid: crypto.randomUUID(),
+    session_id: 'session-1',
+    message: {
+      id: crypto.randomUUID(),
+      role: 'assistant',
+      model: '<synthetic>',
+      type: 'message',
+      content: [{ type: 'text', text }],
+    },
+  } as unknown as SDKMessage
+}
+
+/** The `success` result that ends a run on an API error: is_error, its text, no `errors`. */
+function apiErrorResult(text: string): SDKMessage {
+  const { errors: _errors, ...result } = resultMessage(false) as SDKMessage & { errors?: unknown }
+  return { ...result, is_error: true, result: text } as SDKMessage
 }
 
 /** One assistant message that starts parallel Bash calls, as Claude sends them. */

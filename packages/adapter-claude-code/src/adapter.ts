@@ -132,6 +132,11 @@ const WAKE_HOLD_MS = 60 * 60_000
 const WAKE_GRACE_MS = 2 * 60_000
 const DAY_MS = 24 * 60 * 60_000
 const WAKE_TOOLS = new Set(['ScheduleWakeup', 'CronCreate', 'CronDelete'])
+/**
+ * The model Claude Code names on a message it made up itself, such as an API error
+ * (claude 2.1.332). No model ran it, so it says nothing about the turn's model.
+ */
+const SYNTHETIC_MODEL = '<synthetic>'
 const ScheduleWakeupResultSchema = z.object({
   scheduledFor: z.number().optional(),
   stopped: z.boolean().optional(),
@@ -298,6 +303,13 @@ function updatedClaudeTask(
     ...(status !== undefined ? { status } : {}),
     ...(subject !== undefined ? { subject } : {}),
   })
+}
+
+/** An API error message's text, as the error item saved history reads it as. */
+function asApiError(event: DomainEvent): DomainEvent {
+  return event.type === 'item.completed' && event.item.type === 'message'
+    ? { ...event, item: { ...event.item, type: 'error' } }
+    : event
 }
 
 function noteClaudeTaskTools(pending: Map<string, PendingTaskTool>, event: ClaudeEvent): void {
@@ -774,6 +786,11 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #lastTurnId: string | undefined
   #interruptRequested = false
   /**
+   * The events of an API error message (see #onMessage), held until the turn shows whether
+   * it ended on that error or went on from it.
+   */
+  #heldApiError: DomainEvent[] | undefined
+  /**
    * Steers sent during the current turn, by uuid, and whether the CLI reported that their run
    * started, so a stop receipt or a result can tell which of them still run.
    */
@@ -1135,6 +1152,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#log(
       `Claude did not end the stopped turn within ${describeDuration(this.#stopTimeoutMs)}; ending its process`,
     )
+    this.#settleHeldApiError(false)
     this.#completeStreamingItems('failed', 'interrupted')
     // Before the disconnect: the owner detaches this session then and drops its events.
     this.emit('event', { type: 'turn.completed', turnId, status: 'interrupted' })
@@ -1542,6 +1560,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#queryAbort = undefined
     this.#promptQueue = undefined
     this.#query = undefined
+    this.#settleHeldApiError(false)
     this.#completeStreamingItems('failed', 'interrupted')
     this.#subagents.endSession()
     this.#endBackgroundWork()
@@ -1910,7 +1929,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         if (block.type === 'tool_use' && block.id && block.name)
           this.#subagents.spawn(block.id, block.name, block.input ?? {})
       }
-      this.#reportedModel = event.message?.model
+      if (event.message?.model !== SYNTHETIC_MODEL) this.#reportedModel = event.message?.model
       const used = contextTokens(event.message?.usage)
       if (used > 0) this.#contextTokens = used
       const streamed = event.message?.id && this.#streamedMessageIds.has(event.message.id)
@@ -1926,7 +1945,19 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
               },
             }
           : event
-      this.#emitDomainEvents(toDomainEvents(filtered, turnId, this.#toolCalls))
+      const events = toDomainEvents(filtered, turnId, this.#toolCalls)
+      // Claude Code puts a request the API refused into a made-up assistant message that
+      // names the error (claude 2.1.332: `isApiErrorMessage`, `error`, model `<synthetic>`).
+      // Its run then ends on it, and the `success` result says is_error, which the CLI sets
+      // only when the run's last assistant message is such an error. Saved history shows
+      // that text as an error. Until the turn ends, it may still go on: a steer's run, or a
+      // result that says the run succeeded after all. Text that a Stop caused is not held.
+      if (message.error && !this.#interruptRequested) {
+        this.#heldApiError = [...(this.#heldApiError ?? []), ...events]
+      } else {
+        this.#settleHeldApiError(false)
+        this.#emitDomainEvents(events)
+      }
       noteClaudeTaskTools(this.#pendingTaskTools, event)
       for (const block of event.message?.content ?? []) {
         if (block.type === 'tool_use' && block.id && block.name && WAKE_TOOLS.has(block.name))
@@ -2031,6 +2062,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       // or not. Until every steer has started, a result ends only one run of the turn.
       const steerWaits =
         this.#messageLifecycle && [...this.#turnSteers.values()].some((started) => !started)
+      // A held API error is the turn's error once a run failed on it and nothing carries the
+      // turn on; a steer's run may still, and a run that did not fail went on from it.
+      const steered = steerWaits || this.#steersOutliveRun
+      if (!steered || status !== 'failed') this.#settleHeldApiError(status === 'failed')
       // Only the stopped run ended. The steers it left queued run next, and their answer
       // and result belong to the turn they steered, not to whichever prompt comes after.
       if (steerWaits || this.#steersOutliveRun) {
@@ -2155,6 +2190,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     if (!status || [...this.#turnSteers.values()].some((started) => !started)) return
     this.#heldTurnStatus = undefined
     this.#clearStopDeadline()
+    this.#settleHeldApiError(status === 'failed')
     this.emit('event', { type: 'turn.completed', turnId, status })
     this.#activeTurnId = undefined
     this.#reannounceAgentRequests(status)
@@ -2170,6 +2206,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     if (!turnId) return
     if (type === 'message_start') {
       this.#streamMessageId = event.message.id
+      // The turn goes on after an API error: it shows before the answer that follows it.
+      this.#settleHeldApiError(false)
       return
     }
 
@@ -2282,6 +2320,31 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         this.emit('event', { type: 'plan.updated', turnId: this.#activeTurnId, steps })
       }
     }
+  }
+
+  /**
+   * Shows a held API error message: as the turn's error when the turn ended on it and
+   * failed, as saved history reads it, else as the text it came as.
+   */
+  #settleHeldApiError(endedOnIt: boolean): void {
+    const held = this.#heldApiError
+    if (!held) return
+    this.#heldApiError = undefined
+    this.#emitDomainEvents(endedOnIt ? held.map(asApiError) : held)
+  }
+
+  /** Takes the text of a held API error message, leaving anything else it held to settle. */
+  #takeHeldApiErrorText(): string | undefined {
+    const texts: string[] = []
+    const rest: DomainEvent[] = []
+    for (const event of this.#heldApiError ?? []) {
+      if (event.type === 'item.completed' && event.item.type === 'message' && event.item.text)
+        texts.push(event.item.text)
+      else rest.push(event)
+    }
+    if (texts.length === 0) return undefined
+    this.#heldApiError = rest.length > 0 ? rest : undefined
+    return texts.join('\n')
   }
 
   #emitDomainEvents(events: DomainEvent[]): void {
@@ -2446,7 +2509,16 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       this.emit('log', message)
       return
     }
-    this.emit('event', { type: 'thread.error', threadId: this.#threadId, message })
+    // The run ended on a held API error and the process went before its result: that error
+    // is the turn's one error, as saved history shows it, not the session's end after it.
+    const apiError = this.#interruptRequested ? undefined : this.#takeHeldApiErrorText()
+    this.#settleHeldApiError(false)
+    if (apiError) this.#log(`Claude Code session ended after an API error: ${message}`)
+    this.emit('event', {
+      type: 'thread.error',
+      threadId: this.#threadId,
+      message: apiError ? this.#redactor.redact(apiError) : message,
+    })
     this.#completeStreamingItems('failed', this.#interruptRequested ? 'interrupted' : 'failed')
     this.emit('event', {
       type: 'turn.completed',
