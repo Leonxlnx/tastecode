@@ -162,6 +162,23 @@
   margin-left: 28px;
 }
 
+/* The title row drags the window, as a chat's header does (its refresh button
+   excepted, by the no-drag rule above), and so does a pull request's toolbar.
+   The toolbar's actions end left of the window's own controls, which the
+   desktop shell draws over that corner now. */
+.shell:not(.is-macos) .pr-list-title-row,
+.shell:not(.is-macos) .pr-detail-toolbar {
+  -webkit-app-region: drag;
+}
+
+.shell:not(.is-macos) .pr-detail-toolbar {
+  padding-right: calc(var(--caption-w) + 16px);
+}
+
+.shell:not(.is-macos) .pr-detail-toolbar :is(button, a, input, select, textarea, .menu) {
+  -webkit-app-region: no-drag;
+}
+
 /* The chat's header as Sable's: the provider's mark, the title, then the
    project's folder in dim ink. */
 .stagehead .stagehead__identity {

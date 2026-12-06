@@ -83,4 +83,25 @@ describe('window drag regions without a title bar row', () => {
     const title = rule('.shell:not(.is-macos) .pr-list-title-row')
     expect(18 + px(title, 'margin-left')).toBeGreaterThanOrEqual(46)
   })
+
+  it('drags the window by the pull request heads and keeps their actions clear of the window controls', () => {
+    expect(
+      rule('.shell:not(.is-macos) .pr-list-title-row,\n.shell:not(.is-macos) .pr-detail-toolbar'),
+    ).toContain('-webkit-app-region: drag;')
+    // The list's refresh button and every toolbar control (and an open menu) stay pressable.
+    expect(
+      rule(
+        '.shell:not(.is-macos) .stagehead :is(button, input),\n.shell:not(.is-macos) .pr-list-head :is(button, input)',
+      ),
+    ).toContain('-webkit-app-region: no-drag;')
+    expect(
+      rule(
+        '.shell:not(.is-macos) .pr-detail-toolbar :is(button, a, input, select, textarea, .menu)',
+      ),
+    ).toContain('-webkit-app-region: no-drag;')
+    // Merge, the rightmost action, used to sit under the native caption buttons.
+    expect(css).toMatch(
+      /\n\.shell:not\(\.is-macos\) \.pr-detail-toolbar \{\n {2}padding-right: calc\(var\(--caption-w\) \+ 16px\);/,
+    )
+  })
 })
