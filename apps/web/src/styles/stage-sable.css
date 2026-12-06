@@ -138,6 +138,23 @@
   -webkit-app-region: drag;
 }
 
+/* Settings covers the whole window, but the sidebar's brand row and the chat
+   header under it are still app regions: without a title bar row its Back to
+   app and search field stand on the brand row's drag surface. Settings cuts
+   all of that out and is dragged by its own strips instead: the gutter, and
+   the bar over its page, as a chat is by its header (its controls excepted). */
+.shell:not(.is-macos) .settings {
+  -webkit-app-region: no-drag;
+}
+
+.shell:not(.is-macos) .settings__head {
+  -webkit-app-region: drag;
+}
+
+.shell:not(.is-macos) .settings__head :is(button, a, input, select, textarea) {
+  -webkit-app-region: no-drag;
+}
+
 /* The chat's header as Sable's: the provider's mark, the title, then the
    project's folder in dim ink. */
 .stagehead .stagehead__identity {

@@ -61,4 +61,14 @@ describe('window drag regions without a title bar row', () => {
     const brand = rule('.shell:not(.is-macos) .rail-slot.is-collapsed .rail__brand', sidebarCss)
     expect(14 + px(brand, 'margin-left')).toBeGreaterThan(46)
   })
+
+  it('cuts Settings out of the drag surfaces under it and drags it by its own bar', () => {
+    // Settings is later in the document than the brand row and the chat header
+    // it covers, so a no-drag on its root removes them under it.
+    expect(rule('.shell:not(.is-macos) .settings')).toContain('-webkit-app-region: no-drag;')
+    expect(rule('.shell:not(.is-macos) .settings__head')).toContain('-webkit-app-region: drag;')
+    expect(
+      rule('.shell:not(.is-macos) .settings__head :is(button, a, input, select, textarea)'),
+    ).toContain('-webkit-app-region: no-drag;')
+  })
 })
