@@ -291,51 +291,206 @@
           <a href="./feature-inventory.html">Inventory</a>
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
-        <span class="meta">2026-11-22 dev 5d05dbcf · nightly 8a60342f · main dd8f4264</span>
+        <span class="meta">2026-12-05 dev 1594db62 · nightly 8a60342f · main dd8f4264</span>
       </div>
     </div>
 
     <div class="wrap">
       <section id="scope">
         <p>
-          November 22 on dev (5d05dbcf, not on nightly or main): 66 pull requests merged, besides
+          December 5 on dev (1594db62, not on nightly or main): 24 pull requests merged, all bug,
+          performance and test fixes, each reviewed by a second model and run through hosted CI on
+          Windows and macOS. Chats running in another app: a turn TasteCode stopped or lost no
+          longer counts as running elsewhere (#2648), a killed Claude CLI's busy session stops
+          blocking a chat after 30 silent minutes (#2649), and opening a chat that runs in an
+          outside CLI reads it once instead of on every poll (#2652). Codex reads finish before its
+          control process is replaced (#2631), other projects' MCP lists are read again instead of
+          edited after a removal (#2632). Store: "keep active" wakes and pins a chat in one write
+          (#2626), a deleted chat leaves the queued-chat list (#2627), a start after an unclean exit
+          reads only the rows past the history watermark (#2636), an older page leaves a replay of
+          another sequence unread (#2637). Composer: text dropped on the composer is inserted
+          (#2653), browser comments are no longer serialized on every key (#2629), queued prompts
+          are decoded once (#2634), only changed menu rows redraw (#2635), and a capped composer
+          stays still while deleting in a long paste (#2645). Workspace: Review skips binary
+          payloads (#2628) and reads its diff one at a time (#2640), the simulator's MJPEG stream is
+          not restarted on every render (#2641) and a revealed stage waits for its fresh ticket
+          (#2646). Chat search reads past a page of hidden chats (#2630). Tests and gates: the popup
+          radius test on Windows (#2624), a Claude history dispose race (#2625), a Windows CI
+          timeout (#2638), cold lazy-module waits (#2639), and 18 oxlint warnings cleared (#2647).
+          Drafts waiting on Leon: #2633, #2642, #2643, #2644, #2650, #2651.
+        </p>
+        <p>
+          Later December 4 on dev (38ce3754, not on nightly or main): 9 pull requests merged. The
+          default dark palette moved to a softer charcoal with updated workspace terminal ANSI
+          colors, a softer prompt bar hairline, a bare paperclip attach control and a send button
+          that stays light (#2618), the one-row prompt bar centers its right-hand controls on the
+          text line (#2619), popups and menus match the prompt bar's corner, surface, hairline and
+          shadow with the project picker aligned flush to the card edge (#2551), and notices stay in
+          the window corner while Settings is open (#2622). Each provider card in Settings now lets
+          you pin a default effort independently of the pinned model (#2555). Settings &gt; MCP
+          servers gained per-server actions (sign in again, sign out, reconnect and remove,
+          including signing in without an open chat, denying Claude plugin MCP servers in
+          settings.json, skipping OAuth hints on blank-URL placeholders, and dropping removed
+          servers from the cached list immediately while re-probing) across contracts, Claude Code
+          and Codex adapters, server and web (#2554, #2621, #2557, #2558).
+        </p>
+        <p>
+          December 4 on dev (03b5eb39, not on nightly or main): 61 pull requests merged. Review on
+          Windows shows changes in projects nested two or more folders below the Git root, Android
+          connects to the emulator it just started, interrupted chat imports can be retried, and a
+          full disk no longer blocks startup when an optional index fails (#2544 to #2547). Windows
+          checkpoints use the same Git for the index probe and close its pipes on failure (#2548,
+          #2549). Resuming a Claude chat counts only its new cost, background agents can ask for
+          approval or an answer after the turn ends, and scheduled wake-ups survive the idle timeout
+          (#2550, #2552, #2553). An imported Claude chat keeps its history if its transcript is
+          empty or torn (#2584). The Antigravity history test uses a native file URL on Windows
+          (#2559). Finished turns keep their work even after a blank reply, failed commands show
+          their status in an open group, and Find opens the finished work it matched. Deleting a
+          starting chat uses its permanent id, a lost terminal-open reply closes the shell, and a
+          late update keeps one transcript row (#2563 to #2567, #2573).
+        </p>
+        <p>
+          Deleting a 100,000-event chat used to freeze the server for 3 to 8 s. The chat now
+          disappears in under 10 ms. The server removes its rows in batches and resumes after a
+          restart (#2560). Tool bursts redraw once per frame instead of once per event (#2571).
+          Startup skips checkpoint undo data it never uses, and an empty provider listing takes 0.2
+          ms instead of 460 ms with 32,000 chats (#2576, #2577). Claude and Codex read new sub-agent
+          history as it arrives, Codex skips repeated searches for missing histories and unnecessary
+          work on tool items and usage logs, and image attachments load without blocking the server.
+          ACP builds 100 patches for 100 edits instead of 5,050, and Cursor forwards each complete
+          MCP event as it arrives (#2578 to #2583, #2589, #2590). Plain code blocks skip the syntax
+          highlighter. Agent detail, Review diffs, math rendering and the account menu load when
+          needed (#2586 to #2588, #2592, #2593). Two items streaming in turns need 2 history
+          transactions for 1,000 updates instead of 1,000 (#2602).
+        </p>
+        <p>
+          Long chats release older frames as tool output arrives or a newer history read takes over.
+          Sub-agent and notice text count toward the chat memory budget (#2594, #2595, #2599).
+          Closing a simulator view stops its stream. The server releases old usage data, finished
+          sub-agent runs, deleted chats' file paths and the operation guards for deleted chats and
+          removed projects (#2596 to #2598, #2600, #2601).
+        </p>
+        <p>
+          In the sidebar, Undo cancels the whole bulk delete, even across windows, and an open
+          search drops a chat deleted elsewhere (#2574, #2575, #2606). Projects added back elsewhere
+          reappear. Starting chats keep their names and pins and appear only once. Late reads and
+          saves from another window preserve newer names, pins and other projects' chat order. Next
+          chat follows the visible order during Stop, and search drops a removed project filter
+          (#2603 to #2605, #2607 to #2610). In the bulk-delete benchmark, hiding 2,000 chats one by
+          one took 1.6 s instead of 6.6 s. Typing an Inbox filter skips other projects' chat lists,
+          deleted ids are released, and each list keeps its grouping of chats without a project.
+          Search keeps its project choices through status changes and releases its title index when
+          cleared (#2611 to #2616).
+        </p>
+        <p>
+          On desktop, the computer stays awake while an agent works. The screen can still turn off,
+          chats waiting for you don't count, and the computer can sleep a minute after the last
+          working chat stops (#2561). Quit hides the window at once while the server stops, sparing
+          up to 8 s of "Reconnecting". A native full-screen window on macOS stays visible until exit
+          (#2562).
+        </p>
+        <p>
+          November 26 on dev (031e93e9, not on nightly or main): deleting a chat no longer blocks
+          the server for up to minutes: four columns that reference events got indexes, so a small
+          chat deletes in 0.3 s instead of 40 to 50 s on a large library (#2531). The Review pane
+          reads one combined patch instead of one git process per changed file, 4.5 s instead of
+          19.4 s for 200 files, and reuses parsed files while filtering (#2529, #2530). Session
+          diffs read their decisions in batches (#2532), the clean-checkout check before a turn no
+          longer builds a list of every tracked path (#2533), and the block split of finished
+          Markdown answers is cached (#2539). Fixed: Enter in chat search could open a result of the
+          previous query (#2540), a late feedback acknowledgement closed a newer feedback draft
+          (#2541), and Escape for an input-method candidate discarded a pull request draft (#2542).
+          Cleanup: two unused dependencies removed, stale comments corrected, module-local exports,
+          four tests without real sleeps (#2534 to #2538).
+        </p>
+        <p>
+          November 25 on dev (ecce9e04, not on nightly or main): performance with large libraries
+          and long turns. While a tool's output streams, the other rows of its work group no longer
+          render or get notified per delta (#2510, #2511). Hidden rows of finished work sections are
+          not mounted: the owner's largest chat mounts 512 rows instead of 1,854 on open (#2515).
+          The sidebar no longer redraws every pinned chat and every chat without a project on each
+          change or clock tick, lists and regroups them only when they change, keeps unaffected
+          projects untouched while a deletion waits for Undo, and finds the held chat's project
+          without scanning every chat (#2513, #2514, #2516, #2517). Chat search keeps its project
+          filter across keystrokes (#2512) and searches only the previous matches when a query grows
+          (#2523). The Inbox sidebar classifies only the project whose chats changed (#2522) and
+          looks chats up during the Undo window without rebuilding its index (#2526). A chat deleted
+          while chat search is open no longer comes back in its results (#2521). Four unreliable
+          tests were repaired (#2519, #2520, #2525, #2527).
+        </p>
+        <p>
+          November 24 on dev (f8a0b97a, not on nightly or main): performance and fixes, measured in
+          packaged builds with 55 imported real chats. Switching back to a chat is several times
+          faster: a reopened transcript starts at its end instead of rendering twice (#2504), and
+          chats the reader left stay in memory within 16 chats, 24,000 rows and 24 Mi characters,
+          the chat just left always (#2505), for about 16 to 21 MiB more renderer memory after ten
+          large chats. Opening a chat with many rows no longer freezes while detached rows are
+          cleaned up (#2503). A large Claude Code transcript that changed outside TasteCode is read
+          in a fraction of the time with the same result, compared on 2,230 real transcripts
+          (#2508). The renderer's startup chunk no longer builds the protocol's schemas (#2506,
+          #2507). Fixes for what landed on November 23: creating an Android emulator no longer
+          overwrites an existing one (#2496), a simulator attaches by its exact id (#2497), titles
+          and commit messages run on the chat account's runtime (#2498), pull request discovery
+          skips chat folders (#2499), the sidebar rail reuses unchanged groups (#2500), the chat
+          after a deleted chat without a project gets its own folder (#2501), and an open chat can
+          pick a model only its own account offers (#2502).
+        </p>
+        <p>
+          November 23 on dev (e1920a0d, not on nightly or main): performance, measured in a packaged
+          build with 55 imported real chats. The desktop page connects once its own server listens,
+          and the server reports listening only once its port is bound, so the sidebar shows about
+          0.4 s sooner on every start (#2478). Opening a large chat no longer waits for its replay
+          snapshot to be written (#2476). A large Claude Code transcript that changed outside
+          TasteCode is read in a worker thread, one at a time, so other chats and requests stay
+          responsive while it is read (#2479). The provider-history refresh reads only the rows and
+          index files it needs (#2477). Typing measures a one-line composer once per key (#2475),
+          and closures in the app no longer keep a closed chat's state in memory (#2482).
+        </p>
+        <p>
+          November 22 on dev (594d8b30, not on nightly or main): 73 pull requests merged, besides
           the dashboard entries. Creatify replaces the Design button in the prompt bar: with it on,
           the server puts a short note behind the prompt that sends the agent to the bundled
           creative skill that fits (websites, motion, sound, demos), for every provider that runs a
           text turn, and the choice stays with its chat (#2440, #2441); earshot ships with the
           default skills for sound (#2443). The server's Design workflow is removed: a prompt that
           still carries the old Design marker is an ordinary turn, continue in a chat with a saved
-          run is an ordinary prompt, and saved runs stay in the database unread (#2447). Restore and
-          Undo lose nothing any more: a file that became ignored is backed up before a restore
-          overwrites it, a restore that would delete a folder no snapshot holds is refused, and Undo
-          works in a project that is a repository subfolder and ignores the user's own diff settings
-          (#2422, #2426 to #2428). The orchestrator keeps the queue held while a Stop waits for a
-          prompt on its way, queues a prompt sent while the access mode changes, streams a
-          sub-agent's queued prompt on the sub-agent's channel and keeps the Design marker out of a
-          steered prompt (#2418, #2419, #2429, #2430). The pull request view keeps an action that
-          lands during a refresh, treats an unreachable GitHub as a failed read instead of a
-          sign-out, reruns only finished check runs and stops paging pickers at their limit (#2424,
-          #2425, #2431, #2432). On Windows, sign-in and update terminals start a provider CLI from
-          its chosen path, and an npm shim is followed to the CLI it starts (#2423, #2347). Imported
-          chats drop inline tool images, the desktop app's reminders and the app's own title
-          sessions, show Codex web searches and sleeps, find extended-length rollout paths and read
-          attached files back (#2352, #2356, #2357, #2361, #2364, #2365, #2442). Usage prices
-          GPT-6.2 Astra and Sol, GPT-6.1 Terra and Claude Fable 5.2, reads Grok's usage from its
-          session files and counts an OpenCode answer once (#2353 to #2355, #2332). Grok reports a
-          Stop as stopped and cleans up after a failed one (#2435, #2438), a Codex compaction ends
-          when Codex exits early (#2433), and further fixes cover emoji-safe cuts, find in chat from
-          the message field, custom ACP harnesses in the model picker, a broken harness file, one
-          project per folder and the turn rail. New chat keeps a draft per project, also across a
-          restart, and the Pull requests view's Chat button adds to an unsent draft instead of
-          replacing it (#2445); the Usage page counts an ACP chat's cost once (#2444). Contributor
-          fixes by lachlan1234564 (#2326 to #2334): the agent's browser stays stopped per chat,
-          clicks icon SVGs, sends screenshots at CSS width and reads "card" as a word in its payment
-          check; browser history keeps secrets out of titles and entries can be removed or cleared;
-          scheduled resumes survive other windows and failed reads; and an imported chat survives a
-          failed retry. Verified for the fix round (#2338 to #2365, #2418 to #2439): a test per fix
-          that failed on dev before it, hosted CI on #2418 to #2439, and lint, typecheck and tests
-          locally on the combined tree. Not verified: real provider runs, a click test in the
-          running app, an installer from dev, and macOS beyond CI.
+          run is an ordinary prompt, and saved runs stay in the database unread (#2447). Later the
+          same day: drafts keep saving when browser storage is full and a saved draft is never cut
+          back (#2455), a smaller window no longer overwrites saved panel sizes (#2456), "caching
+          saved" on the Usage page is net of the cache-write surcharge (#2453), the long-context
+          rate in the stored-usage fallback follows each request step (#2454), history prune reads a
+          date as local midnight (#2450), the queue no longer fills a log nothing reads (#2452), and
+          fonts ship as files so the CSP stops blocking a math font (#2449). Restore and Undo lose
+          nothing any more: a file that became ignored is backed up before a restore overwrites it,
+          a restore that would delete a folder no snapshot holds is refused, and Undo works in a
+          project that is a repository subfolder and ignores the user's own diff settings (#2422,
+          #2426 to #2428). The orchestrator keeps the queue held while a Stop waits for a prompt on
+          its way, queues a prompt sent while the access mode changes, streams a sub-agent's queued
+          prompt on the sub-agent's channel and keeps the Design marker out of a steered prompt
+          (#2418, #2419, #2429, #2430). The pull request view keeps an action that lands during a
+          refresh, treats an unreachable GitHub as a failed read instead of a sign-out, reruns only
+          finished check runs and stops paging pickers at their limit (#2424, #2425, #2431, #2432).
+          On Windows, sign-in and update terminals start a provider CLI from its chosen path, and an
+          npm shim is followed to the CLI it starts (#2423, #2347). Imported chats drop inline tool
+          images, the desktop app's reminders and the app's own title sessions, show Codex web
+          searches and sleeps, find extended-length rollout paths and read attached files back
+          (#2352, #2356, #2357, #2361, #2364, #2365, #2442). Usage prices GPT-6.2 Astra and Sol,
+          GPT-6.1 Terra and Claude Fable 5.2, reads Grok's usage from its session files and counts
+          an OpenCode answer once (#2353 to #2355, #2332). Grok reports a Stop as stopped and cleans
+          up after a failed one (#2435, #2438), a Codex compaction ends when Codex exits early
+          (#2433), and further fixes cover emoji-safe cuts, find in chat from the message field,
+          custom ACP harnesses in the model picker, a broken harness file, one project per folder
+          and the turn rail. New chat keeps a draft per project, also across a restart, and the Pull
+          requests view's Chat button adds to an unsent draft instead of replacing it (#2445); the
+          Usage page counts an ACP chat's cost once (#2444). Contributor fixes by lachlan1234564
+          (#2326 to #2334): the agent's browser stays stopped per chat, clicks icon SVGs, sends
+          screenshots at CSS width and reads "card" as a word in its payment check; browser history
+          keeps secrets out of titles and entries can be removed or cleared; scheduled resumes
+          survive other windows and failed reads; and an imported chat survives a failed retry.
+          Verified for the fix round (#2338 to #2365, #2418 to #2439): a test per fix that failed on
+          dev before it, hosted CI on #2418 to #2439, and lint, typecheck and tests locally on the
+          combined tree. Not verified: real provider runs, a click test in the running app, an
+          installer from dev, and macOS beyond CI.
         </p>
         <p>
           November 6: a round for v0.5.2 on dev, promoted to nightly through #2253 (not to main).

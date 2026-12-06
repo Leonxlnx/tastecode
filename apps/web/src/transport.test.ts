@@ -38,7 +38,8 @@ class FakeSocket {
   sent: string[] = []
   onopen: (() => void) | null = null
   onmessage: ((event: { data: string }) => void) | null = null
-  onclose: (() => void) | null = null
+  onclose: ((event?: { code?: number | undefined; reason?: string | undefined }) => void) | null =
+    null
   /** The subprotocol the server selected. */
   protocol = ''
 
@@ -53,9 +54,9 @@ class FakeSocket {
     this.sent.push(payload)
   }
 
-  close(): void {
+  close(code?: number, reason?: string): void {
     this.readyState = 3
-    this.onclose?.()
+    this.onclose?.(code === undefined && reason === undefined ? undefined : { code, reason })
   }
 
   open(): void {
@@ -1081,5 +1082,75 @@ describe('Transport', () => {
     })
 
     expect(gap).not.toHaveBeenCalled()
+  })
+
+  it('surfaces a clear error when the server closes a socket for a disallowed origin', async () => {
+    const transport = new Transport('ws://127.0.0.1:4311')
+    transport.connect()
+    const socket = FakeSocket.instances[0]!
+    socket.open()
+    const pending = transport.request('projects.list', {})
+    socket.close(1008, 'Origin not allowed')
+    await expect(pending).rejects.toThrow('127.0.0.1:5183')
+    transport.close()
+  })
+
+  it('announces an answer before it settles, after the pushes sent ahead of it', async () => {
+    const order: string[] = []
+    const transport = new Transport('ws://test')
+    transport.on('thread.event', () => order.push('push'))
+    const off = transport.beforeAnswer(() => order.push('before answer'))
+    transport.connect()
+    const socket = FakeSocket.instances[0]!
+    socket.open()
+    const send = (frame: unknown) => socket.onmessage?.({ data: JSON.stringify(frame) })
+    const idOf = (index: number) =>
+      RequestFrameSchema.parse(JSON.parse(userFrames(socket)[index]!)).id
+
+    // Warm the validator, so the push below is dispatched in its own task as in a running app.
+    const warm = transport.request('thread.queue', { threadId: 'thread-1' })
+    send({ id: idOf(0), result: { items: [], canSteer: false } })
+    await warm
+    order.length = 0
+
+    const answered = transport
+      .request('thread.queue', { threadId: 'thread-1' })
+      .then(() => order.push('answer'))
+    send({ channel: 'thread.event', sequence: 1, data: { ...completedThreadEvent('a'), seq: 1 } })
+    send({ id: idOf(1), result: { items: [], canSteer: false } })
+    await answered
+    expect(order).toEqual(['push', 'before answer', 'answer'])
+
+    order.length = 0
+    const refused = transport
+      .request('thread.queue', { threadId: 'thread-1' })
+      .catch(() => order.push('error'))
+    send({ id: idOf(2), error: { code: 'failed', message: 'No.' } })
+    await refused
+    expect(order).toEqual(['before answer', 'error'])
+
+    off()
+    order.length = 0
+    const quiet = transport.request('thread.queue', { threadId: 'thread-1' })
+    send({ id: idOf(3), result: { items: [], canSteer: false } })
+    await quiet
+    expect(order).toEqual([])
+    transport.close()
+  })
+
+  it('announces a request that times out like an answer', async () => {
+    const order: string[] = []
+    const transport = new Transport('ws://test')
+    transport.beforeAnswer(() => order.push('before answer'))
+    transport.connect()
+    FakeSocket.instances[0]!.open()
+    const silent = transport
+      .request('thread.queue', { threadId: 'thread-1' })
+      .catch(() => order.push('timeout'))
+    await vi.advanceTimersByTimeAsync(TRANSPORT_LIMITS.requestTimeoutMs)
+    await silent
+    // The handshake request times out as well; what counts is the order around this one.
+    expect(order.slice(0, order.indexOf('timeout'))).toContain('before answer')
+    transport.close()
   })
 })

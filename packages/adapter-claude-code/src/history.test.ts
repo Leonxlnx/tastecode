@@ -65,6 +65,14 @@ async function fixture(rows: unknown[], id = SESSION) {
   return { configDir, project, file, source }
 }
 
+/**
+ * Resolves once the parked fixture worker runs. A fixed wait raced the read's transcript check:
+ * a dispose that came first rejected with "closed" instead of stopping a worker.
+ */
+async function workerParked(locator: string) {
+  await vi.waitFor(() => stat(`${locator}.parked`), { timeout: 4_000, interval: 10 })
+}
+
 function items(events: DomainEvent[]) {
   return events.flatMap((event) => (event.type === 'item.completed' ? [event.item] : []))
 }
@@ -524,6 +532,39 @@ describe('Claude Code saved history', { timeout: 20_000 }, () => {
     expect((await restarted.list(options))[0]?.title).toBe('Second summary')
   })
 
+  it('parses a sessions index again when its size or time changed, and on every full listing', async () => {
+    const f = await fixture([row('u1', 'user', 'Prompt'), row('a1', 'assistant', 'Answer', 'u1')])
+    let clock = Date.now()
+    const source = createClaudeHistorySource({ configDir: f.configDir, now: () => clock })
+    const file = path.join(f.project, 'sessions-index.json')
+    const index = (summary: string) =>
+      writeFile(file, JSON.stringify({ entries: [{ sessionId: SESSION, summary }] }))
+    // Whole seconds, which every file system keeps exactly.
+    const mtime = new Date(AT)
+    await index('First summary')
+    await utimes(file, mtime, mtime)
+    expect((await source.list())[0]?.title).toBe('First summary')
+
+    // Same size, same time: the parsed index is kept until the next full listing.
+    await index('Other summary')
+    await utimes(file, mtime, mtime)
+    clock += 60_000
+    expect((await source.list())[0]?.title).toBe('First summary')
+    clock += 10 * 60_000
+    expect((await source.list())[0]?.title).toBe('Other summary')
+
+    const later = new Date(mtime.getTime() + 2000)
+    await index('Third summary')
+    await utimes(file, later, later)
+    clock += 60_000
+    expect((await source.list())[0]?.title).toBe('Third summary')
+    await index('A longer summary')
+    await utimes(file, later, later)
+    expect((await source.list())[0]?.title).toBe('A longer summary')
+    await rm(file)
+    expect((await source.list())[0]?.title).toBe('Prompt')
+  })
+
   it('reads rows longer than a chunk at the head, around a title and at the tail', async () => {
     const at = (second: number) => new Date(AT + second * 1000).toISOString()
     const moved = path.join(os.tmpdir(), 'claude-long-moved')
@@ -577,7 +618,7 @@ describe('Claude Code saved history', { timeout: 20_000 }, () => {
   it('reads a prompt sent with a file back as its words and the file', async () => {
     // What claudeUserMessage sends for a prompt with an image and another file.
     const notes = path.join(os.tmpdir(), 'claude workspace', 'notes "v2".txt')
-    const sent = claudeUserMessage('Describe these.', [notes]).message.content
+    const sent = (await claudeUserMessage('Describe these.', [notes])).message.content
     const f = await fixture([
       row('u1', 'user', [
         ...(sent as unknown[]),
@@ -1058,6 +1099,90 @@ describe('Claude Code saved history', { timeout: 20_000 }, () => {
     await rm(f.file)
     expect(await f.source.read(session)).toEqual([])
     expect(await f.source.list()).toEqual([])
+  })
+
+  it('reads a large transcript in a worker, so the event loop keeps running', async () => {
+    const f = await fixture([row('u1', 'user', 'Large')])
+    const url = new URL('./fixtures/history-worker.mjs', import.meta.url)
+    const { size } = await stat(f.file)
+    const source = createClaudeHistorySource({
+      configDir: f.configDir,
+      readWorker: { fromBytes: size, url },
+    })
+    const session = (await source.list())[0]!
+    let ticks = 0
+    const timer = setInterval(() => ticks++, 10)
+    try {
+      expect(await source.read({ ...session, title: 'busy' })).toEqual([
+        { type: 'thread.started', thread: { id: SESSION, title: f.file } },
+      ])
+    } finally {
+      clearInterval(timer)
+    }
+    // The worker held its own thread for 300 ms; this one kept firing.
+    expect(ticks).toBeGreaterThan(10)
+    await expect(source.read({ ...session, title: 'failing' })).rejects.toThrow(
+      'Transcript could not be read',
+    )
+    const stopped = source.read({ ...session, title: 'running' })
+    await workerParked(f.file)
+    source.dispose?.()
+    await expect(stopped).rejects.toThrow('stopped')
+    // A transcript under the size is read here, as before.
+    const below = createClaudeHistorySource({
+      configDir: f.configDir,
+      readWorker: { fromBytes: size + 1, url },
+    })
+    expect(items(await below.read({ ...session, title: 'busy' })).map(({ text }) => text)).toEqual([
+      'Large',
+    ])
+  })
+
+  it('runs one worker read at a time, across sources', async () => {
+    const f = await fixture([row('u1', 'user', 'Large')])
+    const url = new URL('./fixtures/history-worker.mjs', import.meta.url)
+    const session = (await createClaudeHistorySource({ configDir: f.configDir }).list())[0]!
+    const sources = [0, 1, 2].map(() =>
+      createClaudeHistorySource({ configDir: f.configDir, readWorker: { fromBytes: 0, url } }),
+    )
+    const spans = (
+      await Promise.all(sources.map((source) => source.read({ ...session, title: 'timed' })))
+    ).map((events) => {
+      const started = events[0]?.type === 'thread.started' ? (events[0].thread.title ?? '') : ''
+      return started.split('-').map(Number) as [number, number]
+    })
+    spans.sort(([a], [b]) => a - b)
+    for (let index = 1; index < spans.length; index += 1)
+      expect(spans[index]![0]).toBeGreaterThanOrEqual(spans[index - 1]![1])
+  })
+
+  it('starts no worker once disposed, and stops a parked one before it resolves', async () => {
+    const f = await fixture([row('u1', 'user', 'Large')])
+    const url = new URL('./fixtures/history-worker.mjs', import.meta.url)
+    const listing = createClaudeHistorySource({ configDir: f.configDir })
+    const session = (await listing.list())[0]!
+    const source = createClaudeHistorySource({
+      configDir: f.configDir,
+      readWorker: { fromBytes: 0, url },
+    })
+    // Disposed while the read still checks its transcript, before any worker exists.
+    const validating = source.read({ ...session, title: 'busy' })
+    await source.dispose?.()
+    await expect(validating).rejects.toThrow('closed')
+    await expect(source.read({ ...session, title: 'busy' })).rejects.toThrow('closed')
+
+    const parked = createClaudeHistorySource({
+      configDir: f.configDir,
+      readWorker: { fromBytes: 0, url },
+    })
+    const running = parked.read({ ...session, title: 'running' })
+    await workerParked(f.file)
+    let stopped = false
+    void running.catch(() => (stopped = true))
+    await parked.dispose?.()
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(stopped).toBe(true)
+    await expect(running).rejects.toThrow('stopped')
   })
 
   it('refuses transcript paths outside its configured history root', async () => {

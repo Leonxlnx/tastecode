@@ -385,4 +385,80 @@ describe('running agents bridge', () => {
     bridge.reportRunningAgents(0)
     expect(reportRunningAgents.mock.calls).toEqual([[0], [2], [0]])
   })
+
+  it('repeats the working count while agents work, so a long turn keeps the computer awake', async () => {
+    vi.useFakeTimers()
+    try {
+      const reportWorkingAgents = vi.fn()
+      ;(globalThis as { harness?: unknown }).harness = { isDesktop: true, reportWorkingAgents }
+      const bridge = await import('./bridge.js')
+      const every = bridge.WORKING_AGENTS_REPEAT_MS
+
+      bridge.reportWorkingAgents(0)
+      vi.advanceTimersByTime(every * 3)
+      expect(reportWorkingAgents.mock.calls).toEqual([[0]])
+
+      bridge.reportWorkingAgents(1)
+      bridge.reportWorkingAgents(1)
+      vi.advanceTimersByTime(every - 1)
+      expect(reportWorkingAgents.mock.calls).toEqual([[0], [1]])
+      // Five hours of one turn: the shell hears the same count every few minutes.
+      vi.advanceTimersByTime(5 * 60 * 60_000)
+      expect(reportWorkingAgents).toHaveBeenCalledTimes(
+        2 + Math.floor((5 * 60 * 60_000 + every - 1) / every),
+      )
+      expect(reportWorkingAgents).toHaveBeenLastCalledWith(1)
+
+      // A new count replaces the repeated one; zero repeats nothing.
+      bridge.reportWorkingAgents(2)
+      reportWorkingAgents.mockClear()
+      vi.advanceTimersByTime(every)
+      expect(reportWorkingAgents.mock.calls).toEqual([[2]])
+      bridge.reportWorkingAgents(0)
+      vi.advanceTimersByTime(every * 3)
+      expect(reportWorkingAgents.mock.calls).toEqual([[2], [0]])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('repeats nothing without a desktop shell', async () => {
+    vi.useFakeTimers()
+    try {
+      const bridge = await import('./bridge.js')
+      bridge.reportWorkingAgents(3)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('browser path prompt fallback', () => {
+  it('uses the registered in-app prompt handler instead of window.prompt', async () => {
+    const bridge = await import('./bridge.js')
+    const originalPrompt = window.prompt
+    const nativePrompt = vi.fn(() => {
+      throw new Error('prompt() is not supported.')
+    })
+    window.prompt = nativePrompt
+    const handler = vi
+      .fn()
+      .mockResolvedValueOnce('  /work/project  ')
+      .mockResolvedValueOnce('/work/skill')
+      .mockResolvedValueOnce('/work/spec.md')
+    const unregister = bridge.registerBrowserPathPrompt(handler)
+    try {
+      await expect(bridge.pickFolder()).resolves.toBe('/work/project')
+      await expect(bridge.pickSkillFolder()).resolves.toBe('/work/skill')
+      await expect(bridge.pickFiles()).resolves.toEqual([
+        { path: '/work/spec.md', name: 'spec.md' },
+      ])
+      expect(nativePrompt).not.toHaveBeenCalled()
+      expect(handler).toHaveBeenCalledTimes(3)
+    } finally {
+      unregister()
+      window.prompt = originalPrompt
+    }
+  })
 })

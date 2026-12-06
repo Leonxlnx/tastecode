@@ -7,6 +7,7 @@ import type {
   Item,
   ProviderHistorySession,
   ProviderHistorySource,
+  ProviderLiveSession,
 } from '@harness/contracts'
 import { toolKind } from './events.js'
 
@@ -19,9 +20,27 @@ import { toolKind } from './events.js'
 const DATABASE = 'opencode.db'
 
 type Row = Record<string, unknown>
-type Turn = { id: string; createdAt: number; items: Item[]; failed: boolean }
+/** `open`: the turn has not ended; its last reply is unfinished or none came yet. */
+type Turn = { id: string; createdAt: number; items: Item[]; failed: boolean; open: boolean }
 
-export type OpenCodeHistorySource = ProviderHistorySource & { present(): boolean }
+/**
+ * How long a session may go without writing before its unfinished turn counts as
+ * stopped. OpenCode keeps no record of which sessions run, so a turn is running
+ * while its last reply has not finished and OpenCode keeps writing. A tool that
+ * runs silently for longer shows as stopped until OpenCode writes again; a CLI
+ * that was killed mid-turn shows as running for this long.
+ */
+export const OPENCODE_QUIET_MS = 3 * 60_000
+/** How long a session OpenCode marks busy may go without writing before it counts as stopped. */
+const BUSY_QUIET_MS = 30 * 60_000
+/** Sessions changed this long ago or longer are not looked at for a running turn. */
+const LIVE_LOOKBACK_MS = 2 * 60 * 60_000
+
+export type OpenCodeHistorySource = ProviderHistorySource & {
+  present(): boolean
+  /** `now` is the clock that decides what is recent; tests pass their own. */
+  live(now?: number): Promise<ProviderLiveSession[]>
+}
 
 export function createOpenCodeHistorySource(
   options: { root?: string } = {},
@@ -44,6 +63,9 @@ export function createOpenCodeHistorySource(
   }
   return {
     present: () => existsSync(file),
+    // A chat TasteCode ran through OpenCode is named after its session: `opencode-<id>`.
+    resolveSessionId: (threadId) =>
+      threadId.startsWith('opencode-') ? threadId.slice('opencode-'.length) : threadId,
     async list() {
       if (!existsSync(file)) return []
       // A database whose 2.x table is still empty keeps its chats in the older ones,
@@ -52,6 +74,10 @@ export function createOpenCodeHistorySource(
         const v2 = hasTable(db, 'session_v2') && hasTable(db, 'session_message') ? listV2(db) : []
         return v2.length || !hasTable(db, 'session') ? v2 : listLegacy(db)
       })
+    },
+    async live(now: number = Date.now()) {
+      if (!existsSync(file)) return []
+      return withDatabase((db) => liveSessions(db, now))
     },
     async read(session) {
       if (!existsSync(file)) return []
@@ -63,6 +89,12 @@ export function createOpenCodeHistorySource(
       return transcriptEvents(session, turns)
     },
   }
+}
+
+function hasColumn(db: DatabaseSync, table: string, column: string): boolean {
+  return (db.prepare(`PRAGMA table_info(${table})`).all() as Row[]).some(
+    (row) => row['name'] === column,
+  )
 }
 
 function hasTable(db: DatabaseSync, name: string): boolean {
@@ -126,6 +158,19 @@ function readV2(db: DatabaseSync, sessionId: string): Turn[] {
         WHERE session_id = ? ORDER BY seq, id`,
     )
     .all(sessionId) as Row[]
+  // 2.4 keeps a reply's text and tools in `session_part`, its message's `content` empty;
+  // 2.2 kept them in `content`.
+  const parts = new Map<string, Row[]>()
+  if (hasTable(db, 'session_part')) {
+    const order = hasColumn(db, 'session_part', 'ordinal') ? 'ordinal' : 'rowid'
+    for (const row of db
+      .prepare(`SELECT message_id, data FROM session_part WHERE session_id = ? ORDER BY ${order}`)
+      .all(sessionId) as Row[]) {
+      const owner = text(row['message_id'])
+      const part = parsed(row['data'])
+      if (owner && part) parts.set(owner, [...(parts.get(owner) ?? []), part])
+    }
+  }
   const turns: Turn[] = []
   for (const row of rows) {
     const id = text(row['id'])
@@ -135,13 +180,17 @@ function readV2(db: DatabaseSync, sessionId: string): Turn[] {
     if (row['type'] === 'user') {
       const prompt = text(data['text'])
       if (!prompt) continue
-      const turn: Turn = { id, createdAt, items: [], failed: false }
+      const turn: Turn = { id, createdAt, items: [], failed: false, open: true }
       turn.items.push(message(id, id, 'user', prompt, createdAt))
       turns.push(turn)
     } else if (row['type'] === 'assistant') {
       const turn = turns.at(-1)
       if (!turn) continue
-      const content = Array.isArray(data['content']) ? data['content'] : []
+      turn.open = replyUnfinished(data)
+      const content =
+        Array.isArray(data['content']) && data['content'].length
+          ? data['content']
+          : (parts.get(id) ?? [])
       for (const [index, value] of content.entries()) {
         const part = value as Row
         const partId = text(part['id']) ?? `${id}-${index}`
@@ -171,6 +220,10 @@ function readV2(db: DatabaseSync, sessionId: string): Turn[] {
         turn.failed = true
         turn.items.push(errorItem(`${id}-error`, turn.id, failure, createdAt))
       }
+    } else if (row['type'] === 'idle') {
+      // 2.4 writes the end of a turn as its own row.
+      const turn = turns.at(-1)
+      if (turn) turn.open = false
     }
   }
   return turns.filter((turn) => turn.items.length)
@@ -211,11 +264,13 @@ function readLegacy(db: DatabaseSync, sessionId: string): Turn[] {
         createdAt,
         items: [message(id, id, 'user', prompt, createdAt)],
         failed: false,
+        open: true,
       })
       continue
     }
     const turn = turns.at(-1)
     if (!turn) continue
+    turn.open = replyUnfinished(data)
     for (const part of owned) {
       const partId = text(part['id'])
       const value = parsed(part['data'])
@@ -247,6 +302,101 @@ function readLegacy(db: DatabaseSync, sessionId: string): Turn[] {
     }
   }
   return turns.filter((turn) => turn.items.length)
+}
+
+/**
+ * Whether a reply leaves its turn unfinished: it is still being written (no
+ * `time.completed`), or it ended to run tools and the next step has not begun.
+ * Captured from OpenCode 1.18.31 (older tables) and 2.4.1; 2.2 replies had no
+ * `time` and count as finished.
+ */
+function replyUnfinished(data: Row): boolean {
+  if (data['error'] !== undefined && data['error'] !== null) return false
+  const time = data['time'] as Row | undefined
+  if (time && typeof time === 'object' && number(time['completed']) === undefined) return true
+  return data['finish'] === 'tool-calls'
+}
+
+/**
+ * Sessions with a turn running now. OpenCode 2.4 records it itself: a session is
+ * busy from `time_busy` until a later `time_idle`; one written to within the last
+ * half hour counts, so a CLI that crashed mid-turn does not run forever. Builds
+ * without that record count a session written within the quiet time whose last
+ * message is a prompt with no reply yet or an unfinished reply. The fingerprint
+ * changes as OpenCode writes the reply.
+ */
+function liveSessions(db: DatabaseSync, now: number): ProviderLiveSession[] {
+  const since = now - LIVE_LOOKBACK_MS
+  const v2 = hasTable(db, 'session_v2') && hasTable(db, 'session_message')
+  if (v2 && hasColumn(db, 'session_v2', 'time_busy') && hasColumn(db, 'session_v2', 'time_idle'))
+    return busySessions(db, now)
+  // Builds that write a row's time again as they add to it; the others only when they made it.
+  const written = (table: string) =>
+    hasColumn(db, table, 'time_updated') ? 'time_updated' : 'time_created'
+  const rows = (
+    v2
+      ? db.prepare(
+          `SELECT s.id,
+                  (SELECT type FROM session_message m WHERE m.session_id = s.id
+                    ORDER BY seq DESC LIMIT 1) AS last_type,
+                  (SELECT data FROM session_message m WHERE m.session_id = s.id
+                    ORDER BY seq DESC LIMIT 1) AS last_data,
+                  (SELECT MAX(${written('session_message')}) FROM session_message m
+                    WHERE m.session_id = s.id) AS active,
+                  (SELECT COUNT(*) FROM session_message m WHERE m.session_id = s.id) AS written
+             FROM session_v2 s WHERE s.parent_id IS NULL AND s.time_updated >= ?`,
+        )
+      : db.prepare(
+          `SELECT s.id,
+                  (SELECT data FROM message m WHERE m.session_id = s.id
+                    ORDER BY time_created DESC, id DESC LIMIT 1) AS last_data,
+                  MAX(IFNULL((SELECT MAX(${written('message')}) FROM message m
+                               WHERE m.session_id = s.id), 0),
+                      IFNULL((SELECT MAX(${hasColumn(db, 'part', 'time_updated') ? 'time_updated' : '0'})
+                               FROM part p WHERE p.session_id = s.id), 0)) AS active,
+                  (SELECT COUNT(*) FROM part p WHERE p.session_id = s.id) AS written
+             FROM session s WHERE s.parent_id IS NULL AND s.time_updated >= ?`,
+        )
+  ).all(since) as Row[]
+  return rows.flatMap((row) => {
+    const id = text(row['id'])
+    const active = number(row['active'])
+    const last = parsed(row['last_data'])
+    if (!id || active === undefined || !last || now - active > OPENCODE_QUIET_MS) return []
+    const prompt = v2 ? row['last_type'] === 'user' : last['role'] === 'user'
+    if (!prompt && (v2 || !replyUnfinished(last))) return []
+    return [{ id, fingerprint: `${active}:${String(number(row['written']) ?? 0)}` }]
+  })
+}
+
+/** Sessions OpenCode 2.4 marks busy, written to within the last half hour. */
+function busySessions(db: DatabaseSync, now: number): ProviderLiveSession[] {
+  const parts = hasTable(db, 'session_part') && hasColumn(db, 'session_part', 'time_updated')
+  const rows = db
+    .prepare(
+      `SELECT s.id,
+              MAX(IFNULL((SELECT MAX(time_updated) FROM session_message m
+                           WHERE m.session_id = s.id), 0),
+                  ${
+                    parts
+                      ? `IFNULL((SELECT MAX(time_updated) FROM session_part p
+                                  WHERE p.session_id = s.id), 0)`
+                      : '0'
+                  }, s.time_busy) AS active,
+              (SELECT COUNT(*) FROM session_message m WHERE m.session_id = s.id)
+                ${parts ? '+ (SELECT COUNT(*) FROM session_part p WHERE p.session_id = s.id)' : ''}
+                AS written
+         FROM session_v2 s
+        WHERE s.parent_id IS NULL AND s.time_busy IS NOT NULL
+          AND (s.time_idle IS NULL OR s.time_busy > s.time_idle)`,
+    )
+    .all() as Row[]
+  return rows.flatMap((row) => {
+    const id = text(row['id'])
+    const active = number(row['active'])
+    if (!id || active === undefined || now - active > BUSY_QUIET_MS) return []
+    return [{ id, fingerprint: `${active}:${String(number(row['written']) ?? 0)}` }]
+  })
 }
 
 function message(
@@ -335,10 +485,11 @@ function transcriptEvents(session: ProviderHistorySession, turns: Turn[]): Domai
       turn: { id: turn.id, threadId: session.id, status: 'running', createdAt: turn.createdAt },
     })
     for (const item of turn.items) events.push({ type: 'item.completed', item })
+    // An unfinished turn ended where the saved session stops, as the other readers end one.
     events.push({
       type: 'turn.completed',
       turnId: turn.id,
-      status: turn.failed ? 'failed' : 'completed',
+      status: turn.failed ? 'failed' : turn.open ? 'interrupted' : 'completed',
     })
   }
   return events

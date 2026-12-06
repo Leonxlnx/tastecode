@@ -20,6 +20,7 @@ import type {
   AccountId,
   ApprovalDecision,
   ApprovalMode,
+  ComposerDefaults,
   DomainEvent,
   Model,
   ProviderId,
@@ -31,16 +32,21 @@ import type {
   SidebarSettings,
   ThreadSettings,
 } from '@harness/contracts'
-import { DEFAULT_ACCOUNT_ID } from '@harness/contracts'
+import { DEFAULT_ACCOUNT_ID } from '@harness/contracts/ids'
 import {
+  appUpdateState,
   isDesktop,
   isMacOS,
   onNativeMenuAction,
+  ownServerListening,
   ownServerToken,
   pickFolder,
+  registerBrowserPathPrompt,
   reportStartupMilestone,
+  setAppUpdateWindow,
   setDesktopTheme,
   syncNativeMenuShortcuts,
+  type BrowserPathPromptRequest,
 } from './bridge.js'
 import {
   clearAgentBrowserEvents,
@@ -63,7 +69,12 @@ import {
 import { sliceCodeUnits } from './slice-code-units.js'
 import { readTerminalPlacement, subscribeTerminalPlacement } from './terminal-placement.js'
 import { useChatNotifications } from './use-chat-notifications.js'
-import { useAppUpdateInstallGate } from './app-update-install.js'
+import {
+  appUpdateInstallState,
+  chatCount,
+  subscribeAppUpdateInstall,
+  useAppUpdateInstallGate,
+} from './app-update-install.js'
 import { ProviderUpdateNotice } from './ui/ProviderUpdates.js'
 import { AppUpdateToast } from './ui/AppUpdateToast.js'
 import { NoticeBody } from './ui/Notice.js'
@@ -81,6 +92,7 @@ import {
 import {
   ThreadController,
   removePendingSubmission,
+  type DraftCompanion,
   type PaneSlot,
   type PendingSubmission,
   type RecoverableDraft,
@@ -105,13 +117,19 @@ import {
   updateSession,
   updateSessions,
   withoutDeletedSessions,
+  withoutHiddenSessions,
+  withSessionEdits,
   withStoppingSessions,
+  type SessionEdit,
 } from './project-store.js'
 import {
   applyProjectOrder,
+  liftSession,
   moveRailSession,
   parseStoredProjectOrder,
   parseStoredSessionOrder,
+  railSessionOrder,
+  sessionGroup,
   sidebarSessions,
 } from './sidebar-order.js'
 import { createSessionOrderSerializer } from './session-order-serializer.js'
@@ -134,11 +152,25 @@ import { Sidebar, type Project, type Session } from './ui/Sidebar.js'
 import {
   accountAtLimit,
   continueAccounts,
+  signedInAccounts,
   continuationNote,
   continuedIn,
   type EarlierChanges,
   lastRequest,
+  lastRequestId,
+  lastSubmissionId,
+  requestById,
 } from './continue-account.js'
+import {
+  accountListKey,
+  accountModelKey,
+  accountModelRows,
+  accountSourceKey,
+  hiddenListedKeys,
+  modelsByAccount,
+  parseAccountListKey,
+  withOwnModelKeys,
+} from './account-models.js'
 import { Skeleton, SkeletonStatus, ThreadSkeleton } from './ui/Skeleton.js'
 import {
   PullRequestsSkeleton,
@@ -159,6 +191,7 @@ import { LazyThread } from './ui/LazyThread.js'
 import { ModelNameContext, type ModelName } from './model-name.js'
 import { TitleBar } from './ui/TitleBar.js'
 import { ZoomHud } from './ui/ZoomHud.js'
+import { holdChatDeleteOwner, recoverChatDelete } from './chat-delete-owner.js'
 import { useDeferredArchiveQueue } from './ui/useDeferredArchiveQueue.js'
 import { serverBaseUrl } from './server-url.js'
 import { withCreatify } from './creatify.js'
@@ -193,6 +226,7 @@ import {
   type ModelChoice,
 } from './model-catalog.js'
 import {
+  choiceKeySource,
   chooseModelsVisibility,
   EMPTY_MODEL_VISIBILITY,
   hiddenModelKeys,
@@ -258,8 +292,7 @@ import type {
 } from './ui/workspace/WorkspaceSideChat.js'
 import type { BrowserNavigationRequest } from './ui/workspace/WorkspaceBrowser.js'
 import type { AnnotationDraft } from './ui/workspace/browser-annotations.js'
-import type { WorkspaceTool } from './ui/workspace/WorkspacePanel.js'
-import { useCheckoutPullRequest } from './ui/pull-requests/useCheckoutPullRequest.js'
+import type { SimulatorOpenRequest, WorkspaceTool } from './ui/workspace/WorkspacePanel.js'
 import {
   DEFAULT_BOTTOM_PANEL_HEIGHT,
   restoreWorkspacePanelWidth,
@@ -286,17 +319,23 @@ import {
   ACCENT_KEY,
   applyAccentPreference,
   applyBackdropPreference,
+  applyCodeFontPreference,
   applyFontPreference,
-  applyGlassPreference,
+  applyFontSizePreference,
   applyTheme,
   BACKDROP_KEY,
+  CODE_FONT_KEY,
   colorSchemeForTheme,
   DARK_THEME_QUERY,
   FONT_KEY,
-  GLASS_KEY,
+  FONT_SIZE_KEY,
   appearanceKey,
   readAppearancePreferences,
+  readCodeFontPreference,
+  readFontSizePreference,
   type AppearancePreference,
+  type CodeFontPreference,
+  type FontSizePreference,
   readSystemTheme,
   readThemePreference,
   THEME_KEY,
@@ -457,6 +496,9 @@ const RollbackDialog = lazy(() =>
 )
 const FeedbackDialog = lazy(() =>
   import('./ui/FeedbackDialog.js').then((module) => ({ default: module.FeedbackDialog })),
+)
+const PathPromptDialog = lazy(() =>
+  import('./ui/PathPromptDialog.js').then((module) => ({ default: module.PathPromptDialog })),
 )
 const Onboarding = lazy(() =>
   import('./ui/Onboarding.js').then((module) => ({ default: module.Onboarding })),
@@ -712,7 +754,12 @@ function replaceSourceRows(
 /** `transport` replaces the local server connection; the design sandbox passes one. */
 export function App({ transport: givenTransport }: { transport?: Transport } = {}) {
   const [transport] = useState<Transport>(
-    () => givenTransport ?? new Transport(SERVER_BASE_URL, { ownServerToken }),
+    () =>
+      givenTransport ??
+      new Transport(SERVER_BASE_URL, {
+        ownServerToken,
+        serverListening: ownServerListening(),
+      }),
   )
   // StrictMode replays effect cleanup against this same memoized instance.
   const usageController = useMemo(
@@ -803,11 +850,19 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   // A cache of what the server says, not a source of truth. Every change goes
   // to the server and comes back through here.
   const [projects, setProjects] = useState<Project[]>([])
-  const removedProjectPaths = useRef(new Set<string>())
+  // Projects this window removed. A list read before the removal can arrive after it and
+  // must not bring the project back, so each path stays here with the number of the last
+  // list request sent before the server confirmed the removal (none while it is still out).
+  // A list asked for after that is the server's word: it shows the project again when
+  // another window added it back. The path is dropped once no earlier list is on its way.
+  const removedProjectPaths = useRef(new Map<string, number | undefined>())
+  const projectListsInFlight = useRef(new Set<number>())
   const projectStartRevisions = useRef(new Map<string, number>())
   // Other projects follow the server's newest-first order, so chats imported
   // later from another provider land by date instead of below a saved snapshot.
   const [draggedSessionOrder] = useState(() => new Set(Object.keys(loadSessionOrder())))
+  // Per window, like the set above: what this window last wrote of its own projects.
+  const [serializeSessionOrder] = useState(createSessionOrderSerializer)
   const projectChoiceProjector = useMemo(createProjectChoiceProjector, [])
   const projectChoices = useMemo(
     () => projectChoiceProjector(projects),
@@ -878,6 +933,13 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     [threadController],
   )
   const [activePath, setActivePath] = useState<string | undefined>()
+  /**
+   * New chat belongs to no project: its first message makes it a folder of its
+   * own (projects.createChatFolder) instead of starting in activePath.
+   */
+  const [chatWithoutProject, setChatWithoutProject] = useState(false)
+  const chatWithoutProjectRef = useRef(chatWithoutProject)
+  chatWithoutProjectRef.current = chatWithoutProject
   const [split, setSplitState] = useState<SplitView>()
   const splitRef = useRef(split)
   const setSplit = useCallback((next: SplitView | undefined) => {
@@ -910,6 +972,13 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     threadFrameStore.subscribeStructure,
     threadFrameStore.getStructureSnapshot,
   )
+  // No function below may use `thread` itself. V8 keeps a variable that any
+  // closure of a render uses in that render's context, and every callback a
+  // render memoized kept the context, and with it the whole transcript of the
+  // chat shown then, long after that chat was closed (19 MB of one closed chat
+  // in a measured session). Closures read the store or this flag instead.
+  const threadRunning = thread.running
+  const threadElsewhere = thread.elsewhere === true
   /** Draw into the focused column, whatever it shows. */
   const setThread = useCallback(
     (next: ThreadState) => threadController.frames.publish(next),
@@ -926,16 +995,20 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   >()
   const composerDraftKeyRef = useRef(NEW_CHAT_DRAFT_KEY)
   const injectedDraftTransition = useRef(false)
-  const pendingSession = useRef<
-    | {
+  // Every chat whose thread.start is still out, by its provisional id. Several can start at
+  // once (send, New chat, send again), and each keeps its own title and pin until it settles.
+  const pendingSessions = useRef(
+    new Map<
+      string,
+      {
         id: string
         promise: Promise<string | undefined>
         threadId?: string | undefined
         title: string
         pinned?: boolean | undefined
       }
-    | undefined
-  >(undefined)
+    >(),
+  )
   const pendingInterruptThreadIds = useRef(new Set<string>())
   // Chats stopped while a prompt sent from this window was still on its way to
   // a turn. The server then rejects that prompt, which is the Stop, not an error.
@@ -1083,6 +1156,10 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       threadApprovals.current.set(activeId, activeThreadApproval)
   }, [activeId, activeThreadApproval])
   const pendingThreadApprovals = useRef(new Map<string, ApprovalMode>())
+  // Chats the server has started whose row still has its provisional id, because a
+  // permission change made during the start is saved first: provisional id to real id.
+  // A list read meanwhile has the chat under its real id; it is shown once, as that row.
+  const startedProvisionalThreads = useRef(new Map<string, string>())
   const approvalChanges = useRef(new Map<string, Promise<void>>())
   const [collapsed, setCollapsed] = useState(
     () => globalThis.matchMedia?.('(max-width: 700px)').matches ?? false,
@@ -1241,12 +1318,15 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     [openFeedback],
   )
   const closeFeedback = useCallback(() => setFeedbackRequest(undefined), [])
-  const finishFeedback = useCallback(() => {
-    setFeedbackRequest(undefined)
+  const finishFeedback = useCallback((id: FeedbackRequest['id']) => {
+    setFeedbackRequest((current) => (current?.id === id ? undefined : current))
     setNotice(FEEDBACK_SENT_NOTICE)
   }, [])
   const [archiveToastDismissed, setArchiveToastDismissed] = useState(false)
   const pendingDeletionChecks = useRef(new Map<string, object>())
+  // Each "Delete chats" of a project still at work: its chats are checked and queued one
+  // after another, so Undo can arrive while the later ones are still being checked.
+  const bulkDeletes = useRef(new Set<BulkChatDelete>())
   const {
     hiddenIds: queuedArchiveIds,
     pendingIds: pendingArchives,
@@ -1254,6 +1334,22 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     undo: undoQueuedArchives,
     cancel: cancelQueuedArchive,
   } = useDeferredArchiveQueue(10_000)
+  const ownedDeletes = useRef(new Map<string, { job: PendingChatDelete; release: () => void }>())
+  useEffect(() => {
+    const owners = ownedDeletes.current
+    return () => {
+      for (const owner of owners.values()) owner.release()
+    }
+  }, [])
+  const cancelSavedDeletes = useCallback((id: string) => {
+    const owner = ownedDeletes.current.get(id)
+    if (owner) {
+      forgetPendingChatDelete(owner.job)
+      owner.release()
+      ownedDeletes.current.delete(id)
+    }
+    void forgetUnclaimedChatDeletes(id)
+  }, [])
   const [interruptedDeletes, setInterruptedDeletes] = useState(readPendingChatDeletes)
   const archivingIds = useMemo(
     () => [...queuedArchiveIds, ...interruptedDeletes.map((pending) => pending.threadId)],
@@ -1262,19 +1358,15 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const cancelArchive = useCallback(
     (id: string) => {
       if (!cancelQueuedArchive(id)) return false
-      forgetPendingChatDeletes([id])
+      cancelSavedDeletes(id)
       return true
     },
-    [cancelQueuedArchive],
+    [cancelQueuedArchive, cancelSavedDeletes],
   )
-  const archiveProjects = useMemo(() => {
-    if (archivingIds.length === 0) return projects
-    const hidden = new Set(archivingIds)
-    return projects.map((project) => ({
-      ...project,
-      sessions: project.sessions.filter((session) => !hidden.has(session.id)),
-    }))
-  }, [projects, archivingIds])
+  const archiveProjects = useMemo(
+    () => withoutHiddenSessions(projects, archivingIds),
+    [projects, archivingIds],
+  )
   const sidebarProjects = useMemo(
     () => withStoppingSessions(archiveProjects, stoppingRows),
     [archiveProjects, stoppingRows],
@@ -1332,16 +1424,39 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     [],
   )
   const [checkoutDeleteBusy, setCheckoutDeleteBusy] = useState(false)
+  const [pathPrompt, setPathPrompt] = useState<
+    | (BrowserPathPromptRequest & { id: number; resolve: (value: string | undefined) => void })
+    | undefined
+  >()
+  const pathPromptRef = useRef(pathPrompt)
+  pathPromptRef.current = pathPrompt
+  useEffect(() => {
+    let nextId = 1
+    const unregister = registerBrowserPathPrompt(
+      (request) =>
+        new Promise<string | undefined>((resolve) => {
+          pathPromptRef.current?.resolve(undefined)
+          setPathPrompt({ ...request, id: nextId++, resolve })
+        }),
+    )
+    return () => {
+      unregister()
+      pathPromptRef.current?.resolve(undefined)
+    }
+  }, [])
   const macOS = isMacOS()
   const [themePreference, setThemePreference] = useState<ThemePreference>(readThemePreference)
   const [appearancePreferences, setAppearancePreferences] = useState(readAppearancePreferences)
+  const [codeFontPreference, setCodeFontPreference] =
+    useState<CodeFontPreference>(readCodeFontPreference)
+  const [fontSizePreference, setFontSizePreference] =
+    useState<FontSizePreference>(readFontSizePreference)
   const [systemTheme, setSystemTheme] = useState<Theme>(readSystemTheme)
   const appearanceMode = themePreference === 'system' ? systemTheme : themePreference
   const {
     font: fontPreference,
     accent: accentPreference,
     backdrop: backdropPreference,
-    glass: sidebarGlass,
   } = appearancePreferences[appearanceMode]
   const updateAppearancePreference = useCallback(
     (mode: Theme, updates: Partial<AppearancePreference>) => {
@@ -1374,6 +1489,21 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const [workspacePanelHasMounted, setWorkspacePanelHasMounted] = useState(false)
   const [workspacePanelExpanded, setWorkspacePanelExpanded] = useState(false)
   const [workspacePanelWidth, setWorkspacePanelWidth] = useState(readWorkspacePanelWidth)
+  // A smaller window clamps the restored sizes above for display only. The
+  // saved sizes change when the user resizes the panel, not when they launch
+  // the app in a smaller window.
+  const [savedTerminalHeight, setSavedTerminalHeight] = useState(readSavedTerminalHeight)
+  const [savedWorkspacePanelWidth, setSavedWorkspacePanelWidth] = useState(
+    readSavedWorkspacePanelWidth,
+  )
+  const resizeTerminal = useCallback((height: number) => {
+    setTerminalHeight(height)
+    setSavedTerminalHeight(height)
+  }, [])
+  const resizeWorkspacePanel = useCallback((width: number) => {
+    setWorkspacePanelWidth(width)
+    setSavedWorkspacePanelWidth(width)
+  }, [])
   const [workspaceTerminalToggleRequest, setWorkspaceTerminalToggleRequest] = useState(0)
   const [workspaceToolRequest, setWorkspaceToolRequest] = useState<{
     request: number
@@ -1382,6 +1512,8 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const nextWorkspaceToolRequest = useRef(0)
   const [workspaceDesignPreviewRequest, setWorkspaceDesignPreviewRequest] =
     useState<BrowserNavigationRequest>()
+  const [workspaceSimulatorRequest, setWorkspaceSimulatorRequest] = useState<SimulatorOpenRequest>()
+  const nextSimulatorOpenRequest = useRef(0)
   /** The newest Design preview of each chat in the background, shown once that chat opens. */
   const backgroundDesignPreviews = useRef(new Map<string, BrowserNavigationRequest>())
   const [providerLoginTerminal, setProviderLoginTerminal] = useState<ProviderLoginTerminalSession>()
@@ -1412,13 +1544,120 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   catalogModelsRef.current = catalogModels
   const modelsRef = useRef(models)
   modelsRef.current = models
-  /** How every listed model starts, recomputed only when the catalog changes. */
-  const modelDefaults = useMemo(() => modelVisibilityDefaults(catalogModels), [catalogModels])
+  /**
+   * Every signed-in account of a provider that has more than one. Each lists
+   * its own models, whose plan may differ, and keeps its own choices about them.
+   */
+  const accountListKeys = useMemo(() => {
+    const keys: string[] = []
+    for (const status of providerStatuses) {
+      if (status.capabilities?.multipleAccounts !== true) continue
+      if (!rosterAllows(providerRoster, sourceKey({ provider: status.id }))) continue
+      if (accountsOf(providerAccounts, status.id).length < 2) continue
+      const defaultSignedIn = status.auth === 'authenticated'
+      for (const account of signedInAccounts(providerAccounts, status.id, defaultSignedIn)) {
+        keys.push(accountListKey(status.id, account.id))
+      }
+    }
+    return keys.join('\u0001')
+  }, [providerStatuses, providerRoster, providerAccounts])
+  const accountListKeysRef = useRef(accountListKeys)
+  accountListKeysRef.current = accountListKeys
+  const [accountModelLists, setAccountModelLists] = useState<ReadonlyMap<string, Model[]>>(
+    () => new Map(),
+  )
+  const [accountModelListsRevision, setAccountModelListsRevision] = useState(0)
+  /** Why an account's models could not be listed, by its source key. */
+  const [accountModelErrors, setAccountModelErrors] = useState<Record<string, ComposerError>>({})
+  const [pendingAccountModels, setPendingAccountModels] = useState<ReadonlySet<string>>(new Set())
+  useEffect(() => {
+    if (!accountListKeys) {
+      setPendingAccountModels(new Set())
+      return
+    }
+    let cancelled = false
+    const keys = accountListKeys.split('\u0001')
+    const sourceOf = (key: string) => {
+      const { provider: id, accountId } = parseAccountListKey(key)
+      return accountSourceKey(id, accountId)
+    }
+    setPendingAccountModels(new Set(keys.map(sourceOf)))
+    for (const key of keys) {
+      const { provider: id, accountId } = parseAccountListKey(key)
+      const source = sourceOf(key)
+      const settled = () => {
+        setPendingAccountModels((current) => {
+          const next = new Set(current)
+          next.delete(source)
+          return next
+        })
+      }
+      void transport
+        .request('models.list', {
+          provider: id,
+          ...(accountId === DEFAULT_ACCOUNT_ID ? {} : { accountId }),
+        })
+        .then(
+          (result) => {
+            if (cancelled) return
+            setAccountModelLists((current) => new Map(current).set(key, result.models))
+            setAccountModelErrors((current) => {
+              if (!Object.hasOwn(current, source)) return current
+              const next = { ...current }
+              delete next[source]
+              return next
+            })
+            settled()
+            updateModelVisibility((record) =>
+              settleModelVisibilitySource(
+                record,
+                source,
+                accountModelRows(id, accountId, result.models),
+                Date.now(),
+              ),
+            )
+          },
+          (cause: unknown) => {
+            if (cancelled) return
+            settled()
+            setAccountModelErrors((current) => ({
+              ...current,
+              [source]: {
+                id: `models:${source}:${crypto.randomUUID()}`,
+                message: `Could not load ${providerName(id)} models. ${cause instanceof Error ? cause.message : String(cause)}`,
+              },
+            }))
+          },
+        )
+    }
+    return () => {
+      cancelled = true
+    }
+  }, [accountListKeys, accountModelListsRevision, transport, updateModelVisibility])
+  /** The catalog with every account of a provider on its own, as Settings lists them. */
+  const accountModels = useMemo(
+    () =>
+      modelsByAccount(
+        models,
+        providerAccounts,
+        new Set(accountListKeys ? accountListKeys.split('\u0001') : []),
+        accountModelLists,
+      ),
+    [models, providerAccounts, accountListKeys, accountModelLists],
+  )
+  /** How every listed model starts, recomputed only when a list changes. */
+  const modelDefaults = useMemo(() => modelVisibilityDefaults(accountModels), [accountModels])
   const modelDefaultsRef = useRef(modelDefaults)
   modelDefaultsRef.current = modelDefaults
+  /** Hidden models by the key their account keeps them under. */
+  const hiddenAccountModels = useMemo(
+    () => hiddenModelKeys(accountModels, modelDefaults, modelVisibility),
+    [accountModels, modelDefaults, modelVisibility],
+  )
+  /** The catalog's own rows that are hidden, by their key in the picker. */
   const hiddenModels = useMemo(
-    () => hiddenModelKeys(models, modelDefaults, modelVisibility),
-    [models, modelDefaults, modelVisibility],
+    () => hiddenListedKeys(models, hiddenAccountModels, providerAccounts),
+    [models, hiddenAccountModels, providerAccounts],
   )
   const visibleModels = useMemo(
     () => models.filter((choice) => !hiddenModels.has(choice.key)),
@@ -1426,7 +1665,10 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   )
   // The phone offers the models this picker offers, so neither moves a chat
   // to a model the other hides. Compared as text: the set is rebuilt often.
-  const hiddenModelList = useMemo(() => JSON.stringify([...hiddenModels].sort()), [hiddenModels])
+  const hiddenModelList = useMemo(
+    () => JSON.stringify([...hiddenAccountModels].sort()),
+    [hiddenAccountModels],
+  )
   useEffect(() => {
     if (!modelsLoaded) return
     const timer = window.setTimeout(() => {
@@ -1541,12 +1783,15 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   }, [chatModelAccount, chatModelsRevision, transport])
   const selectableModels = useMemo(() => {
     if (chatModelAccount && chatModels?.account === chatModelAccount && chatModels.models.length) {
-      return chatModels.models.filter((choice) => !hiddenModels.has(choice.key))
+      const { provider: id, accountId } = parseAccountListKey(chatModelAccount)
+      return chatModels.models.filter(
+        (choice) => !hiddenAccountModels.has(accountModelKey(id, accountId, choice.model.id)),
+      )
     }
     return activeModelSource
       ? visibleModels.filter((choice) => modelSource(choice) === activeModelSource)
       : visibleModels
-  }, [activeModelSource, visibleModels, chatModelAccount, chatModels, hiddenModels])
+  }, [activeModelSource, visibleModels, chatModelAccount, chatModels, hiddenAccountModels])
   const storedModelChoice = models.find((choice) => choice.key === modelId)
   const sourceHasCatalogModels = useMemo(
     () =>
@@ -1583,48 +1828,19 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     }
     return sources
   }, [activeSession, movableChat, providerStatuses, providerRoster, providerAccounts])
-  const otherAccountKeys = otherAccountSources
-    .map(({ provider: id, accountId }) => chatAccountKey(id, accountId))
-    .join('\u0001')
-  const otherAccountKeysRef = useRef(otherAccountKeys)
-  otherAccountKeysRef.current = otherAccountKeys
-  const [otherAccountModels, setOtherAccountModels] = useState<ReadonlyMap<string, Model[]>>(
-    () => new Map(),
-  )
-  const [otherAccountModelsRevision, setOtherAccountModelsRevision] = useState(0)
-  useEffect(() => {
-    if (!otherAccountKeys) return
-    let cancelled = false
-    for (const key of otherAccountKeys.split('\u0001')) {
-      const [id = '', accountId = DEFAULT_ACCOUNT_ID] = key.split('\u0000')
-      void transport
-        .request('models.list', {
-          provider: id as ProviderId,
-          ...(accountId === DEFAULT_ACCOUNT_ID ? {} : { accountId }),
-        })
-        .then(
-          (result) => {
-            if (!cancelled)
-              setOtherAccountModels((current) => new Map(current).set(key, result.models))
-          },
-          // The account is offered once its list arrives.
-          () => undefined,
-        )
-    }
-    return () => {
-      cancelled = true
-    }
-  }, [otherAccountKeys, otherAccountModelsRevision, transport])
   const otherAccountChoices = useMemo(
     () =>
       otherAccountSources.flatMap(({ provider: id, accountId }) =>
         choicesFor(
           { provider: id, accountId, sourceName: providerName(id), mark: providerMark(id) },
-          otherAccountModels.get(chatAccountKey(id, accountId)) ?? [],
+          // The account is offered once its list arrives.
+          accountModelLists.get(chatAccountKey(id, accountId)) ?? [],
           false,
-        ).filter((choice) => !hiddenModels.has(modelChoiceKey(id, choice.model.id))),
+        ).filter(
+          (choice) => !hiddenAccountModels.has(accountModelKey(id, accountId, choice.model.id)),
+        ),
       ),
-    [otherAccountSources, otherAccountModels, hiddenModels],
+    [otherAccountSources, accountModelLists, hiddenAccountModels],
   )
   /** "Claude Code (Team)", once a provider offers more than one of its accounts. */
   const withAccountName = useCallback(
@@ -1811,6 +2027,9 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
           nextModel: selectedModelChoice.model,
         })
     : undefined
+  // What a provider default reads when it carries the current effort over.
+  const selectedSetupRef = useRef({ choice: selectedModelChoice, effort: selectedEffort })
+  selectedSetupRef.current = { choice: selectedModelChoice, effort: selectedEffort }
   const attachmentsSupported = useMemo(
     () =>
       sourceSupportsAttachments(
@@ -1879,6 +2098,54 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const askFirstBlockRef = useRef(askFirstBlock)
   askFirstBlockRef.current = askFirstBlock
 
+  // Mirror the desktop's latest model and permission to the server so paired
+  // phones seed New Chat with the same setup instead of Ask first.
+  const sharedComposerDefaultsJson = useMemo(() => {
+    if (!modelsLoaded || modelChoicePending || approvalLoading || !selectedModelChoice) {
+      return undefined
+    }
+    if (!selectedModelChoice.model.id && selectedModelChoice.provider === 'api') return undefined
+    const rawAccount =
+      selectedModelChoice.accountId ??
+      (activeSession && activeSession.provider === selectedModelChoice.provider
+        ? (activeSession.accountId as AccountId | undefined)
+        : newChatAccount)
+    const accountId = rawAccount && rawAccount !== DEFAULT_ACCOUNT_ID ? rawAccount : undefined
+    const defaults: ComposerDefaults = {
+      provider: selectedModelChoice.provider,
+      ...(selectedModelChoice.agent?.id ? { agent: selectedModelChoice.agent.id } : {}),
+      ...(selectedModelChoice.connectionId
+        ? { connectionId: selectedModelChoice.connectionId }
+        : {}),
+      ...(accountId ? { accountId } : {}),
+      ...(selectedModelChoice.model.id ? { model: selectedModelChoice.model.id } : {}),
+      ...(selectedEffort ? { effort: selectedEffort } : {}),
+      ...(selectedServiceTier ? { serviceTier: selectedServiceTier } : {}),
+      approval: displayedApproval,
+    }
+    return JSON.stringify(defaults)
+  }, [
+    modelsLoaded,
+    modelChoicePending,
+    approvalLoading,
+    selectedModelChoice,
+    activeSession,
+    newChatAccount,
+    selectedEffort,
+    selectedServiceTier,
+    displayedApproval,
+  ])
+  useEffect(() => {
+    if (!sharedComposerDefaultsJson) return
+    const defaults = JSON.parse(sharedComposerDefaultsJson) as ComposerDefaults
+    const share = () =>
+      void transport.request('composer.setDefaults', { defaults }).catch(() => undefined)
+    if (transport.state === 'open') share()
+    return transport.onState((state) => {
+      if (state === 'open') share()
+    })
+  }, [sharedComposerDefaultsJson, transport])
+
   useEffect(() => {
     const checkConnection = () => void transport.ensureHealthy()
     const checkVisibleConnection = () => {
@@ -1908,6 +2175,16 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   usePersistedSettingChange(appearanceKey(FONT_KEY, 'dark'), appearancePreferences.dark.font)
 
   useLayoutEffect(() => {
+    applyCodeFontPreference(codeFontPreference)
+  }, [codeFontPreference])
+  usePersistedSettingChange(CODE_FONT_KEY, codeFontPreference)
+
+  useLayoutEffect(() => {
+    applyFontSizePreference(fontSizePreference)
+  }, [fontSizePreference])
+  usePersistedSettingChange(FONT_SIZE_KEY, String(fontSizePreference))
+
+  useLayoutEffect(() => {
     applyAccentPreference(accentPreference)
   }, [accentPreference])
   usePersistedSettingChange(appearanceKey(ACCENT_KEY, 'light'), appearancePreferences.light.accent)
@@ -1925,21 +2202,10 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     appearancePreferences.dark.backdrop,
   )
 
-  useLayoutEffect(() => {
-    applyGlassPreference(sidebarGlass)
-  }, [sidebarGlass])
-  usePersistedSettingChange(
-    appearanceKey(GLASS_KEY, 'light'),
-    String(appearancePreferences.light.glass),
-  )
-  usePersistedSettingChange(
-    appearanceKey(GLASS_KEY, 'dark'),
-    String(appearancePreferences.dark.glass),
-  )
-  // After the theme, backdrop and glass above have reached the document.
+  // After the theme and backdrop above have reached the document.
   useWindowChrome(
     theme,
-    `${backdropPreference}|${sidebarGlass}|${settingsOpen}|${onboardingMounted}|${providerLoginTerminal !== undefined}`,
+    `${backdropPreference}|${settingsOpen}|${onboardingMounted}|${providerLoginTerminal !== undefined}`,
   )
 
   useEffect(() => {
@@ -1985,11 +2251,11 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     return () => globalThis.clearTimeout(timeout)
   }, [bottomTerminalPhase])
 
-  usePersistedSettingChange(TERMINAL_HEIGHT_KEY, String(terminalHeight))
+  usePersistedSettingChange(TERMINAL_HEIGHT_KEY, String(savedTerminalHeight))
 
   const cancelWorkspacePanelWidthPersistence = usePersistedSettingChange(
     WORKSPACE_PANEL_WIDTH_KEY,
-    String(workspacePanelWidth),
+    String(savedWorkspacePanelWidth),
     120,
   )
 
@@ -2012,6 +2278,15 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       activeId,
     )
   }, [transport, activeId])
+  // The open chat that was done when it opened, or finished while open, stays
+  // with the done chats in the rail until another chat opens.
+  const [heldSessionId, setHeldSessionId] = useState<string>()
+  const shownHeldSessionId = heldSessionId === activeId ? heldSessionId : undefined
+  const heldSessionIdRef = useRef(shownHeldSessionId)
+  heldSessionIdRef.current = shownHeldSessionId
+  useEffect(() => {
+    if (heldSessionId !== undefined && heldSessionId !== activeId) setHeldSessionId(undefined)
+  }, [activeId, heldSessionId])
   const activePathRef = useRef(activePath)
   activePathRef.current = activePath
   useEffect(() => {
@@ -2093,6 +2368,34 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     () => readSetting(NEW_CHAT_DRAFT_PROJECT_KEY) ?? undefined,
   )
   const newChatDraftProject = useRef<string | undefined>(savedNewChatDraftProject)
+  /**
+   * Saves the New chat draft's project together with the drafts it moves between the New
+   * chat slots: on disk the two always describe one state. When either cannot be written,
+   * the last pair stays, and both are tried again with the next save.
+   */
+  const [newChatDraftOwner] = useState((): DraftCompanion => {
+    let saved = savedNewChatDraftProject
+    let previous = saved
+    const persist = (project: string | undefined) =>
+      project === undefined
+        ? removeSetting(NEW_CHAT_DRAFT_PROJECT_KEY)
+        : writeSetting(NEW_CHAT_DRAFT_PROJECT_KEY, project)
+    return {
+      keeps: (key) => key === NEW_CHAT_DRAFT_KEY || key.startsWith(`${NEW_CHAT_DRAFT_KEY}:`),
+      write: () => {
+        const project = newChatDraftProject.current
+        previous = saved
+        if (project === saved) return true
+        if (!persist(project)) return false
+        saved = project
+        return true
+      },
+      undo: () => {
+        if (saved === previous) return
+        saved = persist(previous) ? previous : persist(undefined) ? undefined : saved
+      },
+    }
+  })
   /** Where a project's New chat draft is right now: live, or waiting for its project. */
   const newChatDraftSlot = useCallback((projectPath: string) => {
     const owner = newChatDraftProject.current ?? activePathRef.current
@@ -2105,10 +2408,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       // Until a draft is tied to a project, it is the one on screen's.
       const known = newChatDraftProject.current
       const owner = known ?? activePathRef.current
-      if (known !== projectPath) {
-        newChatDraftProject.current = projectPath
-        writeSetting(NEW_CHAT_DRAFT_PROJECT_KEY, projectPath)
-      }
+      if (known !== projectPath) newChatDraftProject.current = projectPath
       if (owner === undefined || owner === projectPath) {
         if (known !== undefined) return
         // The live draft becomes this project's; one it left waiting is joined to it.
@@ -2126,6 +2426,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         })
         if (waiting && activeIdRef.current === undefined)
           publishComposerDraft(threadController.draft(NEW_CHAT_DRAFT_KEY))
+        threadController.saveDraftsWith(newChatDraftOwner)
         return
       }
       // The project left keeps its draft and its Creatify choice; this one gets its own back.
@@ -2145,8 +2446,9 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       })
       if (activeIdRef.current === undefined)
         publishComposerDraft(threadController.draft(NEW_CHAT_DRAFT_KEY))
+      threadController.saveDraftsWith(newChatDraftOwner)
     },
-    [publishComposerDraft],
+    [newChatDraftOwner, publishComposerDraft],
   )
   // Whichever way the shown project changes (a chat of another project, the first
   // list after a start), New chat's live draft is that project's.
@@ -2221,6 +2523,10 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   // selects, and thereby silently cancels, a chat queued for deletion.
   const visibleProjectsRef = useRef(archiveProjects)
   visibleProjectsRef.current = archiveProjects
+  // The rows as the rail draws them, a chat whose Stop is on its way already
+  // idle. Previous and next chat step through this order.
+  const sidebarProjectsRef = useRef(sidebarProjects)
+  sidebarProjectsRef.current = sidebarProjects
   const workspaceIdleProbe = useRef<WorkspaceIdleProbe>({
     inFlight: undefined,
     pendingPath: undefined,
@@ -2467,6 +2773,13 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       const { threadId, event } = data
       const next = threadController.receive(data, isThreadCacheProtected)
       if (!next) return
+      // Tool steps wait for the frame. An event answered below with React state
+      // is drawn now, so one render shows both and never one without the other.
+      if (
+        affectsSessionStatus(event) ||
+        (event.type === 'item.completed' && event.item.notice?.kind === 'provider')
+      )
+        threadController.drawPending()
       // Every window that hears of a move shows the chat on its new provider.
       if (event.type === 'item.completed' && event.item.notice?.kind === 'provider') {
         const { provider, agent, accountId } = event.item.notice
@@ -2503,10 +2816,17 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       }
 
       if (affectsSessionStatus(event)) {
-        // A status change never moves the chat in the sidebar; only a new chat,
-        // a pin or a drag does.
-        setProjects((current) =>
-          updateSession(current, threadId, (session) => {
+        // A finished turn lifts its chat to the top of its project; any other
+        // status change keeps it where it is. The lift is saved like a drag, so
+        // the next project refresh does not put it back by date.
+        const finished = event.type === 'turn.completed'
+        const finishedIn = finished
+          ? findSession(projectsRef.current, threadId)?.project.path
+          : undefined
+        if (finishedIn) draggedSessionOrder.add(finishedIn)
+        if (finished && threadId === activeIdRef.current) setHeldSessionId(threadId)
+        setProjects((current) => {
+          const updated = updateSession(current, threadId, (session) => {
             // A chat in either split pane is in view, so it never turns unread.
             const shown = threadController.isVisible(threadId)
             const status = statusFor(next, event, !shown)
@@ -2520,8 +2840,9 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
                   }
                 : {}),
             }
-          }),
-        )
+          })
+          return finished ? liftSession(updated, threadId) : updated
+        })
         if (event.type === 'turn.completed' && threadController.isVisible(threadId)) {
           // Only here for the server's mark-as-read side effect — the live event
           // stream already delivered the turn. afterSeq skips serializing,
@@ -2610,6 +2931,17 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     const offBrowserCancel = transport.on('browser.commandCancelled', ({ commandId }) =>
       deliverAgentBrowserEvent({ kind: 'cancel', commandId }),
     )
+    const offSimulatorOpened = transport.on('simulator.opened', (event) => {
+      if (event.openedBy !== 'agent') return
+      if (activeIdRef.current && event.threadId !== activeIdRef.current) return
+      setWorkspacePanelHasMounted(true)
+      setWorkspacePanelOpen(true)
+      setWorkspaceSimulatorRequest({
+        requestId: ++nextSimulatorOpenRequest.current,
+        deviceId: event.deviceId,
+        name: event.name,
+      })
+    })
     const offSidebarSettings = transport.on('sidebar.settings', acceptSidebarSettings)
     const offUsageChanged = transport.on('usage.changed', ({ provider, accountId }) => {
       usageController.changed(provider, accountId)
@@ -2686,6 +3018,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       offPreviewCapture()
       offBrowserCommand()
       offBrowserCancel()
+      offSimulatorOpened()
       offSidebarSettings()
       offUsageChanged()
       offUsageLimits()
@@ -2713,6 +3046,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     // The controller, not a column's frame store: a store that changed identity
     // here would close the transport in this effect's cleanup.
     threadController,
+    draggedSessionOrder,
   ])
 
   useEffect(() => {
@@ -2884,8 +3218,11 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         setModelErrors({ ...discoveryErrors })
         // Per source, so a source that fails never holds back the others.
         if (result.discovered) {
+          // A provider's own list is its active account's, whose choices these are.
+          const ownRows = withOwnModelKeys(result.models, providerAccountsRef.current)
+          const ownSource = ownRows[0] ? choiceKeySource(ownRows[0].key) : source
           updateModelVisibility((record) =>
-            settleModelVisibilitySource(record, source, result.models, Date.now()),
+            settleModelVisibilitySource(record, ownSource, ownRows, Date.now()),
           )
         }
         if (result.discovered && !pendingCacheWrite) {
@@ -3182,10 +3519,11 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       // A hidden model cannot remain the internal selection. Otherwise the
       // picker shows no such choice while a turn can still silently use it.
       // Every source has settled its visibility above, so the record is current.
-      const hidden = hiddenModelKeys(
+      const ownRows = withOwnModelKeys(all, providerAccountsRef.current)
+      const hidden = hiddenListedKeys(
         all,
-        modelVisibilityDefaults(catalog),
-        modelVisibilityRef.current,
+        hiddenModelKeys(ownRows, modelVisibilityDefaults(ownRows), modelVisibilityRef.current),
+        providerAccountsRef.current,
       )
       const visible = all.filter((choice) => !hidden.has(choice.key))
       const currentSession = activeIdRef.current
@@ -3321,12 +3659,12 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         ) {
           setChatModelsRevision((revision) => revision + 1)
         }
-        // So does every other account the picker offers.
+        // So does every other account the picker and Settings list.
         if (
           agent === undefined &&
-          otherAccountKeysRef.current.split('\u0001').includes(chatAccountKey(provider, accountId))
+          accountListKeysRef.current.split('\u0001').includes(chatAccountKey(provider, accountId))
         ) {
-          setOtherAccountModelsRevision((revision) => revision + 1)
+          setAccountModelListsRevision((revision) => revision + 1)
         }
         // A provider's own list is its active account's; a custom harness keeps its own sign-in.
         const listed =
@@ -3594,15 +3932,84 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   // Once per window: chats set up before the server kept setups share theirs.
   const savedSetupsShared = useRef(false)
   // Chats this window deleted; a list read before the delete must not bring one back.
+  // Each stays until no such list can still arrive: `confirmedDeletes` has the number of
+  // the last list request sent before the server answered the delete, and the chat is
+  // forgotten once every request up to that one has been answered.
   const deletedThreadIds = useRef(new Set<string>())
+  const confirmedDeletes = useRef(new Map<string, number>())
+  // The same chats for an open chat search: its results can predate the delete, and
+  // once the Undo window commits, the chat leaves the queued ids that hid it there.
+  // A search opened later asks a server that no longer has them, so they are kept
+  // only for the search that was open when they were deleted.
+  const [deletedChatIds, setDeletedChatIds] = useState<readonly string[]>([])
+  const searchHiddenThreadIds = useMemo(
+    () => (deletedChatIds.length ? [...archivingIds, ...deletedChatIds] : archivingIds),
+    [archivingIds, deletedChatIds],
+  )
+  /** Chat ids the newest projects.list answer listed, and how many lists were asked for. */
+  const listedThreadIds = useRef<ReadonlySet<string>>(new Set())
+  const projectListRequests = useRef(0)
+  /** The request whose answer the sidebar shows. An answer to an earlier one is out of date. */
+  const shownProjectList = useRef(0)
   const refreshProjects = useCallback(async () => {
     if (!startupMilestones.current.projectsRequested) {
       startupMilestones.current.projectsRequested = true
       reportStartupMilestone('projects-requested')
     }
-    const result = await transport.request('projects.list', {})
-    const list = withoutDeletedSessions(result.projects, deletedThreadIds.current).filter(
-      (project) => !removedProjectPaths.current.has(project.path),
+    const listRequest = ++projectListRequests.current
+    projectListsInFlight.current.add(listRequest)
+    const settleListRequest = () => projectListsInFlight.current.delete(listRequest)
+    const result = await transport.request('projects.list', {}).catch((error: unknown) => {
+      settleListRequest()
+      retireDeletedThreads(
+        deletedThreadIds.current,
+        confirmedDeletes.current,
+        projectListsInFlight.current,
+      )
+      throw error
+    })
+    settleListRequest()
+    if (listRequest === projectListRequests.current) {
+      // The chat kept for switching back is held whatever its size. Once the
+      // server stops listing it (deleted in another window, or its project
+      // removed), it is gone: stop holding it. Only the newest answer counts,
+      // and only for a chat an earlier answer listed, so a chat started after
+      // this request went out is not taken for a deleted one.
+      const listed = new Set(
+        result.projects.flatMap((project) => project.sessions.map((session) => session.id)),
+      )
+      const kept = threadController.previousId
+      if (
+        kept !== undefined &&
+        listedThreadIds.current.has(kept) &&
+        !listed.has(kept) &&
+        !threadController.isVisible(kept) &&
+        !isThreadCacheProtected(kept)
+      )
+        threadController.forget(kept)
+      listedThreadIds.current = listed
+    }
+    const started = startedProvisionalThreads.current
+    const removed = removedProjectPaths.current
+    const list = withSessionEdits(
+      withoutDeletedSessions(
+        started.size > 0
+          ? withoutDeletedSessions(result.projects, new Set(started.values()))
+          : result.projects,
+        deletedThreadIds.current,
+      ),
+      sessionEdits.current,
+    ).filter((project) => {
+      if (!removed.has(project.path)) return true
+      const confirmedBy = removed.get(project.path)
+      return confirmedBy !== undefined && listRequest > confirmedBy
+    })
+    retireRemovedProjects(removed, projectListsInFlight.current)
+    // This answer has been cleared of them; a later one was read after the deletes.
+    retireDeletedThreads(
+      deletedThreadIds.current,
+      confirmedDeletes.current,
+      projectListsInFlight.current,
     )
     if (!savedSetupsShared.current) {
       savedSetupsShared.current = true
@@ -3618,21 +4025,29 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     }
     const savedOrder = loadSessionOrder()
     const projectOrder = loadProjectOrder()
-    const firstProjectPath = applyProjectOrder(list, projectOrder)[0]?.path
-    // A full snapshot received after queued pushes is authoritative. Flush the
-    // older batch first so its state update cannot replay over this snapshot.
-    flushPendingLifecyclePushes.current?.()
-    setProjects((current) => {
-      const reconciled = reconcileProjectList(current, list, projectOrder, savedOrder)
-      if (!startupMilestones.current.projectsReconciled) {
-        startupMilestones.current.projectsReconciled = true
-        reportStartupMilestone('projects-reconciled')
-      }
-      return reconciled
-    })
-    setActivePath((current) => current ?? firstProjectPath)
+    const firstProjectPath = applyProjectOrder(list, projectOrder).find(
+      (project) => !project.chat,
+    )?.path
+    // An answer that arrives after the answer to a later request would put older rows back.
+    if (listRequest > shownProjectList.current) {
+      shownProjectList.current = listRequest
+      // A full snapshot received after queued pushes is authoritative. Flush the
+      // older batch first so its state update cannot replay over this snapshot.
+      flushPendingLifecyclePushes.current?.()
+      setProjects((current) => {
+        const reconciled = reconcileProjectList(current, list, projectOrder, savedOrder)
+        if (!startupMilestones.current.projectsReconciled) {
+          startupMilestones.current.projectsReconciled = true
+          reportStartupMilestone('projects-reconciled')
+        }
+        return reconciled
+      })
+    }
+    setActivePath(
+      (current) => current ?? (chatWithoutProjectRef.current ? undefined : firstProjectPath),
+    )
     return list
-  }, [transport])
+  }, [transport, threadController, isThreadCacheProtected])
 
   const refreshCheckpoints = useCallback(
     async (threadId: string) => {
@@ -3939,11 +4354,11 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   }, [activeId])
 
   useEffect(() => {
-    if (!activeId || thread.running) return
+    if (!activeId || threadRunning) return
     void refreshCheckpoints(activeId).catch(() => {
       if (activeIdRef.current === activeId) setCheckpoints([])
     })
-  }, [activeId, thread.running, refreshCheckpoints])
+  }, [activeId, threadRunning, refreshCheckpoints])
 
   // Plan limits belong to the account, so a chat switch neither asks again nor
   // resets them; the thread token totals the request could carry are unused.
@@ -4070,9 +4485,9 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   useEffect(() => {
     if (projects.length > 0) {
       saveProjectOrder(projects)
-      saveSessionOrder(projects, draggedSessionOrder)
+      saveSessionOrder(projects, draggedSessionOrder, serializeSessionOrder)
     }
-  }, [projects, draggedSessionOrder])
+  }, [projects, draggedSessionOrder, serializeSessionOrder])
 
   usePersistedSettingChange(MODEL_KEY, modelId || undefined)
 
@@ -4282,7 +4697,15 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         connectionId: session.connectionId,
         agentId: session.agent,
       })
-      if (hiddenModels.has(modelChoiceKey(source, settings.model))) {
+      const hiddenKey =
+        session.agent || session.connectionId
+          ? modelChoiceKey(source, settings.model)
+          : accountModelKey(
+              session.provider,
+              session.accountId as AccountId | undefined,
+              settings.model,
+            )
+      if (hiddenAccountModels.has(hiddenKey)) {
         // This picker hides that model and never runs a chat on one it hides,
         // so the chat stays on the model shown here, for every client.
         void transport
@@ -4334,16 +4757,32 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
    * A pinned model replaces whatever the last chat on its provider used. A
    * pin the picker no longer offers is skipped, so the chat keeps the last
    * model instead of starting on one the user hid or the provider dropped.
+   * A pinned effort is set on whichever model the chat starts on, at the
+   * nearest level that model offers; without one the current effort carries
+   * over, as it does when the model is picked by hand.
    */
   const applyProviderDefault = useCallback(
     (target: ProviderId, pin: ProviderDefault | undefined) => {
       const choice = pinnedModelChoice(visibleModelsRef.current, target, pin)
-      if (!choice) return
+      if (!choice) {
+        // The model shown now is resolved onto this effort when it renders.
+        if (pin?.effort !== undefined) setEffort(pin.effort)
+        return
+      }
+      const current = selectedSetupRef.current
+      const effort =
+        pin?.effort !== undefined
+          ? resolveReasoningEffort({ currentEffort: pin.effort, nextModel: choice.model })
+          : resolveReasoningEffort({
+              currentEffort: current.effort,
+              currentModel: current.choice?.model,
+              nextModel: choice.model,
+            })
       const remembered = readSourceSelections()[sourceKey({ provider: target })]
       const serviceTier = remembered?.modelKey === choice.key ? remembered.serviceTier : undefined
       commitModelChoiceRef.current(choice, {
         modelKey: choice.key,
-        ...(pin?.effort ? { effort: pin.effort } : {}),
+        ...(effort ? { effort } : {}),
         ...(serviceTier ? { serviceTier } : {}),
       })
     },
@@ -4438,6 +4877,8 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     (id: string) => {
       const selected =
         models.find((model) => model.key === id) ??
+        // An open chat on another account offers that account's own list.
+        selectableModels.find((model) => model.key === id) ??
         otherAccountChoices.find((choice) => choice.key === id)
       if (!selected) return
       pendingThreadModelSave.current = activeIdRef.current
@@ -4464,7 +4905,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       }
       commitModelChoice(selected)
     },
-    [models, otherAccountChoices, commitModelChoice, providerAccountsStore],
+    [models, selectableModels, otherAccountChoices, commitModelChoice, providerAccountsStore],
   )
 
   const changeEffort = useCallback((value: string | undefined) => {
@@ -4510,6 +4951,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       }
       const activePath = added.at(-1)
       if (!refreshed || !activePath) return
+      setChatWithoutProject(false)
       setActivePath(activePath)
       activeIdRef.current = undefined
       setActiveId(undefined)
@@ -4555,6 +4997,8 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       provisionalId: string,
       title: string,
       titlePrompt: string,
+      /** The project is a folder just made for a chat without one: no git, no branch. */
+      chatFolder = false,
     ): Promise<string | undefined> => {
       const choice = selectedModelChoice
       if (!choice) return undefined
@@ -4573,8 +5017,9 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         // every time ran git before the agent started, and waiting here for a
         // branch list held the chat for seconds on a busy machine.
         // A folder that is not a Git repository has nothing to isolate from: it starts Local.
-        const isolate = isolateSession && !unbranchedProjects.current.has(projectPath)
-        const shown = newChatBranch(projectPath, isolate)
+        const isolate =
+          isolateSession && !chatFolder && !unbranchedProjects.current.has(projectPath)
+        const shown = chatFolder ? undefined : newChatBranch(projectPath, isolate)
         const branch =
           shown !== undefined && shown !== checkedOutBranches.current.get(projectPath)
             ? shown
@@ -4610,6 +5055,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
           ...(selectedEffort ? { effort: selectedEffort } : {}),
           ...(isolate ? { isolate: true } : {}),
         })
+        startedProvisionalThreads.current.set(provisionalId, threadId)
         let pendingApproval = pendingThreadApprovals.current.get(provisionalId)
         while (pendingApproval && pendingApproval !== sessionApproval && !projectRemoved()) {
           try {
@@ -4626,6 +5072,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
           throw new Error('The project was removed before the chat could start.')
         }
         pendingThreadApprovals.current.delete(provisionalId)
+        startedProvisionalThreads.current.delete(provisionalId)
         const savedSelection = readThreadModelSelection(provisionalId)
         if (savedSelection) writeThreadModelSelection(threadId, savedSelection)
         removeSetting(`${MODEL_BY_THREAD_PREFIX}${provisionalId}`)
@@ -4638,8 +5085,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         const pendingStart = workspaceIdleProbe.current.pendingStarts.get(provisionalId)
         // prettier-ignore
         if (pendingStart) { workspaceIdleProbe.current.pendingStarts.delete(provisionalId); workspaceIdleProbe.current.pendingStarts.set(threadId, pendingStart) }
-        const pending =
-          pendingSession.current?.id === provisionalId ? pendingSession.current : undefined
+        const pending = pendingSessions.current.get(provisionalId)
         if (pending) pending.threadId = threadId
         const canonicalTitle = pending?.title ?? title
         setProjects((current) =>
@@ -4686,6 +5132,8 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
           ),
         )
         threadController.moveDraft(provisionalId, threadId)
+        // Not a switch: the chat shown, or kept as the one just left, is renamed.
+        threadController.replaceId(provisionalId, threadId)
         if (activeIdRef.current === provisionalId) {
           if (threadController.draftOwner === provisionalId) threadController.draftOwner = threadId
           if (composerDraftKeyRef.current === provisionalId) composerDraftKeyRef.current = threadId
@@ -4720,6 +5168,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         return threadId
       } catch (error) {
         pendingThreadApprovals.current.delete(provisionalId)
+        startedProvisionalThreads.current.delete(provisionalId)
         const path = releaseWorkspaceStart(provisionalId)
         removeSetting(`${MODEL_BY_THREAD_PREFIX}${provisionalId}`)
         if (path) refreshWorkspaceAfterCompletion(path)
@@ -4766,9 +5215,13 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   )
 
   const beginSession = useCallback(
-    (projectPath: string, draft?: string) => {
+    /** No `projectPath`, or a chat's own folder, starts a chat without a project. */
+    (projectPath: string | undefined, draft?: string) => {
+      const withoutProject =
+        projectPath === undefined ||
+        projectsRef.current.some((project) => project.path === projectPath && project.chat)
       setSurface('chat')
-      enterNewChatDraft(projectPath)
+      if (!withoutProject && projectPath) enterNewChatDraft(projectPath)
       if (draft !== undefined) {
         // Added to what is drafted there already: an unsent prompt is never replaced.
         const next = threadController.recoverDraft(NEW_CHAT_DRAFT_KEY, {
@@ -4782,7 +5235,8 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       }
       setNotice(undefined)
       setActionError(undefined)
-      setActivePath(projectPath)
+      setChatWithoutProject(withoutProject)
+      setActivePath(withoutProject ? undefined : projectPath)
       activeIdRef.current = undefined
       setActiveId(undefined)
       setThread(emptyThread)
@@ -4934,8 +5388,34 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       const optimisticCreatedAt = Date.now()
       let titledOnCreate = false
       let interruptRequested = false
+      let startPath = activePath
+      if (!threadId && !startPath && chatWithoutProject) {
+        try {
+          const folder = await transport.request('projects.createChatFolder', {})
+          setProjects((current) =>
+            current.some((project) => project.path === folder.path)
+              ? current
+              : [
+                  {
+                    path: folder.path,
+                    name: folder.name,
+                    pinned: folder.pinned,
+                    chat: true,
+                    sessions: [],
+                  },
+                  ...current,
+                ],
+          )
+          setChatWithoutProject(false)
+          startPath = folder.path
+        } catch (error) {
+          restoreDraft()
+          reportError(error instanceof Error ? error.message : String(error))
+          return
+        }
+      }
       if (!threadId) {
-        if (!activePath) {
+        if (!startPath) {
           restoreDraft()
           return
         }
@@ -4961,12 +5441,18 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         // The chat keeps Creatify; the next new chat starts without it.
         setThreadDesignMode(undefined, false)
         workspaceStartId = provisionalId
-        workspaceStartToken = holdWorkspaceStart(provisionalId, activePath)
+        workspaceStartToken = holdWorkspaceStart(provisionalId, startPath)
         optimisticTurnId = provisional.activeTurn?.id
         threadController.update(provisionalId, provisional)
+        // The row names the account the chat starts on, as the started row does, so
+        // its model list is that account's from the first moment.
+        const rowAccount =
+          choice.agent || choice.connectionId
+            ? undefined
+            : namedNewChatAccount(providerAccountsRef.current, choice.provider)
         setProjects((current) =>
           current.map((project) =>
-            project.path === activePath
+            project.path === startPath
               ? {
                   ...project,
                   sessions: [
@@ -4974,6 +5460,9 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
                       id: provisionalId,
                       title: titleFrom(titlePrompt),
                       provider: choice.provider,
+                      ...(rowAccount && rowAccount !== DEFAULT_ACCOUNT_ID
+                        ? { accountId: rowAccount }
+                        : {}),
                       ...(choice.connectionId ? { connectionId: choice.connectionId } : {}),
                       ...(choice.agent
                         ? {
@@ -5000,17 +5489,22 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         setThread(provisional)
         setThreadRevealRequest((request) => request + 1)
         const promise = createSession(
-          activePath,
+          startPath,
           provisionalId,
           titleFrom(titlePrompt),
           titlePrompt,
+          startPath !== activePath,
         )
-        pendingSession.current = { id: provisionalId, promise, title: titleFrom(titlePrompt) }
+        pendingSessions.current.set(provisionalId, {
+          id: provisionalId,
+          promise,
+          title: titleFrom(titlePrompt),
+        })
         threadId = await promise
         interruptRequested = pendingInterruptThreadIds.current.delete(provisionalId)
         // The row has its real id now, or is gone. A Stop goes on below under that id.
         setStoppingRows((rows) => withoutStoppingRow(rows, provisionalId))
-        if (pendingSession.current?.id === provisionalId) pendingSession.current = undefined
+        pendingSessions.current.delete(provisionalId)
         if (!threadId) {
           setStoppingThreadId((current) => (current === provisionalId ? undefined : current))
           const current = threadController.snapshot(provisionalId)
@@ -5031,8 +5525,8 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         if (interruptRequested) setStoppingThreadId(threadId)
         optimisticAdded = true
         titledOnCreate = true
-      } else if (pendingSession.current?.id === threadId) {
-        const pending = pendingSession.current
+      } else if (pendingSessions.current.has(threadId)) {
+        const pending = pendingSessions.current.get(threadId)!
         const targetId = pending.threadId ?? pending.id
         const provisional = appendUserMessage(
           threadController.snapshot(targetId) ?? emptyThread,
@@ -5333,6 +5827,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       transport,
       activeId,
       activePath,
+      chatWithoutProject,
       createSession,
       projects,
       selectedModelChoice,
@@ -5372,11 +5867,13 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   // sessions does too: the badge belongs to the thread, not to the composer.
   const stopping = stoppingThreadId !== undefined && stoppingThreadId === activeId && thread.running
   const visibleRunning = thread.running && !stopping
+  /** The running turn is the provider's own, in its CLI or app; only it can stop it. */
+  const runningElsewhere = threadRunning && threadElsewhere
   useEffect(() => {
-    if (stoppingThreadId && !thread.running && stoppingThreadId === activeId) {
+    if (stoppingThreadId && !threadRunning && stoppingThreadId === activeId) {
       setStoppingThreadId(undefined)
     }
-  }, [thread.running, stoppingThreadId, activeId])
+  }, [threadRunning, stoppingThreadId, activeId])
 
   const transcribeVoice = useCallback(
     async (requestId: string, recording: VoiceRecording): Promise<string> => {
@@ -5401,7 +5898,16 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   // Settings, where a per-render identity would re-trigger them every render.
   const refreshCatalog = useCallback(() => {
     setCatalogRequest((request) => request + 1)
+    setAccountModelListsRevision((revision) => revision + 1)
   }, [])
+  const settingsModelErrors = useMemo(
+    () => ({ ...modelErrors, ...accountModelErrors }),
+    [modelErrors, accountModelErrors],
+  )
+  const settingsPendingModels = useMemo(
+    () => new Set([...pendingModelSources, ...pendingAccountModels]),
+    [pendingModelSources, pendingAccountModels],
+  )
 
   const changeProviderRoster = useCallback(
     (roster: ProviderRoster) => {
@@ -5540,11 +6046,17 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   // prettier-ignore
   const steerQueuedTurn = useCallback((queuedTurnId: string) => { if (!activeId) return; holdQueueAction(queuedTurnId, activeId, 'steer'); const projectPath = findSession(projectsRef.current, activeId)?.project.path; void transport.request('thread.steerQueuedTurn', { threadId: activeId, queuedTurnId }).then(() => { updateQueue(activeId, (items) => items.filter((item) => item.id !== queuedTurnId)); settleQueueAction(queuedTurnId, 'steer'); workspaceIdleProbe.current.unknownQueues.delete(activeId); releaseQueuedStart(queuedTurnId); refreshWorkspaceAfterCompletion(projectPath) }).catch((error) => { settleQueueAction(queuedTurnId, 'steer', error instanceof IndeterminateRequestError); reportError(error instanceof Error ? error.message : String(error)) }) }, [transport, activeId, updateQueue, releaseQueuedStart, refreshWorkspaceAfterCompletion, holdQueueAction, settleQueueAction])
 
+  /** No `path` makes the new chat one without a project. */
   const selectProject = useCallback(
-    (path: string) => {
+    (path: string | undefined) => {
       setSurface('chat')
-      if (path === activePathRef.current) return
-      enterNewChatDraft(path)
+      setChatWithoutProject(path === undefined)
+      const unchanged =
+        path === undefined
+          ? !activePathRef.current && !activeIdRef.current
+          : path === activePathRef.current
+      if (unchanged) return
+      if (path) enterNewChatDraft(path)
       setActivePath(path)
       activeIdRef.current = undefined
       setActiveId(undefined)
@@ -5555,6 +6067,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     },
     [enterNewChatDraft],
   )
+  const selectWithoutProject = useCallback(() => selectProject(undefined), [selectProject])
 
   const selectBranch = useCallback(
     async (branch: string) => {
@@ -5667,12 +6180,16 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       setActiveThreadApproval(threadApprovals.current.get(id))
       if (!id.startsWith('pending:')) readSharedSettings(id, threadSelection)
       setHistoryFailure(undefined)
+      setHeldSessionId((held) =>
+        held === id || (found && sessionGroup(found.session) === 'done') ? id : undefined,
+      )
       setActiveId(id)
       if (!keepView) {
         setComposerFocusRequest((request) => request + 1)
         setThreadRevealRequest((request) => request + 1)
         setThreadEntryKey(++threadEntryKeys.current)
       }
+      setChatWithoutProject(false)
       setActivePath(found?.project.path)
       threadController.resetBackground(id)
       threadController.flush(id)
@@ -5912,6 +6429,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   // Arrow Up in an empty composer takes the same path as the Edit action.
   const recallLastPrompt = useCallback(() => {
     if (!activeIdRef.current) return undefined
+    threadController.drawPending()
     const sent = lastSentPrompt(threadFrameStore.getStructureSnapshot())
     if (sent) editMessage(sent.text, sent.attachments)
     return sent?.text
@@ -6029,6 +6547,16 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     }
   }, [transport, undoRestore, activePath, loadHistory, refreshCheckpoints])
 
+  /**
+   * The chat on screen was a chat without a project and is gone: the empty
+   * composer that replaces it is a new such chat, which gets a folder of its
+   * own, never the deleted chat's folder and the files left in it.
+   */
+  const leaveChatFolder = useCallback(() => {
+    setChatWithoutProject(true)
+    setActivePath(undefined)
+  }, [])
+
   const deleteSession = useCallback(
     async (id: string) => {
       // Recorded before the reply: a list read before the delete can land
@@ -6041,26 +6569,45 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         deletedThreadIds.current.delete(id)
         throw error
       }
+      confirmedDeletes.current.set(id, projectListRequests.current)
+      retireDeletedThreads(
+        deletedThreadIds.current,
+        confirmedDeletes.current,
+        projectListsInFlight.current,
+      )
+      const searchOpen = sessionSearch.current?.isOpen() ?? false
+      setDeletedChatIds((current) =>
+        !searchOpen
+          ? current.length > 0
+            ? []
+            : current
+          : current.includes(id)
+            ? current
+            : [...current, id],
+      )
       const projectPath = clearWorkspaceThread(id)
       threadController.discardSnapshot(id)
       threadController.invalidateHistory(id)
       // Thread ids are never reused, so a saved setup outlives its chat forever.
       removeSetting(`${MODEL_BY_THREAD_PREFIX}${id}`)
       removeSetting(`${CREATIFY_BY_THREAD_PREFIX}${id}`)
+      const ownFolder = findSession(projectsRef.current, id)?.project.chat === true
       setProjects((current) => removeSession(current, id))
       if (!splitRemovals.current.chats([id]) && activeIdRef.current === id) {
         activeIdRef.current = undefined
         setActiveId(undefined)
         setThread(emptyThread)
+        if (ownFolder) leaveChatFolder()
       }
       threadController.forgetDraft(id)
       refreshWorkspaceAfterCompletion(projectPath)
     },
-    [transport, clearWorkspaceThread, refreshWorkspaceAfterCompletion],
+    [transport, clearWorkspaceThread, refreshWorkspaceAfterCompletion, leaveChatFolder],
   )
 
   const commitChatDelete = useCallback(
-    async ({ threadId, checkout }: PendingChatDelete) => {
+    async (pending: PendingChatDelete) => {
+      const { threadId, checkout } = pending
       try {
         if (checkout !== 'keep') {
           await transport.request('thread.close', { threadId })
@@ -6070,7 +6617,8 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
           )
         }
         await deleteSession(threadId)
-        forgetPendingChatDeletes([threadId])
+        forgetPendingChatDelete(pending)
+        await forgetUnclaimedChatDeletes(threadId)
       } catch (error) {
         reportError(error instanceof Error ? error.message : String(error))
         await refreshProjects().catch(() => undefined)
@@ -6083,8 +6631,27 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     (pending: PendingChatDelete) => {
       const id = pending.threadId
       setArchiveToastDismissed(false)
-      savePendingChatDelete(pending)
-      enqueueArchive(id, () => commitChatDelete(pending))
+      if (ownedDeletes.current.has(id)) return
+      const jobId = deleteJobId()
+      const job = { ...pending, owner: `tastecode:delete-owner:${jobId}`, jobId }
+      let saved = false
+      const release = holdChatDeleteOwner(job.owner, () => {
+        saved = savePendingChatDelete(job)
+      })
+      ownedDeletes.current.set(id, { job, release })
+      enqueueArchive(id, async () => {
+        try {
+          if (saved && !hasPendingChatDelete(job)) return
+          // The Undo period is over. Even a host without Web Locks can now
+          // retry this request after the renderer quits mid-commit.
+          const entry = saved ? job : { ...job, owner: undefined }
+          if (entry !== job) savePendingChatDelete(entry)
+          await commitChatDelete(entry)
+        } finally {
+          release()
+          ownedDeletes.current.delete(id)
+        }
+      })
       // A deleted chat stops now, not when the Undo window closes: until then its agent
       // would go on working in the folder for a chat the user has thrown away. Undo brings
       // the chat back stopped. Should this Stop fail, the delete still ends the agent.
@@ -6099,20 +6666,27 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
           .finally(() => setStoppingRows((rows) => withoutStoppingRow(rows, id)))
       }
       if (!splitRemovals.current.chats([id]) && activeIdRef.current === id) {
+        const ownFolder = findSession(projectsRef.current, id)?.project.chat === true
         activeIdRef.current = undefined
         setActiveId(undefined)
         setThread(emptyThread)
+        if (ownFolder) leaveChatFolder()
       }
     },
-    [enqueueArchive, commitChatDelete, threadController, transport],
+    [enqueueArchive, commitChatDelete, threadController, transport, leaveChatFolder],
   )
 
   const undoArchive = useCallback(() => {
     const ids = undoQueuedArchives()
-    forgetPendingChatDeletes(ids)
+    ids.forEach(cancelSavedDeletes)
+    // Undo takes back the whole action a restored chat came from: its chats that are still
+    // being checked are not deleted after all.
+    for (const action of bulkDeletes.current) {
+      if (ids.some((id) => action.queued.has(id))) action.undone = true
+    }
     const id = ids.at(-1)
     if (id) void selectSession(id)
-  }, [selectSession, undoQueuedArchives])
+  }, [selectSession, undoQueuedArchives, cancelSavedDeletes])
 
   const interruptedDeletesRun = useRef(false)
   useEffect(() => {
@@ -6120,15 +6694,27 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     interruptedDeletesRun.current = true
     void (async () => {
       for (const pending of interruptedDeletes) {
-        if (findSession(projectsRef.current, pending.threadId)) await commitChatDelete(pending)
-        forgetPendingChatDeletes([pending.threadId])
-        setInterruptedDeletes((current) => current.filter((entry) => entry !== pending))
+        try {
+          await recoverChatDelete(pending.owner, async () => {
+            if (!hasPendingChatDelete(pending)) return
+            if (findSession(projectsRef.current, pending.threadId)) await commitChatDelete(pending)
+            forgetPendingChatDelete(pending)
+          })
+        } catch (error) {
+          reportError(error instanceof Error ? error.message : String(error))
+        } finally {
+          setInterruptedDeletes((current) => current.filter((entry) => entry !== pending))
+        }
       }
     })()
-  }, [projectsStatus, interruptedDeletes, commitChatDelete])
+  }, [projectsStatus, interruptedDeletes, commitChatDelete, reportError])
 
   const archiveSession = useCallback(
-    async (id: string): Promise<'queued' | 'confirming' | 'skipped' | 'failed'> => {
+    async (
+      id: string,
+      action?: BulkChatDelete,
+    ): Promise<'queued' | 'confirming' | 'skipped' | 'failed'> => {
+      if (id.startsWith('pending:')) return 'skipped'
       const found = findSession(projectsRef.current, id)
       if (!found) return 'skipped'
       const check = {}
@@ -6136,6 +6722,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       try {
         const work = await transport.request('thread.unsavedWork', { threadId: id })
         if (pendingDeletionChecks.current.get(id) !== check) return 'skipped'
+        if (action?.undone) return 'skipped'
         if (work.isolated && work.uncommitted) {
           const confirmation = {
             id,
@@ -6148,6 +6735,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
           return 'confirming'
         }
         queueArchive({ threadId: id, checkout: work.isolated ? 'discard' : 'keep' })
+        action?.queued.add(id)
         return 'queued'
       } catch (error) {
         reportError(error instanceof Error ? error.message : String(error))
@@ -6179,13 +6767,15 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const startNewChat = useCallback(() => {
     const currentProjects = projectsRef.current
     const currentPath = activePathRef.current
-    if (sidebarSettings.mode === 'inbox' && currentProjects.length > 1) {
+    const folders = currentProjects.filter((project) => !project.chat)
+    if (sidebarSettings.mode === 'inbox' && folders.length > 1) {
       setPreferredNewThreadProject(currentPath)
       setPaletteScope('new-thread')
       return
     }
-    const path = currentPath ?? currentProjects[0]?.path
-    if (path) beginSession(path)
+    // A chat without a project is followed by another one, as a project's chat is.
+    const path = currentPath ?? (chatWithoutProjectRef.current ? undefined : folders[0]?.path)
+    if (path || currentProjects.length > 0) beginSession(path)
     else void addProject()
   }, [beginSession, addProject, sidebarSettings.mode])
 
@@ -6361,7 +6951,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const startSidebarSession = useCallback(
     (path?: string, chooseProject?: boolean) => {
       setSurface('chat')
-      const currentProjects = projectsRef.current
+      const currentProjects = projectsRef.current.filter((project) => !project.chat)
       const currentPath = activePathRef.current
       if (chooseProject && currentProjects.length > 1) {
         setPreferredNewThreadProject(path ?? currentPath)
@@ -6369,6 +6959,8 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       } else if (path) beginSession(path)
       else if (currentProjects.length === 1 && currentProjects[0]) {
         beginSession(currentProjects[0].path)
+      } else if (currentProjects.length === 0) {
+        beginSession(undefined)
       } else {
         setPreferredNewThreadProject(currentPath)
         setPaletteScope('new-thread')
@@ -6376,6 +6968,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     },
     [beginSession],
   )
+  const startChatWithoutProject = useCallback(() => beginSession(undefined), [beginSession])
   const selectSidebarSession = useCallback((id: string) => void selectSession(id), [selectSession])
 
   /** The focused pane as it is now, to show unchanged while the other pane has focus. */
@@ -6483,17 +7076,35 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       reportError,
     ],
   )
-  const closeBesidePane = useCallback(() => {
-    if (!splitRef.current) return
-    threadController.show(otherSlot(focusedSlotRef.current), undefined)
-    setSplit(undefined)
-    setBesideQueue(undefined)
-  }, [threadController, setSplit])
-  const closeFocusedPane = useCallback(() => {
-    if (!splitRef.current) return
-    focusPane(otherSlot(focusedSlotRef.current))
-    closeBesidePane()
-  }, [focusPane, closeBesidePane])
+  /**
+   * `left` is true when the user closed the pane: its chat is then the one
+   * just left, kept for switching back. A pane closed because its chat or
+   * project went away records nothing.
+   */
+  const dropBesidePane = useCallback(
+    (left: boolean) => {
+      if (!splitRef.current) return
+      const slot = otherSlot(focusedSlotRef.current)
+      if (left) {
+        threadController.leave(slot)
+        // The active chat may not change, so nothing else prunes for this.
+        pruneThreadStateCache()
+      } else threadController.show(slot, undefined)
+      setSplit(undefined)
+      setBesideQueue(undefined)
+    },
+    [threadController, pruneThreadStateCache, setSplit],
+  )
+  const closeBesidePane = useCallback(() => dropBesidePane(true), [dropBesidePane])
+  const dropFocusedPane = useCallback(
+    (left: boolean) => {
+      if (!splitRef.current) return
+      focusPane(otherSlot(focusedSlotRef.current))
+      dropBesidePane(left)
+    },
+    [focusPane, dropBesidePane],
+  )
+  const closeFocusedPane = useCallback(() => dropFocusedPane(true), [dropFocusedPane])
   /** The stage body: a chat dragged from the sidebar is dropped on the panes in it. */
   const stageBody = useRef<HTMLDivElement>(null)
   const chatDrop = useChatDrop({
@@ -6522,12 +7133,12 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       if (!current) return false
       const beside = splitBesideId(current)
       if (beside !== undefined && ids.includes(beside)) {
-        closeBesidePane()
+        dropBesidePane(false)
         return false
       }
       const active = activeIdRef.current
       if (active === undefined || !ids.includes(active)) return false
-      closeFocusedPane()
+      dropFocusedPane(false)
       return true
     },
     project: (path) => {
@@ -6538,11 +7149,11 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
           ? findSession(projectsRef.current, current.beside.id)?.project.path
           : current.beside.projectPath
       if (besidePath === path) {
-        closeBesidePane()
+        dropBesidePane(false)
         return false
       }
       if (activePathRef.current !== path) return false
-      closeFocusedPane()
+      dropFocusedPane(false)
       return true
     },
   }
@@ -6584,6 +7195,50 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   useChatNotifications(projects, projectsStatus === 'ready', openNotifiedChat)
   // An app update waits for running chats instead of cutting them off.
   useAppUpdateInstallGate(transport, projects, projectsStatus === 'ready')
+  useEffect(() => {
+    if (!isDesktop) return
+    let active = false
+    let version: string | undefined
+    const sync = () => {
+      const install = appUpdateInstallState()
+      if (install.phase === 'stopping' || install.phase === 'installing') {
+        active = true
+        const show = (ver?: string) =>
+          setAppUpdateWindow({
+            ...(ver ? { version: ver } : {}),
+            status:
+              install.phase === 'stopping'
+                ? `Stopping ${chatCount(install.running)}…`
+                : 'Restarting TasteCode…',
+            progress: install.phase === 'stopping' ? 76 : 82,
+          })
+        show(version)
+        if (!version) {
+          void appUpdateState()
+            .then((next) => {
+              version = next.version
+              const current = appUpdateInstallState()
+              if (current.phase === 'stopping' || current.phase === 'installing') {
+                setAppUpdateWindow({
+                  ...(version ? { version } : {}),
+                  status:
+                    current.phase === 'stopping'
+                      ? `Stopping ${chatCount(current.running)}…`
+                      : 'Restarting TasteCode…',
+                  progress: current.phase === 'stopping' ? 76 : 82,
+                })
+              }
+            })
+            .catch(() => {})
+        }
+      } else if (active) {
+        active = false
+        version = undefined
+        setAppUpdateWindow(null)
+      }
+    }
+    return subscribeAppUpdateInstall(sync)
+  }, [])
   // The pull request the header chip asked the surface to open with.
   const [pullRequestFocus, setPullRequestFocus] = useState<PullRequestTarget>()
   const openPullRequests = useCallback(() => {
@@ -6598,13 +7253,6 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     setPaletteScope(null)
     setSurface('pull-requests')
   }, [])
-  const checkoutPullRequest = useCheckoutPullRequest(
-    transport,
-    activePath,
-    activeId,
-    thread.running,
-    surface === 'chat',
-  )
   const openPullRequestChat = useCallback(
     (pullRequest: PullRequestListItem) => {
       if (!pullRequest.localProjectPath) return
@@ -6617,6 +7265,29 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     [beginSession],
   )
   const [sidebarMutations] = useState(() => new OptimisticMutations(reportError))
+  // Renames and pins of chats that are still being saved. A list the server read before
+  // one of them must not put the old title or pin back; see withSessionEdits.
+  const sessionEdits = useRef(new Map<string, SessionEdit>())
+  const sessionEditOwners = useRef(new Map<string, object>())
+  const holdSessionEdit = useCallback(
+    (id: string, field: 'title' | 'pinned', edit: SessionEdit, saved: Promise<void>) => {
+      const key = `${id}\0${field}`
+      const owner = {}
+      sessionEditOwners.current.set(key, owner)
+      sessionEdits.current.set(id, { ...sessionEdits.current.get(id), ...edit })
+      // Settled means saved, or refused and put back to what the server has.
+      void saved.finally(() => {
+        if (sessionEditOwners.current.get(key) !== owner) return
+        sessionEditOwners.current.delete(key)
+        const current = sessionEdits.current.get(id)
+        const rest: SessionEdit =
+          field === 'title' ? { pinned: current?.pinned } : { title: current?.title }
+        if (rest.title === undefined && rest.pinned === undefined) sessionEdits.current.delete(id)
+        else sessionEdits.current.set(id, rest)
+      })
+    },
+    [],
+  )
   useEffect(
     () =>
       transport.onState((state) => {
@@ -6670,7 +7341,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const removeSidebarProject = useCallback(
     (path: string) => {
       const previousActivePath = activePathRef.current
-      removedProjectPaths.current.add(path)
+      removedProjectPaths.current.set(path, undefined)
       projectStartRevisions.current.set(path, (projectStartRevisions.current.get(path) ?? 0) + 1)
       setProjects((current) => current.filter((project) => project.path !== path))
       if (!splitRemovals.current.project(path) && previousActivePath === path) {
@@ -6686,12 +7357,17 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       void transport
         .request('projects.remove', { path })
         .then(() => {
+          // Unless this window added it back meanwhile, lists asked for from here on count.
+          if (removedProjectPaths.current.has(path)) {
+            removedProjectPaths.current.set(path, projectListRequests.current)
+            retireRemovedProjects(removedProjectPaths.current, projectListsInFlight.current)
+          }
           // A removed project's waiting New chat draft has nowhere to show any more.
           threadController.forgetDraft(parkedNewChatDraftKey(path))
           // Its live one goes to the project shown next.
           if (newChatDraftProject.current === path) {
             newChatDraftProject.current = undefined
-            removeSetting(NEW_CHAT_DRAFT_PROJECT_KEY)
+            threadController.saveDraftsWith(newChatDraftOwner)
           }
           return refreshProjects()
         })
@@ -6706,7 +7382,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
           void refreshProjects().catch(() => undefined)
         })
     },
-    [transport, refreshProjects],
+    [newChatDraftOwner, transport, refreshProjects],
   )
   const toggleSidebarProjectPin = useCallback(
     (path: string) => {
@@ -6725,41 +7401,51 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const renameSidebarSession = useCallback(
     (id: string, title: string) => {
       setProjects((current) => renameSession(current, id, title))
-      const pending = pendingSession.current
-      if (pending?.id === id) {
+      const pending = pendingSessions.current.get(id)
+      if (pending) {
         pending.title = title
         if (!pending.threadId) return
         id = pending.threadId
       }
       // A provisional chat whose start failed has no thread to rename.
       if (id.startsWith('pending:')) return
-      void sidebarMutations.run(
-        `thread:${id}:title`,
-        () => transport.request('thread.rename', { threadId: id, title }),
-        () => recoverSidebarSession(id, 'title'),
+      holdSessionEdit(
+        id,
+        'title',
+        { title },
+        sidebarMutations.run(
+          `thread:${id}:title`,
+          () => transport.request('thread.rename', { threadId: id, title }),
+          () => recoverSidebarSession(id, 'title'),
+        ),
       )
     },
-    [recoverSidebarSession, sidebarMutations, transport],
+    [holdSessionEdit, recoverSidebarSession, sidebarMutations, transport],
   )
   const toggleSidebarSessionPin = useCallback(
     (id: string) => {
       const pinned = !findSession(projectsRef.current, id)?.session.pinned
       setProjects((current) => updateSession(current, id, (session) => ({ ...session, pinned })))
-      const pending = pendingSession.current
-      if (pending?.id === id) {
+      const pending = pendingSessions.current.get(id)
+      if (pending) {
         pending.pinned = pinned
         if (!pending.threadId) return
         id = pending.threadId
       }
       // A provisional chat whose start failed has no thread to pin.
       if (id.startsWith('pending:')) return
-      void sidebarMutations.run(
-        `thread:${id}:pinned`,
-        () => transport.request('thread.pin', { threadId: id, pinned }),
-        () => recoverSidebarSession(id, 'pinned'),
+      holdSessionEdit(
+        id,
+        'pinned',
+        { pinned },
+        sidebarMutations.run(
+          `thread:${id}:pinned`,
+          () => transport.request('thread.pin', { threadId: id, pinned }),
+          () => recoverSidebarSession(id, 'pinned'),
+        ),
       )
     },
-    [recoverSidebarSession, sidebarMutations, transport],
+    [holdSessionEdit, recoverSidebarSession, sidebarMutations, transport],
   )
   const deleteSidebarSession = useCallback(
     (id: string) => void archiveSession(id),
@@ -6780,8 +7466,14 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   const archiveSidebarProject = useCallback(
     (sessionIds: string[]) => {
       void (async () => {
-        for (const id of sessionIds) {
-          if ((await archiveSession(id)) === 'failed') break
+        const action: BulkChatDelete = { queued: new Set(), undone: false }
+        bulkDeletes.current.add(action)
+        try {
+          for (const id of sessionIds) {
+            if (action.undone || (await archiveSession(id, action)) === 'failed') break
+          }
+        } finally {
+          bulkDeletes.current.delete(action)
         }
       })()
     },
@@ -6793,7 +7485,12 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       setProjects((current) =>
         current.map((project) => {
           if (project.path !== projectPath) return project
-          const sessions = moveRailSession(project.sessions, sourceId, targetId, position)
+          const sessions = moveRailSession(
+            railSessionOrder(project.sessions, heldSessionIdRef.current),
+            sourceId,
+            targetId,
+            position,
+          )
           return sessions === project.sessions ? project : { ...project, sessions }
         }),
       )
@@ -6820,7 +7517,11 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
   }, [])
   const cycleChat = useCallback(
     (direction: -1 | 1) => {
-      const sessions = sidebarSessions(visibleProjectsRef.current, sidebarSettingsRef.current.mode)
+      const sessions = sidebarSessions(
+        sidebarProjectsRef.current,
+        sidebarSettingsRef.current.mode,
+        heldSessionIdRef.current,
+      )
       if (sessions.length === 0) return
       const activeId = activeIdRef.current
       const current = activeId ? sessions.findIndex((session) => session.id === activeId) : -1
@@ -7113,7 +7814,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         setComposerFocusRequest((request) => request + 1)
       },
       interrupt: () => {
-        if (thread.running) interrupt()
+        if (threadRunning && !threadElsewhere) interrupt()
       },
       previousChat: () => cycleChat(-1),
       nextChat: () => cycleChat(1),
@@ -7157,7 +7858,8 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       openRollback,
       openSettings,
       startNewChat,
-      thread.running,
+      threadRunning,
+      threadElsewhere,
       toggleFastMode,
       toggleRail,
       toggleSidebarSessionPin,
@@ -7433,7 +8135,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
               shortcut: keybind('toggleSessionPin'),
               run: () => toggleSidebarSessionPin(activeId),
             },
-            ...(thread.running
+            ...(threadRunning
               ? [
                   {
                     id: 'stop-response',
@@ -7488,6 +8190,15 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         newThreadProject: true,
         run: () => beginSession(project.path),
       })),
+      {
+        id: 'new-chat-without-project',
+        title: 'New thread without a project',
+        detail: 'Gets a folder of its own',
+        group: 'Projects',
+        keywords: 'session conversation chat folder none',
+        newThreadProject: true,
+        run: () => beginSession(undefined),
+      },
     ]
   }, [
     paletteScope,
@@ -7510,7 +8221,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     beginSession,
     terminalOpen,
     terminalPlacement,
-    thread.running,
+    threadRunning,
     toggleSidebarSessionPin,
     toggleDefaultTerminal,
     toggleWorkspacePanel,
@@ -7559,13 +8270,15 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       : []
     : (resetSummary?.limits ?? [])
   const resetAt = scheduledResume?.resetsAt ?? usageResetAt(resetLimits, Date.now())
-  const resetRequest =
+  // Only the id: a callback below keeps it, and the whole message (a long
+  // pasted prompt, attachments) would stay alive with that callback.
+  const resetRequestId =
     thread.error && !thread.running
-      ? thread.items.findLast((item) => item.type === 'message' && item.role === 'user')
+      ? thread.items.findLast((item) => item.type === 'message' && item.role === 'user')?.id
       : undefined
   const usageReset: ComposerError['usageReset'] =
     activeSession &&
-    resetRequest &&
+    resetRequestId &&
     !continuedChat &&
     (scheduledResume ||
       accountAtLimit(usageState, activeSession.provider, activeSession.accountId, Date.now()))
@@ -7573,7 +8286,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
           resetsAt: resetAt,
           source: `${providerName(activeSession.provider)}${selectedModelChoice ? ` · ${formatModelName(selectedModelChoice.model.displayName)}` : ''}`,
           scheduled: Boolean(scheduledResume),
-          schedule: () => usageResumes.schedule(activeSession, resetRequest.id, resetAt!),
+          schedule: () => usageResumes.schedule(activeSession, resetRequestId, resetAt!),
           cancel: () => usageResumes.cancel(activeSession.id),
         }
       : undefined
@@ -7694,11 +8407,40 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         }
       : error
   // Once continued, the failed turn's row leads to the chat that carries it on.
+  // A provider switch acts on the chat, the failure and the request it was
+  // offered for. A saved handler does nothing once another chat took the
+  // column or a newer turn replaced that failure.
+  const offerSessionId = activeId
+  const offerFailureId = thread.error?.id
+  // Read only while a switch is offered: an idle failure without one renders
+  // on, and each render would scan back for the request.
+  const switchOffered =
+    thread.error !== undefined && !thread.running && !continuedChat && switchOptions.length > 0
+  // The submission the failure answers (a file sent without text counts), and the text request
+  // whose words go back into the composer; both must still be the same when the switch runs.
+  const offerSubmissionId = switchOffered ? lastSubmissionId(thread.items) : undefined
+  const offerRequestId = switchOffered ? lastRequestId(thread.items) : undefined
   /** Sets the chat up to switch, with the request that failed back in the composer. */
   const switchAtLimit = (choice: ModelChoice) => {
-    if (activeId) usageResumes.cancel(activeId)
+    threadController.drawPending()
+    const shown = threadController.frames.getStructureSnapshot()
+    // Checked before anything changes: a restore can drop the request and fail
+    // another one under the same failure id, and a switch then would cancel
+    // the resume and change the model for a request it was not offered for.
+    if (
+      !offerSessionId ||
+      !offerFailureId ||
+      activeIdRef.current !== offerSessionId ||
+      threadController.draftOwner !== composerDraftKey(offerSessionId) ||
+      shown.error?.id !== offerFailureId ||
+      lastSubmissionId(shown.items) !== offerSubmissionId ||
+      lastRequestId(shown.items) !== offerRequestId
+    ) {
+      return
+    }
+    const request = requestById(shown.items, offerRequestId)
+    usageResumes.cancel(offerSessionId)
     commitModelChoice(choice)
-    const request = lastRequest(thread.items)
     if (request) editMessage(request.text, request.attachments)
   }
   const continueOffer: Pick<ComposerError, 'action' | 'choices'> = continuedChat
@@ -7829,6 +8571,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     projects: projectChoices,
     projectPath: activePath,
     projectName: activeProject ? displayName(activeProject) : undefined,
+    withoutProject: chatWithoutProject && !activePath,
     threadId: activeId && !activeId.startsWith('pending:') ? activeId : undefined,
     projectsLoading: projectsStatus === 'loading',
     branch:
@@ -7855,7 +8598,11 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     voiceAvailable: isDesktop && provider === 'codex' && voiceAvailable,
     voiceLoading: isDesktop && provider === 'codex' && voiceStatusLoading,
     disabled: stopping,
-    placeholder: stopping ? 'Stopping…' : undefined,
+    placeholder: stopping
+      ? 'Stopping…'
+      : runningElsewhere
+        ? `Running in ${providerName(provider, sourceAgentName)}. Send when it finishes.`
+        : undefined,
     sendAvailability: sendAvailability,
     errors: composerErrors,
     errorsVisible: !settingsOpen && surface === 'chat',
@@ -7865,7 +8612,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     providerSignInRequired: providerStatuses.some(
       (status) => status.id === provider && status.installed,
     ),
-    running: visibleRunning,
+    running: visibleRunning && !runningElsewhere,
     newSession: !activeId,
     isolate: active?.session.worktreeBranch ? true : isolateSession && !newChatUnbranched,
     ...(newChatUnbranched ? { isolateUnavailable: 'Isolated needs a Git repository' } : {}),
@@ -7898,6 +8645,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
     onCancelVoice: cancelVoice,
     onProjectChange: selectProject,
     onAddProject: addProject,
+    onChooseWithoutProject: selectWithoutProject,
     onBranchChange: changeBranch,
     onProjectRequired: requireProject,
     onSetupProvider: sendAvailability === 'no-provider' ? openProviderPicker : openProviderSetup,
@@ -7924,10 +8672,8 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
       title={active?.session.title}
       pinned={active?.session.pinned ?? false}
       projectPath={activePath}
-      checkpointCount={thread.running ? 0 : checkpoints.length}
+      checkpointCount={threadRunning ? 0 : checkpoints.length}
       worktreeBranch={active?.session.worktreeBranch}
-      pullRequest={checkoutPullRequest}
-      onOpenPullRequest={openCheckoutPullRequest}
       keybindings={keybindings}
       menuActions={keybindingActions}
       onOpenRollback={openRollback}
@@ -7971,6 +8717,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
           projectsLoading={projectsStatus === 'loading'}
           activeProjectPath={activePath}
           activeSessionId={surface === 'chat' ? activeId : undefined}
+          heldSessionId={surface === 'chat' ? shownHeldSessionId : undefined}
           pullRequestsActive={surface === 'pull-requests'}
           providerName={providerName(provider, sourceAgentName)}
           keybindings={keybindings}
@@ -7994,6 +8741,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
           onAddProject={addSidebarProject}
           onAddDroppedProjects={addDroppedSidebarProjects}
           onNewSession={startSidebarSession}
+          onNewChatWithoutProject={startChatWithoutProject}
           onSelectSession={selectSidebarSession}
           besideSessionId={surface === 'chat' ? besideId : undefined}
           onOpenSessionBeside={openSessionBeside}
@@ -8109,6 +8857,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
                                 <Empty
                                   projects={projects}
                                   activePath={activePath}
+                                  withoutProject={chatWithoutProject}
                                   status={projectsStatus}
                                   startupProjectName={startupProjectName}
                                   onAddProject={addSidebarProject}
@@ -8180,6 +8929,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
                                 <Empty
                                   projects={projects}
                                   activePath={besideNewPath}
+                                  withoutProject={Boolean(split.frozen.composer.withoutProject)}
                                   status={projectsStatus}
                                   startupProjectName={startupProjectName}
                                   onAddProject={addSidebarProject}
@@ -8244,7 +8994,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
                       }
                       onOpen={openBottomPanel}
                       onClose={closeTerminal}
-                      onWidthChange={setTerminalHeight}
+                      onWidthChange={resizeTerminal}
                       terminalToggleRequest={bottomTerminalToggleRequest}
                       onOpenPullRequest={openCheckoutPullRequest}
                     />
@@ -8280,7 +9030,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
                 }
                 onOpen={openWorkspacePanel}
                 onClose={closeWorkspacePanel}
-                onWidthChange={setWorkspacePanelWidth}
+                onWidthChange={resizeWorkspacePanel}
                 terminalToggleRequest={workspaceTerminalToggleRequest}
                 externalToolRequest={workspaceToolRequest}
                 frameStore={threadFrameStore}
@@ -8291,6 +9041,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
                 imagesSupported={attachmentsSupported}
                 onAnnotationDraft={stageBrowserAnnotations}
                 designPreviewRequest={workspaceDesignPreviewRequest}
+                simulatorOpenRequest={workspaceSimulatorRequest}
                 onOpenPullRequest={openCheckoutPullRequest}
                 providerLogin={
                   providerLoginTerminal?.visible
@@ -8344,12 +9095,12 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
               onProviderRosterChange={changeProviderRoster}
               providersView={settingsSection.view}
               providersLoading={catalogAvailability === 'loading'}
-              models={models}
+              models={accountModels}
               modelsLoading={catalogAvailability === 'loading'}
-              modelErrors={modelErrors}
-              pendingModelSources={pendingModelSources}
+              modelErrors={settingsModelErrors}
+              pendingModelSources={settingsPendingModels}
               onModelsWanted={discoverEveryModelSource}
-              hiddenModels={hiddenModels}
+              hiddenModels={hiddenAccountModels}
               onModelVisibilityChange={changeModelVisibility}
               onModelsVisibilityChange={changeModelsVisibility}
               providerDefaults={providerDefaultsControls}
@@ -8363,6 +9114,10 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
               onThemePreferenceChange={setThemePreference}
               appearancePreferences={appearancePreferences}
               onAppearancePreferenceChange={updateAppearancePreference}
+              codeFontPreference={codeFontPreference}
+              onCodeFontPreferenceChange={setCodeFontPreference}
+              fontSizePreference={fontSizePreference}
+              onFontSizePreferenceChange={setFontSizePreference}
               showMacOSFontSmoothing={macOS}
               macOSFontSmoothing={macOSFontSmoothing}
               onMacOSFontSmoothingChange={setMacOSFontSmoothing}
@@ -8423,9 +9178,13 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
             scope={paletteScope}
             deferredSearch={paletteChatSearch}
             preferredCommandId={
-              paletteScope === 'new-thread' && preferredNewThreadProject
-                ? `new-chat-${encodeURIComponent(preferredNewThreadProject)}`
-                : undefined
+              paletteScope !== 'new-thread' || !preferredNewThreadProject
+                ? undefined
+                : projects.some(
+                      (project) => project.path === preferredNewThreadProject && project.chat,
+                    )
+                  ? 'new-chat-without-project'
+                  : `new-chat-${encodeURIComponent(preferredNewThreadProject)}`
             }
             onClose={closePalette}
           />
@@ -8436,7 +9195,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
         ref={sessionSearch}
         transport={transport}
         projects={archiveProjects}
-        hiddenThreadIds={archivingIds}
+        hiddenThreadIds={searchHiddenThreadIds}
         onSelect={selectSessionSearchResult}
       />
 
@@ -8466,7 +9225,7 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
             transport={transport}
             request={feedbackRequest}
             status={feedback.status}
-            onSent={finishFeedback}
+            onSent={() => finishFeedback(feedbackRequest.id)}
             onStatusChange={feedback.refresh}
             onClose={closeFeedback}
           />
@@ -8482,6 +9241,26 @@ export function App({ transport: givenTransport }: { transport?: Transport } = {
             busy={checkoutDeleteBusy}
             onDiscard={() => void discardAndArchive()}
             onClose={() => dropCheckoutDelete(checkoutDelete.id)}
+          />
+        </Suspense>
+      ) : null}
+
+      {pathPrompt ? (
+        <Suspense fallback={null}>
+          <PathPromptDialog
+            key={pathPrompt.id}
+            title={pathPrompt.title}
+            label={pathPrompt.label}
+            placeholder={pathPrompt.placeholder}
+            action={pathPrompt.action}
+            onSubmit={(value) => {
+              setPathPrompt((current) => (current?.id === pathPrompt.id ? undefined : current))
+              pathPrompt.resolve(value)
+            }}
+            onCancel={() => {
+              setPathPrompt((current) => (current?.id === pathPrompt.id ? undefined : current))
+              pathPrompt.resolve(undefined)
+            }}
           />
         </Suspense>
       ) : null}
@@ -8596,6 +9375,8 @@ const EMPTY_PROJECT_NOWRAP = 28
 function Empty(props: {
   projects: Project[]
   activePath: string | undefined
+  /** The new chat gets a folder of its own instead of starting in a project. */
+  withoutProject: boolean
   status: 'loading' | 'ready' | 'failed'
   startupProjectName: string | undefined
   onAddProject: () => void
@@ -8622,6 +9403,16 @@ function Empty(props: {
         <button className="btn" type="button" onClick={props.onRetry}>
           Retry
         </button>
+      </div>
+    )
+  }
+
+  if (props.withoutProject) {
+    return (
+      <div className="empty">
+        <div className="empty__prompt" role="heading" aria-level={1}>
+          What should we build?
+        </div>
       </div>
     )
   }
@@ -8665,7 +9456,7 @@ function Empty(props: {
 
 /** One provider account, as a key; the default account however it is named. */
 function chatAccountKey(provider: ProviderId, accountId: AccountId | undefined): string {
-  return `${provider}\u0000${accountId ?? DEFAULT_ACCOUNT_ID}`
+  return accountListKey(provider, accountId ?? DEFAULT_ACCOUNT_ID)
 }
 
 /**
@@ -8745,16 +9536,27 @@ function basename(path: string): string {
   return parts[parts.length - 1] ?? path
 }
 
-function readTerminalHeight(): number {
+function readSavedTerminalHeight(): number {
   const stored = Number(readSetting(TERMINAL_HEIGHT_KEY))
-  const height = Number.isFinite(stored) && stored >= 160 ? stored : DEFAULT_BOTTOM_PANEL_HEIGHT
-  return Math.min(height, Math.max(160, Math.floor(window.innerHeight * 0.72)))
+  return Number.isFinite(stored) && stored >= 160 ? stored : DEFAULT_BOTTOM_PANEL_HEIGHT
+}
+
+function readTerminalHeight(): number {
+  return Math.min(readSavedTerminalHeight(), Math.max(160, Math.floor(window.innerHeight * 0.72)))
 }
 
 function readWorkspacePanelWidth(): number {
   return restoreWorkspacePanelWidth(
     Number(readSetting(WORKSPACE_PANEL_WIDTH_KEY)),
     window.innerWidth,
+  )
+}
+
+/** The saved width as the user left it: no window caps it. */
+function readSavedWorkspacePanelWidth(): number {
+  return restoreWorkspacePanelWidth(
+    Number(readSetting(WORKSPACE_PANEL_WIDTH_KEY)),
+    Number.POSITIVE_INFINITY,
   )
 }
 
@@ -8776,6 +9578,38 @@ function renameSession(projects: Project[], threadId: string, title: string): Pr
   return updateSession(projects, threadId, (session) =>
     session.title === title ? session : { ...session, title },
   )
+}
+
+/** Forgets each confirmed removal that no list request still on its way can predate. */
+function retireRemovedProjects(
+  removed: Map<string, number | undefined>,
+  listsInFlight: ReadonlySet<number>,
+): void {
+  if (removed.size === 0) return
+  let oldest = Number.POSITIVE_INFINITY
+  for (const request of listsInFlight) oldest = Math.min(oldest, request)
+  for (const [path, confirmedBy] of removed) {
+    if (confirmedBy !== undefined && oldest > confirmedBy) removed.delete(path)
+  }
+}
+
+/**
+ * Forgets each deleted chat that no list request still on its way can predate:
+ * `confirmed` maps it to the last request sent before its delete was answered.
+ */
+function retireDeletedThreads(
+  deleted: Set<string>,
+  confirmed: Map<string, number>,
+  listsInFlight: ReadonlySet<number>,
+): void {
+  if (confirmed.size === 0) return
+  let oldest = Number.POSITIVE_INFINITY
+  for (const request of listsInFlight) oldest = Math.min(oldest, request)
+  for (const [id, confirmedBy] of confirmed) {
+    if (oldest <= confirmedBy) continue
+    confirmed.delete(id)
+    deleted.delete(id)
+  }
 }
 
 function loadProjectOrder(): string[] {
@@ -8804,10 +9638,19 @@ function loadSessionOrder() {
   return parseStoredSessionOrder(readSetting(SESSION_ORDER_KEY))
 }
 
-const serializeSessionOrder = createSessionOrderSerializer()
-
-function saveSessionOrder(projects: Project[], dragged: ReadonlySet<string>): void {
-  const serialized = serializeSessionOrder(projects.filter((project) => dragged.has(project.path)))
+/**
+ * Every window of the app saves under one key. The order stored for a project this
+ * window did not reorder is another window's and is kept as read at the write.
+ */
+function saveSessionOrder(
+  projects: Project[],
+  dragged: ReadonlySet<string>,
+  serialize: ReturnType<typeof createSessionOrderSerializer>,
+): void {
+  const serialized = serialize(
+    projects.filter((project) => dragged.has(project.path)),
+    loadSessionOrder,
+  )
   if (serialized === undefined) return
   writeSetting(SESSION_ORDER_KEY, serialized)
 }
@@ -8823,19 +9666,28 @@ function saveStartupProjectName(project: Project | undefined): void {
   else removeSetting(STARTUP_PROJECT_NAME_KEY)
 }
 
+/** One confirmed "Delete chats": the chats it has queued so far, and whether Undo took it back. */
+type BulkChatDelete = { queued: Set<string>; undone: boolean }
+
 type PendingChatDelete = {
+  owner?: string | undefined
+  jobId?: string | undefined
   threadId: string
   checkout: 'keep' | 'discard' | 'force-discard'
 }
 
-function readPendingChatDeletes(): PendingChatDelete[] {
+function readDeleteRecords(key: string): PendingChatDelete[] {
   try {
-    const stored: unknown = JSON.parse(readSetting(PENDING_CHAT_DELETES_KEY) ?? '[]')
+    const stored: unknown = JSON.parse(readSetting(key) ?? '[]')
     if (!Array.isArray(stored)) return []
     return stored.filter(
       (entry): entry is PendingChatDelete =>
         isRecord(entry) &&
         typeof entry['threadId'] === 'string' &&
+        (entry['owner'] === undefined ||
+          (typeof entry['owner'] === 'string' &&
+            entry['owner'].startsWith('tastecode:delete-owner:'))) &&
+        (entry['jobId'] === undefined || typeof entry['jobId'] === 'string') &&
         (entry['checkout'] === 'keep' ||
           entry['checkout'] === 'discard' ||
           entry['checkout'] === 'force-discard'),
@@ -8845,17 +9697,59 @@ function readPendingChatDeletes(): PendingChatDelete[] {
   }
 }
 
-function savePendingChatDelete(pending: PendingChatDelete): void {
-  const others = readPendingChatDeletes().filter((entry) => entry.threadId !== pending.threadId)
-  writeSetting(PENDING_CHAT_DELETES_KEY, JSON.stringify([...others, pending]))
+function readPendingChatDeletes(): PendingChatDelete[] {
+  const entries = readDeleteRecords(PENDING_CHAT_DELETES_KEY)
+  try {
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index)
+      if (key?.startsWith(`${PENDING_CHAT_DELETES_KEY}:`)) entries.push(...readDeleteRecords(key))
+    }
+  } catch {
+    // Storage can be unavailable in private windows.
+  }
+  return entries
 }
 
-function forgetPendingChatDeletes(threadIds: readonly string[]): void {
-  const stored = readPendingChatDeletes()
-  const remaining = stored.filter((entry) => !threadIds.includes(entry.threadId))
+function deleteJobId(): string {
+  return crypto.getRandomValues(new Uint32Array(4)).join('-')
+}
+
+function deleteRecordKey(job: PendingChatDelete): string {
+  return job.jobId ? `${PENDING_CHAT_DELETES_KEY}:${job.jobId}` : PENDING_CHAT_DELETES_KEY
+}
+
+function savePendingChatDelete(job: PendingChatDelete): boolean {
+  return writeSetting(deleteRecordKey(job), JSON.stringify([job]))
+}
+
+function samePendingChatDelete(left: PendingChatDelete, right: PendingChatDelete): boolean {
+  return (
+    left.threadId === right.threadId &&
+    left.jobId === right.jobId &&
+    left.checkout === right.checkout
+  )
+}
+
+function hasPendingChatDelete(pending: PendingChatDelete): boolean {
+  return readDeleteRecords(deleteRecordKey(pending)).some((entry) =>
+    samePendingChatDelete(entry, pending),
+  )
+}
+
+async function forgetUnclaimedChatDeletes(threadId: string): Promise<void> {
+  for (const job of readPendingChatDeletes()) {
+    if (job.threadId === threadId)
+      await recoverChatDelete(job.owner, async () => forgetPendingChatDelete(job))
+  }
+}
+
+function forgetPendingChatDelete(pending: PendingChatDelete): void {
+  const key = deleteRecordKey(pending)
+  const stored = readDeleteRecords(key)
+  const remaining = stored.filter((entry) => !samePendingChatDelete(entry, pending))
   if (remaining.length === stored.length) return
-  if (remaining.length) writeSetting(PENDING_CHAT_DELETES_KEY, JSON.stringify(remaining))
-  else removeSetting(PENDING_CHAT_DELETES_KEY)
+  if (remaining.length) writeSetting(key, JSON.stringify(remaining))
+  else removeSetting(key)
 }
 
 type SourceSelection = {
@@ -9185,11 +10079,13 @@ function usePersistedSettingChange(
  * ran inside layout effects, where an uncaught throw unmounts the whole app.
  * Reads were always defensive; writes get the same courtesy.
  */
-function writeSetting(key: string, value: string): void {
+function writeSetting(key: string, value: string): boolean {
   try {
     localStorage.setItem(key, value)
+    return true
   } catch {
     // A lost preference beats a white screen.
+    return false
   }
 }
 
@@ -9211,11 +10107,13 @@ function readSetting(key: string): string | null {
   }
 }
 
-function removeSetting(key: string): void {
+function removeSetting(key: string): boolean {
   try {
     localStorage.removeItem(key)
+    return true
   } catch {
     // Nothing to lose.
+    return false
   }
 }
 

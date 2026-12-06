@@ -26,6 +26,21 @@ describe('system typography', () => {
     expect(tokens).toMatch(/:root\[data-font='geist'\] \{\s*--font-ui: var\(--font-geist\);\s*\}/)
     expect(tokens).toMatch(/:root\[data-font='inter'\] \{\s*--font-ui: var\(--font-inter\);\s*\}/)
   })
+
+  it('scales type tokens proportionally when a custom font size is set', () => {
+    expect(tokens).toMatch(
+      /:root\[data-font-size='custom'\] \{[^}]*--t-md: calc\(14\.5px \* var\(--font-size-scale, 1\)\);/s,
+    )
+  })
+
+  it('maps built-in code font choices to monospace font tokens', () => {
+    expect(tokens).toMatch(
+      /:root\[data-code-font='geist-mono'\] \{\s*--font-mono: var\(--font-mono-default\);\s*\}/,
+    )
+    expect(tokens).toMatch(
+      /:root\[data-code-font='system-mono'\] \{\s*--font-mono: var\(--font-mono-system\);\s*\}/,
+    )
+  })
 })
 
 describe('reasoning typography', () => {

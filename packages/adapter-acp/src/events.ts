@@ -61,7 +61,7 @@ export class Streamer {
    * its latest. `diff.updated` is the whole turn's patch, so one edit's diff
    * alone would hide every earlier file from the panel and from Undo.
    */
-  #files = new Map<string, { oldText: string | null; newText: string }>()
+  #files = new Map<string, { oldText: string | null; newText: string; patch: string }>()
   #counter = 0
   /** Distinguishes successive id-less tool calls within one turn. */
   #anonymousSeq = 0
@@ -295,28 +295,27 @@ export class Streamer {
 
     const applied = parts.length > 0 ? parts : (this.#proposed.get(id) ?? [])
     this.#proposed.delete(id)
-    let changed = false
+    const updates = new Map<string, { oldText: string | null; newText: string }>()
     for (const part of applied) {
       if (!part.path || part.oldText === undefined || part.newText === undefined) continue
       const filePath = relativePath(part.path, this.#workspacePath)
-      const known = this.#files.get(filePath)
+      const known = updates.get(filePath) ?? this.#files.get(filePath)
       // A second edit to the same file starts from the first one's result, so
       // the turn's before-image stays the one from the first edit.
-      this.#files.set(filePath, {
+      updates.set(filePath, {
         oldText: known ? known.oldText : part.oldText,
         newText: part.newText,
       })
-      changed = true
     }
-    if (!changed) return undefined
-    return (
-      [...this.#files]
-        .map(([filePath, file]) => fileDiff(filePath, file.oldText, file.newText))
-        .filter(Boolean)
-        // Each file's diff already ends in a newline; another would be read as a
-        // blank context line of the previous hunk.
-        .join('')
-    )
+    if (!updates.size) return undefined
+    for (const [filePath, file] of updates) {
+      if (this.#files.get(filePath)?.newText !== file.newText)
+        this.#files.set(filePath, {
+          ...file,
+          patch: fileDiff(filePath, file.oldText, file.newText),
+        })
+    }
+    return [...this.#files.values()].map((file) => file.patch).join('')
   }
 }
 
