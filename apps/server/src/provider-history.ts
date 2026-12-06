@@ -777,6 +777,14 @@ export class ProviderHistory {
           !this.#byThread.has(threadId)
         )
           return changed
+        // A listing linked the chat to another session while this read ran: the session
+        // read is one the chat left, and its turns are the chat's own already.
+        const linked = this.#byThread.get(threadId)!
+        if (linked.provider !== provider) return changed
+        if (linked.session.id !== current.session.id) {
+          entry = linked
+          continue
+        }
         const duplicateId = `external:${provider}:${current.session.id}`
         if (
           duplicateId !== threadId &&

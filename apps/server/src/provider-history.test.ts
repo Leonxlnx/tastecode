@@ -2843,6 +2843,49 @@ describe('a chat that went on in a new provider session', () => {
     ])
   })
 
+  it('does not merge a read of the session a chat left while the read ran', async () => {
+    const sessions = [metadata('orig')]
+    let finish: (() => void) | undefined
+    const source: ProviderHistorySource = {
+      list: vi.fn(async () => sessions),
+      read: vi.fn(async (session) => {
+        if (session.id === 'next') return []
+        if (session.revision === '2') await new Promise<void>((resolve) => (finish = resolve))
+        return transcript(session.id)
+      }),
+    }
+    const history = new ProviderHistory(store, [{ provider: 'codex', history: source }], {
+      isBusy: () => false,
+      changed: vi.fn(),
+      log: vi.fn(),
+    })
+    histories.push(history)
+    await history.refresh()
+    await history.load('external:codex:orig')
+    sessions[0] = { ...metadata('orig'), revision: '2' }
+    await history.refresh()
+    const loading = history.load('external:codex:orig')
+    await vi.waitFor(() => expect(finish).toBeDefined())
+
+    // While that read runs, the chat goes on in a new session and a listing links it.
+    store.setProviderSessionId('external:codex:orig', 'next')
+    sessions.push({ ...metadata('next'), createdAt: 80_000, updatedAt: 90_000 })
+    await history.refresh()
+    expect(linked('external:codex:orig')).toEqual(['next'])
+    finish!()
+    await loading
+
+    expect(messages('external:codex:orig').map((item) => item.text)).toEqual([
+      'Hello',
+      '**Bold**\n\n```ts\nconst x = 1\n```',
+    ])
+    // Stored once too: the stale read added no second copy of the turns.
+    const stored = store
+      .history('external:codex:orig')
+      .filter(({ event }) => event.type === 'item.completed' && event.item.type === 'message')
+    expect(stored).toHaveLength(2)
+  })
+
   it('keeps the session an imported chat left out of its chats after a restart', async () => {
     const sessions = [metadata('orig')]
     const first = setupMoved(sessions)
