@@ -1936,7 +1936,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       // without an answer (claude 2.1.333): Stop, a run cut short, or a reply that never
       // came. It is its own telemetry, which its own clients never show.
       const errors = ('errors' in message ? message.errors : undefined) ?? []
-      const shown = errors.filter((error) => !error.startsWith('[ede_diagnostic]'))
+      const shown = errors.filter(
+        (error) => typeof error !== 'string' || !error.startsWith('[ede_diagnostic]'),
+      )
       const cutShort =
         message.is_error &&
         errors.length > 0 &&

@@ -1399,6 +1399,30 @@ describe('Claude Agent SDK session', () => {
     },
   )
 
+  it('shows an error entry that is not text instead of failing on it', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    try {
+      const thread = await adapter.startThread('/repo')
+      await adapter.sendTurn(thread.id, 'Run tests')
+      fake.queries[0]!.emitMessage({
+        ...(resultMessage(true) as object),
+        errors: [42],
+      } as unknown as SDKMessage)
+      await tick()
+      expect(events.find((event) => event.type === 'turn.completed')).toMatchObject({
+        status: 'failed',
+      })
+      expect(
+        events.flatMap((event) => (event.type === 'thread.error' ? [event.message] : [])),
+      ).toEqual(['42'])
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
   it('shows the real errors of a failed turn without its diagnostic line', async () => {
     const fake = harness()
     const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
