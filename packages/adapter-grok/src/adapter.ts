@@ -139,6 +139,17 @@ const GROK_MODEL_DETAILS = new Map<string, GrokModelDetails>([
 const GROK_BACKGROUND_MODEL = 'grok-4.6'
 const GROK_BACKGROUND_EFFORT = 'low'
 
+/**
+ * A model service that refused Grok's sign-in. Grok prints the refusal as its ACP error,
+ * message then data: `Internal error: { "message": "Unauthorized (401) from …: Your
+ * authentication token is invalid. Please sign in again. … Your session is still signed in and
+ * will recover automatically …", "http_status": 401 }` (1.0.98, #2682). That raw JSON says both
+ * that the sign-in is invalid and that it is fine, and names Grok's own `/login`.
+ */
+const SIGN_IN_REFUSED = /"http_status"\s*:\s*401\b/
+export const GROK_SIGN_IN_REFUSED =
+  'Grok’s sign-in was refused (401 Unauthorized). Sign in to Grok again under Settings › Providers, or run `grok login` in a terminal.'
+
 export type GrokStartOptions = {
   instructions?: string | undefined
   model?: string | undefined
@@ -582,7 +593,10 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
           this.#announceProviderSessionId(this.#providerSessionId)
         }
         if (frame.type === 'error' && frame.message) {
-          reportedError = frame.message
+          if (SIGN_IN_REFUSED.test(frame.message)) {
+            this.emit('log', `Grok error: ${frame.message}`)
+            reportedError = GROK_SIGN_IN_REFUSED
+          } else reportedError = frame.message
           return
         }
         // A subagent's own steps stay out of the transcript; its row counts them.

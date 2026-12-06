@@ -8,6 +8,7 @@ import type { DomainEvent } from '@harness/contracts'
 import { describe, expect, it } from 'vitest'
 import {
   GROK_CAPABILITIES,
+  GROK_SIGN_IN_REFUSED,
   GrokAdapter,
   grokPromptJson,
   grokDiff,
@@ -539,6 +540,40 @@ describe('Grok adapter', () => {
       },
     ])
     expect(events.at(-1)).toEqual({ type: 'turn.completed', turnId, status: 'failed' })
+  })
+
+  it('reports a refused sign-in as one, not as an internal error', async () => {
+    const child = new FakeChild()
+    const adapter = new GrokAdapter({ spawn: () => child })
+    const events: DomainEvent[] = []
+    const logs: string[] = []
+    adapter.on('event', (event) => events.push(event))
+    adapter.on('log', (line) => logs.push(line))
+    const thread = await adapter.startThread('C:\\repo', { model: 'kilo-auto/free' })
+    const turnId = await adapter.sendTurn(thread.id, 'go')
+
+    // #2682, grok 1.0.98: the gateway's 401 printed as Grok's ACP error, message then data
+    // (model list shortened). It asks to sign in again and says the session is still signed in.
+    const refusal = `Internal error: ${JSON.stringify(
+      {
+        message:
+          'Unauthorized (401) from https://api.kilo.ai/api/gateway/chat/completions: Your authentication token is invalid. Please sign in again.\n\n  Model:     kilo-auto/free\n  Auth:      Oidc\n  Version:   1.0.98\n  Available: grok-4.7, grok-4.6, kilo-auto/free\n\nAuthentication is temporarily unavailable (often a network blip right after wake). Your session is still signed in and will recover automatically — retry in a few seconds; no need to run /login.',
+        http_status: 401,
+      },
+      null,
+      2,
+    )}`
+    child.stdout.end(`${JSON.stringify({ type: 'error', message: refusal })}\n`)
+    await new Promise((resolve) => setImmediate(resolve))
+    child.emit('close', 1)
+    await new Promise((resolve) => setImmediate(resolve))
+
+    expect(events.filter((event) => event.type === 'thread.error')).toEqual([
+      { type: 'thread.error', threadId: thread.id, message: GROK_SIGN_IN_REFUSED },
+    ])
+    expect(events.at(-1)).toEqual({ type: 'turn.completed', turnId, status: 'failed' })
+    // Grok's own words stay in the log for a report.
+    expect(logs).toContain(`Grok error: ${refusal}`)
   })
 
   it.each(['close', 'error'] as const)('handles stopped turns on %s', async (signal) => {
