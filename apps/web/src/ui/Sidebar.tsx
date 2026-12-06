@@ -901,7 +901,12 @@ function SidebarComponent(props: {
               ) : null}
               {pinnedSessions.length > 0 ? (
                 <>
-                  <p className="section">Pinned</p>
+                  <div className="section section--group">
+                    <span className="section__icon" aria-hidden>
+                      <Pin size={15} />
+                    </span>
+                    <span className="section__name">Pinned</span>
+                  </div>
                   <ul
                     ref={pinnedList}
                     className="proj__sessions pinned-sessions"
@@ -918,39 +923,6 @@ function SidebarComponent(props: {
                         onDeleteSession={deleteSessionAtOnce}
                         onToggleSessionPin={toggleSessionPin}
                         drag={dragOut ? pinnedDrag : undefined}
-                      />
-                    ))}
-                  </ul>
-                </>
-              ) : null}
-              {chatSessions.length > 0 ? (
-                <>
-                  <div className="section section--row">
-                    <span>Chats</span>
-                    {props.onNewChatWithoutProject ? (
-                      <button
-                        type="button"
-                        className="section__add"
-                        aria-label="New chat without a project"
-                        title="New chat without a project"
-                        onClick={newChatWithoutProject}
-                      >
-                        <Plus size={12} aria-hidden />
-                      </button>
-                    ) : null}
-                  </div>
-                  <ul className="proj__sessions pinned-sessions">
-                    {chatSessions.map(({ projectPath, session }) => (
-                      <StandaloneSessionRow
-                        key={session.id}
-                        session={session}
-                        projectPath={projectPath}
-                        active={session.id === props.activeSessionId}
-                        onSelectSession={selectSession}
-                        onRenameSession={renameSession}
-                        onDeleteSession={deleteSessionAtOnce}
-                        onToggleSessionPin={toggleSessionPin}
-                        drag={undefined}
                       />
                     ))}
                   </ul>
@@ -986,6 +958,42 @@ function SidebarComponent(props: {
                   />
                 ))
               )}
+              {chatSessions.length > 0 ? (
+                <>
+                  <div className="section section--row section--group">
+                    <span className="section__icon" aria-hidden>
+                      <MessageSquare size={15} />
+                    </span>
+                    <span className="section__name">Chats</span>
+                    {props.onNewChatWithoutProject ? (
+                      <button
+                        type="button"
+                        className="section__add"
+                        aria-label="New chat without a project"
+                        title="New chat without a project"
+                        onClick={newChatWithoutProject}
+                      >
+                        <Plus size={14} aria-hidden />
+                      </button>
+                    ) : null}
+                  </div>
+                  <ul className="proj__sessions pinned-sessions">
+                    {chatSessions.map(({ projectPath, session }) => (
+                      <StandaloneSessionRow
+                        key={session.id}
+                        session={session}
+                        projectPath={projectPath}
+                        active={session.id === props.activeSessionId}
+                        onSelectSession={selectSession}
+                        onRenameSession={renameSession}
+                        onDeleteSession={deleteSessionAtOnce}
+                        onToggleSessionPin={toggleSessionPin}
+                        drag={undefined}
+                      />
+                    ))}
+                  </ul>
+                </>
+              ) : null}
               {archivedSessions.length > 0 ? (
                 <ArchivedSection
                   entries={archivedSessions}
@@ -1500,11 +1508,16 @@ const ProjectRow = memo(function ProjectRow(props: {
             >
               <span className="proj__mark" aria-hidden />
               <span className="proj__name">{displayName(props.project)}</span>
-              {/* A folded project still says when something inside needs the user. */}
+              {/* A folded project still says when something inside needs the user;
+                  otherwise it says how many chats it holds, as Sable's folders do. */}
               {folded ? (
                 <span className="proj__attention" data-attention={folded.attention} aria-hidden>
                   <span className={`sess__status-dot ${attentionTone(folded.attention)}`} />
                   {folded.count}
+                </span>
+              ) : !expanded && count > 0 ? (
+                <span className="proj__count" aria-hidden>
+                  {count}
                 </span>
               ) : null}
             </button>
