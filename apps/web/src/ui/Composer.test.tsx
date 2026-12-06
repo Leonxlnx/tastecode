@@ -777,6 +777,212 @@ describe('Composer docking motion', () => {
 })
 
 describe('Composer media attachments', () => {
+  it('allows native text insertion when selected prose is dropped on the textarea', () => {
+    renderComposer(vi.fn())
+    const area = screen.getByPlaceholderText('Do anything')
+    expect(
+      fireEvent.drop(area, {
+        dataTransfer: { files: [], types: ['text/plain'], getData: () => 'selected prose' },
+      }),
+    ).toBe(true)
+  })
+
+  it.each(['text/uri-list', 'text/html', 'disabled'])('consumes uneditable drops (%s)', (type) => {
+    renderComposer(vi.fn(), { disabled: type === 'disabled' })
+    const area = screen.getByRole('textbox') as HTMLTextAreaElement
+    expect(
+      fireEvent.drop(area, {
+        dataTransfer: {
+          files: [],
+          types: [type === 'disabled' ? 'text/plain' : type],
+          getData: () => 'content',
+        },
+      }),
+    ).toBe(false)
+    expect(area.value).toBe('')
+  })
+
+  it.each(['C:/work/my notes.txt', 'file:///C:/work/my%20notes.txt'])(
+    'excludes redundant mixed-drop text (%s)',
+    (text) => {
+      const send = vi.fn()
+      vi.stubGlobal('harness', { droppedFilePath: () => 'C:/work/my notes.txt' })
+      renderComposer(send)
+      const area = screen.getByPlaceholderText('Do anything')
+      fireEvent.change(area, { target: { value: 'draft' } })
+      fireEvent.drop(area, {
+        dataTransfer: {
+          files: [new File(['notes'], 'my notes.txt')],
+          types: ['Files', 'text/plain'],
+          getData: () => text,
+        },
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      expect(send).toHaveBeenCalledWith('draft', ['C:/work/my notes.txt'])
+    },
+  )
+
+  it('removes metadata lines while keeping distinct prose in a file drop', () => {
+    const send = vi.fn()
+    vi.stubGlobal('harness', { droppedFilePath: () => 'C:/work/notes.txt' })
+    renderComposer(send)
+    fireEvent.drop(screen.getByPlaceholderText('Do anything'), {
+      dataTransfer: {
+        files: [new File(['notes'], 'notes.txt')],
+        types: ['Files', 'text/plain'],
+        getData: () => 'c:/work/notes.txt\nsummarize this\n\n  see notes.txt for details',
+      },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(send).toHaveBeenCalledWith('summarize this\n\n  see notes.txt for details', [
+      'C:/work/notes.txt',
+    ])
+  })
+
+  it('opens the resource picker for fallback mixed-drop text and sends its selected chip', async () => {
+    const send = vi.fn()
+    vi.stubGlobal('harness', { droppedFilePath: () => '/work/notes.txt' })
+    renderComposer(send, { transport: populatedResourceTransport() })
+    const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    fireEvent.drop(area, {
+      dataTransfer: {
+        types: ['Files', 'text/plain'],
+        files: [new File(['notes'], 'notes.txt')],
+        getData: () => '@off',
+      },
+    })
+    fireEvent.click(await screen.findByRole('option', { name: /Official Docs/ }))
+    await findChip('mcp')
+    fireEvent.keyDown(area, { key: 'Enter' })
+    expect(send).toHaveBeenCalledWith('@officialDocs', ['/work/notes.txt'])
+  })
+
+  it('keeps the text and file of a mixed drop at the caret', () => {
+    const send = vi.fn()
+    vi.stubGlobal('harness', { droppedFilePath: () => '/work/notes.txt' })
+    renderComposer(send)
+    const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    fireEvent.change(area, { target: { value: 'ab' } })
+    area.setSelectionRange(1, 1)
+    expect(
+      fireEvent.drop(area, {
+        dataTransfer: {
+          files: [new File(['notes'], 'notes.txt')],
+          types: ['Files', 'text/plain'],
+          getData: () => 'XYZ',
+        },
+      }),
+    ).toBe(false)
+    expect(area.value).toBe('aXYZb')
+    expect(area.selectionStart).toBe(4)
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(send).toHaveBeenCalledWith('aXYZb', ['/work/notes.txt'])
+  })
+
+  it.each([
+    ['C:\\work\\notes.txt', '"C:\\work\\notes.txt"'],
+    ['C:\\work\\notes.txt', '"c:/work/notes.txt"'],
+    ['C:\\work\\notes.txt', "'file:///C:/work/notes.txt'"],
+    ['/work/notes.txt', '"/work/notes.txt"'],
+    ['/work/notes.txt', '"file:///work/notes.txt"'],
+  ])('removes a quoted path line of %s from a mixed drop (%s)', (path, line) => {
+    const send = vi.fn()
+    vi.stubGlobal('harness', { droppedFilePath: () => path })
+    renderComposer(send)
+    const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    fireEvent.drop(area, {
+      dataTransfer: {
+        files: [new File(['notes'], 'notes.txt')],
+        types: ['Files', 'text/plain'],
+        getData: () => `${line}\nsummarize this`,
+      },
+    })
+    expect(area.value).toBe('summarize this')
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(send).toHaveBeenCalledWith('summarize this', [path])
+  })
+
+  it('keeps sentences that quote the dropped file name', () => {
+    const send = vi.fn()
+    vi.stubGlobal('harness', { droppedFilePath: () => '/work/notes.txt' })
+    renderComposer(send)
+    const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    const prose = 'see "notes.txt" for details\n"notes.txt" or "notes.md"'
+    fireEvent.drop(area, {
+      dataTransfer: {
+        files: [new File(['notes'], 'notes.txt')],
+        types: ['Files', 'text/plain'],
+        getData: () => `/work/notes.txt\n${prose}`,
+      },
+    })
+    expect(area.value).toBe(prose)
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(send).toHaveBeenCalledWith(prose, ['/work/notes.txt'])
+  })
+
+  it.each(['/repo/a\\b', 'file:///repo/a%5Cb'])(
+    'keeps a POSIX line that only matches the dropped path with backslashes as separators (%s)',
+    (line) => {
+      const send = vi.fn()
+      vi.stubGlobal('harness', { droppedFilePath: () => '/repo/a/b' })
+      renderComposer(send)
+      const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+      fireEvent.drop(area, {
+        dataTransfer: {
+          files: [new File(['b'], 'b')],
+          types: ['Files', 'text/plain'],
+          getData: () => `${line}\nsummarize this`,
+        },
+      })
+      expect(area.value).toBe(`${line}\nsummarize this`)
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      expect(send).toHaveBeenCalledWith(`${line}\nsummarize this`, ['/repo/a/b'])
+    },
+  )
+
+  it.each([
+    ['https://example.com/a/photo.png', ''],
+    ['https://example.com/a/photo.png\ncompare this', 'compare this'],
+    ['https://example.com/other.png\ncompare this', 'https://example.com/other.png\ncompare this'],
+  ])(
+    'leaves out the text that only repeats the URL of a dragged file without a path (%j)',
+    async (text, kept) => {
+      vi.stubGlobal('harness', { droppedFilePath: () => undefined })
+      renderComposer(vi.fn())
+      const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+      const uriList = '# dragged image\r\nhttps://example.com/a/photo.png\r\n'
+      fireEvent.drop(area, {
+        dataTransfer: {
+          files: [new File(['png'], 'photo.png')],
+          types: ['Files', 'text/uri-list', 'text/plain'],
+          getData: (type: string) => (type === 'text/uri-list' ? uriList : text),
+        },
+      })
+      expect(area.value).toBe(kept)
+      expect(await screen.findByRole('button', { name: 'Remove photo.png' })).toBeTruthy()
+    },
+  )
+
+  it('keeps the whitespace left after removing the path line of a mixed drop', () => {
+    const send = vi.fn()
+    vi.stubGlobal('harness', { droppedFilePath: () => '/work/notes.txt' })
+    renderComposer(send)
+    const area = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    fireEvent.change(area, { target: { value: 'one two' } })
+    area.setSelectionRange(3, 3)
+    fireEvent.drop(area, {
+      dataTransfer: {
+        files: [new File(['notes'], 'notes.txt')],
+        types: ['Files', 'text/plain'],
+        getData: () => '/work/notes.txt\n   ',
+      },
+    })
+    expect(area.value).toBe('one    two')
+    expect(area.selectionStart).toBe(6)
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(send).toHaveBeenCalledWith('one    two', ['/work/notes.txt'])
+  })
+
   it('attaches native drops larger than 25 MiB without copying them', () => {
     const onSend = vi.fn()
     const nativeLookup = vi.fn(() => '/work/large.zip')
@@ -2699,6 +2905,76 @@ describe('Composer height', () => {
     // Still a new chat here, so the box is not at its resting height and the
     // overflow pre-read is skipped: one height read, one measurement.
     expect(layoutReads).toBe(readsAfterSend + 2)
+  })
+
+  it('keeps a capped box still while backspacing in a long paste', async () => {
+    renderComposer(vi.fn())
+    const composer = screen.getByPlaceholderText('Do anything') as HTMLTextAreaElement
+    let contentHeight = 200_020
+    let layoutReads = 0
+    Object.defineProperty(composer, 'offsetHeight', {
+      configurable: true,
+      get: () => {
+        layoutReads += 1
+        // A new chat's box rests 66px tall.
+        return Number.parseInt(composer.style.height, 10) || 66
+      },
+    })
+    Object.defineProperty(composer, 'scrollHeight', {
+      configurable: true,
+      get: () => {
+        layoutReads += 1
+        return contentHeight
+      },
+    })
+    const backspace = (value: string) =>
+      fireEvent.input(composer, { target: { value }, inputType: 'deleteContentBackward' })
+
+    let value = `${'log line\n'.repeat(10_000)}${'x'.repeat(80)}`
+    fireEvent.change(composer, { target: { value } })
+    await waitFor(() => expect(composer.style.height).toBe('242px'))
+    const readsAtCap = layoutReads
+    // Every line is 20px, so 10,000 hard line breaks stay over the cap whatever is deleted here.
+    for (let key = 0; key < 50; key += 1) {
+      value = value.slice(0, -1)
+      backspace(value)
+    }
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+    expect(layoutReads).toBe(readsAtCap)
+    expect(composer.value).toBe(value)
+    expect(composer.style.height).toBe('242px')
+    expect(composer.style.overflowY).toBe('auto')
+
+    // Deleting the whole paste lets the box shrink.
+    contentHeight = 66
+    backspace('One line')
+    await waitFor(() => expect(composer.style.height).toBe('66px'))
+    expect(composer.style.overflowY).toBe('hidden')
+
+    contentHeight = 420
+    fireEvent.change(composer, { target: { value: 'line\n'.repeat(20) } })
+    await waitFor(() => expect(composer.style.height).toBe('242px'))
+    // Twelve lines are 260px: still over the cap, still not measured.
+    const readsAtTwelveLines = layoutReads
+    contentHeight = 260
+    backspace('line\n'.repeat(11))
+    expect(layoutReads).toBe(readsAtTwelveLines)
+    // Eleven lines are 240px and could fit: measured, and the box comes off the cap.
+    contentHeight = 240
+    backspace(`${'line\n'.repeat(10)}line`)
+    await waitFor(() => expect(composer.style.height).toBe('240px'))
+    expect(composer.style.overflowY).toBe('hidden')
+    expect(layoutReads).toBeGreaterThan(readsAtTwelveLines)
+
+    // A backspace before the paste's height lands keeps that pending height.
+    contentHeight = 200_020
+    value = 'log line\n'.repeat(10_000)
+    fireEvent.change(composer, { target: { value } })
+    const readsAfterPaste = layoutReads
+    backspace(value.slice(0, -1))
+    expect(layoutReads).toBe(readsAfterPaste)
+    await waitFor(() => expect(composer.style.height).toBe('242px'))
+    expect(composer.style.overflowY).toBe('auto')
   })
 
   it('keeps a one-line box whose text fits without the height: auto measurement', async () => {

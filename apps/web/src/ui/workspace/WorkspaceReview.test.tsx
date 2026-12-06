@@ -1021,3 +1021,116 @@ describe('WorkspaceReview git actions', () => {
     expect(calls('workspace.diff')).toHaveLength(2)
   })
 })
+
+describe('WorkspaceReview diff reads', () => {
+  function heldDiffs() {
+    const held: Array<{ resolve: (diff: SessionDiff) => void; reject: (error: Error) => void }> = []
+    let running = 0
+    let peak = 0
+    const transport = new TestTransport(async (method) => {
+      if (method === 'pullRequests.forCheckout') return lookup()
+      if (method !== 'workspace.diff') throw new Error(`unexpected method ${method}`)
+      running += 1
+      peak = Math.max(peak, running)
+      try {
+        return await new Promise<SessionDiff>((resolve, reject) => held.push({ resolve, reject }))
+      } finally {
+        running -= 1
+      }
+    })
+    return { transport, held, peak: () => peak }
+  }
+  const emit = (transport: TestTransport, event: 'edit' | 'done', threadId = 'thread-1') =>
+    act(() =>
+      transport.emit('thread.event', {
+        threadId,
+        event:
+          event === 'done'
+            ? { type: 'turn.completed', turnId: 'turn', status: 'completed' }
+            : {
+                type: 'item.completed',
+                item: {
+                  id: 'edit',
+                  turnId: 'turn',
+                  type: 'file_change',
+                  status: 'completed',
+                  createdAt: 1,
+                },
+              },
+      }),
+    )
+  const review = (transport: TestTransport, threadId = 'thread-1') => (
+    <WorkspaceReview
+      transport={transport}
+      projectPath="/repo"
+      threadId={threadId}
+      branch="feature/review"
+      theme="dark"
+      visible
+    />
+  )
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+
+  it('reads the diff once more after a live read instead of beside it', async () => {
+    vi.useFakeTimers()
+    const { transport, held, peak } = heldDiffs()
+    render(review(transport))
+    await advance(0)
+    held.shift()!.resolve(changed)
+    await advance(0)
+
+    emit(transport, 'edit')
+    await advance(300)
+    expect(held).toHaveLength(1)
+    emit(transport, 'done')
+    await advance(1_000)
+    expect(peak()).toBe(1)
+    expect(held).toHaveLength(1)
+
+    held.shift()!.resolve(changed)
+    await advance(0)
+    expect(held).toHaveLength(1)
+    held.shift()!.resolve(clean)
+    await advance(0)
+    expect(screen.getByText('Working tree is clean')).toBeTruthy()
+    expect(peak()).toBe(1)
+    expect(held).toHaveLength(0)
+  })
+
+  it('reads the next chat at once, while the last chat’s read is still running', async () => {
+    vi.useFakeTimers()
+    const { transport, held } = heldDiffs()
+    const view = render(review(transport))
+    await advance(0)
+    expect(held).toHaveLength(1)
+    view.rerender(review(transport, 'thread-2'))
+    await advance(0)
+    expect(held).toHaveLength(2)
+    held[1]!.resolve(changed)
+    await advance(0)
+    held[0]!.resolve(clean)
+    await advance(0)
+    expect(screen.getByText('src/index.ts, src/new.ts')).toBeTruthy()
+    expect(held.length).toBe(2)
+  })
+
+  it('keeps loading through a failed read until the queued one answers', async () => {
+    vi.useFakeTimers()
+    const { transport, held, peak } = heldDiffs()
+    render(review(transport))
+    await advance(0)
+    expect(held).toHaveLength(1)
+    emit(transport, 'done')
+    await advance(1_000)
+    expect(held).toHaveLength(1)
+    held.shift()!.reject(new Error('git failed'))
+    await advance(0)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('status').getAttribute('aria-busy')).toBe('true')
+    expect(held).toHaveLength(1)
+    held.shift()!.resolve(changed)
+    await advance(0)
+    expect(screen.getByText('src/index.ts, src/new.ts')).toBeTruthy()
+    expect(peak()).toBe(1)
+  })
+})
