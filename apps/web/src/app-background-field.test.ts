@@ -120,6 +120,30 @@ describe('a frame', () => {
     expect(columnGain(0.5, { ...column, depth: 0 })).toBe(1)
   })
 
+  it('draws nothing past the stage, where the gutter and the workspace pane lie', () => {
+    const cols = 240
+    const rows = 150
+    const data = new Uint8ClampedArray(cols * rows * 4)
+    drawField(
+      data,
+      cols,
+      rows,
+      0,
+      { ...FIELD_LOOK, rise: FIELD_RISE.home, end: 0.5 },
+      fieldScratch(),
+    )
+    let inside = 0
+    let past = 0
+    for (let y = 0; y < rows; y++)
+      for (let x = 0; x < cols; x++) {
+        if (data[(y * cols + x) * 4 + 3]! === 0) continue
+        if (x < 120) inside++
+        else past++
+      }
+    expect(inside).toBeGreaterThan(100)
+    expect(past).toBe(0)
+  })
+
   it('refuses a buffer of another size', () => {
     const data = new Uint8ClampedArray(16)
     expect(drawField(data, 10, 10, 0, { ...FIELD_LOOK, rise: 0.5 }, fieldScratch())).toBe(false)

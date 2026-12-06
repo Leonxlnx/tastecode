@@ -255,6 +255,13 @@ export type FieldLook = {
   rise: number
   /** The reading column to keep clear, or undefined for none (see FieldColumn). */
   column?: FieldColumn | undefined
+  /**
+   * Where the light ends, as a share of the canvas's width: the stage's right
+   * edge. Past it lie the gutter and the workspace pane, which is opaque; at
+   * full strength in that gutter the field would be a stripe of colour.
+   * Undefined: the whole width.
+   */
+  end?: number | undefined
 }
 
 /**
@@ -320,6 +327,8 @@ export function drawField(
     }
   }
   const alphaStep = (look.opacity * 255) / FIELD_LEVELS
+  const endCol =
+    look.end === undefined ? cols : Math.max(0, Math.min(cols, Math.floor(look.end * cols)))
   data.fill(0, 0, firstCoarse * 2 * cols * 4)
   for (let y = firstCoarse * 2; y < rows; y++) {
     const j = y >> 1
@@ -328,7 +337,8 @@ export function drawField(
     const row1 = row0 + cw
     const bayerRow = (y & 7) * 8
     let o = y * cols * 4
-    for (let x = 0; x < cols; x++, o += 4) {
+    if (endCol < cols) data.fill(0, o + endCol * 4, o + cols * 4)
+    for (let x = 0; x < endCol; x++, o += 4) {
       const i = x >> 1
       let v: number
       let p: number
@@ -556,6 +566,8 @@ export function startFieldCanvas(canvas: HTMLCanvasElement): (() => void) | unde
   let rows = 0
   /** The chat column's place in the canvas, read when the stage changes size; one object, changed in place. */
   const column: FieldColumn = { center: 0.5, half: 0, feather: 0, depth: 0 }
+  /** The stage's right edge as a share of the canvas's width, or undefined without a stage. */
+  let end: number | undefined
   let stage: HTMLElement | null = null
   let watcher: ResizeObserver | undefined
 
@@ -572,6 +584,7 @@ export function startFieldCanvas(canvas: HTMLCanvasElement): (() => void) | unde
     const width = Number.parseFloat(canvas.style.width)
     if (!stage || !(width > 0)) {
       column.half = 0
+      end = undefined
       return
     }
     const box = stage.getBoundingClientRect()
@@ -580,6 +593,7 @@ export function startFieldCanvas(canvas: HTMLCanvasElement): (() => void) | unde
     column.center = (box.left + box.width / 2) / width
     column.half = half / width
     column.feather = (half * COLUMN_FEATHER) / width
+    end = (box.right - 1) / width
   }
 
   const resize = (): void => {
@@ -610,6 +624,7 @@ export function startFieldCanvas(canvas: HTMLCanvasElement): (() => void) | unde
       const chat = (FIELD_RISE.home - rise) / (FIELD_RISE.home - FIELD_RISE.chat)
       column.depth = column.half > 0 && chat > 0 ? COLUMN_DEPTH * Math.min(1, chat) : 0
       look.column = column
+      look.end = end
       if (drawField(image.data, cols, rows, at, look, scratch)) {
         context.putImageData(image, 0, 0)
       }
