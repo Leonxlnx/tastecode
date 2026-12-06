@@ -68,6 +68,24 @@
   color: var(--text-3);
 }
 
+/* The agent leads the row read-only (Sable's `.hc` with the agent's mark in
+   its own colours): no fill under the pointer, no caret. */
+.composer__shelf.composer__shelf--context .shelf-control--agent {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  cursor: default;
+}
+
+.composer__shelf.composer__shelf--context .shelf-control--agent:hover {
+  background: none;
+  color: var(--text-2);
+}
+
+.composer__shelf--context .shelf-control--agent .shelf-control__icon {
+  color: inherit;
+}
+
 /* A small caret in the mark's quiet tone; it turns over while the menu is open. */
 .shelf-control__content .shelf-control__chevron {
   width: 12px;

@@ -89,6 +89,7 @@ import { IconMorph } from './IconMorph.js'
 import { LazyMediaViewer as MediaViewer, preloadMediaViewer } from './LazyMediaViewer.js'
 import { preloadThread } from './LazyThread.js'
 import { ModelSearchField } from './ModelSearchField.js'
+import { ProviderIcon } from './ProviderIcon.js'
 import { ComposerErrors, useComposerError, type ComposerError } from './ComposerErrors.js'
 import { Skeleton, SkeletonRows, SkeletonStatus } from './Skeleton.js'
 import { droppedFilePath } from './composer-dropped-file.js'
@@ -1594,6 +1595,11 @@ function ComposerComponent(props: {
   // A provider that cannot enumerate models shows nothing once discovery finishes.
   const showModelPlaceholder = props.models.length === 0 && !props.modelsLoaded
   const approval = APPROVAL_MODES.find((m) => m.id === props.approval) ?? APPROVAL_MODES[0]!
+  // The model's own agent, as the model selector picks it (model-selector-utils
+  // getSelectedChoice): the listed key, else the last default, else the first.
+  const agentChoice = props.modelPending
+    ? undefined
+    : (props.modelChoice ?? selectedModelChoice(props.models, props.modelId))
 
   const grow = () => {
     const el = area.current
@@ -3116,6 +3122,20 @@ function ComposerComponent(props: {
               home composer, each with its mark, its name and a caret. */}
           {props.newSession ? (
             <div className="composer__shelf composer__shelf--context">
+              {/* Sable's row leads with the agent: here the one the chosen model runs
+                  on, its mark and name, read-only (the model menu changes it). */}
+              {agentChoice ? (
+                <span className="shelf-control shelf-control--agent">
+                  <span className="shelf-control__content">
+                    <ProviderIcon
+                      className="shelf-control__icon"
+                      mark={agentChoice.mark}
+                      size={15}
+                    />
+                    <span>{agentChoice.sourceName}</span>
+                  </span>
+                </span>
+              ) : null}
               <Menu
                 label="Choose project"
                 drop="down"
@@ -3304,6 +3324,19 @@ function ComposerComponent(props: {
       ) : null}
     </>
   )
+}
+
+/** The model selector's own pick (model-selector-utils `getSelectedChoice`), without loading it. */
+function selectedModelChoice(
+  models: readonly ModelChoice[],
+  modelId: string | undefined,
+): ModelChoice | undefined {
+  let fallback = models[0]
+  for (const entry of models) {
+    if (entry.key === modelId) return entry
+    if (entry.model.isDefault) fallback = entry
+  }
+  return fallback
 }
 
 export function insertTranscriptAtCursor(

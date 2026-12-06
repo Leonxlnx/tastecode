@@ -67,8 +67,12 @@ describe('new-chat context row', () => {
     expect(branch).toBeGreaterThan(project)
     expect(mode).toBeGreaterThan(branch)
     expect(row.match(/className="shelf-control__chevron"/g)).toHaveLength(3)
-    // The project and branch chips lead with their mark; the mode has its own.
-    expect(row.match(/className="shelf-control__icon"/g)).toHaveLength(2)
+    // The agent, project and branch chips lead with their mark; the mode has its own.
+    expect(row.match(/className="shelf-control__icon"/g)).toHaveLength(3)
+    // The agent leads, read-only: no menu and no caret of its own.
+    const agent = row.indexOf('shelf-control--agent')
+    expect(agent).toBeGreaterThan(-1)
+    expect(agent).toBeLessThan(project)
   })
 
   it('rests a new chat about three lines tall and the docked bar on one line', () => {
