@@ -1143,12 +1143,12 @@
 .preview[data-scheme='dark'] {
   --bg: #121214;
   --bg-rail: #09090b;
-  --bg-prompt: #232323;
-  --surface-2: #222222;
-  --surface-3: #2b2b2b;
-  --line: #262626;
-  --line-strong: #3b3b3b;
-  --chrome-border: #2c2c2c;
+  --bg-prompt: #1d1d21;
+  --surface-2: #1f1f23;
+  --surface-3: #27272c;
+  --line: #202022;
+  --line-strong: #353537;
+  --chrome-border: #272729;
   --text: #f2f1ee;
   --text-2: #b2b1ad;
   --text-3: #8f8e8a;

@@ -31,13 +31,14 @@
      color-mix() rejects a gradient — light mode's gradient rail made the whole
      declaration invalid, so the frosted rail turned fully transparent there. */
   --bg-rail-tint: var(--bg-rail);
-  --bg-prompt: #232323;
-  --bg-shelf: #1f1f1f;
-  --bg-queue: #1f1f1f;
-  --surface: #1d1d1d;
-  --surface-2: #222222;
-  --surface-3: #2b2b2b;
-  --control-hover: #222222;
+  --bg-prompt: #1d1d21;
+  --bg-shelf: #1a1a1d;
+  --bg-queue: #1a1a1d;
+  /* Panel steps above the stage, one small step per layer. */
+  --surface: #18181b;
+  --surface-2: #1f1f23;
+  --surface-3: #27272c;
+  --control-hover: #1f1f23;
   --control-pressed: color-mix(in srgb, var(--text) 8%, var(--surface-2));
   --control-open-overlay: color-mix(in srgb, currentColor 12%, transparent);
   /* Menus share the prompt bar's surface and hairline, so a menu opened over
@@ -48,9 +49,12 @@
      way round; the bar's own edge, which lies on the bare page, stays softer. */
   --menu-line: color-mix(in srgb, var(--text) 9%, transparent);
 
-  --line: #262626;
-  --line-strong: #3b3b3b;
-  --queue-line: #262626;
+  /* Hairlines are a share of white, so one line reads the same on every
+     panel step: 6% separates, 9% outlines a control, 15% is an edge that has
+     to be seen. */
+  --line: rgb(255 255 255 / 6%);
+  --line-strong: rgb(255 255 255 / 15%);
+  --queue-line: rgb(255 255 255 / 6%);
   /* Loading placeholders: the resting bar and the shine that passes over it.
      Light themes flip the pair so a bar still reads against a near-white page. */
   --skeleton: var(--surface-2);
@@ -65,7 +69,7 @@
   --text-3: #8f8e8a;
   --queue-text: #f2f1ee;
   --queue-action: #8f8e8a;
-  --queue-hover: #2b2b2b;
+  --queue-hover: #27272c;
   --composer-placeholder: #a09f9b;
   --composer-review: #65b8ff;
   --composer-danger: #fe8549;
@@ -90,7 +94,7 @@
   --composer-orb-shadow: 0 1px 2px rgb(0 0 0 / 35%), inset 0 0 0 1px rgb(255 255 255 / 8%);
   --composer-orb: #f2f1ee;
   --composer-on-orb: #101010;
-  --composer-stop: #2b2b2b;
+  --composer-stop: #27272c;
   --composer-on-stop: #f2f1ee;
   --composer-control-bg: var(--control-hover);
   --composer-control-bg-hover: var(--menu-hover);
@@ -135,11 +139,11 @@
   --shadow-raised: 0 1px 2px rgb(0 0 0 / 28%);
   --chrome-raised: var(--control-hover);
   --chrome-raised-hover: var(--menu-hover);
-  --chrome-recessed: #101010;
+  --chrome-recessed: #070708;
   /* Chevron for restyled native selects. A data URI cannot read currentColor,
      so each theme carries its own text-3-coloured copy. */
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238f8e8a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6%209l6%206l6%20-6'/%3E%3C/svg%3E");
-  --chrome-border: #2c2c2c;
+  --chrome-border: rgb(255 255 255 / 9%);
   --chrome-highlight: transparent;
   --chrome-shadow: none;
   --chrome-inset-shadow: none;
