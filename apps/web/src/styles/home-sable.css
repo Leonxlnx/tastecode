@@ -9,7 +9,7 @@
 /* Sable's `.home-center`: an emptier page wants its weight a touch above the
    true centre (its optical middle). */
 .stage__conversation.is-new-session {
-  padding-bottom: 11vh;
+  padding-bottom: calc(11vh + 14px);
 }
 
 .stage__conversation.is-new-session > .empty {
