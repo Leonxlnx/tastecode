@@ -90,16 +90,28 @@
   /* One quiet grey for every label and glyph in and above the bar. */
   --composer-ink: color-mix(in srgb, var(--text) 35%, var(--text-2));
   /* A soft fill for small controls: Attach's hover, Settings' segmented tracks. */
-  --composer-add-bg: color-mix(in srgb, var(--text) 8%, transparent);
-  --composer-add-bg-hover: color-mix(in srgb, var(--text) 14%, transparent);
+  --composer-add-bg: color-mix(in srgb, var(--text) 6%, transparent);
+  --composer-add-bg-hover: color-mix(in srgb, var(--text) 9%, transparent);
   /* Chips in the bar are ghosts: no fill until hover or while their menu is open. */
-  --composer-chip-bg-hover: color-mix(in srgb, var(--text) 7%, transparent);
-  --composer-chip-bg-open: color-mix(in srgb, var(--text) 10%, transparent);
+  --composer-chip-bg-hover: color-mix(in srgb, var(--text) 6%, transparent);
+  --composer-chip-bg-open: color-mix(in srgb, var(--text) 9%, transparent);
   --composer-orb-shadow: 0 1px 2px rgb(0 0 0 / 35%), inset 0 0 0 1px rgb(255 255 255 / 8%);
   --composer-orb: #f2f1ee;
+  --composer-orb-hover: #ffffff;
   --composer-on-orb: #101010;
-  --composer-stop: #27272c;
-  --composer-on-stop: #f2f1ee;
+  /* Stop is the send key itself with a dark square (Sable): it never moves. */
+  --composer-stop: var(--composer-orb);
+  --composer-on-stop: var(--composer-on-orb);
+  /* The prompt bar's pane (composer-cove.css): frosted ink, thin enough for
+     the field's colour; and the flat controls on it: one even hairline at
+     rest, a clearer one held or open, and the ivory key's short drop. */
+  --composer-pane: rgb(15 15 18 / 60%);
+  --composer-pane-solid: rgb(14 14 16);
+  --composer-blur: blur(22px) saturate(150%);
+  --press-up: inset 0 0 0 1px rgb(255 255 255 / 6%);
+  --press-down: inset 0 0 0 1px rgb(255 255 255 / 10%);
+  --key-up: 0 1px 2px 0 rgb(0 0 0 / 36%), 0 4px 10px -4px rgb(0 0 0 / 50%);
+  --key-down: 0 1px 1px 0 rgb(0 0 0 / 40%);
   --composer-control-bg: var(--control-hover);
   --composer-control-bg-hover: var(--menu-hover);
   --composer-control-border: var(--chrome-border);
@@ -476,9 +488,16 @@
   --composer-hairline-focus: color-mix(in srgb, var(--text) 15%, transparent);
   --composer-orb-shadow: 0 1px 2px rgb(24 24 27 / 22%), inset 0 0 0 1px rgb(255 255 255 / 10%);
   --composer-orb: #18181b;
+  --composer-orb-hover: #000000;
   --composer-on-orb: #ffffff;
-  --composer-stop: #1d1d1f;
-  --composer-on-stop: #ffffff;
+  --composer-stop: var(--composer-orb);
+  --composer-on-stop: var(--composer-on-orb);
+  --composer-pane: rgb(255 255 255 / 80%);
+  --composer-pane-solid: #ffffff;
+  --press-up: inset 0 0 0 1px rgb(24 24 27 / 7%);
+  --press-down: inset 0 0 0 1px rgb(24 24 27 / 12%);
+  --key-up: 0 1px 2px 0 rgb(24 24 27 / 20%), 0 4px 10px -4px rgb(24 24 27 / 28%);
+  --key-down: 0 1px 1px 0 rgb(24 24 27 / 24%);
   --composer-control-bg: var(--control-hover);
   --composer-control-bg-hover: var(--menu-hover);
   --composer-control-border: var(--chrome-border);

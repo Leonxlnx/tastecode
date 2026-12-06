@@ -91,6 +91,7 @@ import { ComposerErrors, useComposerError, type ComposerError } from './Composer
 import { Skeleton, SkeletonRows, SkeletonStatus } from './Skeleton.js'
 import { droppedFilePath } from './composer-dropped-file.js'
 import '../styles/composer-context.css'
+import '../styles/composer-cove.css'
 import '../styles/composer-morph.css'
 import '../styles/shelf-menu.css'
 import '../styles/branch-menu.css'

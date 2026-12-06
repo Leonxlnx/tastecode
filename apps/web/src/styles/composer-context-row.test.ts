@@ -117,14 +117,20 @@ describe('new-chat context row', () => {
     expect(send).toBeGreaterThan(options)
   })
 
-  it('draws Attach as a bare paperclip that fills a disc only on hover', () => {
+  it('draws Attach as a disc with one fill step and one even hairline, a step lighter on hover', () => {
+    // Was a bare paperclip that filled only on hover; the bar now takes Sable's
+    // attach disc (composer-cove.css), so the fill is there at rest.
     const add = rule(appCss, '.tools .composer__add')
+    const cove = readFileSync(new URL('./composer-cove.css', import.meta.url), 'utf8')
+    const disc = rule(cove, '.composer .tools .composer__add')
 
-    expect(add).not.toContain('background:')
     expect(add).toContain('border-radius: var(--r-circle);')
+    expect(disc).toContain('background: var(--composer-add-bg);')
+    expect(disc).toContain('box-shadow: var(--press-up);')
+    expect(disc).toContain('width: 28px;')
     expect(composerSource).toContain('<Paperclip size={16} aria-hidden />')
     expect(tokensCss).toContain(
-      '--composer-add-bg: color-mix(in srgb, var(--text) 8%, transparent);',
+      '--composer-add-bg: color-mix(in srgb, var(--text) 6%, transparent);',
     )
     expect(appCss).toMatch(
       /@media \(hover: hover\) and \(pointer: fine\) \{[\s\S]*?\.tools \.composer__add:hover:not\(:disabled\) \{\s*background: var\(--composer-add-bg-hover\);/,
