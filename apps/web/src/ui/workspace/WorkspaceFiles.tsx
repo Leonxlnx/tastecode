@@ -9,17 +9,17 @@ import {
 } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import type { ResultOf } from '@harness/contracts'
+import { IconFileAlert as FileWarning } from '@tabler/icons-react'
 import {
   IconChevronDown as ChevronDown,
   IconChevronRight as ChevronRight,
-  IconFileAlert as FileWarning,
   IconFolder as Folder,
   IconFolderOpen as FolderOpen,
   IconLoader2 as LoaderCircle,
   IconLock as LockKeyhole,
   IconSearch as Search,
   IconRefresh as Refresh,
-} from '@tabler/icons-react'
+} from '../sable-icons.js'
 import { canRevealProjectFile, revealProjectFile } from '../../bridge.js'
 import type { Transport } from '../../transport.js'
 import { FileTypeIcon } from '../FileTypeIcon.js'

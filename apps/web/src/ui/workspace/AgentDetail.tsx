@@ -4,7 +4,7 @@ import {
   IconArrowUp as ArrowUp,
   IconChevronLeft as ChevronLeft,
   IconSquare as Square,
-} from '@tabler/icons-react'
+} from '../sable-icons.js'
 import { providerDisplayName } from '../../provider-presentation.js'
 import type { Transport } from '../../transport.js'
 import { SubagentStatus } from '../SubagentRow.js'

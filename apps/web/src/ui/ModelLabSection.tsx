@@ -1,5 +1,5 @@
 import { useDeferredValue, useId, useMemo, useState, type ReactNode } from 'react'
-import { IconChevronRight as ChevronRight } from '@tabler/icons-react'
+import { IconChevronRight as ChevronRight } from './sable-icons.js'
 import {
   filterModelChoicesByQuery,
   groupModelChoicesByLab,

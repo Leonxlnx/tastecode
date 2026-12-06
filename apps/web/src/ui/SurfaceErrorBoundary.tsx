@@ -1,5 +1,5 @@
 import { Component, Suspense, type KeyboardEvent, type ReactNode } from 'react'
-import { IconAlertTriangle, IconRefresh } from '@tabler/icons-react'
+import { IconAlertTriangle, IconRefresh } from './sable-icons.js'
 import { reportRendererError } from '../bridge.js'
 import { SurfaceLoadError } from '../surface-load-error.js'
 import '../styles/renderer-recovery.css'

@@ -1,9 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ProviderId, ResultOf, Skill } from '@harness/contracts'
-import {
-  IconAlertTriangle as AlertTriangle,
-  IconFolderPlus as FolderPlus,
-} from '@tabler/icons-react'
+import { IconAlertTriangle as AlertTriangle, IconFolderPlus as FolderPlus } from './sable-icons.js'
 import { pickSkillFolder } from '../bridge.js'
 import type { Transport } from '../transport.js'
 import { useProviderWatch } from '../provider-watch.js'

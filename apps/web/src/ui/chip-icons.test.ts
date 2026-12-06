@@ -1,17 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import {
-  IconAdjustmentsHorizontal,
-  IconArrowsMinimize,
   IconBlocks,
-  IconChartBar,
-  IconFilePlus,
   IconMessageCirclePlus,
-  IconNetwork,
   IconShieldSearch,
   IconSlash,
-  IconTarget,
   IconZoomCode,
 } from '@tabler/icons-react'
+import {
+  IconAdjustmentsHorizontal,
+  IconArrowsMinimize,
+  IconChartBar,
+  IconFilePlus,
+  IconNetwork,
+  IconTarget,
+} from './sable-icons.js'
 import { chipIcon, commandIcon } from './chip-icons.js'
 
 describe('chip icons', () => {

@@ -30,6 +30,10 @@ import type {
 import type { ProviderPool } from '../account-pool.js'
 import type { AccountLabel } from '../provider-accounts-state.js'
 import {
+  IconGitPullRequest as GitPullRequest,
+  IconLayoutSidebarLeftCollapse as PanelLeftClose,
+} from '@tabler/icons-react'
+import {
   IconArchive as Archive,
   IconArrowBackUp as Restore,
   IconCheck as Check,
@@ -38,9 +42,7 @@ import {
   IconDots as Ellipsis,
   IconFolderOpen as FolderOpen,
   IconFolderPlus as FolderPen,
-  IconGitPullRequest as GitPullRequest,
   IconLayoutColumns as SplitColumns,
-  IconLayoutSidebarLeftCollapse as PanelLeftClose,
   IconLoader2 as LoaderCircle,
   IconMessage as MessageSquare,
   IconPencil as Pencil,
@@ -51,7 +53,7 @@ import {
   IconSettings as Settings,
   IconEdit as SquarePen,
   IconUser as UserRound,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import {
   canDropProjectFolders,
   droppedProjectFolderPaths,

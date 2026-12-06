@@ -8,6 +8,7 @@ import type {
   PullRequestTarget,
   SessionDiff,
 } from '@harness/contracts'
+import { IconGitPullRequest as GitPullRequest } from '@tabler/icons-react'
 import {
   IconArrowUp as ArrowUp,
   IconCheck as Check,
@@ -16,11 +17,10 @@ import {
   IconFolder as Folder,
   IconGitBranch as GitBranch,
   IconGitCommit as GitCommit,
-  IconGitPullRequest as GitPullRequest,
   IconLoader2 as LoaderCircle,
   IconRefresh as RefreshCw,
   IconSearch as Search,
-} from '@tabler/icons-react'
+} from '../sable-icons.js'
 import { writeClipboardText } from '../../bridge.js'
 import type { Transport } from '../../transport.js'
 import { FileTypeIcon } from '../FileTypeIcon.js'

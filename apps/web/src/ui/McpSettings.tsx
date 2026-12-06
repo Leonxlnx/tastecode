@@ -15,7 +15,7 @@ import {
   IconPlus as Plus,
   IconRefresh as Reconnect,
   IconTrash as Trash,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import type { Transport } from '../transport.js'
 import { useProviderWatch } from '../provider-watch.js'
 import { isComposingKey } from '../shortcuts.js'

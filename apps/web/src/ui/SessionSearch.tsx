@@ -5,7 +5,7 @@ import type {
   SearchSnippetPart,
   SessionSearchResult,
 } from '@harness/contracts'
-import { IconLoader2 as LoaderCircle, IconSearch as Search, IconX as X } from '@tabler/icons-react'
+import { IconLoader2 as LoaderCircle, IconSearch as Search, IconX as X } from './sable-icons.js'
 import '../styles/command-palette.css'
 import '../styles/session-search.css'
 import {

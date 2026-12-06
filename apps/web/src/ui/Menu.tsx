@@ -10,7 +10,7 @@ import {
   type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { IconCheck as Check } from '@tabler/icons-react'
+import { IconCheck as Check } from './sable-icons.js'
 import { usePopupPresence } from './use-popup-presence.js'
 
 type Drop = 'up' | 'down'

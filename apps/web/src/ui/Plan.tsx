@@ -4,7 +4,7 @@ import {
   IconCheck as Check,
   IconCircle as Circle,
   IconLoader2 as LoaderCircle,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import { IconMorph } from './IconMorph.js'
 
 /**

@@ -4,15 +4,17 @@ import type {
   PullRequestTarget,
 } from '@harness/contracts'
 import {
-  IconCircleCheck as CheckCircle,
-  IconCircleX as XCircle,
   IconGitMerge as GitMerge,
   IconGitPullRequest as GitPullRequest,
   IconGitPullRequestClosed as GitPullRequestClosed,
   IconGitPullRequestDraft as GitPullRequestDraft,
-  IconLoader2 as LoaderCircle,
   type TablerIcon,
 } from '@tabler/icons-react'
+import {
+  IconCircleCheck as CheckCircle,
+  IconCircleX as XCircle,
+  IconLoader2 as LoaderCircle,
+} from './sable-icons.js'
 
 type ChipPart = { label: string; icon: TablerIcon }
 type ChipState = ChipPart & { tone: 'open' | 'draft' | 'merged' | 'closed' }

@@ -14,7 +14,7 @@ import {
   type ResultOf,
   type UsageHistoryRange,
 } from '@harness/contracts'
-import { IconChevronDown as ChevronDown, IconRefresh as RefreshCw } from '@tabler/icons-react'
+import { IconChevronDown as ChevronDown, IconRefresh as RefreshCw } from './sable-icons.js'
 import { accountLabelOf, useProviderAccounts } from '../provider-accounts-state.js'
 import { providerDisplayName, providerMark } from '../provider-presentation.js'
 import '../styles/usage-page.css'

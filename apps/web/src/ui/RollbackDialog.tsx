@@ -1,4 +1,4 @@
-import { IconX as X } from '@tabler/icons-react'
+import { IconX as X } from './sable-icons.js'
 import {
   type CSSProperties,
   Fragment,

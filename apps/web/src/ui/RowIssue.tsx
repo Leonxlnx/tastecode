@@ -8,7 +8,7 @@ import {
   type PointerEvent,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { IconAlertCircle } from '@tabler/icons-react'
+import { IconAlertCircle } from './sable-icons.js'
 
 /** A row keeps its compact size while its error can escape the containing card. */
 export function RowIssue(props: {

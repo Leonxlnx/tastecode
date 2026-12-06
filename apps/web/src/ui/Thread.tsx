@@ -30,6 +30,7 @@ import { agentMark, providerDisplayName, providerMark } from '../provider-presen
 import { AccountLabelContext, type AccountLabel } from '../provider-accounts-state.js'
 import { ModelNameContext, type ModelName } from '../model-name.js'
 import { ProviderIcon } from './ProviderIcon.js'
+import { IconFilePencil as FilePenLine, IconWorldSearch as WorldSearch } from '@tabler/icons-react'
 import {
   IconArrowBarToDown as ArrowDownToLine,
   IconBrain as Brain,
@@ -37,7 +38,6 @@ import {
   IconAlertCircle as CircleAlert,
   IconHelpCircle as CircleQuestionMark,
   IconEye as Eye,
-  IconFilePencil as FilePenLine,
   IconHammer as Hammer,
   IconHistory as History,
   IconLibraryPhoto as Images,
@@ -50,8 +50,7 @@ import {
   IconSearch as Search,
   IconTerminal as Terminal,
   IconTool as Wrench,
-  IconWorldSearch as WorldSearch,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import {
   canPreviewViewedImages,
   knownViewedImagePreview,

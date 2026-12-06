@@ -10,7 +10,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import type { Account, ProviderId, ProviderStatus, UsageHistoryDay } from '@harness/contracts'
-import { IconDice5 as Dice, IconRefresh as RefreshCw } from '@tabler/icons-react'
+import { IconDice5 as Dice, IconRefresh as RefreshCw } from './sable-icons.js'
 import type { Transport } from '../transport.js'
 import { useUsageHistory } from '../usage-history-state.js'
 import { providerPresentation } from '../provider-presentation.js'

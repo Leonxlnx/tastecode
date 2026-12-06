@@ -4,7 +4,7 @@ import {
   IconPlayerStop as Square,
   IconMicrophone as Mic,
   IconX as X,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import { IconMorph } from './IconMorph.js'
 import { VoiceWaveform } from './VoiceWaveform.js'
 

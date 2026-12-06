@@ -1,7 +1,7 @@
 import { type CSSProperties, type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { AccountId, PoolWindowTotal, ProviderId, ResultOf } from '@harness/contracts'
 import { DEFAULT_ACCOUNT_ID } from '@harness/contracts/ids'
-import { IconChevronRight as ChevronRight, IconRefresh as RefreshCw } from '@tabler/icons-react'
+import { IconChevronRight as ChevronRight, IconRefresh as RefreshCw } from './sable-icons.js'
 import { multipleText, poolSegments, type ProviderPool } from '../account-pool.js'
 import type { AccountLabel } from '../provider-accounts-state.js'
 import { providerDisplayName, providerMark } from '../provider-presentation.js'

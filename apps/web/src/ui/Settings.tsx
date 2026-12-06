@@ -53,29 +53,31 @@ import type {
 } from '@harness/contracts'
 import { z } from 'zod'
 import {
+  IconBlocks as Blocks,
+  IconFileImport as FileImport,
+  IconDeviceMobileCode as SimulatorIcon,
+  IconLayoutSidebar as PanelLeft,
+} from '@tabler/icons-react'
+import {
   IconChartBar as BarChart3,
   IconCircleMinus as CircleMinus,
   IconCirclePlus as CirclePlus,
   IconArrowLeft as ArrowLeft,
   IconUserCircle as CircleUserRound,
-  IconBlocks as Blocks,
   IconBug as Bug,
   IconDatabase as Database,
-  IconFileImport as FileImport,
   IconDeviceMobile as Smartphone,
-  IconDeviceMobileCode as SimulatorIcon,
   IconInfoCircle as Info,
   IconMinus as Minus,
   IconPackages as Boxes,
   IconKeyboard as Keyboard,
   IconNetwork as Network,
   IconPalette as Palette,
-  IconLayoutSidebar as PanelLeft,
   IconPlus as Plus,
   IconRefresh as Refresh,
   IconRotate as RotateCcw,
   IconUser as UserRound,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import {
   isCustomModelChoice,
   providerMark,

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { ApprovalDecision, ApprovalRequest } from '@harness/contracts'
-import { IconShieldExclamation as ShieldAlert } from '@tabler/icons-react'
+import { IconShieldExclamation as ShieldAlert } from './sable-icons.js'
 
 /**
  * The agent asking permission.

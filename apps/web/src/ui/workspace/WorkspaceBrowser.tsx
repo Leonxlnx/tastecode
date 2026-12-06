@@ -1,18 +1,17 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { z } from 'zod'
+import { IconWorld as Globe2, IconMessagePlus as MessagePlus } from '@tabler/icons-react'
 import {
   IconArrowLeft as ArrowLeft,
   IconArrowRight as ArrowRight,
   IconExternalLink as ExternalLink,
-  IconWorld as Globe2,
   IconLoader2 as LoaderCircle,
   IconDeviceLaptop as Laptop,
   IconDeviceDesktop as Monitor,
   IconRefresh as RefreshCw,
   IconDeviceMobile as Smartphone,
   IconDeviceTablet as Tablet,
-  IconMessagePlus as MessagePlus,
-} from '@tabler/icons-react'
+} from '../sable-icons.js'
 import type { BrowserCommand, BrowserConsoleEntry, BrowserResult } from '@harness/contracts'
 import {
   agentBrowserIsolated,

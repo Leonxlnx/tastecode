@@ -6,7 +6,7 @@ import {
   type FeedbackKind,
   type FeedbackPreview,
 } from '@harness/contracts'
-import { IconChevronRight, IconLoader2, IconX } from '@tabler/icons-react'
+import { IconChevronRight, IconLoader2, IconX } from './sable-icons.js'
 import type { FeedbackRequest, FeedbackState } from '../feedback-state.js'
 import { IndeterminateRequestError, type Transport } from '../transport.js'
 import { useDialogFocus } from './dialog-focus.js'

@@ -13,7 +13,7 @@ import {
   IconRefresh,
   IconSquare,
   IconX,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import {
   appUpdateInstallState,
   cancelAppUpdateInstall,

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { IconHourglass, IconSparkles } from '@tabler/icons-react'
+import { IconHourglass, IconSparkles } from './sable-icons.js'
 import {
   appUpdateInstallState,
   cancelAppUpdateInstall,

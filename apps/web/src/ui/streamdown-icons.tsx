@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ComponentProps } from 'react'
+import { type TablerIcon } from '@tabler/icons-react'
 import {
   IconCheck as Check,
   IconCopy as Copy,
@@ -10,8 +11,7 @@ import {
   IconX as X,
   IconZoomIn as ZoomIn,
   IconZoomOut as ZoomOut,
-  type TablerIcon,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import type { IconMap } from 'streamdown'
 import { IconMorph } from './IconMorph.js'
 

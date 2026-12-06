@@ -1,5 +1,5 @@
 import { useId, useMemo, useState } from 'react'
-import { IconArrowsShuffle as Shuffle } from '@tabler/icons-react'
+import { IconArrowsShuffle as Shuffle } from './sable-icons.js'
 import {
   AVATAR_STYLES,
   DEFAULT_AVATAR_STYLE,

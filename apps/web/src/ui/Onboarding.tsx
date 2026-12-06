@@ -5,7 +5,7 @@ import {
   IconCornerDownLeft as CornerDownLeft,
   IconFolderOpen as FolderOpen,
   IconLock as Lock,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import {
   type CSSProperties,
   Fragment,

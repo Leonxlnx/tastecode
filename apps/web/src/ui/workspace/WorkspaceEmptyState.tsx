@@ -1,13 +1,15 @@
 import type { ReactNode } from 'react'
 import {
   IconFileDiff as FileDiff,
-  IconFolderOpen as FolderOpen,
   IconWorld as Globe2,
   IconWorldOff as GlobeOff,
   IconMessageCirclePlus as MessageCirclePlus,
+} from '@tabler/icons-react'
+import {
+  IconFolderOpen as FolderOpen,
   IconSubtask as Subtask,
   IconTerminal2 as SquareTerminal,
-} from '@tabler/icons-react'
+} from '../sable-icons.js'
 import { EmptyState } from '../EmptyState.js'
 
 const ICONS = {

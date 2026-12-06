@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { IconGitPullRequest as GitPullRequest } from '@tabler/icons-react'
 import {
   IconArrowRight as ArrowRight,
   IconCheck as Check,
   IconCopy as Copy,
-  IconGitPullRequest as GitPullRequest,
   IconLoader2 as LoaderCircle,
   IconSparkles as Sparkles,
-} from '@tabler/icons-react'
+} from '../sable-icons.js'
 import { isMacOS } from '../../bridge.js'
 import { isComposingKey, shortcutLabel } from '../../shortcuts.js'
 import { IconMorph } from '../IconMorph.js'

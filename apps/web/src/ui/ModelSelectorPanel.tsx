@@ -11,7 +11,7 @@ import {
   IconArrowNarrowRight as ArrowRight,
   IconCheck as Check,
   IconBolt as Zap,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import { performAppHaptic, prepareAppHaptics } from '../haptics.js'
 import { readModelPickerLayout, subscribeModelPickerLayout } from '../model-picker-layout.js'
 import { filterModelChoicesByQuery, type ModelChoice } from '../model-catalog.js'

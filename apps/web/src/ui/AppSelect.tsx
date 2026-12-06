@@ -9,7 +9,7 @@ import {
   type KeyboardEvent,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { IconCheck as Check, IconChevronDown as ChevronDown } from '@tabler/icons-react'
+import { IconCheck as Check, IconChevronDown as ChevronDown } from './sable-icons.js'
 import { isComposingKey, isConfirmEnter } from '../shortcuts.js'
 import { SkeletonRows, SkeletonStatus } from './Skeleton.js'
 import { usePopupPresence } from './use-popup-presence.js'

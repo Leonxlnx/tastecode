@@ -1,5 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { IconChevronDown as ChevronDown, IconFilePencil as FilePenLine } from '@tabler/icons-react'
+import { IconFilePencil as FilePenLine } from '@tabler/icons-react'
+import { IconChevronDown as ChevronDown } from './sable-icons.js'
 import type { Transport } from '../transport.js'
 import { DiffReview } from './DiffReview.js'
 import { ProjectRootContext, projectRelativePath } from './project-relative-path.js'

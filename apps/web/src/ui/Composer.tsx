@@ -34,7 +34,7 @@ import {
   IconTrash as Trash2,
   IconVideo as Video,
   IconX as X,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import { APPROVAL_MODES } from './approval-modes.js'
 import {
   isMacOS,

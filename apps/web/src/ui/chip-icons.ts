@@ -1,9 +1,17 @@
 import {
+  IconBlocks,
+  IconFileDiff,
+  IconShieldSearch,
+  IconSlash,
+  IconTelescope,
+  IconZoomCode,
+  type TablerIcon,
+} from '@tabler/icons-react'
+import {
   IconAdjustmentsHorizontal,
   IconArrowBackUp,
   IconArrowsMinimize,
   IconAt,
-  IconBlocks,
   IconBrain,
   IconBug,
   IconBulb,
@@ -13,7 +21,6 @@ import {
   IconCode,
   IconCoins,
   IconDownload,
-  IconFileDiff,
   IconFilePlus,
   IconFolderPlus,
   IconGauge,
@@ -28,17 +35,12 @@ import {
   IconRefresh,
   IconRepeat,
   IconRobot,
-  IconShieldSearch,
-  IconSlash,
   IconStethoscope,
   IconTarget,
-  IconTelescope,
   IconTerminal2,
   IconWand,
   IconWebhook,
-  IconZoomCode,
-  type TablerIcon,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import { appCommandIcon } from '../app-commands.js'
 import type { ComposerChipKind } from './composer-chips.js'
 

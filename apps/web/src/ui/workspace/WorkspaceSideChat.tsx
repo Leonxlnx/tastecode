@@ -5,7 +5,7 @@ import {
   IconAlertCircle as CircleAlert,
   IconSquare as Square,
   IconX as X,
-} from '@tabler/icons-react'
+} from '../sable-icons.js'
 import { parseFeedbackCommand } from '../../feedback-command.js'
 import { parseSideChatCommand } from '../../side-chat-command.js'
 import {

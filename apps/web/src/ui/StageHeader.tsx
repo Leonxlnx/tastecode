@@ -1,17 +1,19 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import {
+  IconGitPullRequest as GitPullRequest,
+  IconLayoutSidebar as PanelLeft,
+  IconLayoutBottombar as PanelBottom,
+  IconLayoutSidebarRightCollapse as PanelRightClose,
+  IconLayoutSidebarRightExpand as PanelRightOpen,
+} from '@tabler/icons-react'
+import {
   IconTrash as Trash,
   IconCommand as Command,
   IconDots as Ellipsis,
   IconFolderOpen as FolderOpen,
   IconGitBranch as GitBranch,
-  IconGitPullRequest as GitPullRequest,
   IconHistory as History,
   IconKeyboard as Keyboard,
-  IconLayoutSidebar as PanelLeft,
-  IconLayoutBottombar as PanelBottom,
-  IconLayoutSidebarRightCollapse as PanelRightClose,
-  IconLayoutSidebarRightExpand as PanelRightOpen,
   IconPencil as Pencil,
   IconPinned as Pin,
   IconPinnedOff as PinOff,
@@ -20,7 +22,7 @@ import {
   IconEdit as SquarePen,
   IconTerminal2 as SquareTerminal,
   IconX as Close,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import { isDesktop, revealPath, openInFileManagerTitle } from '../bridge.js'
 import {
   DEFAULT_KEYBINDINGS,

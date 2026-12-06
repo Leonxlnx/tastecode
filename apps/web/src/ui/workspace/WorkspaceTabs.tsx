@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useTabDrag } from './useTabDrag.js'
 import { performAppHaptic } from '../../haptics.js'
-import { IconX } from '@tabler/icons-react'
+import { IconX } from '../sable-icons.js'
 
 export type WorkspaceTabLabel = {
   id: string

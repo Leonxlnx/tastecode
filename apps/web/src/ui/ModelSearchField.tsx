@@ -1,5 +1,5 @@
 import { useRef } from 'react'
-import { IconSearch as Search, IconX as X } from '@tabler/icons-react'
+import { IconSearch as Search, IconX as X } from './sable-icons.js'
 import { isComposingKey } from '../shortcuts.js'
 import '../styles/model-search.css'
 

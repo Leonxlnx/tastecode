@@ -31,7 +31,7 @@ import {
   IconTextSize as TextSizeIcon,
   IconTrash as Trash2,
   IconX as X,
-} from '@tabler/icons-react'
+} from '../sable-icons.js'
 import type {
   SimulatorActionInput,
   SimulatorDetail,

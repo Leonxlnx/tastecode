@@ -7,7 +7,7 @@ import {
   IconLoader2 as Loader,
   IconRefresh as Refresh,
   IconX as X,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import { useProviderUpdates, type UpdateOperation } from '../provider-updates.js'
 import { installState, updateKey } from '../provider-install.js'
 import { providerMark } from '../model-catalog.js'

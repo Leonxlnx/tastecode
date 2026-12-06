@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { IconArrowLeft as ArrowLeft } from '@tabler/icons-react'
+import { IconArrowLeft as ArrowLeft } from '../sable-icons.js'
 import { EmptyState } from '../EmptyState.js'
 import { NoticeBody } from '../Notice.js'
 import { Skeleton, SkeletonStatus } from '../Skeleton.js'

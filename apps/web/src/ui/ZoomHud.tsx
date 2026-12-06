@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { IconMinus as Minus, IconPlus as Plus, IconRotate as RotateCcw } from '@tabler/icons-react'
+import { IconMinus as Minus, IconPlus as Plus, IconRotate as RotateCcw } from './sable-icons.js'
 import { onAppZoomChange, setAppZoom } from '../bridge.js'
 
 const HIDE_DELAY_MS = 3_000

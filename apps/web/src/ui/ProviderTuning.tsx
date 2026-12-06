@@ -14,7 +14,7 @@ import {
   IconCheck as Check,
   IconChevronDown as ChevronDown,
   IconRotate as RotateCcw,
-} from '@tabler/icons-react'
+} from './sable-icons.js'
 import type {
   AccountContextSettings,
   AccountRuntimeSetting,

@@ -1,4 +1,4 @@
-import { IconTrash } from '@tabler/icons-react'
+import { IconTrash } from './sable-icons.js'
 import { NoticeBody } from './Notice.js'
 import { NoticePresence } from './NoticePresence.js'
 import './archive-toast.css'

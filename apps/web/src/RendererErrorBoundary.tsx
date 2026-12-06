@@ -7,7 +7,7 @@ import {
   IconCopy,
   IconRefresh,
   IconTerminal2,
-} from '@tabler/icons-react'
+} from './ui/sable-icons.js'
 import {
   canLaunchCrashAgent,
   crashAgents,
