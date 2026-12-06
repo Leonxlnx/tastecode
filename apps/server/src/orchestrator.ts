@@ -58,6 +58,7 @@ import { decodeHistoryCursor, readHistoryPage, type HistoryPage } from './histor
 import { readIndexedNewestHistoryPage } from './history-tail.js'
 import {
   isProviderSessionMissing,
+  lostTasksNotice,
   mapProviderSession,
   DESIGN_FOLLOW_UP_NOTICE,
   RESTORE_CONTEXT_NOTICE,
@@ -95,6 +96,7 @@ import type {
   PanicStopResult,
   ParamsOf,
   AccountContextSettings,
+  AccountRuntimeSetting,
   ProviderContextSettings,
   ProviderContextSettingsMap,
   ProviderAccount,
@@ -192,6 +194,19 @@ type SubagentEventHandler = (
 /** The header value's credential reference in the reserved `tastecode` server. */
 const AGENT_TOOLS_CREDENTIAL = 'tastecode-agent-tools'
 
+export type SimulatorAgentBridge = {
+  readonly serverId: string
+  readonly instructions: string
+  mcpConfigForThread(threadId: string):
+    | {
+        readonly server: McpServerConfig
+        readonly credentials: Record<string, string>
+      }
+    | undefined
+  rebindThread(fromId: string, toThreadId: string): void
+  onThreadClosed(threadId: string): void
+}
+
 type HistoryEntry = { seq: number; event: DomainEvent }
 type HistoryRead = { events: HistoryEntry[]; serializedEvents?: string | undefined }
 
@@ -258,11 +273,51 @@ type BackgroundSourceEntry = {
   /** Infinite while the read is in flight. */
   expiresAt: number
 }
+type OperationGeneration = { cancelled: boolean; revision: number }
+
+/** A cancelled operation keeps its token, even if another starts for the same key. */
+class OperationGenerations {
+  #current = new Map<string, OperationGeneration & { readers: number }>()
+
+  async run<T>(
+    key: string,
+    operation: (generation: OperationGeneration) => Promise<T>,
+  ): Promise<T> {
+    let generation = this.#current.get(key)
+    if (!generation) {
+      generation = { cancelled: false, readers: 0, revision: 0 }
+      this.#current.set(key, generation)
+    }
+    generation.readers++
+    try {
+      return await operation(generation)
+    } finally {
+      if (--generation.readers === 0 && this.#current.get(key) === generation)
+        this.#current.delete(key)
+    }
+  }
+
+  /** Let observers distinguish an intervening Stop that need not cancel their work. */
+  advance(key: string): void {
+    const generation = this.#current.get(key)
+    if (generation) generation.revision++
+  }
+
+  invalidate(key: string): void {
+    const generation = this.#current.get(key)
+    if (generation) {
+      generation.cancelled = true
+      this.#current.delete(key)
+    }
+  }
+}
+
 type AttachedThreadRuntime = {
   thread: Thread
   session: AgentSession
   projectPath: string
   resumable: boolean
+  discarded?: true
   worktree?: Worktree
 }
 /** One provider account's sign-in, limits, control process and model lists. */
@@ -305,6 +360,12 @@ export function resolveWorkspacePath(workspacePath: string): string {
   return workspacePath
 }
 
+/** One key per file whichever way an agent named it; Windows paths ignore case. */
+function checkoutPathKey(folder: string, file: string): string {
+  const resolved = path.resolve(folder, file)
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
 /**
  * The private checkout a chat's stored folder belongs to.
  *
@@ -315,12 +376,6 @@ export function resolveWorkspacePath(workspacePath: string): string {
  * checkout is gone, the walk up can reach an unrelated repository above the
  * worktree directory.
  */
-/** One key per file whichever way an agent named it; Windows paths ignore case. */
-function checkoutPathKey(folder: string, file: string): string {
-  const resolved = path.resolve(folder, file)
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
-}
-
 function privateCheckoutPath(worktreePath: string): string {
   const root = canonicalCheckoutRoot(worktreePath)
   const marker = statSync(path.join(root, '.git'), { throwIfNoEntry: false })
@@ -346,6 +401,15 @@ function assertUserMcpServerId(id: string): void {
   if (id === AGENT_TOOLS_SERVER_ID) {
     throw new Error(`"${AGENT_TOOLS_SERVER_ID}" is reserved for TasteCode's own agent tools.`)
   }
+}
+
+/**
+ * A server name a provider's own MCP command (`codex mcp logout <name>`,
+ * `claude mcp remove <name>`) gets as an argument. One that starts with "-"
+ * would be read as an option of that command instead.
+ */
+function assertMcpServerArgument(id: string): void {
+  if (id.startsWith('-')) throw new Error(`"${id}" is not an MCP server name.`)
 }
 
 function errorMessage(error: unknown): string {
@@ -438,6 +502,13 @@ export class Orchestrator {
    * turn of its own when it ends. Releasing one would end that work and lose the turn.
    */
   #backgroundWorkThreads = new Set<string>()
+  /** Work whose completion the next prompt can no longer expect, across runtime replacements. */
+  #lostBackgroundTasks = new Map<string, readonly string[]>()
+  /**
+   * Requests an agent's runtime waits on the user for, by thread. A background agent can ask
+   * after its turn ended; releasing the runtime would leave a card nothing can answer.
+   */
+  #openRequests = new Map<string, Set<string>>()
   #runtimeOperationCounts = new Map<string, number>()
   /**
    * MCP sign-ins that keep a runtime alive, per thread. `early` holds results
@@ -452,8 +523,6 @@ export class Orchestrator {
   #approvalChanges = new Map<string, Promise<void>>()
   /** First prompts of chats left for their provider to name, until named. */
   #providerNamePrompts = new Map<string, string>()
-  /** Chats that already had their fallback title written, or tried, this run. */
-  #fallbackTitled = new Set<string>()
   /**
    * Chats whose newest user prompt went to their provider as more than the
    * user's words: the Design follow-up notice, a handover, earlier context.
@@ -462,7 +531,7 @@ export class Orchestrator {
   #sideThreads = new Map<string, string>()
   #sideParents = new Map<string, string>()
   #startingSideThreads = new Map<string, Promise<Thread>>()
-  #discardedSideThreads = new Set<string>()
+  #discardedSideThreads = new Map<string, symbol>()
   /** Sub-agent chats this process runs, and the chat that started each. */
   #subagentParents = new Map<string, string>()
   /** Each chat's newest user prompt, which may ask for a sub-agent on another provider. */
@@ -471,6 +540,8 @@ export class Orchestrator {
   #subagents: SubagentBroker
   /** TasteCode's agent tools; absent when this orchestrator serves none. */
   #agentTools: AgentToolsEndpoint | undefined
+  /** Optional local iOS/Android simulator MCP bridge. */
+  #simulatorAgent: SimulatorAgentBridge | undefined
   /** Each parent chat's token for the agent tools, kept while it exists. */
   #agentToolGrants = new Map<string, AgentToolsGrant>()
   #activeTurns = new Set<string>()
@@ -522,19 +593,21 @@ export class Orchestrator {
   #heldQueues = new Set<string>()
   #resumingThreads = new Map<string, Promise<void>>()
   /** The runtime generation each resume started in; a Stop moves the thread past it. */
-  #resumeGenerations = new Map<string, number>()
+  #resumeGenerations = new Map<string, OperationGeneration>()
   /** Prompts waiting on a resume, rejected at once by a Stop. */
   #resumeCancels = new Map<string, Array<(error: Error) => void>>()
-  /** Stops that came while a chat resumed, counted per chat. */
-  #resumeStops = new Map<string, number>()
-  /** Every Stop of a chat, counted per chat. */
-  #stopRequests = new Map<string, number>()
+  /** In-flight prompts and held queues that a Stop while resuming must cancel. */
+  #resumeStops = new OperationGenerations()
   /** The Stops a prompt on its way had seen when it was sent. */
   #submissionStops = new AsyncLocalStorage<{
     threadId: string
-    stops: number
+    stops: OperationGeneration
     stopRequests: number
+    /** The chat's Stop count when the prompt was sent; `stops` counts only while it runs. */
+    stopCount: number
   }>()
+  /** How many Stops each chat has been asked for, for as long as the chat exists. */
+  #stopCounts = new Map<string, number>()
   /** Chats whose provider session is being replaced; nothing may start a turn meanwhile. */
   #changingProvider = new Set<string>()
   /**
@@ -557,9 +630,9 @@ export class Orchestrator {
   #checkoutAccess = new CheckoutAccess()
   #stoppingSessions = new Map<string, AgentSession>()
   #runtimeStops = new Map<string, Promise<void>>()
-  #runtimeGenerations = new Map<string, number>()
+  #runtimeGenerations = new OperationGenerations()
   #disposeGeneration = 0
-  #projectGenerations = new Map<string, number>()
+  #projectGenerations = new OperationGenerations()
   #store: Store
   #recordedDeltas: RecordedDeltaBuffer
   /** The latest patch recorded for each running turn. */
@@ -629,7 +702,7 @@ export class Orchestrator {
   /** What every account's controls share with the default account's. */
   #scopeOptions: Pick<
     ProviderControlsOptions,
-    'controlIdleMs' | 'beforeLimitRead' | 'services' | 'createCodex' | 'chosenRuntime'
+    'controlIdleMs' | 'beforeLimitRead' | 'services' | 'createCodex'
   >
   /** Install, update and sign-in terminals, by terminal id, and the source they change. */
   #providerTerminals = new Map<
@@ -677,6 +750,7 @@ export class Orchestrator {
       onLifecycle?: (threadId: string, lifecycle: ThreadLifecycle) => void
       onLifecycleScheduleChanged?: (hint?: LifecycleScheduleHint) => void
       mcpConfig?: McpConfigStore
+      simulatorAgent?: SimulatorAgentBridge
       customHarnesses?: CustomHarnessStore
       readCredential?: (reference: string) => string
       voiceTranscriber?: VoiceTranscriber
@@ -770,6 +844,7 @@ export class Orchestrator {
     this.#onLifecycle = handlers.onLifecycle ?? (() => {})
     this.#onLifecycleScheduleChanged = handlers.onLifecycleScheduleChanged ?? (() => {})
     this.#mcpConfig = handlers.mcpConfig ?? new McpConfigStore()
+    this.#simulatorAgent = handlers.simulatorAgent
     this.#customHarnesses = handlers.customHarnesses ?? new CustomHarnessStore()
     this.#readCredential = handlers.readCredential ?? readCredential
     this.#voice = new VoiceService(handlers.voiceTranscriber)
@@ -797,7 +872,6 @@ export class Orchestrator {
     )
     this.#stopSettleMs = Math.max(1, handlers.stopSettleMs ?? STOP_SETTLE_TIMEOUT_MS)
     this.#scopeOptions = {
-      chosenRuntime: (provider) => this.#chosenRuntime(provider),
       ...(handlers.controlIdleMs !== undefined ? { controlIdleMs: handlers.controlIdleMs } : {}),
       ...(handlers.beforeLimitRead ? { beforeLimitRead: handlers.beforeLimitRead } : {}),
       ...(handlers.providerServices ? { services: handlers.providerServices } : {}),
@@ -827,6 +901,7 @@ export class Orchestrator {
         read: () => this.#store.limitSnapshot(),
         write: (value) => this.#store.setLimitSnapshot(value),
       },
+      chosenRuntime: (provider) => this.#chosenRuntime(provider),
       ...this.#scopeOptions,
     })
     this.#modelLists = new ModelListCache({
@@ -882,7 +957,7 @@ export class Orchestrator {
         this.#runtimeFor(provider, this.#onLog, accountHome).listModels(
           agent,
           read,
-          this.#runtimeLaunch(provider, agent),
+          this.#runtimeLaunch(provider, agent, accountId),
         ),
       onLog: (_provider, line) => this.#onLog(line),
       onLogin: (_provider, result) => this.#onLogin(provider, result, accountId),
@@ -890,6 +965,7 @@ export class Orchestrator {
       onLimitsChanged: (_provider, source) => this.#onLimitsChanged({ ...source, accountId }),
       onAuthChanged: () => modelLists.invalidate(provider),
       limitSnapshot: snapshot('limits'),
+      chosenRuntime: () => this.#chosenRuntime(provider, accountId),
       ...this.#scopeOptions,
     })
     const modelLists = new ModelListCache({
@@ -977,20 +1053,52 @@ export class Orchestrator {
     return this.#store.providerRuntimeSettings()
   }
 
-  /** New sessions, model lists and limit reads use it; sessions already running keep theirs. */
+  /** The default account's new sessions, model lists and limit reads use it; running ones keep theirs. */
   updateRuntimeSettings(provider: ProviderId, runtime: string | null): ProviderRuntimeSettings {
     validateRuntime(provider, runtime)
     return this.#store.updateProviderRuntimeSettings(provider, runtime)
   }
 
-  /** The provider's chosen runtime, or undefined for its default. Every account shares it. */
-  #chosenRuntime(provider: ProviderId): string | undefined {
-    return runtimeForLaunch(provider, this.#store.providerRuntimeSettings()[provider])
+  accountRuntimeSettings(): readonly AccountRuntimeSetting[] {
+    return this.#store.accountRuntimeSettings()
+  }
+
+  /** A further account's runtime, used as {@link updateRuntimeSettings} uses the default account's. */
+  updateAccountRuntimeSetting(
+    provider: ProviderId,
+    accountId: AccountId,
+    runtime: string | null,
+  ): readonly AccountRuntimeSetting[] {
+    if (accountId === DEFAULT_ACCOUNT_ID) {
+      throw new Error("The default account uses its provider's runtime setting.")
+    }
+    validateRuntime(provider, runtime)
+    // Throws for an account that is gone or one this provider cannot have.
+    this.#accounts.home(provider, accountId)
+    return this.#store.updateAccountRuntimeSetting(provider, accountId, runtime)
+  }
+
+  /**
+   * The account's chosen runtime, or undefined for the default one. Each account
+   * chooses alone: one without a choice does not follow another account's.
+   */
+  #chosenRuntime(provider: ProviderId, accountId?: AccountId): string | undefined {
+    const chosen =
+      accountId === undefined || accountId === DEFAULT_ACCOUNT_ID
+        ? this.#store.providerRuntimeSettings()[provider]
+        : this.#store
+            .accountRuntimeSettings()
+            .find((entry) => entry.provider === provider && entry.accountId === accountId)?.runtime
+    return runtimeForLaunch(provider, chosen)
   }
 
   /** Custom harnesses start their own engine; only the provider's own CLI follows the choice. */
-  #runtimeLaunch(provider: ProviderId, agent: string | undefined): Pick<StartOptions, 'runtime'> {
-    const runtime = agent ? undefined : this.#chosenRuntime(provider)
+  #runtimeLaunch(
+    provider: ProviderId,
+    agent: string | undefined,
+    accountId?: AccountId,
+  ): Pick<StartOptions, 'runtime'> {
+    const runtime = agent ? undefined : this.#chosenRuntime(provider, accountId)
     return runtime === undefined ? {} : { runtime }
   }
 
@@ -1008,8 +1116,8 @@ export class Orchestrator {
   /**
    * Custom harnesses configure their own engine, so only the provider's own
    * CLI is tuned. A further account's own context settings come first; without
-   * any it runs with its provider's. Every account runs through the provider's
-   * chosen runtime.
+   * any it runs with its provider's. Each account runs through its own chosen
+   * runtime.
    */
   #contextRuntimeOptions(
     provider: ProviderId,
@@ -1017,7 +1125,7 @@ export class Orchestrator {
     accountId: string | undefined,
   ): StartOptions {
     if (agent) return {}
-    const launch = this.#runtimeLaunch(provider, agent)
+    const launch = this.#runtimeLaunch(provider, agent, accountId)
     const own =
       accountId === undefined || accountId === DEFAULT_ACCOUNT_ID
         ? undefined
@@ -1093,7 +1201,8 @@ export class Orchestrator {
   /** Whether a chat still has the stand-in title it got while its provider was to name it. */
   awaitsProviderTitle(threadId: string): boolean {
     return (
-      !this.#fallbackTitled.has(threadId) && this.#store.provisionalTitle(threadId) !== undefined
+      !this.#store.threadMarkedThisRun(threadId, 'fallbackTitled') &&
+      this.#store.provisionalTitle(threadId) !== undefined
     )
   }
 
@@ -1106,8 +1215,13 @@ export class Orchestrator {
   async nameUnnamedChat(threadId: string): Promise<boolean> {
     const provisional = this.#store.provisionalTitle(threadId)
     const chat = this.#store.thread(threadId)
-    if (provisional === undefined || !chat || this.#fallbackTitled.has(threadId)) return false
-    this.#fallbackTitled.add(threadId)
+    if (
+      provisional === undefined ||
+      !chat ||
+      this.#store.threadMarkedThisRun(threadId, 'fallbackTitled')
+    )
+      return false
+    this.#store.markThreadThisRun(threadId, 'fallbackTitled')
     // A chat from before this run is known only by its stand-in, the start of its first prompt.
     const request = this.#providerNamePrompts.get(threadId) ?? provisional
     this.#providerNamePrompts.delete(threadId)
@@ -1157,7 +1271,7 @@ export class Orchestrator {
       []
     let lastError: unknown
     for (;;) {
-      const loaders = this.#backgroundSourceLoaders().filter(
+      const loaders = this.#backgroundSourceLoaders(chat).filter(
         (loader) =>
           !failed.some(
             (source) =>
@@ -1168,17 +1282,23 @@ export class Orchestrator {
       )
       const resolved = await resolveBackgroundModelFrom(preference, loaders)
       if (!resolved) break
+      // A custom harness keeps its own sign-in; another provider has no account of this chat.
+      const ownAccount = chat && !resolved.agent && resolved.provider === chat.provider
       const runtime = this.#runtimeFor(
         resolved.provider,
         this.#onLog,
-        // A custom harness keeps its own sign-in; another provider has no account of this chat.
-        chat && !resolved.agent && resolved.provider === chat.provider
-          ? threadAccountHome(this.#accounts, chat)
-          : undefined,
+        ownAccount ? threadAccountHome(this.#accounts, chat) : undefined,
+      )
+      // The account's own runtime choice, as its chats and model lists use it.
+      const { runtime: runtimeChoice } = this.#runtimeLaunch(
+        resolved.provider,
+        resolved.agent,
+        ownAccount ? chat.accountId : undefined,
       )
       try {
         return await runBackgroundCompletion({
           runtime,
+          runtimeChoice,
           selection: resolved,
           prompt,
           onCleanupError: (error) =>
@@ -1202,18 +1322,36 @@ export class Orchestrator {
     )
   }
 
-  #backgroundSourceLoaders(): BackgroundModelSourceLoader[] {
+  /**
+   * `chat`: its own provider answers as its account, whose sign-in and plan
+   * decide what can write for it, whatever the default account has.
+   */
+  #backgroundSourceLoaders(chat?: {
+    provider: ProviderId
+    accountId?: AccountId | undefined
+  }): BackgroundModelSourceLoader[] {
     // The desktop starts only the providers the user added; background writing
     // is no exception. Custom harnesses are not part of the roster.
     const roster = this.#store.providerRoster()
     const added = BACKGROUND_PROVIDERS.filter(
       ([provider]) => roster === null || roster.includes(provider),
     )
-    const builtIns = added.map(([provider, displayName]) => ({
-      provider,
-      load: () =>
-        this.#backgroundSource(provider, () => this.#discoverProviderSource(provider, displayName)),
-    }))
+    const builtIns = added.map(([provider, displayName]) => {
+      const accountId =
+        chat?.provider === provider && chat.accountId !== DEFAULT_ACCOUNT_ID
+          ? chat.accountId
+          : undefined
+      return {
+        provider,
+        load: async () => {
+          // A chat whose account is gone gets no writing, rather than another account's.
+          if (accountId) threadAccountHome(this.#accounts, { provider, accountId })
+          return this.#backgroundSource(accountId ? `${provider}@${accountId}` : provider, () =>
+            this.#discoverProviderSource(provider, displayName, accountId),
+          )
+        },
+      }
+    })
     const custom = this.#customHarnesses.list().map((harness) => ({
       provider: harness.provider,
       agent: harness.id,
@@ -1258,11 +1396,12 @@ export class Orchestrator {
   async #discoverProviderSource(
     provider: (typeof BACKGROUND_PROVIDERS)[number][0],
     displayName: string,
+    accountId?: AccountId,
   ): Promise<AvailableBackgroundModelSource | undefined> {
     try {
-      const account = await this.account(provider)
+      const account = await this.account(provider, undefined, accountId)
       if (!account.signedIn) return undefined
-      const models = await this.listModels(provider)
+      const models = await this.listModels(provider, undefined, accountId)
       if (models.length === 0) return undefined
       return {
         id: provider,
@@ -1360,6 +1499,7 @@ export class Orchestrator {
             }),
       })
     }
+    if (this.#simulatorAgent) servers.delete(this.#simulatorAgent.serverId)
     return {
       capabilities: inventory.capabilities,
       servers: [...servers.values()],
@@ -1473,14 +1613,20 @@ export class Orchestrator {
   #sessionStart(
     provider: ProviderId,
     instructions?: string,
-    { skills = true }: { skills?: boolean } = {},
+    { skills = true, threadId }: { skills?: boolean; threadId?: string | undefined } = {},
   ): Pick<StartOptions, 'instructions' | 'skillPlugin'> {
     const bundled = skills ? this.#bundledSkills() : undefined
     const native = this.#controls.forProvider(provider).capabilities.defaultSkillsPlugin
     const catalog = bundled && !native ? bundled.catalog : ''
+    const simulatorInstructions =
+      threadId !== undefined &&
+      (PROVIDER_CAPABILITIES[provider].managedMcp || PROVIDER_CAPABILITIES[provider].agentTools) &&
+      this.#simulatorAgent?.mcpConfigForThread(threadId)
+        ? this.#simulatorAgent.instructions
+        : undefined
     return {
       instructions: composeInstructions(
-        [catalog, instructions?.trim()].filter(Boolean).join('\n\n'),
+        [catalog, instructions?.trim(), simulatorInstructions].filter(Boolean).join('\n\n'),
       ),
       ...(bundled?.skills.length && native ? { skillPlugin: bundled.root } : {}),
     }
@@ -1565,10 +1711,10 @@ export class Orchestrator {
     }
     // A runtime that starts from here reads the saved servers.
     if (active.size === 0) return
-    const options = this.#mcpRuntimeOptions(provider, projectPath)
     const results = await Promise.allSettled(
       [...active].map(async ([threadId, entry]) => {
         if (entry.session.reloadMcpServers) {
+          const options = this.#mcpRuntimeOptions(provider, projectPath, threadId)
           // A chat with agent tools keeps them through a reload.
           const own = this.#agentToolGrants.has(threadId)
             ? (await this.#agentToolsOptions(provider, threadId, options)).options
@@ -1605,8 +1751,20 @@ export class Orchestrator {
     serverId: string,
   ): Promise<{ loginId: string; authUrl: string }> {
     this.#requireMcpManagement(provider)
-    const active = this.#findProjectRuntime(provider, projectPath)
-    if (!active?.[1].session.startMcpOAuth) {
+    const active = this.#findProjectRuntime(
+      provider,
+      projectPath,
+      ({ session }) => session.startMcpOAuth !== undefined,
+    )
+    if (!active) {
+      // Without a chat, a provider that can signs in from a process of its own.
+      const control = this.#controls.forProvider(provider)
+      if (control.startMcpOAuth) {
+        return control.startMcpOAuth(projectPath, serverId, (result) => {
+          this.#onMcpOAuth(provider, projectPath, result)
+          if (result.success) void this.#afterProviderMcpChange(provider, projectPath, serverId)
+        })
+      }
       throw new Error(
         'start a compatible session for this project before signing in to an MCP server',
       )
@@ -1654,6 +1812,152 @@ export class Orchestrator {
     this.#pruneIdleThreadRuntimes()
   }
 
+  /**
+   * Clears the server's stored sign-in. A chat of the project clears it
+   * itself, which drops that chat's connection too; without one, the
+   * provider's own tool does. The project's other chats reconnect, so none
+   * keeps using the old sign-in.
+   */
+  async signOutMcpServer(
+    provider: ProviderId,
+    projectPath: string,
+    serverId: string,
+  ): Promise<void> {
+    this.#requireMcpManagement(provider)
+    const active = this.#findProjectRuntime(
+      provider,
+      projectPath,
+      ({ session }) => session.signOutMcpServer !== undefined,
+    )
+    if (active) {
+      const [threadId, entry] = active
+      await this.#withThreadRuntimeOperation(threadId, () =>
+        entry.session.signOutMcpServer!(serverId, entry.thread.id),
+      )
+    } else {
+      const control = this.#controls.forProvider(provider)
+      if (!control.signOutMcpServer) {
+        throw new Error(`provider "${provider}" cannot sign out of an MCP server`)
+      }
+      assertMcpServerArgument(serverId)
+      this.#requireProject(projectPath)
+      await control.signOutMcpServer(projectPath, serverId)
+    }
+    await this.#afterProviderMcpChange(provider, projectPath, serverId, active?.[0])
+  }
+
+  /**
+   * Connects the project's chats to the server again. Without a chat there is
+   * no connection, so the project's list is read anew.
+   */
+  async reconnectMcpServer(
+    provider: ProviderId,
+    projectPath: string,
+    serverId: string,
+  ): Promise<void> {
+    this.#requireMcpManagement(provider)
+    const chats = this.#projectRuntimes(provider, projectPath).filter(
+      ([, entry]) => entry.session.reconnectMcpServer !== undefined,
+    )
+    const results = await Promise.allSettled(
+      chats.map(([threadId, entry]) =>
+        this.#withThreadRuntimeOperation(threadId, () =>
+          entry.session.reconnectMcpServer!(serverId, entry.thread.id),
+        ),
+      ),
+    )
+    this.#controls.providerMcpChanged(provider, projectPath)
+    this.#onMcpChanged(provider, projectPath)
+    const failures = results.filter((result) => result.status === 'rejected')
+    if (failures.length === 1) throw failures[0]!.reason
+    if (failures.length > 1)
+      throw new AggregateError(
+        failures.map((failure) => failure.reason),
+        'Could not reconnect the MCP server in every chat',
+      )
+  }
+
+  /**
+   * Removes a server from the provider's own configuration, which every
+   * project and the provider's own tools share. A provider that reloads its
+   * configuration hands it to the open chats; the others keep the server
+   * until they start again.
+   */
+  async removeInheritedMcpServer(
+    provider: ProviderId,
+    projectPath: string,
+    serverId: string,
+  ): Promise<void> {
+    this.#requireMcpManagement(provider)
+    assertUserMcpServerId(serverId)
+    assertMcpServerArgument(serverId)
+    const control = this.#controls.forProvider(provider)
+    if (!control.removeInheritedMcpServer) {
+      throw new Error(`provider "${provider}" cannot remove an MCP server from its own settings`)
+    }
+    this.#requireProject(projectPath)
+    await control.removeInheritedMcpServer(projectPath, serverId)
+    this.#controls.providerMcpChanged(provider, projectPath, { removedServerId: serverId })
+    if (PROVIDER_CAPABILITIES[provider].inheritedMcp) {
+      await this.reloadMcpServers(provider, projectPath).catch((error: unknown) =>
+        this.#onLog(`MCP reload after removing ${serverId} failed: ${errorMessage(error)}`),
+      )
+    }
+    this.#onMcpChanged(provider, projectPath)
+  }
+
+  /**
+   * After a sign-in changed outside a chat's own connection: the project's
+   * chats reconnect to the server (Codex's, which cannot, reload when they
+   * next run), and its list is read anew. Failures only log; the change
+   * itself happened.
+   */
+  async #afterProviderMcpChange(
+    provider: ProviderId,
+    projectPath: string,
+    serverId: string,
+    exceptThreadId?: string,
+  ): Promise<void> {
+    const chats = this.#projectRuntimes(provider, projectPath).filter(
+      ([threadId]) => threadId !== exceptThreadId,
+    )
+    await Promise.all(
+      chats.map(async ([threadId, entry]) => {
+        if (!entry.session.reconnectMcpServer) return
+        try {
+          await this.#withThreadRuntimeOperation(threadId, () =>
+            entry.session.reconnectMcpServer!(serverId, entry.thread.id),
+          )
+        } catch (error) {
+          this.#onLog(`MCP reconnect of ${serverId} failed: ${errorMessage(error)}`)
+        }
+      }),
+    )
+    if (
+      PROVIDER_CAPABILITIES[provider].inheritedMcp &&
+      chats.some(([, entry]) => !entry.session.reconnectMcpServer)
+    ) {
+      await this.reloadMcpServers(provider, projectPath).catch((error: unknown) =>
+        this.#onLog(`MCP reload after a sign-in change failed: ${errorMessage(error)}`),
+      )
+    }
+    this.#controls.providerMcpChanged(provider, projectPath)
+    this.#onMcpChanged(provider, projectPath)
+  }
+
+  /** The project's chats on the default account, whose MCP sign-ins this page manages. */
+  #projectRuntimes(
+    provider: ProviderId,
+    projectPath: string,
+  ): Array<[string, AttachedThreadRuntime]> {
+    const chats: Array<[string, AttachedThreadRuntime]> = []
+    for (const threadId of this.#runtimeThreadIdsByProject.get(provider)?.get(projectPath) ?? []) {
+      const entry = this.#threads.get(threadId)
+      if (entry && entry.thread.accountId === undefined) chats.push([threadId, entry])
+    }
+    return chats
+  }
+
   cancelMcpOAuth(provider: ProviderId): never {
     throw new Error(
       `provider "${provider}" cannot cancel MCP OAuth; close the browser flow instead`,
@@ -1684,15 +1988,22 @@ export class Orchestrator {
     return stale
   }
 
+  /** A provider's MCP command runs in this folder: one of TasteCode's projects, never any path. */
+  #requireProject(projectPath: string): void {
+    if (!this.#store.project(projectPath)) throw new Error('project is not registered')
+  }
+
   #requireMcpManagement(provider: ProviderId): void {
     assertProviderOffered(provider)
     if (!PROVIDER_CAPABILITIES[provider].managedMcp)
       throw new Error(`provider "${provider}" cannot manage MCP servers yet`)
   }
 
-  #mcpRuntimeOptions(provider: ProviderId, projectPath: string): StartOptions {
-    if (!PROVIDER_CAPABILITIES[provider].managedMcp) return {}
-    const mcpServers = this.#mcpConfig.list(provider, projectPath)
+  #mcpRuntimeOptions(provider: ProviderId, projectPath: string, threadId?: string): StartOptions {
+    const canManage = PROVIDER_CAPABILITIES[provider].managedMcp
+    const canInjectSimulator = canManage || PROVIDER_CAPABILITIES[provider].agentTools
+    if (!canInjectSimulator) return {}
+    const mcpServers = canManage ? [...this.#mcpConfig.list(provider, projectPath)] : []
     const mcpCredentials: Record<string, string> = {}
     for (const server of mcpServers) {
       if (!server.enabled) continue
@@ -1706,6 +2017,14 @@ export class Orchestrator {
         }
       }
     }
+    if (threadId !== undefined && this.#simulatorAgent) {
+      const injected = this.#simulatorAgent.mcpConfigForThread(threadId)
+      if (injected && !mcpServers.some((entry) => entry.id === injected.server.id)) {
+        mcpServers.push(injected.server)
+        Object.assign(mcpCredentials, injected.credentials)
+      }
+    }
+    if (!canManage && mcpServers.length === 0) return {}
     return { mcpServers, mcpCredentials }
   }
 
@@ -1920,32 +2239,34 @@ export class Orchestrator {
     // Before the base-branch switch below, which would move the user's checkout
     // for a chat that can never start.
     assertProviderOffered(provider)
-    const generation = {
-      dispose: this.#disposeGeneration,
-      panic: this.#panicGeneration,
-      project: this.#projectGenerations.get(resolved) ?? 0,
-    }
-    const start = () => this.#startThread(provider, workspacePath, options, generation)
-    if (options.isolate) return start()
-    const owner = `start-${crypto.randomUUID()}`
-    this.#checkoutAccess.beginTurn(resolved, owner)
-    try {
-      if (!options.baseRef) return await start()
-      if (options.baseRef !== 'HEAD') {
-        const branch = await currentBranch(resolved)
-        // A git that timed out on a busy machine says nothing about the
-        // checkout. Switching on that guess timed out as well and failed the
-        // chat ("could not switch to main"); starting where it is does not.
-        if (branch === undefined || branch === options.baseRef) return await start()
+    return this.#projectGenerations.run(resolved, async (project) => {
+      const generation = {
+        dispose: this.#disposeGeneration,
+        panic: this.#panicGeneration,
+        project,
       }
-    } finally {
-      this.#checkoutAccess.endTurn(owner)
-    }
-    // Prevent a restore or turn from slipping between branch selection and
-    // attaching the new runtime. Branch selection is a server operation.
-    return this.#checkoutAccess.exclusive(resolved, async () => {
-      if (options.baseRef) await switchWorkspaceBranch(resolved, options.baseRef)
-      return start()
+      const start = () => this.#startThread(provider, workspacePath, options, generation)
+      if (options.isolate) return start()
+      const owner = `start-${crypto.randomUUID()}`
+      this.#checkoutAccess.beginTurn(resolved, owner)
+      try {
+        if (!options.baseRef) return await start()
+        if (options.baseRef !== 'HEAD') {
+          const branch = await currentBranch(resolved)
+          // A git that timed out on a busy machine says nothing about the
+          // checkout. Switching on that guess timed out as well and failed the
+          // chat ("could not switch to main"); starting where it is does not.
+          if (branch === undefined || branch === options.baseRef) return await start()
+        }
+      } finally {
+        this.#checkoutAccess.endTurn(owner)
+      }
+      // Prevent a restore or turn from slipping between branch selection and
+      // attaching the new runtime. Branch selection is a server operation.
+      return this.#checkoutAccess.exclusive(resolved, async () => {
+        if (options.baseRef) await switchWorkspaceBranch(resolved, options.baseRef)
+        return start()
+      })
     })
   }
 
@@ -2098,13 +2419,21 @@ export class Orchestrator {
       throw new Error('This chat is already moving to another provider.')
     }
     this.#assertCanChangeProvider(threadId)
-    const approvalChange = this.#approvalChanges.get(threadId)
-    if (approvalChange) await approvalChange.catch(() => undefined)
-
+    // Taken before the first wait: a second move that came in meanwhile passed the check
+    // above, then stopped this one's new session and took the chat.
     this.#changingProvider.add(threadId)
     const panicGeneration = this.#panicGeneration
     const disposeGeneration = this.#disposeGeneration
     try {
+      const approvalChange = this.#approvalChanges.get(threadId)
+      if (approvalChange) {
+        await approvalChange.catch(() => undefined)
+        // The chat may have been closed, or started a turn, while the mode changed.
+        const current = this.#store.thread(threadId)
+        if (!current || current.closedAt !== undefined)
+          throw new Error(`no such thread: ${threadId}`)
+        this.#assertCanChangeProvider(threadId)
+      }
       // A resume already under way would attach the session the chat leaves.
       await this.#resumingThreads.get(threadId)?.catch(() => undefined)
       if (stored.worktreePath && !existsSync(stored.worktreePath)) {
@@ -2128,16 +2457,16 @@ export class Orchestrator {
         ...(target.effort ? { effort: target.effort } : {}),
         ...(target.serviceTier ? { serviceTier: target.serviceTier } : {}),
         ...(approval ? { approval } : {}),
-        ...this.#sessionStart(target.provider),
+        ...this.#sessionStart(target.provider, undefined, { threadId }),
         ...(this.#offersAgentTools(target.provider)
           ? (
               await this.#agentToolsOptions(
                 target.provider,
                 threadId,
-                this.#mcpRuntimeOptions(target.provider, stored.projectPath),
+                this.#mcpRuntimeOptions(target.provider, stored.projectPath, threadId),
               )
             ).options
-          : this.#mcpRuntimeOptions(target.provider, stored.projectPath)),
+          : this.#mcpRuntimeOptions(target.provider, stored.projectPath, threadId)),
         ...this.#contextRuntimeOptions(target.provider, target.agent, accountId),
       }
       // Another account of the same provider can take the session itself.
@@ -2308,13 +2637,15 @@ export class Orchestrator {
       accountId?: AccountId | undefined
       continueFrom?: string | undefined
     },
-    generation: { dispose: number; panic: number; project: number },
+    generation: { dispose: number; panic: number; project: OperationGeneration },
   ): Promise<Thread> {
-    const mcp = this.#mcpRuntimeOptions(provider, workspacePath)
+    const simulatorThreadKey = options.ephemeral ? undefined : `${provider}-${crypto.randomUUID()}`
+    const mcp = this.#mcpRuntimeOptions(provider, workspacePath, simulatorThreadKey)
     // Awaited only when offered, so other starts keep their timing.
-    const agentTools = this.#offersAgentTools(provider)
-      ? await this.#agentToolsOptions(provider, undefined, mcp)
-      : { options: mcp, grant: undefined }
+    const agentTools =
+      !options.ephemeral && this.#offersAgentTools(provider)
+        ? await this.#agentToolsOptions(provider, undefined, mcp)
+        : { options: mcp, grant: undefined }
     try {
       const thread = await this.#launchThread(
         provider,
@@ -2322,6 +2653,7 @@ export class Orchestrator {
         options,
         generation,
         agentTools.options,
+        simulatorThreadKey,
       )
       if (agentTools.grant) {
         agentTools.grant.bind(thread.id)
@@ -2329,6 +2661,9 @@ export class Orchestrator {
       }
       return thread
     } catch (error) {
+      if (simulatorThreadKey !== undefined) {
+        this.#simulatorAgent?.onThreadClosed(simulatorThreadKey)
+      }
       agentTools.grant?.revoke()
       throw error
     }
@@ -2342,14 +2677,14 @@ export class Orchestrator {
       continueFrom,
       ...options
     }: StartOptions & { accountId?: AccountId | undefined; continueFrom?: string | undefined },
-    generation: { dispose: number; panic: number; project: number },
+    generation: { dispose: number; panic: number; project: OperationGeneration },
     mcpOptions: StartOptions,
+    simulatorThreadKey?: string,
   ): Promise<Thread> {
     const cancelled = () =>
       generation.dispose !== this.#disposeGeneration ||
       generation.panic !== this.#panicGeneration ||
-      generation.project !==
-        (this.#projectGenerations.get(resolveWorkspacePath(workspacePath)) ?? 0)
+      generation.project.cancelled
     if (cancelled()) throw new Error('task start cancelled by shutdown or panic stop')
     const accountId = accountForNewThread(
       this.#accounts,
@@ -2361,13 +2696,14 @@ export class Orchestrator {
     if (continueFrom !== undefined) this.#assertContinuable(continueFrom, provider)
     // The id has to exist before the worktree, and the worktree before the
     // agent — it is the directory the agent will be spawned in.
-    const threadId = `${provider}-${crypto.randomUUID()}`
+    const threadId = simulatorThreadKey ?? `${provider}-${crypto.randomUUID()}`
     const resolvedWorkspacePath = resolveWorkspacePath(workspacePath)
     const runtime = this.#runtimeFor(provider, this.#onLog, accountHome)
     const runtimeOptions = {
       ...options,
       ...this.#sessionStart(provider, options.instructions, {
         skills: !options.ephemeral,
+        threadId: simulatorThreadKey,
       }),
       ...mcpOptions,
       ...this.#contextRuntimeOptions(provider, options.agent, accountId),
@@ -2415,7 +2751,11 @@ export class Orchestrator {
 
     const { session } = started
     const thread = onAccount(started.thread, accountId)
+    if (simulatorThreadKey !== undefined) {
+      this.#simulatorAgent?.rebindThread(simulatorThreadKey, thread.id)
+    }
     if (cancelled()) {
+      if (simulatorThreadKey !== undefined) this.#simulatorAgent?.onThreadClosed(thread.id)
       this.#checkoutAccess.retainStopping(directory, thread.id)
       await this.#stopThreadProvider(thread.id, session)
       if (worktree) await removeWorktree(worktree, true)
@@ -2540,8 +2880,11 @@ export class Orchestrator {
       ...options,
       approval,
       ...(storedParent.agent ? { agent: storedParent.agent } : {}),
-      instructions: composeInstructions(sideChatInstructionsFromReplay(parentHistory)),
-      ...this.#mcpRuntimeOptions(provider, storedParent.projectPath),
+      ...this.#sessionStart(provider, sideChatInstructionsFromReplay(parentHistory), {
+        skills: false,
+        threadId: parentThreadId,
+      }),
+      ...this.#mcpRuntimeOptions(provider, storedParent.projectPath, parentThreadId),
       ...this.#contextRuntimeOptions(provider, storedParent.agent, storedParent.accountId),
     }
 
@@ -2837,6 +3180,8 @@ export class Orchestrator {
       release: () => releaseTurnStart(),
     }
     this.#turnStartBarriers.set(threadId, turnStartBarrier)
+    const disposeGeneration = this.#disposeGeneration
+    let lostTasks: readonly string[] | undefined
     try {
       this.#checkoutAccess.beginTurn(this.#repoPath(threadId), threadId)
       // Before the agent writes, not after. A checkpoint taken afterwards would
@@ -2848,6 +3193,14 @@ export class Orchestrator {
       if (this.#threads.get(threadId) !== entry) {
         throw new Error('turn cancelled because the provider session changed')
       }
+      // Changing a turn setting can replace the process. Its lost work belongs on this prompt.
+      const preparation = entry.session.prepareTurn?.(threadId, options)
+      if (preparation) {
+        await preparation
+        if (this.#threads.get(threadId) !== entry || panicGeneration !== this.#panicGeneration) {
+          throw new Error('turn cancelled during provider configuration')
+        }
+      }
       const brief = existsSync(path.join(this.#repoPath(threadId), '.taste', 'brief.json'))
       // A provider runs its own slash command only when the prompt starts with
       // it, so a command goes as typed and whatever would go in front of it waits
@@ -2856,13 +3209,25 @@ export class Orchestrator {
         (brief ||
           handover ||
           continuation ||
+          this.#lostBackgroundTasks.has(threadId) ||
           unreadSubagents !== undefined ||
           creatify !== '' ||
           this.#store.threadNeedsRestoreContext(threadId)) &&
         (await this.#isProviderCommand(threadId, entry, text))
       const words = `${text}${creatify}`
       const ownPrompt = brief ? `${DESIGN_FOLLOW_UP_NOTICE}${words}` : words
-      const prompt = unreadSubagents ? `${unreadSubagents.text}${ownPrompt}` : ownPrompt
+      let prompt = unreadSubagents ? `${unreadSubagents.text}${ownPrompt}` : ownPrompt
+      if (!command) lostTasks = this.#lostBackgroundTasks.get(threadId)
+      if (lostTasks) {
+        this.#lostBackgroundTasks.delete(threadId)
+        prompt = lostTasksNotice(lostTasks) + prompt
+        pendingStart.submission ??= {
+          id: crypto.randomUUID(),
+          text,
+          attachments,
+          createdAt: Date.now(),
+        }
+      }
       const sent = command
         ? text
         : handover
@@ -2879,11 +3244,13 @@ export class Orchestrator {
             )
       this.#notePromptWrapping(threadId, sent !== text)
       const turnId = await entry.session.sendTurn(threadId, sent, attachments, options)
+      // Once the provider accepts the prompt, a later disconnect must not repeat its note.
+      lostTasks = undefined
       if (panicGeneration !== this.#panicGeneration) {
         await entry.session.interrupt(threadId)
         throw new Error('turn cancelled by panic stop')
       }
-      if (this.#discardedSideThreads.has(threadId)) {
+      if (entry.discarded) {
         throw new Error('Side chat was closed while its turn was starting.')
       }
       if (this.#threads.get(threadId) !== entry) {
@@ -2904,6 +3271,16 @@ export class Orchestrator {
       }
       return turnId
     } catch (error) {
+      if (
+        lostTasks &&
+        this.#disposeGeneration === disposeGeneration &&
+        this.#store.thread(threadId)
+      ) {
+        this.#lostBackgroundTasks.set(threadId, [
+          ...lostTasks,
+          ...(this.#lostBackgroundTasks.get(threadId) ?? []),
+        ])
+      }
       if (this.#threads.get(threadId) === entry) this.#markIdleRuntimeEligible(threadId)
       this.#forgetPendingTurnStart(threadId, pendingStart)
       throw error
@@ -2957,13 +3334,16 @@ export class Orchestrator {
       submission =
         outer?.threadId === threadId
           ? submit()
-          : this.#submissionStops.run(
-              {
-                threadId,
-                stops: this.#resumeStops.get(threadId) ?? 0,
-                stopRequests: this.#stopRequests.get(threadId) ?? 0,
-              },
-              submit,
+          : this.#resumeStops.run(threadId, (stops) =>
+              this.#submissionStops.run(
+                {
+                  threadId,
+                  stops,
+                  stopRequests: stops.revision,
+                  stopCount: this.#stopCounts.get(threadId) ?? 0,
+                },
+                submit,
+              ),
             )
     } catch (error) {
       return Promise.reject(error instanceof Error ? error : new Error(String(error)))
@@ -2991,20 +3371,17 @@ export class Orchestrator {
     const disposeGeneration = this.#disposeGeneration
     if (this.#panicStopping) throw new Error('turn cancelled by panic stop')
     const tracked = this.#submissionStops.getStore()
-    const sentUnder =
-      tracked?.threadId === threadId ? tracked.stops : (this.#resumeStops.get(threadId) ?? 0)
+    const sentUnder = tracked?.threadId === threadId ? tracked.stops : undefined
     // A prompt that was on its way when a Stop came while the chat resumed goes with it.
     const stoppedOnTheWay = () => {
-      if ((this.#resumeStops.get(threadId) ?? 0) !== sentUnder)
-        throw new Error('turn cancelled while resuming')
+      if (sentUnder?.cancelled) throw new Error('turn cancelled while resuming')
     }
     // At once, before it waits for anything, and without releasing what the Stop held.
     stoppedOnTheWay()
     // The user is writing again after a Stop: what they queued before it may go, in order.
     // A prompt that was already on its way when the Stop came is not that.
     const sentBeforeAStop =
-      tracked?.threadId === threadId &&
-      tracked.stopRequests !== (this.#stopRequests.get(threadId) ?? 0)
+      tracked?.threadId === threadId && tracked.stopRequests !== tracked.stops.revision
     if (!sentBeforeAStop) this.#heldQueues.delete(threadId)
     if (this.#changingProvider.has(threadId)) {
       throw new Error('This chat is moving to another provider. Send again once it has moved.')
@@ -3174,26 +3551,26 @@ export class Orchestrator {
       !this.isTurnRunning(threadId)
     ) {
       // A Stop or Stop all while it waits wins, as it does for a prompt the user sends.
-      const stops = this.#resumeStops.get(threadId) ?? 0
-      const panicGeneration = this.#panicGeneration
-      const disposeGeneration = this.#disposeGeneration
-      const stoppedMeanwhile = () => {
-        if (
-          this.#panicStopping ||
-          panicGeneration !== this.#panicGeneration ||
-          disposeGeneration !== this.#disposeGeneration
-        )
-          throw new Error('turn cancelled by panic stop or shutdown')
-        if ((this.#resumeStops.get(threadId) ?? 0) !== stops)
-          throw new Error('turn cancelled while resuming')
-      }
-      // An access mode change resumes the chat itself, in its new mode.
-      const approvalChange = this.#approvalChanges.get(threadId)
-      if (approvalChange) await approvalChange.catch(() => undefined)
-      stoppedMeanwhile()
-      await this.#ensureThread(threadId)
-      stoppedMeanwhile()
-      return this.#sendHeldQueuedTurn(threadId, queuedTurnId)
+      return this.#resumeStops.run(threadId, async (stops) => {
+        const panicGeneration = this.#panicGeneration
+        const disposeGeneration = this.#disposeGeneration
+        const stoppedMeanwhile = () => {
+          if (
+            this.#panicStopping ||
+            panicGeneration !== this.#panicGeneration ||
+            disposeGeneration !== this.#disposeGeneration
+          )
+            throw new Error('turn cancelled by panic stop or shutdown')
+          if (stops.cancelled) throw new Error('turn cancelled while resuming')
+        }
+        // An access mode change resumes the chat itself, in its new mode.
+        const approvalChange = this.#approvalChanges.get(threadId)
+        if (approvalChange) await approvalChange.catch(() => undefined)
+        stoppedMeanwhile()
+        await this.#ensureThread(threadId)
+        stoppedMeanwhile()
+        return this.#sendHeldQueuedTurn(threadId, queuedTurnId)
+      })
     }
     const session = this.#get(threadId).session
     if (!this.#activeTurns.has(threadId)) throw new Error('there is no running turn to steer')
@@ -3415,7 +3792,7 @@ export class Orchestrator {
       this.#addSidebarStatus(this.#activeTurns, threadId)
       // A turn the agent began without a prompt of ours dates from now.
       if (this.#activeTurnIds.get(threadId) !== event.turn.id)
-        this.#activeTurnStopsBefore.set(threadId, this.#stopRequests.get(threadId) ?? 0)
+        this.#activeTurnStopsBefore.set(threadId, this.#stopCounts.get(threadId) ?? 0)
       this.#activeTurnIds.set(threadId, event.turn.id)
       this.#turnWrittenPaths.delete(threadId)
     }
@@ -3622,6 +3999,9 @@ export class Orchestrator {
           serializedEvents: snapshot.serializedEntries,
         }
       }
+      // A thread deleted meanwhile, for example under an older-page cursor, has no
+      // replay to build; saving it used to fail on the missing thread, and so does this.
+      if (!this.#store.thread(threadId)) throw new Error('Thread not found')
       const base = this.#store.replaySnapshotBase(threadId)
       const tail = this.#store.history(threadId, base?.seq ?? 0)
       // A thread that predates the history index gets it from this full read.
@@ -3720,6 +4100,11 @@ export class Orchestrator {
     return this.#threads.has(threadId)
   }
 
+  /** Whether the agent works on after its turn ended, such as a background sub-agent. */
+  hasBackgroundWork(threadId: string): boolean {
+    return this.#backgroundWorkThreads.has(threadId)
+  }
+
   /** Whether the agent is inside a turn, rather than merely attached to the session. */
   isTurnRunning(threadId: string): boolean {
     return (
@@ -3795,18 +4180,35 @@ export class Orchestrator {
   }
 
   forgetDeletedThread(threadId: string): void {
+    this.#forgetDeletedTurnPaths(threadId)
+    this.#lostBackgroundTasks.delete(threadId)
     this.#latestUserPrompts.delete(threadId)
     this.#wrappedPrompts.delete(threadId)
-    this.#stopRequests.delete(threadId)
+    this.#resumeStops.invalidate(threadId)
+    this.#stopCounts.delete(threadId)
+    this.#runtimeGenerations.invalidate(threadId)
     this.#revokeAgentTools(threadId)
     this.#subagents.forget(threadId)
     // The store deleted a chat's sub-agent chats with it.
     for (const [childId, parentId] of this.#subagentParents) {
-      if (parentId === threadId || childId === threadId) this.#subagentParents.delete(childId)
+      if (parentId === threadId || childId === threadId) {
+        this.#forgetDeletedTurnPaths(childId)
+        this.#subagentParents.delete(childId)
+        this.#lostBackgroundTasks.delete(childId)
+      }
     }
     this.#inboxProjections.delete(threadId)
     this.#staleInboxProjectionThreads.delete(threadId)
+    this.#simulatorAgent?.onThreadClosed(threadId)
     this.#heldQueues.delete(threadId)
+  }
+
+  #forgetDeletedTurnPaths(threadId: string): void {
+    // Deletion also retires the owned children. A surviving unrelated writer
+    // fails the ownership check before consulting the deleted chat's paths.
+    this.#turnStartSnapshots.delete(threadId)
+    this.#turnWrittenPaths.delete(threadId)
+    this.#lastTurnWrittenPaths.delete(threadId)
   }
 
   #addSidebarStatus(set: Set<string>, threadId: string): void {
@@ -4728,7 +5130,7 @@ export class Orchestrator {
       } catch (error) {
         // A resume a Stop cancelled, before or during this wait, ends on its own; the
         // change then resumes afresh. A resume that fails for a real reason still fails it.
-        if (resumeGeneration === (this.#runtimeGenerations.get(threadId) ?? 0)) throw error
+        if (resumeGeneration && !resumeGeneration.cancelled) throw error
       }
     }
     // A move may have begun while this change waited behind another one.
@@ -4784,8 +5186,9 @@ export class Orchestrator {
     // without any keeps the exact timing it had.
     const children = this.#subagents.stopFor(threadId)
     try {
-      const stopsBefore = this.#stopRequests.get(threadId) ?? 0
-      this.#stopRequests.set(threadId, stopsBefore + 1)
+      this.#resumeStops.advance(threadId)
+      const stopsBefore = this.#stopCounts.get(threadId) ?? 0
+      this.#stopCounts.set(threadId, stopsBefore + 1)
       // Only prompts already on their way when Stop came can start the turn it stops.
       const incoming = [...(this.#incomingSubmissions.get(threadId) ?? [])]
       // "Stop" on a thread that is not live must be a no-op, not an error the
@@ -4796,8 +5199,8 @@ export class Orchestrator {
         // A prompt that waits to resume, behind an access mode change or for the
         // old session to stop, goes the same way.
         if (this.#resumingThreads.has(threadId) || this.#resumeCancels.has(threadId)) {
-          this.#runtimeGenerations.set(threadId, (this.#runtimeGenerations.get(threadId) ?? 0) + 1)
-          this.#resumeStops.set(threadId, (this.#resumeStops.get(threadId) ?? 0) + 1)
+          this.#runtimeGenerations.invalidate(threadId)
+          this.#resumeStops.invalidate(threadId)
           // Nothing goes out on its own after a Stop, queued prompts a resume was for included.
           if (this.#hasQueuedTurns(threadId)) this.#heldQueues.add(threadId)
           // The prompt is cancelled now; the resume it waits on may take seconds to end.
@@ -5005,8 +5408,8 @@ export class Orchestrator {
     // A resume under way ends with the Stop all, as at a chat's own Stop: what the
     // user asks after it waits that resume out and resumes afresh.
     for (const threadId of this.#resumingThreads.keys()) {
-      this.#runtimeGenerations.set(threadId, (this.#runtimeGenerations.get(threadId) ?? 0) + 1)
-      this.#resumeStops.set(threadId, (this.#resumeStops.get(threadId) ?? 0) + 1)
+      this.#runtimeGenerations.invalidate(threadId)
+      this.#resumeStops.invalidate(threadId)
     }
     this.#cancelResumingPrompts('turn cancelled by panic stop')
     // Every sub-agent ends as stopped; the busy chats below include theirs.
@@ -5127,6 +5530,7 @@ export class Orchestrator {
     // chat that starts meanwhile sees the closed parent and refuses to attach.
     this.#store.closeThread(threadId)
     this.#revokeAgentTools(threadId)
+    this.#simulatorAgent?.onThreadClosed(threadId)
     this.#onLifecycleScheduleChanged()
     await Promise.all([
       sideThreadId ? this.closeSideThread(sideThreadId) : undefined,
@@ -5186,18 +5590,35 @@ export class Orchestrator {
       },
       stored.providerSessionId,
     )
-    this.#discardedSideThreads.add(threadId)
-    this.#recordedDeltas.discard(threadId)
-    const runtimeDisposed = this.#disposeThreadRuntime(threadId)
-    if (stored.parentThreadId && this.#sideThreads.get(stored.parentThreadId) === threadId) {
-      this.#sideThreads.delete(stored.parentThreadId)
+    const discard = Symbol()
+    this.#discardedSideThreads.set(threadId, discard)
+    const entry = this.#threads.get(threadId)
+    if (entry) entry.discarded = true
+    // An Undo or diff already reading this chat may still try to publish.
+    const writes = [
+      this.#restoringThreads.get(threadId),
+      this.#turnDiffBuilds.get(threadId),
+    ].filter((pending) => pending !== undefined)
+    const retire = () => {
+      if (this.#discardedSideThreads.get(threadId) === discard)
+        this.#discardedSideThreads.delete(threadId)
     }
-    this.#sideParents.delete(threadId)
-    // This is a borrowed checkout, never owned by the temporary chat.
-    this.#store.forgetWorktree(threadId)
-    this.#store.deleteThread(threadId)
-    this.forgetDeletedThread(threadId)
-    await runtimeDisposed
+    try {
+      this.#recordedDeltas.discard(threadId)
+      const runtimeDisposed = this.#disposeThreadRuntime(threadId)
+      if (stored.parentThreadId && this.#sideThreads.get(stored.parentThreadId) === threadId) {
+        this.#sideThreads.delete(stored.parentThreadId)
+      }
+      this.#sideParents.delete(threadId)
+      // This is a borrowed checkout, never owned by the temporary chat.
+      this.#store.forgetWorktree(threadId)
+      this.#store.deleteThread(threadId)
+      this.forgetDeletedThread(threadId)
+      await runtimeDisposed
+    } finally {
+      if (writes.length) void Promise.allSettled(writes).then(retire)
+      else retire()
+    }
   }
 
   #saveSideHistoryTombstone(thread: Thread, providerSessionId = thread.id): void {
@@ -5238,7 +5659,7 @@ export class Orchestrator {
   }
 
   #disposeThreadRuntime(threadId: string, reason: 'close' | 'disconnect' = 'close'): Promise<void> {
-    this.#runtimeGenerations.set(threadId, (this.#runtimeGenerations.get(threadId) ?? 0) + 1)
+    this.#runtimeGenerations.invalidate(threadId)
     const terminalsClosed =
       reason === 'close'
         ? this.#terminals
@@ -5270,6 +5691,7 @@ export class Orchestrator {
     this.#idleRuntimeEligible.delete(threadId)
     this.#mcpStaleRuntimes.delete(threadId)
     this.#backgroundWorkThreads.delete(threadId)
+    this.#openRequests.delete(threadId)
     this.#runtimeOperationCounts.delete(threadId)
     this.#mcpOAuthThreads.delete(threadId)
     this.#threadApprovals.delete(threadId)
@@ -5419,6 +5841,8 @@ export class Orchestrator {
     this.#idleRuntimeEligible.clear()
     this.#mcpStaleRuntimes.clear()
     this.#backgroundWorkThreads.clear()
+    this.#lostBackgroundTasks.clear()
+    this.#openRequests.clear()
     this.#runtimeOperationCounts.clear()
     this.#mcpOAuthThreads.clear()
     this.#sideThreads.clear()
@@ -5524,54 +5948,59 @@ export class Orchestrator {
 
   async #ensureThread(threadId: string, turnOptions: TurnOptions = {}): Promise<void> {
     // What this caller may still resume for; a later Stop, Stop all or shutdown cancels it.
-    const callerGeneration = this.#runtimeGenerations.get(threadId) ?? 0
-    const panicGeneration = this.#panicGeneration
-    const disposeGeneration = this.#disposeGeneration
-    // One frame for every wait, so callers that waited out a cancelled resume take
-    // the next one in the order they came.
-    let waited = false
-    for (;;) {
-      if (this.#stoppingSessions.has(threadId)) {
-        await this.#stopThreadProvider(threadId)
+    if (!this.#stoppingSessions.has(threadId) && this.#threads.has(threadId)) return
+    return this.#runtimeGenerations.run(threadId, async (generation) => {
+      const panicGeneration = this.#panicGeneration
+      const disposeGeneration = this.#disposeGeneration
+      // One frame for every wait, so callers that waited out a cancelled resume take
+      // the next one in the order they came.
+      let waited = false
+      for (;;) {
+        if (this.#stoppingSessions.has(threadId)) {
+          await this.#stopThreadProvider(threadId)
+          waited = true
+        }
+        // Whatever happened during a wait decides before anything resumes.
+        if (waited) {
+          // A resume now would attach the session the chat leaves. First, as the move
+          // itself may have ended this caller's generation.
+          if (this.#changingProvider.has(threadId))
+            throw new Error(
+              'This chat is moving to another provider. Send again once it has moved.',
+            )
+          if (
+            panicGeneration !== this.#panicGeneration ||
+            disposeGeneration !== this.#disposeGeneration
+          )
+            throw new Error('turn cancelled by panic stop or shutdown')
+          if (generation.cancelled) throw new Error('turn cancelled while resuming')
+        }
+        if (this.#threads.has(threadId)) return
+        const existing = this.#resumingThreads.get(threadId)
+        if (!existing) {
+          const pending = this.#resumeThread(threadId, turnOptions, generation).finally(() => {
+            if (this.#resumingThreads.get(threadId) === pending) {
+              this.#resumingThreads.delete(threadId)
+              this.#resumeGenerations.delete(threadId)
+            }
+            this.#pruneIdleThreadRuntimes()
+          })
+          this.#resumingThreads.set(threadId, pending)
+          this.#resumeGenerations.set(threadId, generation)
+          return pending
+        }
+        if (this.#resumeGenerations.get(threadId) === generation) return existing
+        // A Stop cancelled that resume. It winds down on its own; this one follows it.
+        await existing.catch(() => undefined)
         waited = true
       }
-      // Whatever happened during a wait decides before anything resumes.
-      if (waited) {
-        // A resume now would attach the session the chat leaves. First, as the move
-        // itself may have ended this caller's generation.
-        if (this.#changingProvider.has(threadId))
-          throw new Error('This chat is moving to another provider. Send again once it has moved.')
-        if (
-          panicGeneration !== this.#panicGeneration ||
-          disposeGeneration !== this.#disposeGeneration
-        )
-          throw new Error('turn cancelled by panic stop or shutdown')
-        if ((this.#runtimeGenerations.get(threadId) ?? 0) !== callerGeneration)
-          throw new Error('turn cancelled while resuming')
-      }
-      if (this.#threads.has(threadId)) return
-      const generation = this.#runtimeGenerations.get(threadId) ?? 0
-      const existing = this.#resumingThreads.get(threadId)
-      if (!existing) {
-        const pending = this.#resumeThread(threadId, turnOptions).finally(() => {
-          if (this.#resumingThreads.get(threadId) === pending) {
-            this.#resumingThreads.delete(threadId)
-            this.#resumeGenerations.delete(threadId)
-          }
-          this.#pruneIdleThreadRuntimes()
-        })
-        this.#resumingThreads.set(threadId, pending)
-        this.#resumeGenerations.set(threadId, generation)
-        return pending
-      }
-      if (this.#resumeGenerations.get(threadId) === generation) return existing
-      // A Stop cancelled that resume. It winds down on its own; this one follows it.
-      await existing.catch(() => undefined)
-      waited = true
-    }
+    })
   }
-  async #resumeThread(threadId: string, turnOptions: TurnOptions): Promise<void> {
-    const generation = this.#runtimeGenerations.get(threadId) ?? 0
+  async #resumeThread(
+    threadId: string,
+    turnOptions: TurnOptions,
+    generation: OperationGeneration,
+  ): Promise<void> {
     const disposeGeneration = this.#disposeGeneration
     const panicGeneration = this.#panicGeneration
     const stored = this.#store.thread(threadId)
@@ -5606,18 +6035,23 @@ export class Orchestrator {
       ...(approval ? { approval } : {}),
       // Side chats and sub-agents never get the agent tools: one level deep.
       ...(stored.ephemeral || !this.#offersAgentTools(stored.provider)
-        ? this.#mcpRuntimeOptions(stored.provider, stored.projectPath)
+        ? this.#mcpRuntimeOptions(
+            stored.provider,
+            stored.projectPath,
+            stored.ephemeral ? undefined : threadId,
+          )
         : (
             await this.#agentToolsOptions(
               stored.provider,
               threadId,
-              this.#mcpRuntimeOptions(stored.provider, stored.projectPath),
+              this.#mcpRuntimeOptions(stored.provider, stored.projectPath, threadId),
             )
           ).options),
       ...this.#contextRuntimeOptions(stored.provider, stored.agent, stored.accountId),
     }
     const sessionStart = this.#sessionStart(stored.provider, undefined, {
       skills: !stored.ephemeral,
+      threadId: stored.ephemeral ? undefined : threadId,
     })
     let freshSessionId: string | undefined
     // The provider has no saved conversation for this chat's session. With no turn ever
@@ -5674,7 +6108,7 @@ export class Orchestrator {
       await this.#stopThreadProvider(threadId, result.session)
       throw new Error(`thread ${threadId} was closed while resuming`)
     }
-    if ((this.#runtimeGenerations.get(threadId) ?? 0) !== generation) {
+    if (generation.cancelled) {
       this.#checkoutAccess.retainStopping(workspacePath, threadId)
       await this.#stopThreadProvider(threadId, result.session)
       throw new Error('turn cancelled while resuming')
@@ -5753,9 +6187,7 @@ export class Orchestrator {
       acceptedAt: sentAt ?? Date.now(),
       ...(submission ? { submission } : {}),
       stopsBefore:
-        tracked?.threadId === threadId
-          ? tracked.stopRequests
-          : (this.#stopRequests.get(threadId) ?? 0),
+        tracked?.threadId === threadId ? tracked.stopCount : (this.#stopCounts.get(threadId) ?? 0),
     }
     this.#pendingTurnStarts.set(threadId, pending)
     return pending
@@ -5819,13 +6251,39 @@ export class Orchestrator {
       }
       return
     }
+    this.#trackOpenRequest(threadId, event)
     this.#record(threadId, event)
+  }
+
+  #trackOpenRequest(threadId: string, event: DomainEvent): void {
+    const key =
+      event.type === 'approval.requested'
+        ? `approval:${event.request.id}`
+        : event.type === 'user_input.requested'
+          ? `input:${event.request.id}`
+          : event.type === 'approval.resolved'
+            ? `approval:${event.id}`
+            : event.type === 'user_input.resolved'
+              ? `input:${event.id}`
+              : undefined
+    if (key === undefined) return
+    const open = this.#openRequests.get(threadId)
+    if (event.type === 'approval.requested' || event.type === 'user_input.requested') {
+      if (open) open.add(key)
+      else this.#openRequests.set(threadId, new Set([key]))
+      return
+    }
+    if (!open?.delete(key) || open.size > 0) return
+    this.#openRequests.delete(threadId)
+    // The idle window starts when the last answer is given, not when the turn ended.
+    this.#touchThreadRuntime(threadId)
+    this.#scheduleIdleRuntimePrune()
   }
 
   /** Drop per-project watch state when a project leaves the sidebar. */
   forgetProject(projectPath: string): void {
     const resolved = resolveWorkspacePath(projectPath)
-    this.#projectGenerations.set(resolved, (this.#projectGenerations.get(resolved) ?? 0) + 1)
+    this.#projectGenerations.invalidate(resolved)
     void this.#terminals
       .closeThread(projectTerminalKey(projectPath))
       .catch((error) => this.#onLog(`[terminal] project close failed: ${errorMessage(error)}`))
@@ -5885,6 +6343,7 @@ export class Orchestrator {
       !this.#runtimeOperationCounts.has(threadId) &&
       !this.#mcpOAuthThreads.has(threadId) &&
       !this.#backgroundWorkThreads.has(threadId) &&
+      !this.#openRequests.has(threadId) &&
       !this.#activeTurns.has(threadId) &&
       !this.#startingTurns.has(threadId) &&
       !this.#turnStartBarriers.has(threadId) &&
@@ -5911,6 +6370,7 @@ export class Orchestrator {
     this.#idleRuntimeEligible.delete(threadId)
     this.#mcpStaleRuntimes.delete(threadId)
     this.#backgroundWorkThreads.delete(threadId)
+    this.#openRequests.delete(threadId)
     // The tracked stop path keeps a failed stop for shutdown to retry, and a
     // resume waits for it rather than starting a second process alongside.
     void this.#stopThreadProvider(threadId, entry.session).catch((error) =>
@@ -5934,6 +6394,7 @@ export class Orchestrator {
       this.#runtimeOperationCounts.size > 0 ||
       this.#mcpOAuthThreads.size > 0 ||
       this.#backgroundWorkThreads.size > 0 ||
+      this.#openRequests.size > 0 ||
       this.#activeTurns.size > 0 ||
       this.#startingTurns.size > 0 ||
       this.#turnStartBarriers.size > 0 ||
@@ -6117,6 +6578,10 @@ export class Orchestrator {
       if (this.#threads.get(thread.id)?.session !== session) return
       this.#onMcpOAuth(thread.provider, projectPath, result)
       this.#finishMcpOAuth(thread.id, result.loginId)
+      // The project's other chats still hold the connection from before the sign-in.
+      if (result.success && thread.accountId === undefined) {
+        void this.#afterProviderMcpChange(thread.provider, projectPath, result.serverId, thread.id)
+      }
     })
     // A chat's usage and live limit windows are its account's.
     const accountControls = this.#threadScope(thread)?.controls
@@ -6140,8 +6605,23 @@ export class Orchestrator {
         this.#onCommandsChanged(thread.provider, projectPath)
       }
     })
-    // A replaced session's background work ended with its process.
+    // A replaced session's background work and requests ended with its process.
     this.#backgroundWorkThreads.delete(thread.id)
+    this.#openRequests.delete(thread.id)
+    // A final loss report also counts during dispose, after the runtime has been detached.
+    const disposeGeneration = this.#disposeGeneration
+    session.onBackgroundTasksLost?.((tasks) => {
+      if (
+        !tasks.length ||
+        this.#disposeGeneration !== disposeGeneration ||
+        !this.#store.thread(thread.id)
+      )
+        return
+      this.#lostBackgroundTasks.set(thread.id, [
+        ...(this.#lostBackgroundTasks.get(thread.id) ?? []),
+        ...tasks,
+      ])
+    })
     session.onBackgroundWorkChanged?.(() => {
       if (this.#threads.get(thread.id)?.session !== session) return
       if (session.hasBackgroundWork?.() === true) {
@@ -6198,7 +6678,7 @@ export class Orchestrator {
   ): Promise<void> {
     const panic = this.#panicGeneration
     const dispose = this.#disposeGeneration
-    let stops: number | undefined
+    let stops: OperationGeneration | undefined
     try {
       await stopped
       if (
@@ -6212,16 +6692,18 @@ export class Orchestrator {
         this.#store.thread(threadId)?.closedAt !== undefined
       )
         return
-      stops = this.#resumeStops.get(threadId) ?? 0
-      await this.#ensureThread(threadId)
-      if (panic === this.#panicGeneration && dispose === this.#disposeGeneration)
-        await this.#drainQueue(threadId, sendFirst)
+      await this.#resumeStops.run(threadId, async (generation) => {
+        stops = generation
+        await this.#ensureThread(threadId)
+        if (panic === this.#panicGeneration && dispose === this.#disposeGeneration)
+          await this.#drainQueue(threadId, sendFirst)
+      })
     } catch (error) {
       if (panic !== this.#panicGeneration || dispose !== this.#disposeGeneration) return
       // A Stop ended the resume and held the queue; it waits for the user, or goes
       // behind the prompt they sent since, which already released the hold.
       if (this.#heldQueues.has(threadId)) return
-      if (stops !== undefined && (this.#resumeStops.get(threadId) ?? 0) !== stops) return
+      if (stops?.cancelled) return
       this.#onLog(`Could not resume queued prompts: ${errorMessage(error)}`)
       if (this.#store.thread(threadId) && this.#hasQueuedTurns(threadId)) {
         this.#record(threadId, {

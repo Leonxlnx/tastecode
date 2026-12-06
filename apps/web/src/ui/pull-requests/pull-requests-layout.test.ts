@@ -99,4 +99,14 @@ describe('pull request detail layout on a narrow stage', () => {
     expect(css).toMatch(/\.pr-detail-actions \{[^}]*flex-wrap: wrap;/s)
     expect(css).toMatch(/\.pr-fact-content \{[^}]*overflow-wrap: anywhere;/s)
   })
+
+  it('keeps the macOS PR detail top strip draggable while controls stay interactive', () => {
+    expect(css).toMatch(
+      /\.shell\.is-macos \.pr-detail-pane::before \{[^}]*-webkit-app-region: drag;/s,
+    )
+    expect(css).toMatch(/\.shell\.is-macos \.pr-detail-toolbar \{[^}]*-webkit-app-region: drag;/s)
+    expect(css).toMatch(
+      /\.shell\.is-macos \.pr-detail-toolbar :is\(button, a, input, select, textarea\) \{[^}]*-webkit-app-region: no-drag;/s,
+    )
+  })
 })

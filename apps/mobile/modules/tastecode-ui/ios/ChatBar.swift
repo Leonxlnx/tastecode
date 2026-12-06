@@ -163,10 +163,12 @@ final class ChatBarView: UIView {
   override func updateProperties() {
     super.updateProperties()
     let meta = store.meta
-    let running = meta?.running ?? false
+    // A turn running in the provider's CLI or app is not this app's to stop or queue behind.
+    let elsewhere = meta?.elsewhere
+    let running = (meta?.running ?? false) && elsewhere == nil
     composer.show(
       ComposerState(
-        placeholder: running ? "Add to the queue" : "Message",
+        placeholder: elsewhere.map { "Running in \($0)" } ?? (running ? "Add to the queue" : "Message"),
         setup: meta?.setup ?? .empty,
         running: running,
         enabled: model.link?.phase == .open && meta != nil,

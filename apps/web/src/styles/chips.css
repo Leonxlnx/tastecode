@@ -13,11 +13,12 @@
   z-index: 0;
   inset: 0;
   overflow: hidden;
-  padding: 12px calc(var(--chat-text-inset) - 1px) 6px;
+  padding: 10px var(--composer-text-end, calc(var(--chat-text-inset) - 1px)) 10px
+    var(--composer-text-start, calc(var(--chat-text-inset) - 1px));
   color: var(--text);
   font: inherit;
-  font-size: var(--t-lg);
-  line-height: 1.45;
+  font-size: var(--t-md);
+  line-height: 20px;
   letter-spacing: normal;
   word-spacing: normal;
   text-align: start;

@@ -2,10 +2,14 @@ import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ComponentPropsWithoutRef,
 } from 'react'
+import { revealPath } from '../bridge.js'
+import { localImagePath } from './chat-image-source.js'
+import { LazyMediaViewer, preloadMediaViewer } from './LazyMediaViewer.js'
 
 export type MarkdownImageSource = (source: string) => Promise<string>
 export type MarkdownImages = {
@@ -27,7 +31,29 @@ export function MarkdownImage(props: ImageProps) {
 export function ChatImage(props: ImageProps) {
   const resolve = useContext(ChatImageContext)
   if (typeof props.src !== 'string' || !props.src || !resolve) return null
-  return <ResolvedImage key={props.src} {...props} src={props.src} resolve={resolve} />
+  const file = localImagePath(props.src)
+  return (
+    <ResolvedImage
+      key={props.src}
+      {...props}
+      src={props.src}
+      resolve={resolve}
+      reveal={file ? () => void revealPath(file) : undefined}
+    />
+  )
+}
+
+/** What the viewer calls a picture: its alt text, else its file name. */
+function imageName(alt: string | undefined, src: string): string {
+  if (alt?.trim()) return alt.trim()
+  if (src.startsWith('data:')) return 'Image'
+  const file = src.split(/[?#]/)[0]!.split(/[\\/]/).filter(Boolean).at(-1)
+  if (!file) return 'Image'
+  try {
+    return decodeURIComponent(file)
+  } catch {
+    return file
+  }
 }
 
 function ResolvedImage({
@@ -37,12 +63,23 @@ function ResolvedImage({
   height,
   title,
   resolve,
-}: ImageProps & { src: string; resolve: MarkdownImageSource }) {
+  reveal,
+}: ImageProps & {
+  src: string
+  resolve: MarkdownImageSource
+  /** Shows the picture's file in its folder, for one on this computer. */
+  reveal?: (() => void) | undefined
+}) {
   const [source, setSource] = useState<string>()
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const preview = useRef<HTMLSpanElement>(null)
   const [visible, setVisible] = useState(false)
+  const [viewerOpen, setViewerOpen] = useState(false)
+  // A linked picture (a badge) follows its link; a button inside a link
+  // would be invalid and would take the click.
+  const [linked, setLinked] = useState(false)
+  useLayoutEffect(() => setLinked(!!preview.current?.closest('a')), [])
 
   useEffect(() => {
     const element = preview.current
@@ -81,6 +118,22 @@ function ResolvedImage({
     }
   }, [src, resolve, attempt, visible])
 
+  const image = (loaded: string) => (
+    <img
+      className="md-resolved-image"
+      src={loaded}
+      alt={alt ?? ''}
+      title={title}
+      width={width}
+      height={height}
+      referrerPolicy="no-referrer"
+      decoding="async"
+      loading="lazy"
+      draggable={false}
+      onError={() => setFailed(true)}
+    />
+  )
+
   return (
     <span className="md-image-preview" ref={preview}>
       {failed ? (
@@ -96,20 +149,29 @@ function ResolvedImage({
         <span className="skeleton skeleton-group md-image-skeleton" role="status" aria-busy="true">
           <span className="visually-hidden">Loading image…</span>
         </span>
+      ) : linked ? (
+        image(source)
       ) : (
-        <img
-          className="md-resolved-image"
-          src={source}
-          alt={alt ?? ''}
-          title={title}
-          width={width}
-          height={height}
-          referrerPolicy="no-referrer"
-          decoding="async"
-          loading="lazy"
-          onError={() => setFailed(true)}
-        />
+        <button
+          type="button"
+          className="md-image-open"
+          aria-label={`Open preview of ${imageName(alt, src)}`}
+          onPointerEnter={preloadMediaViewer}
+          onFocus={preloadMediaViewer}
+          onClick={() => setViewerOpen(true)}
+        >
+          {image(source)}
+        </button>
       )}
+      {viewerOpen && source ? (
+        <LazyMediaViewer
+          src={source}
+          name={imageName(alt, src)}
+          mediaType="image"
+          onReveal={reveal}
+          onClose={() => setViewerOpen(false)}
+        />
+      ) : null}
     </span>
   )
 }
