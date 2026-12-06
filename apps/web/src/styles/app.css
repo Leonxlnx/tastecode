@@ -449,8 +449,8 @@
 }
 
 :root[data-theme='light'] .sessrow.is-active {
-  --sess-bg: var(--chrome-raised);
-  box-shadow: var(--chrome-shadow);
+  --sess-bg: var(--rail-raised);
+  box-shadow: inset 0 0 0 1px var(--rail-raised-ring);
 }
 
 /* One pill marks the active chat: on a project's guide, or in the outer
