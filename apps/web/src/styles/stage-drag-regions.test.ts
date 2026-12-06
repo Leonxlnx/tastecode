@@ -43,11 +43,23 @@ describe('window drag regions without a title bar row', () => {
     )
     expect(withButtons).toContain('--stagehead-end: calc(var(--caption-w) + 52px);')
     expect(withButtons).toContain('padding-right: var(--stagehead-end);')
-    expect(
-      rule(
-        '.shell:not(.is-macos):has(> .panel-toggles:not(.is-workspace-open) > .panel-toggles__terminal)\n  .stagehead',
-      ),
-    ).toContain('--stagehead-end: calc(var(--caption-w) + 88px);')
+    const withTerminal = rule(
+      '.shell:not(.is-macos):has(> .panel-toggles:not(.is-workspace-open) > .panel-toggles__terminal)\n  .stagehead',
+    )
+    expect(withTerminal).toContain('--stagehead-end: calc(var(--caption-w) + 88px);')
+  })
+
+  it("keeps the header's end clear of the window controls when the terminal button shows", () => {
+    // app.css reserves 80px in this case with a rule exactly as specific as the
+    // general one here, and loads later; only this rule outranks it.
+    const appCss = readFileSync(new URL('./app.css', import.meta.url), 'utf8')
+    expect(appCss).toMatch(
+      /\.shell:has\(> \.panel-toggles:not\(\.is-workspace-open\) > \.panel-toggles__terminal\) \.stagehead \{\s*padding-right: 80px;/,
+    )
+    const withTerminal = rule(
+      '.shell:not(.is-macos):has(> .panel-toggles:not(.is-workspace-open) > .panel-toggles__terminal)\n  .stagehead',
+    )
+    expect(withTerminal).toContain('padding-right: var(--stagehead-end);')
   })
 
   it('keeps the folded sidebar toggle clear of the brand row the sidebar slides out with', () => {

@@ -103,6 +103,9 @@
 .shell:not(.is-macos):has(> .panel-toggles:not(.is-workspace-open) > .panel-toggles__terminal)
   .stagehead {
   --stagehead-end: calc(var(--caption-w) + 88px);
+  /* Repeated here: app.css's 80px rule for this case is as specific as the
+     one above and comes later in the bundle (App's sheets load first). */
+  padding-right: var(--stagehead-end);
 }
 
 .shell:not(.is-macos) .workspace-panel:not(.workspace-panel--bottom) > .workspace-panel__close {
