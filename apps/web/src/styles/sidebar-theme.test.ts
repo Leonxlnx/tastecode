@@ -16,22 +16,12 @@ describe('sidebar theme CSS', () => {
     expect(appSource).toContain('if (stored === 248 || stored === 276) return DEFAULT_RAIL_WIDTH')
   })
 
-  it('uses the exact light rail color even when glass is on', () => {
+  it('keeps the light rail tint aligned with the flat rail surface', () => {
     expect(tokensCss).toContain('--bg-rail-tint: #fcfcfc;')
-    expect(tokensCss).toContain('--rail-glass-fade: 20%;')
-    expect(appCss).toMatch(
-      /:root\[data-glass='on'\] \.rail \{[^}]*var\(--bg-rail-tint\)[^}]*var\(--rail-glass-fade/s,
-    )
-    expect(appCss).not.toMatch(
-      /:root\[data-glass='on'\] \.rail \{[^}]*color-mix\([^}]*var\(--bg-rail\)/s,
-    )
-    expect(appCss).toMatch(
-      /:root\[data-theme='light'\]\[data-glass='on'\] \.rail \{[^}]*var\(--bg-rail-tint\)[^}]*var\(--rail-glass-fade/s,
-    )
   })
 
   it('uses the reference foreground for primary dark sidebar text', () => {
-    expect(appCss).toMatch(/\.rail \{[^}]*--rail-text: #dcdcda;/s)
+    expect(appCss).toMatch(/\.rail \{[^}]*--rail-text: #e8e8e8;/s)
     expect(appCss).toMatch(/:root\[data-theme='light'\] \.rail \{[^}]*--rail-text: var\(--text\);/s)
     expect(appCss).toMatch(/\.navitem \{[^}]*color: var\(--rail-text\);/s)
     expect(appCss).toMatch(/\.proj__toggle \{[^}]*color: var\(--rail-text\);/s)
@@ -70,27 +60,8 @@ describe('sidebar theme CSS', () => {
   })
 
   it('keeps the collapsed flyout opaque and cheap to animate', () => {
-    expect(appCss).toMatch(
-      /:root\[data-glass='on'\] \.rail-slot\.is-collapsed \.rail \{[^}]*background: var\(--bg-rail\);[^}]*backdrop-filter: none;[^}]*-webkit-backdrop-filter: none;/s,
-    )
-  })
-
-  it('keeps the narrow-window drawer opaque over the chat', () => {
-    // Below 700px the open rail covers the transcript, so glass would show the
-    // chat through the sidebar items instead of the OS material.
-    const drawer = appCss.search(
-      /@media \(max-width: 700px\) \{\s*:root\[data-glass='on'\] \.rail-slot \.rail \{[^}]*background: var\(--bg-rail\);[^}]*backdrop-filter: none;[^}]*-webkit-backdrop-filter: none;/,
-    )
-    const lightGlass = appCss.indexOf(":root[data-theme='light'][data-glass='on'] .rail {")
-    expect(lightGlass).toBeGreaterThan(-1)
-    // It ties the light glass rule on specificity, so it must come after it.
-    expect(drawer).toBeGreaterThan(lightGlass)
-  })
-
-  it('paints behind the rounded stage corner in light mode', () => {
-    expect(appCss).toMatch(
-      /:root\[data-theme='light'\]\[data-glass='on'\]\[data-shell='desktop'\] \.shell__body \{\s*background: var\(--bg-rail-tint\);\s*\}/s,
-    )
+    expect(appCss).toMatch(/\.rail \{[^}]*background: var\(--bg-rail\);/s)
+    expect(appCss).not.toContain('backdrop-filter')
   })
 
   it('reserves touch-row actions so the time stays beside them', () => {
@@ -172,7 +143,7 @@ describe('sidebar theme CSS', () => {
     )
     expect(appCss).not.toMatch(/\.menu--settings \{[^}]*max-height: min\(/s)
     expect(appCss).toMatch(/\.menu--compact \{[^}]*gap: 0;[^}]*padding: 3px;/s)
-    expect(accountLimitsCss).toMatch(
+    expect(accountCardCss).toMatch(
       /\.account-menu__usage \{[^}]*flex: 0 1 auto;[^}]*min-height: 0;[^}]*overflow-y: auto;[^}]*overscroll-behavior: contain;/s,
     )
     expect(appCss).toMatch(
@@ -304,7 +275,7 @@ describe('sidebar theme CSS', () => {
       /\.proj__sessions:not\(\.proj__sessions--virtual\) > \.sessrow\.is-active \{[^}]*height:/s,
     )
     expect(appCss).toMatch(
-      /\.sessrow\.is-active \{[^}]*--sess-bg: color-mix\(in srgb, var\(--surface-2\) 75%, var\(--bg-rail-tint\)\);[^}]*box-shadow: none;/s,
+      /\.sessrow\.is-active \{[^}]*--sess-bg: color-mix\(in srgb, var\(--surface-3\) 80%, var\(--bg-rail-tint\)\);[^}]*box-shadow: none;/s,
     )
   })
 

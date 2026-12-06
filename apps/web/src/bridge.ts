@@ -44,7 +44,6 @@ type Bridge = {
   setTheme: (preference: AppThemePreference) => Promise<void>
   setWindowChrome?: (chrome: WindowChrome) => Promise<void>
   getWindowMaterialSupport?: () => Promise<WindowMaterialSupport>
-  setWindowMaterial?: (material: WindowMaterial) => Promise<void>
   prepareHaptics?: () => void
   performHaptic?: (pattern: NativeHapticPattern) => void
   capturePreview: (request: PreviewCaptureRequest) => Promise<PreviewCaptureResult>
@@ -59,7 +58,9 @@ type Bridge = {
   getUpdateState?: () => Promise<AppUpdateState>
   checkForUpdates?: () => Promise<AppUpdateState>
   installUpdate?: () => Promise<boolean>
+  setUpdateWindow?: (state: AppUpdateWindowState | null) => void
   reportRunningAgents?: (count: number) => void
+  reportWorkingAgents?: (count: number) => void
   setMenuShortcuts?: (shortcuts: NativeMenuShortcuts) => void
   onMenuAction?: (
     listener: (action: NativeMenuAction, source: NativeMenuActionSource) => void,
@@ -75,6 +76,7 @@ type Bridge = {
   reportStartupMilestone?: (name: RendererStartupMilestone) => void
   edition?: unknown
   ownServerToken?: unknown
+  ownServerListening?: () => Promise<void>
   isDesktop: true
 }
 
@@ -150,6 +152,12 @@ export type AppUpdateState = {
   error?: string
 }
 
+export type AppUpdateWindowState = {
+  version?: string
+  status: string
+  progress?: number
+}
+
 const bridge = window.harness
 export const MAX_CACHED_ATTACHMENT_PREVIEWS = 128
 const attachmentPreviews = new Map<string, PickedAttachment>()
@@ -187,12 +195,49 @@ export const buildEdition = edition === 'release' || edition === 'dev' ? edition
 const token = bridge?.ownServerToken
 export const ownServerToken = typeof token === 'string' && token ? token : undefined
 
+/**
+ * Settles once the server the desktop started for this window listens, or a
+ * start attempt ended without that. Undefined when there is none to wait for.
+ */
+export function ownServerListening(): Promise<void> | undefined {
+  return ownServerToken ? bridge?.ownServerListening?.() : undefined
+}
+
 export function reportStartupMilestone(name: RendererStartupMilestone): void {
   bridge?.reportStartupMilestone?.(name)
 }
 
 export function isMacOS(): boolean {
   return navigator.platform.startsWith('Mac')
+}
+
+export type BrowserPathPromptRequest = {
+  title: string
+  label: string
+  placeholder: string
+  action: string
+}
+
+type BrowserPathPromptHandler = (request: BrowserPathPromptRequest) => Promise<string | undefined>
+
+let browserPathPrompt: BrowserPathPromptHandler | undefined
+
+export function registerBrowserPathPrompt(handler: BrowserPathPromptHandler): () => void {
+  browserPathPrompt = handler
+  return () => {
+    if (browserPathPrompt === handler) browserPathPrompt = undefined
+  }
+}
+
+async function promptBrowserPath(
+  request: BrowserPathPromptRequest,
+  fallbackPrompt: string,
+): Promise<string | undefined> {
+  if (browserPathPrompt) {
+    return (await browserPathPrompt(request))?.trim() || undefined
+  }
+  if (typeof window === 'undefined' || typeof window.prompt !== 'function') return undefined
+  return window.prompt(fallbackPrompt)?.trim() || undefined
 }
 
 /** The menu item that shows a folder in the system's file manager, named as the system names it. */
@@ -202,7 +247,15 @@ export function openInFileManagerTitle(): string {
 
 export async function pickFolder(): Promise<string | undefined> {
   if (bridge) return bridge.pickFolder()
-  return window.prompt('Folder to work in')?.trim() || undefined
+  return promptBrowserPath(
+    {
+      title: 'Add project folder',
+      label: 'Folder path',
+      placeholder: '/path/to/project',
+      action: 'Add folder',
+    },
+    'Folder to work in',
+  )
 }
 
 export async function droppedProjectFolderPaths(files: ArrayLike<File>): Promise<string[]> {
@@ -215,7 +268,15 @@ export async function droppedProjectFolderPaths(files: ArrayLike<File>): Promise
 
 export async function pickSkillFolder(): Promise<string | undefined> {
   if (bridge) return bridge.pickSkillFolder()
-  return window.prompt('Full path of an Agent Skill folder')?.trim() || undefined
+  return promptBrowserPath(
+    {
+      title: 'Add Agent Skill folder',
+      label: 'Skill folder path',
+      placeholder: '/path/to/skill',
+      action: 'Add folder',
+    },
+    'Full path of an Agent Skill folder',
+  )
 }
 
 export async function pickFiles(): Promise<PickedAttachment[]> {
@@ -229,7 +290,15 @@ export async function pickFiles(): Promise<PickedAttachment[]> {
     for (const attachment of picked) rememberAttachmentPreview(attachment.path, attachment)
     return picked
   }
-  const typed = window.prompt('Full path of a file to attach')?.trim()
+  const typed = await promptBrowserPath(
+    {
+      title: 'Attach file',
+      label: 'File path',
+      placeholder: '/path/to/file',
+      action: 'Attach',
+    },
+    'Full path of a file to attach',
+  )
   return typed ? [{ path: typed, name: attachmentName(typed) }] : []
 }
 
@@ -370,8 +439,6 @@ export function setDesktopWindowChrome(chrome: WindowChrome): Promise<void> {
  * Mirrors apps/desktop/src/window-material.ts.
  */
 export type WindowMaterialSupport = 'material' | 'vibrancy' | 'none'
-/** The Windows 11 backdrop: Acrylic blurs what is behind, Mica tints the wallpaper. */
-export type WindowMaterial = 'acrylic' | 'mica'
 
 export async function desktopWindowMaterialSupport(): Promise<WindowMaterialSupport> {
   try {
@@ -380,10 +447,6 @@ export async function desktopWindowMaterialSupport(): Promise<WindowMaterialSupp
   } catch {
     return 'none'
   }
-}
-
-export function setDesktopWindowMaterial(material: WindowMaterial): Promise<void> {
-  return bridge?.setWindowMaterial?.(material) ?? Promise.resolve()
 }
 
 export function prepareNativeHaptics(): void {
@@ -584,6 +647,29 @@ export function reportRunningAgents(count: number): void {
   bridge?.reportRunningAgents?.(count)
 }
 
+/** How often a page with working chats repeats their count to the desktop shell. */
+export const WORKING_AGENTS_REPEAT_MS = 5 * 60_000
+
+let reportedWorkingAgents: number | undefined
+let workingAgentsRepeat: ReturnType<typeof setInterval> | undefined
+
+/**
+ * Chats whose agent is at work, for the desktop shell's sleep block. Sent when
+ * the count changes, and repeated while it is above zero: the shell releases a
+ * block that no report has renewed for a long time, which must only happen to
+ * a page that stopped reporting, not to one long turn.
+ */
+export function reportWorkingAgents(count: number): void {
+  if (count === reportedWorkingAgents) return
+  reportedWorkingAgents = count
+  const report = bridge?.reportWorkingAgents
+  if (!report) return
+  report(count)
+  clearInterval(workingAgentsRepeat)
+  workingAgentsRepeat =
+    count > 0 ? setInterval(() => report(count), WORKING_AGENTS_REPEAT_MS) : undefined
+}
+
 export function onAppUpdateState(listener: (state: AppUpdateState) => void): () => void {
   const offNative =
     bridge?.onUpdateState?.((state) => {
@@ -606,7 +692,43 @@ export function onAppUpdateState(listener: (state: AppUpdateState) => void): () 
   }
 }
 
+export function setAppUpdateWindow(state: AppUpdateWindowState | null): void {
+  bridge?.setUpdateWindow?.(state)
+}
+
+let simulationWindowBound = false
+function bindSimulationUpdateWindow(): void {
+  if (simulationWindowBound || !bridge?.setUpdateWindow) return
+  simulationWindowBound = true
+  onSimulatedAppUpdate((state) => {
+    if (!state) {
+      setAppUpdateWindow(null)
+      return
+    }
+    if (state.status === 'checking') {
+      setAppUpdateWindow({ status: 'Checking for updates…' })
+    } else if (state.status === 'downloading') {
+      setAppUpdateWindow({
+        ...(state.version ? { version: state.version } : {}),
+        status: 'Downloading update…',
+        ...(state.progress !== undefined
+          ? { progress: Math.max(4, Math.min(70, Math.round(state.progress * 0.7))) }
+          : {}),
+      })
+    } else if (state.status === 'preparing') {
+      setAppUpdateWindow({
+        ...(state.version ? { version: state.version } : {}),
+        status: 'Preparing update…',
+        progress: 76,
+      })
+    } else {
+      setAppUpdateWindow(null)
+    }
+  })
+}
+
 export async function simulateAppUpdate(scenario: AppUpdateSimulation): Promise<AppUpdateState> {
+  bindSimulationUpdateWindow()
   const { currentVersion } = simulatedAppUpdate() ?? (await nativeAppUpdateState())
   return startAppUpdateSimulation(scenario, currentVersion)
 }

@@ -1,11 +1,11 @@
 /* ---------- Usage page ----------
-   The period's totals under the title and each provider's share of its
-   tokens, then one sheet per provider, read top to bottom: name and totals,
-   a bar chart of its tokens with its own dates, then its plan limits beside a
-   table of its models. Each provider keeps its brand colour (--usage-ink) on
-   its mark, share and chart bars; its limit meters are the account popup's
-   quiet bars. Type follows Providers: 15px provider names,
-   12.5px rows, 11.5px dates and notes. */
+   The period's totals open the page, over a card with each provider's share
+   of its tokens; then one card per provider, read top to bottom: name and
+   totals, a bar chart of its tokens with its own dates, then its plan limits
+   beside a table of its models. Each provider keeps its brand colour
+   (--usage-ink) on its mark, share and chart bars; its limit meters are the
+   account popup's quiet bars. Type follows the Settings rows: 13px names and
+   figures, 12px dates and notes. */
 
 .settings .usage-page {
   --usage-base: color-mix(in srgb, var(--text) 14%, transparent);
@@ -15,16 +15,10 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Page header: the period and refresh on the title's line, totals under it */
-
-.settings .usage-page .set-page__head {
-  margin-bottom: 32px;
-}
+/* Page header: the period and refresh in the bar, totals opening the page */
 
 .settings .usage-page .set-page__description {
   max-width: none;
-  margin-top: 8px;
-  font-size: var(--t-sm);
   line-height: 18px;
 }
 
@@ -49,19 +43,26 @@
   font-weight: 500;
 }
 
+/* A chip, as the prompt bar's project and branch are. */
 .settings .usage-page__period {
   position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  height: 26px;
+  padding: 0 6px 0 8px;
+  border-radius: var(--r-md);
   color: var(--text-2);
-  font-size: var(--t-sm);
+  font-size: var(--set-type);
   line-height: 20px;
   cursor: pointer;
-  transition: color var(--dur-hover) var(--ease-out);
+  transition:
+    background-color var(--dur-hover) var(--ease-out),
+    color var(--dur-hover) var(--ease-out);
 }
 
 .settings .usage-page__period:hover {
+  background: var(--set-ghost-hover);
   color: var(--text);
 }
 
@@ -76,8 +77,7 @@
 
 .settings .usage-page__period:has(.usage-page__period-select:focus-visible) {
   outline: var(--focus-ring);
-  outline-offset: var(--focus-ring-offset);
-  border-radius: var(--r-xs);
+  outline-offset: var(--focus-ring-inset);
 }
 
 .settings .usage-page__chevron {
@@ -87,19 +87,21 @@
 .settings .usage-page__refresh {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
-  margin-right: -5px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   background: none;
   border: 0;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   color: var(--text-3);
   cursor: pointer;
-  transition: color var(--dur-hover) var(--ease-out);
+  transition:
+    background-color var(--dur-hover) var(--ease-out),
+    color var(--dur-hover) var(--ease-out);
 }
 
 .settings .usage-page__refresh:hover:not(:disabled) {
+  background: var(--set-ghost-hover);
   color: var(--text);
 }
 
@@ -125,7 +127,10 @@
 /* Each provider's share of the period's tokens, named under the bar */
 
 .settings .usage-share {
-  margin: -12px 0 36px;
+  margin: 0 0 12px;
+  padding: 14px var(--set-inset) 11px;
+  background: var(--set-card);
+  border-radius: var(--set-radius);
 }
 
 .settings .usage-share__bar {
@@ -149,7 +154,7 @@
   margin: 10px 0 0;
   padding: 0;
   color: var(--text-2);
-  font-size: var(--t-sm);
+  font-size: var(--set-fine);
   line-height: 18px;
   list-style: none;
 }
@@ -176,8 +181,9 @@
 
 .settings .usage-page__alert,
 .settings .usage-page__notice {
-  margin: -16px 0 28px;
-  font-size: var(--t-sm);
+  margin: 0 0 12px;
+  padding: 0 var(--set-inset);
+  font-size: var(--set-fine);
   line-height: 18px;
 }
 
@@ -186,7 +192,7 @@
 }
 
 .settings .usage-page__alert + .usage-page__notice {
-  margin-top: -24px;
+  margin-top: -8px;
 }
 
 .settings .usage-page__notice {
@@ -198,19 +204,26 @@
 }
 
 .settings .usage-page .set-notice {
-  margin-bottom: 28px;
+  margin-bottom: 12px;
 }
 
 .settings .usage-page__empty {
   margin: 0;
+  padding: 0 var(--set-inset);
   color: var(--text-3);
-  font-size: var(--t-sm);
+  font-size: var(--set-type);
 }
 
-/* One sheet per provider */
+/* One card per provider */
+
+.settings .usage-sheet {
+  padding: 13px var(--set-inset) 14px;
+  background: var(--set-card);
+  border-radius: var(--set-radius);
+}
 
 .settings .usage-sheet + .usage-sheet {
-  margin-top: 44px;
+  margin-top: 12px;
 }
 
 .settings .usage-sheet__head {
@@ -228,10 +241,9 @@
 .settings .usage-sheet__name {
   flex: none;
   margin: 0;
-  font-size: var(--t-lg);
-  font-weight: 550;
+  font-size: var(--set-type);
+  font-weight: 500;
   line-height: 22px;
-  letter-spacing: -0.012em;
   white-space: nowrap;
 }
 
@@ -243,7 +255,7 @@
   min-width: 0;
   margin: 0 0 0 auto;
   color: var(--text-3);
-  font-size: var(--t-sm);
+  font-size: var(--set-fine);
   line-height: 18px;
 }
 
@@ -276,7 +288,7 @@
 
 .settings .usage-chart {
   position: relative;
-  margin-top: 12px;
+  margin-top: 10px;
 }
 
 .settings .usage-chart__plot {
@@ -318,7 +330,7 @@
 .settings .usage-chart__peak {
   fill: var(--text-3);
   font-family: var(--font-ui);
-  font-size: var(--t-xs);
+  font-size: var(--set-fine);
   transition: opacity 80ms var(--ease-out);
 }
 
@@ -331,7 +343,7 @@
   height: 16px;
   margin-top: 6px;
   color: var(--text-3);
-  font-size: var(--t-xs);
+  font-size: var(--set-fine);
   line-height: 16px;
   white-space: nowrap;
 }
@@ -360,9 +372,9 @@
   padding: 6px 9px 7px;
   background: var(--menu-bg);
   border: 1px solid var(--menu-line);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   box-shadow: var(--shadow-flyout);
-  font-size: var(--t-sm);
+  font-size: var(--set-type);
   line-height: 17px;
   white-space: nowrap;
   translate: 0 -50%;
@@ -371,7 +383,7 @@
 
 .settings .usage-chart__tip-date {
   color: var(--text-3);
-  font-size: var(--t-xs);
+  font-size: var(--set-fine);
   line-height: 16px;
 }
 
@@ -389,10 +401,12 @@
 .settings .usage-sheet__details {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
-  column-gap: 48px;
-  row-gap: 24px;
+  column-gap: 40px;
+  row-gap: 20px;
   align-items: start;
-  margin-top: 22px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--set-rule);
 }
 
 .settings .usage-sheet.is-empty .usage-sheet__details {
@@ -401,14 +415,14 @@
 
 .settings .usage-sheet__group {
   min-width: 0;
-  font-size: var(--t-sm);
+  font-size: var(--set-type);
   line-height: 20px;
 }
 
 .settings .usage-sheet__group-title {
-  margin: 0 0 8px;
+  margin: 0 0 6px;
   color: var(--text-3);
-  font-size: var(--t-sm);
+  font-size: var(--set-fine);
   font-weight: 400;
   line-height: 20px;
 }
@@ -426,7 +440,7 @@
 }
 
 .settings .usage-limit + .usage-limit {
-  margin-top: 12px;
+  margin-top: 10px;
 }
 
 .settings .usage-limit__name {
@@ -515,14 +529,15 @@
 }
 
 .settings .usage-models th {
-  padding: 0 0 8px;
+  padding: 0 0 6px;
   color: var(--text-3);
+  font-size: var(--set-fine);
   font-weight: 400;
   text-align: left;
 }
 
 .settings .usage-models td {
-  height: 28px;
+  height: 26px;
   padding: 0;
   overflow: hidden;
   color: var(--text-2);
@@ -584,20 +599,21 @@
 /* Close: what caching saved, then what the figures mean */
 
 .settings .usage-page__close {
-  margin-top: 48px;
+  margin-top: 20px;
+  padding: 0 var(--set-inset);
 }
 
 .settings .usage-page__saved {
-  margin: 0 0 8px;
+  margin: 0 0 6px;
   color: var(--text-2);
-  font-size: var(--t-sm);
+  font-size: var(--set-type);
   line-height: 18px;
 }
 
 .settings .usage-page__note {
   margin: 0;
   color: var(--text-3);
-  font-size: var(--t-xs);
+  font-size: var(--set-fine);
   line-height: 17px;
   text-wrap: pretty;
 }
@@ -610,12 +626,15 @@
 
 .settings .usage-skeleton {
   display: grid;
-  gap: 44px;
+  gap: 12px;
 }
 
 .settings .usage-skeleton__sheet {
   display: grid;
   gap: 14px;
+  padding: 14px var(--set-inset);
+  background: var(--set-card);
+  border-radius: var(--set-radius);
 }
 
 .settings .usage-skeleton .skeleton {
@@ -625,7 +644,7 @@
 
 .settings .usage-skeleton__name {
   width: 120px;
-  height: 20px;
+  height: 16px;
 }
 
 .settings .usage-skeleton__chart {

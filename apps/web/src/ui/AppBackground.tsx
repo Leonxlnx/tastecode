@@ -1,22 +1,22 @@
-import { lazy, memo, Suspense, useEffect, useRef, useSyncExternalStore } from 'react'
+import { lazy, memo, Suspense, useEffect, useSyncExternalStore } from 'react'
 import {
+  isWindowTranslucent,
   readAppBackground,
   requestWindowMaterialSupport,
   subscribeAppBackground,
   windowMaterialSupport,
-  type AppBackground as AppBackgroundChoice,
 } from '../app-background.js'
-import { setDesktopWindowMaterial, type WindowMaterial } from '../bridge.js'
 
 const AppBackgroundLayer = lazy(() =>
   import('./AppBackgroundLayer.js').then((module) => ({ default: module.AppBackgroundLayer })),
 )
 
 /**
- * Settings › Appearance › Window background, applied to the window. With
- * None (the default) it renders nothing, loads nothing and asks the desktop
- * shell nothing. Memoised with one rarely changing prop, so the shell re-rendering
- * on a streamed delta never reaches it. `covered`: Settings is open over the window.
+ * Settings › Appearance › Window background, applied to the window. When
+ * translucent is off and Style is None it renders nothing, loads nothing and
+ * asks the desktop shell nothing. Memoised with one rarely changing prop, so
+ * the shell re-rendering on a streamed delta never reaches it. `covered`:
+ * Settings is open over the window.
  */
 export const AppBackground = memo(function AppBackground(props: { covered?: boolean | undefined }) {
   const background = useSyncExternalStore(
@@ -29,38 +29,19 @@ export const AppBackground = memo(function AppBackground(props: { covered?: bool
     windowMaterialSupport,
     windowMaterialSupport,
   )
-  const transparent = background.mode === 'transparent'
+  const translucent = isWindowTranslucent(background)
   useEffect(() => {
-    if (transparent) void requestWindowMaterialSupport()
-  }, [transparent])
-  useWindowMaterial(background, support === 'material')
+    if (translucent) void requestWindowMaterialSupport()
+  }, [translucent])
 
-  if (background.mode === 'none') return null
-  // Where the OS cannot draw behind the window, Transparent leaves the look unchanged.
-  if (transparent && (support === undefined || support === 'none')) return null
+  if (background.mode === 'none') {
+    if (!background.translucent) return null
+    // Where the OS cannot draw behind the window, keep the window solid.
+    if (support === undefined || support === 'none') return null
+  }
   return (
     <Suspense fallback={null}>
       <AppBackgroundLayer background={background} covered={props.covered} />
     </Suspense>
   )
 })
-
-/**
- * Transparent picks the Windows 11 backdrop; every other choice puts back
- * Acrylic, which the sidebar glass was designed on. Nothing is sent until
- * Transparent has been chosen once, so None stays as it was.
- */
-function useWindowMaterial(background: AppBackgroundChoice, supported: boolean): void {
-  const sent = useRef<WindowMaterial | undefined>(undefined)
-  const { mode, material } = background
-  useEffect(() => {
-    if (!supported) return
-    if (mode !== 'transparent' && sent.current === undefined) return
-    const effective: WindowMaterial = mode === 'transparent' ? material : 'acrylic'
-    if (sent.current === effective) return
-    sent.current = effective
-    void setDesktopWindowMaterial(effective).catch(() => {
-      if (sent.current === effective) sent.current = undefined
-    })
-  }, [mode, material, supported])
-}

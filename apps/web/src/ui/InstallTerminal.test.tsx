@@ -65,7 +65,7 @@ describe('InstallTerminal', () => {
     act(() => {
       document.documentElement.dataset['theme'] = 'dark'
     })
-    await waitFor(() => expect(instance.options['theme']).toMatchObject({ background: '#0d0d0d' }))
+    await waitFor(() => expect(instance.options['theme']).toMatchObject({ background: '#151515' }))
     expect(xterm.instances).toHaveLength(1)
   })
 })

@@ -20,6 +20,7 @@ const screen = new Store<ThreadScreenState>({
   queue: [],
   unconfirmed: new Set(),
   canSteer: false,
+  elsewhere: false,
 })
 const session = { state: screen }
 

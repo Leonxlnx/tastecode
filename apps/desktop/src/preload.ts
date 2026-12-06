@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import type { PreviewCaptureRequest, PreviewCaptureResult } from '@harness/contracts'
 import type { AppUpdateState } from './app-updater.js'
+import type { UpdateWindowState } from './update-window.js'
 import { isBrowserShortcutMessage, type BrowserShortcutAction } from './browser-shortcuts.js'
 import { clipboardText } from './clipboard-text.js'
 import { isNativeMenuActionMessage, type NativeMenuActionSource } from './menu-contract.js'
@@ -12,7 +13,7 @@ import {
   isOwnServerToken,
 } from './preload-validation.js'
 import type { WindowChrome } from './window-theme.js'
-import type { WindowMaterial, WindowMaterialSupport } from './window-material.js'
+import type { WindowMaterialSupport } from './window-material.js'
 
 type PickedAttachment = {
   path: string
@@ -27,6 +28,13 @@ const startupBenchmarkEnabled = Number.isFinite(startupStartedAt) && startupStar
 const edition = editionFromArguments(process.argv)
 // Asked once, before the page connects. Not an argument: command lines are readable by other processes.
 const ownServerToken: unknown = ipcRenderer.sendSync('harness:ownServerToken')
+// Settles once that server listens (or a start attempt failed); the page's first socket waits for it.
+const ownServerListening: Promise<void> | undefined = isOwnServerToken(ownServerToken)
+  ? Promise.resolve(ipcRenderer.invoke('harness:ownServerListening')).then(
+      () => undefined,
+      () => undefined,
+    )
+  : undefined
 
 /**
  * The entire native surface exposed to the renderer.
@@ -84,8 +92,6 @@ const api = {
     ipcRenderer.invoke('harness:setWindowChrome', chrome),
   getWindowMaterialSupport: (): Promise<WindowMaterialSupport> =>
     ipcRenderer.invoke('harness:getWindowMaterialSupport'),
-  setWindowMaterial: (material: WindowMaterial): Promise<void> =>
-    ipcRenderer.invoke('harness:setWindowMaterial', material),
   prepareHaptics: (): void => ipcRenderer.send('harness:hapticsPrepare'),
   performHaptic: (pattern: NativeHapticPattern): void =>
     ipcRenderer.send('harness:hapticFeedback', pattern),
@@ -107,8 +113,12 @@ const api = {
   getUpdateState: (): Promise<AppUpdateState> => ipcRenderer.invoke('harness:getUpdateState'),
   checkForUpdates: (): Promise<AppUpdateState> => ipcRenderer.invoke('harness:checkForUpdates'),
   installUpdate: (): Promise<boolean> => ipcRenderer.invoke('harness:installUpdate'),
+  setUpdateWindow: (state: UpdateWindowState | null): void =>
+    ipcRenderer.send('harness:setUpdateWindow', state),
   /** Chats with a running turn; a quit that begins while any runs installs no update. */
   reportRunningAgents: (count: number): void => ipcRenderer.send('harness:runningAgents', count),
+  /** Chats whose agent works, repeated while above zero; the computer stays awake meanwhile. */
+  reportWorkingAgents: (count: number): void => ipcRenderer.send('harness:workingAgents', count),
   setMenuShortcuts: (shortcuts: unknown): void =>
     ipcRenderer.send('harness:setMenuShortcuts', shortcuts),
   onMenuAction: (
@@ -167,6 +177,7 @@ const api = {
   ...(edition ? { edition } : {}),
   /** Proves the server this window reaches is its own app's; absent when the desktop owns none. */
   ...(isOwnServerToken(ownServerToken) ? { ownServerToken } : {}),
+  ...(ownServerListening ? { ownServerListening: (): Promise<void> => ownServerListening } : {}),
   isDesktop: true,
 }
 
