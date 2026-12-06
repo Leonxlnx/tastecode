@@ -547,3 +547,19 @@
 .stage__conversation:not(.is-new-session) > .composer:not(.is-new-session) {
   padding-bottom: 18px;
 }
+
+/* A narrow pane sheds as Sable's bar does, and the cove and the key never
+   change: the model keeps its short name (model-selector.css), then the
+   permission chip keeps its icon alone (its name stays in the tooltip and the
+   menu). */
+@container chat-stage (max-width: 480px) {
+  .composer .composer__box .tools .composer__permission {
+    width: 28px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .composer .composer__box .tools .composer__permission .tool > span:not(.icon-morph) {
+    display: none;
+  }
+}
