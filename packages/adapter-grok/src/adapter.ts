@@ -140,15 +140,61 @@ const GROK_BACKGROUND_MODEL = 'grok-4.6'
 const GROK_BACKGROUND_EFFORT = 'low'
 
 /**
- * A model service that refused Grok's sign-in. Grok prints the refusal as its ACP error,
- * message then data: `Internal error: { "message": "Unauthorized (401) from …: Your
- * authentication token is invalid. Please sign in again. … Your session is still signed in and
- * will recover automatically …", "http_status": 401 }` (1.0.98, #2682). That raw JSON says both
- * that the sign-in is invalid and that it is fine, and names Grok's own `/login`.
+ * A model service that refused a sign-in. Grok prints the refusal as its ACP error, message
+ * then data, which TasteCode showed as a JSON blob: `Internal error: { "message": "Unauthorized
+ * (401) from <url>: <the service's words>\n\n  Model: …\n  Available: …\n\n<Grok's own
+ * sentence>", "http_status": 401 }` (1.0.98, #2682). The service may be one the user added to
+ * Grok (api.kilo.ai there), whose sign-in Grok cannot renew, and Grok's sentence tells apart
+ * a sign-in to renew ("Run `grok login` …") from one that recovers by itself.
  */
 const SIGN_IN_REFUSED = /"http_status"\s*:\s*401\b/
-export const GROK_SIGN_IN_REFUSED =
-  'Grok’s sign-in was refused (401 Unauthorized). Sign in to Grok again under Settings › Providers, or run `grok login` in a terminal.'
+const SignInRefusalSchema = z.object({ message: z.string() }).passthrough()
+export const GROK_SIGN_IN_AGAIN =
+  'Sign in to Grok again under Settings › Providers, or run `grok login` in a terminal.'
+
+/**
+ * The refusing service's line and Grok's own sentence, without the JSON and the model list;
+ * TasteCode's sign-in path only when Grok asks for a login, or when xAI refused and Grok does
+ * not expect it to recover. Undefined for any other frame.
+ */
+export function grokSignInRefusal(frameMessage: string): string | undefined {
+  const start = frameMessage.indexOf('{')
+  if (!SIGN_IN_REFUSED.test(frameMessage) || start < 0) return undefined
+  let data: unknown
+  try {
+    data = JSON.parse(frameMessage.slice(start))
+  } catch {
+    return undefined
+  }
+  const parsed = SignInRefusalSchema.safeParse(data)
+  if (!parsed.success) return undefined
+  const text = parsed.data.message
+  const paragraphs = text
+    .split(/\n\s*\n/)
+    .map((paragraph) => paragraph.trim())
+    .filter(Boolean)
+  const service = paragraphs[0]
+  if (!service) return undefined
+  // Between the two sits Grok's indented diagnostics block (model, auth, version, models).
+  const last = paragraphs.at(-1)
+  const grok = paragraphs.length > 1 && last && !/^Model:/m.test(last) ? last : undefined
+  const host = serviceHost(/\bfrom (https?:\/\/\S+?):\s/.exec(service)?.[1])
+  const xai = host === 'x.ai' || host.endsWith('.x.ai')
+  const signInAgain =
+    /Run `grok login`/i.test(text) || (xai && !/will recover automatically/i.test(text))
+  return [service, grok, signInAgain ? GROK_SIGN_IN_AGAIN : undefined]
+    .filter((part) => part !== undefined)
+    .join(' ')
+}
+
+function serviceHost(url: string | undefined): string {
+  if (!url) return ''
+  try {
+    return new URL(url).hostname
+  } catch {
+    return ''
+  }
+}
 
 export type GrokStartOptions = {
   instructions?: string | undefined
@@ -593,10 +639,9 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
           this.#announceProviderSessionId(this.#providerSessionId)
         }
         if (frame.type === 'error' && frame.message) {
-          if (SIGN_IN_REFUSED.test(frame.message)) {
-            this.emit('log', `Grok error: ${frame.message}`)
-            reportedError = GROK_SIGN_IN_REFUSED
-          } else reportedError = frame.message
+          const refusal = grokSignInRefusal(frame.message)
+          if (refusal) this.emit('log', `Grok error: ${frame.message}`)
+          reportedError = refusal ?? frame.message
           return
         }
         // A subagent's own steps stay out of the transcript; its row counts them.
