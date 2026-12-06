@@ -104,4 +104,21 @@ describe('window drag regions without a title bar row', () => {
       /\n\.shell:not\(\.is-macos\) \.pr-detail-toolbar \{\n {2}padding-right: calc\(var\(--caption-w\) \+ 16px\);/,
     )
   })
+
+  it('keeps the toggle at the top-left over the narrow drawer and off its drag surfaces', () => {
+    const narrow = (source: string) =>
+      source.match(/@media \(max-width: 700px\) \{(?<body>[\s\S]*?)\n\}/)?.groups?.['body'] ?? ''
+    const stage = narrow(css)
+    // The drawer opens without folding the shell, so the toggle would follow --rail-w.
+    expect(stage).toMatch(/\.shell:not\(\.is-macos\) > \.titlebar \{\s*left: var\(--pane-gap\);/)
+    // The touch toggle is 34px after 8px padding, one gutter in: it ends at 50px.
+    const drag = /\.shell:not\(\.is-macos\) \.stagehead__drag-region \{(?<body>[^}]*)\}/.exec(stage)
+      ?.groups?.['body']
+    expect(px(drag ?? '', 'left')).toBeGreaterThan(50)
+    // The drawer's brand row is 50px tall over a header that starts 9px down.
+    expect(9 + px(drag ?? '', 'height')).toBeLessThanOrEqual(50)
+    expect(narrow(sidebarCss)).toMatch(
+      /\.shell:not\(\.is-macos\) \.rail__brand \{\s*margin-left: 36px;/,
+    )
+  })
 })

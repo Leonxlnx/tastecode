@@ -208,3 +208,21 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Up to 700px the sidebar is a drawer over the stage (app.css). Open or shut,
+   the toggle keeps the window's top-left, as the title bar row kept it; at
+   the drawer's edge it stood over the chat's title. The drawer's brand row
+   moves past it (sidebar-sable.css). The header's drag surface, under the
+   open drawer and later in the document, stays clear of the larger touch
+   toggle and within the drawer's brand row, above its New chat row. */
+@media (max-width: 700px) {
+  .shell:not(.is-macos) > .titlebar {
+    left: var(--pane-gap);
+  }
+
+  .shell:not(.is-macos) .stagehead__drag-region {
+    left: 54px;
+    bottom: auto;
+    height: 41px;
+  }
+}
