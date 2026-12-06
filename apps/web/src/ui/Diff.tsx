@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { IconChevronDown as ChevronDown, IconFilePencil as FilePenLine } from '@tabler/icons-react'
 import type { Transport } from '../transport.js'
 import { DiffReview } from './DiffReview.js'
+import { ProjectRootContext, projectRelativePath } from './project-relative-path.js'
 
 /**
  * Everything the current turn changed, as one unified diff.
@@ -218,7 +219,9 @@ export function ChangeStats({
   )
 }
 
-function FilePath({ path }: { path: string }) {
+function FilePath({ path: reported }: { path: string }) {
+  // A nested project's checkpoint diff names files by absolute path.
+  const path = projectRelativePath(reported, useContext(ProjectRootContext))
   const separator = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
   const directory = separator >= 0 ? path.slice(0, separator + 1) : ''
   const name = path.slice(separator + 1)
