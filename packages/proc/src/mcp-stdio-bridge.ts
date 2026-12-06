@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -150,11 +150,15 @@ let cachedScript: { directory: string; file: string } | undefined
  * so external CLIs and `process.execPath` can execute it on every OS.
  */
 export function ensureHttpMcpBridgeScript(): string {
-  if (cachedScript) return cachedScript.file
+  if (cachedScript) {
+    // A temp cleaner (macOS /var/folders, Windows Storage Sense) may have removed it
+    // while the app kept running; write it again instead of launching a missing file.
+    if (!existsSync(cachedScript.file)) writeBridgeScript(cachedScript)
+    return cachedScript.file
+  }
   const directory = mkdtempSync(path.join(os.tmpdir(), 'tastecode-mcp-bridge-'))
-  const file = path.join(directory, 'mcp-stdio-bridge.mjs')
-  writeFileSync(file, `${HTTP_MCP_BRIDGE_SCRIPT}\n`, { encoding: 'utf8', mode: 0o600 })
-  cachedScript = { directory, file }
+  cachedScript = { directory, file: path.join(directory, 'mcp-stdio-bridge.mjs') }
+  writeBridgeScript(cachedScript)
   process.once('exit', () => {
     try {
       rmSync(directory, { recursive: true, force: true })
@@ -162,7 +166,12 @@ export function ensureHttpMcpBridgeScript(): string {
       // Best-effort temp cleanup on process exit.
     }
   })
-  return file
+  return cachedScript.file
+}
+
+function writeBridgeScript({ directory, file }: { directory: string; file: string }): void {
+  mkdirSync(directory, { recursive: true })
+  writeFileSync(file, `${HTTP_MCP_BRIDGE_SCRIPT}\n`, { encoding: 'utf8', mode: 0o600 })
 }
 
 let nextPrefixId = 0
