@@ -58,10 +58,16 @@
   padding-left: 46px;
 }
 
+/* The sidebar toggle and the pane buttons are the shell's own children, ahead
+   of the stage in the document. Electron folds app regions in document order,
+   so their no-drag cannot cut a hole in this later drag surface: it stops short
+   of both instead (the macOS header does the same in app.css), or a press on
+   them would move the window. --stagehead-end is the room the pane buttons
+   take at the header's end. */
 .shell:not(.is-macos) .stagehead__drag-region {
   position: absolute;
   z-index: 0;
-  inset: 0;
+  inset: 0 var(--stagehead-end, 0px) 0 46px;
   display: block;
   -webkit-app-region: drag;
 }
@@ -90,12 +96,13 @@
 }
 
 .shell:not(.is-macos):has(> .panel-toggles:not(.is-workspace-open)) .stagehead {
-  padding-right: calc(var(--caption-w) + 52px);
+  --stagehead-end: calc(var(--caption-w) + 52px);
+  padding-right: var(--stagehead-end);
 }
 
 .shell:not(.is-macos):has(> .panel-toggles:not(.is-workspace-open) > .panel-toggles__terminal)
   .stagehead {
-  padding-right: calc(var(--caption-w) + 88px);
+  --stagehead-end: calc(var(--caption-w) + 88px);
 }
 
 .shell:not(.is-macos) .workspace-panel:not(.workspace-panel--bottom) > .workspace-panel__close {
