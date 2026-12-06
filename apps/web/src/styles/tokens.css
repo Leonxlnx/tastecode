@@ -18,7 +18,10 @@
   color-scheme: dark;
 
   --bg: #151515;
-  --bg-rail: #151515;
+  /* The window's body (the rail and the title bar) stands one small step
+     above the stage, so the stage reads as a well set into it, as every
+     other backdrop already has it. */
+  --bg-rail: #1a1a1a;
   /* Always a solid colour. The glass tint mixes this with transparent, and
      color-mix() rejects a gradient — light mode's gradient rail made the whole
      declaration invalid, so the frosted rail turned fully transparent there. */
@@ -136,7 +139,8 @@
   --chrome-highlight: transparent;
   --chrome-shadow: none;
   --chrome-inset-shadow: none;
-  --titlebar-bg: #151515;
+  /* The title bar belongs to the window's body, with the rail. */
+  --titlebar-bg: var(--bg-rail);
   --titlebar-symbol: #f4f4f5;
 
   /* Interactive emphasis is a light surface, not a hue. */

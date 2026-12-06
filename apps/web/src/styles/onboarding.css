@@ -1142,7 +1142,7 @@
    so a card shows the theme it names whatever the live one is. */
 .preview[data-scheme='dark'] {
   --bg: #151515;
-  --bg-rail: #151515;
+  --bg-rail: #1a1a1a;
   --bg-prompt: #232323;
   --surface-2: #222222;
   --surface-3: #2b2b2b;
