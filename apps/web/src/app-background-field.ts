@@ -1,6 +1,8 @@
 /*
- * The window's own backdrop while Window background › Style is None: a calm,
- * colourful dither field low in the window, behind the sidebar and the panes.
+ * The stage's backdrop, as in Sable: an ember dither field in the sheet
+ * itself. Behind the empty new-chat page it covers the whole stage; under a
+ * chat it sinks to a band at the foot, clear of the reading column. It is
+ * what Window background draws for Style None and for Effect > Dither.
  *
  * Ported from Sable (src/art/field.ts): the tileable value-noise tables, the
  * 8x8 Bayer matrix, the "streaks" pattern (long soft bands of light along a
@@ -21,13 +23,13 @@
 
 /** A cell's edge in CSS pixels before the cap on cells widens it. */
 export const FIELD_CELL = 6
-/** Sable's cap for a full stage: a larger window gets larger cells, not more of them. */
-export const MAX_CELLS = 44000
+/** Sable's cap for a pattern: a larger stage gets larger cells, not more of them. */
+export const MAX_CELLS = 24000
 export const FIELD_FPS = 15
 /** With no input for this long the field stops drawing until the next input. */
 export const REST_AFTER_MS = 20_000
 /** Dither steps of a cell's light. */
-export const FIELD_LEVELS = 5
+export const FIELD_LEVELS = 6
 const FRAME_MS = 1000 / FIELD_FPS
 const MAX_STEP_MS = 120
 /** How fast the pattern's clock runs against the wall clock (Sable's default speed, 30 of 100). */
@@ -148,39 +150,48 @@ const sstep = (a: number, b: number, x: number): number => {
 
 const STREAK_COS = Math.cos((35 * Math.PI) / 180)
 const STREAK_SIN = Math.sin((35 * Math.PI) / 180)
-/** Where the light is strongest across the window (Sable's default focus, 0.62 from the left). */
+/** Where a chat's band is strongest across the stage (Sable's default focus, 0.62 from the left). */
 const FOCUS_X = 0.62
 /**
- * How far up the window the light reaches, from its lower edge (0 to 1): a
- * low band under a chat, so its text stands on ink, and most of the window
- * behind the empty new-chat page (Sable: the session's band and home's rise).
+ * The two pages (Sable's home field and its chat ground): behind the empty
+ * new-chat page the streaks cover the whole stage, brightest toward the top
+ * right with dark pockets; under a chat they sink to a band at the stage's
+ * foot, so the text stands on ink. `FIELD_RISE` is how far the page is toward
+ * the first (0 a chat, 1 the new-chat page); a change eases between them.
  */
-export const FIELD_RISE = { chat: 0.38, home: 0.7 } as const
+export const FIELD_RISE = { chat: 0, home: 1 } as const
 export type FieldSurface = keyof typeof FIELD_RISE
-/** The brightest a cell gets: under the last dither step, so no patch is ever solid. */
-const LIGHT_CAP = 0.78
+/** How far up the stage a chat's band reaches, from its lower edge. */
+export const BAND_RISE = 0.38
+/** Light past the knee is rolled off to the cap: a bright pool stays ember, never orange or cream. */
+const KNEE = 0.3
+const LIGHT_CAP = 0.4
 
 /** Scratch for one evaluated point: the light (0 and up) and how far it sits in a pool of the second hue. */
 const point = new Float32Array(2)
 
 /**
  * The field's light at (x, y): x runs 0 to `aspect`, y 0 (top) to 1 (bottom).
- * Sable's streaks under a light that rises from the window's lower edge.
+ * Sable's streaks (field.ts `streaks`): two stretched noise layers along a
+ * diagonal under a broad drifting light. `home` blends the full stage's shape
+ * with the chat's band.
  */
-function streaks(
-  x: number,
-  y: number,
-  aspect: number,
-  t: number,
-  gain: number,
-  rise: number,
-): void {
+function streaks(x: number, y: number, aspect: number, t: number, look: FieldLook): void {
   const [A, B] = noiseTables()
-  // How much of the light the window's height lets up: nothing above the rise.
-  const up = 1 - y
-  const across = Math.abs(x / aspect - FOCUS_X)
-  const foot = 1 - sstep(0, rise * (1 - 0.42 * across), up)
-  if (foot <= 0.004) {
+  const home = look.home
+  let shape = 0
+  if (home < 1) {
+    // The band: nothing above its rise, strongest right of the middle.
+    const across = Math.abs(x / aspect - FOCUS_X)
+    const foot = 1 - sstep(0, BAND_RISE * (1 - 0.42 * across), 1 - y)
+    shape = foot * Math.sqrt(foot) * look.gain * (1 - home)
+  }
+  if (home > 0) {
+    // The full stage: brightest toward the top right (field.ts, the full streaks' `corner`).
+    const corner = (x / aspect) * 0.55 + (1 - y) * 0.45
+    shape += (0.38 + 0.95 * corner) * look.homeGain * home
+  }
+  if (shape <= 0.004) {
     point[0] = 0
     point[1] = 0
     return
@@ -192,10 +203,11 @@ function streaks(
   const n2 = sample(B, a * 0.085 + drift * 1.7, c * 1.25 + 0.37)
   const n3 = sample(A, a * 0.16 - drift * 0.6 + 0.5, c * 2.2)
   const bands = n1 * 0.6 + n2 * 0.42 + n3 * 0.16
-  const lit = sstep(0.38, 0.76, bands)
+  const lit = sstep(0.22, 0.82, bands)
   const pool = sample(B, x * 0.16 + t * 0.0016, y * 0.16 - t * 0.0012)
-  const light = lit * (0.42 + 0.68 * sstep(0.25, 0.75, pool)) * foot * Math.sqrt(foot) * gain
-  point[0] = light > LIGHT_CAP ? LIGHT_CAP : light
+  let light = lit * (0.5 + 0.6 * sstep(0.25, 0.75, pool)) * shape
+  if (light > KNEE) light = KNEE + (LIGHT_CAP - KNEE) * (1 - Math.exp((KNEE - light) / 0.24))
+  point[0] = light
   point[1] = pool
 }
 
@@ -203,38 +215,43 @@ function streaks(
 
 type Rgb = readonly [number, number, number]
 
-/** Sable's ember ramp above the ink: body, light, hot (the shadow stop is the ground itself). */
-const EMBER: readonly [Rgb, Rgb, Rgb] = [
+/** Sable's ember palette (field.ts PALETTES.ember): shadow (the sheet's ink), body, light, hot. */
+const EMBER: readonly [Rgb, Rgb, Rgb, Rgb] = [
+  [0x0c, 0x0c, 0x0e],
   [0x7a, 0x26, 0x08],
   [0xf2, 0x70, 0x2e],
   [0xff, 0xe2, 0xbc],
 ]
-/** How far up the ramp a cell in a pool takes its hue from (Sable: 84 of 255). */
-const HUE2_STEP = 84 / 255
-const RAMP_STEPS = 64
+/** How far up its ramp a cell in a pool takes its hue from, and where that stops (Sable: 84 and 170 of 255). */
+const HUE2_STEP = 84
+const HUE2_TOP = 170
 
 /**
- * The ramp as hues: for each step, the colour with its brightest channel at
- * 255. A cell's own brightness is its alpha, so the ground under it can be
- * anything: ink, paper or the OS material.
+ * The ramp, 256 steps, as Sable builds it (field.ts `lut`): for each step the
+ * light above the ink, as a hue with its brightest channel at 255 (RAMP_HUE)
+ * and that channel's own strength, 0 to 1 (RAMP_LIGHT). A cell is drawn as
+ * its hue at an alpha of its dithered strength, so what lies under it can be
+ * ink, paper or the OS material.
  */
-const RAMP: Uint8ClampedArray = (() => {
-  const out = new Uint8ClampedArray((RAMP_STEPS + 1) * 3)
-  for (let i = 0; i <= RAMP_STEPS; i++) {
-    const t = (i / RAMP_STEPS) * 2
-    const from = EMBER[Math.min(1, Math.floor(t))]!
-    const to = EMBER[Math.min(2, Math.floor(t) + 1)]!
-    const k = Math.min(1, t - Math.min(1, Math.floor(t)))
-    const r = from[0] + (to[0] - from[0]) * k
-    const g = from[1] + (to[1] - from[1]) * k
-    const b = from[2] + (to[2] - from[2]) * k
-    const top = Math.max(r, g, b, 1)
-    out[i * 3] = (r / top) * 255
-    out[i * 3 + 1] = (g / top) * 255
-    out[i * 3 + 2] = (b / top) * 255
+const RAMP_HUE = new Uint8ClampedArray(256 * 3)
+const RAMP_LIGHT = new Float32Array(256)
+for (let i = 0; i < 256; i++) {
+  const t = i / 255
+  const a = sstep(0, 0.4, t)
+  const b = sstep(0.28, 0.74, t)
+  const c = sstep(0.7, 1, t)
+  let top = 0
+  const light = [0, 0, 0]
+  for (let j = 0; j < 3; j++) {
+    let v = EMBER[0][j]! + (EMBER[1][j]! - EMBER[0][j]!) * a
+    v += (EMBER[2][j]! - v) * b
+    v += (EMBER[3][j]! - v) * c
+    light[j] = Math.max(0, v - EMBER[0][j]!)
+    top = Math.max(top, light[j]!)
   }
-  return out
-})()
+  RAMP_LIGHT[i] = top / 255
+  for (let j = 0; j < 3; j++) RAMP_HUE[i * 3 + j] = top > 0 ? (light[j]! / top) * 255 : 0
+}
 
 /**
  * A cell's dither step (0 to FIELD_LEVELS) for its light `value` (0 to 1) at
@@ -247,42 +264,17 @@ export function ditherStep(value: number, x: number, y: number, levels = FIELD_L
 }
 
 export type FieldLook = {
-  /** How much light the pattern carries; cells thin out as it falls. */
+  /** How much light a chat's band carries; cells thin out as it falls. */
   gain: number
-  /** The alpha of a cell at its brightest step. */
-  opacity: number
-  /** How far up the window the light reaches (see FIELD_RISE). */
-  rise: number
+  /** How much light the full stage carries behind the new-chat page. */
+  homeGain: number
+  /** How strongly the cells are drawn: 1 as designed, down to 0 (Effect > Dither's Dim). */
+  strength: number
+  /** How far the page is toward the new-chat page's full stage (see FIELD_RISE). */
+  home: number
   /** The reading column to keep clear, or undefined for none (see FieldColumn). */
   column?: FieldColumn | undefined
-  /**
-   * Where the light ends, as a share of the canvas's width: the stage's right
-   * edge. Past it lie the gutter and the workspace pane, which is opaque; at
-   * full strength in that gutter the field would be a stripe of colour.
-   * Undefined: the whole width.
-   */
-  end?: number | undefined
-  /**
-   * Where the stage begins, as a share of the canvas's width, and how much of
-   * the light the sidebar before it keeps. Over the OS material the sidebar's
-   * pane is thinner than the stage's, so the same light would read stronger
-   * beside the stage than in it; it is held back there (SIDE_GAIN_TRANSLUCENT).
-   */
-  start?: number | undefined
-  sideGain?: number | undefined
 }
-
-/**
- * The sidebar's share of the light in a translucent window: its pane passes
- * 44% and the stage's 18% (app-background.css), so 0.2 leaves the sidebar no
- * stronger than the stage.
- */
-export const SIDE_GAIN_TRANSLUCENT = 0.2
-/**
- * How much stronger each cell is drawn in a translucent window, whose stage
- * passes about half of what the solid window's does (18% against 32%).
- */
-export const OPACITY_TRANSLUCENT = 1.7
 
 /**
  * A chat's reading column, as shares of the canvas's width: the field thins
@@ -304,16 +296,18 @@ export function columnGain(x: number, column: FieldColumn | undefined): number {
   return 1 - column.depth * (1 - sstep(column.half, column.half + column.feather, away))
 }
 
-/**
- * The canvas holds the field at full strength; app-background.css fades it per
- * theme and per mode (ink, paper, the OS material) with the canvas's opacity.
- */
-export const FIELD_LOOK: Omit<FieldLook, 'rise'> = { gain: 0.95, opacity: 1 }
+/** The field as designed; a canvas adds the page and the column. */
+export const FIELD_LOOK: Pick<FieldLook, 'gain' | 'homeGain' | 'strength'> = {
+  gain: 0.5,
+  homeGain: 0.5,
+  strength: 1,
+}
 
 /**
  * One frame into `data` (RGBA, cols x rows): the pattern on every other cell,
- * interpolated between, then dithered. Returns false when the buffers do not
- * match the layout.
+ * interpolated between, then dithered as Sable's renderer does it (the cell's
+ * brightness is quantized, not each channel, so a cell keeps its hue at every
+ * step). Returns false when the buffers do not match the layout.
  */
 export function drawField(
   data: Uint8ClampedArray,
@@ -333,23 +327,23 @@ export function drawField(
   }
   const { light, pool } = scratch
   const t = seconds * PACE
-  // Rows above the rise carry no light: skip their noise.
-  const firstRow = Math.max(0, Math.floor(rows * (1 - look.rise)) - 2)
+  // Under a chat the rows above the band carry no light: skip their noise.
+  const firstRow = look.home > 0 ? 0 : Math.max(0, Math.floor(rows * (1 - BAND_RISE)) - 2)
   const firstCoarse = firstRow >> 1
   for (let j = firstCoarse; j < ch; j++) {
     const y = (j * 2 + 0.5) / rows
     const row = j * cw
     for (let i = 0; i < cw; i++) {
       const across = (i * 2 + 0.5) / cols
-      streaks(across * aspect, y, aspect, t, look.gain, look.rise)
-      const side = look.start !== undefined && across < look.start ? (look.sideGain ?? 1) : 1
-      light[row + i] = point[0]! * columnGain(across, look.column) * side
+      streaks(across * aspect, y, aspect, t, look)
+      light[row + i] = point[0]! * columnGain(across, look.column)
       pool[row + i] = point[1]!
     }
   }
-  const alphaStep = (look.opacity * 255) / FIELD_LEVELS
-  const endCol =
-    look.end === undefined ? cols : Math.max(0, Math.min(cols, Math.floor(look.end * cols)))
+  // Beside a chat's column the light is faint: twice the steps there, a dim weave in place of
+  // single bright cells far apart (Sable's GROUND_LEVELS).
+  const levels = look.home >= 0.5 ? FIELD_LEVELS : FIELD_LEVELS * 2
+  const alphaStep = (Math.min(1, Math.max(0, look.strength)) * 255) / levels
   data.fill(0, 0, firstCoarse * 2 * cols * 4)
   for (let y = firstCoarse * 2; y < rows; y++) {
     const j = y >> 1
@@ -358,8 +352,7 @@ export function drawField(
     const row1 = row0 + cw
     const bayerRow = (y & 7) * 8
     let o = y * cols * 4
-    if (endCol < cols) data.fill(0, o + endCol * 4, o + cols * 4)
-    for (let x = 0; x < endCol; x++, o += 4) {
+    for (let x = 0; x < cols; x++, o += 4) {
       const i = x >> 1
       let v: number
       let p: number
@@ -376,20 +369,25 @@ export function drawField(
         data[o + 3] = 0
         continue
       }
-      const step = Math.floor(v * FIELD_LEVELS + BAYER[bayerRow + (x & 7)]! + 0.5)
+      let at = v >= 1 ? 255 : (v * 255) | 0
+      // The cell's brightness above the ink, in steps: Sable's `q`.
+      const m = RAMP_LIGHT[at]!
+      let step = Math.floor(m * levels + BAYER[bayerRow + (x & 7)]! + 0.5)
       if (step <= 0) {
         data[o + 3] = 0
         continue
       }
+      if (step > levels) step = levels
       // The second hue: a cell in a pool of the broad light takes its colour from further up the ramp.
-      const lift = p <= 0.36 ? 0 : (p >= 0.7 ? 1 : sstep(0.36, 0.7, p)) * 0.8 * HUE2_STEP
-      let at = Math.round((v * 0.4 + lift) * RAMP_STEPS)
-      if (at > RAMP_STEPS) at = RAMP_STEPS
+      if (p > 0.36 && at < HUE2_TOP) {
+        at += ((p >= 0.7 ? 1 : sstep(0.36, 0.7, p)) * 0.8 * HUE2_STEP) | 0
+        if (at > HUE2_TOP) at = HUE2_TOP
+      }
       const c = at * 3
-      data[o] = RAMP[c]!
-      data[o + 1] = RAMP[c + 1]!
-      data[o + 2] = RAMP[c + 2]!
-      data[o + 3] = (step > FIELD_LEVELS ? FIELD_LEVELS : step) * alphaStep
+      data[o] = RAMP_HUE[c]!
+      data[o + 1] = RAMP_HUE[c + 1]!
+      data[o + 2] = RAMP_HUE[c + 2]!
+      data[o + 3] = step * alphaStep
     }
   }
   return true
@@ -572,66 +570,65 @@ export function resetFieldForTests(): void {
 
 // ---------- the canvas ----------
 
+export type FieldCanvasOptions = {
+  /**
+   * How strongly the cells are drawn, 1 by default: Window background >
+   * Effect > Dither passes its Dim here (1 up to the default Dim, 0 at the most).
+   */
+  strength?: number | undefined
+  /**
+   * The stage width a smaller canvas stands for (the Settings miniature): the
+   * cells shrink with it.
+   */
+  windowWidth?: number | undefined
+}
+
 /**
- * Draws the field into `canvas`, sized to its parent, and keeps it moving by
+ * Draws the field into `canvas`, sized to its parent (the stage, as in Sable:
+ * the field lives in the sheet, not behind the window), and keeps it moving by
  * the shared clock. Returns its removal, or undefined where a 2D canvas is
  * missing.
  */
-export function startFieldCanvas(canvas: HTMLCanvasElement): (() => void) | undefined {
+export function startFieldCanvas(
+  canvas: HTMLCanvasElement,
+  options: FieldCanvasOptions = {},
+): (() => void) | undefined {
   const context = canvas.getContext('2d')
   if (!context) return undefined
+  const host = canvas.parentElement
   const scratch = fieldScratch()
-  const look: FieldLook = { ...FIELD_LOOK, rise }
+  /** The chat's column: the middle of the stage; one object, changed in place. */
+  const column: FieldColumn = { center: 0.5, half: 0, feather: 0, depth: 0 }
+  const look: FieldLook = {
+    ...FIELD_LOOK,
+    strength: Math.max(0, options.strength ?? 1),
+    home: rise,
+    column,
+  }
   let image: ImageData | undefined
   let cols = 0
   let rows = 0
-  /** The chat column's place in the canvas, read when the stage changes size; one object, changed in place. */
-  const column: FieldColumn = { center: 0.5, half: 0, feather: 0, depth: 0 }
-  /** The stage's edges as shares of the canvas's width, or undefined without a stage. */
-  let end: number | undefined
-  let start: number | undefined
-  let stage: HTMLElement | null = null
-  let watcher: ResizeObserver | undefined
-
-  const readColumn = (): void => {
-    if (!stage?.isConnected) {
-      stage = document.querySelector<HTMLElement>('.stage')
-      watcher?.disconnect()
-      // The stage moves when the sidebar or the workspace pane does, with no window resize.
-      if (stage && typeof ResizeObserver === 'function') {
-        watcher = new ResizeObserver(onResize)
-        watcher.observe(stage)
-      }
-    }
-    const width = Number.parseFloat(canvas.style.width)
-    if (!stage || !(width > 0)) {
-      column.half = 0
-      end = undefined
-      start = undefined
-      return
-    }
-    const box = stage.getBoundingClientRect()
-    const measure = Number.parseFloat(getComputedStyle(stage).getPropertyValue('--chat-w'))
-    const half = Math.min(Number.isFinite(measure) && measure > 0 ? measure : 780, box.width) / 2
-    column.center = (box.left + box.width / 2) / width
-    column.half = half / width
-    column.feather = (half * COLUMN_FEATHER) / width
-    end = (box.right - 1) / width
-    start = box.left / width
-  }
 
   const resize = (): void => {
-    const host = canvas.parentElement
     const width = host?.clientWidth ?? 0
     const height = host?.clientHeight ?? 0
     if (width <= 0 || height <= 0) return
-    const layout = fieldLayout(width, height)
-    canvas.style.width = `${layout.cols * layout.cell}px`
-    canvas.style.height = `${layout.rows * layout.cell}px`
-    // Whole cells overhang the window's right edge; the stylesheet's clip counts from the window's.
-    canvas.style.setProperty('--app-bg-field-over', `${layout.cols * layout.cell - width}px`)
+    // A miniature's stage stands for a stage `windowWidth` wide: its cells shrink with it.
+    const scale = options.windowWidth && options.windowWidth > 0 ? options.windowWidth / width : 1
+    const layout = fieldLayout(width * scale, height * scale)
+    const cell = layout.cell / scale
+    canvas.style.width = `${layout.cols * cell}px`
+    canvas.style.height = `${layout.rows * cell}px`
     // The screen over the field (app-background.css) draws its hairlines at the cells' own pitch.
-    host?.style.setProperty('--app-bg-field-cell', `${layout.cell}px`)
+    host?.style.setProperty('--app-bg-field-cell', `${cell}px`)
+    // Read here, when the stage changes size, never per frame.
+    const measure = host
+      ? Number.parseFloat(getComputedStyle(host).getPropertyValue('--chat-w'))
+      : Number.NaN
+    const half = Math.min(Number.isFinite(measure) && measure > 0 ? measure : 780, width) / 2
+    column.half = half / (layout.cols * cell)
+    column.center = width / 2 / (layout.cols * cell)
+    column.feather = column.half * COLUMN_FEATHER
     if (layout.cols === cols && layout.rows === rows) return
     cols = layout.cols
     rows = layout.rows
@@ -643,34 +640,27 @@ export function startFieldCanvas(canvas: HTMLCanvasElement): (() => void) | unde
   const sink: FieldSink = {
     draw(at) {
       if (!image) return
-      // The stage may mount after the field, or be replaced: find it once it is there.
-      if (!stage?.isConnected) readColumn()
-      look.rise = rise
+      look.home = rise
       // The column is kept clear under a chat and fills with light as the new-chat page rises.
-      const chat = (FIELD_RISE.home - rise) / (FIELD_RISE.home - FIELD_RISE.chat)
-      column.depth = column.half > 0 && chat > 0 ? COLUMN_DEPTH * Math.min(1, chat) : 0
-      look.column = column
-      look.end = end
-      look.start = start
-      const translucent = canvas.parentElement?.dataset['mode'] === 'transparent'
-      look.sideGain = translucent ? SIDE_GAIN_TRANSLUCENT : 1
-      look.opacity = translucent ? OPACITY_TRANSLUCENT : FIELD_LOOK.opacity
+      column.depth = COLUMN_DEPTH * (1 - rise)
       if (drawField(image.data, cols, rows, at, look, scratch)) {
         context.putImageData(image, 0, 0)
       }
     },
   }
-  function onResize(): void {
+  const onResize = (): void => {
     resize()
-    readColumn()
     sink.draw(seconds)
   }
   resize()
-  readColumn()
-  window.addEventListener('resize', onResize)
+  // The stage changes size with the window, the sidebar and the workspace pane.
+  const watcher =
+    host && typeof ResizeObserver === 'function' ? new ResizeObserver(onResize) : undefined
+  if (host) watcher?.observe(host)
+  else window.addEventListener('resize', onResize)
   const remove = addSink(sink)
   return () => {
-    window.removeEventListener('resize', onResize)
+    if (!host) window.removeEventListener('resize', onResize)
     watcher?.disconnect()
     remove()
   }

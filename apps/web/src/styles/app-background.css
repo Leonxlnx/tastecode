@@ -34,7 +34,6 @@
   --app-bg-scrim-strength: 0.4;
   /* Effect strengths at the default Dim: how much of the text colour each
      pattern lays over --bg. */
-  --app-bg-dither: 0.13;
   --app-bg-halftone: 0.12;
 }
 
@@ -56,7 +55,6 @@
   --app-bg-rail-surface: var(--bg-rail-tint);
   --app-bg-scrim: rgb(255 255 255);
   --app-bg-scrim-strength: 0.45;
-  --app-bg-dither: 0.1;
   --app-bg-halftone: 0.09;
 }
 
@@ -70,35 +68,23 @@
   --app-bg-rail: 78%;
 }
 
-/* Style None: the window's own dither field (app-background-field.ts, after
-   Sable's backdrop) behind panes that let a share of it through. Solid window:
-   the field on the ink of the window's body. */
-:root[data-app-bg='field'] {
-  --app-bg-stage: 68%;
-  --app-bg-rail: 78%;
-}
-
-:root[data-theme='light'][data-app-bg='field'] {
-  --app-bg-stage: 72%;
-  --app-bg-rail: 72%;
+/* Style None and Effect > Dither: Sable's dither field (app-background-field.ts).
+   As in Sable it lives in the stage: the stage is the sheet's own ink (or its
+   usual tint over the OS material) with the field's canvas in it, behind its
+   content; the sidebar and the gutters stay the window's body. */
+:root:is([data-app-bg='field'], [data-app-bg-effect='dither']) {
+  --app-bg-stage: 100%;
+  --app-bg-rail: 100%;
 }
 
 :root[data-app-bg] {
-  /* How much of the field's light the canvas keeps. Over the OS material the
-     panes are denser, so the field is drawn stronger to read the same. */
-  --app-bg-field: 0.92;
-}
-
-:root[data-app-bg='transparent'] {
-  --app-bg-field: 0.9;
+  /* How much of the field's light the canvas keeps: all of it on ink, a tint
+     on paper. */
+  --app-bg-field: 1;
 }
 
 :root[data-theme='light'][data-app-bg] {
-  --app-bg-field: 0.3;
-}
-
-:root[data-theme='light'][data-app-bg='transparent'] {
-  --app-bg-field: 0.5;
+  --app-bg-field: 0.42;
 }
 
 /* ---------- the layer ---------- */
@@ -115,7 +101,8 @@
 
 /* The window's body under the field: ink when solid, the OS material when
    translucent. */
-.app-bg[data-mode='field'] {
+.app-bg[data-mode='field'],
+.app-bg[data-effect='dither'] {
   background: var(--bg-rail);
 }
 
@@ -123,8 +110,22 @@
   background: transparent;
 }
 
+/* The field in its stage: behind the stage's content, over its ink. The
+   stage isolates, so -1 stays inside it. */
+:root[data-app-bg] .stage {
+  isolation: isolate;
+}
+
+.app-bg-field {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
 /* One buffer pixel per cell, scaled up with hard edges; it sizes itself and
-   stands on the window's lower edge, where its light is. */
+   stands on the stage's lower edge. */
 .app-bg__field {
   position: absolute;
   bottom: 0;
@@ -132,24 +133,21 @@
   display: block;
   image-rendering: pixelated;
   opacity: var(--app-bg-field);
-  /* Not in the gutter round the panes: at full strength there it would frame
-     them in colour. */
-  clip-path: inset(
-    0 calc(var(--app-bg-field-over, 0px) + var(--pane-gap)) var(--pane-gap) var(--pane-gap)
-  );
 }
 
 /* The screen: hairline gaps between the cells make the pixels read as tiles
    (Sable's .dither-grid). Static paint in the ink's own tone, at the cells'
-   pitch and from the window's lower edge like the canvas; dark only, where
-   the cells are light on ink, and only on the solid window: over the OS
-   material the same lines would rule the sidebar like graph paper. */
-:root:not([data-theme='light']) .app-bg[data-mode='field']::after {
+   pitch and from the stage's lower edge like the canvas; dark only, where
+   the cells are light on ink. */
+:root:not([data-theme='light']) .app-bg-field::after {
+  position: absolute;
+  inset: 0;
   background-image:
     linear-gradient(to right, rgb(6 6 7 / 21%) 1px, transparent 1px),
     linear-gradient(to top, rgb(6 6 7 / 21%) 1px, transparent 1px);
   background-position: left bottom;
   background-size: var(--app-bg-field-cell, 6px) var(--app-bg-field-cell, 6px);
+  content: '';
 }
 
 .app-bg::before,
@@ -157,6 +155,12 @@
   position: absolute;
   inset: 0;
   content: '';
+}
+
+/* Dither has no tile of its own any more: the field's canvas is the effect,
+   and the screen above keeps ::after. */
+.app-bg[data-effect='dither']::before {
+  content: none;
 }
 
 /* A picture: the blurred display copy, then the dim over it. */
@@ -186,13 +190,6 @@
   background-color: var(--text);
 }
 
-/* Ordered dither: Bayer-matrix cells, dense at the top edge and thinning
-   out down the window. The tile comes from app-background-patterns.ts. */
-.app-bg[data-effect='dither']::before {
-  mask: var(--app-bg-pattern, none) 0 0 / var(--app-bg-pattern-size, auto) repeat-x;
-  opacity: calc(var(--app-bg-dither) * var(--app-bg-fade));
-}
-
 /* Halftone: a staggered grid of dots that shrink down the window. */
 .app-bg[data-effect='halftone']::before {
   mask: var(--app-bg-pattern, none) 0 0 / var(--app-bg-pattern-size, auto) repeat-x;
@@ -208,12 +205,6 @@
   left: 0;
   display: block;
   color: var(--text);
-}
-
-.app-bg[data-effect='dither'] > .app-bg__motion {
-  /* One buffer pixel per cell, scaled up with hard edges. */
-  image-rendering: pixelated;
-  opacity: calc(var(--app-bg-dither) * var(--app-bg-fade));
 }
 
 .app-bg[data-effect='halftone'] > .app-bg__motion {

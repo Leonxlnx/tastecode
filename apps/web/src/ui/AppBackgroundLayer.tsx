@@ -1,5 +1,10 @@
 import { useEffect, useLayoutEffect, useState, type CSSProperties } from 'react'
-import { dimFactor, isWindowTranslucent, type AppBackground } from '../app-background.js'
+import {
+  dimFactor,
+  effectStrength,
+  isWindowTranslucent,
+  type AppBackground,
+} from '../app-background.js'
 import {
   backgroundDisplayImage,
   indexedDbBackgroundImages,
@@ -94,9 +99,12 @@ export function AppBackgroundLayer(props: {
       style={style}
       aria-hidden
     >
-      {effectiveMode === 'effect' && !props.covered ? (
+      {effectiveMode !== 'effect' || props.covered ? null : effect === 'dither' ? (
+        // Dither is the window's own field (Sable's), drawn as strongly as Dim says.
+        <AppBackgroundField surface={props.home ? 'home' : 'chat'} strength={effectStrength(dim)} />
+      ) : (
         <AppBackgroundMotion effect={effect} onDrawing={setMoving} />
-      ) : null}
+      )}
     </div>
   )
 }

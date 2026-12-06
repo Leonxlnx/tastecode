@@ -97,6 +97,15 @@ export function dimFactor(dim: number): string {
   return String(dim / DEFAULT_APP_BACKGROUND_DIM)
 }
 
+/**
+ * How strongly the dither field is drawn at a Dim level: as designed up to the
+ * default Dim, then fading to nothing at the most. Dim only ever dims it: the
+ * field's own look is the strongest it gets.
+ */
+export function effectStrength(dim: number): number {
+  return Math.min(1, Math.max(0, 2 - dim / DEFAULT_APP_BACKGROUND_DIM))
+}
+
 /** Keeps a level a whole number from 0 to `max`. */
 export function clampLevel(value: number, max: number): number {
   if (!Number.isFinite(value)) return 0
