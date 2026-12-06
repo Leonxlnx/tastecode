@@ -158,6 +158,24 @@
   -webkit-app-region: no-drag;
 }
 
+/* Onboarding keeps its own title strip (it took no part in the redesign): the
+   shell's 8px stand-in for --titlebar-h moved its bar, Skip setup included,
+   under the window's own controls. Like Settings it cuts the drag surfaces
+   under it out, and is dragged by its strip and its top bar (whose box holds
+   the strip's height as padding), its step and Skip buttons excepted. */
+.shell:not(.is-macos) .onboarding {
+  --titlebar-h: env(titlebar-area-height, 34px);
+  -webkit-app-region: no-drag;
+}
+
+.shell:not(.is-macos) .onboarding__bar {
+  -webkit-app-region: drag;
+}
+
+.shell:not(.is-macos) .onboarding__bar :is(button, a, input) {
+  -webkit-app-region: no-drag;
+}
+
 /* Pull requests has no chat header: the sidebar toggle stands over its list's
    head instead, so the title row starts after the toggle, as a chat's title
    does. */

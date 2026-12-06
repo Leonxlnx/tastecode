@@ -78,6 +78,22 @@ describe('window drag regions without a title bar row', () => {
     expect(14 + px(brand, 'margin-left')).toBeGreaterThan(46)
   })
 
+  it('gives onboarding back its title strip and keeps Skip setup out of the window controls', () => {
+    // onboarding.css lays its bar out under --titlebar-h; inside the shell that
+    // became the 8px gutter, which put Skip setup under the caption buttons.
+    const onboardingCss = readFileSync(new URL('./onboarding.css', import.meta.url), 'utf8')
+    expect(onboardingCss).toMatch(
+      /\.onboarding__bar \{[^}]*padding: calc\(var\(--titlebar-h\) \+ 6px\)/,
+    )
+    const root = rule('.shell:not(.is-macos) .onboarding')
+    expect(root).toContain('--titlebar-h: env(titlebar-area-height, 34px);')
+    expect(root).toContain('-webkit-app-region: no-drag;')
+    expect(rule('.shell:not(.is-macos) .onboarding__bar')).toContain('-webkit-app-region: drag;')
+    expect(rule('.shell:not(.is-macos) .onboarding__bar :is(button, a, input)')).toContain(
+      '-webkit-app-region: no-drag;',
+    )
+  })
+
   it('cuts Settings out of the drag surfaces under it and drags it by its own bar', () => {
     // Settings is later in the document than the brand row and the chat header
     // it covers, so a no-drag on its root removes them under it.
