@@ -369,9 +369,37 @@
 
   /* Menus and popovers grow out of their anchor with a soft settle and leave
      faster than they came. */
-  --ease-popup: cubic-bezier(0.2, 0.9, 0.25, 1);
-  --dur-popup-in: 160ms;
-  --dur-popup-out: 110ms;
+  --ease-popup: cubic-bezier(0.3, 0.75, 0.25, 1);
+  --dur-popup-in: 130ms;
+  --dur-popup-out: 95ms;
+  /* A dialog is a bigger pane with a longer way: 170 in, the same 95 out. */
+  --dur-dialog-in: 170ms;
+  /* A small part that travels (a switch's thumb): a soft spring that lands a
+     hair past its mark. */
+  --ease-spring-soft: linear(
+    0,
+    0.081,
+    0.26,
+    0.465,
+    0.654,
+    0.807,
+    0.917,
+    0.989,
+    1.029,
+    1.046,
+    1.049,
+    1.043,
+    1.033,
+    1.023,
+    1.015,
+    1.008,
+    1.003,
+    1,
+    0.998,
+    0.998,
+    1
+  );
+  --dur-spring-soft: 260ms;
 }
 
 :root[data-font='system'] {

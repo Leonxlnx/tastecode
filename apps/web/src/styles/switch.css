@@ -47,7 +47,7 @@
   box-shadow: var(--thumb-up);
   transform-origin: left center;
   transition:
-    transform var(--dur-fast) var(--ease-out),
+    transform var(--dur-spring-soft) var(--ease-spring-soft),
     scale var(--dur-press) var(--ease-out),
     background-color var(--dur-hover) var(--ease-out);
 }

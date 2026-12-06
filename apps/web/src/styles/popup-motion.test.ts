@@ -14,9 +14,11 @@ function rule(selector: string): string {
 
 describe('menu and popover motion', () => {
   it('opens from the anchor with the shared spring and closes faster in place', () => {
-    expect(tokens).toContain('--ease-popup: cubic-bezier(0.2, 0.9, 0.25, 1);')
-    expect(tokens).toContain('--dur-popup-in: 160ms;')
-    expect(tokens).toContain('--dur-popup-out: 110ms;')
+    // Sable's times and curve: a pane unfolds in 130 ms, a third of the way in
+    // its first frame, and leaves in 95.
+    expect(tokens).toContain('--ease-popup: cubic-bezier(0.3, 0.75, 0.25, 1);')
+    expect(tokens).toContain('--dur-popup-in: 130ms;')
+    expect(tokens).toContain('--dur-popup-out: 95ms;')
 
     const closed = rule('.popup')
     expect(closed).toContain('transform: scale(0.98);')

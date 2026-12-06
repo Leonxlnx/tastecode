@@ -54,14 +54,14 @@
   opacity: 1;
   transform: none;
   transition:
-    transform 200ms var(--ease-out),
-    opacity 160ms var(--ease-out);
+    transform var(--dur-dialog-in) var(--ease-popup),
+    opacity var(--dur-dialog-in) var(--ease-popup);
 }
 
 .sheet__scrim,
 .pr-dialog-backdrop {
   opacity: 1;
-  transition: opacity 160ms var(--ease-out);
+  transition: opacity var(--dur-dialog-in) var(--ease-out);
 }
 
 @starting-style {
