@@ -611,6 +611,23 @@ describe('restoreSnapshot', () => {
     expect(git('show', `${replaced.commit}:tracked.txt`)).toBe('agent change\n')
   })
 
+  it('leaves the folders a sparse checkout excludes off the disk', async () => {
+    mkdirSync(path.join(repo, 'keep'))
+    mkdirSync(path.join(repo, 'dir'))
+    write('keep/kept.txt', 'kept\n')
+    write('dir/excluded.txt', 'excluded\n')
+    git('add', '.')
+    git('commit', '-m', 'two folders')
+    git('sparse-checkout', 'set', '--cone', 'keep')
+    expect(existsSync(path.join(repo, 'dir'))).toBe(false)
+    const before = await takeSnapshot(repo)
+    write('keep/kept.txt', 'agent change\n')
+
+    await restoreSnapshot(repo, before.commit)
+    expect(read('keep/kept.txt')).toBe('kept\n')
+    expect(existsSync(path.join(repo, 'dir'))).toBe(false)
+  })
+
   it('still restores when a checkpointed folder became a link to another folder', async (context) => {
     mkdirSync(path.join(repo, 'assets'))
     write('assets/logo.txt', 'checkpoint\n')

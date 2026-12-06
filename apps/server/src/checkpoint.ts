@@ -526,6 +526,10 @@ async function restoreTree(
   // either — a rollback restores files, it is not a commit.
   // --ignore-skip-worktree-bits: a file marked skip-worktree is in the snapshot
   // with its working content, and without it git would leave the file as it is.
+  // Not in a sparse checkout: its snapshot still holds every file the checkout
+  // leaves out, and the flag would write all of them to disk.
+  const sparse =
+    (await git(repoPath, ['config', '--type=bool', '--get', 'core.sparseCheckout'])) === 'true'
   await run(
     'git',
     [
@@ -533,7 +537,7 @@ async function restoreTree(
       '--source',
       commit,
       '--worktree',
-      '--ignore-skip-worktree-bits',
+      ...(sparse ? [] : ['--ignore-skip-worktree-bits']),
       '--',
       `:(literal)${scope}`,
     ],
