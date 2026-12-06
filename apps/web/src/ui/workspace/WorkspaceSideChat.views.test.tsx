@@ -114,7 +114,9 @@ function sideChatServer(startGate?: () => Promise<void> | undefined) {
     histories.clear()
     live.clear()
   }
-  return { transport, calls, live, restart, histories }
+  /** Drops this window's views, as their expiry does; another window keeps the chat. */
+  const expireViews = () => claims.clear()
+  return { transport, calls, live, restart, histories, expireViews }
 }
 
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)))
@@ -157,12 +159,14 @@ describe('Temporary chat views', () => {
     await settle()
 
     expect(live.size).toBe(0)
+    // The rejected reclaim is followed by the silent tail read, which the gone chat refuses.
     expect(request.mock.calls).toEqual([
       [
         'sideChat.start',
         { parentThreadId: 'main-1', approval: 'ask' },
         expect.stringMatching(/^side-reclaim:/),
       ],
+      ['thread.history', { threadId: 'side-1', afterSeq: 7 }],
     ])
     expect(screen.getByText('Keep this conversation')).toBeTruthy()
     expect(screen.queryByRole('alert')).toBeNull()
@@ -170,6 +174,38 @@ describe('Temporary chat views', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close Temporary chat' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Temporary chat' }))
     await waitFor(() => expect([...live]).toEqual(['side-2']))
+  })
+
+  it('reads what the chat said while away after its reclaim is rejected', async () => {
+    const { transport, live, histories, expireViews } = sideChatServer()
+    const history = [answer(1, 'Original answer')]
+    histories.set('side-1', history)
+    const request = vi.spyOn(transport, 'request')
+    render(
+      <WorkspaceSideChat
+        active
+        parentThreadId="main-1"
+        parentStatus="idle"
+        transport={transport}
+        startOptions={{}}
+      />,
+    )
+    await screen.findByText('Original answer')
+    act(() => transport.emitState('reconnecting'))
+    expireViews()
+    history.push(answer(2, 'Offline answer'))
+    request.mockClear()
+    await act(async () => transport.emitState('open'))
+
+    await waitFor(() =>
+      expect(screen.getByTestId('side-thread').textContent).toBe('Original answer|Offline answer'),
+    )
+    expect(request.mock.calls).toEqual([
+      ['sideChat.start', { parentThreadId: 'main-1' }, expect.stringMatching(/^side-reclaim:/)],
+      ['thread.history', { threadId: 'side-1', afterSeq: 1 }],
+    ])
+    expect([...live]).toEqual(['side-1'])
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('re-sends the scoped start on reconnect after losing the original start reply', async () => {

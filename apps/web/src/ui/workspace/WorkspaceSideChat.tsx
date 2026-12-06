@@ -270,7 +270,22 @@ export function WorkspaceSideChat(props: {
           if (generationRef.current !== generation) return existing
           if (startPromiseRef.current !== pending) return startPromiseRef.current ?? existing
           if (!reclaimed) {
-            finishHistory(threadRef.current)
+            // Another window may still hold the chat, or the reclaim failed in
+            // passing: read what it said meanwhile. A gone chat rejects the read,
+            // which starts nothing.
+            const history = await props.transport
+              .request('thread.history', { threadId: existing, afterSeq })
+              .catch(() => undefined)
+            if (generationRef.current !== generation || startPromiseRef.current !== pending)
+              return existing
+            let next = threadRef.current
+            if (history) {
+              next = reduceEventLog(next, history.events, afterSeq)
+              for (const entry of history.events)
+                lastSeqRef.current = Math.max(lastSeqRef.current, entry.seq)
+              if (!history.running) next = { ...next, running: false, activeTurn: undefined }
+            }
+            finishHistory(next)
             return existing
           }
         }
