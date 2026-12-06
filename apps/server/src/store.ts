@@ -489,10 +489,12 @@ CREATE TABLE IF NOT EXISTS events (
 );
 
 CREATE TABLE IF NOT EXISTS usage_events (
-  event_seq INTEGER PRIMARY KEY REFERENCES events(seq) ON DELETE CASCADE,
-  thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-  at        INTEGER NOT NULL,
-  payload   TEXT NOT NULL
+  event_seq  INTEGER PRIMARY KEY REFERENCES events(seq) ON DELETE CASCADE,
+  thread_id  TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+  at         INTEGER NOT NULL,
+  payload    TEXT NOT NULL,
+  provider   TEXT,
+  account_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS inbox_events (
@@ -690,6 +692,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS queued_turn_submission_id
  * this is for every existing one.
  */
 const ADDED_COLUMNS: Array<{ table: string; column: string; definition: string }> = [
+  // Who spent a usage report, as when it was reported: a chat can move to another provider
+  // or account later. Rows indexed before these columns, or rebuilt, read the chat's own.
+  { table: 'usage_events', column: 'provider', definition: 'TEXT' },
+  { table: 'usage_events', column: 'account_id', definition: 'TEXT' },
   { table: 'projects', column: 'pinned', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'threads', column: 'pinned', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'threads', column: 'worktree_path', definition: 'TEXT' },
@@ -731,6 +737,8 @@ type SqliteInteger = number | bigint
 type ColumnRow = { name: string }
 type StringValueRow = { value: string }
 type MigrationRow = { name: string }
+/** Who spent a usage report, as its usage_events row recorded it. */
+type UsageOwner = { provider: string; account_id: string | null }
 type ProjectRow = { path: string; name: string; pinned: SqliteInteger; created_at: SqliteInteger }
 type ProviderAccountRow = {
   provider: ProviderId
@@ -957,7 +965,7 @@ export class Store {
   #db: DatabaseSync
   #insertEvent: StatementSync
   #insertSearchEntry: StatementSync
-  #insertUsageEvent: StatementSync
+  #insertUsageEventStatement: StatementSync | undefined
   #insertInboxEvent: StatementSync
   #deleteInboxStatus: StatementSync
   #deleteInboxRequest: StatementSync
@@ -1126,10 +1134,6 @@ export class Store {
     this.#insertSearchEntry = this.#db.prepare(
       `INSERT INTO session_search (rowid, thread_id, event_seq, turn_id, created_at, text)
        VALUES (?, ?, ?, ?, ?, ?)`,
-    )
-    this.#insertUsageEvent = this.#db.prepare(
-      `INSERT OR REPLACE INTO usage_events (event_seq, thread_id, at, payload)
-       VALUES (?, ?, ?, ?)`,
     )
     this.#insertInboxEvent = this.#db.prepare(
       `INSERT OR REPLACE INTO inbox_events (event_seq, thread_id, payload) VALUES (?, ?, ?)`,
@@ -4038,7 +4042,7 @@ export class Store {
       const seq = this.#insertEventRow(threadId, at, serializedEvent)
       this.#indexHistory(seq, threadId, event)
       if (searchEntry) this.#indexSearchEntry(seq, threadId, at, searchEntry)
-      if (usageEvent) this.#indexUsageEvent(seq, threadId, at, serializedEvent)
+      if (usageEvent) this.#indexUsageEvent(seq, threadId, at, serializedEvent, true)
       if (inboxEvent) this.#indexInboxEvent(seq, threadId, event, serializedEvent)
       if (userSubmissionId) this.#indexUserSubmission(seq, threadId, userSubmissionId)
       if (turnDiffId !== undefined) this.#indexTurnDiff(seq, threadId, turnDiffId)
@@ -4121,7 +4125,7 @@ export class Store {
     }
     this.#indexHistory(seq, threadId, event)
     if (!this.#ephemeralThreads.has(threadId)) this.#indexEvent(seq, threadId, at, event)
-    if (event.type === 'usage.updated') this.#indexUsageEvent(seq, threadId, at, payload)
+    if (event.type === 'usage.updated') this.#indexUsageEvent(seq, threadId, at, payload, true)
     if (affectsInboxProjection(event)) this.#indexInboxEvent(seq, threadId, event, payload)
     const userSubmissionId = userSubmissionItemId(event)
     if (userSubmissionId) this.#indexUserSubmission(seq, threadId, userSubmissionId)
@@ -4733,8 +4737,34 @@ export class Store {
     }
   }
 
-  #indexUsageEvent(seq: number, threadId: string, at: number, payload: string): void {
-    this.#insertUsageEvent.run(seq, threadId, at, payload)
+  /**
+   * `reportedNow`: the event is being appended, so the chat's provider and account are the
+   * ones that spent it. A rebuild or restore of older rows cannot know and records neither,
+   * unless a rebuild passes what the row it replaces had recorded (`recorded`).
+   */
+  #indexUsageEvent(
+    seq: number,
+    threadId: string,
+    at: number,
+    payload: string,
+    reportedNow = false,
+    recorded?: UsageOwner,
+  ): void {
+    const owner = reportedNow ? this.thread(threadId) : undefined
+    // Prepared on first use: an older database gains the columns in #migrate, after the
+    // statements the constructor prepares.
+    this.#insertUsageEventStatement ??= this.#db.prepare(
+      `INSERT OR REPLACE INTO usage_events (event_seq, thread_id, at, payload, provider, account_id)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    this.#insertUsageEventStatement.run(
+      seq,
+      threadId,
+      at,
+      payload,
+      owner?.provider ?? recorded?.provider ?? null,
+      owner ? (owner.accountId ?? null) : (recorded?.account_id ?? null),
+    )
   }
 
   #indexInboxEvent(seq: number, threadId: string, event: DomainEvent, payload: string): void {
@@ -4850,7 +4880,20 @@ export class Store {
       // Deleting every full-text row first tokenizes all of them again to
       // record deletions. A new table starts with an empty index.
       if (rebuild.search) this.#db.exec(`DROP TABLE session_search; ${SESSION_SEARCH_TABLE}`)
-      if (rebuild.usage) this.#db.exec(`DELETE FROM usage_events`)
+      // The events do not say who spent a usage report; keep what its row recorded.
+      const usageOwners = new Map<number, UsageOwner>()
+      if (rebuild.usage) {
+        for (const row of sqliteRows<UsageOwner & { event_seq: number | bigint }>(
+          this.#db.prepare(
+            `SELECT event_seq, provider, account_id FROM usage_events WHERE provider IS NOT NULL`,
+          ),
+        ))
+          usageOwners.set(Number(row.event_seq), {
+            provider: row.provider,
+            account_id: row.account_id,
+          })
+        this.#db.exec(`DELETE FROM usage_events`)
+      }
       if (rebuild.inbox) this.#db.exec(`DELETE FROM inbox_events`)
       if (rebuild.userSubmission) this.#db.exec(`DELETE FROM user_submission_items`)
       if (rebuild.turnDiff) this.#db.exec(`DELETE FROM turn_diff_events`)
@@ -4872,7 +4915,7 @@ export class Store {
           const at = Number(row.at)
           if (rebuild.search) this.#indexEvent(seq, row.thread_id, at, event)
           if (rebuild.usage && event.type === 'usage.updated') {
-            this.#indexUsageEvent(seq, row.thread_id, at, row.payload)
+            this.#indexUsageEvent(seq, row.thread_id, at, row.payload, false, usageOwners.get(seq))
           }
           if (rebuild.inbox && affectsInboxProjection(event)) {
             this.#indexInboxEvent(seq, row.thread_id, event, row.payload)
@@ -4974,7 +5017,9 @@ export class Store {
       account_id: string | null
     }>(
       this.#db.prepare(
-        `SELECT u.thread_id, u.at, u.payload, t.provider, t.account_id
+        `SELECT u.thread_id, u.at, u.payload,
+                COALESCE(u.provider, t.provider) AS provider,
+                CASE WHEN u.provider IS NULL THEN t.account_id ELSE u.account_id END AS account_id
          FROM usage_events u JOIN threads t ON t.id = u.thread_id
          ORDER BY u.thread_id, u.event_seq`,
       ),
@@ -5068,7 +5113,7 @@ export class Store {
 
       const rows = sqliteRows<ThreadPayloadRow & { provider: string }>(
         this.#db.prepare(
-          `SELECT u.thread_id, u.payload, t.provider
+          `SELECT u.thread_id, u.payload, COALESCE(u.provider, t.provider) AS provider
            FROM usage_events u JOIN threads t ON t.id = u.thread_id
            WHERE u.at >= ?
            ORDER BY u.thread_id, u.at, u.event_seq`,
