@@ -14,38 +14,37 @@ function rule(css: string, selector: string): string {
 }
 
 /*
- * In a new chat the project, branch and workspace mode are plain labels above
- * the prompt card. They used to be a grey band fused to the card's top edge.
+ * In a new chat the project, branch and workspace mode are Sable's row of
+ * chips under the prompt card. They used to be labels above the card, and
+ * before that a grey band fused to its top edge.
  */
 describe('new-chat context row', () => {
-  it('opens the project picker flush with the prompt card edge', () => {
-    // The shelf is inset by --chat-text-inset less the label's 6px padding.
-    expect(contextCss).toContain('padding: 0 calc(var(--chat-text-inset) - 6px);')
-    expect(rule(contextCss, '.menu.menu--project-picker')).toContain(
-      'margin-left: calc(6px - var(--chat-text-inset));',
-    )
-  })
-
-  it('floats above the card with no band of its own', () => {
+  it('stands under the card with no band of its own', () => {
     const row = rule(contextCss, '.composer__shelf.composer__shelf--context')
 
     expect(row).toContain('background: none;')
     expect(row).toContain('box-shadow: none;')
-    expect(row).toContain('margin: 0 0 5px;')
+    expect(row).toContain('margin: 10px 0 0;')
     // The band's filler behind the card's top corners goes with the band.
     expect(rule(contextCss, '.composer__shelf.composer__shelf--context::after')).toContain(
       'content: none;',
     )
+    // After the card in the source, so it lays out under it.
+    expect(composerSource.indexOf('composer__shelf composer__shelf--context')).toBeGreaterThan(
+      composerSource.indexOf('<ComposerCove />'),
+    )
   })
 
-  it('starts its first label where the prompt text starts', () => {
-    // Row padding + the label's own 6px = the prompt's text inset.
+  it("starts its first chip's mark where the prompt text starts", () => {
+    // Row padding 7 + the chip's own 8: the mark stands on the card's 16px text edge.
     expect(rule(contextCss, '.composer__shelf.composer__shelf--context')).toContain(
-      'padding: 0 calc(var(--chat-text-inset) - 6px);',
+      'padding: 0 4px 0 7px;',
     )
-    expect(rule(contextCss, '.composer__shelf--context .shelf-control')).toContain(
-      'padding: 4px 6px;',
-    )
+    const chip = rule(contextCss, '.composer__shelf--context .shelf-control')
+    expect(chip).toContain('height: 28px;')
+    expect(chip).toContain('padding: 0 9px 0 8px;')
+    expect(chip).toContain('border-radius: var(--r-pill);')
+    expect(rule(contextCss, '.menu.menu--project-picker')).toContain('margin-left: 0;')
   })
 
   it('outranks the shelf rules in app.css whichever file loads first', () => {
@@ -55,10 +54,10 @@ describe('new-chat context row', () => {
     expect(appCss).not.toContain('composer__shelf--context')
   })
 
-  it('orders the labels project, branch, workspace mode, each with a chevron', () => {
+  it('orders the chips project, branch, workspace mode, each with a mark and a caret', () => {
     const row = composerSource.slice(
       composerSource.indexOf('composer__shelf composer__shelf--context'),
-      composerSource.indexOf('<ComposerErrors'),
+      composerSource.indexOf('{viewingMedia ?'),
     )
     const project = row.indexOf('shelf-control--project')
     const branch = row.indexOf('shelf-control--branch')
@@ -68,6 +67,12 @@ describe('new-chat context row', () => {
     expect(branch).toBeGreaterThan(project)
     expect(mode).toBeGreaterThan(branch)
     expect(row.match(/className="shelf-control__chevron"/g)).toHaveLength(3)
+    // The agent, project and branch chips lead with their mark; the mode has its own.
+    expect(row.match(/className="shelf-control__icon"/g)).toHaveLength(3)
+    // The agent leads, read-only: no menu and no caret of its own.
+    const agent = row.indexOf('shelf-control--agent')
+    expect(agent).toBeGreaterThan(-1)
+    expect(agent).toBeLessThan(project)
   })
 
   it('rests a new chat about three lines tall and the docked bar on one line', () => {
@@ -76,45 +81,39 @@ describe('new-chat context row', () => {
     expect(composerSource).toContain('const COMPOSER_NEW_CHAT_MIN_HEIGHT = 66')
   })
 
-  it('puts a docked bar on one row: Attach, the text, then the controls', () => {
-    const inline = (
-      appCss.match(/@container chat-stage \(min-width: 621px\) \{[\s\S]*?\n\}/)?.[0] ?? ''
-    ).replaceAll('\n  ', '\n')
-
-    const row = rule(inline, '.composer__prompt.is-inline:not([data-wraps])')
-    expect(row).toContain('grid-template-columns: minmax(0, 1fr) auto;')
-    expect(row).toContain('align-items: end;')
-    // The controls centre on the text line whatever their height.
-    const tools = rule(inline, '.composer__prompt.is-inline:not([data-wraps]) > .tools')
-    expect(tools).toContain('min-height: 40px;')
-    expect(tools).toContain('padding-block: 0;')
-    // Attach leaves the tool row for the left edge; the text starts after it.
-    expect(inline).toMatch(
-      /> :is\(\.composer__add, \.composer-skeleton-attachment\) \{\s*position: absolute;\s*bottom: 8px;\s*left: 8px;/,
-    )
-    expect(rule(inline, '.composer__prompt.is-inline.has-add:not([data-wraps])')).toContain(
-      '--composer-text-start: 40px;',
-    )
-    // New chats, dictation and a wrapping draft stay on two rows.
-    expect(composerSource).toContain(
-      "props.newSession || voiceState !== 'idle' ? '' : ' is-inline'",
-    )
-    expect(composerSource).toContain("box.toggleAttribute('data-wraps', wraps)")
+  it('lays a docked bar out as the new-chat card: the text, then the last line', () => {
+    // Sable's composer is one card on home and in a chat: the text on top and
+    // a last line of 28px controls under it, the send key in the carved
+    // corner (composer-sable.css). The one-row docked bar is gone.
+    const sable = read('./composer-sable.css')
+    expect(composerSource).not.toContain("' is-inline'")
+    expect(composerSource).toContain('<ComposerCove />')
+    const tools = rule(sable, '.composer .composer__box .composer__prompt > .tools')
+    expect(tools).toContain('height: 28px;')
+    expect(tools).toContain('padding: 0 46px 0 0;')
+    const key = rule(sable, '.composer .composer__box .composer__prompt .composer__send-beam')
+    expect(key).toContain('position: absolute;')
+    expect(key).toContain('right: 0;')
+    expect(key).toContain('bottom: 0;')
   })
 
-  it('keeps Permission and Design with the model on the right of the tool row', () => {
+  it('puts Attach and Permission on the left, Creatify and the model on the right', () => {
     const tools = composerSource.slice(composerSource.indexOf('<div className="tools">'))
     const add = tools.indexOf('composer__add')
+    const permission = tools.indexOf('label="Permissions"')
     const spacer = tools.indexOf('tools__spacer')
+    const design = tools.indexOf('composer__design-button-beam')
     const model = tools.indexOf('<ModelSelector')
-    const options = tools.indexOf('composer__dictation-options')
     const send = tools.indexOf('composer__send-beam')
 
     expect(add).toBeGreaterThan(-1)
-    expect(spacer).toBeGreaterThan(add)
-    expect(model).toBeGreaterThan(spacer)
-    expect(options).toBeGreaterThan(model)
-    expect(send).toBeGreaterThan(options)
+    expect(permission).toBeGreaterThan(add)
+    expect(spacer).toBeGreaterThan(permission)
+    expect(design).toBeGreaterThan(spacer)
+    expect(model).toBeGreaterThan(design)
+    expect(send).toBeGreaterThan(model)
+    // Dictation folds both option groups away, each in its own wrapper.
+    expect(tools.match(/className="composer__dictation-options[ "]/g)).toHaveLength(2)
   })
 
   it('draws Attach as a disc with one fill step and one even hairline, a step lighter on hover', () => {
@@ -128,7 +127,7 @@ describe('new-chat context row', () => {
     expect(disc).toContain('background: var(--composer-add-bg);')
     expect(disc).toContain('box-shadow: var(--press-up);')
     expect(disc).toContain('width: 28px;')
-    expect(composerSource).toContain('<Paperclip size={16} aria-hidden />')
+    expect(composerSource).toContain('<Plus size={16} aria-hidden />')
     expect(tokensCss).toContain(
       '--composer-add-bg: color-mix(in srgb, var(--text) 6%, transparent);',
     )

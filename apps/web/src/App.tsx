@@ -78,6 +78,8 @@ import {
 import { ProviderUpdateNotice } from './ui/ProviderUpdates.js'
 import { AppUpdateToast } from './ui/AppUpdateToast.js'
 import { NoticeBody } from './ui/Notice.js'
+import { HomeMark } from './ui/HomeMark.js'
+import './styles/home-sable.css'
 import { IndeterminateRequestError, Transport, type MissingServer } from './transport.js'
 import { OptimisticMutations } from './optimistic-mutations.js'
 import {
@@ -9440,6 +9442,7 @@ function Empty(props: {
   if (props.status === 'failed') {
     return (
       <div className="empty">
+        <HomeMark className="empty__mark" />
         <div className="empty__prompt" role="heading" aria-level={1}>
           Projects could not be loaded.
         </div>
@@ -9453,6 +9456,7 @@ function Empty(props: {
   if (props.withoutProject) {
     return (
       <div className="empty">
+        <HomeMark className="empty__mark" />
         <div className="empty__prompt" role="heading" aria-level={1}>
           What should we build?
         </div>
@@ -9463,6 +9467,7 @@ function Empty(props: {
   if (props.status === 'ready' && props.projects.length === 0) {
     return (
       <div className="empty">
+        <HomeMark className="empty__mark" />
         <div className="empty__prompt" role="heading" aria-level={1}>
           Add a project to start building.
         </div>
@@ -9480,6 +9485,7 @@ function Empty(props: {
       : 'a project'
   return (
     <div className="empty">
+      <HomeMark className="empty__mark" />
       <div
         className="empty__prompt"
         role="heading"

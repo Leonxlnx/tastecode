@@ -18,6 +18,8 @@ export type ModelSelectorProps = {
   effort: string | undefined
   serviceTier: string | undefined
   disabled: boolean
+  /** Where the panel opens when there is room: under the trigger on a new chat (as Sable's home), above it docked. */
+  drop?: 'up' | 'down' | undefined
   onOpen?: (() => void) | undefined
   onModelChange: (id: string) => void
   onEffortChange: (value: string) => void

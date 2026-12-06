@@ -21,13 +21,14 @@ import {
   IconChevronDown as ChevronDown,
   IconCornerDownRight as CornerDownRight,
   IconFile as FileIcon,
+  IconFolder as Folder,
   IconFolderPlus as FolderPlus,
   IconGitBranch as GitBranch,
   IconGripVertical as GripVertical,
   IconPhoto as ImageIcon,
   IconDeviceLaptop as Laptop,
   IconPalette as Palette,
-  IconPaperclip as Paperclip,
+  IconPlus as Plus,
   IconPencil as Pencil,
   IconPlayerPlay as Play,
   IconSquare as Square,
@@ -53,6 +54,7 @@ import { type VoiceRecording } from '../voice-capability.js'
 import type { ProjectChoice } from '../project-choices.js'
 import type { ComposerVoiceState } from './ComposerVoiceControl.js'
 import { DesignBeam, preloadDesignBeamStyles } from './DesignBeam.js'
+import { ComposerCove } from './ComposerCove.js'
 import {
   COMPOSER_RESOURCE_LIST_ID,
   composerResourceListLabel,
@@ -87,11 +89,13 @@ import { IconMorph } from './IconMorph.js'
 import { LazyMediaViewer as MediaViewer, preloadMediaViewer } from './LazyMediaViewer.js'
 import { preloadThread } from './LazyThread.js'
 import { ModelSearchField } from './ModelSearchField.js'
+import { ProviderIcon } from './ProviderIcon.js'
 import { ComposerErrors, useComposerError, type ComposerError } from './ComposerErrors.js'
 import { Skeleton, SkeletonRows, SkeletonStatus } from './Skeleton.js'
 import { droppedFilePath } from './composer-dropped-file.js'
 import '../styles/composer-context.css'
 import '../styles/composer-cove.css'
+import '../styles/composer-sable.css'
 import '../styles/composer-morph.css'
 import '../styles/shelf-menu.css'
 import '../styles/branch-menu.css'
@@ -1591,6 +1595,11 @@ function ComposerComponent(props: {
   // A provider that cannot enumerate models shows nothing once discovery finishes.
   const showModelPlaceholder = props.models.length === 0 && !props.modelsLoaded
   const approval = APPROVAL_MODES.find((m) => m.id === props.approval) ?? APPROVAL_MODES[0]!
+  // The model's own agent, as the model selector picks it (model-selector-utils
+  // getSelectedChoice): the listed key, else the last default, else the first.
+  const agentChoice = props.modelPending
+    ? undefined
+    : (props.modelChoice ?? selectedModelChoice(props.models, props.modelId))
 
   const grow = () => {
     const el = area.current
@@ -2589,176 +2598,6 @@ function ComposerComponent(props: {
             </div>
           ) : null}
 
-          {/* Project, branch and workspace mode float above the prompt card as plain
-              labels. They come before the notices so a notice still docks onto
-              the card itself. */}
-          {props.newSession ? (
-            <div className="composer__shelf composer__shelf--context">
-              <Menu
-                label="Choose project"
-                drop="down"
-                gap={CONTEXT_MENU_GAP}
-                triggerClassName="shelf-control shelf-control--project"
-                panelClassName="menu--shelf menu--project-picker"
-                trigger={() => (
-                  <span className="shelf-control__content">
-                    {props.withoutProject ? (
-                      <span>No project</span>
-                    ) : props.projectName === undefined && props.projectsLoading ? (
-                      <Skeleton className="skeleton-group" width={56} height={9} />
-                    ) : (
-                      <span>{props.projectName ?? 'Choose project'}</span>
-                    )}
-                    <ChevronDown
-                      className="shelf-control__chevron"
-                      size={16}
-                      stroke={1.5}
-                      aria-hidden
-                    />
-                  </span>
-                )}
-              >
-                {(close) => (
-                  <>
-                    {props.projects.map((project) => (
-                      <MenuItem
-                        key={project.path}
-                        title={project.name ?? basename(project.path)}
-                        tooltip={project.path}
-                        icon={null}
-                        active={project.path === props.projectPath}
-                        onClick={() => {
-                          props.onProjectChange(project.path)
-                          close()
-                        }}
-                      />
-                    ))}
-                    {props.onChooseWithoutProject ? (
-                      <MenuItem
-                        title="No project"
-                        icon={null}
-                        detail="Gets a folder of its own"
-                        active={props.withoutProject === true}
-                        onClick={() => {
-                          props.onChooseWithoutProject?.()
-                          close()
-                        }}
-                      />
-                    ) : null}
-                    {props.projects.length > 0 ? <div className="menu__rule" aria-hidden /> : null}
-                    {/* With no project yet the list was empty, and no folder could be chosen here (#2194). */}
-                    <MenuItem
-                      title="New project"
-                      icon={<FolderPlus size={14} aria-hidden />}
-                      onClick={() => {
-                        close()
-                        props.onAddProject()
-                      }}
-                    />
-                  </>
-                )}
-              </Menu>
-
-              {props.branches.length > 0 ? (
-                <Menu
-                  label="Choose branch"
-                  drop="down"
-                  gap={CONTEXT_MENU_GAP}
-                  triggerClassName="shelf-control shelf-control--branch"
-                  panelRole="dialog"
-                  panelLabel="Choose branch"
-                  panelClassName="menu--shelf branch-menu"
-                  onOpen={props.onBranchMenuOpen}
-                  trigger={() => (
-                    <span className="shelf-control__content">
-                      <span>{props.branch ?? 'No branch'}</span>
-                      <ChevronDown
-                        className="shelf-control__chevron"
-                        size={16}
-                        stroke={1.5}
-                        aria-hidden
-                      />
-                    </span>
-                  )}
-                >
-                  {(close) => (
-                    <BranchMenu
-                      branches={props.branches}
-                      activeBranch={props.branch}
-                      onSelect={(branch) => {
-                        props.onBranchChange(branch)
-                        close()
-                      }}
-                    />
-                  )}
-                </Menu>
-              ) : props.branchesLoading ? (
-                <SkeletonStatus
-                  label="Loading branches"
-                  className="menutrigger shelf-control shelf-control--branch composer-skeleton-branch"
-                >
-                  <span className="shelf-control__content">
-                    <Skeleton width={64} height={9} />
-                  </span>
-                </SkeletonStatus>
-              ) : null}
-
-              {/* A chat without a project gets a fresh folder, not a git checkout to isolate. */}
-              {props.withoutProject ? null : (
-                <Menu
-                  label="Workspace mode"
-                  drop="down"
-                  gap={CONTEXT_MENU_GAP}
-                  triggerClassName="shelf-control shelf-control--mode"
-                  panelClassName="menu--shelf menu--mode"
-                  shortcutAria={shortcutAria(keybindings.toggleIsolatedSession)}
-                  trigger={() => (
-                    <span className="shelf-control__content">
-                      <IconMorph active={props.isolate ? 1 : 0}>
-                        <Laptop size={15} aria-hidden />
-                        <GitBranch size={15} aria-hidden />
-                      </IconMorph>
-                      <span>{props.isolate ? 'Isolated' : 'Local'}</span>
-                      <ChevronDown
-                        className="shelf-control__chevron"
-                        size={16}
-                        stroke={1.5}
-                        aria-hidden
-                      />
-                    </span>
-                  )}
-                >
-                  {(close) => (
-                    <>
-                      <MenuItem
-                        title="Local"
-                        icon={null}
-                        active={!props.isolate}
-                        checked={!props.isolate}
-                        onClick={() => {
-                          props.onIsolateChange(false)
-                          close()
-                        }}
-                      />
-                      <MenuItem
-                        title="Isolated"
-                        icon={null}
-                        detail={props.isolateUnavailable}
-                        disabled={props.isolateUnavailable !== undefined}
-                        active={props.isolate}
-                        checked={props.isolate}
-                        onClick={() => {
-                          props.onIsolateChange(true)
-                          close()
-                        }}
-                      />
-                    </>
-                  )}
-                </Menu>
-              )}
-            </div>
-          ) : null}
-
           <ComposerErrors
             errors={composerErrors}
             visible={props.errorsVisible ?? true}
@@ -2788,13 +2627,14 @@ function ComposerComponent(props: {
           <DesignBeam className="composer__design-beam" strength={1} active={props.designMode}>
             <div
               ref={promptBox}
-              className={`composer__prompt${props.newSession || voiceState !== 'idle' ? '' : ' is-inline'}${
+              className={`composer__prompt${
                 props.attachmentsSupported || props.attachmentsLoading ? ' has-add' : ''
               }`}
             >
               {/* Draws the card's outline while it morphs between the new-chat
                   card and the docked bar (morphComposer). */}
               <span className="composer__plate" aria-hidden />
+              <ComposerCove />
               <div className="chips">
                 {attachments.map((attachment) =>
                   attachment.mediaType ? (
@@ -3036,7 +2876,7 @@ function ComposerComponent(props: {
                     onClick={() => void pickFiles().then(attachFiles)}
                   >
                     <span className="tool tool--icon">
-                      <Paperclip size={16} aria-hidden />
+                      <Plus size={16} aria-hidden />
                     </span>
                   </button>
                 ) : props.attachmentsLoading ? (
@@ -3048,40 +2888,9 @@ function ComposerComponent(props: {
                   </SkeletonStatus>
                 ) : null}
 
-                {voiceState === 'idle' ? <span className="tools__spacer" /> : null}
-
-                {voiceState === 'idle' && props.usage?.contextWindow ? (
-                  <Suspense fallback={null}>
-                    <ContextUsage usage={props.usage} />
-                  </Suspense>
-                ) : null}
-
-                {voiceState === 'idle' && props.modelPending ? (
-                  <ModelTriggerSkeleton />
-                ) : voiceState === 'idle' && props.models.length > 0 ? (
-                  <Suspense fallback={<ModelTriggerSkeleton />}>
-                    <ModelSelector
-                      models={props.models}
-                      modelId={props.modelId}
-                      choice={props.modelChoice}
-                      effort={props.effort}
-                      serviceTier={props.serviceTier}
-                      // The active turn already captured its settings. Changes
-                      // here configure the next prompt, including a queued one.
-                      disabled={false}
-                      onOpen={props.onModelSelectorOpen}
-                      onModelChange={props.onModelChange}
-                      onEffortChange={props.onEffortChange}
-                      onServiceTierChange={props.onServiceTierChange}
-                    />
-                  </Suspense>
-                ) : voiceState === 'idle' && showModelPlaceholder ? (
-                  <ModelTriggerSkeleton />
-                ) : null}
-
-                {/* Permission and Design sit with the model on the right; Attach has the left to itself. */}
+                {/* Permission is the bar's one filled chip, beside Attach (Sable's mode chip). */}
                 <div
-                  className="composer__dictation-options"
+                  className="composer__dictation-options composer__dictation-options--start"
                   data-hidden={voiceState !== 'idle' ? '' : undefined}
                   inert={voiceState !== 'idle'}
                   aria-hidden={voiceState !== 'idle'}
@@ -3090,7 +2899,7 @@ function ComposerComponent(props: {
                     <div className="composer__dictation-options-content">
                       <Menu
                         label="Permissions"
-                        align="right"
+                        drop={props.newSession ? 'down' : 'up'}
                         triggerTitle={
                           props.approvalLoading ? undefined : `Permissions: ${approval.short}`
                         }
@@ -3160,7 +2969,26 @@ function ComposerComponent(props: {
                           </>
                         )}
                       </Menu>
+                    </div>
+                  </div>
+                </div>
+                {voiceState === 'idle' ? <span className="tools__spacer" /> : null}
 
+                {voiceState === 'idle' && props.usage?.contextWindow ? (
+                  <Suspense fallback={null}>
+                    <ContextUsage usage={props.usage} />
+                  </Suspense>
+                ) : null}
+
+                {/* Creatify stands beside the model as Sable's mode switch does (Ultracode). */}
+                <div
+                  className="composer__dictation-options"
+                  data-hidden={voiceState !== 'idle' ? '' : undefined}
+                  inert={voiceState !== 'idle'}
+                  aria-hidden={voiceState !== 'idle'}
+                >
+                  <div className="composer__dictation-options-clip">
+                    <div className="composer__dictation-options-content">
                       <DesignBeam
                         className="composer__design-button-beam"
                         strength={0.58}
@@ -3189,6 +3017,29 @@ function ComposerComponent(props: {
                     </div>
                   </div>
                 </div>
+                {voiceState === 'idle' && props.modelPending ? (
+                  <ModelTriggerSkeleton />
+                ) : voiceState === 'idle' && props.models.length > 0 ? (
+                  <Suspense fallback={<ModelTriggerSkeleton />}>
+                    <ModelSelector
+                      models={props.models}
+                      modelId={props.modelId}
+                      choice={props.modelChoice}
+                      effort={props.effort}
+                      serviceTier={props.serviceTier}
+                      // The active turn already captured its settings. Changes
+                      // here configure the next prompt, including a queued one.
+                      disabled={false}
+                      drop={props.newSession ? 'down' : 'up'}
+                      onOpen={props.onModelSelectorOpen}
+                      onModelChange={props.onModelChange}
+                      onEffortChange={props.onEffortChange}
+                      onServiceTierChange={props.onServiceTierChange}
+                    />
+                  </Suspense>
+                ) : voiceState === 'idle' && showModelPlaceholder ? (
+                  <ModelTriggerSkeleton />
+                ) : null}
 
                 {props.voiceAvailable ? (
                   <Suspense fallback={props.running ? null : <VoiceControlSkeleton />}>
@@ -3269,6 +3120,190 @@ function ComposerComponent(props: {
               </div>
             </div>
           </DesignBeam>
+          {/* Project, branch and workspace mode: Sable's row of chips under the
+              home composer, each with its mark, its name and a caret. */}
+          {props.newSession ? (
+            <div className="composer__shelf composer__shelf--context">
+              {/* Sable's row leads with the agent: here the one the chosen model runs
+                  on, its mark and name, read-only (the model menu changes it). */}
+              {agentChoice ? (
+                <span className="shelf-control shelf-control--agent">
+                  <span className="shelf-control__content">
+                    <ProviderIcon
+                      className="shelf-control__icon"
+                      mark={agentChoice.mark}
+                      size={15}
+                    />
+                    <span>{agentChoice.sourceName}</span>
+                  </span>
+                </span>
+              ) : null}
+              <Menu
+                label="Choose project"
+                drop="down"
+                gap={CONTEXT_MENU_GAP}
+                triggerClassName="shelf-control shelf-control--project"
+                panelClassName="menu--shelf menu--project-picker"
+                trigger={() => (
+                  <span className="shelf-control__content">
+                    <Folder className="shelf-control__icon" size={15} aria-hidden />
+                    {props.withoutProject ? (
+                      <span>No project</span>
+                    ) : props.projectName === undefined && props.projectsLoading ? (
+                      <Skeleton className="skeleton-group" width={56} height={9} />
+                    ) : (
+                      <span>{props.projectName ?? 'Choose project'}</span>
+                    )}
+                    <ChevronDown
+                      className="shelf-control__chevron"
+                      size={16}
+                      stroke={1.5}
+                      aria-hidden
+                    />
+                  </span>
+                )}
+              >
+                {(close) => (
+                  <>
+                    {props.projects.map((project) => (
+                      <MenuItem
+                        key={project.path}
+                        title={project.name ?? basename(project.path)}
+                        tooltip={project.path}
+                        icon={null}
+                        active={project.path === props.projectPath}
+                        onClick={() => {
+                          props.onProjectChange(project.path)
+                          close()
+                        }}
+                      />
+                    ))}
+                    {props.onChooseWithoutProject ? (
+                      <MenuItem
+                        title="No project"
+                        icon={null}
+                        detail="Gets a folder of its own"
+                        active={props.withoutProject === true}
+                        onClick={() => {
+                          props.onChooseWithoutProject?.()
+                          close()
+                        }}
+                      />
+                    ) : null}
+                    {props.projects.length > 0 ? <div className="menu__rule" aria-hidden /> : null}
+                    {/* With no project yet the list was empty, and no folder could be chosen here (#2194). */}
+                    <MenuItem
+                      title="New project"
+                      icon={<FolderPlus size={14} aria-hidden />}
+                      onClick={() => {
+                        close()
+                        props.onAddProject()
+                      }}
+                    />
+                  </>
+                )}
+              </Menu>
+
+              {props.branches.length > 0 ? (
+                <Menu
+                  label="Choose branch"
+                  drop="down"
+                  gap={CONTEXT_MENU_GAP}
+                  triggerClassName="shelf-control shelf-control--branch"
+                  panelRole="dialog"
+                  panelLabel="Choose branch"
+                  panelClassName="menu--shelf branch-menu"
+                  onOpen={props.onBranchMenuOpen}
+                  trigger={() => (
+                    <span className="shelf-control__content">
+                      <GitBranch className="shelf-control__icon" size={15} aria-hidden />
+                      <span>{props.branch ?? 'No branch'}</span>
+                      <ChevronDown
+                        className="shelf-control__chevron"
+                        size={16}
+                        stroke={1.5}
+                        aria-hidden
+                      />
+                    </span>
+                  )}
+                >
+                  {(close) => (
+                    <BranchMenu
+                      branches={props.branches}
+                      activeBranch={props.branch}
+                      onSelect={(branch) => {
+                        props.onBranchChange(branch)
+                        close()
+                      }}
+                    />
+                  )}
+                </Menu>
+              ) : props.branchesLoading ? (
+                <SkeletonStatus
+                  label="Loading branches"
+                  className="menutrigger shelf-control shelf-control--branch composer-skeleton-branch"
+                >
+                  <span className="shelf-control__content">
+                    <Skeleton width={64} height={9} />
+                  </span>
+                </SkeletonStatus>
+              ) : null}
+
+              {/* A chat without a project gets a fresh folder, not a git checkout to isolate. */}
+              {props.withoutProject ? null : (
+                <Menu
+                  label="Workspace mode"
+                  drop="down"
+                  gap={CONTEXT_MENU_GAP}
+                  triggerClassName="shelf-control shelf-control--mode"
+                  panelClassName="menu--shelf menu--mode"
+                  shortcutAria={shortcutAria(keybindings.toggleIsolatedSession)}
+                  trigger={() => (
+                    <span className="shelf-control__content">
+                      <IconMorph active={props.isolate ? 1 : 0}>
+                        <Laptop size={15} aria-hidden />
+                        <GitBranch size={15} aria-hidden />
+                      </IconMorph>
+                      <span>{props.isolate ? 'Isolated' : 'Local'}</span>
+                      <ChevronDown
+                        className="shelf-control__chevron"
+                        size={16}
+                        stroke={1.5}
+                        aria-hidden
+                      />
+                    </span>
+                  )}
+                >
+                  {(close) => (
+                    <>
+                      <MenuItem
+                        title="Local"
+                        icon={null}
+                        active={!props.isolate}
+                        checked={!props.isolate}
+                        onClick={() => {
+                          props.onIsolateChange(false)
+                          close()
+                        }}
+                      />
+                      <MenuItem
+                        title="Isolated"
+                        icon={null}
+                        detail={props.isolateUnavailable}
+                        disabled={props.isolateUnavailable !== undefined}
+                        active={props.isolate}
+                        checked={props.isolate}
+                        onClick={() => {
+                          props.onIsolateChange(true)
+                          close()
+                        }}
+                      />
+                    </>
+                  )}
+                </Menu>
+              )}
+            </div>
+          ) : null}
         </div>
       </div>
       {viewingMedia ? (
@@ -3291,6 +3326,19 @@ function ComposerComponent(props: {
       ) : null}
     </>
   )
+}
+
+/** The model selector's own pick (model-selector-utils `getSelectedChoice`), without loading it. */
+function selectedModelChoice(
+  models: readonly ModelChoice[],
+  modelId: string | undefined,
+): ModelChoice | undefined {
+  let fallback = models[0]
+  for (const entry of models) {
+    if (entry.key === modelId) return entry
+    if (entry.model.isDefault) fallback = entry
+  }
+  return fallback
 }
 
 export function insertTranscriptAtCursor(
