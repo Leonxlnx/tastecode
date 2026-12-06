@@ -18,6 +18,7 @@ import {
   DESIGN_FOLLOW_UP_NOTICE,
   DESIGN_PHASE_MARKER,
   RESTORE_CONTEXT_NOTICE,
+  withoutLostTasksNotice,
 } from './provider-session.js'
 import { withoutUnreadSubagentResults } from './subagent-broker.js'
 
@@ -63,10 +64,21 @@ export class ProviderHistory {
   #elsewhere = new Map<string, string>()
   /** The turn still running in each such chat, as its local history names it. */
   #openTurns = new Map<string, string>()
+  /**
+   * Chats TasteCode itself ran a turn in, with when it last did and the fingerprint
+   * their session had at the first poll once that turn settled. A provider that saves no
+   * end for a stopped or lost turn (Cursor never saves one; a CLI killed mid-turn) leaves
+   * the session looking like a turn under way. It runs elsewhere once that fingerprint
+   * changes.
+   */
+  #ownTurns = new Map<string, { at: number; fingerprint?: string }>()
   /** Live sessions no listing had, each of which asked for one refresh. */
   #unlistedLive = new Set<string>()
-  /** A fingerprint change or the end of a run can require a read at the same listed revision. */
-  #liveReads = new Map<string, { retry: boolean }>()
+  /**
+   * A fingerprint change or the end of a run can require a read at the same listed revision.
+   * `grown`: asked for by a run that goes on, whose clients were told to read it.
+   */
+  #liveReads = new Map<string, { retry: boolean; grown?: true }>()
   #polling: Promise<string[]> | undefined
 
   constructor(
@@ -74,8 +86,15 @@ export class ProviderHistory {
     private sources: Source[],
     private hooks: {
       isBusy(threadId: string): boolean
+      /** Whether TasteCode's own agent still works in this chat after its turn ended. */
+      worksInBackground?(threadId: string): boolean
       canImport?(): boolean
       changed(threadIds: string[]): void
+      /**
+       * Chats running elsewhere whose sessions saved more. Nothing is read for them until
+       * a client opens one (a history read loads it) or the run ends.
+       */
+      grew?(threadIds: string[]): void
       log(message: string): void
       accountHome?(threadId: string): string | undefined
     },
@@ -124,8 +143,41 @@ export class ProviderHistory {
   }
 
   /**
+   * TasteCode ran a turn in these chats that has ended: finished, stopped, lost with
+   * its agent, or cut off by a restart. Until their saved sessions change again, a
+   * turn they show as under way is that one, not a turn running in another app.
+   */
+  ranHere(threadIds: Iterable<string>): void {
+    const at = performance.now()
+    for (const threadId of threadIds) {
+      const provider = this.store.thread(threadId)?.provider
+      // Only a provider that reports running sessions can show that turn as under way.
+      if (this.sources.some((source) => source.provider === provider && source.history.live))
+        this.#ownTurns.set(threadId, { at })
+    }
+  }
+
+  /** Whether a session reported as running is still as TasteCode's own last turn left it. */
+  #ownLeftover(threadId: string, fingerprint: string, asked: number): boolean {
+    const own = this.#ownTurns.get(threadId)
+    if (!own) return false
+    // Asked before that turn ended, or so soon after that its stopped process may still be
+    // writing: Cursor reports a stopped turn's end before its process tree is gone.
+    if (asked - own.at < OWN_TURN_SETTLE_MS) return true
+    if (own.fingerprint === undefined) {
+      own.fingerprint = fingerprint
+      return true
+    }
+    if (own.fingerprint === fingerprint) return true
+    // Written since, by something other than TasteCode.
+    this.#ownTurns.delete(threadId)
+    return false
+  }
+
+  /**
    * Asks each source which of its sessions run outside TasteCode now, and reads
-   * the transcripts of those that started, grew or ended since the last poll.
+   * the transcripts of those that started or ended since the last poll. One that
+   * grew is read when it is next loaded, as opening it does.
    * Resolves the chats whose running state or history changed.
    */
   pollLive(): Promise<string[]> {
@@ -138,10 +190,17 @@ export class ProviderHistory {
   async #pollLive(): Promise<string[]> {
     const next = new Map<string, string>()
     let unlisted = false
+    const started = performance.now()
+    const reported = new Set<string>()
+    const unanswered = new Set<ProviderId>()
     await Promise.all(
       this.sources.map(async ({ provider, history }) => {
         if (!history.live) return
-        const sessions = await history.live().catch(() => [])
+        const asked = performance.now()
+        const sessions = await history.live().catch(() => {
+          unanswered.add(provider)
+          return []
+        })
         for (const { id, fingerprint } of sessions) {
           const key = `${provider}:${history.resolveSessionId?.(id) ?? id}`
           const entry = this.#entries.get(key)
@@ -152,20 +211,52 @@ export class ProviderHistory {
             continue
           }
           if (entry.session.internal || !this.store.thread(entry.threadId)) continue
+          reported.add(entry.threadId)
           // TasteCode runs this turn itself; it is no outside run.
-          if (this.hooks.isBusy(entry.threadId)) continue
+          if (
+            this.hooks.isBusy(entry.threadId) ||
+            this.hooks.worksInBackground?.(entry.threadId) === true
+          ) {
+            this.#ownTurns.set(entry.threadId, { at: performance.now() })
+            continue
+          }
+          if (this.#ownLeftover(entry.threadId, fingerprint, asked)) continue
           next.set(entry.threadId, fingerprint)
         }
       }),
     )
     if (this.#closed) return []
+    for (const [threadId, own] of this.#ownTurns) {
+      // Not saved yet: a stopped process may still write the turn within its settle time.
+      if (reported.has(threadId) || started - own.at < OWN_TURN_SETTLE_MS) continue
+      // No session showed that turn for longer than any provider counts one as running.
+      if (own.fingerprint === undefined && started - own.at > OWN_TURN_UNSEEN_MS) {
+        this.#ownTurns.delete(threadId)
+        continue
+      }
+      const entry = this.#byThread.get(threadId)
+      if (entry && unanswered.has(entry.provider)) continue
+      // Its session no longer shows a turn under way, so the next one starts elsewhere.
+      // A chat no listing linked yet is kept: its session could not be matched to it.
+      if (entry || !this.store.thread(threadId)) this.#ownTurns.delete(threadId)
+    }
     const changed = new Set<string>()
     const reread = new Set<string>()
+    const grown: string[] = []
     for (const [threadId, fingerprint] of next) {
       const before = this.#elsewhere.get(threadId)
       if (before === fingerprint) continue
-      if (before === undefined) changed.add(threadId)
-      reread.add(threadId)
+      if (before === undefined) {
+        changed.add(threadId)
+        reread.add(threadId)
+        continue
+      }
+      // Still running: a whole read every few seconds is wasted on a chat nobody has open.
+      this.#liveReads.set(threadId, {
+        retry: this.#liveReads.get(threadId)?.retry ?? false,
+        grown: true,
+      })
+      grown.push(threadId)
     }
     for (const threadId of this.#elsewhere.keys()) {
       if (next.has(threadId)) continue
@@ -189,6 +280,8 @@ export class ProviderHistory {
       }
     }
     if (unlisted) void this.refresh()
+    const unread = grown.filter((threadId) => !changed.has(threadId))
+    if (unread.length && !this.#closed) this.hooks.grew?.(unread)
     return [...changed]
   }
 
@@ -334,6 +427,7 @@ export class ProviderHistory {
     if (!entry) return
     this.#byThread.delete(threadId)
     this.#liveReads.delete(threadId)
+    this.#ownTurns.delete(threadId)
     const key = `${entry.provider}:${entry.session.id}`
     if (this.#entries.get(key)?.threadId === threadId) this.#entries.delete(key)
   }
@@ -634,10 +728,11 @@ export class ProviderHistory {
     const provider = entry.provider
     const source = this.sources.find((source) => source.provider === provider)
     if (!source) return false
+    let behind = false
     const reading = (async () => {
       let changed = false
       while (entry && this.#needsRead(entry)) {
-        const current = entry
+        const current: Imported = entry
         const request = this.#liveReads.get(threadId)
         const markLoaded = () => {
           current.loadedRevision = current.session.revision
@@ -733,10 +828,22 @@ export class ProviderHistory {
           this.hooks.changed([threadId, duplicateId])
         }
         entry = this.#byThread.get(threadId)
+        // A run elsewhere can save more during every read slower than the poll gap. The
+        // poll that saw it told the clients, but a read of theirs may have joined this
+        // pass, which can predate that write: they are told again once it is done.
+        if (
+          entry === current &&
+          current.loadedRevision === current.session.revision &&
+          this.#liveReads.get(threadId)?.grown
+        ) {
+          behind = true
+          break
+        }
       }
       return changed
     })().finally(() => {
       this.#reading.delete(threadId)
+      if (behind && !this.#closed) this.hooks.grew?.([threadId])
     })
     this.#reading.set(threadId, reading)
     return reading
@@ -873,6 +980,16 @@ export function withOpenTurn<T extends { event: DomainEvent }>(
 
 /** How close a chat's start and its saved session's first prompt are for one to be the other. */
 const UNLINKED_CHAT_MS = 2 * 60_000
+/**
+ * How long after TasteCode's own turn ended a session may still change by that turn: a
+ * stopped provider process can write once more before its process tree kill lands.
+ */
+const OWN_TURN_SETTLE_MS = 10_000
+/**
+ * The longest a provider counts a session written to last as still running (Antigravity's
+ * and OpenCode's busy status). A turn no session showed for longer left nothing behind.
+ */
+const OWN_TURN_UNSEEN_MS = 30 * 60_000
 
 /**
  * The chat TasteCode ran a saved session in, when the provider never told it the
@@ -1093,7 +1210,7 @@ function shownWords(text: string): string {
   let words = withoutRestoreNotice(text) ?? text
   // A continued chat's first prompt carries the earlier conversation before the
   // user's words.
-  words = withoutContinuationContext(words)
+  words = withoutLostTasksNotice(withoutContinuationContext(words))
   // Sub-agent results the agent had not read go in front of the user's words.
   words = withoutUnreadSubagentResults(words)
   // The Design follow-up envelope, matched by its whole text.
@@ -1123,7 +1240,7 @@ function sameUserMessage(left: Item, right: Item): boolean {
   let text = withoutRestoreNotice(right.text)
   // A continued chat's first prompt carries the earlier conversation before the
   // user's words; local history keeps only the words.
-  if (text !== undefined) text = withoutContinuationContext(text)
+  if (text !== undefined) text = withoutLostTasksNotice(withoutContinuationContext(text))
   // Sub-agent results the agent had not read go in front of the user's words.
   if (text !== undefined) text = withoutUnreadSubagentResults(text)
   // Native logs contain our Design follow-up envelope; local history keeps only
@@ -1144,7 +1261,9 @@ function sameUserMessage(left: Item, right: Item): boolean {
 /**
  * A provider such as Claude saves an attached picture's bytes, not the path it came from,
  * and may keep pictures apart from the other files, so the order is the provider's own:
- * every saved path is one the prompt had, and each picture stands for one of the rest.
+ * every saved path is one the prompt had, and each picture stands for one of the rest,
+ * which has to be a picture too. Otherwise two prompts with the same words, one with a
+ * text file and one with an image, would be taken for one and a turn would be dropped.
  */
 function sameAttachments(local: readonly string[], native: readonly string[]): boolean {
   if (local.length !== native.length) return false
@@ -1159,5 +1278,11 @@ function sameAttachments(local: readonly string[], native: readonly string[]): b
     if (at === -1) return false
     unmatched.splice(at, 1)
   }
-  return unmatched.length === pictures
+  return unmatched.length === pictures && unmatched.every(isPicture)
+}
+
+const PICTURE = /\.(?:png|jpe?g|gif|webp|bmp|heic|heif|avif|tiff?)$/i
+
+function isPicture(attachment: string): boolean {
+  return attachment.startsWith('data:image/') || PICTURE.test(attachment)
 }

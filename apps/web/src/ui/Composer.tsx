@@ -24,7 +24,6 @@ import {
   IconFolderPlus as FolderPlus,
   IconGitBranch as GitBranch,
   IconGripVertical as GripVertical,
-  IconMessage as MessageIcon,
   IconPhoto as ImageIcon,
   IconDeviceLaptop as Laptop,
   IconPalette as Palette,
@@ -246,6 +245,11 @@ const COMPOSER_MIN_HEIGHT = 40
 /** A new chat's card rests about three lines tall (composer-context.css holds the same floor). */
 const COMPOSER_NEW_CHAT_MIN_HEIGHT = 66
 const COMPOSER_MAX_HEIGHT = 242
+/** Every line of the composer is 20px tall, inside 10px above and below (app.css holds the same). */
+const COMPOSER_LINE_HEIGHT = 20
+/** Hard line breaks that alone make the text taller than COMPOSER_MAX_HEIGHT (11: 260px). */
+const COMPOSER_BREAKS_OVER_MAXIMUM =
+  Math.floor((COMPOSER_MAX_HEIGHT - COMPOSER_MIN_HEIGHT) / COMPOSER_LINE_HEIGHT) + 1
 /** How long the composer's width must hold still before a draft is re-measured. */
 const COMPOSER_WIDTH_SETTLE_MS = 120
 
@@ -256,6 +260,19 @@ function composerInputOnlyInserts(previous: string, next: string, event: InputEv
   }
   if (event.inputType !== 'insertText' && event.inputType !== 'insertFromPaste') return false
   return event.data !== null && next.length === previous.length + event.data.length
+}
+
+/**
+ * Whether the text's hard line breaks alone keep it over the composer's cap, wrapping aside.
+ * Stops at the first COMPOSER_BREAKS_OVER_MAXIMUM breaks.
+ */
+function composerBreaksExceedMaximum(text: string): boolean {
+  let breaks = 0
+  for (let index = text.indexOf('\n'); index !== -1; index = text.indexOf('\n', index + 1)) {
+    breaks += 1
+    if (breaks >= COMPOSER_BREAKS_OVER_MAXIMUM) return true
+  }
+  return false
 }
 const COMPOSER_RESOURCE_FAST_QUERY_LENGTH = 64
 
@@ -689,11 +706,26 @@ export type SendAvailability =
   | 'no-provider'
 
 function QueuedMediaPreview({ attachments, text }: { attachments: string[]; text: string }) {
-  const commentImages = browserCommentImages(text, attachments)
-  const reference = attachments.find(
-    (attachment) => !commentImages.has(attachment) && previewMediaType('', attachment),
-  )
+  const reference = useMemo(() => {
+    if (attachments.length === 0) return undefined
+    const commentImages = browserCommentImages(text, attachments)
+    return attachments.find(
+      (attachment) => !commentImages.has(attachment) && previewMediaType('', attachment),
+    )
+  }, [attachments, text])
   return reference ? <QueuedMediaPreviewCard key={reference} reference={reference} /> : null
+}
+
+// A queued row names its prompt five times, and the composer renders on every
+// key while a menu is open: read each prompt's comment blocks once.
+const queuedTurnLabels = new WeakMap<QueuedTurn, { text: string; label: string }>()
+
+function queuedTurnLabel(turn: QueuedTurn): string {
+  const known = queuedTurnLabels.get(turn)
+  if (known?.text === turn.text) return known.label
+  const label = browserCommentsAsPlainText(turn.text)
+  queuedTurnLabels.set(turn, { text: turn.text, label })
+  return label
 }
 
 function QueuedMediaPreviewCard({ reference }: { reference: string }) {
@@ -1072,7 +1104,10 @@ function ComposerComponent(props: {
   const mounted = useRef(true)
   // Read once per menu update, never per keystroke while the menu is closed.
   const chipTokensInDraft = useMemo(
-    () => (resourceTrigger ? composerChipTokens(textRef.current) : NO_CHIP_TOKENS),
+    () =>
+      resourceTrigger && hasComposerChips(textRef.current)
+        ? composerChipTokens(textRef.current)
+        : NO_CHIP_TOKENS,
     [resourceTrigger],
   )
   // A side chat branches off a started chat; feedback needs this build's service.
@@ -1103,6 +1138,21 @@ function ComposerComponent(props: {
       screensAvailable,
     ],
   )
+
+  // An edit and the select event after it ask for the same text and caret; one
+  // answer keeps the open menu from rendering again for the second.
+  const lastTriggerLookup = useRef<{
+    text: string
+    caret: number
+    trigger: ComposerResourceTrigger | undefined
+  }>(undefined)
+  const resourceTriggerAt = (text: string, caret: number) => {
+    const last = lastTriggerLookup.current
+    if (last?.text === text && last.caret === caret) return last.trigger
+    const trigger = composerResourceTriggerAt(text, caret)
+    lastTriggerLookup.current = { text, caret, trigger }
+    return trigger
+  }
 
   const updateResourceTrigger = (trigger: ComposerResourceTrigger | undefined) => {
     setResourceTrigger(trigger)
@@ -1822,7 +1872,7 @@ function ComposerComponent(props: {
     setAttachments([])
   }
 
-  const addDroppedFiles = (files: File[]) => {
+  const addDroppedFiles = (files: { file: File; path: string | undefined }[]) => {
     if (!attachmentsSupportedRef.current) {
       setAttachmentError(ATTACHMENTS_UNSUPPORTED)
       return
@@ -1831,8 +1881,7 @@ function ComposerComponent(props: {
     const attachedPaths = new Set(attachments.flatMap((attachment) => attachment.path ?? []))
     const picked: PickedAttachment[] = []
     const materialized: File[] = []
-    for (const file of files) {
-      const filePath = droppedFilePath(file)
+    for (const { file, path: filePath } of files) {
       if (!filePath) {
         materialized.push(file)
         continue
@@ -2274,6 +2323,35 @@ function ComposerComponent(props: {
     grow()
   }
 
+  const applyInput = (field: HTMLTextAreaElement, input: InputEvent) => {
+    let value = field.value
+    // An edit that cut through a chip leaves no invisible mark
+    // behind. Undo and redo only put back what the editor held,
+    // so Ctrl+Z can step back past the repair to the whole chip.
+    const repaired =
+      chipStore.get() !== '' &&
+      !input.isComposing &&
+      !repairingChips.current &&
+      !HISTORY_INPUT_TYPES.has(input.inputType)
+        ? repairComposerChips(value, field.selectionStart ?? value.length)
+        : undefined
+    if (repaired) {
+      removeChipFragments(field, value)
+      if (field.value !== repaired.text) field.value = repaired.text
+      field.setSelectionRange(repaired.caret, repaired.caret)
+      value = repaired.text
+    }
+    // A capped box keeps its height while the text stays provably over the cap:
+    // a backspace in a long paste would otherwise lay the draft out on every key.
+    const onlyInserts =
+      composerAtMaximumHeight.current &&
+      (composerInputOnlyInserts(textRef.current, value, input) ||
+        composerBreaksExceedMaximum(value))
+    updateText(value, false)
+    updateResourceTrigger(resourceTriggerAt(value, field.selectionStart ?? value.length))
+    if (!onlyInserts) grow()
+  }
+
   return (
     <>
       <ComposerDockSnapshot newSession={props.newSession} onSnapshot={takeDockSnapshot} />
@@ -2286,14 +2364,60 @@ function ComposerComponent(props: {
           ref={composerAnchor}
           className={`composer__box ${dragging ? 'is-dropping' : ''}`}
           onDragOver={(e) => {
-            e.preventDefault()
+            if (draggedQueueId || hasDroppedFiles(e)) e.preventDefault()
             if (props.attachmentsSupported && hasDroppedFiles(e)) setDragging(true)
           }}
           onDragLeave={() => setDragging(false)}
           onDrop={(e) => {
-            e.preventDefault()
             setDragging(false)
-            if (hasDroppedFiles(e)) addDroppedFiles(Array.from(e.dataTransfer.files))
+            const el = area.current
+            if (
+              !draggedQueueId &&
+              el &&
+              e.target === el &&
+              !el.disabled &&
+              !hasDroppedFiles(e) &&
+              Array.from(e.dataTransfer.types).includes('text/plain')
+            )
+              return
+            e.preventDefault()
+            if (!hasDroppedFiles(e)) return
+            const files = Array.from(e.dataTransfer.files).map((file) => ({
+              file,
+              path: droppedFilePath(file),
+            }))
+            addDroppedFiles(files)
+            if (
+              el &&
+              e.target === el &&
+              !el.disabled &&
+              Array.from(e.dataTransfer.types).includes('text/plain')
+            ) {
+              const lines = e.dataTransfer.getData('text/plain').split(/\r?\n/)
+              // A browser drags an image as a file without a path, its URL as the text.
+              const uris = Array.from(e.dataTransfer.types).includes('text/uri-list')
+                ? e.dataTransfer
+                    .getData('text/uri-list')
+                    .split(/\r?\n/)
+                    .map((entry) => entry.trim())
+                    .filter((entry) => entry && !entry.startsWith('#'))
+                : []
+              const prose = lines.filter(
+                (line) =>
+                  !uris.includes(line.trim()) &&
+                  !files.some(({ file, path }) =>
+                    representsDroppedFile(line.trim(), file.name, path),
+                  ),
+              )
+              const text = prose.join('\n')
+              if (!text) return
+              el.focus()
+              if (document.execCommand?.('insertText', false, text)) return
+              const caret = el.selectionStart + text.length
+              el.setRangeText(text, el.selectionStart, el.selectionEnd, 'end')
+              el.setSelectionRange(caret, caret)
+              applyInput(el, new InputEvent('input', { inputType: 'insertFromDrop', data: text }))
+            }
           }}
         >
           {/* First child: the panel tucks its lower band behind the top of the box,
@@ -2359,7 +2483,7 @@ function ComposerComponent(props: {
                     type="button"
                     className="queue-row__handle"
                     title="Drag to reorder"
-                    aria-label={`Drag ${browserCommentsAsPlainText(queuedTurn.text)} to reorder`}
+                    aria-label={`Drag ${queuedTurnLabel(queuedTurn)} to reorder`}
                     onKeyDown={(event) => {
                       if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
                       event.preventDefault()
@@ -2374,11 +2498,8 @@ function ComposerComponent(props: {
                     <GripVertical size={14} aria-hidden />
                   </button>
                   <QueuedMediaPreview attachments={queuedTurn.attachments} text={queuedTurn.text} />
-                  <span
-                    className="queue-row__text"
-                    title={browserCommentsAsPlainText(queuedTurn.text)}
-                  >
-                    {browserCommentsAsPlainText(queuedTurn.text)}
+                  <span className="queue-row__text" title={queuedTurnLabel(queuedTurn)}>
+                    {queuedTurnLabel(queuedTurn)}
                   </span>
                   {props.canSteerQueue ? (
                     <button
@@ -2396,7 +2517,7 @@ function ComposerComponent(props: {
                     className="queue-row__action"
                     onClick={() => void editQueuedTurn(queuedTurn)}
                     title="Edit prompt"
-                    aria-label={`Edit ${browserCommentsAsPlainText(queuedTurn.text)}`}
+                    aria-label={`Edit ${queuedTurnLabel(queuedTurn)}`}
                   >
                     <Pencil size={14} aria-hidden />
                   </button>
@@ -2405,7 +2526,7 @@ function ComposerComponent(props: {
                     className="queue-row__action"
                     onClick={() => void removeQueuedTurn(queuedTurn.id)}
                     title="Remove from queue"
-                    aria-label={`Remove ${browserCommentsAsPlainText(queuedTurn.text)} from queue`}
+                    aria-label={`Remove ${queuedTurnLabel(queuedTurn)} from queue`}
                   >
                     <Trash2 size={14} aria-hidden />
                   </button>
@@ -2729,34 +2850,7 @@ function ComposerComponent(props: {
                   aria-autocomplete="list"
                   onFocus={warmUpComposer}
                   onPointerEnter={warmUpComposer}
-                  onChange={(e) => {
-                    const input = e.nativeEvent as InputEvent
-                    let value = e.target.value
-                    // An edit that cut through a chip leaves no invisible mark
-                    // behind. Undo and redo only put back what the editor held,
-                    // so Ctrl+Z can step back past the repair to the whole chip.
-                    const repaired =
-                      chipStore.get() !== '' &&
-                      !input.isComposing &&
-                      !repairingChips.current &&
-                      !HISTORY_INPUT_TYPES.has(input.inputType)
-                        ? repairComposerChips(value, e.target.selectionStart ?? value.length)
-                        : undefined
-                    if (repaired) {
-                      removeChipFragments(e.target, value)
-                      if (e.target.value !== repaired.text) e.target.value = repaired.text
-                      e.target.setSelectionRange(repaired.caret, repaired.caret)
-                      value = repaired.text
-                    }
-                    const onlyInserts =
-                      composerAtMaximumHeight.current &&
-                      composerInputOnlyInserts(textRef.current, value, e.nativeEvent as InputEvent)
-                    updateText(value, false)
-                    updateResourceTrigger(
-                      composerResourceTriggerAt(value, e.target.selectionStart ?? value.length),
-                    )
-                    if (!onlyInserts) grow()
-                  }}
+                  onChange={(e) => applyInput(e.target, e.nativeEvent as InputEvent)}
                   onKeyDown={(e) => {
                     // IME users press Escape to dismiss the candidate window;
                     // that must never reach the shortcuts below (interrupt!).
@@ -2844,7 +2938,7 @@ function ComposerComponent(props: {
                       }
                     }
                     updateResourceTrigger(
-                      composerResourceTriggerAt(textRef.current, target.selectionStart ?? 0),
+                      resourceTriggerAt(textRef.current, target.selectionStart ?? 0),
                     )
                   }}
                   onCopy={(e) => copyChips(e, false)}
@@ -3167,6 +3261,35 @@ export function insertTranscriptAtCursor(
 function basename(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean)
   return parts[parts.length - 1] ?? path
+}
+
+/** A line of a mixed drop that only names the dropped file, bare or in one pair of quotes. */
+function representsDroppedFile(text: string, name: string, path: string | undefined): boolean {
+  if (namesDroppedFile(text, name, path)) return true
+  const quoted = /^"([^"]*)"$|^'([^']*)'$/.exec(text)
+  return quoted ? namesDroppedFile(quoted[1] ?? quoted[2] ?? '', name, path) : false
+}
+
+function namesDroppedFile(text: string, name: string, path: string | undefined): boolean {
+  if (text === name || text === path) return true
+  if (!path) return false
+  let candidate = text
+  if (/^file:\/\//i.test(text)) {
+    try {
+      const url = new URL(text)
+      if (url.search || url.hash) return false
+      candidate = (url.hostname ? '//' + url.hostname : '') + decodeURIComponent(url.pathname)
+      candidate = candidate.replace(/^\/(?=[a-z]:\/)/i, '')
+    } catch {
+      return false
+    }
+  }
+  // A backslash is a separator only in Windows drive and UNC paths; on POSIX it
+  // is part of a file name, so /repo/a\b is not /repo/a/b.
+  if (!/^(?:[a-z]:[\\/]|\\\\)/i.test(path)) return candidate === path
+  const normalize = (value: string) =>
+    value.replaceAll('\\', '/').replace(/^[a-z](?=:\/)/i, (drive) => drive.toUpperCase())
+  return normalize(candidate) === normalize(path)
 }
 
 /** Queued-prompt reorders bubble up here too; only real file drags attach. */

@@ -424,6 +424,7 @@ vi.mock('./provider-history.js', () => ({
     pollLive() {
       return Promise.resolve([])
     }
+    ranHere() {}
     async close() {
       state.shutdown.push('history')
       await state.historyClosed

@@ -63,7 +63,7 @@ import type {
   ProviderControlsOptions,
   ProviderServices,
 } from './provider-controls.js'
-import { StartupCleanupError } from './provider-session.js'
+import { lostTasksNotice, StartupCleanupError } from './provider-session.js'
 import { REPLY_STYLE_INSTRUCTIONS } from './reply-style.js'
 import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
@@ -137,6 +137,8 @@ class FakeSession implements AgentSession {
   commandReads: Array<string | undefined> = []
   emitCommandsChanged: () => void = () => {}
   backgroundWork = false
+  emitBackgroundTasksLost: (tasks: readonly string[]) => void = () => {}
+  prepareTurn?: NonNullable<AgentSession['prepareTurn']>
   emitBackgroundWorkChanged: () => void = () => {}
   emitDisconnected: () => void = () => {}
   emitProviderSessionId: (providerSessionId: string) => void = () => {}
@@ -249,6 +251,10 @@ class FakeSession implements AgentSession {
 
   hasBackgroundWork(): boolean {
     return this.backgroundWork
+  }
+
+  onBackgroundTasksLost(listener: (tasks: readonly string[]) => void): void {
+    this.emitBackgroundTasksLost = listener
   }
 
   onBackgroundWorkChanged(listener: () => void): void {
@@ -1026,6 +1032,104 @@ describe('provider usage changes', () => {
     session?.emitUsageChanged()
 
     expect(usageChanges).toEqual([])
+  })
+})
+
+describe('lost background tasks', () => {
+  const tasks = ['Read notes', 'Run checks']
+  const note = lostTasksNotice(tasks)
+
+  it.each([true, false])(
+    'delivers queued recovery once after a crash (lost work: %s)',
+    async (lost) => {
+      const { orchestrator, sessions, store } = harness()
+      try {
+        const chat = await orchestrator.startThread('codex', '/repo')
+        await orchestrator.submitTurn(chat.id, 'Start')
+        await orchestrator.submitTurn(chat.id, 'Continue')
+        const old = sessions[0]!
+        if (lost) old.emitBackgroundTasksLost(tasks)
+        old.emitDisconnected()
+        await vi.waitFor(() =>
+          expect(sessions[1]?.sent).toEqual([lost ? note + 'Continue' : 'Continue']),
+        )
+        expect(JSON.stringify(store.history(chat.id))).not.toContain('No completion report')
+        const resumed = sessions[1]!
+        resumed.emit({ type: 'turn.completed', turnId: 's2-turn', status: 'completed' })
+        await orchestrator.submitTurn(chat.id, 'Next')
+        expect(resumed.sent.at(-1)).toBe('Next')
+      } finally {
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    },
+  )
+
+  it('includes tasks lost during turn preparation and keeps them through a rejected send', async () => {
+    const { orchestrator, sessions, store } = harness()
+    try {
+      const chat = await orchestrator.startThread('codex', '/repo')
+      const other = await orchestrator.startThread('codex', '/repo')
+      const session = sessions[0]!
+      session.prepareTurn = vi
+        .fn()
+        .mockImplementationOnce(async () => session.emitBackgroundTasksLost(tasks))
+      session.sendError = new Error('Rejected')
+      await expect(orchestrator.sendTurn(chat.id, 'Try')).rejects.toThrow('Rejected')
+      session.sendError = undefined
+      await orchestrator.sendTurn(other.id, 'Elsewhere')
+      await orchestrator.sendTurn(chat.id, 'Retry')
+      expect(sessions[1]!.sent).toEqual(['Elsewhere'])
+      expect(session.sent).toEqual([note + 'Try', note + 'Retry'])
+      expect(
+        store
+          .history(chat.id)
+          .flatMap(({ event }) =>
+            event.type === 'item.completed' && event.item.role === 'user' ? [event.item.text] : [],
+          ),
+      ).toEqual(['Retry'])
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('keeps a final loss reported as an idle runtime is released', async () => {
+    vi.useFakeTimers()
+    const { orchestrator, sessions, store } = harness(undefined, undefined, 8, 1_000)
+    try {
+      const chat = await orchestrator.startThread('codex', '/repo')
+      const session = sessions[0]!
+      const dispose = vi
+        .spyOn(session, 'dispose')
+        .mockImplementationOnce(() => session.emitBackgroundTasksLost(tasks))
+      session.emit({ type: 'turn.completed', turnId: 'old', status: 'completed' })
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(dispose).toHaveBeenCalledOnce()
+      await orchestrator.submitTurn(chat.id, 'Continue')
+      expect(sessions[1]?.sent).toEqual([note + 'Continue'])
+    } finally {
+      vi.useRealTimers()
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('defers recovery for a native slash command', async () => {
+    const { orchestrator, sessions, store } = harness()
+    try {
+      const chat = await orchestrator.startThread('claude-code', '/repo')
+      const session = sessions[0]!
+      session.commands = [{ name: 'compact', description: 'Compact context' }]
+      session.emitBackgroundTasksLost(tasks)
+      const turnId = await orchestrator.sendTurn(chat.id, '/compact')
+      session.emit({ type: 'turn.completed', turnId, status: 'completed' })
+      await orchestrator.sendTurn(chat.id, 'Continue')
+      expect(session.sent).toEqual(['/compact', note + 'Continue'])
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
   })
 })
 
@@ -3436,7 +3540,7 @@ describe('history replay', () => {
   })
 
   describe('older history pages', () => {
-    function appendTurn(store: Store, threadId: string, index: number, done = true): void {
+    function turnEvents(threadId: string, index: number, done = true): DomainEvent[] {
       const turnId = `turn-${index}`
       const reply = {
         id: `reply-${index}`,
@@ -3447,18 +3551,23 @@ describe('history replay', () => {
         text: '',
         createdAt: index,
       }
-      store.append(threadId, {
-        type: 'turn.started',
-        turn: { id: turnId, threadId, status: 'running', createdAt: index },
-      })
-      store.append(threadId, { type: 'item.started', item: reply })
-      store.append(threadId, { type: 'item.delta', turnId, itemId: reply.id, textDelta: 'Hel' })
-      if (!done) return
-      store.append(threadId, {
-        type: 'item.completed',
-        item: { ...reply, status: 'completed', text: 'Hello' },
-      })
-      store.append(threadId, { type: 'turn.completed', turnId, status: 'completed' })
+      const started: DomainEvent[] = [
+        {
+          type: 'turn.started',
+          turn: { id: turnId, threadId, status: 'running', createdAt: index },
+        },
+        { type: 'item.started', item: reply },
+        { type: 'item.delta', turnId, itemId: reply.id, textDelta: 'Hel' },
+      ]
+      if (!done) return started
+      return [
+        ...started,
+        { type: 'item.completed', item: { ...reply, status: 'completed', text: 'Hello' } },
+        { type: 'turn.completed', turnId, status: 'completed' },
+      ]
+    }
+    function appendTurn(store: Store, threadId: string, index: number, done = true): void {
+      for (const event of turnEvents(threadId, index, done)) store.append(threadId, event)
     }
     const turnIds = (events: Array<{ event: DomainEvent }>) =>
       events.flatMap(({ event }) => (event.type === 'turn.started' ? [event.turn.id] : []))
@@ -3557,7 +3666,13 @@ describe('history replay', () => {
         const first = new Store(database)
         const { orchestrator: writer } = harness(undefined, first)
         const thread = await writer.startThread('codex', '/repo')
-        for (let index = 0; index < 150; index += 1) appendTurn(first, thread.id, index)
+        // One commit for the 750 seed rows, as a provider event window is written: on a
+        // Windows runner disk 750 single-row commits alone could outlast the test timeout.
+        first.appendBatchWithSerializedEvents(
+          Array.from({ length: 150 }, (_, index) => turnEvents(thread.id, index)).flatMap(
+            (events) => events.map((event) => ({ threadId: thread.id, event })),
+          ),
+        )
         await writer.disposeAll()
         first.close()
         const raw = new DatabaseSync(database)
@@ -3575,9 +3690,13 @@ describe('history replay', () => {
         const { orchestrator } = harness(undefined, store)
         expect(store.historyIndexed(thread.id)).toBe(false)
         const history = vi.spyOn(store, 'history')
-        await orchestrator.historyPage(thread.id, { turnLimit: 10 })
+        const opened = await orchestrator.historyPage(thread.id, { turnLimit: 10 })
         expect(history).toHaveBeenCalledTimes(1)
         expect(store.historyIndexed(thread.id)).toBe(true)
+        expect(turnIds(opened.events)).toEqual([
+          ...Array.from({ length: 9 }, (_, index) => `turn-${141 + index}`),
+          'elsewhere',
+        ])
 
         appendTurn(store, thread.id, 150)
         history.mockClear()
@@ -4879,16 +4998,37 @@ describe('MCP inventory', () => {
       }
     })
 
+    it('hands an open chat a server name that starts with a dash as a name', async () => {
+      const { orchestrator, sessions } = harness()
+      try {
+        // A hand-written .mcp.json or config.toml may name a server this way.
+        const first = await orchestrator.startThread('claude-code', '/repo')
+        const second = await orchestrator.startThread('claude-code', '/repo')
+
+        await orchestrator.signOutMcpServer('claude-code', '/repo', '-docs')
+        await orchestrator.reconnectMcpServer('claude-code', '/repo', '-docs')
+
+        expect(sessions[0]!.mcpSignOuts).toEqual([{ serverId: '-docs', threadId: first.id }])
+        expect(sessions[1]!.mcpReconnects).toEqual([
+          { serverId: '-docs', threadId: second.id },
+          { serverId: '-docs', threadId: second.id },
+        ])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
     it("signs out and removes with the provider's own tool when no chat runs", async () => {
       const signOutMcpServer = vi.fn(async () => {})
       const removeInheritedMcpServer = vi.fn(async () => {})
-      const { orchestrator, sessions, mcpChanges } = harness(
+      const { orchestrator, sessions, mcpChanges, store } = harness(
         undefined,
         undefined,
         undefined,
         undefined,
         { 'claude-code': { signOutMcpServer, removeInheritedMcpServer } },
       )
+      store.addProject('/repo')
       try {
         await orchestrator.signOutMcpServer('claude-code', '/repo', 'docs')
         await orchestrator.removeInheritedMcpServer('claude-code', '/repo', 'docs')
@@ -4972,6 +5112,42 @@ describe('MCP inventory', () => {
           { threadId: thread.id, servers: [], credentials: {} },
         ])
         expect(mcpChanges).toEqual([{ provider: 'codex', projectPath: '/repo' }])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it("passes a provider's MCP command only a server name and a project's folder", async () => {
+      const signOutMcpServer = vi.fn(async () => {})
+      const removeInheritedMcpServer = vi.fn(async () => {})
+      const { orchestrator, store } = harness(undefined, undefined, undefined, undefined, {
+        codex: { signOutMcpServer, removeInheritedMcpServer },
+        'claude-code': { signOutMcpServer, removeInheritedMcpServer },
+      })
+      store.addProject('/repo')
+      try {
+        // Read as an option of `codex mcp logout` / `claude mcp remove`, not as a name.
+        for (const provider of ['codex', 'claude-code'] as const) {
+          await expect(orchestrator.signOutMcpServer(provider, '/repo', '--help')).rejects.toThrow(
+            'is not an MCP server name',
+          )
+          await expect(
+            orchestrator.removeInheritedMcpServer(provider, '/repo', '-s'),
+          ).rejects.toThrow('is not an MCP server name')
+          // The command runs in this folder; one that is no project is refused.
+          await expect(orchestrator.signOutMcpServer(provider, '/gone', 'docs')).rejects.toThrow(
+            'project is not registered',
+          )
+          await expect(
+            orchestrator.removeInheritedMcpServer(provider, '/gone', 'docs'),
+          ).rejects.toThrow('project is not registered')
+        }
+        expect(signOutMcpServer).not.toHaveBeenCalled()
+        expect(removeInheritedMcpServer).not.toHaveBeenCalled()
+
+        // A name with a dash inside is an ordinary name.
+        await orchestrator.signOutMcpServer('codex', '/repo', 'my-docs')
+        expect(signOutMcpServer).toHaveBeenCalledWith('/repo', 'my-docs')
       } finally {
         await orchestrator.disposeAll()
       }
@@ -6348,6 +6524,27 @@ describe('several sessions at once', () => {
         await stopping
         await new Promise((resolve) => setTimeout(resolve, 20))
         expect(sessions).toHaveLength(1)
+      } finally {
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    })
+
+    it('lets only one of two moves go that both came during an access mode change', async () => {
+      const { orchestrator, store, open } = resumingChat(1)
+      try {
+        const changing = orchestrator.setThreadApproval('persisted-thread', 'ask')
+        const first = orchestrator.changeProvider('persisted-thread', { provider: 'grok' })
+        const second = orchestrator.changeProvider('persisted-thread', { provider: 'grok' })
+        open[0]!()
+        await changing.catch(() => undefined)
+        const [moved, refused] = await Promise.allSettled([first, second])
+
+        expect(moved).toMatchObject({ status: 'fulfilled', value: { provider: 'grok' } })
+        expect(refused).toMatchObject({ status: 'rejected' })
+        expect((refused as PromiseRejectedResult).reason.message).toMatch(
+          'already moving to another provider',
+        )
       } finally {
         await orchestrator.disposeAll()
         store.close()

@@ -158,4 +158,22 @@ describe('renderer recovery', () => {
       expect(document.activeElement).toBe(screen.getByRole('button', { name: /Codex/ })),
     )
   })
+
+  it('moves focus to Back when no agent turns out to be installed', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.mocked(crashAgents).mockResolvedValueOnce([
+      { id: 'claude-code', installed: false },
+      { id: 'codex', installed: false },
+      { id: 'grok', installed: false },
+    ])
+    render(
+      <RendererErrorBoundary>
+        <Broken />
+      </RendererErrorBoundary>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /Ask an agent/ }))
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: /Back/ })),
+    )
+  })
 })
