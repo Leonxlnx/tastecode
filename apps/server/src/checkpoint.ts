@@ -601,6 +601,10 @@ export async function patchSince(
   const out = await git(
     root,
     [
+      // A nested project's headers carry its absolute path. Quoted, git escapes the bytes of
+      // a folder such as C:\Users\Jörg together with the prefix, and the turn diff card
+      // could no longer shorten the path by the project folder.
+      ...(scope === '' ? [] : ['-c', 'core.quotePath=false']),
       'diff',
       '--binary',
       '--no-color',

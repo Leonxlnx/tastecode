@@ -49,6 +49,25 @@ describe('change summary', () => {
     expect(screen.queryByText(/C:\/work/)).toBeNull()
   })
 
+  it('names the files of a nested project under a non-ASCII folder from the project folder', () => {
+    // The server writes such headers unquoted (core.quotePath=false), as the folder is named.
+    const nested = `diff --git a/C:/work/répo/pkg/src/app.ts b/C:/work/répo/pkg/src/app.ts
+--- a/C:/work/répo/pkg/src/app.ts
++++ b/C:/work/répo/pkg/src/app.ts
+@@ -1 +1 @@
+-start(3000)
++start(4311)`
+    render(
+      <ProjectRootContext.Provider value="C:\work\répo\pkg">
+        <Diff diff={nested} />
+      </ProjectRootContext.Provider>,
+    )
+
+    expect(screen.getByText('src/')).toBeTruthy()
+    expect(screen.getByText('app.ts')).toBeTruthy()
+    expect(screen.queryByText(/répo/)).toBeNull()
+  })
+
   it('keeps large change sets to three rows until expanded', () => {
     const manyFiles = Array.from(
       { length: 5 },
