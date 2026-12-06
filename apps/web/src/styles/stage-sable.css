@@ -95,6 +95,14 @@
   right: calc(var(--caption-w) + 52px);
 }
 
+/* The zoom HUD (desktop, after a zoom change) hangs from the title bar's
+   height at the window's right edge. The shell's 8px stand-in put it, and its
+   Zoom out / Zoom in / reset buttons, under the window's own controls: it
+   keeps the real height, as on dev. */
+.shell:not(.is-macos) > .zoom-hud {
+  top: calc(env(titlebar-area-height, 34px) + 10px);
+}
+
 .shell:not(.is-macos):has(> .panel-toggles:not(.is-workspace-open)) .stagehead {
   --stagehead-end: calc(var(--caption-w) + 52px);
   padding-right: var(--stagehead-end);

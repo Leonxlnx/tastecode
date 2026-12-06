@@ -62,6 +62,15 @@ describe('window drag regions without a title bar row', () => {
     expect(withTerminal).toContain('padding-right: var(--stagehead-end);')
   })
 
+  it('hangs the zoom HUD below the window controls, from the real title bar height', () => {
+    // app.css places it from --titlebar-h, which the shell turns into the 8px gutter.
+    const appCss = readFileSync(new URL('./app.css', import.meta.url), 'utf8')
+    expect(rule('.zoom-hud', appCss)).toContain('top: calc(var(--titlebar-h) + 10px);')
+    expect(rule('.shell:not(.is-macos) > .zoom-hud')).toContain(
+      'top: calc(env(titlebar-area-height, 34px) + 10px);',
+    )
+  })
+
   it('keeps the folded sidebar toggle clear of the brand row the sidebar slides out with', () => {
     // Folded, the toggle box starts one gutter in and holds a 30px button after
     // 8px of padding: it ends 46px from the window's edge.
