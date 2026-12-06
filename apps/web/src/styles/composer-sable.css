@@ -468,3 +468,74 @@
     height: 34px;
   }
 }
+
+/* ---------- the strips over the card: notices and the queue ---------- */
+
+/* Sable's strips (until.css `.us`, composer.css `.cq`): as wide as the pane,
+   its corners and its hairline, the card's top corners rounding over them.
+   Neutral: the tone colours only the icon, every message reads in one ink. */
+.composer .composer__box .composer__shelf.composer__provider-shelf {
+  --provider-shelf-bg: var(--composer-pane-solid);
+  color: var(--text);
+  font-size: var(--t-xs);
+}
+
+.composer .composer__box :is(.composer__shelf.composer__provider-shelf, .composer__queue) {
+  background-color: var(--composer-pane-solid);
+}
+
+/* The pane's hairline along the top and both sides, down behind the card's
+   top corners. */
+.composer .composer__box .composer__shelf.composer__provider-shelf::before {
+  position: absolute;
+  inset: 0 0 calc(-1 * var(--r-composer));
+  padding: 1px 1px 0;
+  border-radius: inherit;
+  background: var(--composer-hairline);
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+  content: '';
+  pointer-events: none;
+}
+
+.composer .composer__box .composer__queue {
+  border-color: var(--composer-hairline);
+}
+
+/* An error says itself in full ink at medium weight; a note stays regular. */
+.composer .composer__provider-shelf [data-notice-tone='error'] .notice__text {
+  font-weight: 500;
+}
+
+.composer .composer__provider-shelf [data-notice-tone='info'] .notice__text {
+  color: var(--text-2);
+}
+
+/* Its step is a quiet chip (Sable's `.cbn-chip`): the words a step back, a
+   fill only under the pointer, the arrow in the mark's tone. */
+.composer .composer__provider-shelf :is(.notice-action, .menutrigger.notice-action) {
+  height: 28px;
+  padding: 0 10px 0 9px;
+  border-radius: var(--r-pill);
+  color: var(--text-2);
+}
+
+.composer .composer__provider-shelf :is(.notice-action, .menutrigger.notice-action):hover {
+  background: var(--composer-chip-bg-hover);
+  color: var(--text);
+}
+
+.composer .composer__provider-shelf .notice-action svg {
+  color: var(--text-3);
+}
+
+.composer .composer__provider-shelf .notice-close {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-pill);
+}
