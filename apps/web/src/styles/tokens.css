@@ -46,17 +46,17 @@
   --skeleton: var(--surface-2);
   --skeleton-shine: color-mix(in srgb, var(--text-3) 18%, var(--surface-2));
 
-  --text: #f5f5f5;
+  --text: #f2f1ee;
   --response-text: color-mix(in srgb, var(--text) 90%, var(--text-2));
-  --text-2: #b4b4b4;
+  --text-2: #b2b1ad;
   /* Muted copy (section labels, meta, timestamps) still has to be read: this
      grey clears 4.5:1 on every dark surface up to --surface-2 and stays a
      clear step below --text-2. */
-  --text-3: #8f8f8f;
-  --queue-text: #f5f5f5;
-  --queue-action: #8f8f8f;
+  --text-3: #8f8e8a;
+  --queue-text: #f2f1ee;
+  --queue-action: #8f8e8a;
   --queue-hover: #2b2b2b;
-  --composer-placeholder: #a0a0a0;
+  --composer-placeholder: #a09f9b;
   --composer-review: #65b8ff;
   --composer-danger: #fe8549;
   /* Flat: the card is told from the page by its fill and one even hairline. */
@@ -78,10 +78,10 @@
   --composer-chip-bg-hover: color-mix(in srgb, var(--text) 7%, transparent);
   --composer-chip-bg-open: color-mix(in srgb, var(--text) 10%, transparent);
   --composer-orb-shadow: 0 1px 2px rgb(0 0 0 / 35%), inset 0 0 0 1px rgb(255 255 255 / 8%);
-  --composer-orb: #f2f2f2;
+  --composer-orb: #f2f1ee;
   --composer-on-orb: #101010;
   --composer-stop: #2b2b2b;
-  --composer-on-stop: #f2f2f2;
+  --composer-on-stop: #f2f1ee;
   --composer-control-bg: var(--control-hover);
   --composer-control-bg-hover: var(--menu-hover);
   --composer-control-border: var(--chrome-border);
@@ -122,7 +122,7 @@
   --chrome-recessed: #101010;
   /* Chevron for restyled native selects. A data URI cannot read currentColor,
      so each theme carries its own text-3-coloured copy. */
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238f8f8f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6%209l6%206l6%20-6'/%3E%3C/svg%3E");
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238f8e8a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6%209l6%206l6%20-6'/%3E%3C/svg%3E");
   --chrome-border: #303030;
   --chrome-highlight: transparent;
   --chrome-shadow: none;
@@ -132,7 +132,7 @@
 
   /* Interactive emphasis is a light surface, not a hue. */
   --on-light: #101010;
-  --light: #f5f5f5;
+  --light: #f2f1ee;
   --on-danger: #fefefe;
 
   /* Which provider, where a page tells them apart (the Usage sheets), keyed
