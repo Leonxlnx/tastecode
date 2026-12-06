@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { allowedOrigin, assertSafeBind, clientErrorMessage, hasAccess } from './server.js'
+import {
+  allowedOrigin,
+  assertSafeBind,
+  clientErrorMessage,
+  hasAccess,
+  sideReclaimScope,
+  sideViewScope,
+} from './server.js'
 
 describe('client error messages', () => {
   it('does not describe a missing program as a missing project folder', () => {
@@ -18,6 +25,16 @@ describe('client error messages', () => {
       'This project folder or workspace item is unavailable. Choose another project or add the folder again.',
     )
     expect(clientErrorMessage(new Error('provider unavailable'))).toBe('provider unavailable')
+  })
+})
+
+describe('Side chat request scopes', () => {
+  it('reads a view claim and a reconnect reclaim of the same view', () => {
+    expect(sideViewScope('side-view:a1-b2/7')).toBe('side-view:a1-b2')
+    expect(sideReclaimScope('side-view:a1-b2/7')).toBeUndefined()
+    expect(sideReclaimScope('side-reclaim:a1-b2/8')).toBe('side-view:a1-b2')
+    expect(sideViewScope('side-reclaim:a1-b2/8')).toBeUndefined()
+    expect(sideReclaimScope('8')).toBeUndefined()
   })
 })
 

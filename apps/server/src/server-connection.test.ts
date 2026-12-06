@@ -204,6 +204,8 @@ vi.mock('./orchestrator.js', () => ({
     async closeAllTerminals() {
       state.shutdown.push('terminals')
     }
+    // The server hands every closed socket to this, for its Temporary chat views.
+    disconnectSideChatViews() {}
     async disposeAll() {}
     historyPage(threadId: string, page: unknown) {
       return state.historyPage(threadId, page) as unknown

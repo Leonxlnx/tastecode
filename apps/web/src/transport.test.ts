@@ -163,6 +163,28 @@ describe('a window whose desktop started its server', () => {
 })
 
 describe('Transport', () => {
+  it('correlates concurrent requests that share a Side chat claim', async () => {
+    const transport = new Transport('ws://test.invalid')
+    transport.connect()
+    const socket = FakeSocket.instances[0]!
+    socket.open()
+    const start = () =>
+      transport.request('sideChat.start', { parentThreadId: 'parent' }, 'side-view:first')
+    const first = start()
+    const second = start()
+    const ids = userFrames(socket).map((frame) => RequestFrameSchema.parse(JSON.parse(frame)).id)
+    expect(ids).toHaveLength(2)
+    expect(ids[0]).toMatch(/^side-view:first\/\d+$/)
+    expect(ids[1]).not.toBe(ids[0])
+    for (const id of ids.reverse())
+      socket.onmessage?.({ data: JSON.stringify({ id, result: { threadId: 'child' } }) })
+    await expect(Promise.all([first, second])).resolves.toEqual([
+      { threadId: 'child' },
+      { threadId: 'child' },
+    ])
+    transport.close()
+  })
+
   it('reports idle only after all startup responses finish validation', async () => {
     const milestone = vi.spyOn(bridge, 'reportStartupMilestone')
     const transport = new Transport('ws://127.0.0.1:4311')

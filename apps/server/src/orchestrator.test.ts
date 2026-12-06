@@ -2583,6 +2583,225 @@ describe('default skills', () => {
 })
 
 describe('provider-neutral Side chat', () => {
+  it('releases the claim of a reloaded window after its reconnect grace period', async () => {
+    const { orchestrator, sessions, store } = harness()
+    try {
+      const parent = await orchestrator.startThread('codex', process.cwd())
+      store.append(parent.id, userMessage('parent-user', 'Hello', 'main-turn'))
+      const oldSocket = {}
+      const child = await orchestrator.startSideThread(parent.id, {}, 'side-view:first', oldSocket)
+      vi.useFakeTimers()
+      orchestrator.disconnectSideChatViews(oldSocket)
+      const next = await orchestrator.startSideThread(parent.id, {}, 'side-view:reloaded', {})
+      expect(next.id).toBe(child.id)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(sessions[1]?.disposed).toBe(false)
+      await orchestrator.closeSideThread('side-view:reloaded')
+      expect(sessions[1]?.disposed).toBe(true)
+      expect(store.thread(child.id)).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('keeps a claim reclaimed on another socket and expires it on final disconnect', async () => {
+    const { orchestrator, sessions, store } = harness()
+    try {
+      const parent = await orchestrator.startThread('codex', process.cwd())
+      store.append(parent.id, userMessage('parent-user', 'Hello', 'main-turn'))
+      const a = {}
+      const b = {}
+      const view = 'side-view:held'
+      const child = await orchestrator.startSideThread(parent.id, {}, view, a)
+      vi.useFakeTimers()
+      orchestrator.disconnectSideChatViews(a)
+      expect((await orchestrator.startSideThread(parent.id, {}, view, b)).id).toBe(child.id)
+      orchestrator.disconnectSideChatViews(a)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(sessions[1]?.disposed).toBe(false)
+      orchestrator.disconnectSideChatViews(b)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(sessions[1]?.disposed).toBe(true)
+    } finally {
+      vi.useRealTimers()
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it.each([false, true])(
+    'closes a resumed child by ID after restart (another view=%s)',
+    async (shared) => {
+      const first = harness()
+      const { store } = first
+      const parent = await first.orchestrator.startThread('codex', process.cwd())
+      store.append(parent.id, userMessage('parent-user', 'Hello', 'main-turn'))
+      const oldView = 'side-view:before-restart'
+      const child = await first.orchestrator.startSideThread(parent.id, {}, oldView, {})
+      await first.orchestrator.disposeAll()
+      const { orchestrator, sessions } = harness(undefined, store)
+      try {
+        await orchestrator.submitTurn(child.id, 'Continue.', [], {}, 'continued')
+        const newView = 'side-view:after-restart'
+        if (shared)
+          expect((await orchestrator.startSideThread(parent.id, {}, newView, {})).id).toBe(child.id)
+        await orchestrator.closeSideThread(child.id, oldView)
+        if (shared) {
+          expect(sessions[0]?.disposed).toBe(false)
+          await orchestrator.closeSideThread(child.id, newView)
+        }
+        expect(sessions[0]?.disposed).toBe(true)
+        expect(store.thread(child.id)).toBeUndefined()
+      } finally {
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    },
+  )
+
+  it('releases the matching Side chat view while its start reply is outstanding', async () => {
+    const { orchestrator, sessions, startBarriers, startedIn, store } = harness()
+    try {
+      const parent = await orchestrator.startThread('codex', process.cwd())
+      store.append(parent.id, userMessage('parent-user', 'Hello', 'main-turn'))
+      const view = 'side-view:first'
+      let resume!: () => void
+      startBarriers.push(
+        new Promise<void>((resolve) => {
+          resume = resolve
+        }),
+      )
+      const starting = orchestrator.startSideThread(parent.id, {}, view)
+      await vi.waitFor(() => expect(startedIn).toHaveLength(2))
+      const closing = orchestrator.closeSideThread(view)
+      resume()
+      await starting
+      await closing
+      expect(sessions[1]?.disposed).toBe(true)
+      await orchestrator.closeSideThread(view)
+      expect(startedIn).toHaveLength(2)
+      expect(sessions[0]?.disposed).toBe(false)
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('keeps the shared provider for a surviving view and ignores an old release after replacement', async () => {
+    const { orchestrator, sessions, store } = harness()
+    try {
+      const parent = await orchestrator.startThread('codex', process.cwd())
+      store.append(parent.id, userMessage('parent-user', 'Hello', 'main-turn'))
+      const first = await orchestrator.startSideThread(parent.id, {}, 'side-view:first')
+      const second = await orchestrator.startSideThread(parent.id, {}, 'side-view:second')
+      expect(second.id).toBe(first.id)
+      await orchestrator.closeSideThread('side-view:first')
+      expect(sessions[1]?.disposed).toBe(false)
+      await orchestrator.closeSideThread('side-view:second')
+      expect(sessions[1]?.disposed).toBe(true)
+      await orchestrator.startSideThread(parent.id, {}, 'side-view:replacement')
+      await orchestrator.closeSideThread('side-view:first')
+      await orchestrator.closeSideThread('side-view:second')
+      expect(sessions[2]?.disposed).toBe(false)
+      await orchestrator.closeSideThread('side-view:replacement')
+      expect(sessions[2]?.disposed).toBe(true)
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('does not count a disconnected provider generation as a view of its replacement', async () => {
+    const { orchestrator, sessions, store } = harness()
+    try {
+      const parent = await orchestrator.startThread('codex', process.cwd())
+      store.append(parent.id, userMessage('parent-user', 'Hello', 'main-turn'))
+      const first = await orchestrator.startSideThread(parent.id, {}, 'side-view:first')
+      sessions[1]!.emitDisconnected()
+      const replacement = await orchestrator.startSideThread(parent.id, {}, 'side-view:replacement')
+      expect(replacement.id).not.toBe(first.id)
+      await orchestrator.closeSideThread('side-view:replacement')
+      expect(sessions[2]?.disposed).toBe(true)
+      await orchestrator.closeSideThread('side-view:first')
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('re-attaches no Side chat after a full restart purged it', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-side-reclaim-restart-'))
+    const file = path.join(dir, 'harness.db')
+    try {
+      const seededStore = new Store(file)
+      const seeded = harness(undefined, seededStore)
+      const parent = await seeded.orchestrator.startThread('codex', '/repo')
+      seededStore.append(parent.id, userMessage('parent-user', 'Hello', 'main-turn'))
+      const view = 'side-view:before-restart'
+      const child = await seeded.orchestrator.startSideThread(parent.id, {}, view, {})
+      const lastSeq = seededStore.append(child.id, userMessage('side-user', 'Why?', 'side-turn'))
+      await seeded.orchestrator.disposeAll()
+      seededStore.close()
+
+      const store = new Store(file)
+      const { orchestrator, startedIn } = harness(undefined, store)
+      try {
+        // A tail read alone answers an empty page, but the thread.history route then
+        // marks the chat read, which throws for a chat without a row: the window's
+        // history read of a purged chat is rejected. Only the reclaim decides.
+        expect(await orchestrator.history(child.id, lastSeq)).toEqual([])
+        expect(() => orchestrator.markThreadRead(child.id)).toThrow('thread not found')
+        await expect(orchestrator.reclaimSideThread(parent.id, view, {})).rejects.toThrow(
+          'Side chat view not found',
+        )
+        expect(startedIn).toEqual([])
+        expect(store.thread(child.id)).toBeUndefined()
+      } finally {
+        await orchestrator.disposeAll()
+        store.close()
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('re-attaches a held view to a new connection without starting another chat', async () => {
+    const { orchestrator, sessions, startedIn, store } = harness()
+    try {
+      const parent = await orchestrator.startThread('codex', process.cwd())
+      store.append(parent.id, userMessage('parent-user', 'Hello', 'main-turn'))
+      const oldSocket = {}
+      const newSocket = {}
+      const view = 'side-view:held'
+      const child = await orchestrator.startSideThread(parent.id, {}, view, oldSocket)
+      vi.useFakeTimers()
+      orchestrator.disconnectSideChatViews(oldSocket)
+      await expect(orchestrator.reclaimSideThread('other-parent', view, newSocket)).rejects.toThrow(
+        'Side chat view not found',
+      )
+      expect((await orchestrator.reclaimSideThread(parent.id, view, newSocket)).id).toBe(child.id)
+      orchestrator.disconnectSideChatViews(oldSocket)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(sessions[1]?.disposed).toBe(false)
+
+      orchestrator.disconnectSideChatViews(newSocket)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(sessions[1]?.disposed).toBe(true)
+      // The thread.history route rejects a read of the closed chat, as for a purged one.
+      expect(() => orchestrator.markThreadRead(child.id)).toThrow('thread not found')
+      await expect(orchestrator.reclaimSideThread(parent.id, view, {})).rejects.toThrow(
+        'Side chat view not found',
+      )
+      expect(startedIn).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
   it('does not attach a Side chat whose startup crossed Stop all', async () => {
     const { orchestrator, sessions, startBarriers, startedIn, store } = harness()
     const parent = await orchestrator.startThread('codex', '/repo')
