@@ -806,8 +806,10 @@
   align-items: stretch;
   height: 26px;
   padding: 2px;
-  background: var(--composer-add-bg);
+  /* A track a part travels in: a darker fill with one faint hairline (Sable's .seg). */
+  background: var(--seg-track);
   border-radius: var(--r-md);
+  box-shadow: var(--press-well);
 }
 
 :is(.set-segmented__option, .settings .model-visibility__bulk-actions button) {

@@ -291,9 +291,11 @@ describe('settings viewport CSS', () => {
     )
   })
 
-  it('draws one segmented control: a 26px track on the soft fill, the chosen option raised', () => {
+  it('draws one segmented control: a 26px track that is a well, the chosen option raised', () => {
+    // The track was the soft fill; it is now Sable's track, a darker well with
+    // one faint hairline (--seg-track is the soft fill again on light paper).
     expect(systemCss).toMatch(
-      /:is\(\.set-segmented, \.settings \.model-visibility__bulk-actions\) \{[^}]*height: 26px;[^}]*padding: 2px;[^}]*background: var\(--composer-add-bg\);[^}]*border-radius: var\(--r-md\);/s,
+      /:is\(\.set-segmented, \.settings \.model-visibility__bulk-actions\) \{[^}]*height: 26px;[^}]*padding: 2px;[^}]*background: var\(--seg-track\);[^}]*border-radius: var\(--r-md\);[^}]*box-shadow: var\(--press-well\);/s,
     )
     expect(systemCss).toMatch(
       /:is\(\.set-segmented__option, \.settings \.model-visibility__bulk-actions button\) \{[^}]*padding: 0 9px;[^}]*border-radius: var\(--r-sm\);[^}]*color: var\(--text-3\);/s,

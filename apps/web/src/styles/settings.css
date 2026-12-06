@@ -25,8 +25,8 @@
   /* A text field is a well in the page's own colour, edged by a hairline. */
   --set-field: var(--bg);
   --set-field-edge: color-mix(in srgb, var(--text) 10%, transparent);
-  --set-raised: color-mix(in srgb, var(--text) 13%, transparent);
-  --set-raised-shadow: none;
+  --set-raised: color-mix(in srgb, var(--text) 9%, transparent);
+  --set-raised-shadow: var(--press-up);
   /* The rail's own tokens (app.css), so its rows read as the sidebar's. */
   --rail-text: #e8e8e8;
   --rail-raised: color-mix(in srgb, var(--surface-3) 80%, var(--bg-rail-tint));

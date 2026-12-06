@@ -8,18 +8,24 @@
   height: 22px;
   flex: none;
   padding: 0;
-  background: var(--surface-3);
-  border: 1px solid var(--line-strong);
+  /* Sable's switch: the track is a fill with one faint hairline and takes the
+     colour; the thumb is a flat disc with a short drop. The border only keeps
+     the thumb's travel where it was. */
+  background: var(--switch-track);
+  border: 1px solid transparent;
   border-radius: var(--r-pill);
+  box-shadow: var(--press-well);
   cursor: pointer;
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out);
+  transition: background-color var(--dur-hover) var(--ease-out);
+}
+
+.switch:hover:not(.is-on):not(:disabled) {
+  background: var(--switch-track-hover);
 }
 
 .switch.is-on {
   background: var(--light);
-  border-color: var(--light);
+  box-shadow: none;
   color: var(--on-light);
 }
 
@@ -36,14 +42,30 @@
   width: 16px;
   height: 16px;
   translate: 0 -50%;
-  background: var(--text-2);
+  background: var(--switch-thumb);
   border-radius: var(--r-circle);
+  box-shadow: var(--thumb-up);
+  transform-origin: left center;
   transition:
     transform var(--dur-fast) var(--ease-out),
-    background var(--dur-fast) var(--ease-out);
+    scale var(--dur-press) var(--ease-out),
+    background-color var(--dur-hover) var(--ease-out);
 }
 
 .switch.is-on .switch__thumb {
   background: var(--on-light);
+  box-shadow: none;
   transform: translateX(14px);
+  transform-origin: right center;
+}
+
+/* Held, the thumb reaches toward the side it is going to. */
+.switch:active:not(:disabled) .switch__thumb {
+  scale: 1.2 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch:active:not(:disabled) .switch__thumb {
+    scale: none;
+  }
 }

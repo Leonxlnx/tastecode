@@ -123,6 +123,14 @@
   --composer-blur: blur(22px) saturate(150%);
   --press-up: inset 0 0 0 1px rgb(255 255 255 / 6%);
   --press-down: inset 0 0 0 1px rgb(255 255 255 / 10%);
+  /* A track a part travels in (a switch, a segmented control) and the small
+     part that slides in it. */
+  --press-well: inset 0 0 0 1px rgb(255 255 255 / 5%);
+  --thumb-up: 0 1px 2px 0 rgb(0 0 0 / 35%);
+  --switch-track: rgb(255 255 255 / 12.5%);
+  --switch-track-hover: rgb(255 255 255 / 17%);
+  --switch-thumb: #d6d5d1;
+  --seg-track: rgb(0 0 0 / 26%);
   --key-up: 0 1px 2px 0 rgb(0 0 0 / 36%), 0 4px 10px -4px rgb(0 0 0 / 50%);
   --key-down: 0 1px 1px 0 rgb(0 0 0 / 40%);
   --composer-control-bg: var(--control-hover);
@@ -517,6 +525,12 @@
   --composer-pane-solid: #ffffff;
   --press-up: inset 0 0 0 1px rgb(24 24 27 / 7%);
   --press-down: inset 0 0 0 1px rgb(24 24 27 / 12%);
+  --press-well: none;
+  --thumb-up: 0 1px 2px 0 rgb(24 24 27 / 18%);
+  --switch-track: var(--chrome-recessed);
+  --switch-track-hover: var(--chrome-recessed);
+  --switch-thumb: var(--text-2);
+  --seg-track: var(--composer-add-bg);
   --key-up: 0 1px 2px 0 rgb(24 24 27 / 20%), 0 4px 10px -4px rgb(24 24 27 / 28%);
   --key-down: 0 1px 1px 0 rgb(24 24 27 / 24%);
   --composer-control-bg: var(--control-hover);
