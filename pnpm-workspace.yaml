@@ -1,0 +1,12 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+# Packages allowed to run install scripts. Keep this list short and deliberate.
+allowBuilds:
+  esbuild: true
+  # Downloads the Electron binary for this platform.
+  electron: true
+  # Builds the PTY native binding for this platform.
+  node-pty: true
+  # Only used by electron-builder's Squirrel target. Yolren ships NSIS on Windows.
+  electron-winstaller: false

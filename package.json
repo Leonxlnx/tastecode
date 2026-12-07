@@ -1,0 +1,24 @@
+{
+  "name": "yolren",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.14.0",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "dev": "node tools/dev.js",
+    "build": "pnpm --filter @yolren/web build && pnpm --filter @yolren/desktop build",
+    "start": "pnpm build && pnpm --filter @yolren/desktop start",
+    "dist": "pnpm build && pnpm --filter @yolren/desktop dist",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "oxlint . && prettier --check .",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "@types/node": "^26.1.1",
+    "oxlint": "^1.95.0",
+    "prettier": "^3.10.1",
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,0 +1,104 @@
+/*
+ * Text that changes beautifully (SwapText.tsx): letters lift out and rise in
+ * one after another, through a soft blur, while the width eases between the
+ * two words. One gentle curve for all of it, starting from rest.
+ */
+
+.nd-swap {
+  --nd-swap-ease: cubic-bezier(0.3, 0, 0, 1);
+  position: relative;
+  display: inline-block;
+  vertical-align: bottom;
+  white-space: pre;
+  transition: width 460ms var(--nd-swap-ease);
+}
+
+/* Labels that usually clip their overflow let the letters travel freely. */
+.nd-swap.nd-model__name,
+.nd-swap.nd-tray__label {
+  overflow: visible;
+}
+
+.nd-swap__measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.nd-swap__word {
+  display: inline-block;
+}
+
+/* The old word, laid over the new one while it leaves. */
+.nd-swap__word[data-out] {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.nd-swap__ch {
+  display: inline-block;
+  white-space: pre;
+}
+
+.nd-swap__word[data-dir] .nd-swap__ch {
+  animation: nd-swap-in-up 460ms var(--nd-swap-ease) both;
+  animation-delay: calc(var(--i) * 22ms);
+}
+
+.nd-swap__word[data-dir='-1'] .nd-swap__ch {
+  animation-name: nd-swap-in-down;
+}
+
+.nd-swap__word[data-out] .nd-swap__ch {
+  animation: nd-swap-out-up 360ms var(--nd-swap-ease) both;
+  animation-delay: calc(var(--i) * 22ms);
+}
+
+.nd-swap__word[data-out][data-dir='-1'] .nd-swap__ch {
+  animation-name: nd-swap-out-down;
+}
+
+@keyframes nd-swap-in-up {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+    translate: 0 70%;
+  }
+}
+
+@keyframes nd-swap-in-down {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+    translate: 0 -70%;
+  }
+}
+
+@keyframes nd-swap-out-up {
+  to {
+    opacity: 0;
+    filter: blur(4px);
+    translate: 0 -70%;
+  }
+}
+
+@keyframes nd-swap-out-down {
+  to {
+    opacity: 0;
+    filter: blur(4px);
+    translate: 0 70%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nd-swap {
+    transition: none;
+  }
+
+  .nd-swap__ch {
+    animation: none !important;
+  }
+}

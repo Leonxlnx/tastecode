@@ -1,0 +1,10 @@
+node_modules/
+dist/
+release/
+packages/mac-glass/build/
+.vite/
+*.tsbuildinfo
+*.log
+
+# macOS
+.DS_Store

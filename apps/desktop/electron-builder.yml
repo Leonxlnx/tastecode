@@ -1,0 +1,22 @@
+appId: com.yolren.app
+productName: Yolren
+directories:
+  output: release
+files:
+  - dist/**
+  - '!dist/**/*.map'
+# Native code can't load from inside the asar archive.
+asarUnpack:
+  - '**/*.node'
+  - '**/node-pty/**/spawn-helper'
+  # Windows: node-pty's own ConPTY (conpty.dll, OpenConsole.exe), if it's asked for.
+  - '**/node-pty/**/conpty/**'
+  - 'dist/sim-input'
+mac:
+  category: public.app-category.developer-tools
+  target: dmg
+win:
+  target: nsis
+linux:
+  category: Development
+  target: AppImage

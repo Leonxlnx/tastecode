@@ -1,0 +1,3 @@
+# Every text file is LF, on Windows too (prettier checks for it; Git for Windows checks out
+# CRLF by default otherwise).
+* text=auto eol=lf

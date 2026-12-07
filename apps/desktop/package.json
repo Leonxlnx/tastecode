@@ -1,0 +1,29 @@
+{
+  "name": "@yolren/desktop",
+  "productName": "Yolren",
+  "version": "0.1.0",
+  "description": "Yolren, a desktop app for coding agents",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "node scripts/build.js",
+    "dev": "node scripts/dev.js",
+    "start": "electron .",
+    "dist": "electron-builder",
+    "dist:dir": "electron-builder --dir",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@yolren/mac-glass": "workspace:*",
+    "node-pty": "1.2.0-beta.18"
+  },
+  "devDependencies": {
+    "@types/node": "^26.1.1",
+    "@yolren/contracts": "workspace:*",
+    "electron": "^43.8.13",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3"
+  }
+}
