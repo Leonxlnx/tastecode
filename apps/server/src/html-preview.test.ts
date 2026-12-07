@@ -3,7 +3,12 @@ import { createServer, request, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { checkHtmlPreviewFile, HtmlPreviewError, HtmlPreviewFiles } from './html-preview.js'
+import {
+  checkHtmlPreviewFile,
+  HtmlPreviewError,
+  HtmlPreviewFiles,
+  withPreviewScript,
+} from './html-preview.js'
 
 let folder: string
 let server: Server | undefined
@@ -62,13 +67,13 @@ describe('HTML previews', () => {
 
     const first = await get(origin + route)
     expect(first.status).toBe(200)
-    expect(first.body).toBe('<p>one</p>')
+    expect(first.body).toBe(withPreviewScript('<p>one</p>'))
     expect(first.headers['content-type']).toBe('text/html; charset=utf-8')
     expect(first.headers['content-security-policy']).toMatch(/^sandbox allow-scripts/)
     expect(first.headers['content-security-policy']).not.toContain('allow-same-origin')
 
     await writeFile(page, '<p>two</p>')
-    expect((await get(origin + route)).body).toBe('<p>two</p>')
+    expect((await get(origin + route)).body).toBe(withPreviewScript('<p>two</p>'))
   })
 
   it('serves nothing for an unknown token, another method or another route', async () => {
@@ -91,5 +96,17 @@ describe('HTML previews', () => {
       HtmlPreviewError,
     )
     await expect(checkHtmlPreviewFile(folder)).rejects.toBeInstanceOf(HtmlPreviewError)
+  })
+
+  it('puts the srcdoc fix before any script of the page', () => {
+    const page = '<!doctype html>\n<html><head lang="da"><script>run()</script></head></html>'
+    const served = withPreviewScript(page)
+    expect(served.indexOf('data-tastecode-preview')).toBeGreaterThan(served.indexOf('<head lang'))
+    expect(served.indexOf('data-tastecode-preview')).toBeLessThan(served.indexOf('run()'))
+    expect(withPreviewScript('<!DOCTYPE html><p>x</p>')).toMatch(
+      /^<!DOCTYPE html><script data-tastecode-preview>/,
+    )
+    expect(withPreviewScript('<p>x</p>')).toMatch(/^<script data-tastecode-preview>/)
+    expect(served).toContain('<base href="about:srcdoc"')
   })
 })

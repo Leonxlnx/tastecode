@@ -16,6 +16,50 @@ const HTML_EXTENSIONS = new Set(['.html', '.htm'])
 const SANDBOX_POLICY =
   'sandbox allow-scripts allow-forms allow-modals allow-popups allow-pointer-lock allow-downloads'
 
+/**
+ * Pages often draw their mocked screen in an `<iframe srcdoc>`. A relative URL
+ * there resolves against the page's own URL, not `about:srcdoc`, so a `#/route`
+ * link or `history.replaceState('#/route')` inside the screen loaded the whole
+ * page, controls and all, into its own frame. Giving each srcdoc document
+ * `<base href="about:srcdoc">` keeps those navigations inside the screen, the
+ * way the author meant them. It runs before the page's scripts and follows
+ * srcdoc the page sets later, such as when it switches iterations.
+ */
+const SRCDOC_BASE_SCRIPT = `<script data-tastecode-preview>(() => {
+  const mark = 'data-tastecode-srcdoc'
+  const base = '<base href="about:srcdoc" ' + mark + '>'
+  const fix = (frame) => {
+    const html = frame.getAttribute('srcdoc')
+    if (html === null || html.includes(mark) || /<base[\\s>]/i.test(html)) return
+    const head = /<head(?:\\s[^>]*)?>/i.exec(html)
+    const at = head ? head.index + head[0].length : 0
+    frame.setAttribute('srcdoc', html.slice(0, at) + base + html.slice(at))
+  }
+  const scan = (node) => {
+    if (node.nodeType !== 1) return
+    if (node.tagName === 'IFRAME') fix(node)
+    node.querySelectorAll('iframe[srcdoc]').forEach(fix)
+  }
+  new MutationObserver((records) => {
+    for (const record of records) {
+      if (record.type === 'attributes') fix(record.target)
+      else record.addedNodes.forEach(scan)
+    }
+  }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['srcdoc'] })
+})()</script>`
+
+/** The page with the srcdoc fix placed before anything else can run. */
+export function withPreviewScript(html: string): string {
+  const head = /<head(?:\s[^>]*)?>/i.exec(html)
+  if (head) {
+    const at = head.index + head[0].length
+    return html.slice(0, at) + SRCDOC_BASE_SCRIPT + html.slice(at)
+  }
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(html)
+  const at = doctype ? doctype[0].length : 0
+  return html.slice(0, at) + SRCDOC_BASE_SCRIPT + html.slice(at)
+}
+
 /** Why a path cannot be shown, worded for the agent that asked. */
 export class HtmlPreviewError extends Error {}
 
@@ -80,7 +124,7 @@ export class HtmlPreviewFiles {
     let body: Buffer
     try {
       await checkHtmlPreviewFile(file)
-      body = await readFile(file)
+      body = Buffer.from(withPreviewScript(await readFile(file, 'utf8')), 'utf8')
     } catch (error) {
       const message =
         error instanceof HtmlPreviewError ? error.message : 'The page could not be read.'
