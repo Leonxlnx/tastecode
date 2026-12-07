@@ -1,4 +1,7 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   AgentToolError,
@@ -88,7 +91,7 @@ describe('agent tools MCP endpoint', () => {
     expect(json.result.protocolVersion).toBe('2025-11-25')
   })
 
-  it('answers ping and lists the four tools as JSON', async () => {
+  it('answers ping and lists the agent tools as JSON', async () => {
     const { rpc } = await open()
     expect((await rpc('ping')).json).toEqual({ jsonrpc: '2.0', id: 1, result: {} })
     const listed = await rpc('tools/list')
@@ -98,7 +101,38 @@ describe('agent tools MCP endpoint', () => {
       'start_agent',
       'wait_for_agents',
       'stop_agent',
+      'show_html',
     ])
+  })
+
+  it('shows an HTML file that exists and refuses anything else', async () => {
+    const folder = await mkdtemp(path.join(tmpdir(), 'tastecode-show-html-'))
+    try {
+      const page = path.join(folder, 'iterations.html')
+      await writeFile(page, '<!doctype html><title>Iterations</title>')
+      const { rpc, broker } = await open()
+      const shown = await rpc('tools/call', {
+        name: 'show_html',
+        arguments: { path: page, title: 'Five directions' },
+      })
+      expect(shown.json.result.isError).toBeUndefined()
+      expect(shown.json.result.content[0].text).toMatch(/Shown in the chat/)
+
+      const refuse = async (args: unknown) =>
+        (await rpc('tools/call', { name: 'show_html', arguments: args })).json.result
+      expect(await refuse({ path: path.join(folder, 'missing.html') })).toMatchObject({
+        isError: true,
+      })
+      expect(await refuse({ path: 'relative/page.html' })).toMatchObject({ isError: true })
+      await writeFile(path.join(folder, 'notes.txt'), 'secret')
+      expect(await refuse({ path: path.join(folder, 'notes.txt') })).toMatchObject({
+        isError: true,
+      })
+      expect(await refuse({})).toMatchObject({ isError: true })
+      expect(broker.start).not.toHaveBeenCalled()
+    } finally {
+      await rm(folder, { recursive: true, force: true })
+    }
   })
 
   it('routes tool calls to the broker with the calling chat', async () => {
