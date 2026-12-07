@@ -2176,6 +2176,15 @@ export const methods = {
     params: z.object({ threadId: z.string().min(1), path: z.string().min(1).max(4096) }),
     result: z.object({ mimeType: z.string(), data: z.string() }),
   },
+  /**
+   * Where an HTML page an agent showed in a chat with `show_html` loads from:
+   * a URL on the local server, for a sandboxed frame. Only a path one of the
+   * chat's own `show_html` calls names is served, and only as that one file.
+   */
+  'htmlPreview.open': {
+    params: z.object({ threadId: z.string().min(1), path: z.string().min(1).max(4096) }),
+    result: z.object({ url: z.string() }),
+  },
   'thread.rename': {
     params: z.object({ threadId: z.string(), title: z.string() }),
     result: z.object({}),
