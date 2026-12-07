@@ -1,4 +1,4 @@
-import type { Item } from '@harness/contracts'
+import { isHtmlPreviewItem, type Item } from '@harness/contracts'
 import type { TurnTiming } from '../thread-state.js'
 
 export type { TurnTiming } from '../thread-state.js'
@@ -535,7 +535,8 @@ export function isStackedActivity(item: Item): boolean {
   return (
     item.type === 'command' ||
     item.type === 'file_change' ||
-    item.type === 'tool_call' ||
+    // A page the agent showed is part of its answer, not work to fold away.
+    (item.type === 'tool_call' && !isHtmlPreviewItem(item)) ||
     item.type === 'plan'
   )
 }
