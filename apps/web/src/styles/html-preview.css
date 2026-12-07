@@ -1,0 +1,254 @@
+/* A page an agent showed with show_html: its designed viewport, scaled down to
+   the transcript's width, with a full-size view on top of the app. */
+
+.html-preview {
+  margin: 4px 0 6px;
+  width: 100%;
+}
+
+.html-preview__stage {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  background: var(--chrome-recessed);
+  border: 1px solid var(--chrome-border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--chrome-inset-shadow);
+  /* The frame is positioned by the card; the page's own scroll stays inside it. */
+  contain: layout paint;
+}
+
+.html-preview__frame {
+  position: absolute;
+  inset: 0 auto auto 0;
+  display: block;
+  border: 0;
+  background: #fff;
+  transform-origin: 0 0;
+}
+
+.html-preview__stage[data-state='loading'] .html-preview__frame {
+  visibility: hidden;
+}
+
+.html-preview__message {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 6px;
+  padding: 16px;
+  color: var(--text-3);
+  font-size: var(--t-sm);
+  text-align: center;
+}
+
+.html-preview__message--loading {
+  pointer-events: none;
+}
+
+.html-preview__path {
+  max-width: 100%;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--t-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.html-preview__tools {
+  position: absolute;
+  z-index: 1;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  background: rgb(17 17 18 / 82%);
+  border: 1px solid rgb(255 255 255 / 10%);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-flyout);
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+/* Always findable without a pointer: keyboard focus and touch show the tools too. */
+.html-preview__stage:hover .html-preview__tools,
+.html-preview__tools:focus-within {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .html-preview__tools {
+    opacity: 1;
+  }
+}
+
+.html-preview__tool {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-sm);
+  color: rgb(244 244 245 / 72%);
+  cursor: pointer;
+  transition:
+    background var(--dur-hover) var(--ease-out),
+    color var(--dur-hover) var(--ease-out);
+}
+
+.html-preview__tool:hover {
+  background: rgb(255 255 255 / 10%);
+  color: rgb(250 250 250 / 96%);
+}
+
+.html-preview__tool:focus-visible,
+.html-preview-dialog :is(button, a):focus-visible {
+  outline: 2px solid rgb(255 255 255 / 88%);
+  outline-offset: 1px;
+}
+
+.html-preview__caption {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 6px;
+  color: var(--text-3);
+  font-size: var(--t-xs);
+}
+
+.html-preview__title {
+  overflow: hidden;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.html-preview__file {
+  overflow: hidden;
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.html-preview-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgb(7 7 8 / 86%);
+}
+
+.html-preview-dialog__close {
+  position: absolute;
+  z-index: 2;
+  top: 14px;
+  right: 14px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  background: rgb(17 17 18 / 88%);
+  border: 1px solid rgb(255 255 255 / 12%);
+  border-radius: var(--r-circle);
+  color: rgb(244 244 245 / 80%);
+  cursor: pointer;
+  transition: color var(--dur-hover) var(--ease-out);
+}
+
+.html-preview-dialog__close:hover {
+  color: rgb(250 250 250);
+}
+
+.html-preview-dialog__viewport {
+  position: absolute;
+  inset: 56px 56px 76px;
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid rgb(255 255 255 / 10%);
+  border-radius: var(--r-lg);
+  box-shadow: 0 24px 72px rgb(0 0 0 / 46%);
+}
+
+.html-preview-dialog__frame {
+  display: block;
+  border: 0;
+  transform-origin: 0 0;
+}
+
+.html-preview-dialog__bar {
+  position: absolute;
+  bottom: 22px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100% - 32px);
+  height: 40px;
+  padding: 3px 3px 3px 14px;
+  background: rgb(17 17 18 / 92%);
+  border: 1px solid rgb(255 255 255 / 10%);
+  border-radius: var(--r-lg);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 30%);
+  color: rgb(244 244 245 / 76%);
+  font-size: var(--t-sm);
+  transform: translateX(-50%);
+}
+
+.html-preview-dialog__name {
+  min-width: 0;
+  margin-right: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.html-preview-dialog__bar :is(button, a) {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 4px;
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-xl);
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background var(--dur-hover) var(--ease-out);
+}
+
+.html-preview-dialog__bar :is(button, a):hover:not(:disabled) {
+  background: rgb(255 255 255 / 9%);
+}
+
+.html-preview-dialog__bar button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.html-preview-dialog__zoom {
+  min-width: 52px;
+}
+
+@media (max-width: 640px) {
+  .html-preview-dialog__viewport {
+    inset: 56px 8px 72px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .html-preview__tools,
+  .html-preview__tool,
+  .html-preview-dialog__close,
+  .html-preview-dialog__bar :is(button, a) {
+    transition: none;
+  }
+}

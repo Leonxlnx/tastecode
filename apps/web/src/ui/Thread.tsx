@@ -25,7 +25,15 @@ import {
   type VirtualizerOptions,
   type Virtualizer,
 } from '@tanstack/react-virtual'
-import type { ApprovalDecision, Item, ProviderNotice } from '@harness/contracts'
+import {
+  htmlPreviewCall,
+  isHtmlPreviewItem,
+  HTML_PREVIEW_DEFAULT_HEIGHT,
+  HTML_PREVIEW_DEFAULT_WIDTH,
+  type ApprovalDecision,
+  type Item,
+  type ProviderNotice,
+} from '@harness/contracts'
 import { agentMark, providerDisplayName, providerMark } from '../provider-presentation.js'
 import { AccountLabelContext, type AccountLabel } from '../provider-accounts-state.js'
 import { ModelNameContext, type ModelName } from '../model-name.js'
@@ -116,6 +124,7 @@ import { nearOlderHistoryEdge, prependedRowCount } from './older-history.js'
 import { shiftPendingScrollIndex } from './pending-scroll.js'
 import { ChatImageContext } from './MarkdownImage.js'
 import { resolveChatImage } from './chat-image-source.js'
+import { HtmlPreviewContext, htmlPreviewSource } from './html-preview-source.js'
 import { useOlderHistory } from './use-older-history.js'
 import { UserInput } from '../design-agent/UserInput.js'
 import type { Checkpoint } from './RollbackDialog.js'
@@ -134,6 +143,7 @@ import {
 import { enteringThreadItems } from '../thread-entry.js'
 import '../styles/thread.css'
 
+const HtmlPreviewCard = lazy(() => import('./HtmlPreview.js'))
 const ThreadSearch = lazy(() =>
   import('./ThreadSearch.js').then((module) => ({ default: module.ThreadSearch })),
 )
@@ -207,6 +217,10 @@ export const Thread = memo(function Thread(props: ThreadProps) {
       transport && threadId
         ? (source: string) => resolveChatImage(transport, threadId, source)
         : undefined,
+    [transport, threadId],
+  )
+  const htmlPreviews = useMemo(
+    () => (transport && threadId ? htmlPreviewSource(transport, threadId) : undefined),
     [transport, threadId],
   )
   const activeActivityIndices = useMemo(
@@ -1407,6 +1421,7 @@ export const Thread = memo(function Thread(props: ThreadProps) {
       findWork={finding && findWork?.threadId === props.threadId ? findWork : undefined}
       measureRow={measureRow}
       chatImages={chatImages}
+      htmlPreviews={htmlPreviews}
       projectPath={props.projectPath}
     >
       <div className="thread-shell">
@@ -1638,23 +1653,27 @@ function ThreadContexts({
   findWork,
   measureRow,
   chatImages,
+  htmlPreviews,
   projectPath,
   children,
 }: {
   findWork: FindWorkMatch | undefined
   measureRow: ContextType<typeof RowMeasureContext>
   chatImages: ContextType<typeof ChatImageContext>
+  htmlPreviews: ContextType<typeof HtmlPreviewContext>
   projectPath: string | undefined
   children: ReactNode
 }) {
   return (
-    <ChatImageContext.Provider value={chatImages}>
-      <ProjectRootContext.Provider value={projectPath}>
-        <RowMeasureContext.Provider value={measureRow}>
-          <FindWorkContext.Provider value={findWork}>{children}</FindWorkContext.Provider>
-        </RowMeasureContext.Provider>
-      </ProjectRootContext.Provider>
-    </ChatImageContext.Provider>
+    <HtmlPreviewContext.Provider value={htmlPreviews}>
+      <ChatImageContext.Provider value={chatImages}>
+        <ProjectRootContext.Provider value={projectPath}>
+          <RowMeasureContext.Provider value={measureRow}>
+            <FindWorkContext.Provider value={findWork}>{children}</FindWorkContext.Provider>
+          </RowMeasureContext.Provider>
+        </ProjectRootContext.Provider>
+      </ChatImageContext.Provider>
+    </HtmlPreviewContext.Provider>
   )
 }
 
@@ -2169,6 +2188,10 @@ function nextItemWithARow(
 const DEFAULT_ROW_ESTIMATE = 72
 /** A collapsed one-line work summary: its 30px line, 8px margin and the row gap. */
 const COLLAPSED_ACTIVITY_ESTIMATE = 46
+/** A page preview at a typical transcript width (about 720px) plus its caption. */
+const HTML_PREVIEW_ESTIMATE = Math.round(
+  (720 * HTML_PREVIEW_DEFAULT_HEIGHT) / HTML_PREVIEW_DEFAULT_WIDTH + 36,
+)
 
 /** Whether this row belongs to a work disclosure that another row renders. */
 function isCompactedActivity(
@@ -2229,6 +2252,7 @@ export function estimateThreadRowSize(
     return activityGroup?.firstIndex === index ? COLLAPSED_ACTIVITY_ESTIMATE : 0
   }
   if (isActivity(item)) return COLLAPSED_ACTIVITY_ESTIMATE
+  if (isHtmlPreviewItem(item)) return HTML_PREVIEW_ESTIMATE
   return DEFAULT_ROW_ESTIMATE
 }
 
@@ -2352,7 +2376,12 @@ function useSettledTurnId(running: boolean, activeTurnId: string | undefined): s
 }
 
 function isActivity(item: Item): boolean {
-  return item.type !== 'message' && item.type !== 'error' && item.type !== 'notice'
+  return (
+    item.type !== 'message' &&
+    item.type !== 'error' &&
+    item.type !== 'notice' &&
+    !isHtmlPreviewItem(item)
+  )
 }
 
 const Row = memo(function Row({
@@ -2523,8 +2552,35 @@ const Row = memo(function Row({
 
   if (item.type === 'notice') return <NoticeRow item={item} />
 
+  if (isHtmlPreviewItem(item)) {
+    const call = htmlPreviewCall(item)
+    if (call) {
+      return (
+        <Suspense fallback={<HtmlPreviewPlaceholder width={call.width} height={call.height} />}>
+          <HtmlPreviewCard
+            call={call}
+            status={item.status}
+            failure={item.status === 'failed' ? parseToolCall(item.text).output : undefined}
+          />
+        </Suspense>
+      )
+    }
+  }
+
   return <ActivityRow item={item} live={live} />
 })
+
+/** Holds the preview's height while its module loads, so the transcript does not jump. */
+function HtmlPreviewPlaceholder({ width, height }: { width: number; height: number }) {
+  return (
+    <div
+      className="html-preview-placeholder"
+      style={{ aspectRatio: `${width} / ${height}` }}
+      role="status"
+      aria-label="Loading preview"
+    />
+  )
+}
 
 /** Where the chat moved to another provider; the turns after it ran there. */
 function NoticeRow({ item }: { item: Item }) {

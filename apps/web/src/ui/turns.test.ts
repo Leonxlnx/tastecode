@@ -773,3 +773,26 @@ describe('pending steer', () => {
     expect(pendingSteerIndex([], 0)).toBeUndefined()
   })
 })
+
+describe('HTML previews in a turn', () => {
+  it('keep a shown page out of the folded work so it stays in view', () => {
+    const items: Item[] = [
+      { ...item('prompt', 't1'), role: 'user', text: 'Five iterations' },
+      { ...item('write', 't1'), type: 'file_change', path: '/tmp/i.html', createdAt: 1 },
+      {
+        ...item('show', 't1'),
+        type: 'tool_call',
+        text: 'mcp__tastecode__show_html\n{"path":"/tmp/i.html"}\nShown in the chat.',
+        createdAt: 2,
+      },
+      { ...item('check', 't1'), type: 'command', command: 'ls', createdAt: 3 },
+      { ...item('answer', 't1'), role: 'assistant', text: 'Five directions.', createdAt: 4 },
+    ]
+
+    const presentation = presentationsOf(items).get('t1')
+    expect(presentation?.finalAnswerIndex).toBe(4)
+    expect(presentation?.activityGroups).toHaveLength(1)
+    expect(presentation?.activityGroups[0]?.items).toEqual([items[1], items[3]])
+    expect(presentation?.activityGroups[0]?.items).not.toContain(items[2])
+  })
+})

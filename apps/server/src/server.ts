@@ -7,6 +7,7 @@ import { WebSocketServer } from 'ws'
 import {
   DEFAULT_ACCOUNT_ID,
   ErrorCode,
+  htmlPreviewCall,
   methods,
   PROTOCOL_VERSION,
   type MethodName,
@@ -16,6 +17,7 @@ import {
   type ThreadSettings,
 } from '@harness/contracts'
 import { applyDesktopPath } from '@harness/proc/desktop-path'
+import { checkHtmlPreviewFile, HtmlPreviewFiles } from './html-preview.js'
 import { cliProbe, invalidateCliProbes } from './cli-probe.js'
 import {
   restoreProviderExecutablePaths,
@@ -261,7 +263,9 @@ export function startServer(
     allowedOrigin: (origin) => allowedOrigin(origin, options.accessToken, rendererOrigin),
   })
   const simulatorMcp = new SimulatorMcpServer(simulator, () => `http://${host}:${boundPort()}`)
+  const htmlPreviews = new HtmlPreviewFiles()
   handleHttpRequest = async (req, res) => {
+    if (await htmlPreviews.handleHttp(req, res)) return
     if (await simulatorMcp.handleHttp(req, res)) return
     if (await simulatorProxy.handleHttp(req, res)) return
     res.writeHead(404, { 'content-type': 'text/plain' }).end('Not Found')
@@ -1713,6 +1717,22 @@ export function startServer(
         })
         if (!named) throw new Error('This chat has no such image.')
         return readAttachmentImage(p.path)
+      }
+
+      case 'htmlPreview.open': {
+        const p = parseParams(method, params)
+        // Only a page this chat's own show_html calls named; never any file by name.
+        await loadProviderHistoryForRead(p.threadId)
+        const history = await orchestrator.history(p.threadId)
+        const named = history.some(
+          ({ event }) =>
+            event.type === 'item.completed' && htmlPreviewCall(event.item)?.path === p.path,
+        )
+        if (!named) throw new Error('This chat has not shown that page.')
+        await checkHtmlPreviewFile(p.path)
+        // The renderer's CSP names the loopback origin, not a wildcard bind.
+        const previewHost = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host
+        return { url: `http://${previewHost}:${boundPort()}${htmlPreviews.open(p.path)}` }
       }
 
       case 'thread.rename': {

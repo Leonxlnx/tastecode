@@ -3,6 +3,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { z } from 'zod'
 import type { BrowserAnswer, BrowserRequest } from './browser-commands.js'
 import { BrowserCommandError } from './browser-commands.js'
+import { HTML_PREVIEW_TOOL } from '@harness/contracts'
+import { checkHtmlPreviewFile, HtmlPreviewError } from './html-preview.js'
 import { SUBAGENT_LIMITS } from './subagent-limits.js'
 
 /**
@@ -134,9 +136,46 @@ const TOOLS = [
     },
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
   },
+  {
+    name: HTML_PREVIEW_TOOL,
+    description: [
+      'Show a standalone HTML file inside this chat, as an interactive, scaled-down frame the user can click through and open full size.',
+      'Use it whenever you build design iterations, mockups, prototypes or any visual you want the user to judge in the thread instead of in their real app: write one self-contained .html file (CSS and JS inline, no local asset files) in a scratch folder, then call this once with its absolute path.',
+      'The page runs sandboxed with scripts allowed and no access to the app. Call it again after editing the file to show the new version. Then describe the result briefly in your reply; do not paste the HTML.',
+    ].join(' '),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Absolute path of the .html file.' },
+        title: { type: 'string', description: 'A short label shown above the preview.' },
+        width: {
+          type: 'integer',
+          minimum: 320,
+          maximum: 3840,
+          description: 'The viewport width the page is designed for, in CSS pixels. Default 1440.',
+        },
+        height: {
+          type: 'integer',
+          minimum: 240,
+          maximum: 2400,
+          description: 'The viewport height, in CSS pixels. Default 900.',
+        },
+      },
+      required: ['path'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
 ] as const
 
 type ToolName = (typeof TOOLS)[number]['name']
+
+export const ShowHtmlArgsSchema = z.object({
+  path: z.string().trim().min(1).max(4096),
+  title: z.string().trim().max(120).optional(),
+  width: z.number().int().min(320).max(3840).optional(),
+  height: z.number().int().min(240).max(2400).optional(),
+})
 
 const BROWSER_FRAME =
   "It drives this chat's own browser tab in TasteCode, which the user sees: http and https pages only (local dev servers included), never password or payment fields, no downloads or permission prompts. Each call has 30 s."
@@ -456,7 +495,7 @@ export class AgentToolsEndpoint {
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: 'tastecode-agents', version: '1.0.0' },
           instructions:
-            'Start sub-agents on other providers or models, wait for their results, or stop them.',
+            'Start sub-agents on other providers or models, wait for their results, or stop them. Show a standalone HTML file inside the chat with show_html.',
         })
       }
       case 'ping':
@@ -485,6 +524,7 @@ export class AgentToolsEndpoint {
     const tool = TOOLS.find((entry) => entry.name === name)
     if (!tool) return toolError(`Unknown tool: ${String(name)}`)
     if (caller === 'unbound') return toolError('This chat is still starting. Try again shortly.')
+    if (tool.name === HTML_PREVIEW_TOOL) return showHtml(input)
     try {
       const result = await this.#run(tool.name, caller, input, signal)
       return { content: [{ type: 'text', text: JSON.stringify(result) }] }
@@ -499,7 +539,12 @@ export class AgentToolsEndpoint {
     }
   }
 
-  #run(name: ToolName, caller: AgentToolsCaller, input: unknown, signal: AbortSignal) {
+  #run(
+    name: Exclude<ToolName, typeof HTML_PREVIEW_TOOL>,
+    caller: AgentToolsCaller,
+    input: unknown,
+    signal: AbortSignal,
+  ) {
     switch (name) {
       case 'list_agent_models':
         return this.#broker.listModels(caller)
@@ -537,6 +582,33 @@ export class AgentToolsEndpoint {
 
   #send(response: ServerResponse, value: unknown): void {
     response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(value))
+  }
+}
+
+/**
+ * The transcript draws the page from the call itself, so the tool only checks
+ * the file is there and tells the agent it is shown.
+ */
+async function showHtml(input: unknown): Promise<ToolResult> {
+  const parsed = ShowHtmlArgsSchema.safeParse(input)
+  if (!parsed.success) {
+    return toolError(
+      `Invalid arguments: ${parsed.error.issues.map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`).join('; ')}`,
+    )
+  }
+  try {
+    await checkHtmlPreviewFile(parsed.data.path)
+  } catch (error) {
+    if (error instanceof HtmlPreviewError) return toolError(error.message)
+    return toolError('The page could not be checked. Try again.')
+  }
+  return {
+    content: [
+      {
+        type: 'text',
+        text: 'Shown in the chat as an interactive preview. The user can open it full size. Describe what it shows in your reply; do not repeat the HTML.',
+      },
+    ],
   }
 }
 

@@ -2005,3 +2005,12 @@ button.thread__older:hover {
 .stat--del {
   color: var(--error);
 }
+
+/* Holds a page preview's height while its module loads (html-preview.css styles the card). */
+.html-preview-placeholder {
+  width: 100%;
+  margin: 4px 0 30px;
+  background: var(--chrome-recessed);
+  border: 1px solid var(--chrome-border);
+  border-radius: var(--r-lg);
+}
