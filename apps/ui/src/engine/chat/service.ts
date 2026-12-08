@@ -616,7 +616,7 @@ export function createChatService(deps: {
     return roster.defaults()?.source ?? id
   }
 
-  /** The model and effort to send: a setup's own, where they're the chosen source's. */
+  /** The model, effort and tier to send: a setup's own, where they're the chosen source's. */
   function choice(setup: ChatSetup, source: SourceId) {
     const models = sourceOf(source)?.models ?? []
     const model = models.find((one) => one.id === setup.model)
@@ -624,7 +624,13 @@ export function createChatService(deps: {
     // known yet is sent as named.
     const named = models.length > 0 && !model ? '' : setup.model
     const effort = model && !model.reasoningEfforts.includes(setup.effort) ? '' : setup.effort
-    return { ...(named ? { model: named } : {}), ...(effort ? { effort } : {}) }
+    // A tier only where the model declares it.
+    const tier = model?.serviceTiers.some((one) => one.id === setup.tier) ? setup.tier : ''
+    return {
+      ...(named ? { model: named } : {}),
+      ...(effort ? { effort } : {}),
+      ...(tier ? { serviceTier: tier } : {}),
+    }
   }
 
   /** Makes the chat on the server: its folder first, then the chat itself. */
