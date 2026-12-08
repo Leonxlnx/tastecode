@@ -69,6 +69,7 @@ import {
 } from './chats'
 import { play, snapshot, stillCopy, type Snapshot } from './flip'
 import { host } from './host'
+import { onMenuCommand } from './desktopMenu'
 import { IconMenu } from './IconMenu'
 import {
   ActivityIcon,
@@ -91,6 +92,7 @@ import { ChevronIcon, DotsIcon, FolderIcon, ProjectIcon, SortIcon } from './page
 import { SwapText } from './pages/SwapText'
 import { NO_FOLDER } from './places'
 import { colorClass } from './projectLook'
+import { PRODUCT_NAME } from './product'
 
 const ORGANIZE: (Choice & { id: Organize })[] = [
   { id: 'project', label: 'Projects', detail: 'Each project’s chats', icon: <FolderIcon /> },
@@ -113,8 +115,9 @@ const SAID: Record<ChatStatus, string> = {
   ready: 'New',
 }
 
-/** The example chats are a plain browser's, where there's no host to list real ones. */
-const EXAMPLES = !host.available
+/** The example chats are the designer's demo's (a plain browser with no host and no server):
+    never next to real ones. */
+const EXAMPLES = host.demo
 
 /** One row's step: its 28px and the 2px gap above it. */
 const STEP = 30
@@ -307,6 +310,15 @@ export function ChatList({
     moving(place)
     setChats(({ chats, pinned }) => ({ chats, pinned: pinned.filter((one) => one !== id) }))
   }
+
+  // The desktop menu's Pin or Unpin Chat: the chat that's up (desktopMenu.ts).
+  useEffect(() =>
+    onMenuCommand((command) => {
+      if (command !== 'toggleSessionPin' || !selected) return
+      if (pinned.includes(selected)) unpin(selected)
+      else pin(selected)
+    }),
+  )
 
   const reorganize = (next: Organize) => {
     if (next === view.organize) return
@@ -985,7 +997,7 @@ export function ChatList({
                   label: 'Delete chat…',
                   icon: <TrashIcon />,
                   confirm: discard.confirm ?? {
-                    detail: 'Its messages go from Yolren. The files it changed stay as they are.',
+                    detail: `Its messages go from ${PRODUCT_NAME}. The files it changed stay as they are.`,
                     verb: 'Delete',
                   },
                   onSelect: () => {

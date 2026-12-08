@@ -31,8 +31,8 @@ export type Workspace = {
 
 const firstOpened = loadOpened()
 // With no folder opened yet, the app starts on No folder (a chat can be sent at once);
-// a plain browser starts on an example.
-const start = firstOpened[0] ?? (host.available ? NO_FOLDER : EXAMPLE_PROJECTS[0]!)
+// the designer's demo (a plain browser with no server) starts on an example.
+const start = firstOpened[0] ?? (host.demo ? EXAMPLE_PROJECTS[0]! : NO_FOLDER)
 let state: Workspace = { opened: firstOpened, project: start.id, branch: start.main }
 const listeners = new Set<() => void>()
 
@@ -48,9 +48,9 @@ const subscribe = (listener: () => void) => {
 
 export const useWorkspace = () => useSyncExternalStore(subscribe, () => state)
 
-/** Every project: the folders you've opened (and in a plain browser, the examples). */
+/** Every project: the folders you've opened (and in the designer's demo, the examples). */
 export const allProjects = (opened: Project[]) =>
-  host.available ? opened : [...opened, ...EXAMPLE_PROJECTS]
+  host.demo ? [...opened, ...EXAMPLE_PROJECTS] : opened
 
 /** The project you're on (No folder is one too, though it isn't in the list). */
 export const projectOf = (workspace: Workspace) => {

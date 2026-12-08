@@ -1,53 +1,61 @@
 /**
- * What TasteCode's server knows about an agent beyond the desktop host's two: its models,
- * the permission modes it can run in, what it can do, and how it's installed and signed in.
- * Every field is optional, so the desktop host's own agents (which say none of it) still fit.
+ * What an agent carries beyond the two-agent host's fields, for a backend that runs many
+ * agents (TasteCode's server through the window's engine). Every field is optional: absent,
+ * the window behaves as it did with the host that knew only Claude Code and Codex.
  */
 import type { ChatMode } from './index'
 
-/** One of an agent's models, as the agent names it. */
+/** One of an agent's models, as the agent itself reports it. */
 export type AgentModel = {
+  /** The agent's own id for the model; `ChatSetup.model` carries it verbatim. `''` is the
+      agent's default model, when it can't list its models. */
   id: string
   name: string
   description?: string
-  /** The one a new chat starts on when you picked none. */
+  /** The one the agent starts on when nothing is picked. */
   default?: boolean
-  /** How hard it can think, from the least to the most. Empty: nothing to choose. */
+  /** How hard it can think, low to high, as the agent names the levels. Empty: no effort
+      control. */
   efforts: string[]
-  /** The effort it starts on. */
+  /** The level it starts on. */
   effort?: string
-  /** It can look at images. */
+  /** Whether it sees attached images. Absent: the agent's `can.images` decides. */
   images?: boolean
   family?: string
-  /** When it came out (an ISO date). */
+  /** Release date, YYYY-MM-DD. */
   released?: string
+  /** Still listed but superseded or retiring. */
   deprecated?: boolean
 }
 
-/** What an agent can do. Only `false` takes a control away. */
+/** What an agent can do. Absent, or an absent flag: as the two-agent host did (available). */
 export type AgentCan = {
-  /** More than one account. */
+  /** Further accounts can be added, chosen and removed. */
   accounts?: boolean
+  /** Attached images reach the model. */
   images?: boolean
-  /** Its questions to you can be turned off. */
+  /** Its questions can be turned off for a chat (`ChatSetup.questions`). */
   questions?: boolean
-  /** A turn under way can be stopped. */
+  /** A running turn can be stopped. */
   stop?: boolean
+  /** Its plan limits can be read (false: it reports none, so none are shown or waited for). */
+  limits?: boolean
 }
 
 export type AgentExtras = {
-  /** Which logo it wears (a key of the interface's logos; one it doesn't know gets a plain mark). */
+  /** A key of the window's logo map; a key it doesn't know gets the generic mark. */
   logo?: string
   models?: AgentModel[]
-  /** Whether its models have been read. */
+  /** `loading` while the models are read, `failed` when the agent couldn't list them. */
   modelsState?: 'loading' | 'ready' | 'failed'
-  /** The permission modes it can run in. None: all of them. */
+  /** The permission modes it can run, most careful first. Absent: every mode. */
   modes?: ChatMode[]
   can?: AgentCan
-  /** How to get it: a command to run, or a page that says how. */
+  /** How to get it when it's not installed. */
   install?: { command?: string; url?: string }
-  /** How it signs in: on its page in the browser, or in its own command-line tool. */
+  /** How it signs in: on a page in the browser, or through its own command-line tool.
+      Absent: it can't be signed in from here (an API connection keeps its key elsewhere). */
   login?: 'browser' | 'cli'
-  /** What's wrong with it, when something is. */
+  /** Why it can't be used now, in words to show as they are. */
   problem?: string
 }
