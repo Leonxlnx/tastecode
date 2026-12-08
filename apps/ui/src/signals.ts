@@ -67,6 +67,8 @@ export function watchChats(open: (chat: string) => void): () => void {
     host.on((message) => {
       if (message.type === 'chat.list') started.list(message.chats)
     })
+    // A list that came before this listened is said again (the same list: nothing changes).
+    host.send({ type: 'chat.watch' })
     bridge.onOpenChat?.((chat) => {
       for (const one of openers) one(chat)
     })
