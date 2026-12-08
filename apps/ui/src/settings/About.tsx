@@ -21,7 +21,8 @@ import { GitHubIcon, InfoIcon, RunningIcon } from '../icons'
 import { Heading } from '../Settings'
 import { inDesktop } from '../shell'
 import { updates, useInstall, useUpdate } from '../signals'
-import { chatCount, PRODUCT, runningLabel, waitingLabel } from '../updates'
+import { PRODUCT_NAME } from '../product'
+import { chatCount, runningLabel, waitingLabel } from '../updates'
 
 /** TasteCode's repository (the profile menu's Help rows open its pages too). */
 const REPOSITORY = 'https://github.com/Leonxlnx/tastecode'
@@ -130,7 +131,7 @@ export function About() {
             <span className="yl-set__icon">
               <InfoIcon />
             </span>
-            <span className="yl-set__agent-name">{PRODUCT}</span>
+            <span className="yl-set__agent-name">{PRODUCT_NAME}</span>
             <span className="yl-set__version">
               {update === undefined ? 'Looking for it' : `${version}${commit}`}
             </span>

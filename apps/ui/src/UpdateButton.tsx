@@ -17,7 +17,8 @@ import { RefreshIcon, RunningIcon, StopIcon } from './icons'
 import { CloseIcon } from './pages/NavIcons'
 import { updates, useInstall, useUpdate } from './signals'
 import { Tip } from './Tip'
-import { chatCount, offered, PRODUCT, runningLabel, waitingLabel } from './updates'
+import { PRODUCT_NAME } from './product'
+import { chatCount, offered, runningLabel, waitingLabel } from './updates'
 import './styles/features/shell.css'
 
 export function UpdateButton() {

@@ -20,10 +20,6 @@ import type { ShellBridge, UpdateState } from './shell'
 
 export type { UpdateState }
 
-/** The product's name in what the update says. Stands in for the single brand constant
-    (apps/ui/src/product.ts, on its way) until that lands. */
-export const PRODUCT = 'TasteCode'
-
 export type InstallState =
   | { phase: 'idle'; failed?: boolean }
   /** Asking the server whether chats run before a click installs. */
