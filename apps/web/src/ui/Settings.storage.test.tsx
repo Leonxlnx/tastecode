@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { RendererErrorBoundary } from '../RendererErrorBoundary.js'
-import { resetInstalls } from '../provider-install.js'
+import { resetInstalls } from '../../../ui/src/engine/lib/provider-install.js'
 import { TestTransport } from '../../../ui/src/engine/lib/test-transport.js'
 import { ProviderSettings } from './Settings.js'
 

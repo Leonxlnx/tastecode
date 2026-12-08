@@ -8,7 +8,7 @@ import {
   SIMULATED_START_MS,
   SIMULATED_VERIFY_MS,
 } from './provider-updates.js'
-import { installState, resetInstalls, updateKey } from './provider-install.js'
+import { installState, resetInstalls, updateKey } from '../../ui/src/engine/lib/provider-install.js'
 
 const available: ProviderUpdate = {
   provider: 'codex',

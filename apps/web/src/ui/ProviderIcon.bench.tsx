@@ -1,7 +1,7 @@
 import type { ProviderMark } from '../model-catalog.js'
-import { sessionSourcePresentation } from '../provider-presentation.js'
+import { sessionSourcePresentation } from '../../../ui/src/engine/lib/provider-presentation.js'
 import { bench, describe } from 'vitest'
-import { ProviderIcon } from './ProviderIcon.js'
+import { ProviderIcon } from '../../../ui/src/engine/lib/ProviderIcon.js'
 
 const MARKS = [
   'openai',

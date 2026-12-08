@@ -29,7 +29,11 @@ import type { BrowserCommand, BrowserResult, PullRequestTarget } from '@harness/
 import { isDesktop } from '../../bridge.js'
 import { receiveAgentBrowserEvents } from '../../../../ui/src/engine/lib/browser-capability.js'
 import { performAppHaptic, prepareAppHaptics } from '../../haptics.js'
-import { cancelInstall, installState, subscribeInstalls } from '../../provider-install.js'
+import {
+  cancelInstall,
+  installState,
+  subscribeInstalls,
+} from '../../../../ui/src/engine/lib/provider-install.js'
 import type { ThreadFrameStore } from '../../thread-frame-store.js'
 import type { Transport } from '../../../../ui/src/engine/lib/transport.js'
 import { beginPanelResize, settlePanelSize } from '../panel-resize.js'

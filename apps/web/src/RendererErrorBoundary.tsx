@@ -19,7 +19,7 @@ import {
   type CrashAgentId,
 } from './bridge.js'
 import type { ProviderMark } from './model-catalog.js'
-import { ProviderIcon } from './ui/ProviderIcon.js'
+import { ProviderIcon } from '../../ui/src/engine/lib/ProviderIcon.js'
 import './styles/renderer-recovery.css'
 
 type Props = { children: ReactNode; reload?: () => void }

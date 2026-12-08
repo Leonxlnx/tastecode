@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ProviderUpdate } from '@harness/contracts'
 import { TestTransport } from '../../../ui/src/engine/lib/test-transport.js'
-import { resetInstalls } from '../provider-install.js'
+import { resetInstalls } from '../../../ui/src/engine/lib/provider-install.js'
 import { providerUpdatesStore } from '../provider-updates.js'
 import { ProviderUpdateCheck, ProviderUpdateNotice } from './ProviderUpdates.js'
 

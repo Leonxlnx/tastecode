@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { ThreadSubagent } from '@harness/contracts'
-import { providerDisplayName } from '../../provider-presentation.js'
+import { providerDisplayName } from '../../../../ui/src/engine/lib/provider-presentation.js'
 import { ThreadFrameStore } from '../../thread-frame-store.js'
 import { emptyThread } from '../../../../ui/src/engine/lib/thread-state.js'
 import type { Transport } from '../../../../ui/src/engine/lib/transport.js'

@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { methods, type Account, type ProviderId, type ResultOf } from '@harness/contracts'
 import { customModelChoice, type ModelChoice } from '../model-catalog.js'
 import { MODEL_PICKER_LAYOUT_KEY, writeModelPickerLayout } from '../model-picker-layout.js'
-import { resetInstalls } from '../provider-install.js'
+import { resetInstalls } from '../../../ui/src/engine/lib/provider-install.js'
 import { providerAccountsStore } from '../provider-accounts-state.js'
 import { providerUpdatesStore } from '../provider-updates.js'
 import { SIMULATED_CHECK_MS, stopAppUpdateSimulation } from '../app-update-simulation.js'

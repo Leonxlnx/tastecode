@@ -13,7 +13,7 @@ import type { Account, ProviderId, ProviderStatus, UsageHistoryDay } from '@harn
 import { IconDice5 as Dice, IconRefresh as RefreshCw } from '@tabler/icons-react'
 import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import { useUsageHistory } from '../usage-history-state.js'
-import { providerPresentation } from '../provider-presentation.js'
+import { providerPresentation } from '../../../ui/src/engine/lib/provider-presentation.js'
 import { SourceIdentity } from './SourceIdentity.js'
 import {
   FALLBACK_PROFILE_NAME,

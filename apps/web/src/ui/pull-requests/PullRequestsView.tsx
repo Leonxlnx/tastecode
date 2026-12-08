@@ -31,7 +31,7 @@ import {
   githubSetupKey,
   type GitHubSetupAction,
   type ProviderLoginTerminalTarget,
-} from '../../provider-install.js'
+} from '../../../../ui/src/engine/lib/provider-install.js'
 import { EmptyState } from '../EmptyState.js'
 import { Menu, MenuItem } from '../Menu.js'
 import { Skeleton } from '../Skeleton.js'

@@ -25,7 +25,7 @@ import {
   toggled,
   type ImportFolderGroup,
 } from './import-chats.js'
-import { ProviderIcon } from './ProviderIcon.js'
+import { ProviderIcon } from '../../../ui/src/engine/lib/ProviderIcon.js'
 import { Skeleton } from './Skeleton.js'
 import {
   SettingsEmpty,

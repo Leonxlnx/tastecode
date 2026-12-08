@@ -1,6 +1,6 @@
-import type { ProviderPresentation } from '../provider-presentation.js'
+import type { ProviderPresentation } from '../../../ui/src/engine/lib/provider-presentation.js'
 import '../styles/source-identity.css'
-import { ProviderIcon } from './ProviderIcon.js'
+import { ProviderIcon } from '../../../ui/src/engine/lib/ProviderIcon.js'
 
 export function SourceIdentity(props: {
   presentation: ProviderPresentation

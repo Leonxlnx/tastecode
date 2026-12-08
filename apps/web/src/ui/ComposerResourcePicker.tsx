@@ -11,7 +11,7 @@ import {
 } from 'react'
 import type { McpServer, ProviderCommand, ProviderId, Skill } from '@harness/contracts'
 import type { AppCommand } from '../app-commands.js'
-import { providerDisplayName } from '../provider-presentation.js'
+import { providerDisplayName } from '../../../ui/src/engine/lib/provider-presentation.js'
 import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import '../styles/composer-resource-picker.css'
 import { commandIcon, MCP_ICON, SKILL_ICON } from './chip-icons.js'

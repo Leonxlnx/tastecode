@@ -87,7 +87,7 @@ import {
   agentMark,
   agentPresentation,
   type ProviderPresentation,
-} from '../provider-presentation.js'
+} from '../../../ui/src/engine/lib/provider-presentation.js'
 import {
   DIRECT_PROVIDERS,
   agentRosterKey,
@@ -159,7 +159,7 @@ import {
   subscribeInstalls,
   type InstallTarget,
   type ProviderLoginTerminalTarget,
-} from '../provider-install.js'
+} from '../../../ui/src/engine/lib/provider-install.js'
 import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import {
   readAccount,

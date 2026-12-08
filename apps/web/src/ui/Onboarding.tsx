@@ -21,7 +21,7 @@ import { flushSync } from 'react-dom'
 import '../styles/onboarding.css'
 import { buildEdition, isDesktop, setDesktopTheme } from '../bridge.js'
 import { providerDisplayName, providerMark, type ProviderMark } from '../model-catalog.js'
-import { agentMark, agentPresentation } from '../provider-presentation.js'
+import { agentMark, agentPresentation } from '../../../ui/src/engine/lib/provider-presentation.js'
 import {
   DIRECT_PROVIDERS,
   agentRosterKey,
@@ -31,7 +31,7 @@ import {
 import { DARK_THEME_QUERY, type ThemePreference } from '../theme.js'
 import { GeneratedAvatar } from './GeneratedAvatar.js'
 import { OnboardingPreview, type PreviewAgent, type PreviewHint } from './OnboardingPreview.js'
-import { ProviderIcon } from './ProviderIcon.js'
+import { ProviderIcon } from '../../../ui/src/engine/lib/ProviderIcon.js'
 import { Skeleton, SkeletonGroup, SkeletonStatus } from './Skeleton.js'
 import { useDialogFocus } from './dialog-focus.js'
 import { catchIn, fly, flyText, morphInto, prefersReducedMotion } from './onboarding-motion.js'

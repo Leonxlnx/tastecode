@@ -3,7 +3,7 @@ import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { memo, useLayoutEffect, useRef } from 'react'
 import { isMacOS } from '../bridge.js'
-import { installState, subscribeInstalls } from '../provider-install.js'
+import { installState, subscribeInstalls } from '../../../ui/src/engine/lib/provider-install.js'
 import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import {
   copyTerminalSelection,

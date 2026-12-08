@@ -71,7 +71,7 @@ import {
   providerDisplayName,
   providerMark,
   sessionSourcePresentation,
-} from '../provider-presentation.js'
+} from '../../../ui/src/engine/lib/provider-presentation.js'
 import { avatarSeedName, type ProfileIdentityPreferences } from '../profile-preferences.js'
 import {
   foldedProjectSessions,
@@ -95,7 +95,7 @@ import { AppUpdateNotice } from './AppUpdateNotice.js'
 import { Menu, MenuItem } from './Menu.js'
 import type { AccountLimitsState } from './AccountLimits.js'
 import type { InboxActions } from './InboxSidebar.js'
-import { ProviderIcon } from './ProviderIcon.js'
+import { ProviderIcon } from '../../../ui/src/engine/lib/ProviderIcon.js'
 import { SplitSidebarContext, type SplitSidebar } from './split-view-context.js'
 import { activeIndicatorRef } from './active-indicator.js'
 import { compactRelativeTime, readSessionClock, subscribeSessionClock } from './session-clock.js'

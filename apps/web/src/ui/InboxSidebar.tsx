@@ -33,7 +33,7 @@ import {
   IconX as X,
 } from '@tabler/icons-react'
 import { writeClipboardText } from '../bridge.js'
-import { sessionSourcePresentation } from '../provider-presentation.js'
+import { sessionSourcePresentation } from '../../../ui/src/engine/lib/provider-presentation.js'
 import { findSession, takeProjectSessionChanges } from '../project-store.js'
 import {
   classifyInboxEntries,

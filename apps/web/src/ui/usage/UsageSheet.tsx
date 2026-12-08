@@ -1,7 +1,7 @@
 import { memo, useState, type CSSProperties, type ReactNode } from 'react'
 import type { AccountId, ProviderId, UsageHistoryModel } from '@harness/contracts'
-import { providerMark } from '../../provider-presentation.js'
-import { ProviderIcon } from '../ProviderIcon.js'
+import { providerMark } from '../../../../ui/src/engine/lib/provider-presentation.js'
+import { ProviderIcon } from '../../../../ui/src/engine/lib/ProviderIcon.js'
 import { UsageChart, type ChartAxis } from './UsageChart.js'
 import { formatInteger, formatTokens, resetText } from './usage-format.js'
 import {

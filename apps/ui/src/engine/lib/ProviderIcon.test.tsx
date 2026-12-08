@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import type { ProviderMark } from '../model-catalog.js'
+import type { ProviderMark } from './provider-presentation.js'
 import { ProviderIcon } from './ProviderIcon.js'
 
 const MARKS: ProviderMark[] = [

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { resetInstalls } from '../../provider-install.js'
+import { resetInstalls } from '../../../../ui/src/engine/lib/provider-install.js'
 import { TestTransport } from '../../../../ui/src/engine/lib/test-transport.js'
 import { WorkspacePanel } from './WorkspacePanel.js'
 

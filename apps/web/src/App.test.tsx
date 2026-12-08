@@ -24,7 +24,7 @@ import {
   type ConnectionState,
   type Transport,
 } from '../../ui/src/engine/lib/transport.js'
-import { resetInstalls } from './provider-install.js'
+import { resetInstalls } from '../../ui/src/engine/lib/provider-install.js'
 import { PROVIDER_RECHECK_INTERVAL_MS } from './provider-recheck.js'
 import { providerUpdatesStore } from './provider-updates.js'
 import { mockKeyboardModifierState } from './test-keyboard.js'

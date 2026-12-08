@@ -1,6 +1,6 @@
 import type { AccountId, DataOf, ProviderId } from '@harness/contracts'
 import { DEFAULT_ACCOUNT_ID } from '@harness/contracts/ids'
-import type { Transport } from '../../ui/src/engine/lib/transport.js'
+import type { Transport } from './transport.js'
 
 /**
  * Provider installs in flight, tracked outside React on purpose: an install

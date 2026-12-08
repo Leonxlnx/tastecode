@@ -13,7 +13,7 @@ import {
   providerDisplayName,
   sourcePresentation,
   type ProviderPresentation,
-} from '../provider-presentation.js'
+} from '../../../ui/src/engine/lib/provider-presentation.js'
 import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import { SourceIdentity } from './SourceIdentity.js'
 import { isComposingKey, isConfirmEnter } from '../shortcuts.js'

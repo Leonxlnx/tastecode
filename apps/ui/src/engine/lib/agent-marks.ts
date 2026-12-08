@@ -1,4 +1,4 @@
-import type { AgentMark } from '../provider-presentation.js'
+import type { AgentMark } from './provider-presentation.js'
 
 export type MarkPath = { d: string; evenodd?: true; opacity?: number }
 

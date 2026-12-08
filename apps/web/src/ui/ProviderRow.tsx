@@ -3,7 +3,7 @@ import type { ProviderStatus } from '@harness/contracts'
 import { IconCheck as Check, IconExternalLink as ExternalLink } from '@tabler/icons-react'
 import { RowIssue } from './RowIssue.js'
 import { providerMark, type ProviderMark } from '../model-catalog.js'
-import { ProviderIcon } from './ProviderIcon.js'
+import { ProviderIcon } from '../../../ui/src/engine/lib/ProviderIcon.js'
 import { Skeleton } from './Skeleton.js'
 
 export type ProviderIssue = { message: string; announce?: boolean | undefined }

@@ -42,11 +42,11 @@ import {
   loginKey,
   subscribeInstalls,
   type ProviderLoginTerminalTarget,
-} from '../provider-install.js'
+} from '../../../ui/src/engine/lib/provider-install.js'
 import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import { AccountEmail } from './AccountEmail.js'
 import { Menu, MenuItem } from './Menu.js'
-import { ProviderIcon } from './ProviderIcon.js'
+import { ProviderIcon } from '../../../ui/src/engine/lib/ProviderIcon.js'
 import { ProviderRow } from './ProviderRow.js'
 import { RowIssue } from './RowIssue.js'
 import { indexedAgo } from './usage/usage-sheets.js'

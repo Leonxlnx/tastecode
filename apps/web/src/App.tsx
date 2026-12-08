@@ -264,7 +264,7 @@ import {
   loginKey,
   subscribeInstalls,
   type ProviderLoginTerminalTarget,
-} from './provider-install.js'
+} from '../../ui/src/engine/lib/provider-install.js'
 import {
   PROVIDER_RECHECK_INTERVAL_MS,
   providerScanChanged,

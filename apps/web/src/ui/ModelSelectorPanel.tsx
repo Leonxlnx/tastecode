@@ -16,7 +16,7 @@ import { performAppHaptic, prepareAppHaptics } from '../haptics.js'
 import { readModelPickerLayout, subscribeModelPickerLayout } from '../model-picker-layout.js'
 import { filterModelChoicesByQuery, type ModelChoice } from '../model-catalog.js'
 import { ModelSearchField } from './ModelSearchField.js'
-import { ProviderIcon } from './ProviderIcon.js'
+import { ProviderIcon } from '../../../ui/src/engine/lib/ProviderIcon.js'
 import { SourceIdentity } from './SourceIdentity.js'
 import {
   getEffortIndexFromPointer,

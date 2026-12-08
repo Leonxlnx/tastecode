@@ -1,5 +1,5 @@
 import { resolveReasoningEffort, sourceKey, type ModelChoice } from '../model-catalog.js'
-import { PROVIDER_ORDER, providerRank } from '../provider-presentation.js'
+import { PROVIDER_ORDER, providerRank } from '../../../ui/src/engine/lib/provider-presentation.js'
 
 /** Padding between the effort track's edge and its thumb, mirrored in model-selector-menu.css. */
 export const EFFORT_TRACK_INSET = 3

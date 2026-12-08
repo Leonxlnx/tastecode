@@ -1,4 +1,4 @@
-import type { ProviderMark } from '../model-catalog.js'
+import type { ProviderMark } from './provider-presentation.js'
 import { AGENT_MARKS, type MarkPath } from './agent-marks.js'
 
 const PATHS = {

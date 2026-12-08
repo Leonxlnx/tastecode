@@ -8,11 +8,7 @@
  * Nothing here touches the page at import time; it loads in Node for the tests.
  */
 export { DEFAULT_ACCOUNT_ID } from '@harness/contracts/ids'
-export {
-  agentMark,
-  providerMark,
-  type ProviderMark,
-} from '../../../../web/src/provider-presentation.js'
+export { agentMark, providerMark, type ProviderMark } from '../lib/provider-presentation.js'
 export {
   beginLogin,
   cancelInstall,
@@ -20,8 +16,8 @@ export {
   installState,
   loginKey,
   subscribeInstalls,
-} from '../../../../web/src/provider-install.js'
-export { ProviderIcon } from '../../../../web/src/ui/ProviderIcon.js'
+} from '../lib/provider-install.js'
+export { ProviderIcon } from '../lib/ProviderIcon.js'
 /** For tests only: the classic client's fake transport, which checks every answer and push it
     is given against the server's protocol. Unused in the page, so it's left out of the build. */
 export { TestTransport } from '../lib/test-transport.js'

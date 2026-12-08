@@ -9,7 +9,7 @@ import {
   beginUpdate,
   installState,
   resetInstalls,
-} from './provider-install.js'
+} from '../../ui/src/engine/lib/provider-install.js'
 import { TestTransport } from '../../ui/src/engine/lib/test-transport.js'
 import { InstallTerminal } from './ui/InstallTerminal.js'
 

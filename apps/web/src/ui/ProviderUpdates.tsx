@@ -9,11 +9,11 @@ import {
   IconX as X,
 } from '@tabler/icons-react'
 import { useProviderUpdates, type UpdateOperation } from '../provider-updates.js'
-import { installState, updateKey } from '../provider-install.js'
+import { installState, updateKey } from '../../../ui/src/engine/lib/provider-install.js'
 import { providerMark } from '../model-catalog.js'
 import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import { NoticePresence } from './NoticePresence.js'
-import { ProviderIcon } from './ProviderIcon.js'
+import { ProviderIcon } from '../../../ui/src/engine/lib/ProviderIcon.js'
 import { IconMorph } from './IconMorph.js'
 import { SkeletonCode, SkeletonStatus } from './Skeleton.js'
 import { CountReel, VersionReel, VersionTarget } from './VersionReel.js'

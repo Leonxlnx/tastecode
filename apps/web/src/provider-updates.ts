@@ -6,7 +6,7 @@ import {
   installState,
   subscribeInstalls,
   updateKey,
-} from './provider-install.js'
+} from '../../ui/src/engine/lib/provider-install.js'
 import type { Transport } from '../../ui/src/engine/lib/transport.js'
 
 export type UpdateOperation = {

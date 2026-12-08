@@ -2,7 +2,7 @@ import { lazy, memo, Suspense, useEffect } from 'react'
 import { IconChevronDown as ChevronDown, IconBolt as Zap } from '@tabler/icons-react'
 import { preloadWhenIdle } from '../idle-preload.js'
 import { Menu } from './Menu.js'
-import { ProviderIcon } from './ProviderIcon.js'
+import { ProviderIcon } from '../../../ui/src/engine/lib/ProviderIcon.js'
 import { SkeletonRows, SkeletonStatus } from './Skeleton.js'
 import {
   getCompactModelName,

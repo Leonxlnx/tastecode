@@ -4,11 +4,14 @@ import { DEFAULT_ACCOUNT_ID } from '@harness/contracts/ids'
 import { IconChevronRight as ChevronRight, IconRefresh as RefreshCw } from '@tabler/icons-react'
 import { multipleText, poolSegments, type ProviderPool } from '../account-pool.js'
 import type { AccountLabel } from '../provider-accounts-state.js'
-import { providerDisplayName, providerMark } from '../provider-presentation.js'
+import {
+  providerDisplayName,
+  providerMark,
+} from '../../../ui/src/engine/lib/provider-presentation.js'
 import { limitKey, USAGE_LOW_PERCENT } from '../usage-limits-state.js'
 import type { UsageSummaryState } from '../usage-summary-state.js'
 import '../styles/account-limits.css'
-import { ProviderIcon } from './ProviderIcon.js'
+import { ProviderIcon } from '../../../ui/src/engine/lib/ProviderIcon.js'
 import { limitSource, remaining, sourceStatus } from './usage/limit-status.js'
 import { dateTimeText, resetText } from './usage/usage-format.js'
 

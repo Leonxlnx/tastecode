@@ -10,7 +10,10 @@ import {
   type UsageReadIntent,
 } from '@harness/contracts'
 import type { AccountLabel } from '../../provider-accounts-state.js'
-import { providerDisplayName, type ProviderMark } from '../../provider-presentation.js'
+import {
+  providerDisplayName,
+  type ProviderMark,
+} from '../../../../ui/src/engine/lib/provider-presentation.js'
 import { limitKey, limitTargetOf, USAGE_LOW_PERCENT } from '../../usage-limits-state.js'
 import type { UsageSummaryState } from '../../usage-summary-state.js'
 import { limitSource, remaining, sourceStatus } from './limit-status.js'

@@ -1,9 +1,16 @@
 import type { AccountId, Model, ProviderId } from '@harness/contracts'
-import type { ProviderMark } from './provider-presentation.js'
-import { providerPresentation, sourcePresentation } from './provider-presentation.js'
+import type { ProviderMark } from '../../ui/src/engine/lib/provider-presentation.js'
+import {
+  providerPresentation,
+  sourcePresentation,
+} from '../../ui/src/engine/lib/provider-presentation.js'
 
-export { agentMark, providerDisplayName, providerMark } from './provider-presentation.js'
-export type { ProviderMark } from './provider-presentation.js'
+export {
+  agentMark,
+  providerDisplayName,
+  providerMark,
+} from '../../ui/src/engine/lib/provider-presentation.js'
+export type { ProviderMark } from '../../ui/src/engine/lib/provider-presentation.js'
 
 export type ModelChoice = {
   key: string

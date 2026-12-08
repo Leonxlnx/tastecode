@@ -6,7 +6,7 @@ import type {
   PullRequestListItem,
   PullRequestListResult,
 } from '@harness/contracts'
-import { resetInstalls } from '../../provider-install.js'
+import { resetInstalls } from '../../../../ui/src/engine/lib/provider-install.js'
 import { TestTransport } from '../../../../ui/src/engine/lib/test-transport.js'
 import { PullRequestsView } from './PullRequestsView.js'
 

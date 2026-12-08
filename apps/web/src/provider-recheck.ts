@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ProviderStatus } from '@harness/contracts'
-import type { InstallTarget } from './provider-install.js'
+import type { InstallTarget } from '../../ui/src/engine/lib/provider-install.js'
 import type { Transport } from '../../ui/src/engine/lib/transport.js'
 
 /** The shortest gap between two provider re-checks started by window focus. */

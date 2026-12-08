@@ -26,10 +26,14 @@ import {
   type Virtualizer,
 } from '@tanstack/react-virtual'
 import type { ApprovalDecision, Item, ProviderNotice } from '@harness/contracts'
-import { agentMark, providerDisplayName, providerMark } from '../provider-presentation.js'
+import {
+  agentMark,
+  providerDisplayName,
+  providerMark,
+} from '../../../ui/src/engine/lib/provider-presentation.js'
 import { AccountLabelContext, type AccountLabel } from '../provider-accounts-state.js'
 import { ModelNameContext, type ModelName } from '../model-name.js'
-import { ProviderIcon } from './ProviderIcon.js'
+import { ProviderIcon } from '../../../ui/src/engine/lib/ProviderIcon.js'
 import {
   IconArrowBarToDown as ArrowDownToLine,
   IconBrain as Brain,

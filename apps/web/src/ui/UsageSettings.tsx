@@ -16,7 +16,10 @@ import {
 } from '@harness/contracts'
 import { IconChevronDown as ChevronDown, IconRefresh as RefreshCw } from '@tabler/icons-react'
 import { accountLabelOf, useProviderAccounts } from '../provider-accounts-state.js'
-import { providerDisplayName, providerMark } from '../provider-presentation.js'
+import {
+  providerDisplayName,
+  providerMark,
+} from '../../../ui/src/engine/lib/provider-presentation.js'
 import '../styles/usage-page.css'
 import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import { useUsageHistory } from '../usage-history-state.js'

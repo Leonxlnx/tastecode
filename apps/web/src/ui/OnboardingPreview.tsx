@@ -20,7 +20,7 @@ import {
 import { type CSSProperties, Fragment } from 'react'
 import type { ProviderMark } from '../model-catalog.js'
 import { GeneratedAvatar } from './GeneratedAvatar.js'
-import { ProviderIcon } from './ProviderIcon.js'
+import { ProviderIcon } from '../../../ui/src/engine/lib/ProviderIcon.js'
 
 export type PreviewHint = 'profile' | 'model'
 export type PreviewAgent = {
