@@ -16,6 +16,7 @@ import type {
   RepoPullRequest,
   RepoState,
 } from '@yolren/contracts'
+import { PRODUCT_NAME } from '../../product'
 import { createLocal } from '../chat/local'
 import type { CheckoutPullRequest, CheckoutPullRequestResult } from '../core/dev-git'
 import type { Connection, Emit, Kept, ProjectsStore } from '../core/types'
@@ -23,7 +24,7 @@ import type { Connection, Emit, Kept, ProjectsStore } from '../core/types'
 /** The words this half says itself; the server's own (git's, gh's) pass through. */
 export const REPO_WORDS = {
   /** A server from before these methods. */
-  unsupported: 'TasteCode’s server can’t do this yet.',
+  unsupported: `${PRODUCT_NAME}’s server can’t do this yet.`,
   draft: 'The message couldn’t be drafted.',
   commit: 'It couldn’t be committed.',
   push: 'It couldn’t be pushed.',
