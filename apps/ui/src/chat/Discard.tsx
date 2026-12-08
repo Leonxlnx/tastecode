@@ -62,7 +62,12 @@ export function useDiscard(chat: string | null) {
       setKnown({ chat, dirty: true, busy: true })
       void discardCheckout(chat).then((result) => {
         if (result.ok) return done()
-        setKnown({ chat, dirty: true, busy: false, ...(result.error ? { error: result.error } : {}) })
+        setKnown({
+          chat,
+          dirty: true,
+          busy: false,
+          ...(result.error ? { error: result.error } : {}),
+        })
       })
       return
     }

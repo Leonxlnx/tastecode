@@ -105,7 +105,12 @@ export function PrReview({
         />
         <div className="f-git-review-foot">
           {verdicts.length > 1 && (
-            <Segments value={kind} options={verdicts} onChange={setVerdict} label="Kind of review" />
+            <Segments
+              value={kind}
+              options={verdicts}
+              onChange={setVerdict}
+              label="Kind of review"
+            />
           )}
           <button
             className="yl-np__btn f-git-review-send"

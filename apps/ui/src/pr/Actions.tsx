@@ -263,7 +263,9 @@ export function PrActions({
             aria-expanded={menu?.which === 'more' || undefined}
             disabled={busy}
             onClick={(e) =>
-              setMenu((was) => (was?.which === 'more' ? null : { which: 'more', fromKeys: e.detail === 0 }))
+              setMenu((was) =>
+                was?.which === 'more' ? null : { which: 'more', fromKeys: e.detail === 0 },
+              )
             }
           >
             <DotsIcon />
@@ -336,7 +338,11 @@ export function PrActions({
                   {state.deletesBranch ? ` ${state.branch} is deleted after.` : ''}
                 </p>
                 <div className="yl-cm__confirm-actions">
-                  <button className="yl-cm__btn" disabled={ask === 'busy'} onClick={() => setAsk(null)}>
+                  <button
+                    className="yl-cm__btn"
+                    disabled={ask === 'busy'}
+                    onClick={() => setAsk(null)}
+                  >
                     Cancel
                   </button>
                   <button

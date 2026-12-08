@@ -85,14 +85,20 @@ export function createWorkspaceService(deps: {
 
   async function discard(id: string, chat: string) {
     const threadId = threadOf(chat)
-    if (!threadId) return emit({ type: 'checkout.discarded', id, ok: false, error: WORKSPACE_WORDS.unknown })
+    if (!threadId)
+      return emit({ type: 'checkout.discarded', id, ok: false, error: WORKSPACE_WORDS.unknown })
     try {
       // The person said to throw the uncommitted work away: forced. The server stops the
       // chat's agent first, which works in that checkout.
       await request('thread.discardWorktree', { threadId, force: true })
       emit({ type: 'checkout.discarded', id, ok: true })
     } catch (error) {
-      emit({ type: 'checkout.discarded', id, ok: false, error: said(error, WORKSPACE_WORDS.discard) })
+      emit({
+        type: 'checkout.discarded',
+        id,
+        ok: false,
+        error: said(error, WORKSPACE_WORDS.discard),
+      })
     }
   }
 

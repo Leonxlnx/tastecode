@@ -105,7 +105,12 @@ describe('stateOf', () => {
         autoMerge: { mergeMethod: 'SQUASH' },
       }),
     )
-    expect(state).toMatchObject({ mine: true, draft: true, mergeable: 'conflicts', autoMerge: 'squash' })
+    expect(state).toMatchObject({
+      mine: true,
+      draft: true,
+      mergeable: 'conflicts',
+      autoMerge: 'squash',
+    })
     expect(stateOf(detail({ state: 'MERGED' })).state).toBe('merged')
     expect(stateOf(detail({ mergeable: 'UNKNOWN' })).mergeable).toBe('unknown')
   })
@@ -131,7 +136,9 @@ describe('actionOf', () => {
   })
 
   it('a comment goes on the conversation; a verdict is a review on the head', () => {
-    expect(actionOf({ type: 'review', verdict: 'comment', body: ' Looks fine ', head: HEAD })).toEqual({
+    expect(
+      actionOf({ type: 'review', verdict: 'comment', body: ' Looks fine ', head: HEAD }),
+    ).toEqual({
       type: 'comment',
       body: 'Looks fine',
     })
@@ -141,17 +148,23 @@ describe('actionOf', () => {
       body: '',
       commitId: HEAD,
     })
-    expect(actionOf({ type: 'review', verdict: 'changes', body: 'Rename it', head: HEAD })).toEqual({
-      type: 'review',
-      verdict: 'request_changes',
-      body: 'Rename it',
-      commitId: HEAD,
-    })
+    expect(actionOf({ type: 'review', verdict: 'changes', body: 'Rename it', head: HEAD })).toEqual(
+      {
+        type: 'review',
+        verdict: 'request_changes',
+        body: 'Rename it',
+        commitId: HEAD,
+      },
+    )
   })
 
   it('refuses an empty comment or change request, and a merge with no head', () => {
-    expect(actionOf({ type: 'review', verdict: 'comment', body: '  ', head: HEAD })).toBe(PR_WORDS.empty)
-    expect(actionOf({ type: 'review', verdict: 'changes', body: '', head: HEAD })).toBe(PR_WORDS.empty)
+    expect(actionOf({ type: 'review', verdict: 'comment', body: '  ', head: HEAD })).toBe(
+      PR_WORDS.empty,
+    )
+    expect(actionOf({ type: 'review', verdict: 'changes', body: '', head: HEAD })).toBe(
+      PR_WORDS.empty,
+    )
     expect(actionOf({ type: 'merge', method: 'squash', head: '' })).toBe(PR_WORDS.act)
     expect(actionOf({ type: 'merge', method: 'fast' as never, head: HEAD })).toBe(PR_WORDS.act)
   })
@@ -160,9 +173,18 @@ describe('actionOf', () => {
     const cases: [PrAction, unknown][] = [
       [{ type: 'close' }, { type: 'close' }],
       [{ type: 'reopen' }, { type: 'reopen' }],
-      [{ type: 'draft', draft: true }, { type: 'set_draft', draft: true }],
-      [{ type: 'update-branch', rebase: false }, { type: 'update_branch', rebase: false }],
-      [{ type: 'rerun', failedOnly: true }, { type: 'rerun_checks', failedOnly: true }],
+      [
+        { type: 'draft', draft: true },
+        { type: 'set_draft', draft: true },
+      ],
+      [
+        { type: 'update-branch', rebase: false },
+        { type: 'update_branch', rebase: false },
+      ],
+      [
+        { type: 'rerun', failedOnly: true },
+        { type: 'rerun_checks', failedOnly: true },
+      ],
     ]
     for (const [action, server] of cases) expect(actionOf(action)).toEqual(server)
   })
@@ -242,7 +264,8 @@ describe('pr.act', () => {
       type: 'pr.done',
       id: 'e',
       ok: false,
-      error: 'The pull request head changed since you reviewed it. Review the latest commits before merging.',
+      error:
+        'The pull request head changed since you reviewed it. Review the latest commits before merging.',
     })
   })
 
@@ -255,13 +278,23 @@ describe('pr.act', () => {
       number: 12,
       action: { type: 'review', verdict: 'changes', body: '', head: HEAD },
     })
-    expect(await answered()).toEqual([{ type: 'pr.done', id: 'f', ok: false, error: PR_WORDS.empty }])
+    expect(await answered()).toEqual([
+      { type: 'pr.done', id: 'f', ok: false, error: PR_WORDS.empty },
+    ])
     expect(asked('pullRequests.action')).toEqual([])
   })
 
   it('names an older server that has no such method', async () => {
     const { service, answered } = engine({})
-    service.handle({ type: 'pr.act', id: 'g', repo: 'owner/app', number: 12, action: { type: 'close' } })
-    expect(await answered()).toEqual([{ type: 'pr.done', id: 'g', ok: false, error: PR_WORDS.unsupported }])
+    service.handle({
+      type: 'pr.act',
+      id: 'g',
+      repo: 'owner/app',
+      number: 12,
+      action: { type: 'close' },
+    })
+    expect(await answered()).toEqual([
+      { type: 'pr.done', id: 'g', ok: false, error: PR_WORDS.unsupported },
+    ])
   })
 })

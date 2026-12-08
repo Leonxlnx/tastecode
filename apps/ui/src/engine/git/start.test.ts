@@ -47,7 +47,10 @@ const roster: RosterStore = {
 
 const kept = (): Kept => {
   const all = new Map<string, string>()
-  return { getItem: (key) => all.get(key) ?? null, setItem: (key, value) => void all.set(key, value) }
+  return {
+    getItem: (key) => all.get(key) ?? null,
+    setItem: (key, value) => void all.set(key, value),
+  }
 }
 
 type Answers = Partial<{ [M in MethodName]: (params: never) => unknown }>

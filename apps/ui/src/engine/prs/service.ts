@@ -87,7 +87,8 @@ export function actionOf(action: PrAction): PullRequestAction | string {
       const body = typeof action.body === 'string' ? action.body.trim() : ''
       if (action.verdict === 'comment') return body ? { type: 'comment', body } : PR_WORDS.empty
       if (action.verdict === 'changes' && !body) return PR_WORDS.empty
-      if (!head || (action.verdict !== 'approve' && action.verdict !== 'changes')) return PR_WORDS.act
+      if (!head || (action.verdict !== 'approve' && action.verdict !== 'changes'))
+        return PR_WORDS.act
       return {
         type: 'review',
         verdict: action.verdict === 'approve' ? 'approve' : 'request_changes',
@@ -110,10 +111,9 @@ export function actionOf(action: PrAction): PullRequestAction | string {
   }
 }
 
-export function createPrService(deps: {
-  connection: Connection
-  emit: Emit
-}): { handle(message: PrClientMessage): void } {
+export function createPrService(deps: { connection: Connection; emit: Emit }): {
+  handle(message: PrClientMessage): void
+} {
   const { connection, emit } = deps
   const request = connection.request
 
@@ -132,7 +132,8 @@ export function createPrService(deps: {
   }
 
   async function act(id: string, repo: unknown, number: unknown, action: PrAction) {
-    if (!isTarget(repo, number)) return emit({ type: 'pr.done', id, ok: false, error: PR_WORDS.wrong })
+    if (!isTarget(repo, number))
+      return emit({ type: 'pr.done', id, ok: false, error: PR_WORDS.wrong })
     const mapped = action && typeof action === 'object' ? actionOf(action) : PR_WORDS.act
     if (typeof mapped === 'string') return emit({ type: 'pr.done', id, ok: false, error: mapped })
     try {

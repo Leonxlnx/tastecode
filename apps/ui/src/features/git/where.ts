@@ -19,10 +19,11 @@ export async function switchBranch(
   cwd: string,
   branch: string,
 ): Promise<{ ok: boolean; branch?: string; error?: string }> {
-  const { ok, branch: now, error } = await request(
-    (id) => ({ type: 'branch.switch', id, cwd, branch }),
-    'branch.switched',
-  )
+  const {
+    ok,
+    branch: now,
+    error,
+  } = await request((id) => ({ type: 'branch.switch', id, cwd, branch }), 'branch.switched')
   return { ok, ...(now ? { branch: now } : {}), ...(error ? { error } : {}) }
 }
 
