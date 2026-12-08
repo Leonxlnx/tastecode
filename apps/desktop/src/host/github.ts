@@ -19,7 +19,7 @@ import type {
   PullRequestCheck,
   PullRequestDetail,
 } from '@yolren/contracts'
-import { runGit } from './git'
+import { gitGuardEnvironment, runGit } from './git'
 import { locate, runTool, startTool, stopTool } from './tools'
 
 const fields = (value: unknown) =>
@@ -201,6 +201,8 @@ export async function checkoutPullRequest(cwd: string, repo: string, number: num
   const done = await runTool(gh, ['pr', 'checkout', String(number), '--repo', repo], {
     cwd,
     timeout: 60_000,
+    // gh runs git in the folder: neither its fsmonitor nor its hooks run on the checkout.
+    env: gitGuardEnvironment(gh.env),
   })
   return done.code === 0
     ? null

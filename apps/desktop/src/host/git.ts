@@ -11,6 +11,49 @@ import { isAbsolute } from 'node:path'
 import { locateCommand } from '@harness/proc/cli'
 
 const isWindows = process.platform === 'win32'
+const NULL_DEVICE = isWindows ? 'NUL' : '/dev/null'
+
+/**
+ * Settings every host git command runs with. A folder that arrives with its `.git` (an
+ * archive, a copied or synced folder) brings its own config, and git obeys it: `core.fsmonitor`
+ * names a program that `status` and `diff` start, and hooks run on a checkout or a commit.
+ * Nothing the folder names may run because it was opened. These outrank the folder's config.
+ */
+const GUARD: ReadonlyArray<readonly [key: string, value: string]> = [
+  ['core.fsmonitor', 'false'],
+  ['core.hooksPath', NULL_DEVICE],
+]
+export const GIT_GUARD_ARGS: readonly string[] = GUARD.flatMap(([key, value]) => [
+  '-c',
+  `${key}=${value}`,
+])
+
+/** Commands that show a diff: never through an external diff program or a textconv filter,
+    which the folder's config can name too. */
+const SHOWS_DIFF = new Set(['diff', 'show', 'log'])
+export const DIFF_GUARD_ARGS: readonly string[] = ['--no-ext-diff', '--no-textconv']
+
+/** A git command line with the guards in: settings first, diff options after the command. */
+export function guardedArgs(args: readonly string[]): string[] {
+  const [command, ...rest] = args
+  if (command === undefined) return [...GIT_GUARD_ARGS]
+  return [...GIT_GUARD_ARGS, command, ...(SHOWS_DIFF.has(command) ? DIFF_GUARD_ARGS : []), ...rest]
+}
+
+/**
+ * The same settings as environment variables, for a tool that runs git itself (gh checking
+ * out a pull request): added after any the environment already carries.
+ */
+export function gitGuardEnvironment(env: NodeJS.ProcessEnv): Record<string, string> {
+  const count = Number(env['GIT_CONFIG_COUNT'])
+  const first = Number.isInteger(count) && count > 0 ? count : 0
+  const added: Record<string, string> = { GIT_CONFIG_COUNT: String(first + GUARD.length) }
+  GUARD.forEach(([key, value], index) => {
+    added[`GIT_CONFIG_KEY_${first + index}`] = key
+    added[`GIT_CONFIG_VALUE_${first + index}`] = value
+  })
+  return added
+}
 
 export type GitOptions = {
   cwd: string
@@ -66,9 +109,10 @@ function missing(): Error {
 }
 
 /**
- * Runs git by its full path in `cwd`, hidden (an app without a console of its own gets one
- * opened for each command on Windows). Resolves with what it printed; rejects as execFile
- * does, with `stdout`, `stderr` and `code` on the error, when it fails or isn't installed.
+ * Runs git by its full path in `cwd`, with the guards in (see `guardedArgs`), hidden (an app
+ * without a console of its own gets one opened for each command on Windows). Resolves with
+ * what it printed; rejects as execFile does, with `stdout`, `stderr` and `code` on the error,
+ * when it fails or isn't installed.
  */
 export async function runGit(args: readonly string[], options: GitOptions): Promise<GitResult> {
   const git = await gitFile()
@@ -76,7 +120,7 @@ export async function runGit(args: readonly string[], options: GitOptions): Prom
   return new Promise((resolve, reject) => {
     execFile(
       git,
-      [...args],
+      guardedArgs(args),
       {
         cwd: options.cwd,
         timeout: options.timeout,
