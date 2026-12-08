@@ -1,9 +1,9 @@
 /**
- * The classic client's pieces the agents half of the engine uses: how it names providers'
- * marks and draws them, and how it runs a provider's own sign-in in a terminal on the server.
- * Beside `dev.ts` and `dev-runtime.ts` (the chat half's), this is the only file of the agents
- * half that reaches into `apps/web/src` and `@harness/contracts`, so a move of either changes
- * these three files.
+ * The client pieces in `../lib` (from the classic client) the agents half of the engine uses:
+ * how it names providers' marks and draws them, and how it runs a provider's own sign-in in a
+ * terminal on the server. Beside `dev.ts` and `dev-runtime.ts` (the chat half's), this is the
+ * only file of the agents half that reaches into `../lib` and `@harness/contracts`, so a move
+ * of either changes these three files.
  *
  * Nothing here touches the page at import time; it loads in Node for the tests.
  */

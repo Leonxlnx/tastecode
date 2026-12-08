@@ -1,7 +1,7 @@
 /**
- * TasteCode's server protocol and the classic client's helpers, as the engine uses them.
- * With `dev-runtime.ts` this is the only place in `apps/ui` that reaches into
- * `@harness/contracts` and `apps/web/src`, so a move of either changes two files.
+ * TasteCode's server protocol and the client helpers in `../lib` (from the classic client), as
+ * the engine uses them. With `dev-runtime.ts` this is the only place of the chat half that
+ * reaches into `@harness/contracts` and `../lib`, so a move of either changes two files.
  *
  * Nothing here touches the page (`window`): the chat mapping and its tests load it in Node.
  * What does (the WebSocket transport, the desktop bridge) is in `dev-runtime.ts`.

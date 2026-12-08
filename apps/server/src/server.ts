@@ -2455,7 +2455,7 @@ export function hasAccess(requestUrl: string | undefined, expected: string | und
  * The subprotocol that proves a window and the desktop-owned server belong
  * together. The window offers `tastecode` first: a server without this check,
  * such as an older build that holds the port, selects that one, and the window
- * refuses it. Mirrored in apps/web/src/transport.ts.
+ * refuses it. Mirrored in apps/ui/src/engine/lib/transport.ts.
  */
 export function instanceProtocol(token: string): string {
   return `tastecode.${token}`
