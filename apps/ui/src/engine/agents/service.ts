@@ -15,16 +15,16 @@ import {
   loginKey,
   subscribeInstalls,
 } from '../core/dev-agents'
-import { DEFAULT_ACCOUNT, type ProviderAccount, type Roster, type SourceDetail } from '../core/roster'
+import {
+  DEFAULT_ACCOUNT,
+  type ProviderAccount,
+  type Roster,
+  type SourceDetail,
+} from '../core/roster'
 import { parseSourceId, sourceId } from '../core/sources'
 import type { LimitSource } from './limits'
-import {
-  accountKey,
-  agentsOf,
-  limitKey,
-  type AuthRead,
-  type SigningIn,
-} from './state'
+import { accountLabel } from './words'
+import { accountKey, agentsOf, limitKey, type AuthRead, type SigningIn } from './state'
 
 /** Focus fires often: a refresh without `now` skips what was read this recently. */
 const QUIET_MS = 60_000
@@ -32,15 +32,15 @@ const QUIET_MS = 60_000
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /** A roster without the agents half's extras (A's stub) still serves the basics. */
-function extrasOf(roster: RosterStore): Pick<
-  Roster,
-  'detail' | 'accounts' | 'refresh' | 'refreshAccounts'
-> {
+function extrasOf(
+  roster: RosterStore,
+): Pick<Roster, 'detail' | 'accounts' | 'refresh' | 'refreshAccounts'> {
   const full = roster as Partial<Roster>
   return {
     detail:
       full.detail?.bind(full) ??
-      ((id) => (roster.source(id) ? ({ kind: 'provider', mark: 'custom' } as SourceDetail) : undefined)),
+      ((id) =>
+        roster.source(id) ? ({ kind: 'provider', mark: 'custom' } as SourceDetail) : undefined),
     accounts: full.accounts?.bind(full) ?? (() => [] as ProviderAccount[]),
     refresh: full.refresh?.bind(full) ?? (() => Promise.resolve()),
     refreshAccounts: full.refreshAccounts?.bind(full) ?? (() => Promise.resolve()),
@@ -123,11 +123,7 @@ export function createAgentsService(deps: {
   }
 
   /** Limits belong to a provider's accounts, not to the agents reached through it. */
-  async function readLimits(
-    source: Source,
-    account: string,
-    intent: 'background' | 'refresh',
-  ) {
+  async function readLimits(source: Source, account: string, intent: 'background' | 'refresh') {
     if (extra.detail(source.id)?.kind !== 'provider') return
     const provider = source.ref.provider
     const key = limitKey(provider, account)
@@ -183,7 +179,10 @@ export function createAgentsService(deps: {
       signing.set(key, { phase: 'starting' })
       say()
       try {
-        const { loginId, authUrl } = await connection.request('auth.startLogin', target(source, account))
+        const { loginId, authUrl } = await connection.request(
+          'auth.startLogin',
+          target(source, account),
+        )
         signing.set(key, { phase: authUrl ? 'browser' : 'starting', loginId })
         if (authUrl) window.open(authUrl, '_blank', 'noopener,noreferrer')
       } catch (error) {
@@ -210,14 +209,18 @@ export function createAgentsService(deps: {
   function watchCli() {
     for (const [key, state] of signing) {
       if (!state.cli) continue
-      const [id, account] = [key.slice(0, key.lastIndexOf('@')), key.slice(key.lastIndexOf('@') + 1)]
+      const [id, account] = [
+        key.slice(0, key.lastIndexOf('@')),
+        key.slice(key.lastIndexOf('@') + 1),
+      ]
       const source = roster.source(id)
       if (!source) continue
       const login = loginKey(target(source, account))
       const run = installState(login)
       if (!run) continue
       if (run.phase === 'running') {
-        if (run.openedAuthUrl && state.phase !== 'browser') signing.set(key, { ...state, phase: 'browser' })
+        if (run.openedAuthUrl && state.phase !== 'browser')
+          signing.set(key, { ...state, phase: 'browser' })
         continue
       }
       signing.delete(key)
@@ -237,7 +240,10 @@ export function createAgentsService(deps: {
     try {
       if (state.cli) await cancelInstall(connection.transport, loginKey(target(source, account)))
       else if (state.loginId)
-        await connection.request('auth.cancelLogin', { ...target(source, account), loginId: state.loginId })
+        await connection.request('auth.cancelLogin', {
+          ...target(source, account),
+          loginId: state.loginId,
+        })
     } catch {
       // Already over: its end is read below.
     }
@@ -275,7 +281,7 @@ export function createAgentsService(deps: {
         void connection
           .request('accounts.create', {
             provider,
-            label: `Account ${Math.max(2, count + 1)}`,
+            label: accountLabel(Math.max(2, count + 1)),
             home: { kind: 'managed' },
           })
           .then(async ({ account }) => {
@@ -357,7 +363,10 @@ export function createAgentsService(deps: {
   })
 
   connection.on('auth.event', (event) => {
-    const id = sourceId({ provider: event.provider, ...(event.agent ? { agent: event.agent } : {}) })
+    const id = sourceId({
+      provider: event.provider,
+      ...(event.agent ? { agent: event.agent } : {}),
+    })
     const source = roster.source(id)
     if (!source) return
     const account = event.accountId ?? DEFAULT_ACCOUNT

@@ -90,7 +90,8 @@ function accountOf(
         : null
   const email = (read && 'email' in read ? read.email : undefined) ?? listed?.email
   const plan = (read && 'plan' in read ? read.plan : undefined) ?? listed?.plan
-  const held = detail.kind === 'provider' ? input.limits.get(limitKey(source.ref.provider, id)) : undefined
+  const held =
+    detail.kind === 'provider' ? input.limits.get(limitKey(source.ref.provider, id)) : undefined
   const limits = signedIn && !metered ? limitsOf(rowsOf(held?.source)) : []
   const account: AgentAccount = {
     id,
@@ -109,6 +110,20 @@ function accountOf(
   account.standing = standing
   if (until !== undefined) account.until = until
   return account
+}
+
+/** Whether a source's plan limits can be read: only a provider's own accounts have them
+    (`usage.summary`), and not when the provider said it reports none. */
+function reportsLimits(input: AgentsInput, detail: SourceDetail, provider: ProviderId) {
+  if (detail.kind !== 'provider') return false
+  for (const [key, held] of input.limits)
+    if (
+      key.startsWith(`${provider}@`) &&
+      held.source.status === 'unavailable' &&
+      held.source.reason === 'unsupported'
+    )
+      return false
+  return true
 }
 
 export function agentsOf(input: AgentsInput): Agent[] {
@@ -133,7 +148,13 @@ export function agentsOf(input: AgentsInput): Agent[] {
       active: ids.includes(active) ? active : DEFAULT_ACCOUNT,
       chosen: ids.includes(active) ? active : DEFAULT_ACCOUNT,
       accounts: ids.map((id) =>
-        accountOf(input, source, detail, id, listed.find((account) => account.id === id)),
+        accountOf(
+          input,
+          source,
+          detail,
+          id,
+          listed.find((account) => account.id === id),
+        ),
       ),
       logo: detail.mark,
       models,
@@ -145,6 +166,7 @@ export function agentsOf(input: AgentsInput): Agent[] {
         // No server switch turns an agent's questions away (spec G28).
         questions: false,
         stop: capabilities?.interrupt === true,
+        ...(reportsLimits(input, detail, provider) ? {} : { limits: false }),
       },
       ...(setup && (setup.installCommand || setup.installUrl)
         ? {

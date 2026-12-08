@@ -38,6 +38,8 @@ export type AgentCan = {
   questions?: boolean
   /** A running turn can be stopped. */
   stop?: boolean
+  /** Its plan limits can be read (false: it reports none, so none are shown or waited for). */
+  limits?: boolean
 }
 
 export type AgentExtras = {
