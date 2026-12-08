@@ -34,6 +34,7 @@ import type {
   Source,
   SourceId,
 } from '../core/types'
+import { readImage } from './images'
 import type { ShownPart } from './items'
 import { createLocal } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
@@ -1089,6 +1090,8 @@ export function createChatService(deps: {
         return void commands(String(message.cwd))
       case 'chat.search':
         return void search(String(message.id), message.query)
+      case 'chat.image':
+        return void readImage(request, threadOf(message.chat), message).then(emit)
     }
   }
 
