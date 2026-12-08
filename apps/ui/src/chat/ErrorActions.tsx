@@ -38,7 +38,7 @@ export function ContinueRow({
   onOpen,
 }: {
   chat: ChatSummary | undefined
-  info: ChatInfo | undefined
+  info: ChatInfo | null | undefined
   items: ChatItem[]
   /** Shows the new chat (in a tab of its own). */
   onOpen: (chat: string) => void
