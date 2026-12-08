@@ -170,8 +170,6 @@ export async function measure(executable, index, environment = {}, arguments_ = 
         HARNESS_CONFIG_DIR: path.join(dataRoot, 'config'),
         HARNESS_STARTUP_EXIT_AFTER_READY: '1',
         HARNESS_STARTUP_STARTED_AT: String(Date.now()),
-        // The budgets were measured on the classic interface; the new one has none yet.
-        TASTECODE_CLASSIC_UI: '1',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,

@@ -12,7 +12,6 @@ import {
 import { LUNERI_CHANNELS } from './luneri-channels.js'
 
 const page: SenderFacts = {
-  luneri: true,
   ownPage: true,
   mainFrame: true,
   ownFrameUrl: true,
@@ -26,7 +25,6 @@ describe('isAllowedLuneriSender', () => {
   })
 
   it.each([
-    ['the classic interface', { luneri: false }],
     ['a page from elsewhere', { ownPage: false }],
     ['a subframe', { mainFrame: false }],
     ['a frame whose own URL is foreign', { ownFrameUrl: false }],

@@ -18,8 +18,6 @@ import { LUNERI_CHANNELS as C } from './luneri-channels.js'
 type PathApi = typeof path.posix
 
 export type SenderFacts = {
-  /** The app opened the luneri interface. */
-  luneri: boolean
   /** dev's own-renderer check on the sender's URL (own-renderer.ts / isOwnRenderer). */
   ownPage: boolean
   /** The sending frame is the top frame of its page. */
@@ -34,7 +32,6 @@ export type SenderFacts = {
 
 export function isAllowedLuneriSender(facts: SenderFacts): boolean {
   return (
-    facts.luneri &&
     facts.ownPage &&
     facts.mainFrame &&
     facts.ownFrameUrl &&
