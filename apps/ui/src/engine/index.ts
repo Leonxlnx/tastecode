@@ -12,6 +12,7 @@
  */
 import type { ClientMessage } from '@yolren/contracts'
 import { createAgentsService } from './agents/service'
+import { createBrowserService, type BrowserClientMessage } from './browser/service'
 import { createChatService } from './chat/service'
 import { createConnection } from './core/connection'
 import type { Transport } from './core/dev'
@@ -20,6 +21,7 @@ import {
   ownServerListening,
   ownServerToken,
   serverBaseUrl,
+  showBrowserThread,
   WebSocketTransport,
 } from './core/dev-runtime'
 import { createEmitter } from './core/emitter'
@@ -29,7 +31,8 @@ import { createRosterStore } from './core/roster'
 import type { AgentsClientMessage, ChatClientMessage, Emit, Kept, RosterStore } from './core/types'
 
 export interface Engine {
-  /** Whether a message is one of the engine's: its type starts with `chat.` or `agents.`. */
+  /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.` or
+      `browser.`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -62,6 +65,8 @@ const isChat = (message: ClientMessage): message is ChatClientMessage =>
   message.type.startsWith('chat.')
 const isAgents = (message: ClientMessage): message is AgentsClientMessage =>
   message.type.startsWith('agents.')
+const isBrowser = (message: ClientMessage): message is BrowserClientMessage =>
+  message.type.startsWith('browser.')
 
 /** What's kept between runs when the page has no storage (a test): for this run only. */
 function memory(): Kept {
@@ -113,6 +118,17 @@ export function startEngine(
     kept: options.kept ?? pageStorage(),
   })
   const agents = createAgentsService({ connection, roster, emit })
+  const browser = createBrowserService({
+    connection,
+    emit,
+    threadOf: chat.threadOf,
+    onThread: chat.onThread,
+    announce: (thread) =>
+      showBrowserThread(
+        (capabilities) => transport.request('client.capabilities', capabilities),
+        thread,
+      ),
+  })
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
   connection.connect()
@@ -128,10 +144,11 @@ export function startEngine(
   }
 
   return {
-    handles: (message) => isChat(message) || isAgents(message),
+    handles: (message) => isChat(message) || isAgents(message) || isBrowser(message),
     send(message) {
       if (isChat(message)) chat.handle(message)
       else if (isAgents(message)) agents.handle(message)
+      else if (isBrowser(message)) browser.handle(message)
     },
     on,
   }
