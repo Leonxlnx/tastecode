@@ -49,6 +49,16 @@ type Words = {
   at?: number
 }
 
+/** How many agents the card names, and how many logos it shows, when there are more. */
+const NAMED = 2
+const LOGOS = 4
+
+/** Agents' names for a line: "A or B", and "A, B or another agent" when there are more. */
+const namesOf = (named: Agent[], of: number) =>
+  of > named.length
+    ? `${named.map((agent) => agent.name).join(', ')} or another agent`
+    : named.map((agent) => agent.name).join(' or ')
+
 /** An account's name, short enough for the sidebar: an address without its domain. */
 const short = (agent: Agent, id: string) => {
   const account = accountOf(agent, id)
@@ -75,15 +85,17 @@ function wordsFor(state: Agents, seen: number, now: number): Words | null {
     if (!settled(state)) return null
     const have = agents.filter((agent) => agent.installed)
     const waiting = agents.some((agent) => agent.accounts.some((account) => account.signingIn))
+    // The card was drawn for two agents: it names the first two and shows a few logos.
+    const named = (have.length ? have : agents).slice(0, NAMED)
     return {
       key: 'connect',
-      logos: agents.map((agent) => agent.id),
+      logos: (have.length ? have : agents).slice(0, LOGOS).map((agent) => agent.id),
       title: 'Connect your agents',
       line: waiting
         ? 'Finish signing in in your browser.'
         : have.length
-          ? `Sign in to ${have.map((agent) => agent.name).join(' or ')} to start.`
-          : `Install ${agents.map((agent) => agent.name).join(' or ')}, then sign in here.`,
+          ? `Sign in to ${namesOf(named, have.length)} to start.`
+          : `Install ${namesOf(named, agents.length)}, then sign in here.`,
       action: { label: have.length ? 'Connect' : 'Set up', open: true },
     }
   }
@@ -136,7 +148,10 @@ export function AgentsCard({ onOpen }: { onOpen: () => void }) {
           <section className="yl-agents__card" aria-label="Agents">
             <div className="yl-agents__logos" aria-hidden>
               {shown.logos.map((id) => (
-                <ProviderLogo key={id} src={logoFor(state.agents.find((agent) => agent.id === id))} />
+                <ProviderLogo
+                  key={id}
+                  src={logoFor(state.agents.find((agent) => agent.id === id))}
+                />
               ))}
             </div>
             <div className="yl-agents__title">{shown.title}</div>

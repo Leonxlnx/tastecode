@@ -307,6 +307,8 @@ export function ProfileMenu({
         )}
         {usage.map(({ key, agent, account, name }) => {
           const peak = tightest(account)?.percent
+          // An agent that reports no plan limits has nothing to open.
+          const opens = agent.can?.limits !== false
           return [
             row(
               key,
@@ -324,41 +326,42 @@ export function ProfileMenu({
                   </span>
                 )}
               </>,
-              { opens: true },
+              { opens },
             ),
-            below(
-              key,
-              <div className="yl-usage">
-                {account.limits.map((limit) => (
-                  <div
-                    key={limit.id}
-                    className="yl-limit"
-                    data-high={limit.percent >= HIGH ? '' : undefined}
-                  >
-                    <div className="yl-limit__top">
-                      <span>{limit.label}</span>
-                      <span className="yl-limit__value">{limit.percent}%</span>
-                    </div>
-                    <span
-                      className="yl-limit__track"
-                      role="progressbar"
-                      aria-label={`${name}, ${limit.label}`}
-                      aria-valuenow={limit.percent}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
+            opens &&
+              below(
+                key,
+                <div className="yl-usage">
+                  {account.limits.map((limit) => (
+                    <div
+                      key={limit.id}
+                      className="yl-limit"
+                      data-high={limit.percent >= HIGH ? '' : undefined}
                     >
-                      <span className="yl-limit__fill" style={{ width: `${limit.percent}%` }} />
-                    </span>
-                    <div className="yl-limit__resets">{resets(limit.resetsAt, now)}</div>
-                  </div>
-                ))}
-                {account.limits.length === 0 && (
-                  <div className="yl-limit__resets">
-                    {account.metered ? 'Billed by use: no plan limits.' : 'Limits not read yet.'}
-                  </div>
-                )}
-              </div>,
-            ),
+                      <div className="yl-limit__top">
+                        <span>{limit.label}</span>
+                        <span className="yl-limit__value">{limit.percent}%</span>
+                      </div>
+                      <span
+                        className="yl-limit__track"
+                        role="progressbar"
+                        aria-label={`${name}, ${limit.label}`}
+                        aria-valuenow={limit.percent}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                      >
+                        <span className="yl-limit__fill" style={{ width: `${limit.percent}%` }} />
+                      </span>
+                      <div className="yl-limit__resets">{resets(limit.resetsAt, now)}</div>
+                    </div>
+                  ))}
+                  {account.limits.length === 0 && (
+                    <div className="yl-limit__resets">
+                      {account.metered ? 'Billed by use: no plan limits.' : 'Limits not read yet.'}
+                    </div>
+                  )}
+                </div>,
+              ),
           ]
         })}
       </div>

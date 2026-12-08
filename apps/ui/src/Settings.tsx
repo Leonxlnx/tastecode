@@ -186,7 +186,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
                 <div className="yl-limit__resets">{resets(limit.resetsAt, now)}</div>
               </div>
             ))}
-            {account.signedIn && account.limits.length === 0 && (
+            {account.signedIn && account.limits.length === 0 && agent.can?.limits !== false && (
               <p className="yl-set__note">
                 {account.metered
                   ? 'This account is billed by what it uses, so no plan limits apply.'
