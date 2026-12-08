@@ -2,7 +2,7 @@
  * Messages between the window and the host process. They cross a MessagePort as structured
  * clones, and both ends are ours, so there is no runtime schema check on this hot path.
  */
-import type { AgentExtras } from './agents-extra'
+import type { AgentExtras, AgentsStateExtras } from './agents-extra'
 import type { ChatDraftMessage, ChatQuestionExtras } from './answers-extra'
 import type { ChatCan } from './chat-extra'
 import type { ChatActivity, ShellClientMessage, ShellHostMessage } from './shell-extra'
@@ -280,7 +280,7 @@ export type HostMessage =
       that changes): no, with why, when this Xcode has nothing to send it through. */
   | { type: 'sim.inputs'; udid: string; ok: boolean; error?: string }
   /** The agents, their accounts and limits as the host knows them now (`agents.watch`). */
-  | { type: 'agents.state'; agents: Agent[] }
+  | ({ type: 'agents.state'; agents: Agent[] } & AgentsStateExtras)
   /** Every chat, newest first. */
   | { type: 'chat.list'; chats: ChatSummary[] }
   | { type: 'chat.found'; id: string; hits: ChatHit[] }
