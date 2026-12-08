@@ -17,20 +17,15 @@ const {
 const ID = '00000000-0000-4000-8000-000000000001'
 
 describe('agent browser capability', () => {
-  it('names the shown chat, again on each switch, and none once it is gone', async () => {
+  // Nothing in the interface answers browser commands yet, so none are announced, not even in
+  // the desktop app (mocked above) and not for a chat a panel shows.
+  it('announces no browser tools, in the desktop app too', async () => {
     const sent: unknown[] = []
     const send = async (capabilities: unknown) => sent.push(capabilities)
-    const hideFirst = showBrowserThread(send, 'chat-1')
-    const hideSecond = showBrowserThread(send, 'chat-2')
-    hideFirst()
-    hideSecond()
-    expect(sent.map((value) => (value as { browserThreads: string[] }).browserThreads)).toEqual([
-      ['chat-1'],
-      ['chat-1', 'chat-2'],
-      ['chat-2'],
-      [],
-    ])
-    expect(clientCapabilities()).toMatchObject({ browserTools: true, browserThreads: [] })
+    const hide = showBrowserThread(send, 'chat-1')
+    hide()
+    expect(sent).toEqual([{ previewCapture: false }, { previewCapture: false }])
+    expect(clientCapabilities()).toEqual({ previewCapture: false })
   })
 
   // The workspace panel loads on first use; a command that came first must still reach it.

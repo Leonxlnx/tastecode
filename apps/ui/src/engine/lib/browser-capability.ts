@@ -1,20 +1,17 @@
 import type { BrowserCommand, ParamsOf } from '@harness/contracts'
-import { canCapturePreview, isDesktop } from './server-bridge.js'
+import { canCapturePreview } from './server-bridge.js'
 
 /** The chats whose own browser tab this window shows, one entry per workspace panel. */
 const shown = new Map<symbol, string>()
 
 /**
- * What this window tells the server it can do. The desktop app runs agent browser commands on a
- * chat's own tab; the server sends them only for the chats listed here.
+ * What this window tells the server it can do. No browser tools, not even in the desktop app:
+ * nothing in the designer's interface answers `browser.command` yet, and announcing them made
+ * the server hand agents a browser tool that never answered. The browser panel that runs those
+ * commands turns them back on (`browserTools` and the shown chats as `browserThreads`).
  */
 export function clientCapabilities(): ParamsOf<'client.capabilities'> {
-  return {
-    previewCapture: canCapturePreview,
-    ...(isDesktop
-      ? { browserTools: true, browserThreads: [...new Set(shown.values())].slice(0, 16) }
-      : {}),
-  }
+  return { previewCapture: canCapturePreview }
 }
 
 /**
