@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Apple's Liquid Glass behind an Electron window (macOS 26+)",
   "private": true,
+  "os": [
+    "darwin"
+  ],
   "main": "index.js",
   "types": "index.d.ts",
   "scripts": {
