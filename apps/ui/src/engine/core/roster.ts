@@ -10,6 +10,7 @@
  * its provider's name. The engine only reads the roster; it never writes it (R12).
  */
 import type { Capabilities, Model, ProviderId, ResultOf } from './dev'
+import { agentMark, DEFAULT_ACCOUNT_ID, providerMark } from './dev-agents'
 import { sourceId } from './sources'
 import type { Connection, RosterStore, Source, SourceId, SourceRef } from './types'
 
@@ -21,8 +22,8 @@ export type AccountsListing = ResultOf<'accounts.list'>
 export type ProviderAccount = AccountsListing['accounts'][number]
 export type ProviderSetup = NonNullable<ProviderStatus['setup']>
 
-/** The account every provider has: the CLI's own config folder (dev's DEFAULT_ACCOUNT_ID). */
-export const DEFAULT_ACCOUNT = 'default'
+/** The account every provider has: the CLI's own config folder. */
+export const DEFAULT_ACCOUNT: string = DEFAULT_ACCOUNT_ID
 
 /** What the agents half needs beyond `Source`, per source. */
 export type SourceDetail = {
@@ -35,8 +36,11 @@ export type SourceDetail = {
   problem?: string
   /** False when `auth.signOut` cannot sign it out (its CLI does). */
   signOut?: boolean
-  /** dev's mark id for its logo (provider-presentation.ts). */
+  /** The classic client's mark id for its logo (provider-presentation.ts). */
   mark: string
+  /** False for a provider whose every chat names one of its agents: it has no models of its
+      own to list or pick. */
+  alone?: false
 }
 
 export interface Roster extends RosterStore {
@@ -49,32 +53,32 @@ export interface Roster extends RosterStore {
   refreshAccounts(): Promise<void>
 }
 
-/** dev's provider marks (provider-presentation.ts), by the source's own identity. */
-const PROVIDER_MARKS: Readonly<Record<string, string>> = {
-  codex: 'openai',
-  'claude-code': 'anthropic',
-  grok: 'grok',
-  cursor: 'cursor',
-  opencode: 'opencode',
-  antigravity: 'antigravity',
-  pi: 'pi',
-  acp: 'acp',
-  api: 'custom',
+/** The classic client's mark for a provider or one of its agents (provider-presentation.ts). */
+function markOfProvider(provider: ProviderId): string {
+  try {
+    return providerMark(provider)
+  } catch {
+    // A provider this build doesn't know: the generic mark.
+    return 'custom'
+  }
 }
-/** ACP agents whose registry mark dev draws (provider-presentation.ts `agentMark`). */
-const AGENT_MARKS = new Set([
-  'gemini', 'kimi', 'qwen', 'devin', 'copilot', 'droid', 'cline', 'goose', 'junie', 'auggie',
-  'vibe', 'kilo', 'qoder', 'codebuddy',
-])
-const markOfProvider = (provider: ProviderId) => PROVIDER_MARKS[provider] ?? 'custom'
-const markOfAgent = (agent: string) => (AGENT_MARKS.has(agent) ? agent : 'acp')
+const markOfAgent = (agent: string): string => agentMark(agent)
 
-/** A provider that answers for itself (not only through an agent or a connection). */
+/** A provider that answers for itself (`models.list`, `auth.status`) without an agent or a
+    connection: it is a source of its own. Absent shape: an older server, every provider was. */
 function isDirect(status: ProviderStatus): boolean {
   const shape = status.source
-  if (!shape) return true
-  return shape.direct && !shape.connection && shape.agent !== 'required'
+  if (!shape) return status.id !== 'acp' && status.id !== 'api'
+  return shape.direct && !shape.connection
 }
+
+/** The provider whose sources are its API connections. */
+const isConnections = (status: ProviderStatus) =>
+  status.source ? status.source.connection : status.id === 'api'
+
+/** Whether a chat can run on the provider alone; one whose every chat names an agent (a
+    harness) is listed for its sign-in, but has no models of its own to pick. */
+const runsAlone = (status: ProviderStatus) => status.source?.agent !== 'required'
 
 /** Whether the user's provider roster lets this source show (dev's `rosterAllows`): before a
     roster was saved every provider may and no ACP agent; harnesses and connections are not
@@ -86,9 +90,6 @@ function allowed(keys: readonly string[] | null, kind: SourceDetail['kind'], id:
 }
 
 type Entry = { source: Source; detail: SourceDetail; generation: number }
-
-/** Shallow-equal for the listener fan-out. */
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 export function createRosterStore(connection: Connection): Roster {
   const listeners = new Set<() => void>()
@@ -171,7 +172,7 @@ export function createRosterStore(connection: Connection): Roster {
       const id = sourceId(ref)
       if (!allowed(rosterKeys, detail.kind, id) || made.some((one) => one.source.id === id)) return
       const previous = byId.get(id)?.source
-      const listable = status.installed === true
+      const listable = status.installed === true && detail.alone !== false
       made.push({
         generation,
         detail,
@@ -183,7 +184,11 @@ export function createRosterStore(connection: Connection): Roster {
           capabilities,
           // Earlier models stay shown while they are read again.
           models: listable ? (previous?.models ?? []) : [],
-          modelsState: listable ? (previous?.modelsState === 'ready' ? 'ready' : 'loading') : 'ready',
+          modelsState: listable
+            ? previous?.modelsState === 'ready'
+              ? 'ready'
+              : 'loading'
+            : 'ready',
         },
       })
     }
@@ -202,11 +207,12 @@ export function createRosterStore(connection: Connection): Roster {
           mark: markOfProvider(status.id),
           ...(status.setup ? { setup: status.setup } : {}),
           ...(status.problem ? { problem: status.problem } : {}),
+          ...(runsAlone(status) ? {} : { alone: false as const }),
         },
       )
     }
     // ACP agents are reached through the provider that answers `acp.agents`; it names them.
-    const acp = providers.find((status) => status.source?.agent === 'required' && status.id === 'acp')
+    const acp = providers.find((status) => status.id === 'acp')
     if (acp) {
       for (const agent of agents) {
         add(
@@ -236,13 +242,16 @@ export function createRosterStore(connection: Connection): Roster {
         { kind: 'harness', mark: markOfProvider(harness.provider) },
       )
     }
-    const api = providers.find((status) => status.source?.connection === true)
+    const api = providers.find(isConnections)
     if (api) {
       for (const entry of connections.filter((one) => one.enabled)) {
         add(
           { provider: api.id, connectionId: entry.id },
           entry.displayName,
-          { installed: true, auth: entry.credentialConfigured ? 'authenticated' : 'unauthenticated' },
+          {
+            installed: true,
+            auth: entry.credentialConfigured ? 'authenticated' : 'unauthenticated',
+          },
           api.capabilities,
           {
             kind: 'connection',
@@ -259,10 +268,22 @@ export function createRosterStore(connection: Connection): Roster {
     generation += 1
     const [providers, agents, harnesses, connections, roster] = await Promise.all([
       connection.request('providers.list', {}).then((result) => result.providers),
-      ok(connection.request('acp.agents', {}).then((result) => result.agents), []),
-      ok(connection.request('harnesses.list', {}).then((result) => result.harnesses), []),
-      ok(connection.request('connections.list', {}).then((result) => result.connections), []),
-      ok(connection.request('providers.roster', {}).then((result) => result.keys), rosterKeys),
+      ok(
+        connection.request('acp.agents', {}).then((result) => result.agents),
+        [],
+      ),
+      ok(
+        connection.request('harnesses.list', {}).then((result) => result.harnesses),
+        [],
+      ),
+      ok(
+        connection.request('connections.list', {}).then((result) => result.connections),
+        [],
+      ),
+      ok(
+        connection.request('providers.roster', {}).then((result) => result.keys),
+        rosterKeys,
+      ),
       readAccounts(),
     ])
     statuses = providers
@@ -273,7 +294,7 @@ export function createRosterStore(connection: Connection): Roster {
     notify()
     await Promise.all(
       entries
-        .filter((entry) => entry.source.installed === true)
+        .filter((entry) => entry.source.installed === true && entry.detail.alone !== false)
         .map((entry) => readModels(entry)),
     )
   }
@@ -301,17 +322,28 @@ export function createRosterStore(connection: Connection): Roster {
     rosterKeys = keys
     void refresh()
   })
-  connection.on('accounts.changed', () => {
+  /** Whether a source lists models of its own now. */
+  const lists = (entry: Entry) => entry.source.installed === true && entry.detail.alone !== false
+  connection.on('accounts.changed', ({ provider }) => {
     void readAccounts().then(() => {
       // A provider's own list is its active account's: list it again.
-      for (const entry of entries) if (entry.detail.kind === 'provider' && entry.source.installed)
-        void readModels(entry)
+      for (const entry of entries)
+        if (
+          entry.detail.kind === 'provider' &&
+          entry.source.ref.provider === provider &&
+          lists(entry)
+        )
+          void readModels(entry)
       notify()
     })
   })
   connection.on('models.changed', ({ provider, agent }) => {
     for (const entry of entries) {
-      if (entry.source.ref.provider === provider && entry.source.ref.agent === agent)
+      if (
+        entry.source.ref.provider === provider &&
+        entry.source.ref.agent === agent &&
+        lists(entry)
+      )
         void readModels(entry)
     }
   })
@@ -343,7 +375,8 @@ export function createRosterStore(connection: Connection): Roster {
         const model = source.models.find((one) => one.isDefault) ?? source.models[0]
         if (!model) continue
         const effort =
-          model.defaultReasoningEffort && model.reasoningEfforts.includes(model.defaultReasoningEffort)
+          model.defaultReasoningEffort &&
+          model.reasoningEfforts.includes(model.defaultReasoningEffort)
             ? model.defaultReasoningEffort
             : undefined
         return { source: source.id, model: model.id, ...(effort ? { effort } : {}) }
@@ -362,4 +395,3 @@ export function createRosterStore(connection: Connection): Roster {
 
 /** For tests and the agents half: a source's models as the window lists them. */
 export type { Model }
-export { errorText }
