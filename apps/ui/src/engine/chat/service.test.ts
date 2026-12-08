@@ -178,6 +178,7 @@ describe('chat.watch', () => {
         created: 100,
         updated: 200,
         state: 'running',
+        activity: 'working',
         unread: false,
       },
       {
