@@ -112,8 +112,9 @@ const SAID: Record<ChatStatus, string> = {
   ready: 'New',
 }
 
-/** The example chats are a plain browser's, where there's no host to list real ones. */
-const EXAMPLES = !host.available
+/** The example chats are the designer's demo's (a plain browser with no host and no server):
+    never next to real ones. */
+const EXAMPLES = host.demo
 
 /** One row's step: its 28px and the 2px gap above it. */
 const STEP = 30
