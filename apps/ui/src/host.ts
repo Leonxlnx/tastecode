@@ -126,6 +126,9 @@ export const host = {
   /** The chats and agents are TasteCode's server's (in the app, and in a browser that has
       a server to ask): not the host's, and not a plain browser's demo stand-ins. */
   engine: engine !== null,
+  /** A plain browser with no server to ask: the designer's demo, the only place example
+      data (chats, projects, tasks) is shown. Never in the app, never with the engine. */
+  demo: !window.yolren && engine === null,
 
   send(message: ClientMessage): void {
     if (engine?.handles(message)) engine.send(message)
