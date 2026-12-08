@@ -57,8 +57,8 @@ export function picturesOf(text: string): { alt: string; path: string }[] | null
   return found.length ? found : null
 }
 
-const nameOf = (alt: string, path: string) =>
-  alt.trim() || path.split(/[\\/]/).filter(Boolean).at(-1) || 'Picture'
+const fileOf = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) || 'Picture'
+const nameOf = (alt: string, path: string) => alt.trim() || fileOf(path)
 
 function ReplyPicture({ chat, alt, path }: { chat: string; alt: string; path: string }) {
   const box = useRef<HTMLButtonElement>(null)
@@ -92,7 +92,9 @@ function ReplyPicture({ chat, alt, path }: { chat: string; alt: string; path: st
       >
         {url ? <img src={url} alt={name} /> : <span>{name}</span>}
       </button>
-      {open && url && <Lightbox file={name} src={url} onClose={() => setOpen(false)} />}
+      {open && url && (
+        <Lightbox file={fileOf(path)} name={name} src={url} onClose={() => setOpen(false)} />
+      )}
     </>
   )
 }

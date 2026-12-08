@@ -90,17 +90,20 @@ const roomNow = () => ({
 })
 
 /**
- * The picture over the window. `src`: what's there to show now (a preview, or the picture
+ * The picture over the window. `file`: its file's name, which Download saves it as; `name`:
+ * what it's called, if not that. `src`: what's there to show now (a preview, or the picture
  * itself); `chat` and `path`: where to read it in full, if that's still to come.
  */
 export function Lightbox({
   file,
+  name = file,
   src,
   chat,
   path,
   onClose,
 }: {
   file: string
+  name?: string
   src: string | null
   chat?: string
   path?: string
@@ -182,7 +185,7 @@ export function Lightbox({
         className="yl-dd f-code-lb"
         role="dialog"
         aria-modal
-        aria-label={file}
+        aria-label={name}
         tabIndex={-1}
         data-closing={closing || undefined}
         onKeyDown={(e) => {
@@ -228,7 +231,7 @@ export function Lightbox({
             >
               <img
                 src={url}
-                alt={file}
+                alt={name}
                 draggable={false}
                 style={shown ? { width: shown.w, height: shown.h } : { visibility: 'hidden' }}
                 onLoad={(e) =>
@@ -250,7 +253,7 @@ export function Lightbox({
           )}
         </div>
         <div className="yl-dd__tray f-code-lb__foot">
-          <span className="f-code-lb__name">{file}</span>
+          <span className="f-code-lb__name">{name}</span>
           {url && (
             <>
               <button
