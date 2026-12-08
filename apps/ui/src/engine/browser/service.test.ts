@@ -45,7 +45,12 @@ function setup(threads: Record<string, string> = { 'chat-1': THREAD }) {
   const results = () =>
     transport.requests
       .filter((request) => request.method === 'browser.result')
-      .map((request) => request.params as Record<string, unknown>)
+      // What the server would refuse fails here (the fake's own refusal is swallowed by the
+      // engine, as a refused answer is).
+      .map((request) => {
+        methods['browser.result'].params.parse(request.params)
+        return request.params as Record<string, unknown>
+      })
   /** The server sends an agent's command. */
   const command = (n: number, fields: Record<string, unknown>, threadId = THREAD) =>
     transport.emit('browser.command', {
