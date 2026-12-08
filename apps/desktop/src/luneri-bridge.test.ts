@@ -45,6 +45,8 @@ beforeEach(() => {
   electron.send.mockClear()
   postMessage.mockClear()
   vi.stubGlobal('postMessage', postMessage)
+  vi.stubGlobal('document', { activeElement: null, body: new EventTarget() })
+  vi.stubGlobal('KeyboardEvent', class extends Event {})
 })
 afterEach(() => {
   process.argv = originalArgv

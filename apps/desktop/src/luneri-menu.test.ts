@@ -2,20 +2,23 @@ import { describe, expect, it } from 'vitest'
 import { NATIVE_MENU_ACTIONS } from './menu-contract.js'
 import {
   isLuneriKeyChord,
-  LUNERI_MENU_KEYS,
   LUNERI_ZOOM_KEYS,
+  luneriKeyFor,
   unroutedLuneriActions,
 } from './luneri-menu.js'
 
 describe('LUNERI_MENU_KEYS', () => {
   it('routes the commands the interface has to its own keys', () => {
-    expect(LUNERI_MENU_KEYS.newChat).toEqual({ key: 't', code: 'KeyT', primary: true })
-    expect(LUNERI_MENU_KEYS.toggleWorkspace).toMatchObject({ key: 'b', alt: true })
-    expect(LUNERI_MENU_KEYS.settings?.key).toBe(',')
+    expect(luneriKeyFor('newChat')).toEqual({ key: 't', code: 'KeyT', primary: true })
+    expect(luneriKeyFor('toggleWorkspace')).toMatchObject({ key: 'b', alt: true })
+    expect(luneriKeyFor('settings')?.key).toBe(',')
+    expect(luneriKeyFor('rollback')).toBeUndefined()
   })
 
   it('sends only chords the bridge accepts', () => {
-    for (const chord of [...Object.values(LUNERI_MENU_KEYS), ...Object.values(LUNERI_ZOOM_KEYS)])
+    const routed = NATIVE_MENU_ACTIONS.map(luneriKeyFor).filter((chord) => chord !== undefined)
+    expect(routed.length).toBeGreaterThan(5)
+    for (const chord of [...routed, ...Object.values(LUNERI_ZOOM_KEYS)])
       expect(isLuneriKeyChord(chord)).toBe(true)
   })
 

@@ -134,7 +134,7 @@ export class LuneriHost {
       this.restartTimer = undefined
       if (this.stopping) return
       this.start()
-      for (const target of [...this.targets.values()]) {
+      for (const target of this.targets.values()) {
         if (target.isDestroyed()) this.targets.delete(target.id)
         else this.introduce(target)
       }

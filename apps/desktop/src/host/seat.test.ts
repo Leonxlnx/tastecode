@@ -3,7 +3,7 @@ import { claudeSeat } from './seat'
 
 describe('claudeSeat', () => {
   it('starts the installed claude with its own default configuration', async () => {
-    const tool = { file: 'C:\Users\me\.local\bin\claude.exe', env: {}, shim: false }
+    const tool = { file: '/home/me/.local/bin/claude', env: {}, shim: false }
     const find = vi.fn(async () => tool)
     const seat = await claudeSeat(find)
     expect(find).toHaveBeenCalledExactlyOnceWith('claude')

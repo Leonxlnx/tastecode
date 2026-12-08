@@ -46,7 +46,15 @@ type PageGlobals = {
   KeyboardEvent: new (type: string, init: Record<string, unknown>) => Event
   postMessage(message: unknown, targetOrigin: string, transfer: readonly unknown[]): void
 }
-const page = () => globalThis as unknown as PageGlobals
+function isPage(value: object): value is PageGlobals {
+  return 'document' in value && 'KeyboardEvent' in value && 'postMessage' in value
+}
+/** The window this preload runs in; it always is one. */
+function page(): PageGlobals {
+  const scope: object = globalThis
+  if (!isPage(scope)) throw new Error('The luneri bridge runs only in a page')
+  return scope
+}
 
 export function pressKey(chord: LuneriKeyChord, mac = process.platform === 'darwin'): void {
   const { document, KeyboardEvent } = page()

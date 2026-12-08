@@ -14,7 +14,7 @@ export type LuneriKeyChord = {
   alt?: true
 }
 
-export const LUNERI_MENU_KEYS: Partial<Record<NativeMenuAction, LuneriKeyChord>> = {
+const MENU_KEYS = {
   // A new tab on New chat, ready to type in (his ⌘T).
   newChat: { key: 't', code: 'KeyT', primary: true },
   // Search over chats, projects and commands (his ⌘K).
@@ -27,17 +27,22 @@ export const LUNERI_MENU_KEYS: Partial<Record<NativeMenuAction, LuneriKeyChord>>
   // The right panel (his ⌘⌥B).
   toggleWorkspace: { key: 'b', code: 'KeyB', primary: true, alt: true },
   interrupt: { key: '.', code: 'Period', primary: true },
+} satisfies Partial<Record<NativeMenuAction, LuneriKeyChord>>
+
+/** The key press a menu action arrives as in the interface; undefined when it has none. */
+export function luneriKeyFor(action: NativeMenuAction): LuneriKeyChord | undefined {
+  return Object.hasOwn(MENU_KEYS, action) ? MENU_KEYS[action as keyof typeof MENU_KEYS] : undefined
 }
 
-export const LUNERI_ZOOM_KEYS: Record<'in' | 'out' | 'reset', LuneriKeyChord> = {
+export const LUNERI_ZOOM_KEYS = {
   in: { key: '=', code: 'Equal', primary: true },
   out: { key: '-', code: 'Minus', primary: true },
   reset: { key: '0', code: 'Digit0', primary: true },
-}
+} satisfies Record<'in' | 'out' | 'reset', LuneriKeyChord>
 
 /** Menu actions the designer's interface has nothing for; their items do nothing there. */
 export function unroutedLuneriActions(all: readonly NativeMenuAction[]): NativeMenuAction[] {
-  return all.filter((action) => !LUNERI_MENU_KEYS[action])
+  return all.filter((action) => !luneriKeyFor(action))
 }
 
 export function isLuneriKeyChord(value: unknown): value is LuneriKeyChord {

@@ -134,7 +134,7 @@ import {
   reportLuneriFrame,
   type LuneriNote,
 } from './luneri-ipc.js'
-import { LUNERI_MENU_KEYS, LUNERI_ZOOM_KEYS } from './luneri-menu.js'
+import { luneriKeyFor, LUNERI_ZOOM_KEYS } from './luneri-menu.js'
 import {
   LUNERI_BACKGROUND,
   LUNERI_MIN_SIZE,
@@ -1267,7 +1267,7 @@ function sendNativeMenuAction(action: NativeMenuAction, source: NativeMenuAction
   if (!window || window.isDestroyed()) return
   if (luneri) {
     // The designer's page has no menu listener: the item arrives as the key it listens for.
-    const chord = LUNERI_MENU_KEYS[action]
+    const chord = luneriKeyFor(action)
     if (chord) window.webContents.send(LUNERI_CHANNELS.key, chord)
     return
   }
