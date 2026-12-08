@@ -86,9 +86,7 @@ export function AgentRunRows({ agent }: { agent: Agent }) {
   if (agent.installed === true && update)
     return (
       <div className="f-agentset-run">
-        <span className="yl-set__icon" aria-hidden>
-          <span className="f-agentset-run__dot" />
-        </span>
+        <span className="yl-set__icon" aria-hidden />
         <span className="f-agentset-run__words">
           <span className="f-agentset-run__state">
             {update.latest ? `Version ${update.latest} is out` : 'A newer version is out'}

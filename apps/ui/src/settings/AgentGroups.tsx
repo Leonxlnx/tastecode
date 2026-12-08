@@ -20,12 +20,12 @@ import { adoptAccount, allowHelpers, canSetUp, useSetup } from '../features/agen
 import { ApiConnections } from './ApiConnection'
 import '../styles/features/agentset.css'
 
-const days = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
-/** When a folder was last used, as "used 3 days ago". */
+/** When a folder was last used, as "used 3 days ago" (in the interface's own words, not the
+    system's language). */
 function usedAgo(at: number | undefined, now: number) {
   if (at === undefined) return ''
-  const ago = Math.max(0, Math.round((now - at) / 86_400_000))
-  return ` · used ${days.format(-ago, 'day')}`
+  const ago = Math.max(0, Math.floor((now - at) / 86_400_000))
+  return ` · used ${ago === 0 ? 'today' : ago === 1 ? 'yesterday' : `${ago} days ago`}`
 }
 
 function FoundRow({ found, agentName }: { found: FoundAccount; agentName: string }) {

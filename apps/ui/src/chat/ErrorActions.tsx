@@ -1,16 +1,16 @@
 /**
  * Over a chat's box when its last turn failed: carry the chat on in another agent, as the
  * classic client offers after an error (App.tsx, "Continue elsewhere"; continue-account.ts).
- * The row says the turn failed and opens a menu of the other agents you can use, each with
- * the model it would start on; picking one starts a new chat there that carries this one's
- * conversation (`thread.start` with `continueFrom`) and sends your last message again, and
- * shows it in a tab of its own. This chat stays as it was.
+ * The row offers to carry the chat on elsewhere; Choose… opens a menu of the other agents you
+ * can use, each with the model it would start on; picking one starts a new chat there that
+ * carries this one's conversation (`thread.start` with `continueFrom`) and sends your last
+ * message again, and shows it in a tab of its own. This chat stays as it was.
  */
 import { useRef, useState } from 'react'
 import type { ChatInfo, ChatItem, ChatPart, ChatSummary } from '@yolren/contracts'
 import { useAgents } from '../agents'
 import { ChoiceMenu, type Choice } from '../ChoiceMenu'
-import { FailedIcon } from '../icons'
+import { ForkIcon } from '../icons'
 import { usable } from '../models'
 import { ProviderLogo } from '../ProviderLogo'
 import { sameSource } from '../engine/core/sources'
@@ -87,18 +87,19 @@ export function ContinueRow({
       <div className="yl-acc__inner">
         <div className="yl-now" role="status">
           <span className="yl-now__mark f-agentset-cont__mark">
-            <FailedIcon />
+            <ForkIcon />
           </span>
-          <span className="yl-now__doing">That turn didn’t finish.</span>
+          <span className="yl-now__doing">Carry this chat on in another agent</span>
           <span className="f-agentset-cont__gap" />
           <button
             ref={button}
             className="f-agentset-cont__go yl-hov"
+            aria-label="Continue in another agent"
             aria-haspopup="menu"
             aria-expanded={open !== null}
             onClick={(e) => setOpen(open ? null : { fromKeys: e.detail === 0 })}
           >
-            Continue in another agent…
+            Choose…
           </button>
         </div>
       </div>
