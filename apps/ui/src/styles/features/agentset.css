@@ -69,3 +69,126 @@
 .f-agentset-run .yl-set__btn + .yl-set__btn {
   margin-left: 2px;
 }
+
+/* ---------- The first run (Welcome.tsx) ----------
+   On New chat, in the chat box's own cell of the page's grid, hung from the top so the chat
+   box stays where it always is: a page title, a line, then Settings' sheets. */
+.f-agentset-welcome {
+  grid-area: 1 / 1;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(100%, 720px);
+  font: 400 14px / 18px var(--font-ui);
+}
+
+.f-agentset-welcome__title {
+  margin: 0;
+  padding: 0 14px;
+  color: var(--nd-text);
+  font: 600 20px / 24px var(--font-ui);
+  letter-spacing: -0.012em;
+}
+
+.f-agentset-welcome__lead {
+  margin: 0 0 4px;
+  padding: 0 14px;
+  color: var(--nd-text-2);
+  font: 400 13px / 18px var(--font-ui);
+  text-wrap: pretty;
+}
+
+.f-agentset-welcome__foot {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 4px;
+}
+
+/* An agent to list: its logo, its name over its state, then what to do and its switch. */
+.f-agentset-pick {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 6px 8px 6px 10px;
+}
+
+.f-agentset-pick > .yl-set__btn {
+  margin-left: 4px;
+}
+
+.f-agentset-pick__switch {
+  display: grid;
+  place-items: center;
+  flex: none;
+  height: 24px;
+  padding: 0 4px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+}
+
+.f-agentset-pick__switch:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 1px;
+}
+
+/* ---------- Over a chat's box after a failed turn (chat/ErrorActions.tsx) ----------
+   The chat's own "now" row (.yl-now), with the way on at its end. */
+.f-agentset-cont__mark {
+  color: var(--nd-text-2);
+}
+
+.f-agentset-cont__gap {
+  flex: 1;
+}
+
+.f-agentset-cont__go {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  font: 500 12px / 1 var(--font-ui);
+  transition: color var(--dur-hover) ease;
+}
+
+.f-agentset-cont__go:hover,
+.f-agentset-cont__go[aria-expanded='true'] {
+  color: var(--nd-text);
+}
+
+/* ---------- API connections and found accounts (settings/ApiConnection.tsx, AgentGroups.tsx) */
+
+/* A connection's new key: the field, Save at its end. */
+.f-agentset-key {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.f-agentset-key > .yl-np__field {
+  flex: 1;
+}
+
+/* An account folder found on this computer: where it is, when it was used, Add. */
+.f-agentset-found {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 6px 8px 6px 10px;
+}
+
+.f-agentset-found .yl-set__about {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-agentset-found__error {
+  padding: 0 12px 8px 35px;
+}
