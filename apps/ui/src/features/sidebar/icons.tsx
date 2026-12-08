@@ -38,10 +38,7 @@ export function ArchiveIcon({ size = 16 }: { size?: number }) {
         </Cut>
       </defs>
       <rect x="1.25" y="2.25" width="13.5" height="3.5" rx="1.25" />
-      <path
-        mask={`url(#${cut})`}
-        d="M2.5 6.75h11v5.5a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2Z"
-      />
+      <path mask={`url(#${cut})`} d="M2.5 6.75h11v5.5a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2Z" />
     </svg>
   )
 }
@@ -57,10 +54,7 @@ export function UnarchiveIcon({ size = 16 }: { size?: number }) {
         </Cut>
       </defs>
       <rect x="1.25" y="2.25" width="13.5" height="3.5" rx="1.25" />
-      <path
-        mask={`url(#${cut})`}
-        d="M2.5 6.75h11v5.5a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2Z"
-      />
+      <path mask={`url(#${cut})`} d="M2.5 6.75h11v5.5a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2Z" />
     </svg>
   )
 }

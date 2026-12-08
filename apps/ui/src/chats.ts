@@ -93,8 +93,7 @@ export function projectsOf(chats: Chat[], examples: boolean, places?: Place[] | 
   const none = folders.delete(NO_FOLDER.id)
   const pinned = new Set(places?.filter((place) => place.pinned).map((place) => place.path))
   const named = [...folders.values()].sort(
-    (a, b) =>
-      Number(pinned.has(b.id)) - Number(pinned.has(a.id)) || a.name.localeCompare(b.name),
+    (a, b) => Number(pinned.has(b.id)) - Number(pinned.has(a.id)) || a.name.localeCompare(b.name),
   )
   return [...named, ...(none ? [NO_FOLDER] : []), ...(examples ? EXAMPLE_PROJECTS : [])]
 }

@@ -84,12 +84,18 @@ const roster: RosterStore = {
 
 function memory(): Kept {
   const all = new Map<string, string>()
-  return { getItem: (key) => all.get(key) ?? null, setItem: (key, value) => void all.set(key, value) }
+  return {
+    getItem: (key) => all.get(key) ?? null,
+    setItem: (key, value) => void all.set(key, value),
+  }
 }
 
 type Answers = Partial<{ [M in MethodName]: (params: never) => unknown }>
 
-function engine(answers: Answers = {}, settings: SidebarSettings = { mode: 'classic', autoSettleDays: 3 }) {
+function engine(
+  answers: Answers = {},
+  settings: SidebarSettings = { mode: 'classic', autoSettleDays: 3 },
+) {
   let list = projectsList()
   let kept = settings
   const base: Answers = {
@@ -177,11 +183,12 @@ describe('places.watch', () => {
     e.places.handle({ type: 'places.watch' })
     await wait()
     expect(e.of('places.settings').at(-1)).toEqual({ type: 'places.settings', archiveAfter: null })
-    expect(e.of('places.list').at(-1)?.places.map((one) => one.name)).toEqual([
-      'Site',
-      'app',
-      'empty',
-    ])
+    expect(
+      e
+        .of('places.list')
+        .at(-1)
+        ?.places.map((one) => one.name),
+    ).toEqual(['Site', 'app', 'empty'])
     // A chat changing isn't news for the projects.
     const told = e.of('places.list').length
     e.transport.emit('thread.lifecycle', { threadId: 'th-1', lifecycle: ACTIVE })
@@ -227,11 +234,12 @@ describe('places.watch', () => {
     e.places.handle({ type: 'places.watch' })
     await wait()
     e.places.handle({ type: 'places.pin', path: 'E:/work/empty', pinned: true })
-    expect(e.of('places.list').at(-1)?.places.map((one) => one.name)).toEqual([
-      'Site',
-      'empty',
-      'app',
-    ])
+    expect(
+      e
+        .of('places.list')
+        .at(-1)
+        ?.places.map((one) => one.name),
+    ).toEqual(['Site', 'empty', 'app'])
     await wait()
     expect(e.asked('projects.pin')).toEqual([{ path: 'E:/work/empty', pinned: true }])
   })
@@ -249,7 +257,12 @@ describe('places.watch', () => {
     await wait()
     expect(e.asked('projects.remove')).toEqual([{ path: 'E:/work/site' }])
     expect(e.of('engine.notice').at(-1)?.text).toBe(NOT_REMOVED)
-    expect(e.of('places.list').at(-1)?.places.map((one) => one.name)).toContain('Site')
+    expect(
+      e
+        .of('places.list')
+        .at(-1)
+        ?.places.map((one) => one.name),
+    ).toContain('Site')
     expect(e.row('th-2')).toBeDefined()
     // While it was gone, it was gone with its chat.
     const lists = e.of('chat.list')
