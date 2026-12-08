@@ -47,6 +47,7 @@ import {
 } from 'react'
 import type { ChatCommand, ChatInfo, ChatSummary } from '@yolren/contracts'
 import { AttachMenu } from './AttachMenu'
+import { useComposerExtras } from './features/composer'
 import { matching, SlashMenu } from './SlashMenu'
 import { commandsFor, ownCommand } from './chat/commands'
 import { EFFORT_IDS, loadChoices, outgoing, pickerModel, runs, saveChoices } from './chat/outgoing'
@@ -252,6 +253,16 @@ export function Composer({
   const empty = parts.length === 0
   const written = parts.some((part) => 'attachment' in part || part.text.trim() !== '')
   const ready = written && agent !== null && folder !== null
+  // Skills and MCP servers from $ and @, Creatify, dictation (features/composer).
+  const extras = useComposerExtras({
+    field,
+    form,
+    chat: chat?.id ?? null,
+    cwd,
+    agent: info?.setup?.agent ?? agent?.agent ?? null,
+    busy: working,
+    place: () => placeFor(),
+  })
 
   // A chat's box, just after New chat sent: it glides down from where that box was, and
   // you're in it, to go on typing.
@@ -482,7 +493,7 @@ export function Composer({
       for (const item of files.values()) if (item.preview) URL.revokeObjectURL(item.preview)
       const id = sendMessage(
         chat?.id ?? null,
-        message,
+        extras.outgoing(message),
         {
           ...agent,
           effort: EFFORT_IDS[effort]!,
@@ -492,6 +503,7 @@ export function Composer({
         chat ? undefined : folder,
       )
       if (chat) return
+      extras.started(id)
       if (from) sentFrom = { rect: from, at: performance.now() }
       onSent?.(id)
     })
@@ -731,7 +743,9 @@ export function Composer({
               </span>
               <SwapText text={mode.label} />
             </button>
+            {extras.creatify}
           </div>
+          {extras.voice}
           {/* The model, a hairline, then its effort (.nd-model: the slider fades all three
               in step as it grows over them). */}
           <div className="nd-model yl-chat__model">
@@ -969,6 +983,7 @@ export function Composer({
         anchor={plus}
         onFiles={() => fileInput.current?.click()}
         onSlash={startSlash}
+        onResource={extras.start}
         onClose={(returnFocus) => {
           setMenu(null)
           if (returnFocus) plus.current?.focus({ preventScroll: true })
@@ -982,6 +997,7 @@ export function Composer({
         onActive={(at) => slash && setSlash({ ...slash, active: at })}
         onPick={(command) => putCommand(command, !command.hint)}
       />
+      {extras.menu}
       <ModelPicker
         open={picker !== null}
         fromKeys={picker?.fromKeys ?? false}

@@ -1,0 +1,54 @@
+/**
+ * The chat box's extras, for Composer.tsx to mount: the `$` skills and `@` MCP servers menu
+ * (ResourceMenu.tsx) and its start from the + menu, the Creatify switch (Creatify.tsx) and
+ * the marker it puts on a message, and dictation (Voice.tsx). Each listens to the box itself
+ * where it needs to (its text, keys, sending), so the box only places them.
+ */
+import type { RefObject } from 'react'
+import type { ChatPart } from '@yolren/contracts'
+import '../../styles/features/composer.css'
+import { useResourceMenu } from '../../ResourceMenu'
+import { Voice } from '../../Voice'
+import { Creatify } from './Creatify'
+import { creatifyStarted, isCreatify, withCreatify } from './creatify'
+
+export function useComposerExtras({
+  field,
+  form,
+  chat,
+  cwd,
+  agent,
+  busy,
+  place,
+}: {
+  /** The box's text. */
+  field: RefObject<HTMLDivElement | null>
+  /** The box. */
+  form: RefObject<HTMLFormElement | null>
+  /** The chat it's the box of; null on New chat. */
+  chat: string | null
+  /** The folder it works in; null: none that can be used. */
+  cwd: string | null
+  /** The agent the message goes to (its source id); null: none can take it. */
+  agent: string | null
+  /** The agent is working. */
+  busy: boolean
+  /** Where you were last typing in the box. */
+  place: () => Range
+}) {
+  const resources = useResourceMenu({ field, form, cwd, agent: agent ?? '', place })
+  return {
+    /** Mounted beside the slash menu. */
+    menu: resources.menu,
+    /** The + menu's Skills (`$`) and MCP servers (`@`) rows. */
+    start: resources.start,
+    /** In the row, after the permissions. */
+    creatify: <Creatify chat={chat} />,
+    /** In the row, between its two ends: it takes the room there, the microphone at its end. */
+    voice: <Voice agent={agent} busy={busy} field={field} form={form} place={place} />,
+    /** The message as it goes: with Creatify's marker while Creatify is on. */
+    outgoing: (parts: ChatPart[]) => (isCreatify(chat) ? withCreatify(parts) : parts),
+    /** New chat started a chat: it keeps Creatify. */
+    started: (id: string) => creatifyStarted(id),
+  }
+}
