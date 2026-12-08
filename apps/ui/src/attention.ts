@@ -3,8 +3,9 @@
  * (apps/web/src/chat-notifications.ts, app-update-install.ts and bridge.ts):
  *
  * - the chats that aren't at rest (working, waiting on an approval or a question, failed),
- *   from which the shell decides which system notifications to show while the window is
- *   away, and the badge on the Dock or taskbar icon (apps/desktop/src/chat-attention.ts);
+ *   from which the shell keeps the badge on the Dock or taskbar icon while the window is
+ *   away (apps/desktop/src/chat-attention.ts). The system notifications stay the page's own
+ *   (chat/store.ts), so the shell is told to show none;
  * - how many chats run a turn: a quit that begins while any does installs no update;
  * - how many chats have an agent at work: the computer stays awake meanwhile. Sent when it
  *   changes and repeated every few minutes while above zero, because the shell lets go of a
@@ -106,9 +107,12 @@ export function sameReport(left: ChatAttentionReport | undefined, right: ChatAtt
   return true
 }
 
-/** The page's notification level (Settings › General) in the shell's words. */
+/**
+ * The page's notification level (Settings › General) in the shell's words. The page shows its
+ * own notifications (chat/store.ts), so the shell only badges the icon; Off is off for both.
+ */
 export function modeOf(level: 'all' | 'needs-you' | 'off'): ChatNotificationMode {
-  return level === 'all' ? 'needs-you-or-finished' : level
+  return level === 'off' ? 'off' : 'badge-only'
 }
 
 export type ChatSignals = {

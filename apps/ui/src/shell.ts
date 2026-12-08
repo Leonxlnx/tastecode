@@ -28,8 +28,9 @@ export type UpdateState = {
 /** What a chat is doing, as the shell's notifications care (apps/desktop/src/chat-attention.ts). */
 export type ReportedChatState = 'working' | 'approval' | 'input' | 'failed'
 export type ReportedChat = { id: string; title: string; state: ReportedChatState }
-/** Which chats the shell notifies about: none, those that need you, or also those that end. */
-export type ChatNotificationMode = 'off' | 'needs-you' | 'needs-you-or-finished'
+/** Which chats the shell notifies about: none, those that need you, or also those that end;
+    or none while it still badges the icon (the page shows its own notifications). */
+export type ChatNotificationMode = 'off' | 'needs-you' | 'needs-you-or-finished' | 'badge-only'
 export type ChatAttentionReport = { mode: ChatNotificationMode; chats: ReportedChat[] }
 
 type Off = () => void
@@ -59,6 +60,3 @@ export function shellBridge(): ShellBridge | undefined {
 
 /** In the desktop app (its shell is there to tell), not a plain browser. */
 export const inDesktop = (): boolean => shellBridge()?.isDesktop === true
-
-/** Whether the shell shows the notifications and the badge for chats (else the page does). */
-export const shellNotifies = (): boolean => shellBridge()?.reportChatAttention !== undefined

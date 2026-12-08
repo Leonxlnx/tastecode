@@ -121,9 +121,9 @@ describe('which chats count', () => {
     expect(workingCount([made])).toBe(1)
   })
 
-  it('maps the page’s notification level onto the shell’s modes', () => {
-    expect(modeOf('all')).toBe('needs-you-or-finished')
-    expect(modeOf('needs-you')).toBe('needs-you')
+  it('leaves notifications to the page and asks the shell for the badge only, unless off', () => {
+    expect(modeOf('all')).toBe('badge-only')
+    expect(modeOf('needs-you')).toBe('badge-only')
     expect(modeOf('off')).toBe('off')
   })
 
