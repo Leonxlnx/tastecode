@@ -19,7 +19,8 @@ export function lazyTransport(load: () => Promise<Transport>): Transport {
   let wanted = false
   const states = new Set<(state: ConnectionState) => void>()
   const gaps = new Set<(expected: number, received: number) => void>()
-  const channels: { channel: ChannelName; listener: (data: never) => void }[] = []
+  /** Listeners put on before the transport was there: each puts itself on it when it is. */
+  const channels: ((transport: Transport) => void)[] = []
   const ready = load().then((transport) => {
     inner = transport
     transport.onState((state) => {
@@ -28,7 +29,7 @@ export function lazyTransport(load: () => Promise<Transport>): Transport {
     transport.onSequenceGap((expected, received) => {
       for (const listener of gaps) listener(expected, received)
     })
-    for (const { channel, listener } of channels) transport.on(channel, listener)
+    for (const put of channels) put(transport)
     if (wanted) transport.connect()
     return transport
   })
@@ -55,7 +56,7 @@ export function lazyTransport(load: () => Promise<Transport>): Transport {
     },
     on<C extends ChannelName>(channel: C, listener: (data: DataOf<C>) => void) {
       if (inner) return inner.on(channel, listener)
-      channels.push({ channel, listener: listener as (data: never) => void })
+      channels.push((transport) => void transport.on(channel, listener))
       // Taken off before it was ever put on the real one is not needed here: the engine's
       // listeners stay for the life of the page.
       return () => {}
