@@ -87,7 +87,11 @@ function roster(sources: Source[]) {
   return store
 }
 
-const AGENTS = [source('codex', 'Codex'), source('claude-code', 'Claude Code'), source('pi', 'Pi', false)]
+const AGENTS = [
+  source('codex', 'Codex'),
+  source('claude-code', 'Claude Code'),
+  source('pi', 'Pi', false),
+]
 
 function setup(resolver: TestRequestResolver, sources = AGENTS) {
   const transport = new TestTransport(resolver)
@@ -445,8 +449,22 @@ describe('the mcp half of the engine', () => {
     })
     t.mcp.handle({ type: 'agentMcp.watch', cwd: 'D:\\app' })
     await settle()
-    t.mcp.handle({ type: 'agentMcp.do', id: 's', agent: 'codex', cwd: 'D:\\app', server: 'linear', action: 'signOut' })
-    t.mcp.handle({ type: 'agentMcp.do', id: 'c', agent: 'codex', cwd: 'D:\\app', server: 'linear', action: 'reconnect' })
+    t.mcp.handle({
+      type: 'agentMcp.do',
+      id: 's',
+      agent: 'codex',
+      cwd: 'D:\\app',
+      server: 'linear',
+      action: 'signOut',
+    })
+    t.mcp.handle({
+      type: 'agentMcp.do',
+      id: 'c',
+      agent: 'codex',
+      cwd: 'D:\\app',
+      server: 'linear',
+      action: 'reconnect',
+    })
     await settle()
     expect(t.done).toEqual([
       { type: 'agentMcp.done', id: 's', ok: true },
@@ -464,14 +482,28 @@ describe('the mcp half of the engine', () => {
     })
     t.mcp.handle({ type: 'agentMcp.watch', cwd: 'D:\\app' })
     await settle()
-    t.mcp.handle({ type: 'agentMcp.do', id: 'i', agent: 'codex', cwd: 'D:\\app', server: 'linear', action: 'signIn' })
+    t.mcp.handle({
+      type: 'agentMcp.do',
+      id: 'i',
+      agent: 'codex',
+      cwd: 'D:\\app',
+      server: 'linear',
+      action: 'signIn',
+    })
     await settle()
     expect(t.done).toEqual([
       { type: 'agentMcp.done', id: 'i', ok: true, url: 'https://mcp.linear.app/authorize?x=1' },
     ])
     expect(t.last().signIn).toEqual({ server: 'linear', state: 'waiting' })
     // A second one waits for the first.
-    t.mcp.handle({ type: 'agentMcp.do', id: 'j', agent: 'codex', cwd: 'D:\\app', server: 'linear', action: 'signIn' })
+    t.mcp.handle({
+      type: 'agentMcp.do',
+      id: 'j',
+      agent: 'codex',
+      cwd: 'D:\\app',
+      server: 'linear',
+      action: 'signIn',
+    })
     await settle()
     expect(t.done.at(-1)).toMatchObject({ id: 'j', ok: false })
     expect(t.params('mcp.startOAuth')).toHaveLength(1)
@@ -498,7 +530,14 @@ describe('the mcp half of the engine', () => {
     })
     t.mcp.handle({ type: 'agentMcp.watch', cwd: 'D:\\app' })
     await settle()
-    t.mcp.handle({ type: 'agentMcp.do', id: 'i', agent: 'codex', cwd: 'D:\\app', server: 'linear', action: 'signIn' })
+    t.mcp.handle({
+      type: 'agentMcp.do',
+      id: 'i',
+      agent: 'codex',
+      cwd: 'D:\\app',
+      server: 'linear',
+      action: 'signIn',
+    })
     await settle()
     t.transport.emit('mcp.oauth', {
       provider: 'codex',
@@ -529,9 +568,23 @@ describe('the mcp half of the engine', () => {
     })
     t.mcp.handle({ type: 'agentMcp.watch', cwd: 'D:\\app' })
     await settle()
-    t.mcp.handle({ type: 'agentMcp.do', id: 'i', agent: 'codex', cwd: 'D:\\app', server: 'linear', action: 'signIn' })
+    t.mcp.handle({
+      type: 'agentMcp.do',
+      id: 'i',
+      agent: 'codex',
+      cwd: 'D:\\app',
+      server: 'linear',
+      action: 'signIn',
+    })
     await settle()
-    t.mcp.handle({ type: 'agentMcp.do', id: 'c', agent: 'codex', cwd: 'D:\\app', server: 'linear', action: 'cancelSignIn' })
+    t.mcp.handle({
+      type: 'agentMcp.do',
+      id: 'c',
+      agent: 'codex',
+      cwd: 'D:\\app',
+      server: 'linear',
+      action: 'cancelSignIn',
+    })
     await settle()
     expect(t.params('mcp.cancelOAuth')).toEqual([
       { provider: 'codex', projectPath: 'D:\\app', serverId: 'linear', loginId: 'login-2' },
@@ -542,7 +595,14 @@ describe('the mcp half of the engine', () => {
 
   it('refuses an action for an agent there isn’t', async () => {
     const t = setup(() => list([]))
-    t.mcp.handle({ type: 'agentMcp.do', id: 'x', agent: 'nobody', cwd: 'D:\\app', server: 'a', action: 'remove' })
+    t.mcp.handle({
+      type: 'agentMcp.do',
+      id: 'x',
+      agent: 'nobody',
+      cwd: 'D:\\app',
+      server: 'a',
+      action: 'remove',
+    })
     await settle()
     expect(t.done).toEqual([
       { type: 'agentMcp.done', id: 'x', ok: false, error: 'There’s no such agent here.' },

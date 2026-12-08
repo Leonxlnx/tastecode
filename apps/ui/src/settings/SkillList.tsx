@@ -25,14 +25,12 @@ import {
   watchSkills,
 } from '../features/mcp/store'
 import { host } from '../host'
+import { PRODUCT_NAME } from '../product'
 import { FolderPlusIcon, RefreshIcon, RunningIcon, ToolIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { Field, Heading } from '../Settings'
 import { Tip } from '../Tip'
 import '../styles/features/mcp.css'
-
-/** The product's name, until the shared brand constant lands (panels' `src/product.ts`). */
-const PRODUCT_NAME = 'TasteCode'
 
 const MAC = navigator.userAgent.includes('Mac')
 
@@ -130,13 +128,7 @@ function SkillRow({
 }
 
 /** Installs a skill from a folder: the system's picker asks for it, or its path is typed. */
-function Install({
-  state,
-  onDone,
-}: {
-  state: AgentSkillsState
-  onDone: (text: string) => void
-}) {
+function Install({ state, onDone }: { state: AgentSkillsState; onDone: (text: string) => void }) {
   const [typing, setTyping] = useState(false)
   const [folder, setFolder] = useState('')
   const [busy, setBusy] = useState(false)
@@ -314,8 +306,7 @@ export function SkillList({ cwd, project }: { cwd: string; project: string | nul
         <>
           <Heading title={`Included with ${PRODUCT_NAME}`} />
           <p className="yl-set__hint">
-            Every agent’s chats can use these. An agent opens one only when the task calls for
-            it.
+            Every agent’s chats can use these. An agent opens one only when the task calls for it.
           </p>
           <div className="yl-set__sheet">
             <div className="yl-set__card">

@@ -87,7 +87,11 @@ const settle = async () => {
   for (let i = 0; i < 10; i += 1) await Promise.resolve()
 }
 
-const list = (skills: Skill[], capabilities = ALL, errors: { path: string; message: string }[] = []) => ({
+const list = (
+  skills: Skill[],
+  capabilities = ALL,
+  errors: { path: string; message: string }[] = [],
+) => ({
   capabilities,
   skills,
   errors,

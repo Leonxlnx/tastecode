@@ -27,14 +27,12 @@ import {
   watchMcp,
 } from '../features/mcp/store'
 import { host } from '../host'
+import { PRODUCT_NAME } from '../product'
 import { FailedIcon, PlusIcon, RefreshIcon, RunningIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { Field, Heading, Segments } from '../Settings'
 import { Tip } from '../Tip'
 import '../styles/features/mcp.css'
-
-/** The product's name, until the shared brand constant lands (panels' `src/product.ts`). */
-const PRODUCT_NAME = 'TasteCode'
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
 
@@ -142,26 +140,24 @@ function ServerRow({
           </span>
           <ChevronIcon className="yl-dd__chevron" />
         </button>
-        {waiting ? (
-          state.can.cancelSignIn && (
-            <button className="yl-set__btn" onClick={() => void run('cancelSignIn')}>
-              Cancel
-            </button>
-          )
-        ) : (
-          server.auth === 'needed' &&
-          server.can.signIn && (
-            <button
-              className="yl-set__btn"
-              data-ink=""
-              disabled={busy !== null || state.signIn?.state === 'waiting'}
-              onClick={() => void run('signIn')}
-            >
-              {busy === 'signIn' && <RunningIcon kind="chase" />}
-              Sign in
-            </button>
-          )
-        )}
+        {waiting
+          ? state.can.cancelSignIn && (
+              <button className="yl-set__btn" onClick={() => void run('cancelSignIn')}>
+                Cancel
+              </button>
+            )
+          : server.auth === 'needed' &&
+            server.can.signIn && (
+              <button
+                className="yl-set__btn"
+                data-ink=""
+                disabled={busy !== null || state.signIn?.state === 'waiting'}
+                onClick={() => void run('signIn')}
+              >
+                {busy === 'signIn' && <RunningIcon kind="chase" />}
+                Sign in
+              </button>
+            )}
       </div>
       <div className="yl-acc" data-open={open || undefined} inert={!open}>
         <div className="yl-acc__inner">
@@ -180,8 +176,7 @@ function ServerRow({
             )}
             {server.signInElsewhere && (
               <p className="yl-set__note">
-                It needs you to sign in, in {agentName} itself: {PRODUCT_NAME} can’t start this
-                one.
+                It needs you to sign in, in {agentName} itself: {PRODUCT_NAME} can’t start this one.
               </p>
             )}
             {server.description && <p className="yl-set__note">{server.description}</p>}
@@ -254,9 +249,18 @@ function ServerRow({
                 {server.can.reconnect && act('Reconnect', 'reconnect', () => 'Reconnected.')}
                 {server.can.signOut && act('Sign out', 'signOut', () => 'Signed out.')}
                 {server.can.turnOff &&
-                  act('Turn off here', 'turnOff', (done) => `${server.name} is off in this project. ${applies(done.applies)}`)}
+                  act(
+                    'Turn off here',
+                    'turnOff',
+                    (done) => `${server.name} is off in this project. ${applies(done.applies)}`,
+                  )}
                 {server.can.turnOn &&
-                  act('Turn on here', 'turnOn', (done) => `${server.name} is on in this project again. ${applies(done.applies)}`)}
+                  act(
+                    'Turn on here',
+                    'turnOn',
+                    (done) =>
+                      `${server.name} is on in this project again. ${applies(done.applies)}`,
+                  )}
                 {server.can.remove && (
                   <button
                     className="yl-set__btn"
@@ -578,4 +582,3 @@ export function McpServers({ cwd, project }: { cwd: string; project: string | nu
     </>
   )
 }
-

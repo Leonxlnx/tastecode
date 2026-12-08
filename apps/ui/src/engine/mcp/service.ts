@@ -123,7 +123,11 @@ export function serverOf(server: McpServer, caps: McpCapabilities): AgentMcpServ
     ...(server.transport ? { kind: server.transport.type } : {}),
     ...(detail ? { detail } : {}),
     ...(server.description ? { description: server.description } : {}),
-    ...(waits ? { auth: 'needed' as const } : auth?.status === 'authenticated' ? { auth: 'done' as const } : {}),
+    ...(waits
+      ? { auth: 'needed' as const }
+      : auth?.status === 'authenticated'
+        ? { auth: 'done' as const }
+        : {}),
     ...(waits && !can.signIn ? { signInElsewhere: true } : {}),
     tools: server.tools.map((tool) => ({
       name: tool.title ?? tool.name,
@@ -236,9 +240,7 @@ export function createMcpService(deps: {
   /** Settles what's shown from what was asked and the agents there are; reads on a change. */
   const settle = (force = false) => {
     const agents = toolAgents(roster)
-    const agent = agents.some((one) => one.id === asked.agent)
-      ? asked.agent
-      : (agents[0]?.id ?? '')
+    const agent = agents.some((one) => one.id === asked.agent) ? asked.agent : (agents[0]?.id ?? '')
     const changed = agent !== shown.agent || asked.cwd !== shown.cwd
     if (changed) {
       shown = { agent, cwd: asked.cwd }
@@ -330,7 +332,12 @@ export function createMcpService(deps: {
   }
 
   /** A server's own action, which the agent applies itself. */
-  const act = async (id: string, provider: ProviderId, cwd: string, run: () => Promise<unknown>) => {
+  const act = async (
+    id: string,
+    provider: ProviderId,
+    cwd: string,
+    run: () => Promise<unknown>,
+  ) => {
     try {
       await run()
     } catch (failure) {
@@ -340,7 +347,13 @@ export function createMcpService(deps: {
     done(id, {})
   }
 
-  const startSignIn = async (id: string, provider: ProviderId, agent: string, cwd: string, server: string) => {
+  const startSignIn = async (
+    id: string,
+    provider: ProviderId,
+    agent: string,
+    cwd: string,
+    server: string,
+  ) => {
     if (signIn?.state === 'waiting')
       return emit({
         type: 'agentMcp.done',
@@ -415,7 +428,12 @@ export function createMcpService(deps: {
           const { id, agent, cwd } = message
           const provider = providerOf(roster, agent)
           if (!provider || !cwd)
-            return emit({ type: 'agentMcp.done', id, ok: false, error: 'There’s no such agent here.' })
+            return emit({
+              type: 'agentMcp.done',
+              id,
+              ok: false,
+              error: 'There’s no such agent here.',
+            })
           const place = { provider, projectPath: cwd }
           if (message.type === 'agentMcp.add') {
             const target = message.target.trim()
@@ -423,7 +441,11 @@ export function createMcpService(deps: {
             const transport: McpTransport =
               message.kind === 'http'
                 ? { type: 'http', url: target }
-                : { type: 'stdio', command: words[0] ?? '', ...(words.length > 1 ? { args: words.slice(1) } : {}) }
+                : {
+                    type: 'stdio',
+                    command: words[0] ?? '',
+                    ...(words.length > 1 ? { args: words.slice(1) } : {}),
+                  }
             const server: McpServerConfig = { id: message.name.trim(), enabled: true, transport }
             return void change(id, provider, agent, cwd, () =>
               connection.request('mcp.add', { ...place, server }),
@@ -433,7 +455,10 @@ export function createMcpService(deps: {
           switch (message.action) {
             case 'turnOff':
               return void change(id, provider, agent, cwd, () =>
-                connection.request('mcp.add', { ...place, server: { id: serverId, enabled: false } }),
+                connection.request('mcp.add', {
+                  ...place,
+                  server: { id: serverId, enabled: false },
+                }),
               )
             case 'turnOn':
               return void change(id, provider, agent, cwd, () =>

@@ -120,9 +120,7 @@ export function createSkillsService(deps: {
 
   const settle = (force = false) => {
     const agents = toolAgents(roster)
-    const agent = agents.some((one) => one.id === asked.agent)
-      ? asked.agent
-      : (agents[0]?.id ?? '')
+    const agent = agents.some((one) => one.id === asked.agent) ? asked.agent : (agents[0]?.id ?? '')
     const changed = agent !== shown.agent || asked.cwd !== shown.cwd
     if (changed) {
       shown = { agent, cwd: asked.cwd }

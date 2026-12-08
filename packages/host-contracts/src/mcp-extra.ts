@@ -93,13 +93,7 @@ export type AgentMcpState = {
 
 /** What can be done to one server (`agentMcp.do`). */
 export type AgentMcpAction =
-  | 'signIn'
-  | 'cancelSignIn'
-  | 'signOut'
-  | 'reconnect'
-  | 'remove'
-  | 'turnOff'
-  | 'turnOn'
+  'signIn' | 'cancelSignIn' | 'signOut' | 'reconnect' | 'remove' | 'turnOff' | 'turnOn'
 
 /** A skill (a folder with a SKILL.md), the agent's or one that comes with TasteCode. */
 export type AgentSkill = {
