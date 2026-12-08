@@ -50,6 +50,7 @@ import { CheckIcon, ChevronIcon, CloseIcon } from '../pages/NavIcons'
 import { reducedMotion } from '../pages/motion'
 import { baseName, dirName } from '../paths'
 import { Tip } from '../Tip'
+import { HelperMeta } from '../features/subagents/parts'
 import {
   answerAsk,
   arrivesQuietly,
@@ -296,6 +297,7 @@ export function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: 
               </span>
             )}
           </span>
+          {item.helper && <HelperMeta helper={item.helper} />}
           {item.file && <Counts file={item.file} />}
           {note && <span className="yl-tl__note">{note}</span>}
           {body && !asking && <ChevronIcon className="yl-tl__chev" size={14} />}
