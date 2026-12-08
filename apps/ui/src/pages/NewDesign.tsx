@@ -48,6 +48,7 @@ import {
 } from '../chat/store'
 import { Composer } from '../Composer'
 import { host } from '../host'
+import { onMenuCommand, steppedTab } from '../desktopMenu'
 import {
   ChatIcon,
   HideChatIcon,
@@ -921,6 +922,25 @@ export function NewDesign() {
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   })
+
+  // The desktop menu's items that have no key here (desktopMenu.ts); Pin is ChatList's.
+  useEffect(() =>
+    onMenuCommand((command) => {
+      if (command === 'focusComposer') focusBox()
+      else if (command === 'openPullRequests') go('pull-requests')
+      else if (command === 'newProject')
+        void openFolder().then(() => {
+          go('new-chat')
+          focusBox()
+        })
+      else if (command === 'previousChat' || command === 'nextChat') {
+        // As Ctrl+Tab: not while the chat is hidden behind the right panel.
+        if (panel.open && panel.wide) return
+        const next = steppedTab(pages, command === 'nextChat' ? 1 : -1)
+        if (next) setPages(next)
+      }
+    }),
+  )
 
   // The side chat's window handed its chat back (Back to the panel): the side chat comes up
   // here with it (SideChat.tsx).

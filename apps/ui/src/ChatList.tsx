@@ -68,6 +68,7 @@ import {
 } from './chats'
 import { play, snapshot, stillCopy, type Snapshot } from './flip'
 import { host } from './host'
+import { onMenuCommand } from './desktopMenu'
 import { IconMenu } from './IconMenu'
 import {
   ActivityIcon,
@@ -307,6 +308,15 @@ export function ChatList({
     moving(place)
     setChats(({ chats, pinned }) => ({ chats, pinned: pinned.filter((one) => one !== id) }))
   }
+
+  // The desktop menu's Pin or Unpin Chat: the chat that's up (desktopMenu.ts).
+  useEffect(() =>
+    onMenuCommand((command) => {
+      if (command !== 'toggleSessionPin' || !selected) return
+      if (pinned.includes(selected)) unpin(selected)
+      else pin(selected)
+    }),
+  )
 
   const reorganize = (next: Organize) => {
     if (next === view.organize) return
