@@ -1086,20 +1086,37 @@ export function ModelPicker({
                     </div>
                   </div>
                 </div>
-                <dl className="yl-mpi__facts">
-                  <dt>Intelligence</dt>
-                  <dd>
-                    <Meter value={info.smarts} />
-                  </dd>
-                  <dt>Speed</dt>
-                  <dd>
-                    <Meter value={info.speed} />
-                  </dd>
-                  <dt>Context</dt>
-                  <dd>
-                    <SwapText text={info.context} dir={card.dir} />
-                  </dd>
-                </dl>
+                {/* Only what the agent reports about the model. */}
+                {(info.smarts !== undefined ||
+                  info.speed !== undefined ||
+                  info.context !== undefined) && (
+                  <dl className="yl-mpi__facts">
+                    {info.smarts !== undefined && (
+                      <>
+                        <dt>Intelligence</dt>
+                        <dd>
+                          <Meter value={info.smarts} />
+                        </dd>
+                      </>
+                    )}
+                    {info.speed !== undefined && (
+                      <>
+                        <dt>Speed</dt>
+                        <dd>
+                          <Meter value={info.speed} />
+                        </dd>
+                      </>
+                    )}
+                    {info.context !== undefined && (
+                      <>
+                        <dt>Context</dt>
+                        <dd>
+                          <SwapText text={info.context} dir={card.dir} />
+                        </dd>
+                      </>
+                    )}
+                  </dl>
+                )}
               </div>
             )}
           </div>

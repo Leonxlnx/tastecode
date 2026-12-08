@@ -32,7 +32,6 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import type {
   Agent,
   AgentAccount,
-  AgentId,
   GitHubStatus,
   McpScope,
   McpServer,
@@ -40,9 +39,9 @@ import type {
 } from '@yolren/contracts'
 import {
   addAccount,
-  AGENT_LOGO,
   cancelSignIn,
   chooseAccount,
+  logoFor,
   nameOf,
   refreshAgents,
   removeAccount,
@@ -88,6 +87,7 @@ import { projectOf, useWorkspace } from './workspace'
 import { panelTools } from './RightPanel'
 import { ChevronIcon } from './pages/NavIcons'
 import { joinPath, shortPath } from './paths'
+import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
 import { McpServers } from './settings/McpServers'
 import { SkillList } from './settings/SkillList'
@@ -98,12 +98,6 @@ const MAC = navigator.userAgent.includes('Mac')
 
 /** At or above this share of a limit, it shows in the warning colour (as in the menu). */
 const HIGH = 80
-
-/** How to get an agent that isn't on this computer. */
-const INSTALL: Record<AgentId, string> = {
-  claude: 'npm install -g @anthropic-ai/claude-code',
-  codex: 'npm install -g @openai/codex',
-}
 
 /** What an account's row says at its end. */
 function standingText(account: AgentAccount, now: number): { text: string; high?: boolean } {
@@ -129,11 +123,14 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
   const state = standingText(account, now)
   const name = nameOf(agent, account)
 
-  // The one thing to do with it now, at the row's end.
+  // The one thing to do with it now, at the row's end (signing in only where the agent can
+  // be signed in from here).
   const act = account.signingIn
     ? { label: 'Cancel', run: () => cancelSignIn(agent.id, account.id) }
     : !account.signedIn
-      ? { label: 'Sign in', ink: true, run: () => signIn(agent.id, account.id) }
+      ? agent.login
+        ? { label: 'Sign in', ink: true, run: () => signIn(agent.id, account.id) }
+        : null
       : !inUse
         ? { label: 'Use', run: () => chooseAccount(agent.id, account.id) }
         : null
@@ -192,7 +189,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
                 <div className="yl-limit__resets">{resets(limit.resetsAt, now)}</div>
               </div>
             ))}
-            {account.signedIn && account.limits.length === 0 && (
+            {account.signedIn && account.limits.length === 0 && agent.can?.limits !== false && (
               <p className="yl-set__note">
                 {account.metered
                   ? 'This account is billed by what it uses, so no plan limits apply.'
@@ -206,7 +203,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
               </p>
             ) : removing ? (
               <div className="yl-set__ask">
-                <span>Remove this account and its settings from Yolren?</span>
+                <span>Remove this account and its settings from {PRODUCT_NAME}?</span>
                 <button className="yl-set__btn" onClick={() => setRemoving(false)}>
                   Cancel
                 </button>
@@ -243,7 +240,7 @@ function AgentSheet({ agent, now }: { agent: Agent; now: number }) {
       <div className="yl-set__card">
         <div className="yl-set__agent">
           <span className="yl-set__icon">
-            <ProviderLogo src={AGENT_LOGO[agent.id]} />
+            <ProviderLogo src={logoFor(agent)} />
           </span>
           <span className="yl-set__agent-name">{agent.name}</span>
           <span className="yl-set__version">
@@ -255,16 +252,22 @@ function AgentSheet({ agent, now }: { agent: Agent; now: number }) {
           </span>
         </div>
         {agent.installed === false ? (
-          <p className="yl-set__install">
-            Install it in a terminal, then come back: <code>{INSTALL[agent.id]}</code>
-          </p>
+          agent.install && (
+            <p className="yl-set__install">
+              Install it in a terminal, then come back:{' '}
+              <code>{agent.install.command ?? agent.install.url}</code>
+            </p>
+          )
         ) : (
-          agent.accounts.map((account) => (
-            <AccountRow key={account.id} agent={agent} account={account} now={now} />
-          ))
+          <>
+            {agent.problem && <p className="yl-set__note">{agent.problem}</p>}
+            {agent.accounts.map((account) => (
+              <AccountRow key={account.id} agent={agent} account={account} now={now} />
+            ))}
+          </>
         )}
       </div>
-      {agent.installed !== false && (
+      {agent.installed !== false && agent.can?.accounts !== false && (
         <button className="yl-set__add" onClick={() => addAccount(agent.id)}>
           <span className="yl-set__icon">
             <PlusIcon />
@@ -389,7 +392,7 @@ function General() {
       </div>
       {MAC && host.available && (
         <p className="yl-set__hint yl-set__hint--after">
-          Nothing came? Allow Yolren’s notifications in System Settings, Notifications.
+          Nothing came? Allow {PRODUCT_NAME}’s notifications in System Settings, Notifications.
         </p>
       )}
     </>
@@ -418,7 +421,7 @@ function Agents() {
           <Tip label="Read limits again" end />
         </button>
       </Heading>
-      {!host.available && (
+      {host.demo && (
         <p className="yl-set__hint">
           Examples: agents connect in the desktop app. Here, signing in just works.
         </p>
@@ -617,7 +620,7 @@ function ServerRow({
                 ? `Runs ${server.detail ?? 'a command'} on this computer.`
                 : server.detail
                   ? `Calls ${server.detail}.`
-                  : 'Set outside Yolren.'}{' '}
+                  : `Set outside ${PRODUCT_NAME}.`}{' '}
               {server.scope === 'user'
                 ? 'Yours, in every project.'
                 : server.scope === 'project'
@@ -1096,7 +1099,7 @@ function GitHub() {
       </Heading>
       <p className="yl-set__hint">
         Pull requests, checkouts and reviews go through GitHub’s command-line tool, gh, signed in as
-        you. Yolren never sees your token: gh keeps it and asks GitHub itself.
+        you. {PRODUCT_NAME} never sees your token: gh keeps it and asks GitHub itself.
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
@@ -1193,7 +1196,7 @@ function GitHub() {
           />
           <Toggle
             label="Only repositories opened here"
-            detail="Hide pull requests whose repository isn’t one of the folders you’ve opened in Yolren."
+            detail={`Hide pull requests whose repository isn’t one of the folders you’ve opened in ${PRODUCT_NAME}.`}
             on={prefs.onlyOpened}
             onChange={(on) => setGitHubPrefs({ onlyOpened: on })}
           />

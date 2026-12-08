@@ -77,6 +77,8 @@ let exampleServers: McpServer[] = [
     error: 'Connection closed: the server exited as it started.',
   },
 ]
+// Only the designer's demo (no server either) starts with examples; with the engine, none.
+if (!host.demo) exampleServers = []
 
 export type Servers = { servers: McpServer[]; error?: string }
 
@@ -163,6 +165,7 @@ let exampleSkills: Skill[] = [
     kind: 'skill',
   },
 ]
+if (!host.demo) exampleSkills = []
 
 /** Claude Code's skills and commands: the folder's first, then yours. */
 export async function listSkills(cwd: string): Promise<Skill[]> {
@@ -427,7 +430,7 @@ export const keptDetail = (pr: PullRequest) => {
 export async function listPullRequests(folders: string[]): Promise<PullRequests> {
   if (!host.available) {
     await wait(700)
-    return { state: 'ok', prs: EXAMPLE_PRS, login: 'you' }
+    return { state: 'ok', prs: host.demo ? EXAMPLE_PRS : [], login: 'you' }
   }
   const { type: _type, ...answer } = await next(
     'prs.list',

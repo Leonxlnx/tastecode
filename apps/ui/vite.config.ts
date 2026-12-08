@@ -1,6 +1,7 @@
 import babel from '@rolldown/plugin-babel'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
+import { PRODUCT_NAME } from './src/product'
 
 /** The TasteCode server the interface reaches (as in apps/web): its origin goes into the CSP. */
 const harnessServerUrl = process.env['VITE_HARNESS_SERVER_URL'] ?? 'ws://127.0.0.1:4311'
@@ -19,12 +20,23 @@ const contentSecurityPolicy: Plugin = {
   },
 }
 
+/** Puts the product's name (src/product.ts, its one place) in index.html's title. */
+const productName: Plugin = {
+  name: 'product-name',
+  transformIndexHtml: (html) => html.replaceAll('__PRODUCT_NAME__', PRODUCT_NAME),
+}
+
 export default defineConfig({
   // The desktop app loads the build from disk, so asset paths must be relative.
   base: './',
   // React Compiler memoizes components and hooks at build time, so re-renders stay cheap
   // without hand-written useMemo/useCallback.
-  plugins: [contentSecurityPolicy, react(), babel({ presets: [reactCompilerPreset()] })],
+  plugins: [
+    contentSecurityPolicy,
+    productName,
+    react(),
+    babel({ presets: [reactCompilerPreset()] }),
+  ],
   server: {
     // IPv4 explicitly: Vite's default `localhost` resolves to ::1 first on Windows, while
     // Electron and the server use 127.0.0.1, and the window opens blank.
