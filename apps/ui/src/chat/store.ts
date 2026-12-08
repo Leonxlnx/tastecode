@@ -258,7 +258,7 @@ function hear(message: HostMessage) {
 
 let send: (message: ClientMessage) => void = (message) => host.send(message)
 
-if (host.available) {
+if (host.available || host.engine) {
   host.on(hear)
   host.send({ type: 'chat.watch' })
 } else {
@@ -290,7 +290,7 @@ export const useCurrentChat = () => useSyncExternalStore(subscribe, () => state.
  * plain browser, the chats opened here.
  */
 export async function searchMessages(query: string): Promise<ChatHit[]> {
-  if (!host.available) {
+  if (!host.available && !host.engine) {
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
     return Object.entries(state.open).flatMap(([chat, data]) =>
       data.items.flatMap((item): ChatHit[] => {

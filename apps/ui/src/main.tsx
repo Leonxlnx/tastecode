@@ -1,3 +1,6 @@
+// First, before anything that reads the server's messages: it tells Zod not to compile its
+// checks with `new Function`, which the page's content security policy doesn't allow.
+import './engine/core/dev-runtime'
 import './styles/tokens.css'
 import './styles/desktop.css'
 import { StrictMode } from 'react'

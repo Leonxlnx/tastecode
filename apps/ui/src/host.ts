@@ -14,6 +14,7 @@ import type {
   SimDevice,
   SimSettings,
 } from '@yolren/contracts'
+import { engineEnabled, startEngine } from './engine'
 
 // Holds the window's state (and its line to the host): swapped in place by the dev
 // server's hot update it would start over empty, so the chats and what's open in them
@@ -41,6 +42,19 @@ export const shellName = () =>
     .pop()
     ?.replace(/\.exe$/i, '') || 'shell'
 
+/**
+ * The chats and the agents are TasteCode's server's, not the host's: the engine (engine/)
+ * stands in for the host for those two families of messages and answers them from the
+ * server. Everything else still goes to the host. Null where there's no server to ask (a
+ * plain browser), which keeps the demo stand-ins.
+ */
+const engine = engineEnabled() ? startEngine() : null
+const ours = (type: string) => type.startsWith('chat.') || type.startsWith('agents.')
+const tell = (message: HostMessage) => {
+  for (const listener of listeners) listener(message)
+}
+engine?.on(tell)
+
 if (window.yolren) {
   window.addEventListener('message', (event) => {
     if (event.source !== window || event.data !== 'yolren:host-port') return
@@ -48,8 +62,10 @@ if (window.yolren) {
     if (!received) return
     port = received
     port.onmessage = (message: MessageEvent<HostMessage>) => {
+      // A host that still answers for the engine's families isn't the one to believe.
+      if (engine && ours(message.data.type)) return
       if (message.data.type === 'ready') shell = message.data.shell
-      for (const listener of listeners) listener(message.data)
+      tell(message.data)
     }
     for (const message of queue.splice(0)) port.postMessage(message)
   })
@@ -59,9 +75,13 @@ if (window.yolren) {
 export const host = {
   /** False when the interface runs in a plain browser instead of the desktop app. */
   available: Boolean(window.yolren),
+  /** The chats and agents are TasteCode's server's (in the app, and in a browser that has
+      a server to ask): not the host's, and not a plain browser's demo stand-ins. */
+  engine: engine !== null,
 
   send(message: ClientMessage): void {
-    if (port) port.postMessage(message)
+    if (engine?.handles(message)) engine.send(message)
+    else if (port) port.postMessage(message)
     else queue.push(message)
   },
 
