@@ -1,0 +1,1708 @@
+/* A chat on the dashboard card (chat/ChatView.tsx, items.tsx, Markdown.tsx) and the right
+   panel's Info on it (panel/Info.tsx). Yolren's own, like desktop.css and panel.css: ink
+   and greys, the menus' build for anything that's a card (white, resting on the tray grey),
+   the chat box's edge round them, and the same quiet motion (folds by .yl-acc). */
+
+/* ---------- The page ---------- */
+
+.nd-body[data-page='chat'] {
+  display: flex;
+  place-items: stretch;
+  padding: 0;
+}
+
+/* The cards' edge: the chat box's. On the page itself, not the chat's column: the side chat
+   and its own window draw the same cards, and there the edge was unset, so a step that asks
+   stood with no outline at all. */
+:root {
+  --yl-th-edge: #dcdde2;
+}
+
+.yl-thread {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  color: var(--nd-text);
+  font: 400 14px / 22px var(--font-ui);
+}
+
+.yl-thread[data-empty] {
+  justify-content: center;
+}
+
+.yl-thread[data-empty] .yl-empty {
+  min-height: 0;
+}
+
+.yl-thread__head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  height: 48px;
+  padding: 0 10px 0 24px;
+}
+
+.yl-thread__title {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--nd-text);
+  font: 600 14px / 20px var(--font-ui);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Where the chat runs, after its title: its folder and its branch, a chip each with its
+   icon (the chat box's tray chips, a size down), which gives way before the title does.
+   One that does something (the folder shows in Finder, the branch opens Changes) is a
+   button: it takes a hover card and a hint. */
+.yl-thread__where {
+  display: flex;
+  flex: 0 3 auto;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.yl-thread__chip {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px 0 7px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  font: 450 13px / 18px var(--font-ui);
+  white-space: nowrap;
+  transition: color var(--dur-hover) ease;
+  anchor-name: --yl-tip;
+  anchor-scope: --yl-tip;
+}
+
+.yl-thread__chip > .nd-icon {
+  flex: none;
+  color: var(--nd-text-3);
+  transition: color var(--dur-hover) ease;
+}
+
+.yl-thread__name {
+  min-width: 0;
+  max-width: 26ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+button.yl-thread__chip:is(:hover, :focus-visible),
+button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
+  color: var(--nd-text);
+}
+
+.yl-thread__chip:focus-visible {
+  outline: 2px solid var(--nd-accent);
+  outline-offset: -2px;
+}
+
+.yl-thread__chip:is(:hover, :focus-visible) > .nd-tip {
+  opacity: 1;
+  translate: round(-50%, 1px) 0;
+  scale: 1;
+  transition:
+    opacity 100ms ease var(--yl-tip-delay),
+    translate 460ms var(--yl-pop) var(--yl-tip-delay),
+    scale 460ms var(--yl-pop) var(--yl-tip-delay);
+}
+
+.yl-thread__gap {
+  flex: 1;
+}
+
+/* The column scrolls under the top edge's fade (desktop.css' .yl-edge) and a soft
+   foot; it's kept at its end from script, so the browser's own anchoring is off. */
+.yl-thread__scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 0 32px;
+  /* Never sideways: what's wider than the column (code, a table) scrolls in its own box. */
+  overflow-x: hidden;
+  overflow-y: auto;
+  overflow-anchor: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(0 0 0 / 14%) transparent;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent 100%);
+}
+
+.yl-thread__col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(720px, 100%);
+  margin: 0 auto;
+  padding: 16px 0 28px;
+  user-select: text;
+}
+
+.yl-thread__col button {
+  user-select: none;
+}
+
+.yl-thread__dock {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  padding: 0 32px 20px;
+}
+
+.yl-thread__dock > :is(.yl-acc, .yl-chat) {
+  width: min(720px, 100%);
+}
+
+/* Back to the latest, over the chat box while you're scrolled away. */
+.yl-thread__jump {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 12px 0 8px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: #fff;
+  color: var(--nd-text-2);
+  font: 500 12.5px / 1 var(--font-ui);
+  box-shadow: var(--yl-card-edge);
+  opacity: 0;
+  translate: round(-50%, 1px) 4px;
+  transition:
+    opacity 140ms ease,
+    translate 240ms var(--nd-glide),
+    color var(--dur-hover) ease;
+}
+
+.yl-thread__jump[data-shown] {
+  opacity: 1;
+  translate: round(-50%, 1px) 0;
+}
+
+.yl-thread__jump:hover {
+  color: var(--nd-text);
+}
+
+/* ---------- Now: the step under way ---------- */
+
+.yl-now {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 4px 4px 6px;
+  color: var(--nd-text-2);
+  font: 400 13px / 1 var(--font-ui);
+}
+
+.yl-now__mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--nd-text);
+}
+
+.yl-now__doing {
+  min-width: 0;
+  overflow: hidden;
+  line-height: 18px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.yl-now__time {
+  flex: none;
+  color: var(--nd-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.yl-now__stop {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 7px 0 5px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-3);
+  font: 400 12px / 1 var(--font-ui);
+  transition: color var(--dur-hover) ease;
+}
+
+.yl-now__stop:hover {
+  color: var(--nd-text);
+}
+
+.yl-now__stop kbd {
+  display: inline-grid;
+  place-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: rgb(0 0 0 / 5%);
+  color: var(--nd-text-2);
+  font: 500 11px / 1 var(--font-ui);
+}
+
+/* ---------- The agent's tasks ---------- */
+
+/* The edge is a border, not a box-shadow ring: this Chromium draws a shadow's corners round,
+   so on a squircle the ring slipped under the card at each corner and seemed to fade out. */
+.yl-plan {
+  margin: 0 0 8px;
+  border: 1px solid var(--yl-th-edge);
+  border-radius: var(--yl-r-panel);
+  corner-shape: squircle;
+  /* Cut to its shape: the heading's grey under the pointer runs to the card's corners. */
+  overflow: clip;
+  background: #fff;
+}
+
+.yl-plan__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  padding: 0 12px 0 16px;
+  /* Square: the card cuts it to its corners (36px is too short for the card's own, which
+     were all shrunk to fit and no longer ran along the card's edge). */
+  border-radius: 0;
+  font: 500 13px / 1 var(--font-ui);
+  text-align: left;
+}
+
+.yl-plan__title {
+  flex: none;
+  color: var(--nd-text);
+}
+
+.yl-plan__count {
+  flex: none;
+  color: var(--nd-text-3);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.yl-plan__current {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--nd-text-2);
+  font-weight: 400;
+  line-height: 18px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+.yl-plan__current[data-shown] {
+  opacity: 1;
+}
+
+.yl-plan__list {
+  margin: 0;
+  padding: 0 16px 10px;
+  list-style: none;
+}
+
+.yl-plan__task {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 3px 0;
+  color: var(--nd-text-2);
+  font: 400 13px / 18px var(--font-ui);
+  transition: color 200ms ease;
+}
+
+.yl-plan__mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 18px;
+  color: #b2b3b9;
+}
+
+.yl-plan__task[data-state='done'] {
+  color: var(--nd-text-3);
+}
+
+/* A task's mark comes in small as its state changes (keyed by it in ChatView.tsx): the
+   check as it's done, the running mark as it starts. No blur: it comes to rest. */
+.yl-plan__pop {
+  display: grid;
+  place-items: center;
+  animation: yl-act-in 260ms var(--nd-glide) backwards;
+}
+
+/* A task added to the list opens its room and fades in, so the ones under it glide down. */
+.yl-plan__task {
+  animation: yl-plan-task-in 260ms var(--nd-glide) backwards;
+}
+
+@keyframes yl-plan-task-in {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+
+.yl-plan__task[data-state='running'] {
+  color: var(--nd-text);
+}
+
+.yl-plan__task[data-state='running'] .yl-plan__mark,
+.yl-plan__task[data-state='done'] .yl-plan__mark {
+  color: var(--nd-text);
+}
+
+.yl-plan__task[data-state='done'] .yl-plan__mark {
+  color: var(--nd-text-3);
+}
+
+/* ---------- Your message ---------- */
+
+/* Not the side chat's messages, which share the class with marks of their own (panel.css):
+   this rule's column made its thinking mark stand over its word instead of beside it. */
+.yl-msg:not(.yl-msg--you, .yl-msg--agent) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  align-self: flex-end;
+  max-width: min(86%, 600px);
+  /* Sent, it comes up from the chat box's side: a little way, growing to its size from its
+     foot (the user asked for a nicer arrival than a plain fade). Opacity and transforms
+     only, and it fills backwards, so the words are plain text again once it's there. */
+  transform-origin: 100% 100%;
+  animation: yl-bubble-in 420ms var(--nd-glide) backwards;
+}
+
+@keyframes yl-bubble-in {
+  from {
+    opacity: 0;
+    translate: 0 18px;
+    scale: 0.94;
+  }
+
+  45% {
+    opacity: 1;
+  }
+}
+
+/* Its controls stand left of the bubble, level with its foot, out of its way (they take no
+   room from it); under the pointer, or the keys, they fade in. */
+.yl-msg__row {
+  position: relative;
+  display: flex;
+  justify-content: flex-end;
+  max-width: 100%;
+}
+
+.yl-msg__acts {
+  position: absolute;
+  right: 100%;
+  /* Level with the bubble's last line: its 22px line stands 8px off the foot, and a 26px
+     button centred on it sits 6px up (2px up, they hung below a one-line bubble's middle). */
+  bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 6px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+
+.yl-msg:is(:hover, :focus-within) .yl-msg__acts {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.yl-msg__bubble {
+  min-width: 0;
+  padding: 8px 14px;
+  /* The app's own corners (the user: a round pill didn't fit them): a squircle a step under
+     the cards', which on a one-line bubble closes into the send button's full squircle. */
+  border-radius: 18px;
+  background: #f3f4f6;
+  color: var(--nd-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@supports (corner-shape: squircle) {
+  .yl-msg__bubble {
+    border-radius: 22px;
+    corner-shape: squircle;
+  }
+}
+
+.yl-msg[data-queued] .yl-msg__bubble {
+  color: var(--nd-text-2);
+}
+
+.yl-msg__note {
+  padding-right: 6px;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+}
+
+.yl-msg__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  margin: 0 1px;
+  padding: 0 7px 0 4px;
+  border-radius: 7px;
+  background: rgb(0 0 0 / 6%);
+  color: var(--nd-text);
+  font: 500 12.5px / 1 var(--font-ui);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.yl-msg__chip img {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+
+/* A message's control, and a turn's: a small icon button with its hint under it. */
+.yl-act {
+  --yl-hover: rgb(0 0 0 / 5%);
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-3);
+  transition: color var(--dur-hover) ease;
+  anchor-name: --yl-tip;
+  anchor-scope: --yl-tip;
+}
+
+.yl-act:is(:hover, :focus-visible) {
+  color: var(--nd-text);
+}
+
+.yl-act:focus-visible {
+  outline: 2px solid var(--nd-accent);
+  outline-offset: -2px;
+}
+
+.yl-act:is(:hover, :focus-visible) > .nd-tip {
+  opacity: 1;
+  translate: round(-50%, 1px) 0;
+  scale: 1;
+  transition:
+    opacity 100ms ease var(--yl-tip-delay),
+    translate 460ms var(--yl-pop) var(--yl-tip-delay),
+    scale 460ms var(--yl-pop) var(--yl-tip-delay);
+}
+
+/* Copied: the check comes in small and soft where the copy icon was. */
+.yl-act__icon {
+  display: grid;
+  place-items: center;
+  animation: yl-act-in 220ms var(--nd-glide);
+}
+
+.yl-act__icon .nd-check {
+  color: var(--nd-text);
+}
+
+@keyframes yl-act-in {
+  from {
+    opacity: 0;
+    scale: 0.6;
+  }
+}
+
+/* Putting a message in other words (EditMessage in items.tsx): a card as the others are,
+   the field on white and on the tray what sending does, Cancel and Send. It opens out of
+   the message's bubble, so it has no entrance of its own: script grows the box from the
+   bubble's size (`data-morph` while it does: the box is then a window onto contents that
+   keep the card's width, held to its right). Its holder takes the card's height at once
+   while it does, contained, so only the card is laid out again on each frame; what's below
+   glides by translate (items.tsx says why). */
+/* As wide as a bubble can be (.yl-msg's max-width), so the words break where the bubble's
+   did: a full-width card wrapped them at other places in a narrower chat, and they jumped
+   from line to line as the card opened and as it went (the user's report). */
+.yl-edit__hold {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  align-self: flex-end;
+  width: min(86%, 600px);
+}
+
+.yl-edit__hold[data-morph] {
+  contain: strict;
+}
+
+.yl-edit {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  width: 100%;
+}
+
+.yl-edit[data-morph] {
+  overflow: clip;
+}
+
+.yl-edit__in {
+  flex: none;
+  width: 100%;
+}
+
+/* The bubble's padding less the card's edge, so the words stand where the bubble's did and
+   break where they did. */
+.yl-edit__field {
+  display: block;
+  width: 100%;
+  max-height: 240px;
+  padding: 7px 13px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--nd-text);
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  resize: none;
+  field-sizing: content;
+}
+
+/* What sending does, as a warning: it can't be taken back. Amber for the mark only. */
+.yl-edit__note {
+  display: flex;
+  flex: 1 1 220px;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  color: var(--nd-text-2);
+  font: 400 12.5px / 18px var(--font-ui);
+  text-wrap: pretty;
+}
+
+.yl-edit__note svg {
+  flex: none;
+  margin-top: 2px;
+  color: #b77f00;
+}
+
+.yl-edit__note b {
+  color: var(--nd-text);
+  font-weight: 500;
+}
+
+/* Back from editing, a message doesn't rise in again. */
+.yl-msg[data-still] {
+  animation: none;
+}
+
+@keyframes yl-th-in {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+
+/* ---------- What the agent writes (Markdown.tsx) ---------- */
+
+/* A reply as it starts: it fades up from just under its place rather than being simply
+   there. It fills backwards, so its text is plain again at once. */
+.yl-say {
+  animation: yl-th-in 260ms var(--nd-glide) backwards;
+}
+
+.yl-md {
+  color: var(--nd-text);
+  font: 400 14px / 22px var(--font-ui);
+  overflow-wrap: anywhere;
+}
+
+.yl-md > :first-child {
+  margin-top: 0;
+}
+
+.yl-md > :last-child {
+  margin-bottom: 0;
+}
+
+.yl-md p {
+  margin: 0 0 10px;
+  white-space: pre-line;
+}
+
+.yl-md :is(h2, h3, h4, h5, h6) {
+  margin: 18px 0 8px;
+  color: var(--nd-text);
+  font: 600 14px / 20px var(--font-ui);
+}
+
+.yl-md [data-level='1'] {
+  font-size: 18px;
+  line-height: 24px;
+}
+
+.yl-md [data-level='2'] {
+  font-size: 16px;
+  line-height: 22px;
+}
+
+.yl-md strong {
+  font-weight: 600;
+}
+
+.yl-md :is(ul, ol) {
+  margin: 0 0 10px;
+  padding-left: 22px;
+}
+
+.yl-md li {
+  margin: 3px 0;
+}
+
+.yl-md li::marker {
+  color: var(--nd-text-3);
+}
+
+.yl-md li > p {
+  margin: 0;
+}
+
+.yl-md li > p + p {
+  margin-top: 6px;
+}
+
+.yl-md li > :is(ul, ol) {
+  margin: 3px 0 0;
+}
+
+/* A task box in a list: a small ring, filled with a check once done. */
+.yl-md li[data-task] {
+  position: relative;
+  list-style: none;
+}
+
+.yl-md__box {
+  position: absolute;
+  top: 5px;
+  left: -19px;
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1.5px #b9bac0;
+}
+
+.yl-md li[data-task='done'] > .yl-md__box {
+  background: var(--nd-text)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='m3.4 6.2 1.8 1.8 3.4-3.8' fill='none' stroke='%23fff' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / 12px no-repeat;
+  box-shadow: none;
+}
+
+.yl-md :not(pre) > code {
+  padding: 1.5px 5px;
+  border-radius: 5px;
+  background: rgb(0 0 0 / 5%);
+  font: 400 12.5px / 1 var(--font-mono);
+}
+
+.yl-md__code {
+  position: relative;
+  margin: 0 0 12px;
+  border-radius: 12px;
+  corner-shape: squircle;
+  background: var(--yl-code-bg);
+  box-shadow: inset 0 0 0 1px var(--yl-menu-line);
+}
+
+.yl-md__code pre {
+  margin: 0;
+  padding: 10px 14px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  font: 400 12px / 19px var(--font-mono);
+  white-space: pre;
+}
+
+.yl-md__copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: #fff;
+  color: var(--nd-text-2);
+  font: 500 11.5px / 1 var(--font-ui);
+  box-shadow: var(--yl-card-edge);
+  opacity: 0;
+  user-select: none;
+  transition:
+    opacity 120ms ease,
+    color var(--dur-hover) ease;
+}
+
+.yl-md__code:hover .yl-md__copy,
+.yl-md__copy:focus-visible {
+  opacity: 1;
+}
+
+.yl-md__copy:hover {
+  color: var(--nd-text);
+}
+
+.yl-md blockquote {
+  margin: 0 0 10px;
+  padding: 0 0 0 12px;
+  border-left: 2px solid var(--yl-th-edge);
+  color: var(--nd-text-2);
+}
+
+.yl-md hr {
+  height: 1px;
+  margin: 14px 0;
+  border: 0;
+  background: var(--yl-menu-line);
+}
+
+.yl-md__table {
+  margin: 0 0 12px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.yl-md table {
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.yl-md :is(th, td) {
+  padding: 5px 16px 5px 0;
+  border-bottom: 1px solid var(--yl-menu-line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.yl-md th {
+  color: var(--nd-text-2);
+  font-weight: 500;
+}
+
+.yl-md__link {
+  color: var(--nd-text);
+  text-decoration: underline;
+  text-decoration-color: rgb(0 0 0 / 25%);
+  text-underline-offset: 2.5px;
+  transition: text-decoration-color var(--dur-hover) ease;
+}
+
+.yl-md__link:hover {
+  text-decoration-color: currentColor;
+}
+
+/* ---------- The agent's steps ---------- */
+
+/* Rows reach 8px past the column at each side, so their icons stand on the text's edge. */
+.yl-steps {
+  display: flex;
+  flex-direction: column;
+  margin: -2px -8px;
+}
+
+/* Each step is in a fold of its own (items.tsx: StepFold), so the 1px between rows is the
+   row's own, taken away with it as it folds behind the run's line: a gap between the folds
+   stayed behind under every folded step. Below a card's own margin (:where). */
+:where(.yl-steps > .yl-acc > .yl-acc__inner) > .yl-tl {
+  margin-bottom: 1px;
+}
+
+.yl-tl__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  font: 400 13px / 18px var(--font-ui);
+  text-align: left;
+}
+
+.yl-tl__row:disabled {
+  cursor: default;
+}
+
+/* A step as it starts: in softly, where it'll stand. Only a run's own rows, as they're
+   drawn (a step's fold is always drawn, so this plays once, as it arrives), not a helper's
+   inside a step. */
+.yl-steps > .yl-acc > .yl-acc__inner > .yl-tl {
+  animation: yl-step-in 220ms ease-out backwards;
+}
+
+@keyframes yl-step-in {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+
+/* The word for thinking rolls letter by letter as it changes (SwapText): the line is cut
+   across only, so its letters can come up from under it. */
+.yl-now__doing {
+  overflow-x: clip;
+  overflow-y: visible;
+}
+
+.yl-tl__icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--nd-text-3);
+}
+
+.yl-tl[data-state='running'] .yl-tl__icon {
+  color: var(--nd-text);
+}
+
+/* The title and what it's on, set on one baseline (a command's mono type, centred on its
+   own, sat a pixel above the title: the user's "the command isn't aligned on run"). */
+.yl-tl__words {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  /* An even height, so centred in the row it starts on a whole pixel (19px, from the two
+     types' lines, put the words half a pixel off). */
+  height: 20px;
+}
+
+.yl-tl[data-card] > .yl-tl__paper > .yl-tl__row .yl-tl__words {
+  height: auto;
+}
+
+.yl-tl__title {
+  flex: none;
+  color: var(--nd-text);
+}
+
+.yl-tl__detail {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--nd-text-3);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.yl-tl__detail[data-mono] {
+  font: 400 12px / 18px var(--font-mono);
+}
+
+.yl-th__counts {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  font: 500 12px / 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.yl-tl__note {
+  flex: none;
+  color: var(--nd-text-2);
+  font-size: 12px;
+}
+
+.yl-tl[data-state='denied'] .yl-tl__title,
+.yl-tl[data-state='failed'] .yl-tl__title {
+  color: var(--nd-text-2);
+}
+
+/* A row that opens says so with a chevron at its end, under the pointer or once open. */
+.yl-tl__chev {
+  flex: none;
+  margin-left: auto;
+  color: var(--nd-text-3);
+  opacity: 0;
+  transition:
+    opacity 140ms ease,
+    rotate 200ms var(--nd-glide);
+}
+
+:is(.yl-tl__row, .yl-files__row, .yl-plan__head):is(:hover, :focus-visible, [aria-expanded='true'])
+  .yl-tl__chev {
+  opacity: 1;
+}
+
+[aria-expanded='true'] > .yl-tl__chev,
+[aria-expanded='true'] > .yl-tl__icon > .yl-tl__chev {
+  rotate: 180deg;
+}
+
+.yl-plan__head .yl-tl__chev {
+  opacity: 1;
+}
+
+/* A folded run's line: its chevron is its icon. */
+.yl-steps__sum .yl-tl__chev {
+  margin: 0;
+  opacity: 1;
+  rotate: -90deg;
+}
+
+.yl-steps__sum[aria-expanded='true'] .yl-tl__chev {
+  rotate: 0deg;
+}
+
+.yl-steps__sum .yl-tl__detail {
+  color: var(--nd-text-2);
+}
+
+/* What a step opens to: its change, what it printed, a helper's own steps. */
+.yl-thread .yl-th__diff {
+  margin: 2px 8px 8px 32px;
+}
+
+.yl-tl__out {
+  max-height: 300px;
+  margin: 2px 8px 8px 32px;
+  padding: 8px 12px;
+  overflow: auto;
+  border-radius: 12px;
+  corner-shape: squircle;
+  background: var(--yl-code-bg);
+  color: var(--nd-text);
+  font: 400 11.5px / 18px var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  box-shadow: inset 0 0 0 1px var(--yl-menu-line);
+  scrollbar-width: thin;
+}
+
+.yl-tl__cut {
+  color: var(--nd-text-3);
+}
+
+.yl-tl__kids {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0 0 4px 24px;
+}
+
+/* ---------- Cards: white, resting on the tray grey ----------
+   A step that asks, a question, a turn's files and the end-of-turn box are built as the
+   menus are: the white card on top, and under it the tray with what you can do. No float
+   shadow; the chat box's edge round the whole. */
+.yl-tl[data-card],
+.yl-q:not([data-done]),
+.yl-files,
+.yl-wrap,
+.yl-edit {
+  border: 1px solid var(--yl-th-edge);
+  border-radius: var(--yl-r-panel);
+  corner-shape: squircle;
+  /* Cut to its shape, as the menus' sheets are: a white card too short for its corners (a
+     one-line ask) has them shrunk, and its top ones then poked past the edge. */
+  overflow: clip;
+  background: var(--yl-menu-tray);
+}
+
+/* They rise in. Not the edit card, which opens out of its message's bubble, nor a step that
+   asks, which opens out of its own row (items.tsx: morphAsk). */
+.yl-q:not([data-done]),
+.yl-files,
+.yl-wrap {
+  animation: yl-th-in 280ms var(--nd-glide) backwards;
+}
+
+.yl-tl[data-card] {
+  margin: 6px 8px;
+}
+
+.yl-tl[data-card] > .yl-tl__paper,
+.yl-q__card,
+.yl-files__card,
+.yl-wrap__card,
+.yl-edit__card {
+  position: relative;
+  /* Inside the edge, so its corners run parallel to the tray's. */
+  border-radius: calc(var(--yl-r-panel) - 1px);
+  corner-shape: squircle;
+  background: #fff;
+}
+
+/* With a tray under it, the card casts the menus' fine seam onto it: a border, as the
+   menus' cards have, so it follows the squircle's corners. */
+.yl-q__card,
+.yl-files__card:not(:last-child),
+.yl-wrap__card:not(:last-child),
+.yl-edit__card {
+  border-bottom: 0.5px solid rgb(0 0 0 / 6%);
+  background-clip: padding-box;
+  box-shadow: 0 2px 4px -2px rgb(0 0 0 / 5%);
+}
+
+/* A step that asks keeps a shadow for its seam: it turns from a row into the card and back
+   (morphAsk), and a border coming and going would move it a pixel at each end. */
+.yl-tl[data-card] > .yl-tl__paper {
+  box-shadow:
+    0 0.5px 0 rgb(0 0 0 / 6%),
+    0 2px 4px -2px rgb(0 0 0 / 5%);
+}
+
+.yl-tl__ask,
+.yl-q__tray,
+.yl-files__tray,
+.yl-wrap__tray,
+.yl-edit__tray {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 8px 8px 16px;
+}
+
+.yl-tl__ask {
+  box-sizing: border-box;
+  overflow: clip;
+}
+
+.yl-tl__q,
+.yl-wrap__ask {
+  flex: 1 1 160px;
+  min-width: 0;
+  color: var(--nd-text);
+  font: 500 13.5px / 18px var(--font-ui);
+  text-wrap: pretty;
+}
+
+.yl-q__tray .yl-tl__q {
+  color: var(--nd-text-2);
+  font-weight: 400;
+}
+
+/* Their buttons: a size up from Settings', and the quiet ones white on the grey. */
+:is(.yl-tl__ask, .yl-q__tray, .yl-files__tray, .yl-wrap__tray, .yl-edit__tray, .yl-turn)
+  .yl-set__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  font-size: 13px;
+}
+
+:is(.yl-tl__ask, .yl-q__tray, .yl-files__tray, .yl-wrap__tray, .yl-edit__tray)
+  .yl-set__btn:not([data-ink]) {
+  background: #fff;
+  color: var(--nd-text);
+  box-shadow: var(--yl-card-edge);
+}
+
+.yl-thread .yl-set__btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Under the pointer a white button's grey fades in over all of it. Growing in from smaller,
+   as the hover cards do, it showed as a grey patch swelling inside the button's edge (the
+   user: the hover on these is a bit weird). A disabled one takes none. */
+:is(.yl-tl__ask, .yl-q__tray, .yl-files__tray, .yl-wrap__tray, .yl-edit__tray, .yl-turn)
+  .yl-set__btn:not([data-ink])::before {
+  scale: 1;
+  transition: opacity 140ms ease;
+}
+
+.yl-thread .yl-set__btn:disabled::before {
+  display: none;
+}
+
+/* The ink one turns a step lighter. Nothing gives under the press (the user asked for no
+   press effects anywhere). */
+:is(.yl-tl__ask, .yl-q__tray, .yl-files__tray, .yl-wrap__tray, .yl-edit__tray) .yl-set__btn {
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+/* A step that asks: the row says in full what it wants to do. */
+.yl-tl[data-card] > .yl-tl__paper {
+  padding: 4px;
+}
+
+.yl-tl[data-card] > .yl-tl__paper > .yl-tl__row {
+  align-items: flex-start;
+  height: auto;
+  padding: 7px 10px;
+}
+
+.yl-tl[data-card] > .yl-tl__paper > .yl-tl__row .yl-tl__icon {
+  height: 18px;
+}
+
+.yl-tl[data-card] > .yl-tl__paper > .yl-tl__row .yl-tl__detail {
+  color: var(--nd-text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.yl-tl[data-card] .yl-th__diff,
+.yl-tl[data-card] .yl-tl__out {
+  margin: 0 6px 6px;
+}
+
+/* ---------- A question ---------- */
+
+.yl-q__card {
+  padding: 6px;
+}
+
+.yl-q__one + .yl-q__one {
+  margin-top: 6px;
+}
+
+.yl-q__ask {
+  margin: 0;
+  padding: 8px 10px 6px;
+  color: var(--nd-text);
+  font: 500 14px / 20px var(--font-ui);
+  text-wrap: pretty;
+}
+
+.yl-q__opt {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: center;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  text-align: left;
+}
+
+.yl-q__mark {
+  justify-self: center;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px #b2b3b9;
+  transition:
+    box-shadow 160ms ease,
+    background-color 160ms ease;
+}
+
+.yl-q__mark[data-multi] {
+  border-radius: 4px;
+}
+
+.yl-q__opt[aria-pressed='true'] .yl-q__mark {
+  box-shadow: inset 0 0 0 4px var(--nd-text);
+}
+
+.yl-q__opt[aria-pressed='true'] .yl-q__mark[data-multi] {
+  background: var(--nd-text);
+  box-shadow: none;
+}
+
+.yl-q__label {
+  color: var(--nd-text);
+  font: 500 13.5px / 18px var(--font-ui);
+}
+
+.yl-q__detail {
+  grid-column: 2;
+  color: var(--nd-text-3);
+  font: 400 13px / 18px var(--font-ui);
+  text-wrap: pretty;
+}
+
+/* Answered: a quiet line. */
+.yl-q[data-done] {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--nd-text-3);
+  font: 400 13px / 18px var(--font-ui);
+}
+
+.yl-q[data-done] b {
+  color: var(--nd-text);
+  font-weight: 500;
+}
+
+/* It fades in as the card closes onto it (items.tsx: Question). */
+.yl-q__line {
+  animation: yl-q-line-in 260ms ease-out 60ms backwards;
+}
+
+@keyframes yl-q-line-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ---------- A turn's end: its files, and how it went ---------- */
+
+.yl-files__card {
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+}
+
+.yl-files__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  color: var(--nd-text-3);
+}
+
+.yl-files__title {
+  color: var(--nd-text);
+  font: 500 13px / 18px var(--font-ui);
+}
+
+.yl-files__row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px 0 34px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  font: 400 13px / 18px var(--font-ui);
+  text-align: left;
+}
+
+.yl-files__row:disabled {
+  cursor: default;
+}
+
+.yl-files__name {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  color: var(--nd-text);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.yl-files__dir {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--nd-text-3);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.yl-files__new {
+  flex: none;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: rgb(0 0 0 / 5%);
+  color: var(--nd-text-2);
+  font: 500 11px / 16px var(--font-ui);
+}
+
+.yl-files .yl-th__diff {
+  margin: 2px 6px 6px;
+}
+
+.yl-files__tray {
+  padding-left: 8px;
+}
+
+.yl-files__gap {
+  flex: 1;
+}
+
+.yl-turn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -4px 0 0;
+  color: var(--nd-text-3);
+  font: 400 12.5px / 18px var(--font-ui);
+  user-select: none;
+}
+
+/* Copy and Fork from here, after how the turn went: under the pointer anywhere on the line
+   (or the keys), they fade in. They don't make the line taller. */
+.yl-turn__acts {
+  display: inline-flex;
+  gap: 2px;
+  margin: -4px 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+
+.yl-turn:is(:hover, :focus-within) .yl-turn__acts {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.yl-turn__error {
+  min-width: 0;
+  color: var(--nd-text);
+  user-select: text;
+}
+
+/* ---------- The end-of-turn box ---------- */
+
+.yl-wrap__card {
+  padding: 13px 44px 14px 16px;
+}
+
+.yl-wrap__recap {
+  margin: 0;
+  color: var(--nd-text);
+  font: 400 14px / 21px var(--font-ui);
+  text-wrap: pretty;
+}
+
+/* Its cross, in the card's corner, its corners running parallel to the card's. */
+.yl-wrap__close {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: calc(var(--yl-r-panel) - 7px);
+  corner-shape: squircle;
+  color: var(--nd-text-3);
+  transition: color var(--dur-hover) ease;
+}
+
+.yl-wrap__close:hover {
+  color: var(--nd-text);
+}
+
+/* ---------- A notice from Yolren ---------- */
+
+.yl-note {
+  margin: 0;
+  color: var(--nd-text-3);
+  font: 400 12.5px / 18px var(--font-ui);
+  text-align: center;
+  text-wrap: pretty;
+}
+
+.yl-note[data-tone='warn'] {
+  color: #b77f00;
+}
+
+.yl-thread :is(button, a):focus-visible {
+  outline: 2px solid var(--nd-accent);
+  outline-offset: -2px;
+}
+
+/* ---------- The right panel's Info (panel/Info.tsx) ---------- */
+
+.yl-info {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 16px 18px 40px;
+  color: var(--nd-text);
+  font: 400 13px / 18px var(--font-ui);
+}
+
+.yl-info__title {
+  margin: 0;
+  color: var(--nd-text);
+  font: 600 15px / 20px var(--font-ui);
+  text-wrap: pretty;
+}
+
+.yl-info__state {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 4px;
+  color: var(--nd-text-2);
+}
+
+.yl-info__state .yl-run,
+.yl-info__state svg {
+  color: var(--nd-text);
+}
+
+.yl-info__group {
+  display: flex;
+  flex-direction: column;
+}
+
+.yl-info__label {
+  margin: 0 0 6px;
+  color: var(--nd-text-3);
+  font: 500 12px / 16px var(--font-ui);
+}
+
+.yl-info__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 26px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--yl-menu-line);
+}
+
+.yl-info__row:last-child {
+  border-bottom: 0;
+}
+
+.yl-info__key {
+  flex: none;
+  color: var(--nd-text-2);
+}
+
+.yl-info__value {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--nd-text);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* How full the context is: the usage bars' build, ink, amber from 80%. */
+.yl-info__bar {
+  height: 4px;
+  margin: 2px 0 6px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgb(0 0 0 / 7%);
+}
+
+.yl-info__fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--nd-text);
+  transform-origin: left;
+  transition: scale 400ms var(--nd-glide);
+}
+
+.yl-info__bar[data-high] .yl-info__fill {
+  background: #e5a000;
+}
+
+.yl-info .yl-plan__list {
+  padding: 0;
+}
+
+.yl-info__file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+}
+
+.yl-info__file .yl-files__name {
+  max-width: 55%;
+}
+
+.yl-info__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.yl-info__actions .yl-button {
+  margin-top: 0;
+}
+
+.yl-info__actions .yl-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yl-msg:not(.yl-msg--you, .yl-msg--agent),
+  .yl-say,
+  .yl-steps > .yl-acc > .yl-acc__inner > .yl-tl,
+  .yl-plan__task,
+  .yl-plan__pop,
+  .yl-q__line,
+  .yl-q:not([data-done]),
+  .yl-files,
+  .yl-wrap,
+  .yl-edit,
+  .yl-act__icon {
+    animation: none;
+  }
+}
+
+/* ---------- Find in the chat (FindBar.tsx) ---------- */
+
+/* A field in the header, the model picker's search field's soft grey with no edge, before
+   Chat info. It opens out of the search button (FindBar.tsx): this box is only the room it
+   takes, the button's 28px growing leftwards and pushing the chips aside; the field in it
+   is whole from the start, held to the box's right end, and a clip opens over it. Its
+   icon is the button's own, at the same size, colour and place, riding the clip's edge. */
+.yl-find {
+  position: relative;
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  width: 288px;
+  height: 28px;
+}
+
+.yl-find__in {
+  display: flex;
+  flex: none;
+  align-items: center;
+  width: 288px;
+  height: 100%;
+  padding: 0 2px 0 6px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: var(--yl-menu-hover);
+}
+
+.yl-find__icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  margin-right: 6px;
+  color: var(--nd-text-2);
+}
+
+.yl-find__rest {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+}
+
+.yl-find__field {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--nd-text);
+  font: 400 13px / 18px var(--font-ui);
+}
+
+.yl-find__field::placeholder {
+  color: var(--nd-text-3);
+}
+
+/* "3/12": the number you're on rolls up or down as you step. */
+.yl-find__count {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  margin: 0 5px 0 4px;
+  color: var(--nd-text-2);
+  font: 400 12px / 16px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.yl-find__count[data-none] {
+  color: var(--nd-text-3);
+}
+
+.yl-find__of {
+  color: var(--nd-text-3);
+}
+
+.yl-find__btn {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: calc(var(--yl-r-control) - 3px);
+  corner-shape: squircle;
+  background: none;
+  color: var(--nd-text-2);
+  --yl-hover: rgb(0 0 0 / 6%);
+}
+
+.yl-find__btn:disabled {
+  color: var(--nd-text-3);
+  opacity: 0.55;
+}
+
+.yl-find__btn > svg {
+  position: relative;
+}
+
+.yl-find__sep {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  margin: 0 3px;
+  background: rgb(0 0 0 / 9%);
+}
+
+.yl-find__up {
+  rotate: 180deg;
+}
+
+::highlight(yl-find) {
+  background-color: rgb(0 0 0 / 10%);
+}
+
+::highlight(yl-find-now) {
+  background-color: var(--nd-text);
+  color: #fff;
+}
