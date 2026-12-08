@@ -1,0 +1,49 @@
+/* ---------- The agent's browser (panel/AgentBar.tsx) ----------
+   While the agent uses the Browser, a bar under the address says so, with Stop at its end.
+   It is the address field's twin: the same soft grey, the same squircle, the same 11px
+   inset and 7px gap, so the two read as one header; it folds in under the address and
+   folds away a moment after the agent's last command (.yl-acc). The words are quiet text,
+   the mark the running chase (a still square once stopped). Nothing glows, nothing is
+   coloured: the agent at work is news, not an alarm. */
+.f-browser-agent {
+  flex: none;
+}
+
+.f-browser-agent__bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  margin: 0 14px 8px;
+  padding: 0 2px 0 11px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: var(--yl-menu-hover);
+  color: var(--nd-text-2);
+  font: 400 13px / 16px var(--font-ui);
+}
+
+.f-browser-agent__mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  color: var(--nd-text);
+}
+
+.f-browser-agent__mark .yl-run {
+  width: 14px;
+  height: 14px;
+}
+
+.f-browser-agent__words {
+  min-width: 0;
+}
+
+.f-browser-agent__stop {
+  flex: none;
+  margin-left: auto;
+  height: 28px;
+  color: var(--nd-text);
+}

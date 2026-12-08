@@ -43,6 +43,7 @@ import {
   TasksIcon,
   TerminalIcon,
 } from './icons'
+import { useAgentBrowserPanel } from './panel/AgentBrowser'
 import { reducedMotion } from './pages/motion'
 import { CloseIcon } from './pages/NavIcons'
 import { useFolder } from './panel/parts'
@@ -399,6 +400,7 @@ export function RightPanel({
   onMove: (tab: TabId, to: number) => void
 }) {
   useKeyboardLabels()
+  useAgentBrowserPanel(onOpen)
   const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
   const plus = useRef<HTMLButtonElement>(null)
   // The strip: its refs, and the tabs as drawn (those just closed still folding away).
