@@ -58,6 +58,7 @@ import { tags as t } from '@lezer/highlight'
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { createPortal } from 'react-dom'
 import type { ChatItem, ChatSetup } from '@yolren/contracts'
+import { editSetup } from '../chat/editSetup'
 import { answerAsk, openChat, sendMessage, stopChat, useChat, useSummary } from '../chat/store'
 import { RunningIcon, SendIcon, SideChatIcon } from '../icons'
 import { bezier, reducedMotion } from '../pages/motion'
@@ -1081,10 +1082,6 @@ type Ask = {
   error?: string
 }
 
-/** The editor's agent: quick, at low effort, and edits without asking (it's told to touch
-    only this file). */
-const EDIT_SETUP: ChatSetup = { agent: 'claude', model: 'sonnet', effort: 'low', mode: 'auto' }
-
 /** The agent box: what to change about these lines. A white card for the ask, resting on
     a grey tray that names the lines and holds the keys (the model picker's info card is
     built the same way). An ask goes to an agent of its own (a chat of the `inline` kind,
@@ -1118,6 +1115,9 @@ function AskBox({
   const [draft, setDraft] = useState('')
   const [asks, setAsks] = useState<Ask[]>([])
   const [chat, setChat] = useState<string | null>(null)
+  // The editor's agent (chat/editSetup.ts): the one in use as the first ask goes; the asks
+  // after it keep to it.
+  const setup = useRef<ChatSetup | null>(null)
   const [problem, setProblem] = useState('')
   const field = useRef<HTMLTextAreaElement>(null)
   const card = useRef<HTMLDivElement>(null)
@@ -1247,9 +1247,10 @@ function AskBox({
       .slice(lines.first - 1, lines.last)
       .join('\n')
     const words = promptOf(file, where, said, now)
+    if (!chat || !setup.current) setup.current = editSetup()
     const id = chat
-      ? sendMessage(chat, [{ text: words }], EDIT_SETUP)
-      : sendMessage(null, [{ text: words }], EDIT_SETUP, agent.root, undefined, 'inline')
+      ? sendMessage(chat, [{ text: words }], setup.current)
+      : sendMessage(null, [{ text: words }], setup.current, agent.root, undefined, 'inline')
     setChat(id)
     // What's still offered on the last change is kept as it is.
     setAsks((all) => [

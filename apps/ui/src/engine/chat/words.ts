@@ -61,15 +61,12 @@ export const MOVE_LATER =
   'The chat stays on its agent while a turn is under way. Pick the other one again when it has ended.'
 /** Sending an earlier message again in other words isn't there on the server yet. New. */
 export const NO_EDIT = "Changing an earlier message isn't available yet."
-/** A question that wants typed words, which the question card has no field for. New. */
-export const TYPED_ANSWER =
-  "This question wants a typed answer, which can't be given here yet. Skip it, or answer it in a message."
+/** What an answered question shows for an answer typed hidden (a password, a key). New. */
+export const SECRET_ANSWER = '••••••'
 /** An image the agent can't take. The host's words (host/chat/index.ts). */
 export const IMAGE_NOT_ATTACHED = '(not attached: this agent takes no images here)'
 /** A pasted file too big to send as text. The host's words. */
 export const FILE_NOT_ATTACHED = "it couldn't be attached"
-/** What a skipped question is answered with where the agent has no way to skip. New. */
-export const SKIPPED = 'Skipped'
 /** A new chat's name until it has one. The interface's own (chat/store.ts). */
 export const NEW_CHAT = 'New chat'
 /** When the server gave no reason. New. */

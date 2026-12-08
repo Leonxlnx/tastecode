@@ -28,6 +28,7 @@ import type {
   SimDevice,
   SimSettings,
 } from '@yolren/contracts'
+import { runGit } from './git'
 
 const run = promisify(execFile)
 
@@ -72,6 +73,17 @@ async function output(file: string, args: string[], cwd?: string): Promise<strin
   }
 }
 
+/** git's output in a folder, even when it exits with an error; empty without git. Started by
+    its full path, never by its name from inside the folder (see git.ts). */
+async function gitOutput(args: string[], cwd: string): Promise<string> {
+  try {
+    return (await runGit(args, { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024 }))
+      .stdout
+  } catch (error) {
+    return (error as { stdout?: string }).stdout ?? ''
+  }
+}
+
 const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
 /** Which of a folder's entries git ignores. Folders are asked with a trailing slash, so
@@ -79,7 +91,7 @@ const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base'
 async function ignoredIn(path: string, entries: { name: string; dir: boolean }[]) {
   if (!entries.length) return new Set<string>()
   const asked = entries.map((one) => (one.dir ? `${one.name}/` : one.name))
-  const out = await output('git', ['check-ignore', '--', ...asked], path)
+  const out = await gitOutput(['check-ignore', '--', ...asked], path)
   return new Set(
     out
       .split('\n')
@@ -136,10 +148,9 @@ const SKIPPED = new Set([
 export async function listAllFiles(
   path: string,
 ): Promise<{ files: string[]; truncated?: boolean }> {
-  const repo = (await output('git', ['rev-parse', '--is-inside-work-tree'], path)).trim()
+  const repo = (await gitOutput(['rev-parse', '--is-inside-work-tree'], path)).trim()
   if (repo === 'true') {
-    const out = await output(
-      'git',
+    const out = await gitOutput(
       ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
       path,
     )
@@ -295,20 +306,20 @@ async function linesIn(path: string): Promise<number | null> {
 
 /** What the last commit is (or the empty tree, before the first). */
 async function baseOf(root: string) {
-  const head = (await output('git', ['rev-parse', '--verify', '-q', 'HEAD'], root)).trim()
+  const head = (await gitOutput(['rev-parse', '--verify', '-q', 'HEAD'], root)).trim()
   return head ? 'HEAD' : EMPTY_TREE
 }
 
 export async function readChanges(path: string) {
-  const root = (await output('git', ['rev-parse', '--show-toplevel'], path)).trim()
+  const root = (await gitOutput(['rev-parse', '--show-toplevel'], path)).trim()
   if (!root) return { repo: false, root: path, branch: null, files: [] as Change[] }
   const [base, branch, status] = await Promise.all([
     baseOf(root),
-    output('git', ['symbolic-ref', '--short', '-q', 'HEAD'], root),
-    output('git', ['status', '--porcelain=v1', '-z', '--untracked-files=all'], root),
+    gitOutput(['symbolic-ref', '--short', '-q', 'HEAD'], root),
+    gitOutput(['status', '--porcelain=v1', '-z', '--untracked-files=all'], root),
   ])
   // Lines added and removed in tracked files, staged or not, since the last commit.
-  const numstat = await output('git', ['diff', '--numstat', '-z', base], root)
+  const numstat = await gitOutput(['diff', '--numstat', '-z', base], root)
   const counts = new Map<string, { added: number; removed: number; binary: boolean }>()
   const stats = numstat.split('\0')
   for (let i = 0; i < stats.length; i++) {
@@ -382,7 +393,7 @@ export async function readPatch(root: string, change: Change) {
   }
   const base = await baseOf(root)
   const paths = change.from ? [change.from, change.file] : [change.file]
-  const out = await output('git', ['diff', '-M', base, '--', ...paths], root)
+  const out = await gitOutput(['diff', '-M', base, '--', ...paths], root)
   if (/^Binary files /m.test(out)) return { patch: null }
   // From the first hunk on: the header lines say nothing the panel doesn't already show.
   const start = out.indexOf('\n@@')

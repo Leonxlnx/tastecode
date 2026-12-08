@@ -73,11 +73,10 @@ import {
   NATIVE_MENU_ACTIONS,
   parseNativeMenuShortcuts,
   type NativeMenuAction,
-  type NativeMenuActionSource,
   type NativeMenuShortcuts,
 } from './menu-contract.js'
 import { NativeMenuDispatch } from './native-menu-dispatch.js'
-import { isRendererFileUrl, rendererFileUrl } from './own-renderer.js'
+import { devServerUrl, isRendererFileUrl, rendererFileUrl } from './own-renderer.js'
 import { configurePreviewNavigation } from './preview-navigation.js'
 import { savePastedFile } from './pasted-file.js'
 import {
@@ -101,7 +100,6 @@ import { startVisibilityWatchdog } from './window-visibility-watchdog.js'
 import {
   loadMainWindowState,
   persistMainWindowState,
-  restoreMainWindowState,
   saveMainWindowState,
   type MainWindowStatePersistence,
 } from './window-state.js'
@@ -113,20 +111,15 @@ import {
   windowThemeOptions,
   windowThemeSource,
 } from './window-theme.js'
-import {
-  windowBackdropOptions,
-  windowBackgroundColor,
-  windowMaterialSupport,
-} from './window-material.js'
+import { windowBackgroundColor, windowMaterialSupport } from './window-material.js'
 import {
   DEFAULT_ZOOM_FACTOR,
   isZoomAction,
   nextZoomFactor,
   type ZoomAction,
-  zoomShortcut,
 } from './zoom-shortcuts.js'
 import { nativeAttachment, PickedImagePaths, viewedImagePath } from './viewed-image-path.js'
-import { interfaceMode, LUNERI_ARGUMENT, rendererFolder } from './interface-mode.js'
+import { LUNERI_ARGUMENT } from './interface-mode.js'
 import { LUNERI_CHANNELS } from './luneri-channels.js'
 import { LuneriHost } from './luneri-host-supervisor.js'
 import {
@@ -148,17 +141,11 @@ import {
 applyDesktopPath()
 
 /**
- * The interface this run opens: the designer's (apps/ui) unless TASTECODE_CLASSIC_UI=1
- * asks for the classic renderer (apps/web) with its window as it was.
- */
-const ui = interfaceMode(process.env)
-const luneri = ui === 'luneri'
-/**
  * Test runs only: the window opens off screen and is never focused, so an automated check
  * can run the real app on a machine someone is using.
  */
 const offscreen = process.env['HARNESS_DESKTOP_OFFSCREEN'] === '1'
-if (luneri && process.platform !== 'darwin') {
+if (process.platform !== 'darwin') {
   // The designer's look assumes greyscale text: ClearType's coloured fringes appear only
   // on layers that sit still, so every motion ended with its text snapping to colour.
   app.commandLine.appendSwitch('disable-lcd-text')
@@ -188,8 +175,6 @@ const windowChromePath = path.join(productDataPath, 'window-chrome.json')
 let savedWindowChrome: string | undefined
 /** The colour each window was last given, so an unchanged report repaints nothing. */
 const windowBackgrounds = new WeakMap<BrowserWindow, string>()
-const defaultMainWindowSize = { width: 1180, height: 820 }
-const minimumMainWindowSize = { width: 720, height: 520 }
 const startupStartedAt = Number(process.env['HARNESS_STARTUP_STARTED_AT'])
 const startupSettledMetricsDelayMs = startupSettleDelay(process.env['HARNESS_STARTUP_SETTLE_MS'])
 const startupRendererPath =
@@ -210,14 +195,6 @@ logStartupMilestone('main-module')
 app.setPath('userData', productDataPath)
 app.setPath('sessionData', productDataPath)
 
-function isWebUrl(value: string): boolean {
-  try {
-    const url = new URL(value)
-    return url.protocol === 'https:' || url.protocol === 'http:'
-  } catch {
-    return false
-  }
-}
 function sameOrigin(url: string, base: string): boolean {
   try {
     return new URL(url).origin === new URL(base).origin
@@ -225,7 +202,8 @@ function sameOrigin(url: string, base: string): boolean {
     return false
   }
 }
-const devServer = process.env['HARNESS_DEV_SERVER']
+// Only `pnpm dev` (unpackaged) may point the window at another renderer; see devServerUrl.
+const devServer = devServerUrl(process.env, app.isPackaged)
 let startupWindowReady = false
 let startupServerReady = Boolean(devServer)
 let startupRendererReady = false
@@ -396,8 +374,6 @@ let mainWindowStatePersistence: MainWindowStatePersistence | undefined
 let waitingForHostShutdown = false
 /** The interface's side chat, popped out of its right panel. One at a time. */
 let sideChatWindow: BrowserWindow | undefined
-/** Windows created with a native caption-button overlay (the classic interface). */
-const overlayWindows = new WeakSet<BrowserWindow>()
 /** The designer's host process (terminals, files, git, GitHub, MCP, simulator). */
 let luneriHost: LuneriHost | undefined
 
@@ -700,86 +676,26 @@ function createWindow(): void {
   const savedWorkArea = savedWindowState
     ? screen.getDisplayMatching(savedWindowState.bounds).workArea
     : undefined
-  const restoredWindowState = luneri
-    ? luneriInitialState(
-        process.platform,
-        savedWindowState,
-        screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea,
-        savedWorkArea,
-      )
-    : restoreMainWindowState(
-        savedWindowState,
-        savedWorkArea,
-        defaultMainWindowSize,
-        minimumMainWindowSize,
-      )
-  const window = new BrowserWindow(
-    luneri
-      ? {
-          icon: productIconPath,
-          title: nativeAppName,
-          ...restoredWindowState.bounds,
-          ...(offscreen ? { x: -32_000, y: -32_000 } : {}),
-          ...(restoredWindowState.fullScreen && !offscreen ? { fullscreen: true } : {}),
-          minWidth: LUNERI_MIN_SIZE.width,
-          minHeight: LUNERI_MIN_SIZE.height,
-          backgroundColor: LUNERI_BACKGROUND,
-          ...luneriTitleBarOptions(process.platform),
-          show: false,
-          webPreferences: luneriWebPreferences(),
-        }
-      : {
-          icon: productIconPath,
-          title: nativeAppName,
-          ...restoredWindowState.bounds,
-          ...(restoredWindowState.fullScreen ? { fullscreen: true } : {}),
-          minWidth: minimumMainWindowSize.width,
-          minHeight: minimumMainWindowSize.height,
-          focusable: true,
-          movable: true,
-          skipTaskbar: false,
-          // Opaque unless the page shows what is behind the window: Electron makes
-          // this the page's base colour too, and an opaque one hides the material.
-          backgroundColor: initialBackground,
-          // Real glass: the OS draws its blur material behind the window (macOS
-          // under-window vibrancy, Windows 11 acrylic) and shows it wherever the
-          // page and the window colour above are transparent. CSS backdrop-filter
-          // cannot do this — inside the page there is nothing behind it to blur.
-          // Never a transparent window (Electron's `transparent` option); see
-          // windowBackdropOptions.
-          ...windowBackdropOptions(process.platform, materialSupport),
-          // Draw our own top bar, but keep native window controls on Windows.
-          titleBarStyle: 'hidden',
-          // Height and colour must match --titlebar-h and --titlebar-bg in the renderer's
-          // tokens. Windows sizes the caption buttons from this number, so if the two
-          // drift the buttons stand taller than the bar they sit in — which is
-          // invisible until someone screenshots it.
-          titleBarOverlay: initialTheme.titleBarOverlay,
-          show: false,
-          webPreferences: {
-            // Hardened from the first commit, not "later". The renderer gets no
-            // general native access; its small preload bridge exposes only native
-            // UI and tightly validated clipboard operations.
-            contextIsolation: true,
-            nodeIntegration: false,
-            sandbox: true,
-            webSecurity: true,
-            webviewTag: true,
-            // Defaults to on, which loads Chromium's spellcheck service and
-            // downloads Hunspell dictionaries at first run — the only network
-            // traffic the app would ever do outside the renderer's own CSP.
-            spellcheck: false,
-            preload: path.join(here, 'preload.cjs'),
-            // The edition startOwnedServer hands this build's server, so setup's
-            // placeholder has the shape of the server's provider list from the start.
-            ...(app.isPackaged && !devServer
-              ? { additionalArguments: [editionArgument(readPackagedEdition())] }
-              : {}),
-          },
-        },
+  const restoredWindowState = luneriInitialState(
+    process.platform,
+    savedWindowState,
+    screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea,
+    savedWorkArea,
   )
+  const window = new BrowserWindow({
+    icon: productIconPath,
+    title: nativeAppName,
+    ...restoredWindowState.bounds,
+    ...(offscreen ? { x: -32_000, y: -32_000 } : {}),
+    ...(restoredWindowState.fullScreen && !offscreen ? { fullscreen: true } : {}),
+    minWidth: LUNERI_MIN_SIZE.width,
+    minHeight: LUNERI_MIN_SIZE.height,
+    backgroundColor: LUNERI_BACKGROUND,
+    ...luneriTitleBarOptions(process.platform),
+    show: false,
+    webPreferences: luneriWebPreferences(),
+  })
   mainWindow = window
-  if (!luneri) overlayWindows.add(window)
   windowBackgrounds.set(window, initialBackground)
   window.webContents.once('did-finish-load', () =>
     window.webContents.setZoomFactor(DEFAULT_ZOOM_FACTOR),
@@ -813,16 +729,14 @@ function createWindow(): void {
 
   if (restoredWindowState.maximized && !restoredWindowState.fullScreen && !offscreen)
     window.maximize()
-  if (luneri) {
-    configureLuneriWindow(window)
-    // Closing (or hiding) the main window takes the side chat with it.
-    const closeSideChat = () => {
-      const side = sideChatWindow
-      if (side && !side.isDestroyed()) side.close()
-    }
-    window.on('hide', closeSideChat)
-    window.on('closed', closeSideChat)
+  configureLuneriWindow(window)
+  // Closing (or hiding) the main window takes the side chat with it.
+  const closeSideChat = () => {
+    const side = sideChatWindow
+    if (side && !side.isDestroyed()) side.close()
   }
+  window.on('hide', closeSideChat)
+  window.on('closed', closeSideChat)
 
   window.on('close', (event) => {
     if (!shouldHideWindowOnClose(process.platform, appIsQuitting)) return
@@ -899,39 +813,6 @@ function createWindow(): void {
     showServerFailureNotice()
   })
 
-  // Nothing in this app should ever open a second window, and any external
-  // link belongs in the user's browser, not in a chromeless Electron window.
-  // Web links only: renderer content includes agent- and vendor-authored
-  // URLs, and handing a file:/smb:/ms-*: URL to the OS is code execution.
-  if (!luneri) {
-    window.webContents.setWindowOpenHandler(({ url }) => {
-      if (isWebUrl(url)) void shell.openExternal(url)
-      return { action: 'deny' }
-    })
-    const restrictWindowNavigation = (event: ElectronEvent, url: string) => {
-      // Origin comparison, not a prefix check — "http://localhost:5173.evil.example"
-      // starts with the dev server string but is not it. will-navigate does not
-      // fire for server-side redirects, so will-redirect applies the same policy.
-      const allowed = devServer !== undefined && sameOrigin(url, devServer)
-      if (!allowed) {
-        event.preventDefault()
-        if (isWebUrl(url)) void shell.openExternal(url)
-      }
-    }
-    window.webContents.on('will-navigate', restrictWindowNavigation)
-    window.webContents.on('will-redirect', restrictWindowNavigation)
-  }
-
-  // The designer's page owns its zoom keys (its zoom pill shows the level).
-  if (!luneri)
-    window.webContents.on('before-input-event', (event, input) => {
-      if (input.type !== 'keyDown') return
-      const action = zoomShortcut(input)
-      if (!action) return
-      event.preventDefault()
-      applyZoom(window, action)
-    })
-
   // If the user closes the last real window while a hidden capture is in
   // flight, the app must still quit/reset — transient windows don't get a vote.
   window.on('closed', () => {
@@ -944,12 +825,11 @@ function createWindow(): void {
 }
 
 function rendererIndexPath(): string {
-  const folder = rendererFolder(ui)
   return (
     startupRendererPath ??
     (app.isPackaged
-      ? path.join(process.resourcesPath, folder, 'index.html')
-      : path.join(here, `../../${folder}/dist/index.html`))
+      ? path.join(process.resourcesPath, 'ui', 'index.html')
+      : path.join(here, '../../ui/dist/index.html'))
   )
 }
 
@@ -1055,7 +935,7 @@ function isLuneriWindow(window: BrowserWindow | null): boolean {
 }
 
 function startLuneriHost(): void {
-  if (!luneri || luneriHost) return
+  if (luneriHost) return
   luneriHost = new LuneriHost({
     launch: launchLuneriHost,
     createChannel: () => new MessageChannelMain(),
@@ -1147,61 +1027,59 @@ function showLuneriNotification(note: LuneriNote, sender: WebContents): void {
 /** Shown notifications, kept so they are not collected before they are pressed. */
 const luneriNotes = new Set<Notification>()
 
-if (luneri) {
-  registerLuneriIpc({
-    ipcMain,
-    isAllowedSender: (event) => {
-      const sender = event.sender
-      const frame = event.senderFrame
-      let ownFrameUrl = false
-      try {
-        ownFrameUrl = frame ? isOwnRendererUrl(frame.url) : false
-      } catch {
-        ownFrameUrl = false
-      }
-      return isAllowedLuneriSender({
-        luneri,
-        ownPage: isOwnRenderer(sender),
-        mainFrame: frame !== null && frame === sender.mainFrame,
-        ownFrameUrl,
-        type: sender.getType(),
-        knownWindow: isLuneriWindow(BrowserWindow.fromWebContents(sender)),
-      })
-    },
-    windowOf: (contents) => BrowserWindow.fromWebContents(contents),
-    connectHost: (contents) => {
-      startLuneriHost()
-      luneriHost?.connect({
-        id: contents.id,
-        isDestroyed: () => contents.isDestroyed(),
-        postMessage: (channel, message, transfer) =>
-          contents.postMessage(channel, message, transfer as Electron.MessagePortMain[]),
-        once: (event, listener) => contents.once(event, listener),
-      })
-    },
-    pickFolder: async (window) => {
-      const options = {
-        title: 'Open folder',
-        buttonLabel: 'Open',
-        properties: ['openDirectory' as const, 'createDirectory' as const],
-      }
-      const result = window
-        ? await dialog.showOpenDialog(window, options)
-        : await dialog.showOpenDialog(options)
-      return result.canceled ? null : (result.filePaths[0] ?? null)
-    },
-    trash: (target) =>
-      shell.trashItem(target).then(
-        () => true,
-        () => false,
-      ),
-    reveal: (target) => shell.showItemInFolder(target),
-    protectedDirectory: productDataPath,
-    popOut: openSideChatWindow,
-    isSideChatWindow: (window) => window === sideChatWindow,
-    notify: showLuneriNotification,
-  })
-}
+registerLuneriIpc({
+  ipcMain,
+  isAllowedSender: (event) => {
+    const sender = event.sender
+    const frame = event.senderFrame
+    let ownFrameUrl = false
+    try {
+      ownFrameUrl = frame ? isOwnRendererUrl(frame.url) : false
+    } catch {
+      ownFrameUrl = false
+    }
+    return isAllowedLuneriSender({
+      ownPage: isOwnRenderer(sender),
+      mainFrame: frame !== null && frame === sender.mainFrame,
+      ownFrameUrl,
+      type: sender.getType(),
+      knownWindow: isLuneriWindow(BrowserWindow.fromWebContents(sender)),
+    })
+  },
+  windowOf: (contents) => BrowserWindow.fromWebContents(contents),
+  connectHost: (contents) => {
+    startLuneriHost()
+    luneriHost?.connect({
+      id: contents.id,
+      isDestroyed: () => contents.isDestroyed(),
+      postMessage: (channel, message, transfer) =>
+        contents.postMessage(channel, message, transfer as Electron.MessagePortMain[]),
+      once: (event, listener) => contents.once(event, listener),
+    })
+  },
+  pickFolder: async (window) => {
+    const options = {
+      title: 'Open folder',
+      buttonLabel: 'Open',
+      properties: ['openDirectory' as const, 'createDirectory' as const],
+    }
+    const result = window
+      ? await dialog.showOpenDialog(window, options)
+      : await dialog.showOpenDialog(options)
+    return result.canceled ? null : (result.filePaths[0] ?? null)
+  },
+  trash: (target) =>
+    shell.trashItem(target).then(
+      () => true,
+      () => false,
+    ),
+  reveal: (target) => shell.showItemInFolder(target),
+  protectedDirectory: productDataPath,
+  homeDirectory: os.homedir(),
+  popOut: openSideChatWindow,
+  isSideChatWindow: (window) => window === sideChatWindow,
+  notify: showLuneriNotification,
+})
 
 function appWindows(): BrowserWindow[] {
   const updaterWin = updateProgressWindow?.window()
@@ -1252,31 +1130,26 @@ function installApplicationMenu(): void {
         onZoom: (action) => {
           const window = mainWindow
           if (!window || window.isDestroyed()) return
-          if (luneri) window.webContents.send(LUNERI_CHANNELS.key, LUNERI_ZOOM_KEYS[action])
-          else applyZoom(window, action)
+          window.webContents.send(LUNERI_CHANNELS.key, LUNERI_ZOOM_KEYS[action])
         },
-        pageOwnsKeys: luneri,
-        // Items for commands the designer's interface doesn't have are left out there.
-        ...(luneri ? { hiddenActions: new Set(unroutedLuneriActions(NATIVE_MENU_ACTIONS)) } : {}),
+        pageOwnsKeys: true,
+        // Items for commands the designer's interface doesn't have are left out.
+        hiddenActions: new Set(unroutedLuneriActions(NATIVE_MENU_ACTIONS)),
         onOpenDiagnostics: () => void openDiagnosticsDirectory(),
       }),
     ),
   )
 }
 
-function sendNativeMenuAction(action: NativeMenuAction, source: NativeMenuActionSource): void {
+function sendNativeMenuAction(action: NativeMenuAction): void {
   showMainWindow()
   const window = mainWindow
   if (!window || window.isDestroyed()) return
-  if (luneri) {
-    // The designer's page has no menu listener: the item arrives as the key it listens for,
-    // or, for a command it has with no key, as a page command.
-    const route = luneriRouteFor(action)
-    if (route?.key) window.webContents.send(LUNERI_CHANNELS.key, route.key)
-    else if (route?.command) window.webContents.send(LUNERI_CHANNELS.command, route.command)
-    return
-  }
-  nativeMenuDispatch.send(window.webContents, { action, source })
+  // The designer's page has no menu listener: the item arrives as the key it listens for,
+  // or, for a command it has with no key, as a page command.
+  const route = luneriRouteFor(action)
+  if (route?.key) window.webContents.send(LUNERI_CHANNELS.key, route.key)
+  else if (route?.command) window.webContents.send(LUNERI_CHANNELS.command, route.command)
 }
 
 // The preload asks once, before the page connects; only this app's own page learns it.
@@ -1476,12 +1349,6 @@ ipcMain.handle('harness:setWindowChrome', (event, value: unknown) => {
   if (windowBackgrounds.get(window) !== background) {
     windowBackgrounds.set(window, background)
     window.setBackgroundColor(background)
-  }
-  if (
-    (process.platform === 'win32' || process.platform === 'linux') &&
-    overlayWindows.has(window)
-  ) {
-    window.setTitleBarOverlay(options.titleBarOverlay)
   }
   const serialized = JSON.stringify(chrome)
   if (serialized === savedWindowChrome) return

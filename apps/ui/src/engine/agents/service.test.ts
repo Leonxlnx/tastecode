@@ -9,20 +9,36 @@ const settle = async () => {
   for (let round = 0; round < 6; round += 1) await new Promise((done) => setTimeout(done, 0))
 }
 
-function start(change?: (state: ReturnType<typeof testServer>['state']) => void) {
-  const server = testServer()
+function start(
+  change?: (state: ReturnType<typeof testServer>['state']) => void,
+  options: {
+    around?: Parameters<typeof testServer>[1]
+    completeWithinMs?: number
+  } = {},
+) {
+  const server = testServer(undefined, options.around)
   change?.(server.state)
   const connection = createConnection(server.transport)
   const roster = createRosterStore(connection)
   const heard: HostMessage[] = []
-  const service = createAgentsService({ connection, roster, emit: (one) => heard.push(one) })
+  const service = createAgentsService({
+    connection,
+    roster,
+    emit: (one) => heard.push(one),
+    ...(options.completeWithinMs ? { completeWithinMs: options.completeWithinMs } : {}),
+  })
   /** The agents as the window last heard them. */
   const agents = (): Agent[] => {
     const last = heard.filter((one) => one.type === 'agents.state').at(-1)
     return last?.type === 'agents.state' ? last.agents : []
   }
   const agent = (id: string) => agents().find((one) => one.id === id)
-  return { ...server, service, heard, agents, agent }
+  /** Whether the window's last roster was the first full one. */
+  const complete = () => {
+    const last = heard.filter((one) => one.type === 'agents.state').at(-1)
+    return last?.type === 'agents.state' ? last.complete : undefined
+  }
+  return { ...server, service, heard, agents, agent, complete }
 }
 
 const asked = (transport: ReturnType<typeof testServer>['transport'], method: string) =>
@@ -247,5 +263,39 @@ describe('agents service', () => {
     service.handle({ type: 'agents.refresh' })
     await settle()
     expect(asked(transport, 'auth.status').length).toBe(before)
+  })
+
+  it('says the roster is complete only once every installed agent’s sign-in is in', async () => {
+    let release: (() => void) | undefined
+    const { service, complete, agent } = start(undefined, {
+      // Claude Code's sign-in is slow to answer.
+      around: (method, answer) =>
+        method === 'auth.status' && release === undefined
+          ? new Promise((resolve) => {
+              release = () => resolve(answer())
+            })
+          : answer(),
+    })
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    expect(agent('codex')).toBeDefined()
+    expect(complete()).toBe(false)
+    release?.()
+    await settle()
+    expect(complete()).toBe(true)
+  })
+
+  it('stops waiting for a sign-in that never answers, so the box isn’t held back for good', async () => {
+    const { service, complete } = start(undefined, {
+      around: (method, answer) =>
+        method === 'auth.status' ? new Promise(() => undefined) : answer(),
+      completeWithinMs: 400,
+    })
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    expect(complete()).toBe(false)
+    await new Promise((done) => setTimeout(done, 500))
+    await settle()
+    expect(complete()).toBe(true)
   })
 })

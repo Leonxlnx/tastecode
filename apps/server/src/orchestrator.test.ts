@@ -70,8 +70,12 @@ import { Store } from './store.js'
 import { subagentRunItem } from './subagent-runs.js'
 import type { StoredSubagentRun } from './subagent-runs.js'
 import * as checkpoint from './checkpoint.js'
-import { beginOptimisticTurn, emptyThread, reduceEventLog } from '../../web/src/thread-store.js'
-import { projectThreadItems } from '../../web/src/ui/turns.js'
+import {
+  beginOptimisticTurn,
+  emptyThread,
+  reduceEventLog,
+} from '../../ui/src/engine/lib/thread-store.js'
+import { projectThreadItems } from '../../ui/src/engine/lib/turns.js'
 
 /**
  * What must stay true when several sessions run at once.

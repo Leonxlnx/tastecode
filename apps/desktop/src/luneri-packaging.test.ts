@@ -17,7 +17,7 @@ const manifest = JSON.parse(
   }
 }
 
-describe('desktop packaging for both interfaces', () => {
+describe("desktop packaging of the designer's interface", () => {
   it('ships the interface host and the simulator helper', () => {
     expect(manifest.build.files).toContain(
       'dist/{main.js,preload.cjs,host.cjs,native-binding-proof.js}',
@@ -27,12 +27,12 @@ describe('desktop packaging for both interfaces', () => {
     expect(manifest.dependencies['node-pty']).toBeDefined()
   })
 
-  it('ships both renderers so the rollback switch works in a packaged app', () => {
+  it('ships the interface as the only renderer', () => {
     expect(manifest.build.extraResources).toEqual(
-      expect.arrayContaining([
-        { from: '../ui/dist', to: 'ui' },
-        { from: '../web/dist', to: 'web' },
-      ]),
+      expect.arrayContaining([{ from: '../ui/dist', to: 'ui' }]),
+    )
+    expect(manifest.build.extraResources).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ to: 'web' })]),
     )
   })
 
