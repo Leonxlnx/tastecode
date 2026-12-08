@@ -35,7 +35,7 @@ terminal — it could do too.
 
 The gate is the `Origin` header. Allowed: absent (non-browser clients — the CLI and tests),
 `file://` (the packaged renderer), and exactly one HTTP renderer origin: the dev renderer
-`http://127.0.0.1:5183` by default, or the value of `HARNESS_RENDERER_ORIGIN` when set.
+`http://127.0.0.1:5184` by default, or the value of `HARNESS_RENDERER_ORIGIN` when set.
 Desktop-owned servers set it to `file://` so a packaged app trusts no HTTP page at all.
 Anything else is refused with 1008, **including other loopback ports**: the Design preview,
 the user's own dev server and any site an agent builds all run on loopback, and none of
