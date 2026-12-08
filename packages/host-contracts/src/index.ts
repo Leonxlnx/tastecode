@@ -4,9 +4,11 @@
  */
 import type { AgentExtras } from './agents-extra'
 import type { ChatCan } from './chat-extra'
+import type { McpExtraClientMessage, McpExtraHostMessage } from './mcp-extra'
 
 export * from './agents-extra'
 export * from './chat-extra'
+export * from './mcp-extra'
 
 /** Window → host. */
 export type ClientMessage =
@@ -185,6 +187,7 @@ export type ClientMessage =
   | { type: 'project.create'; id: string; parent: string; name: string; git: boolean }
   /** A project cloned from a repository into `parent` (`name`: its folder, else the repo's). */
   | { type: 'project.clone'; id: string; parent: string; url: string; name?: string }
+  | McpExtraClientMessage
 
 /** Host → window. */
 export type HostMessage =
@@ -316,6 +319,7 @@ export type HostMessage =
   | { type: 'project.where'; path: string }
   /** A project made or cloned: its folder, or why not. */
   | { type: 'project.made'; id: string; path?: string; error?: string }
+  | McpExtraHostMessage
 
 /** The coding agents Yolren connects: each is a command-line tool with its own sign-in. On
     TasteCode's server it names a source: a provider (`codex`, `claude-code`), one of a
