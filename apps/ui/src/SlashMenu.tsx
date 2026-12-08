@@ -61,7 +61,7 @@ export function matching(commands: ChatCommand[], typed: string): ChatCommand[] 
 
 /** Whose a command is: Yolren's own, the folder's or yours, or Claude Code's. */
 const whose = (command: ChatCommand) =>
-  OWN.some((own) => own === command) ? 'Yolren' : command.own ? 'Yours' : 'Claude Code'
+  OWN.some((own) => own === command) ? 'TasteCode' : command.own ? 'Yours' : 'Claude Code'
 
 export function SlashMenu({
   open,

@@ -131,7 +131,7 @@ function mount(container: HTMLElement, cwd: string | undefined, onExit: (code: n
   }
 
   if (!host.available) {
-    term.writeln('The terminal runs in the Yolren desktop app.')
+    term.writeln('The terminal runs in the TasteCode desktop app.')
     return { term, dispose: teardown }
   }
 

@@ -984,7 +984,7 @@ export function PullRequests({
         ? {
             title: 'Sign in to GitHub',
             detail:
-              'Yolren reads your pull requests through gh, signed in as you. It never sees your token: gh keeps it.',
+              'TasteCode reads your pull requests through gh, signed in as you. It never sees your token: gh keeps it.',
           }
         : state === 'failed'
           ? {

@@ -263,7 +263,7 @@ export function ProfileMenu({
             style={{ backgroundImage: `url(${avatar})` }}
             aria-hidden
           />
-          <span className="yl-dd__name">Yolren</span>
+          <span className="yl-dd__name">TasteCode</span>
           <div
             id={`${id}-settings`}
             data-row="settings"

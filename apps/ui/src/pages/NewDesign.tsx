@@ -981,7 +981,7 @@ export function NewDesign() {
                 style={{ backgroundImage: `url(${logo})` }}
                 aria-hidden
               />
-              <span className="nd-workspace__name">Yolren</span>
+              <span className="nd-workspace__name">TasteCode</span>
               <svg
                 className="nd-workspace__chevron"
                 width="10"

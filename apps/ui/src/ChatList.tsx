@@ -982,7 +982,8 @@ export function ChatList({
                   label: 'Delete chat…',
                   icon: <TrashIcon />,
                   confirm: {
-                    detail: 'Its messages go from Yolren. The files it changed stay as they are.',
+                    detail:
+                      'Its messages go from TasteCode. The files it changed stay as they are.',
                     verb: 'Delete',
                   },
                   onSelect: () => {
