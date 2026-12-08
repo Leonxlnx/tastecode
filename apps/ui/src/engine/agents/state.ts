@@ -126,6 +126,12 @@ function reportsLimits(input: AgentsInput, detail: SourceDetail, provider: Provi
   return true
 }
 
+/** How long an install command may be to be shown for typing: a longer one (a script's
+    encoded payload) is something to run, not to read, and its page says how instead. */
+const TYPABLE = 100
+const typable = (command: string | undefined): command is string =>
+  !!command && command.length <= TYPABLE && !/[\r\n]/.test(command)
+
 export function agentsOf(input: AgentsInput): Agent[] {
   const out: Agent[] = []
   for (const source of input.sources) {
@@ -171,7 +177,7 @@ export function agentsOf(input: AgentsInput): Agent[] {
       ...(setup && (setup.installCommand || setup.installUrl)
         ? {
             install: {
-              ...(setup.installCommand ? { command: setup.installCommand } : {}),
+              ...(typable(setup.installCommand) ? { command: setup.installCommand } : {}),
               url: setup.installUrl,
             },
           }

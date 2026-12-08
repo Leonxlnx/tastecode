@@ -94,6 +94,7 @@ describe('agents service', () => {
       can: { accounts: false, images: false, stop: false },
       install: { url: 'https://example.com/cursor' },
     })
+    expect(agent('cursor')?.install?.command).toBeUndefined()
     // Asking first is declared unsupported; its chats need a harness, so no models.
     expect(agent('pi')).toMatchObject({ modes: ['auto', 'full'], models: [] })
 

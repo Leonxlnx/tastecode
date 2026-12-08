@@ -65,7 +65,12 @@ export function serverState() {
       installed: false,
       auth: 'unknown',
       capabilities: caps({ approvals: false, interrupt: false, images: false }),
-      setup: { installUrl: 'https://example.com/cursor', login: 'provider' },
+      setup: {
+        installUrl: 'https://example.com/cursor',
+        // A script's encoded payload: something to run, not to type.
+        installCommand: `powershell.exe -EncodedCommand ${'A'.repeat(200)}`,
+        login: 'provider',
+      },
       source: DIRECT,
     },
     {
