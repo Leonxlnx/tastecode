@@ -2,6 +2,11 @@
  * Messages between the window and the host process. They cross a MessagePort as structured
  * clones, and both ends are ours, so there is no runtime schema check on this hot path.
  */
+import type { AgentExtras } from './agents-extra'
+import type { ChatCan } from './chat-extra'
+
+export * from './agents-extra'
+export * from './chat-extra'
 
 /** Window → host. */
 export type ClientMessage =
@@ -74,6 +79,10 @@ export type ClientMessage =
   | { type: 'chat.watch' }
   /** A chat to show: answered with `chat.history`, then `chat.events` as it goes on. */
   | { type: 'chat.open'; chat: string }
+  /** More of a long chat's earlier turns (`ChatInfo.older`), or with `all` every one of them
+      (to find in them): answered with `chat.history`, the chat with those turns before what
+      was there. */
+  | { type: 'chat.older'; chat: string; all?: boolean }
   /** A message for a chat's agent. A chat the host doesn't know yet is made (the window
       names it, so it can show it at once): `cwd` is the folder it works in, or empty for a
       chat with no folder, which the host gives one of its own. Sent while a turn is under
@@ -308,8 +317,10 @@ export type HostMessage =
   /** A project made or cloned: its folder, or why not. */
   | { type: 'project.made'; id: string; path?: string; error?: string }
 
-/** The coding agents Yolren connects: each is a command-line tool with its own sign-in. */
-export type AgentId = 'claude' | 'codex'
+/** The coding agents Yolren connects: each is a command-line tool with its own sign-in. On
+    TasteCode's server it names a source: a provider (`codex`, `claude-code`), one of a
+    provider's agents (`acp:<agent>`) or an API connection (`api:<connection>`). */
+export type AgentId = string
 
 /** One of a plan's limits: how much of a window is used and when the window starts over. */
 export type AgentLimit = {
@@ -372,14 +383,15 @@ export type Agent = {
     to: string
     why: 'signedOut'
   }
-}
+} & AgentExtras
 
 /* ---------- Chats ---------- */
 
 /** What the agent may do without asking: ask before edits and runs, edit without asking,
     have a reviewer decide, or never ask. */
 export type ChatMode = 'ask' | 'auto' | 'review' | 'full'
-export type ChatEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+/** One of the levels the chat's model offers (`AgentModel.efforts`); empty: its default. */
+export type ChatEffort = string
 
 /** How a chat runs: whose agent, which of its models (as the agent names it), how hard it
     thinks, and what it may do unasked. */
@@ -647,6 +659,11 @@ export type ChatInfo = {
   context?: { used: number; max: number }
   /** A pull request it opened. */
   pr?: { url: string; number: number }
+  /** What this chat's agent can't do here, so the controls for it stay away. */
+  can?: ChatCan
+  /** The chat has earlier turns that aren't here yet (a long chat comes newest turns
+      first): `chat.older` asks for more of them. */
+  older?: boolean
 }
 
 export type ChatEvent =

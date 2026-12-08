@@ -258,7 +258,7 @@ function hear(message: HostMessage) {
 
 let send: (message: ClientMessage) => void = (message) => host.send(message)
 
-if (host.available) {
+if (host.available || host.engine) {
   host.on(hear)
   host.send({ type: 'chat.watch' })
 } else {
@@ -290,7 +290,7 @@ export const useCurrentChat = () => useSyncExternalStore(subscribe, () => state.
  * plain browser, the chats opened here.
  */
 export async function searchMessages(query: string): Promise<ChatHit[]> {
-  if (!host.available) {
+  if (!host.available && !host.engine) {
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
     return Object.entries(state.open).flatMap(([chat, data]) =>
       data.items.flatMap((item): ChatHit[] => {
@@ -506,6 +506,8 @@ export function takeDraft(chat: string) {
 export function forkChat(chat: string, at: { before: string } | { after: string }) {
   const from = state.chats.find((one) => one.id === chat)
   if (!from) return null
+  // Its agent can't be forked where it runs: there's no copy to make.
+  if (state.open[chat]?.info?.can?.fork === false) return null
   const id = crypto.randomUUID()
   pending.add(id)
   const now = Date.now()
@@ -533,6 +535,9 @@ export function forkChat(chat: string, at: { before: string } | { after: string 
   return id
 }
 
+/** Asks for more of a long chat's earlier turns (`ChatInfo.older`), or with `all` every one. */
+export const olderChat = (chat: string, all = false) =>
+  send({ type: 'chat.older', chat, ...(all ? { all } : {}) })
 export const stopChat = (chat: string) => send({ type: 'chat.stop', chat })
 export const answerAsk = (
   chat: string,

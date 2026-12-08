@@ -20,7 +20,7 @@ import type {
   PullRequestCheck,
   PullRequestDetail,
 } from '@yolren/contracts'
-import { locate, runTool, startTool } from './agents/cli'
+import { locate, runTool, startTool, stopTool } from './tools'
 
 const run = promisify(execFile)
 
@@ -503,7 +503,7 @@ export function signInGitHub(tell: (step: SignInStep) => void): () => void {
     stop: () => {
       if (over) return
       end()
-      child?.kill()
+      if (child) stopTool(child)
     },
   }
   signing = me
@@ -538,7 +538,7 @@ export function signInGitHub(tell: (step: SignInStep) => void): () => void {
     // GitHub's codes last 15 minutes; after that gh gives up by itself, and so does this.
     timer = setTimeout(() => {
       if (over) return
-      started.kill()
+      stopTool(started)
       finish({ step: 'failed', error: 'The code ran out. Start again for a new one.' })
     }, 16 * 60_000)
     started.on('error', () => finish({ step: 'failed', error: 'gh couldn’t start.' }))

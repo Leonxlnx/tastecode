@@ -76,7 +76,7 @@ The interface started as the "New design" from the private `itsluneri/tastecode-
 
 The sidebar is solid `#f3f4f6`; the user turned glass off. Kept so it can come back: `NATIVE_MATERIALS = true` in `apps/desktop/src/main/index.ts` puts a native, heavily blurred material behind the window (macOS sidebar vibrancy, Windows 11 Acrylic), chosen in `windowMaterial()` and passed to the page as `data-material` on `<html>`. `styles/desktop.css` then makes the page transparent except the card, and the frame (`.nd`) paints the sidebar's tint once: `#f3f4f6` at 50% over the blur. Never paint the tint on a second layer as well (the lab's `.nd-rail` background is cleared for that reason): stacked translucent tints show as a seam.
 
-Parked: `packages/mac-glass`, a native addon that puts Apple's Liquid Glass (`NSGlassEffectView`) behind the window on macOS 26+. It builds during `pnpm install`; `MAC_LIQUID_GLASS` uses it instead of vibrancy. As one pane behind the whole window it looked flat and muddy; retry it on smaller floating pieces.
+Parked, and not in this repository: the designer's `packages/mac-glass` (branch `luneri-dev`), a native addon that puts Apple's Liquid Glass (`NSGlassEffectView`) behind the window on macOS 26+. As one pane behind the whole window it looked flat and muddy; retry it on smaller floating pieces. TasteCode ships no native materials in this interface (`material` is always `none`).
 
 ## Windows
 

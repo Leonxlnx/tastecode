@@ -6,6 +6,7 @@
  * (`providers.launch`, dev's provider-install.ts), whose first sign-in link is opened.
  */
 import type { AgentsClientMessage, Connection, Emit, RosterStore, Source } from '../core/types'
+import type { ProviderId } from '../core/dev'
 import {
   beginLogin,
   cancelInstall,
@@ -13,8 +14,7 @@ import {
   installState,
   loginKey,
   subscribeInstalls,
-  type ProviderId,
-} from '../core/dev'
+} from '../core/dev-agents'
 import { DEFAULT_ACCOUNT, type ProviderAccount, type Roster, type SourceDetail } from '../core/roster'
 import { parseSourceId, sourceId } from '../core/sources'
 import type { LimitSource } from './limits'

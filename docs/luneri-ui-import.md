@@ -11,7 +11,6 @@ originals as possible so his later pushes apply as a diff.
 | --------------------------------- | --------------------------------- | --------------------------------- |
 | `apps/web/**`                     | `apps/ui/**`                      | `@harness/ui` (was `@yolren/web`) |
 | `packages/contracts/**`           | `packages/host-contracts/**`      | `@yolren/contracts` (unchanged)   |
-| `packages/mac-glass/**`           | `packages/mac-glass/**`           | `@yolren/mac-glass` (unchanged)   |
 | `apps/desktop/src/host/**`        | `apps/desktop/src/host/**`        | part of `@harness/desktop`        |
 | `apps/desktop/native/sim-input.m` | `apps/desktop/native/sim-input.m` | part of `@harness/desktop`        |
 | `CLAUDE.md` (his UI rulebook)     | `apps/ui/DESIGN.md`               |                                   |
@@ -24,13 +23,28 @@ originals as possible so his later pushes apply as a diff.
 | `apps/ui/package.json`                  | name `@harness/ui`, version `0.0.0`, `test` script, `vitest` dev dependency | workspace naming and dev's test runner                                           |
 | `apps/ui/tsconfig.json`                 | `extends` points at `../../tsconfig.luneri.json`                            | dev's root `tsconfig.base.json` is NodeNext + composite and would break his code |
 | `packages/host-contracts/tsconfig.json` | same `extends` change                                                       | same reason                                                                      |
-| `packages/mac-glass/package.json`       | `"os": ["darwin"]`                                                          | marks the addon macOS-only                                                       |
 
 New files next to his: `apps/ui/CLAUDE.md`, `apps/desktop/tsconfig.host.json` (type-checks
 `src/host` with his options; `@harness/desktop`'s `typecheck` runs it after `tsc -b`, and
 `apps/desktop/tsconfig.json` excludes `src/host`).
 
+### For the engine (chats and agents on TasteCode's server)
+
+The engine lives in `apps/ui/src/engine/` (ours). These files of his changed for it:
+
+| File                                   | Change                                                                                                                                                                                                             | Why                                                                                              |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `apps/ui/package.json`                 | `@harness/contracts` dependency, `happy-dom` dev dependency                                                                                                                                                        | the engine speaks the server's protocol; one test needs a `window`                               |
+| `apps/ui/src/main.tsx`                 | first import is `./engine/core/dev-runtime`                                                                                                                                                                        | Zod must be set to not use `new Function` before any message is checked (CSP)                    |
+| `apps/ui/src/host.ts`                  | `chat.*` and `agents.*` go to the engine and are dropped when the host sends them; `host.engine`; after a host restart open terminals are ended and unanswered reads asked again                                   | the server owns chats and agents; the host process can restart and hand the page a new port      |
+| `apps/ui/src/chat/store.ts`            | two conditions: `host.available \|\| host.engine` (start), `!host.available && !host.engine` (search); new `olderChat()`                                                                                           | the engine also runs in a browser with a server, where `host.available` is false; long chats     |
+| `apps/ui/src/chat/ChatView.tsx`        | Edit and Fork also need `info.can.edit` / `info.can.fork` not to be `false`; earlier turns are asked for near the top of a long chat (the reader's place is kept) and all of them when the find bar opens          | the server can't go back or fork yet; a chat is drawn whole and the server's can be very long    |
+| `packages/host-contracts/src/index.ts` | `AgentId` and `ChatEffort` are `string`; `Agent` gains `AgentExtras`; `ChatInfo` gains `can` and `older`; new message `chat.older`; imports and re-exports `agents-extra.ts` and `chat-extra.ts` (new files, ours) | every provider of the server, their models and efforts; controls hidden where a chat can't do it |
+
 ## Not imported
+
+`packages/mac-glass` (his macOS Liquid Glass addon) is not imported: his own switches leave it
+off, and on Windows `@electron/rebuild` failed compiling it against AppKit.
 
 His root `package.json`, `README.md`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`,
 `.prettierrc.json`, `.prettierignore`, `.oxlintrc.json`, `.npmrc`, `.gitignore`,
@@ -49,7 +63,6 @@ Fetch his branch, then from the repository root, with `<old>` the last imported 
 git fetch origin luneri-dev
 git diff <old> <new> --relative=apps/web/ | git apply -3 --directory=apps/ui/
 git diff <old> <new> --relative=packages/contracts/ | git apply -3 --directory=packages/host-contracts/
-git diff <old> <new> --relative=packages/mac-glass/ | git apply -3 --directory=packages/mac-glass/
 git diff <old> <new> --relative=apps/desktop/src/host/ | git apply -3 --directory=apps/desktop/src/host/
 git diff <old> <new> --relative=apps/desktop/native/ | git apply -3 --directory=apps/desktop/native/
 git show <new>:CLAUDE.md > apps/ui/DESIGN.md

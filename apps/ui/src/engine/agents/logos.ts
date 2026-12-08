@@ -5,7 +5,7 @@
  */
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { ProviderIcon, type ProviderMark } from '../core/dev'
+import { ProviderIcon, type ProviderMark } from '../core/dev-agents'
 
 const drawn = new Map<string, string>()
 
