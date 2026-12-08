@@ -52,9 +52,11 @@ export function chatflow({
       if (working || asking?.row !== row) return null
       return <RestoreCard key={`restore:${row}`} chat={chat} asking={asking} />
     },
-    /** Undo on the files card of the turn whose changes can be undone. */
+    /** Undo on the files card of the turn whose changes can be undone. Not while a restore
+        can be undone: two Undos of different reach, one over the other, read as one. */
     undo(turn: string): ReactNode {
-      if (working || (points.undo !== turn && points.undone !== turn)) return undefined
+      if (working || points.restored || (points.undo !== turn && points.undone !== turn))
+        return undefined
       return <UndoChanges chat={chat} turn={turn} done={points.undone === turn} />
     },
   }

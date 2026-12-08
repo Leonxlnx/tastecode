@@ -275,12 +275,15 @@ export function Restored({
   const { restored } = useSyncExternalStore(subscribe, () => points.get(chat) ?? NONE)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // Gone once you've sent something since, or a turn ran: it can't be offered any more.
+  const stale = !!restored && restored.user !== null && (restored.user !== lastUser || working)
   // Your newest message as the chat stood just after the restore.
   useEffect(() => {
     if (restored && restored.user === null)
       change(chat, { restored: { ...restored, user: lastUser } })
-  }, [chat, restored, lastUser])
-  if (!restored || working || (restored.user !== null && restored.user !== lastUser)) return null
+    else if (stale) change(chat, { restored: undefined })
+  }, [chat, restored, lastUser, stale])
+  if (!restored || working || stale) return null
   const undo = async () => {
     setBusy(true)
     setError('')
