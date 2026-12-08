@@ -11,6 +11,14 @@ import type { SourceId, SourceRef } from './types'
 /** The desktop host's own name for Claude Code, still in what the window saved before. */
 const LEGACY: Record<string, string> = { claude: 'claude-code' }
 
+/**
+ * Whether an id is one of the desktop host's own two (`claude`, `codex` as the interface's
+ * constants name them) and not one the roster gave out. `codex` is the server's id too, so
+ * only `claude` can be told apart: a setup that names it comes from before the interface's
+ * pickers knew the server's sources, and says nothing about a chat that runs elsewhere.
+ */
+export const isLegacySource = (id: SourceId): boolean => id in LEGACY
+
 export function sourceId(ref: SourceRef): SourceId {
   if (ref.connectionId) return `api:${ref.connectionId}`
   return ref.agent ? `${ref.provider}:${ref.agent}` : ref.provider

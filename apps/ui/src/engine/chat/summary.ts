@@ -1,0 +1,131 @@
+/**
+ * A chat as the sidebar lists it, from the server's session (it comes inside its project in
+ * `projects.list`) and from what has happened in it since that list was read.
+ */
+import type { ChatKind, ChatState, ChatSummary } from '@yolren/contracts'
+import type { DomainEvent } from '../core/dev'
+import { sourceId } from '../core/sources'
+import type { ServerProject, ServerSession } from '../core/types'
+
+/** What a chat's events have said since the list was last read. */
+export type Live = {
+  running: boolean
+  failed: boolean
+  /** Asks and questions waiting for you. */
+  approvals: Set<string>
+  inputs: Set<string>
+}
+
+const blank = (): Live => ({
+  running: false,
+  failed: false,
+  approvals: new Set(),
+  inputs: new Set(),
+})
+
+/**
+ * Notes an event for the sidebar. Returns the chat's state as changed by it, or undefined
+ * for an event that says nothing about it (most: text, tools). `ended`: a turn just ended.
+ */
+export function track(
+  lives: Map<string, Live>,
+  threadId: string,
+  event: DomainEvent,
+): { ended: boolean } | undefined {
+  let live = lives.get(threadId)
+  const get = () => {
+    if (!live) lives.set(threadId, (live = blank()))
+    return live
+  }
+  switch (event.type) {
+    case 'turn.started':
+      Object.assign(get(), { running: true, failed: false })
+      return { ended: false }
+    case 'turn.completed': {
+      const now = get()
+      now.running = false
+      now.failed = event.status === 'failed'
+      // The turn's asks went with it; a question can outlive its turn.
+      now.approvals.clear()
+      return { ended: true }
+    }
+    case 'thread.error': {
+      const now = get()
+      const was = now.running
+      now.running = false
+      now.failed = true
+      now.approvals.clear()
+      now.inputs.clear()
+      return { ended: was }
+    }
+    case 'approval.requested':
+      get().approvals.add(event.request.id)
+      return { ended: false }
+    case 'approval.resolved':
+      return live?.approvals.delete(event.id) ? { ended: false } : undefined
+    case 'user_input.requested':
+      get().inputs.add(event.request.id)
+      return { ended: false }
+    case 'user_input.resolved':
+      return live?.inputs.delete(event.id) ? { ended: false } : undefined
+    default:
+      return undefined
+  }
+}
+
+/** Whether what's noted for a chat says nothing the server's own list doesn't. */
+export const atRest = (live: Live) =>
+  !live.running && live.approvals.size === 0 && live.inputs.size === 0
+
+/**
+ * idle, running, waiting (it needs you) or failed. What has happened since the list was read
+ * comes first, in the classic client's order (a failure, then what waits for you, then
+ * running); otherwise the server's own status for the chat.
+ */
+export function stateOf(session: ServerSession, live: Live | undefined): ChatState {
+  if (live) {
+    if (live.approvals.size > 0 || live.inputs.size > 0) return 'waiting'
+    if (live.running) return 'running'
+    if (live.failed) return 'failed'
+    return 'idle'
+  }
+  switch (session.status) {
+    case 'starting':
+    case 'working':
+    case 'queued':
+      return 'running'
+    case 'approval':
+    case 'input':
+      return 'waiting'
+    case 'failed':
+      return 'failed'
+    case 'ready':
+    case 'idle':
+      return 'idle'
+    default:
+      return session.running || session.runningElsewhere ? 'running' : 'idle'
+  }
+}
+
+export function summaryOf(
+  project: ServerProject,
+  session: ServerSession,
+  more: { id: string; live: Live | undefined; unread: boolean; kind: ChatKind | undefined },
+): ChatSummary {
+  // A chat with no project works in a folder the server made for it: no folder of its own
+  // to the window, with that one as where its files are.
+  const alone = project.chat === true
+  return {
+    id: more.id,
+    title: session.title,
+    cwd: alone ? '' : project.path,
+    ...(session.worktreeBranch ? { branch: session.worktreeBranch } : {}),
+    agent: sourceId(session),
+    created: session.createdAt,
+    updated: session.lastActiveAt ?? session.createdAt,
+    state: stateOf(session, more.live),
+    unread: more.unread || session.unread === true || (!more.live && session.status === 'ready'),
+    ...(more.kind ? { kind: more.kind } : {}),
+    ...(alone ? { work: project.path } : {}),
+  }
+}
