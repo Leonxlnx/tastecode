@@ -155,11 +155,11 @@ export function Usage() {
           </span>
         </p>
       )}
-      {indexing && history.agents.length > 0 && (
+      {indexing && history?.agents.length ? (
         <p className="yl-set__hint">
           Reading your agents’ histories{progressOf(indexing)}. The figures fill in as it goes.
         </p>
-      )}
+      ) : null}
       {readFailed && history && (
         <p className="yl-set__hint f-usage-failed">
           <span>The last read didn’t work, so these figures are from the one before.</span>
