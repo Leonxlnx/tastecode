@@ -4,7 +4,7 @@ import {
   cancelPreviewCapture,
   capturePreview,
   reportStartupMilestone,
-} from './bridge.js'
+} from './server-bridge.js'
 import { clientCapabilities } from './browser-capability.js'
 import { parseStartupMethodResult } from './transport-startup-validation.js'
 

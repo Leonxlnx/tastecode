@@ -1,4 +1,3 @@
-import type { PreviewCaptureRequest, PreviewCaptureResult } from '@harness/contracts'
 import type { ChatAttentionReport } from './chat-notifications.js'
 import type { KeybindingId, Keybindings, Shortcut } from './shortcuts.js'
 import {
@@ -8,6 +7,19 @@ import {
   startAppUpdateSimulation,
   type AppUpdateSimulation,
 } from './app-update-simulation.js'
+import type { ServerBridge } from './server-bridge.js'
+
+export {
+  cancelPreviewCapture,
+  canCapturePreview,
+  capturePreview,
+  isDesktop,
+  isStartupBenchmark,
+  ownServerListening,
+  ownServerToken,
+  reportStartupMilestone,
+  type RendererStartupMilestone,
+} from './server-bridge.js'
 
 /**
  * The native bridge, when one exists.
@@ -24,7 +36,7 @@ export type PickedAttachment = {
   thumbnailUrl?: string | undefined
 }
 
-type Bridge = {
+type Bridge = ServerBridge & {
   pickFolder: () => Promise<string | undefined>
   droppedFolderPaths?: (files: File[]) => Promise<string[]>
   pickSkillFolder: () => Promise<string | undefined>
@@ -46,8 +58,6 @@ type Bridge = {
   getWindowMaterialSupport?: () => Promise<WindowMaterialSupport>
   prepareHaptics?: () => void
   performHaptic?: (pattern: NativeHapticPattern) => void
-  capturePreview: (request: PreviewCaptureRequest) => Promise<PreviewCaptureResult>
-  cancelPreviewCapture?: (requestId: string) => Promise<void>
   openExternal: (url: string) => Promise<void>
   getDiagnosticsEnabled?: () => Promise<boolean>
   setDiagnosticsEnabled?: (enabled: boolean) => Promise<boolean>
@@ -73,28 +83,8 @@ type Bridge = {
   onZoomChange: (listener: (factor: number) => void) => () => void
   reportChatAttention?: (report: ChatAttentionReport) => void
   onOpenChat?: (listener: (chatId: string) => void) => () => void
-  reportStartupMilestone?: (name: RendererStartupMilestone) => void
   edition?: unknown
-  ownServerToken?: unknown
-  ownServerListening?: () => Promise<void>
-  isDesktop: true
 }
-
-export type RendererStartupMilestone =
-  | 'module-loaded'
-  | 'react-commit'
-  | 'first-frame'
-  | 'projects-requested'
-  | 'projects-frame-parsed'
-  | 'projects-validated'
-  | 'projects-received'
-  | 'projects-reconciled'
-  | 'projects-ready'
-  | 'catalog-ready'
-  | 'requests-busy'
-  | 'requests-idle'
-  | 'notice-open'
-  | 'notice-closed'
 
 declare global {
   interface Window {
@@ -174,10 +164,7 @@ function rememberAttachmentPreview(reference: string, attachment: PickedAttachme
   }
 }
 
-export const isDesktop = bridge?.isDesktop === true
-export const isStartupBenchmark = bridge?.reportStartupMilestone !== undefined
 export const canSavePastedFiles = bridge?.savePastedFile !== undefined
-export const canCapturePreview = bridge?.capturePreview !== undefined
 export const canRevealProjectFile = bridge?.revealProjectFile !== undefined
 export const canDropProjectFolders = bridge?.droppedFolderPaths !== undefined
 export const canPreviewViewedImages = bridge?.previewViewedImage !== undefined
@@ -188,25 +175,6 @@ export const canPreviewViewedImages = bridge?.previewViewedImage !== undefined
  */
 const edition = bridge?.edition
 export const buildEdition = edition === 'release' || edition === 'dev' ? edition : undefined
-/**
- * Set when the desktop started this window's server: the transport accepts no
- * other server on the port. Undefined in a browser or an unpackaged dev run.
- */
-const token = bridge?.ownServerToken
-export const ownServerToken = typeof token === 'string' && token ? token : undefined
-
-/**
- * Settles once the server the desktop started for this window listens, or a
- * start attempt ended without that. Undefined when there is none to wait for.
- */
-export function ownServerListening(): Promise<void> | undefined {
-  return ownServerToken ? bridge?.ownServerListening?.() : undefined
-}
-
-export function reportStartupMilestone(name: RendererStartupMilestone): void {
-  bridge?.reportStartupMilestone?.(name)
-}
-
 export function isMacOS(): boolean {
   return navigator.platform.startsWith('Mac')
 }
@@ -514,27 +482,6 @@ export function onNativeMenuAction(
 /** Stops menu accelerators from firing while the page records a new shortcut. */
 export function suspendNativeMenuShortcuts(suspended: boolean): void {
   bridge?.suspendMenuShortcuts?.(suspended)
-}
-
-export async function capturePreview(
-  request: PreviewCaptureRequest,
-): Promise<PreviewCaptureResult> {
-  if (!bridge) {
-    return { status: 'failed', requestId: request.requestId, error: 'Preview capture unavailable' }
-  }
-  try {
-    return await bridge.capturePreview(request)
-  } catch (error) {
-    return {
-      status: 'failed',
-      requestId: request.requestId,
-      error: error instanceof Error ? error.message : String(error),
-    }
-  }
-}
-
-export async function cancelPreviewCapture(requestId: string): Promise<void> {
-  await bridge?.cancelPreviewCapture?.(requestId)
 }
 
 export function openExternalUrl(url: string): Promise<void> {

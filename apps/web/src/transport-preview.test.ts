@@ -4,7 +4,7 @@ import type { PreviewCaptureResult } from '@harness/contracts'
 import { Transport } from './transport.js'
 
 const native = vi.hoisted(() => ({ capture: vi.fn(), cancel: vi.fn(async () => {}) }))
-vi.mock('./bridge.js', () => ({
+vi.mock('./server-bridge.js', () => ({
   canCapturePreview: true,
   capturePreview: native.capture,
   cancelPreviewCapture: native.cancel,

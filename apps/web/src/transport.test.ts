@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import * as bridge from './bridge.js'
+import * as bridge from './server-bridge.js'
 import {
   HEALTH_CHECK_TIMEOUT_MS,
   HEALTHY_TRAFFIC_MS,

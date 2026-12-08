@@ -1,5 +1,5 @@
 import type { BrowserCommand, ParamsOf } from '@harness/contracts'
-import { canCapturePreview, isDesktop } from './bridge.js'
+import { canCapturePreview, isDesktop } from './server-bridge.js'
 
 /** The chats whose own browser tab this window shows, one entry per workspace panel. */
 const shown = new Map<symbol, string>()

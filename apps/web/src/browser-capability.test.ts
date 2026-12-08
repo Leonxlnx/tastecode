@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('./bridge.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./bridge.js')>()),
+vi.mock('./server-bridge.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./server-bridge.js')>()),
   isDesktop: true,
 }))
 

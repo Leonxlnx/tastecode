@@ -6,8 +6,8 @@ import { deliverAgentBrowserEvent } from '../../browser-capability.js'
 import { TestTransport } from '../../test-transport.js'
 import type { AgentBrowserLink } from './WorkspaceBrowser.js'
 
-vi.mock('../../bridge.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../bridge.js')>()),
+vi.mock('../../server-bridge.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../server-bridge.js')>()),
   isDesktop: true,
 }))
 
