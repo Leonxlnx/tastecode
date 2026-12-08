@@ -195,6 +195,26 @@ describe('chat.watch', () => {
     ])
   })
 
+  it('lists a chat the server settled by itself, not one you archived', async () => {
+    const quiet = session({
+      id: 'th-quiet',
+      title: 'Quiet for days',
+      lifecycle: { state: 'settled', settledAt: 5, reason: 'inactivity' },
+    })
+    const { service, of } = engine({
+      'projects.list': () => ({
+        projects: [{ ...PROJECTS[0]!, sessions: [...PROJECTS[0]!.sessions, quiet] }],
+      }),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    const ids = of('chat.list')
+      .at(-1)
+      ?.chats.map((chat) => chat.id)
+    expect(ids).toContain('th-quiet')
+    expect(ids).not.toContain('th-old')
+  })
+
   it('follows a chat’s events between two reads of the list', async () => {
     const { service, of, transport } = engine()
     service.handle({ type: 'chat.watch' })

@@ -156,8 +156,11 @@ export function createChatService(deps: {
     const list: ChatSummary[] = []
     for (const project of projects.projects())
       for (const session of project.sessions) {
-        // Put away (settled): this interface has no place for those.
-        if (session.lifecycle?.state === 'settled') continue
+        // Put away by you (archived in the classic client): this interface has no place for
+        // those yet. One the server settled by itself after some quiet days stays listed, as
+        // the classic sidebar lists it; hiding it made every chat older than three days vanish.
+        const lifecycle = session.lifecycle
+        if (lifecycle?.state === 'settled' && lifecycle.reason === 'manual') continue
         list.push(
           summaryOf(project, session, {
             id: local.uiId(session.id),
