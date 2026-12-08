@@ -1075,6 +1075,7 @@ registerLuneriIpc({
     ),
   reveal: (target) => shell.showItemInFolder(target),
   protectedDirectory: productDataPath,
+  homeDirectory: os.homedir(),
   popOut: openSideChatWindow,
   isSideChatWindow: (window) => window === sideChatWindow,
   notify: showLuneriNotification,

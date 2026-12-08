@@ -41,24 +41,31 @@ export function isAllowedLuneriSender(facts: SenderFacts): boolean {
 }
 
 /**
- * A path the page may move to the Trash: absolute, not a drive or filesystem root, and
- * nothing of the app's own data. Undefined when it is not one.
+ * A path the page may move to the Trash: absolute, not a drive or filesystem root, nothing of
+ * the app's own data, and neither the home folder nor a folder that holds it. Undefined when
+ * it is not one.
  */
 export function trashablePath(
   value: unknown,
   protectedDirectory: string,
+  homeDirectory: string,
   pathApi: PathApi = path,
 ): string | undefined {
   if (typeof value !== 'string' || value.length === 0 || value.includes('\0')) return undefined
   if (!pathApi.isAbsolute(value)) return undefined
   const resolved = pathApi.resolve(value)
   if (pathApi.parse(resolved).root === resolved) return undefined
+  // Compared without case: macOS and Windows disks ignore it, and refusing a folder that only
+  // differs in case is the safe mistake.
   const within = (parent: string, child: string) => {
-    const relative = pathApi.relative(parent, child)
+    const relative = pathApi.relative(parent.toLowerCase(), child.toLowerCase())
     return !relative.startsWith('..') && !pathApi.isAbsolute(relative)
   }
   // Neither the app's data nor a folder that holds it.
   if (within(protectedDirectory, resolved) || within(resolved, protectedDirectory)) return undefined
+  // Not the home folder or a folder that holds it: a wrong path must not take everything.
+  if (pathApi.isAbsolute(homeDirectory) && within(resolved, pathApi.resolve(homeDirectory)))
+    return undefined
   return resolved
 }
 
@@ -89,6 +96,8 @@ export type LuneriIpcDependencies = {
   trash: (path: string) => Promise<boolean>
   reveal: (path: string) => void
   protectedDirectory: string
+  /** The user's home folder: neither it nor a folder holding it is ever trashed. */
+  homeDirectory: string
   popOut: (from: BrowserWindow | null) => void
   isSideChatWindow: (window: BrowserWindow) => boolean
   notify: (note: LuneriNote, sender: WebContents) => void
@@ -108,7 +117,7 @@ export function registerLuneriIpc(deps: LuneriIpcDependencies): void {
   })
   ipcMain.handle(C.trash, async (event, value: unknown) => {
     if (!deps.isAllowedSender(event)) return false
-    const target = trashablePath(value, deps.protectedDirectory)
+    const target = trashablePath(value, deps.protectedDirectory, deps.homeDirectory)
     return target ? deps.trash(target) : false
   })
   on(C.reveal, (_event, value) => {
