@@ -48,6 +48,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { PinIcon, PlusIcon, SearchIcon } from './icons'
+import { FastRow } from './features/agentset/fast'
 import { useAgents } from './agents'
 import {
   loadPinned,
@@ -1018,6 +1019,7 @@ export function ModelPicker({
 
         <div className="yl-dd__tray">
           <span ref={trayLight} className="yl-dd__hl" aria-hidden />
+          <FastRow value={value} onEnter={() => hover('fast')} />
           <div
             id={`${id}-connect`}
             data-row="connect"

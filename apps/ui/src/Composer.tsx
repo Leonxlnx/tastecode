@@ -89,6 +89,7 @@ import {
   type Part,
 } from './message'
 import { ModelPicker } from './ModelPicker'
+import { tierFor } from './features/agentset/fast'
 import {
   canRun,
   carryEffort,
@@ -520,6 +521,7 @@ export function Composer({
           effort: level,
           mode: mode.id,
           ...(questions ? {} : { questions: false }),
+          ...tierFor(inUse.id),
         },
         chat ? undefined : folder,
       )
