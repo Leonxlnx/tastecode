@@ -113,6 +113,8 @@ export class ChatMirror {
   cursor: number | undefined
   /** An event came with no place in the log: a later read can't ask for "what's after". */
   lost = false
+  /** The newest change a turn reported (a patch; empty once undone), for its Undo. */
+  lastDiff: { turnId: string; diff: string } | undefined
 
   private readonly cwd: string
   private readonly now: () => number
@@ -255,7 +257,10 @@ export class ChatMirror {
         this.used(event.usage)
         break
       case 'diff.updated':
-        this.turnFor(event.turnId).diff = event.diff
+        this.lastDiff = { turnId: event.turnId, diff: event.diff }
+        // A turn that has ended (its changes undone since) isn't under way again.
+        if (this.turn?.id === event.turnId || !this.at.has(`turn:${event.turnId}`))
+          this.turnFor(event.turnId).diff = event.diff
         break
       case 'approval.requested':
         this.asked(event.request)

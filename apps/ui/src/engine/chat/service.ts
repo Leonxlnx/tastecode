@@ -34,6 +34,7 @@ import type {
   Source,
   SourceId,
 } from '../core/types'
+import { createCheckpoints } from './checkpoints'
 import type { ShownPart } from './items'
 import { createLocal } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
@@ -299,10 +300,19 @@ export function createChatService(deps: {
     schedule(chat)
   }
 
-  /* ---------- Waiting messages (queue.ts) ---------- */
+  /* ---------- Waiting messages, and going back (queue.ts, checkpoints.ts) ---------- */
 
   const chatOf = (ui: string) => chats.get(ui)
   const waits = createQueue({ request, emit, chatOf, flush, note, why })
+  const points = createCheckpoints({
+    request,
+    emit,
+    on: connection.on,
+    chatOf,
+    byThread: (thread) => threads.get(thread),
+    reload: load,
+    why,
+  })
 
   /* ---------- Events ---------- */
 
@@ -1113,6 +1123,12 @@ export function createChatService(deps: {
       case 'chat.moveQueued':
       case 'chat.steer':
         return waits.handle(message)
+      case 'chat.checkpoints':
+      case 'chat.changedSince':
+      case 'chat.restore':
+      case 'chat.undoRestore':
+      case 'chat.undoTurn':
+        return points.handle(message)
     }
   }
 
