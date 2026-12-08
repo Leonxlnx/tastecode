@@ -89,6 +89,7 @@ import { panelTools } from './RightPanel'
 import { ChevronIcon } from './pages/NavIcons'
 import { joinPath, shortPath } from './paths'
 import { ProviderLogo } from './ProviderLogo'
+import { Phone, PhoneNavIcon } from './settings/Phone'
 import { SHOW_IN, TRASH } from './system'
 import { Tip } from './Tip'
 
@@ -275,7 +276,7 @@ function AgentSheet({ agent, now }: { agent: Agent; now: number }) {
 }
 
 /** A setting that's on or off: its name, what it does under it, a switch at the end. */
-function Toggle({
+export function Toggle({
   label,
   detail,
   on,
@@ -303,19 +304,20 @@ function Toggle({
 }
 
 export type SettingsSection =
-  'general' | 'agents' | 'connections' | 'github' | 'skills' | 'shortcuts'
+  'general' | 'agents' | 'connections' | 'github' | 'phone' | 'skills' | 'shortcuts'
 
 const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'general', label: 'General', icon: <SettingsIcon /> },
   { id: 'agents', label: 'Agents', icon: <AgentsIcon /> },
   { id: 'connections', label: 'Connections', icon: <PlugIcon /> },
   { id: 'github', label: 'GitHub', icon: <GitHubIcon /> },
+  { id: 'phone', label: 'Phone', icon: <PhoneNavIcon /> },
   { id: 'skills', label: 'Skills', icon: <ToolIcon /> },
   { id: 'shortcuts', label: 'Keyboard shortcuts', icon: <KeyboardIcon /> },
 ]
 
 /** A heading over a group, with tools at its end. */
-function Heading({ title, children }: { title: string; children?: ReactNode }) {
+export function Heading({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="yl-set__heading">
       <h2>{title}</h2>
@@ -1360,6 +1362,7 @@ export function Settings({
           {section === 'agents' && <Agents />}
           {section === 'connections' && <Connections />}
           {section === 'github' && <GitHub />}
+          {section === 'phone' && <Phone />}
           {section === 'skills' && <Skills />}
           {section === 'shortcuts' && <Shortcuts />}
         </div>
