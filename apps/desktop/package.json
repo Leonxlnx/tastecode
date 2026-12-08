@@ -94,10 +94,6 @@
     ],
     "extraResources": [
       {
-        "from": "../web/dist",
-        "to": "web"
-      },
-      {
         "from": "../ui/dist",
         "to": "ui"
       },
