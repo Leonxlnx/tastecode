@@ -14,6 +14,8 @@ export const LUNERI_CHANNELS = {
   minimize: 'luneri:minimize',
   toggleMaximize: 'luneri:toggleMaximize',
   close: 'luneri:close',
+  /** A menu item, as the key press the page listens for (luneri-menu.ts). */
+  key: 'luneri:key',
 } as const
 
 /** The window message the page's host.ts waits for (apps/ui/src/host.ts). */

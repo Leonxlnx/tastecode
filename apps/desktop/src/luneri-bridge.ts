@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 import { HOST_PORT_MESSAGE, LUNERI_CHANNELS as C } from './luneri-channels.js'
+import { isLuneriKeyChord, type LuneriKeyChord } from './luneri-menu.js'
 
 /**
  * `window.yolren`: what the designer's interface asks of the desktop shell (its
@@ -34,7 +35,33 @@ export type LuneriBridge = {
   }
 }
 
+/**
+ * A menu item reaches the page as the key press it listens for, dispatched where a real one
+ * would land (the focused element, else the body) so it bubbles to the page's document and
+ * window listeners. Synthetic: it never goes back to the native menu.
+ */
+export function pressKey(chord: LuneriKeyChord, mac = process.platform === 'darwin'): void {
+  const target = document.activeElement ?? document.body
+  target.dispatchEvent(
+    new KeyboardEvent('keydown', {
+      key: chord.key,
+      code: chord.code,
+      metaKey: mac,
+      ctrlKey: !mac,
+      shiftKey: chord.shift === true,
+      altKey: chord.alt === true,
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+    }),
+  )
+}
+
 export function createLuneriBridge(): LuneriBridge {
+  ipcRenderer.on(C.key, (_event, chord: unknown) => {
+    if (isLuneriKeyChord(chord)) pressKey(chord)
+  })
+
   // The host's port lands here, in the isolated preload world, and is handed to the page.
   // A file:// page's origin is "null", which cannot be named as a target; the message goes
   // to this window only either way.

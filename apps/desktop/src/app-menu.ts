@@ -14,6 +14,11 @@ type AppMenuOptions = {
   onAction: (action: NativeMenuAction, source: NativeMenuActionSource) => void
   onZoom: (action: 'in' | 'out' | 'reset') => void
   onOpenDiagnostics: () => void
+  /**
+   * The page handles these keys itself (the luneri interface): on Windows and Linux the zoom
+   * keys and Ctrl+W are shown but not taken by the menu, so they reach the page.
+   */
+  pageOwnsKeys?: boolean
 }
 
 type MenuItem = MenuItemConstructorOptions
@@ -29,6 +34,7 @@ export function createApplicationMenuTemplate(options: AppMenuOptions): MenuItem
     }
   }
   const separator: MenuItem = { type: 'separator' }
+  const pageKey: Partial<MenuItem> = options.pageOwnsKeys ? { registerAccelerator: false } : {}
 
   return [
     ...(options.isMacOS
@@ -94,16 +100,19 @@ export function createApplicationMenuTemplate(options: AppMenuOptions): MenuItem
           label: 'Actual Size',
           accelerator: 'CommandOrControl+0',
           click: () => options.onZoom('reset'),
+          ...pageKey,
         },
         {
           label: 'Zoom In',
           accelerator: 'CommandOrControl+=',
           click: () => options.onZoom('in'),
+          ...pageKey,
         },
         {
           label: 'Zoom Out',
           accelerator: 'CommandOrControl+-',
           click: () => options.onZoom('out'),
+          ...pageKey,
         },
         separator,
         { role: 'togglefullscreen' },
@@ -138,7 +147,7 @@ export function createApplicationMenuTemplate(options: AppMenuOptions): MenuItem
         { role: 'zoom' },
         ...(options.isMacOS
           ? [separator, { role: 'front' } satisfies MenuItem]
-          : [{ role: 'close' } satisfies MenuItem]),
+          : [{ role: 'close', ...pageKey } satisfies MenuItem]),
       ],
     },
     {
