@@ -9,6 +9,8 @@ import { LUNERI_CHANNELS as C } from './luneri-channels.js'
  * renderer) is ignored. The host port in particular is full machine access.
  */
 
+type PathApi = typeof path.posix
+
 export type SenderFacts = {
   /** The app opened the luneri interface. */
   luneri: boolean
@@ -42,7 +44,7 @@ export function isAllowedLuneriSender(facts: SenderFacts): boolean {
 export function trashablePath(
   value: unknown,
   protectedDirectory: string,
-  pathApi: path.PlatformPath = path,
+  pathApi: PathApi = path,
 ): string | undefined {
   if (typeof value !== 'string' || value.length === 0 || value.includes('\0')) return undefined
   if (!pathApi.isAbsolute(value)) return undefined
@@ -60,7 +62,7 @@ export function trashablePath(
 /** A path the page may show in the file manager: absolute, normalised. */
 export function revealablePagePath(
   value: unknown,
-  pathApi: path.PlatformPath = path,
+  pathApi: PathApi = path,
 ): string | undefined {
   if (typeof value !== 'string' || value.includes('\0') || !pathApi.isAbsolute(value))
     return undefined

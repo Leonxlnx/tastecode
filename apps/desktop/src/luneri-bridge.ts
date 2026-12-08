@@ -40,7 +40,16 @@ export type LuneriBridge = {
  * would land (the focused element, else the body) so it bubbles to the page's document and
  * window listeners. Synthetic: it never goes back to the native menu.
  */
+/** The page's globals the bridge uses; the desktop package compiles without the DOM lib. */
+type PageGlobals = {
+  document: { activeElement: EventTarget | null; body: EventTarget }
+  KeyboardEvent: new (type: string, init: Record<string, unknown>) => Event
+  postMessage(message: unknown, targetOrigin: string, transfer: readonly unknown[]): void
+}
+const page = () => globalThis as unknown as PageGlobals
+
 export function pressKey(chord: LuneriKeyChord, mac = process.platform === 'darwin'): void {
+  const { document, KeyboardEvent } = page()
   const target = document.activeElement ?? document.body
   target.dispatchEvent(
     new KeyboardEvent('keydown', {
@@ -66,7 +75,7 @@ export function createLuneriBridge(): LuneriBridge {
   // A file:// page's origin is "null", which cannot be named as a target; the message goes
   // to this window only either way.
   ipcRenderer.on(C.hostPort, (event) => {
-    window.postMessage(HOST_PORT_MESSAGE, '*', event.ports)
+    page().postMessage(HOST_PORT_MESSAGE, '*', event.ports)
   })
 
   // Whether the window is maximised: main says so after each load and on every change.

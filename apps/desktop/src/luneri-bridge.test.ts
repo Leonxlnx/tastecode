@@ -44,7 +44,7 @@ beforeEach(() => {
   electron.exposeInMainWorld.mockClear()
   electron.send.mockClear()
   postMessage.mockClear()
-  vi.stubGlobal('window', { postMessage })
+  vi.stubGlobal('postMessage', postMessage)
 })
 afterEach(() => {
   process.argv = originalArgv

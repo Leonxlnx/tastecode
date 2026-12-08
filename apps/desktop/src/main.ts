@@ -1167,7 +1167,13 @@ if (luneri) {
     windowOf: (contents) => BrowserWindow.fromWebContents(contents),
     connectHost: (contents) => {
       startLuneriHost()
-      luneriHost?.connect(contents)
+      luneriHost?.connect({
+        id: contents.id,
+        isDestroyed: () => contents.isDestroyed(),
+        postMessage: (channel, message, transfer) =>
+          contents.postMessage(channel, message, transfer as Electron.MessagePortMain[]),
+        once: (event, listener) => contents.once(event, listener),
+      })
     },
     pickFolder: async (window) => {
       const options = {
