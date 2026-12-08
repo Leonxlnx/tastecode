@@ -1,0 +1,117 @@
+/**
+ * A unified diff, as the server's adapters write an edit (`Item.text` of a file change) and
+ * a turn's whole change (`diff.updated`), read into what the chat shows: per file its path,
+ * how many lines went in and out, and the hunks.
+ */
+import type { ChatFile, ChatHunk } from '@yolren/contracts'
+
+/** The most lines of a change kept on a row (the host's limit, host/chat/describe.ts). */
+const LINES_MAX = 600
+
+export type FileDiff = ChatFile & { hunks: ChatHunk[] }
+
+const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/
+
+/** A path from a `+++ b/x` or `--- a/x` line; null for /dev/null. */
+function pathOf(line: string): string | null {
+  let path = line.slice(4)
+  const tab = path.indexOf('\t')
+  if (tab >= 0) path = path.slice(0, tab)
+  path = path.trim()
+  if (path === '/dev/null') return null
+  if (path.startsWith('"') && path.endsWith('"')) path = path.slice(1, -1)
+  return /^[ab]\//.test(path) ? path.slice(2) : path
+}
+
+/**
+ * Every file of a diff with its hunks. `keep` false leaves the hunks' lines out (only the
+ * counts are wanted: a turn's summary). A text with no hunk in it gives nothing.
+ */
+export function parseDiff(diff: string, keep = true): FileDiff[] {
+  const files: FileDiff[] = []
+  let file: FileDiff | undefined
+  let hunk: ChatHunk | undefined
+  /** The old side's path, until the new side says the file's name. */
+  let from: string | null | undefined
+  const open = (path: string, created: boolean) => {
+    file = { path, added: 0, removed: 0, ...(created ? { created: true } : {}), hunks: [] }
+    files.push(file)
+    hunk = undefined
+  }
+  let at = 0
+  while (at <= diff.length) {
+    let end = diff.indexOf('\n', at)
+    if (end < 0) end = diff.length
+    const line = diff.charCodeAt(end - 1) === 13 ? diff.slice(at, end - 1) : diff.slice(at, end)
+    at = end + 1
+    const first = line.charCodeAt(0)
+    if (hunk && file && (first === 43 || first === 45 || first === 32)) {
+      // Inside a hunk a line is kept, added or removed; a file header never comes mid-hunk
+      // without a `diff ` or `@@` line before it, except right at a new file's `--- `/`+++ `.
+      if (!(first === 45 && line.startsWith('--- ') && diff.startsWith('+++ ', at))) {
+        if (first === 43) file.added++
+        else if (first === 45) file.removed++
+        if (keep) hunk.lines.push(line)
+        continue
+      }
+    }
+    if (line.startsWith('@@')) {
+      const found = HUNK.exec(line)
+      if (!file) open('', false)
+      hunk = { oldStart: Number(found?.[1] ?? 0), newStart: Number(found?.[2] ?? 0), lines: [] }
+      file!.hunks.push(hunk)
+    } else if (line.startsWith('--- ')) {
+      from = pathOf(line)
+      hunk = undefined
+    } else if (line.startsWith('+++ ')) {
+      const to = pathOf(line)
+      open(to ?? from ?? '', from === null)
+      from = undefined
+    } else if (line.startsWith('diff ')) {
+      hunk = undefined
+      file = undefined
+      from = undefined
+    } else if (hunk && line === '') {
+      // A kept empty line whose leading space an editor took.
+      if (at <= diff.length && keep) hunk.lines.push(' ')
+    } else if (line.startsWith('\\')) {
+      // "\ No newline at end of file"
+    } else {
+      hunk = undefined
+    }
+  }
+  return files.filter((one) => one.hunks.length > 0)
+}
+
+/** A change's hunks kept to `LINES_MAX` lines in all (the counts are taken before). */
+export function capped(hunks: ChatHunk[]): ChatHunk[] {
+  let room = LINES_MAX
+  const kept: ChatHunk[] = []
+  for (const hunk of hunks) {
+    if (room <= 0) break
+    kept.push(hunk.lines.length > room ? { ...hunk, lines: hunk.lines.slice(0, room) } : hunk)
+    room -= hunk.lines.length
+  }
+  return kept
+}
+
+/** The files a diff changes, with their counts and no lines. */
+export function filesOf(diff: string): ChatFile[] {
+  return parseDiff(diff, false).map(({ hunks: _hunks, ...file }) => file)
+}
+
+/** Two lists of changed files as one: a file in both has its counts added up. */
+export function mergeFiles(before: ChatFile[], more: ChatFile[]): ChatFile[] {
+  if (more.length === 0) return before
+  const byPath = new Map(before.map((file) => [file.path, file]))
+  for (const file of more) {
+    const was = byPath.get(file.path)
+    byPath.set(file.path, {
+      path: file.path,
+      added: (was?.added ?? 0) + file.added,
+      removed: (was?.removed ?? 0) + file.removed,
+      ...(was?.created || file.created ? { created: true } : {}),
+    })
+  }
+  return [...byPath.values()]
+}

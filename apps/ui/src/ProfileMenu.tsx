@@ -1,0 +1,410 @@
+/**
+ * The profile dropdown, hanging from the account switcher in the sidebar's top bar, its
+ * icons in a column under the switcher's avatar: a white card with big round corners
+ * resting on a grey tray. Its rows are built like the sidebar's. Nothing opens to the
+ * side; rows with a chevron open downwards in place.
+ *
+ * The card: your picture and name, with the settings button beside the name (its hint
+ * shows the shortcut), then usage, a row per AI account (its plan, its tightest limit)
+ * that opens to show each limit's bar and when it resets. The tray under it: Keyboard
+ * shortcuts, and Help, which opens to its own items.
+ *
+ * Focus stays on the sheet and a highlight sits on the row you're on (by pointer or
+ * keys), as in the lab's dropdown; the settings button lights itself. Keys: ↑ ↓ Home End
+ * move, → opens a row and ← closes it (or goes back to the row that opened it), Enter
+ * picks, Escape or Tab closes the menu. It also closes on a click elsewhere or the window
+ * losing focus or resizing. Styles: desktop.css.
+ *
+ * The usage is real: every signed-in account of every agent (agents.ts), the one each
+ * agent is using first; with nobody signed in, one row that opens Settings to connect.
+ * The gear opens Settings. Help's rows open TasteCode's pages on GitHub (help.ts).
+ */
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react'
+import { createPortal } from 'react-dom'
+import { logoFor, nameOf, resets, tightest, useAgents, useNow } from './agents'
+import avatar from './assets/logo.png'
+import { openLink } from './chat/store'
+import { HELP_LINKS, helpLinkOf } from './help'
+import { HelpIcon, KeyboardIcon, PlusIcon, SettingsIcon } from './icons'
+import { ChevronIcon } from './pages/NavIcons'
+import { Tip } from './Tip'
+import { light } from './menu'
+import { PRODUCT_NAME } from './product'
+
+const HELP = HELP_LINKS.map((link) => link.label)
+
+const MAC = navigator.userAgent.includes('Mac')
+/** How long the fade-out takes before it's removed (desktop.css matches). */
+const EXIT_MS = 100
+/** At or above this share of a limit, it shows in the warning colour. */
+const HIGH = 80
+/** The sheet's width. */
+const WIDTH = 216
+/** From the sheet's left edge to the middle of its icons: its padding, 10px, half an icon. */
+const ICON_MID = 4 + 10 + 8
+
+/** A provider's logo: only its shape, painted in the icons' tone. */
+function Logo({ src }: { src: string }) {
+  const image = `url("${src}")`
+  return <span className="yl-logo" style={{ maskImage: image, WebkitMaskImage: image }} />
+}
+
+export function ProfileMenu({
+  open,
+  anchor,
+  onClose,
+  onSettings,
+}: {
+  open: boolean
+  /** The account switcher: the menu hangs under it and ignores clicks on it. */
+  anchor: RefObject<HTMLElement | null>
+  /** `returnFocus`: put focus back on the switcher (closing from the keyboard). */
+  onClose: (returnFocus: boolean) => void
+  /** Opens Settings (the gear, and Connect your agents). */
+  /** Settings, at a section (Keyboard shortcuts) if one is named. */
+  onSettings: (section?: string) => void
+}) {
+  const id = useId()
+  const { agents } = useAgents()
+  const now = useNow()
+  // Every signed-in account, the one each agent is using first. An agent with several
+  // names each by its address; one with a single account goes by the agent's name.
+  const usage = agents.flatMap((agent) => {
+    const signedIn = agent.accounts.filter((account) => account.signedIn)
+    return signedIn
+      .sort((a, b) => Number(b.id === agent.active) - Number(a.id === agent.active))
+      .map((account) => ({
+        key: `${agent.id}:${account.id}`,
+        agent,
+        account,
+        name: signedIn.length > 1 ? nameOf(agent, account).replace(/@.*$/, '') : agent.name,
+      }))
+  })
+  const [shown, setShown] = useState(open)
+  const [closing, setClosing] = useState(false)
+  const [host, setHost] = useState<HTMLElement | null>(null)
+  const [place, setPlace] = useState({ left: 0, top: 0, width: 0 })
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+  const [active, setActive] = useState<string | null>(null)
+  const sheet = useRef<HTMLDivElement>(null)
+  const cardLight = useRef<HTMLSpanElement>(null)
+  const trayLight = useRef<HTMLSpanElement>(null)
+
+  // Mounted while open; on close it fades out, then goes. Each opening starts collapsed.
+  useEffect(() => {
+    if (open) {
+      setShown(true)
+      setClosing(false)
+      setExpanded({})
+      setActive(null)
+      return
+    }
+    setClosing(true)
+    const fade = window.setTimeout(() => {
+      setShown(false)
+      setClosing(false)
+    }, EXIT_MS)
+    return () => window.clearTimeout(fade)
+  }, [open])
+
+  // Hangs under the switcher, its icons in a column under the switcher's avatar, inside
+  // the app's shell (so its tokens apply), before paint.
+  useLayoutEffect(() => {
+    if (!shown) return
+    const switcher = anchor.current
+    if (!switcher) return
+    setHost(switcher.closest<HTMLElement>('.nd'))
+    const box = switcher.getBoundingClientRect()
+    const face = switcher.querySelector('.nd-workspace__avatar')?.getBoundingClientRect()
+    const left = face ? face.left + face.width / 2 - ICON_MID : box.left
+    setPlace({ left: Math.max(4, Math.round(left)), top: Math.round(box.bottom + 4), width: WIDTH })
+  }, [shown, anchor])
+
+  // Focus goes to the sheet once it's there, so the keys work straight away.
+  useEffect(() => {
+    if (open && shown && host) sheet.current?.focus({ preventScroll: true })
+  }, [open, shown, host])
+
+  // A click elsewhere, or the window losing focus or resizing, closes it.
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node
+      if (sheet.current?.contains(target) || anchor.current?.contains(target)) return
+      onClose(false)
+    }
+    const dismiss = () => onClose(false)
+    document.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('blur', dismiss)
+    window.addEventListener('resize', dismiss)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('blur', dismiss)
+      window.removeEventListener('resize', dismiss)
+    }
+  }, [open, anchor, onClose])
+
+  const rowEl = (key: string | null) =>
+    key === null ? null : (sheet.current?.querySelector<HTMLElement>(`[data-row="${key}"]`) ?? null)
+
+  // Each part (the card, the tray) has its own highlight; only the one holding the row
+  // you're on shows.
+  useLayoutEffect(() => {
+    const row = rowEl(active)
+    const lit = row?.classList.contains('yl-dd__item') ? row : null
+    light(cardLight.current, lit?.closest('.yl-dd__card') ? lit : null)
+    light(trayLight.current, lit?.closest('.yl-dd__tray') ? lit : null)
+  })
+
+  /** The rows you can reach now: not those inside a closed row. */
+  const reachable = () =>
+    [...(sheet.current?.querySelectorAll<HTMLElement>('[data-row]') ?? [])]
+      .filter((row) => !row.closest('.yl-acc:not([data-open])'))
+      .map((row) => row.dataset['row'] ?? '')
+
+  const toggle = (key: string, to?: boolean) =>
+    setExpanded((all) => ({ ...all, [key]: to ?? !all[key] }))
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const keys = reachable()
+    const at = active === null ? -1 : keys.indexOf(active)
+    const go = (index: number) => setActive(keys[(index + keys.length) % keys.length] ?? null)
+    const current = rowEl(active)
+    const opens = current?.dataset['toggle'] !== undefined
+    const owner = current?.dataset['in']
+    let handled = true
+    if (e.key === 'ArrowDown') go(at < 0 ? 0 : at + 1)
+    else if (e.key === 'ArrowUp') go(at < 0 ? keys.length - 1 : at - 1)
+    else if (e.key === 'Home') go(0)
+    else if (e.key === 'End') go(keys.length - 1)
+    else if (e.key === 'ArrowRight' && active !== null && opens) toggle(active, true)
+    else if (e.key === 'ArrowLeft' && active !== null && opens) toggle(active, false)
+    else if (e.key === 'ArrowLeft' && owner) setActive(owner)
+    else if ((e.key === 'Enter' || e.key === ' ') && active !== null) {
+      if (opens) toggle(active)
+      else if (active === 'settings' || active === 'connect' || active === 'shortcuts') {
+        onClose(false)
+        onSettings(active === 'shortcuts' ? 'shortcuts' : undefined)
+      } else {
+        onClose(true)
+        const link = helpLinkOf(active)
+        if (link) openLink(link)
+      }
+    } else if (e.key === 'Escape' || e.key === 'Tab') onClose(true)
+    else handled = false
+    if (handled) {
+      e.preventDefault()
+      e.stopPropagation()
+    }
+  }
+
+  if (!shown || !host) return null
+
+  /** A row: lit when you're on it; a row that opens shows a chevron and toggles. */
+  const row = (
+    key: string,
+    content: ReactNode,
+    { opens, within }: { opens?: boolean; within?: string } = {},
+  ) => (
+    <div
+      key={key}
+      id={`${id}-${key}`}
+      data-row={key}
+      data-toggle={opens ? '' : undefined}
+      data-in={within}
+      className={within ? 'yl-dd__item yl-dd__item--sub' : 'yl-dd__item'}
+      role="menuitem"
+      aria-expanded={opens ? Boolean(expanded[key]) : undefined}
+      onPointerEnter={() => setActive(key)}
+      onClick={() => {
+        if (opens) return toggle(key)
+        onClose(false)
+        const link = helpLinkOf(key)
+        if (key === 'shortcuts') onSettings('shortcuts')
+        else if (link) openLink(link)
+      }}
+    >
+      {content}
+      {opens && <ChevronIcon className="yl-dd__chevron" />}
+    </div>
+  )
+
+  /** What a row opens: slides open under it, out of reach while closed. */
+  const below = (key: string, children: ReactNode) => (
+    <div
+      key={`${key}:below`}
+      className="yl-acc"
+      data-open={expanded[key] ? '' : undefined}
+      inert={!expanded[key]}
+    >
+      <div className="yl-acc__inner">{children}</div>
+    </div>
+  )
+
+  return createPortal(
+    <div
+      ref={sheet}
+      className="yl-dd nd-menu"
+      role="menu"
+      aria-label="Profile"
+      tabIndex={-1}
+      aria-activedescendant={active === null ? undefined : `${id}-${active}`}
+      data-closing={closing ? '' : undefined}
+      style={place}
+      onKeyDown={onKeyDown}
+      onPointerLeave={() => setActive(null)}
+    >
+      <div className="yl-dd__card">
+        <span ref={cardLight} className="yl-dd__hl" aria-hidden />
+
+        <div className="yl-dd__profile">
+          <span
+            className="yl-dd__avatar"
+            style={{ backgroundImage: `url(${avatar})` }}
+            aria-hidden
+          />
+          <span className="yl-dd__name">{PRODUCT_NAME}</span>
+          <div
+            id={`${id}-settings`}
+            data-row="settings"
+            data-active={active === 'settings' ? '' : undefined}
+            className="yl-dd__gear"
+            role="menuitem"
+            aria-label="Settings"
+            aria-keyshortcuts={MAC ? 'Meta+Comma' : 'Control+Comma'}
+            onPointerEnter={() => setActive('settings')}
+            onClick={() => {
+              onClose(false)
+              onSettings()
+            }}
+          >
+            <SettingsIcon />
+            <Tip label="Settings" keys={MAC ? '⌘,' : 'Ctrl ,'} />
+          </div>
+        </div>
+
+        <div className="yl-dd__heading" role="presentation">
+          Usage
+        </div>
+
+        {usage.length === 0 && (
+          <div
+            id={`${id}-connect`}
+            data-row="connect"
+            className="yl-dd__item"
+            role="menuitem"
+            onPointerEnter={() => setActive('connect')}
+            onClick={() => {
+              onClose(false)
+              onSettings()
+            }}
+          >
+            <span className="yl-dd__icon">
+              <PlusIcon />
+            </span>
+            <span className="yl-dd__label">Connect your agents</span>
+          </div>
+        )}
+        {usage.map(({ key, agent, account, name }) => {
+          const peak = tightest(account)?.percent
+          // An agent that reports no plan limits has nothing to open.
+          const opens = agent.can?.limits !== false
+          return [
+            row(
+              key,
+              <>
+                <span className="yl-dd__icon">
+                  <Logo src={logoFor(agent)} />
+                </span>
+                <span className="yl-dd__label">
+                  {name}
+                  {account.plan && <span className="yl-dd__plan">{account.plan}</span>}
+                </span>
+                {peak !== undefined && (
+                  <span className="yl-dd__end" data-high={peak >= HIGH ? '' : undefined}>
+                    {peak}%
+                  </span>
+                )}
+              </>,
+              { opens },
+            ),
+            opens &&
+              below(
+                key,
+                <div className="yl-usage">
+                  {account.limits.map((limit) => (
+                    <div
+                      key={limit.id}
+                      className="yl-limit"
+                      data-high={limit.percent >= HIGH ? '' : undefined}
+                    >
+                      <div className="yl-limit__top">
+                        <span>{limit.label}</span>
+                        <span className="yl-limit__value">{limit.percent}%</span>
+                      </div>
+                      <span
+                        className="yl-limit__track"
+                        role="progressbar"
+                        aria-label={`${name}, ${limit.label}`}
+                        aria-valuenow={limit.percent}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                      >
+                        <span className="yl-limit__fill" style={{ width: `${limit.percent}%` }} />
+                      </span>
+                      <div className="yl-limit__resets">{resets(limit.resetsAt, now)}</div>
+                    </div>
+                  ))}
+                  {account.limits.length === 0 && (
+                    <div className="yl-limit__resets">
+                      {account.metered ? 'Billed by use: no plan limits.' : 'Limits not read yet.'}
+                    </div>
+                  )}
+                </div>,
+              ),
+          ]
+        })}
+      </div>
+
+      <div className="yl-dd__tray">
+        <span ref={trayLight} className="yl-dd__hl" aria-hidden />
+        {row(
+          'shortcuts',
+          <>
+            <span className="yl-dd__icon">
+              <KeyboardIcon />
+            </span>
+            <span className="yl-dd__label">Keyboard shortcuts</span>
+            <span className="yl-dd__end">{MAC ? '⌘/' : 'Ctrl+/'}</span>
+          </>,
+        )}
+        {row(
+          'help',
+          <>
+            <span className="yl-dd__icon">
+              <HelpIcon />
+            </span>
+            <span className="yl-dd__label">Help</span>
+          </>,
+          { opens: true },
+        )}
+        {below(
+          'help',
+          HELP.map((label, i) =>
+            row(`help-${i}`, <span className="yl-dd__label">{label}</span>, { within: 'help' }),
+          ),
+        )}
+      </div>
+    </div>,
+    host,
+  )
+}

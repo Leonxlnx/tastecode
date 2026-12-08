@@ -220,6 +220,7 @@ describe('keep awake in the desktop shell', () => {
       macOSHaptics: { stop },
       keepAwake: { dispose: vi.fn() },
       serverSupervisor: undefined,
+      luneriHost: undefined,
       tray: undefined,
     }
     vm.runInNewContext(slice("  app.on('will-quit'", '\n  void app.whenReady()'), context)

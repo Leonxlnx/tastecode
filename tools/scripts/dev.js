@@ -14,8 +14,10 @@ import {
 } from './dev-process-ownership.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const VITE_URL = 'http://127.0.0.1:5183'
-const DEV_PORTS = new Set([4311, 5183])
+/** The interface the desktop opens: the designer's, served by Vite from apps/ui. */
+const RENDERER = { dir: 'apps/ui', port: 5184 }
+const VITE_URL = `http://127.0.0.1:${RENDERER.port}`
+const DEV_PORTS = new Set([4311, 5184])
 const isWin = process.platform === 'win32'
 const children = []
 const execFileAsync = promisify(execFile)
@@ -289,6 +291,6 @@ run('server', 'apps/server', ['run', 'dev'], {
   // Phone access is a dev-only feature for now; builds started any other way leave it off.
   HARNESS_PHONE_ACCESS: '1',
 })
-run('web', 'apps/web', ['run', 'dev'])
-await waitForPort(5183)
+run('ui', RENDERER.dir, ['run', 'dev'])
+await waitForPort(RENDERER.port)
 run('desktop', 'apps/desktop', ['run', 'start'], { HARNESS_DEV_SERVER: VITE_URL })

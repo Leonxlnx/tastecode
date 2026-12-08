@@ -1,0 +1,377 @@
+# Importing the designer's interface (luneri-dev)
+
+The interface on `dev` is the designer's app ("Yolren"), imported from branch `luneri-dev`,
+commit `14aa60ec5` ("Yolren: a fast desktop app for coding agents"). It runs on TasteCode's
+backend through a bridge under `apps/ui/src/engine/`. His files are kept as close to his
+originals as possible so his later pushes apply as a diff.
+
+Last imported commit: `14aa60ec5`.
+
+## Path mapping
+
+TasteCode's own classic client, which also lived in `apps/web`, was removed once this interface
+became the only one; the pieces its engine still needed moved to `apps/ui/src/engine/lib`. So
+`apps/web` below is always his.
+
+| His path (`luneri-dev`)           | Here                              | Package name                      |
+| --------------------------------- | --------------------------------- | --------------------------------- |
+| `apps/web/**`                     | `apps/ui/**`                      | `@harness/ui` (was `@yolren/web`) |
+| `packages/contracts/**`           | `packages/host-contracts/**`      | `@yolren/contracts` (unchanged)   |
+| `apps/desktop/src/host/**`        | `apps/desktop/src/host/**`        | part of `@harness/desktop`        |
+| `apps/desktop/native/sim-input.m` | `apps/desktop/native/sim-input.m` | part of `@harness/desktop`        |
+| `CLAUDE.md` (his UI rulebook)     | `apps/ui/DESIGN.md`               |                                   |
+| `tsconfig.base.json`              | `tsconfig.luneri.json`            |                                   |
+
+The mapped folders also hold files of ours, which are not his and not listed below: everything
+under `apps/ui/src/engine/`, `apps/ui/CLAUDE.md`, new modules and components next to his (for
+example `product.ts`, `help.ts`, `Recover.tsx`, `features/`, `settings/About.tsx`), the
+`*-extra.ts` files in `packages/host-contracts/src/`, and `host/seat.ts` and `host/tools.ts` in
+the desktop host. `git diff --name-status --diff-filter=A 14aa60ec5:apps/web HEAD:apps/ui` lists
+them (and the same for the other folders). Outside them: `apps/desktop/tsconfig.host.json`
+type-checks `src/host` with his options (`@harness/desktop`'s `typecheck` runs it after
+`tsc -b`, and `apps/desktop/tsconfig.json` excludes `src/host`).
+
+## Edits to his files
+
+Every file of his that differs here from `14aa60ec5`, as of `26f261e61` (the tip of
+`feat/luneri-ui-base`). A file not named here and not under "Removed here" or "Not imported" is
+byte-identical to his. The lines below say what changed; the exact edit of one file is
+`git diff 14aa60ec5:<his path> HEAD:<our path>`, and
+`git diff --name-status 14aa60ec5:apps/web HEAD:apps/ui` (and the same for the other mapped
+folders) lists the files again (`M` edited, `D` removed, `R` moved, `A` ours).
+
+The redesign packages (separate draft PRs on their own `feat/luneri-ui-*` branches) edit
+further files of his. Those edits are not in this list; each package's PR lists its own.
+
+| His files at `14aa60ec5`                       | Count |
+| ---------------------------------------------- | ----: |
+| All                                            |   151 |
+| Imported and unchanged                         |    74 |
+| Imported and edited (below)                    |    38 |
+| Removed here (12 deleted, 1 moved; below)      |    13 |
+| Not imported (incl. mac-glass; "Not imported") |    26 |
+
+Each entry names the step of the base work that made the edit:
+
+- **scaffold**: the byte-identical import and its workspace wiring.
+- **desktop**: the desktop app opens this interface and runs its host.
+- **engine**: chats on TasteCode's server.
+- **agents**: agents, models, accounts and limits from the server.
+- **panels**: no example data outside the designer's demo, the product's name in one place,
+  Help rows, a recover view, the desktop menu.
+- **shell**: the update button and Settings > About, running and working counts, the taskbar
+  badge.
+- **answers**: typed answers to an agent's questions, a refused message back into its box.
+- **clean**: the classic client (`apps/web`) removed; its modules the engine needs moved to
+  `apps/ui/src/engine/lib`.
+- **base**: fixes made while integrating the steps.
+
+### Workspace and config (6)
+
+- `apps/ui/package.json` (scaffold, engine, clean): name `@harness/ui` (was `@yolren/web`),
+  version `0.0.0`, `test` script `vitest run --passWithNoTests`, dev dependency `vitest`
+  (scaffold: workspace naming and the repo's test runner); dependency `@harness/contracts`, dev
+  dependency `happy-dom` (engine: the engine speaks the server's protocol; one test needs a
+  `window`); dependency `zod` `4.4.3` and dev dependency `@testing-library/react` (clean: the
+  modules moved into `engine/lib` need them; the second for `ProviderIcon`'s test).
+- `apps/ui/tsconfig.json`, `packages/host-contracts/tsconfig.json` (scaffold): `extends` points
+  at `../../tsconfig.luneri.json`. Why: the repo's root `tsconfig.base.json` is NodeNext +
+  composite and would break his code.
+- `apps/ui/index.html` (desktop, panels): a `Content-Security-Policy` meta tag whose
+  `connect-src` and `img-src` hold placeholders for the server's origins; the title is
+  `__PRODUCT_NAME__` (was `Yolren`). Why: the same strict policy as the classic renderer plus
+  what his page loads (its `blob:` worker, GitHub avatars, loopback favicons); the packaged
+  shell reads the server endpoint from it to choose its server's port; the title follows the
+  product's name (panels).
+- `apps/ui/vite.config.ts` (desktop, panels, clean): plugin `contentSecurityPolicy` fills the
+  server origins from `VITE_HARNESS_SERVER_URL` (default `ws://127.0.0.1:4311`); plugin
+  `productName` fills `__PRODUCT_NAME__` from `src/product.ts` (panels); dev server on
+  `127.0.0.1:5184` with `strictPort`; fonts are never inlined (`assetsInlineLimit`). Why: the
+  CSP; `localhost` resolves to IPv6 first on Windows and the window opens blank; a port that is
+  not the classic client's old 5183; the CSP allows no `data:` fonts. Clean only reworded two
+  comments.
+- `apps/ui/DESIGN.md` (desktop): the "Parked" paragraph about `packages/mac-glass` now says the
+  addon is not in this repository and that this interface ships no native materials. Why:
+  mac-glass was dropped (see "Not imported"). It is the only line that differs from his
+  `CLAUDE.md`.
+
+### `packages/host-contracts` (1)
+
+- `packages/host-contracts/src/index.ts` (engine, shell, answers): each step imports and
+  re-exports its own new file (`agents-extra.ts` and `chat-extra.ts`, `shell-extra.ts`,
+  `answers-extra.ts`; ours).
+  - engine: `AgentId` and `ChatEffort` are `string`; `Agent` is `{…} & AgentExtras`;
+    `ChatInfo` gains `can?: ChatCan` and `older?: boolean`; new client message
+    `chat.older { chat, all? }`. Why: every source of the server (providers, `acp:<agent>`,
+    `api:<connection>`), their models and levels of effort; controls stay away where a chat
+    can't do it; a long chat comes newest turns first.
+  - shell: `| ShellClientMessage` in `ClientMessage`, `| ShellHostMessage` in `HostMessage`,
+    `ChatSummary.activity?: ChatActivity`. Why: the window tells the desktop shell which chats
+    work or need you and asks it about updates.
+  - answers: `ChatQuestion` is `{…} & ChatQuestionExtras` (`other`, `secret`);
+    `| ChatDraftMessage` (`chat.draft`) in `HostMessage`. Why: typed answers; a refused message
+    goes back into its box.
+
+### Desktop host (4)
+
+- `apps/desktop/src/host/index.ts` (desktop): no chat or agents service and no `chat.*` or
+  `agents.*` cases (the header comment says so); `link.open` goes to `openInBrowser` (https
+  only); MCP and skills use `claudeSeat()` (`./seat`, ours) instead of `agents.seat('claude')`;
+  `pty.open` opens at home when its folder is gone, with `TERM_PROGRAM=TasteCode`; `pty.close`
+  and a closed window end terminals with `endTerminal` (on Windows the whole tree, through
+  `killTree` from `@harness/proc/kill`); each message is handled in a try/catch and
+  `uncaughtException`/`unhandledRejection` are logged; `sim.open`, `sim.input` and `sim.watch`
+  only on macOS; a `shutdown` message from main ends every window's terminals (waiting at most
+  `SHUTDOWN_MS`, 1.5 s) and exits; the `SIGTERM`/`SIGINT` chat save is gone. Why: the server
+  owns chats and agent accounts, and nothing may write `~/.yolren`; the desktop review's
+  robustness findings; a clean quit.
+- `apps/desktop/src/host/github.ts` (desktop): imports from `./tools` (was `./agents/cli`); the
+  sign-in child is stopped with `stopTool` instead of `kill()` (two places). Why: the move, and
+  a stopped `.cmd` shim left its program running.
+- `apps/desktop/src/host/connect.ts` (desktop): imports from `./tools`. Why: the move.
+- `apps/desktop/src/host/sim-input.ts` (desktop): the error text says "TasteCode’s input
+  helper". Why: no "Yolren" visible.
+
+### `apps/ui/src`: the engine's wiring (4)
+
+- `host.ts` (engine, panels): `chat.*` and `agents.*` go to the engine (`engine.handles`,
+  `engine.send`; started by `startEngine()` when `engineEnabled()`), and the host's own messages
+  of those families are dropped while it runs; new `host.engine`; after a host restart hands the
+  page a new port, the old port is closed, open terminals get `pty.exit` (code -1), and
+  `sim.watch` and unanswered reads (`READS`) are sent again. Panels added `host.demo`
+  (`!window.yolren && engine === null`: a plain browser with neither host nor server). Why: the
+  server owns chats and agents; the host process can restart and nothing may wait for good;
+  `host.demo` keeps the designer's example data to his demo.
+- `main.tsx` (engine, panels): first import `./engine/core/dev-runtime`; `<App />` is wrapped in
+  `<Recover>` (panels). Why: Zod must be set to not use `new Function` before any message is
+  checked (the page's CSP forbids it); a render error shows a recover view with Reload instead
+  of a blank window.
+- `chat/store.ts` (engine, panels): `host.available || host.engine` (start) and
+  `!host.available && !host.engine` (search); `forkChat()` returns null when
+  `info.can.fork === false`; new `olderChat(chat, all?)`; the test notification's title is
+  `PRODUCT_NAME` (panels). Why: the engine also runs in a browser with a server, where
+  `host.available` is false; `/fork` made a copy that vanished and opened a tab on a chat that
+  was gone; long chats; the product's name.
+- `chat/ChatView.tsx` (engine, panels): Edit and Fork also need `info.can.edit` /
+  `info.can.fork` not to be `false`; earlier turns are asked for within 600 px of the top
+  (`OLDER_NEAR`) and the reader's place is kept; all of them are asked for when the find bar
+  opens; the empty state says "An example chat" only when `host.demo`, else "This chat is gone"
+  (panels). Why: the server can't go back or fork yet; a chat is drawn whole and the server's
+  can be very long (430 turns blocked the page for over a second); examples only in the demo.
+
+### `apps/ui/src`: agents, models and the chat box (14)
+
+- `agents.ts` (agents): the real agents wherever `!host.demo` (was `host.available`); marks for
+  agents without a picture are drawn before a state is shown (`warmMarks`, in order); new
+  `agentsNow()`; `AGENT_LOGO` is replaced by `logoFor(agent)`, keyed by `Agent.logo`, with his
+  pictures plus grok, cursor, opencode, antigravity and devin, and the classic client's marks
+  (`markUrl`) for the rest. Why: the roster is every source the server has; a browser on the
+  engine must not show demo accounts.
+- `agents-demo.ts` (agents): the demo agents get `login`, `can.accounts` and `models` (names
+  only, every level); `PLANS` is keyed by `string` with a `['Pro']` fallback. Why: `AgentId` is
+  a string; the demo carries the same fields as the server's agents.
+- `models.ts` (agents): the constant `PROVIDERS`, `MODELS` and `DEFAULT_MODEL` are gone; models
+  come from `Agent.models`, keyed by agent + model id (`modelKey`, `parseModelKey`); `Model`
+  gains `model`, `efforts`, `effort` and `default`, and `smarts`, `speed`, `context` become
+  optional; new `canRun`, `agentOf`, `findModel`, `defaultModel`, `effortName` and
+  `carryEffort` (a port of the classic client's `resolveReasoningEffort`). Why: the server
+  reports each agent's models and levels; nothing is hard-coded.
+- `chat/outgoing.ts` (agents, answers): `runs()` and `pickerModel()` resolve through the
+  agent's own models; `EFFORT_IDS` is gone and a saved effort is any string; new
+  `runnableMode()` and `newSetup()`; a file's path comes from `pathOf(item.file)` (answers,
+  `features/answers/paths.ts`). Why: any agent; a mode the agent can't run becomes its most
+  careful one (done in the window); a handed-back file keeps its path.
+- `chat/commands.ts` (agents): `/model` and `/effort` hints are `<model>` and `<level>`, or come
+  from the agent in use (up to four model names; lowest … highest level); `commandsFor` and
+  `ownCommand` take a `CommandContext` (`fork`, `models`, `efforts`); `/fork` is left out where
+  the chat can't fork, `/effort` for a model with fewer than two levels. Why: the hints named
+  Claude's models; `/fork` did nothing on the server.
+- `Composer.tsx` (agents, answers): the effort is the model's own level id (was an index into
+  `EFFORTS`) and is carried to another model with `carryEffort`; the effort picker shows only
+  for a model with more than one level; permission modes are filtered by `Agent.modes`; a model
+  of another agent moves the chat to that agent, in a mode it can run; "Ask me questions" only
+  where `can.questions` is not `false`; `/model` finds the agent in use's models; the note for a
+  model that can't run comes from `cantRun()` (was "which Yolren can’t run yet. Pick a Claude
+  Code model to send."); `<DraftBack …/>` is mounted before `.yl-chat__card` (answers). Why: any
+  agent and model; a refused message comes back into the box.
+- `ModelPicker.tsx` (agents): the info card's Intelligence, Speed and Context rows show only
+  where reported. Why: the server reports none of them.
+- `AgentsCard.tsx` (agents): names the first two agents ("…, … or another agent" when there are
+  more) and shows up to four logos through `logoFor`; the install line names agents instead of
+  "Claude Code or Codex". Why: the card was drawn for two agents.
+- `ProfileMenu.tsx` (agents, panels): logos through `logoFor`; an agent with `can.limits` false
+  has a usage row that doesn't open; the Help rows (`HELP_LINKS` in `help.ts`) open the readme,
+  a new issue and the releases on GitHub through `openLink` (panels); the name is
+  `PRODUCT_NAME` (panels). Why: agents that report no plan limits; the Help rows did nothing;
+  the product's name.
+- `Settings.tsx` (agents, shell): the `INSTALL` constant is gone, the install line comes from
+  `Agent.install` (command, else URL); Sign in only where `agent.login`; adding an account only
+  where `can.accounts` is not `false`; the agent's `problem` line; no "limits not read" note
+  where `can.limits` is `false`; the demo hint only when `host.demo`; five "Yolren" sentences
+  read `PRODUCT_NAME`; an About section (shell: `'about'` in `SettingsSection`, its `SECTIONS`
+  entry with `InfoIcon`, one render line, `Heading` exported). Why: any agent; the product's
+  name; Settings > About shows the version and updates.
+- `panel/Info.tsx` (agents): the agent is found by id or `sameSource` and named by itself (was a
+  fixed Claude Code / Codex map); a chat that names no model shows its agent's default; an
+  effort without a name here falls back to `effortName`. Why: any source.
+- `panel/SideChat.tsx` (agents): the default model is `defaultModel()` (was
+  `SIDE_DEFAULT = 'sonnet-5.5'`); a side chat runs at its model's lowest level in
+  `runnableMode(agent, 'ask')`; it reads again when the agents change (`useAgents()`); the
+  picker's value is `entry.id`. Why: no fixed Claude model.
+- `PullRequests.tsx` (agents, panels): a pull request's chat starts with
+  `newSetup(loadRecent()[0])` (was `runs(... DEFAULT_MODEL)` with `loadChoices()`); the gh
+  sign-in note reads `PRODUCT_NAME` (panels). Why: any agent; the product's name.
+- `chat/items.tsx` (answers): `Question` gets an `own` state; its answer, complete and pick
+  helpers go through `features/answers/answers.ts` (`answersOf`, `answeredAll`, `afterPick`);
+  `<OwnAnswer>` ("Something else" and a field) follows the options when the question has
+  `other`; the tray hint comes from `trayWords(...)`; the Answer button also shows on a
+  one-question card once its own words are chosen. Why: questions that take typed words (and
+  secrets) can be answered in the card.
+
+### `apps/ui/src`: example data, product name, desktop menu (7)
+
+- `ChatList.tsx` (panels): `EXAMPLES = host.demo` (was `!host.available`); the desktop menu's
+  Pin or Unpin Chat through `onMenuCommand` (`desktopMenu.ts`); the delete confirmation reads
+  `PRODUCT_NAME`. Why: example chats were listed next to the server's in a browser with the
+  engine; the menu item did nothing; the product's name.
+- `pages/NewDesign.tsx` (panels, shell): the menu's keyless commands through `onMenuCommand`
+  (Focus Composer, Open Pull Requests, Add Project…, Previous / Next Chat with `steppedTab`);
+  the sidebar name reads `PRODUCT_NAME`; `<UpdateButton />` in `.nd-top__actions` and a
+  `useEffect(() => watchChats(...))` (shell). Why: those menu items did nothing; the product's
+  name; updates in the sidebar's top bar, and the shell hears which chats work or need you.
+- `SlashMenu.tsx`, `Terminal.tsx` (panels): "Yolren" becomes `PRODUCT_NAME`. Why: the product's
+  name.
+- `connect.ts` (panels): the example MCP servers and skills are emptied, and the example pull
+  requests not returned, unless `host.demo`. Why: examples only in the demo.
+- `tasks.ts` (panels): the task list starts empty and the example feeds don't start unless
+  `host.demo`. Why: the server reports no background tasks; examples only in the demo.
+- `workspace.ts` (panels): the example projects (start project and project list) only when
+  `host.demo`. Why: examples only in the demo.
+
+### `apps/ui/src`: fixes (2)
+
+- `pages/SwapText.tsx` (base): `text = ''` as the default. Why: a missing word (a level the
+  picker doesn't list) threw "text is not iterable" and blanked the page.
+- `panel/CodeEditor.tsx` (base): `EDIT_SETUP` (Claude Code's `sonnet`) is gone; the Files
+  editor's agent comes from `editSetup()` (`chat/editSetup.ts`, ours), kept in a ref for the
+  asks after the first. Why: it ran only where Claude Code was installed and signed in; now the
+  agent in use.
+
+### Removed here (13)
+
+- `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
+  `tools`) and `apps/desktop/src/host/agents/**` except `cli.ts` (6 files: `claude`, `codex`,
+  `driver`, `index`, `policy`, `store`), deleted in the desktop step. Why: chats and agent
+  accounts are the TasteCode server's, and nothing may write `~/.yolren`.
+- `apps/desktop/src/host/agents/cli.ts`, moved to `apps/desktop/src/host/tools.ts` in the
+  desktop step and since then ours: `.cmd` shims start through `spawnCli`
+  (`@harness/proc/cli`), direct tools through `spawnOwned`; `runTool` is rewritten on spawn with
+  a timeout and tree kill; `JsonLines.close` stops the tree; new `stopTool`. Why: AGENTS.md
+  forbids hand-built `cmd.exe` lines, and stopping a shim left its program running.
+  `host/seat.ts` (`claudeSeat()`, ours) replaces `agents.seat('claude')` for MCP and skills.
+
+## Not imported
+
+`packages/mac-glass` (his macOS Liquid Glass addon, 6 files) is not in this repository: the
+scaffold imported it and the desktop step removed it. His own switches leave it off, and on
+Windows `@electron/rebuild` failed compiling it against AppKit.
+
+His root `package.json`, `README.md`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`,
+`.prettierrc.json`, `.prettierignore`, `.oxlintrc.json`, `.npmrc`, `.gitignore`,
+`.gitattributes`, `tools/dev.js`, `apps/desktop/src/main`, `apps/desktop/src/preload`,
+`apps/desktop/scripts`, `apps/desktop/electron-builder.yml`, `apps/desktop/package.json` and
+`apps/desktop/tsconfig.json` (20 files). His prettier settings equal dev's. His oxlint config
+enables no extra rules, so the root `.oxlintrc.json` turns dev's `anti-slop` rules off for the
+imported paths instead of rewriting his code.
+
+## Applying a later push
+
+No later push has been imported yet, so this procedure has not been run. `<old>` is the last
+imported commit (top of this file), `<new>` the commit of his to import: use its SHA, not the
+moving branch name.
+
+1. **Start clean.** Work on a new branch from the integration branch with a clean working tree:
+   `git apply -3` works on the index as well, stages what it applies, and refuses a file whose
+   working copy differs from the index.
+2. **Fetch and look.** `git fetch origin luneri-dev`, then `git log --stat <old>..<new>` and
+   `git diff --name-status <old> <new>`. Compare the files he touched with the lists above:
+   a file that is unchanged here applies cleanly; one under "Edits to his files" may conflict;
+   one under "Removed here" or "Not imported" is handled by hand (steps 5 and 6).
+3. **Apply per mapped folder.** From the repository root, in Git Bash (its pipes and `>` pass
+   bytes unchanged):
+
+   ```
+   git diff --binary --relative=apps/web/ <old> <new> | git apply -3 --directory=apps/ui/
+   git diff --binary --relative=packages/contracts/ <old> <new> | git apply -3 --directory=packages/host-contracts/
+   git diff --binary <old> <new> -- apps/desktop/src/host/ ':!apps/desktop/src/host/chat/' ':!apps/desktop/src/host/agents/' | git apply -3
+   git diff --binary <old> <new> -- apps/desktop/native/sim-input.m | git apply -3
+   ```
+
+   - `--relative=<his folder>/` drops his folder from the paths and `--directory=<ours>/` puts
+     ours in front; the desktop paths are the same on both sides.
+   - `--binary` is needed for his pictures (`src/assets/**/*.png`): without it they come as
+     "Binary files differ", which `git apply` can't apply.
+   - `-3` merges three ways, with his `<old>` version as the base (the fetch brings its blobs):
+     where his change and ours touch the same lines, the file gets `<<<<<<< ours` /
+     `>>>>>>> theirs` markers and stays unmerged.
+   - A folder he didn't touch gives an empty diff, and `git apply` says
+     `No valid patches in input`: nothing to apply.
+   - If a command stops with `error:` (`patch does not apply`, `does not exist in index`), it
+     applied nothing, not even the conflicts. Leave that file out with `':!<his path>'` after
+     the `--` (add `--` to the first two commands), run the command again, and handle the file
+     by hand (step 5).
+
+   His `CLAUDE.md` and `tsconfig.base.json` have other names here, so merge them file by file,
+   with `<tmp>` a folder outside the repository:
+
+   ```
+   git show <old>:CLAUDE.md > <tmp>/design-old.md
+   git show <new>:CLAUDE.md > <tmp>/design-new.md
+   git merge-file -L ours -L his-old -L his-new apps/ui/DESIGN.md <tmp>/design-old.md <tmp>/design-new.md
+   git show <old>:tsconfig.base.json > <tmp>/tsconfig-old.json
+   git show <new>:tsconfig.base.json > <tmp>/tsconfig-new.json
+   git merge-file -L ours -L his-old -L his-new tsconfig.luneri.json <tmp>/tsconfig-old.json <tmp>/tsconfig-new.json
+   ```
+
+   `git merge-file` leaves conflict markers in the file and exits with the number of
+   conflicts. Copying his `CLAUDE.md` over `apps/ui/DESIGN.md` would drop our edit to it.
+
+4. **Resolve conflicts.** In his files they arise only in the files listed under "Edits to his
+   files": everything else of his is byte-identical to `<old>` here (add/add conflicts with our
+   own files: step 5). For each one, keep his change and
+   apply our edit again as its entry describes; `git diff <old> <new> -- <his path>` shows his
+   change, and `git diff <old>:<his path> HEAD:<our path>` shows our whole edit (`HEAD` is still
+   the commit you started from until you commit). Then `git add` the file. Where his change
+   makes our edit unnecessary, drop the edit and its entry.
+5. **Files he adds, deletes, or changes where we removed them.**
+   - A file he adds comes in as a new file. One at a path that is already ours (see "Path
+     mapping") comes in as an add/add conflict: rename ours, then take his.
+   - A file he deletes is deleted when it is unchanged here. One we edited stops the command
+     with `patch does not apply`: leave it out as in step 3, delete it by hand, and move our
+     edit to wherever his code went.
+   - His `host/chat/**` and `host/agents/**` are left out above. Read
+     `git diff <old> <new> -- apps/desktop/src/host/chat/ apps/desktop/src/host/agents/`. His
+     `agents/cli.ts` lives on as `host/tools.ts`: port his change there by hand and keep its
+     process handling (`spawnCli`, `spawnOwned`, tree kill). The rest has no counterpart here,
+     because the server owns chats and agent accounts. A new `chat.*` or `agents.*` message in
+     his contracts goes to the engine (`apps/ui/src/engine/index.ts` routes those families by
+     prefix; the host never sees them), so the engine has to answer it from the server.
+6. **Files that are not imported.** Read `git diff <old> <new>` for each of them. Changes in his
+   `apps/desktop/src/main` or `preload` that his interface depends on (for example something
+   new on `window.yolren`) are carried into our desktop shell (`apps/desktop/src/main.ts`,
+   `preload.ts`, the `luneri-*` modules) by hand.
+7. **Dependencies.** His `apps/web/package.json` and `packages/contracts/package.json` come with
+   the patches (conflicts there sit next to our name, version, scripts and dependencies). Bring
+   dependency changes from his root and `apps/desktop/package.json` into ours by hand (for
+   example, the desktop keeps the server's `node-pty` `1.2.0-beta.15` where his had
+   `1.2.0-beta.18`). Then run `pnpm install` with pnpm 11.8.0 to update `pnpm-lock.yaml`. A
+   package with an install script runs it only when listed under `allowBuilds` in
+   `pnpm-workspace.yaml`. A new runtime dependency of `apps/ui` also goes into
+   `licenses/direct-runtime-dependencies.json` and `THIRD_PARTY_NOTICES.md`
+   (`pnpm licenses:verify` checks them).
+8. **Check.** `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm build`, then exercise the
+   interface with `pnpm dev`. A change to his contracts can show up as type errors in
+   `apps/ui/src/engine/`.
+9. **Record.** Put `<new>` in "Last imported commit" at the top of this file and in
+   `apps/ui/CLAUDE.md`, and update "Edits to his files": entries whose edit changed, new edits,
+   removed ones, and the counts.
