@@ -66,11 +66,11 @@ export function UpdateButton() {
               ? waitingLabel(running)
               : 'Restart to update'
   const label = retry
-    ? `Try the ${PRODUCT} update again`
+    ? `Try the ${PRODUCT_NAME} update again`
     : waiting
       ? `${waitingLabel(running)}. Update options`
       : update.status === 'ready' && !busy
-        ? `Restart to update ${PRODUCT}${update.version ? ` to ${update.version}` : ''}`
+        ? `Restart to update ${PRODUCT_NAME}${update.version ? ` to ${update.version}` : ''}`
         : tip
 
   const press = async (keys: boolean) => {
@@ -148,7 +148,7 @@ export function UpdateButton() {
             label: `Stop ${chatCount(running)} and update…`,
             icon: <StopIcon />,
             confirm: {
-              detail: `Their turns end now and ${PRODUCT} restarts. Queued messages stay for after.`,
+              detail: `Their turns end now and ${PRODUCT_NAME} restarts. Queued messages stay for after.`,
               verb: 'Update',
               busy: install.phase === 'stopping' ? `Stopping ${chatCount(running)}` : undefined,
             },
