@@ -21,12 +21,13 @@ import type {
   PullRequestDetail,
   PullRequestMetadataOptions,
 } from '../core/dev-prs'
+import { PRODUCT_NAME } from '../../product'
 import type { Connection, Emit } from '../core/types'
 
 /** The words this half says itself; the server's own (gh's, GitHub's) pass through. */
 export const PR_WORDS = {
   /** A server from before these methods. */
-  unsupported: 'TasteCode’s server can’t do this yet.',
+  unsupported: `${PRODUCT_NAME}’s server can’t do this yet.`,
   read: 'GitHub didn’t answer.',
   act: 'That didn’t work.',
   /** Something the window sent that isn't a pull request. */

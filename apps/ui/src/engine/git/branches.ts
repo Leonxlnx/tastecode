@@ -12,12 +12,13 @@
  * nobody committed is only deleted once the person has said to throw that work away.
  */
 import type { ChatWhere, WorkspaceClientMessage } from '@yolren/contracts'
+import { PRODUCT_NAME } from '../../product'
 import type { Connection, Emit } from '../core/types'
 
 /** The words this half says itself; the server's own (git's) pass through. */
 export const WORKSPACE_WORDS = {
   /** A server from before these methods. */
-  unsupported: 'TasteCode’s server can’t do this yet.',
+  unsupported: `${PRODUCT_NAME}’s server can’t do this yet.`,
   switch: 'The branch couldn’t be switched.',
   check: 'Its checkout couldn’t be checked.',
   discard: 'Its checkout couldn’t be removed.',
