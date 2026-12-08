@@ -48,7 +48,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { PinIcon, PlusIcon, SearchIcon } from './icons'
-import { FastRow } from './features/agentset/fast'
+import { FastRow, fastTierOf, toggleFast } from './features/agentset/fast'
 import { useAgents } from './agents'
 import {
   loadPinned,
@@ -113,6 +113,7 @@ type Row =
   | { key: string; kind: 'model'; entry: Entry; where: Where }
   | { key: string; kind: 'provider'; provider: Provider }
   | { key: string; kind: 'connect' }
+  | { key: string; kind: 'fast' }
 
 /** A model being dragged: which row it came from, and whether it's over the pin field. */
 type Drag = { entry: Entry; where: Where; key: string; over: boolean }
@@ -346,6 +347,7 @@ export function ModelPicker({
             : []),
         ]),
       ]
+  if (fastTierOf(value)) rows.push({ key: 'fast', kind: 'fast' })
   rows.push({ key: 'connect', kind: 'connect' })
 
   // Mounted while open; on close it fades out, then goes. Each opening starts afresh: no
@@ -772,6 +774,7 @@ export function ModelPicker({
   const pick = (row: Row, returnFocus: boolean) => {
     if (row.kind === 'model') choose(row.entry.id, returnFocus)
     else if (row.kind === 'provider') toggle(row.provider.id)
+    else if (row.kind === 'fast') toggleFast()
     else onClose(returnFocus)
   }
 

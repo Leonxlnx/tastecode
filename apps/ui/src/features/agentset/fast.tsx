@@ -33,6 +33,9 @@ export function setFast(on: boolean) {
   for (const listener of listeners) listener()
 }
 
+/** Flips it: the picker's tray row, by pointer or keys. */
+export const toggleFast = () => setFast(!fast)
+
 export const useFast = () =>
   useSyncExternalStore(
     (listener) => {
@@ -69,7 +72,8 @@ function FastIcon() {
   )
 }
 
-/** The switch in the model picker's tray, for the model in use (`value`, its key). */
+/** The switch in the model picker's tray, for the model in use (`value`, its key). The picker
+    keeps it among its rows (`fast`), so the arrow keys reach it and Enter flips it. */
 export function FastRow({ value, onEnter }: { value: string; onEnter: () => void }) {
   const on = useFast()
   const tier = fastTierOf(value)
@@ -81,7 +85,7 @@ export function FastRow({ value, onEnter }: { value: string; onEnter: () => void
       role="switch"
       aria-checked={on}
       onPointerEnter={onEnter}
-      onClick={() => setFast(!on)}
+      onClick={toggleFast}
     >
       <span className="yl-dd__icon">
         <FastIcon />
