@@ -767,7 +767,7 @@ function Detail({
             </section>
           )}
 
-          <PrActions key={pr.url} pr={pr} onSay={onSay} onChanged={onChanged} />
+          <PrActions key={`merge:${pr.url}`} pr={pr} onSay={onSay} onChanged={onChanged} />
 
           <section className="yl-prd__section">
             <h3 className="yl-prd__heading">Description</h3>
@@ -792,7 +792,7 @@ function Detail({
 
           <PrDetailsSection key={`details:${pr.url}`} pr={pr} onSay={onSay} onChanged={onChanged} />
 
-          <PrReview key={pr.url} pr={pr} onSay={onSay} onChanged={onChanged} />
+          <PrReview key={`review:${pr.url}`} pr={pr} onSay={onSay} onChanged={onChanged} />
         </div>
       )}
     </article>
