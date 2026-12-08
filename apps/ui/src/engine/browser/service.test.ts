@@ -3,7 +3,7 @@ import type { HostMessage } from '@yolren/contracts'
 import { describe, expect, it, vi } from 'vitest'
 // The classic client's fake transport: every push it feeds the engine is checked against the
 // real protocol first, so these commands are ones the server could send.
-import { TestTransport } from '../../../../web/src/test-transport.js'
+import { TestTransport } from '../lib/test-transport.js'
 import { createConnection } from '../core/connection'
 import { BUSY, createBrowserService, NOT_SHOWN, STOPPED_BY_USER, TOO_LARGE } from './service'
 

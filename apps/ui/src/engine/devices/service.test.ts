@@ -3,7 +3,7 @@ import type { DevicesState, HostMessage } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
 // The classic client's fake transport: every answer and push is checked against the real
 // protocol, so what these tests feed the engine is what the server could send.
-import { TestTransport } from '../../../../web/src/test-transport.js'
+import { TestTransport } from '../lib/test-transport.js'
 import { createConnection } from '../core/connection'
 import { createDevicesService, NO_CHAT } from './service'
 

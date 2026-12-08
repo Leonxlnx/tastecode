@@ -10,7 +10,7 @@
  * against the classic client's in-memory demo server instead: no server, no agent, for trying
  * the engine itself.
  */
-import type { ClientMessage } from '@yolren/contracts'
+import type { ClientMessage, ShellClientMessage } from '@yolren/contracts'
 import { createAgentsService } from './agents/service'
 import { createBrowserService, type BrowserClientMessage } from './browser/service'
 import { createChatService } from './chat/service'
@@ -29,11 +29,12 @@ import { lazyTransport } from './core/lazy-transport'
 import { createProjectsStore } from './core/projects'
 import { createRosterStore } from './core/roster'
 import { createDevicesService, type DevicesClientMessage } from './devices/service'
+import { createShellService } from './shell/service'
 import type { AgentsClientMessage, ChatClientMessage, Emit, Kept, RosterStore } from './core/types'
 
 export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`,
-      `browser.` or `devices.`. */
+      `shell.`, `browser.` or `devices.`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -66,6 +67,8 @@ const isChat = (message: ClientMessage): message is ChatClientMessage =>
   message.type.startsWith('chat.')
 const isAgents = (message: ClientMessage): message is AgentsClientMessage =>
   message.type.startsWith('agents.')
+const isShell = (message: ClientMessage): message is ShellClientMessage =>
+  message.type.startsWith('shell.')
 const isBrowser = (message: ClientMessage): message is BrowserClientMessage =>
   message.type.startsWith('browser.')
 const isDevices = (message: ClientMessage): message is DevicesClientMessage =>
@@ -121,6 +124,7 @@ export function startEngine(
     kept: options.kept ?? pageStorage(),
   })
   const agents = createAgentsService({ connection, roster, emit })
+  const shell = createShellService({ connection, emit })
   const browser = createBrowserService({
     connection,
     emit,
@@ -150,10 +154,15 @@ export function startEngine(
 
   return {
     handles: (message) =>
-      isChat(message) || isAgents(message) || isBrowser(message) || isDevices(message),
+      isChat(message) ||
+      isAgents(message) ||
+      isShell(message) ||
+      isBrowser(message) ||
+      isDevices(message),
     send(message) {
       if (isChat(message)) chat.handle(message)
       else if (isAgents(message)) agents.handle(message)
+      else if (isShell(message)) shell.handle(message)
       else if (isBrowser(message)) browser.handle(message)
       else if (isDevices(message)) devices.handle(message)
     },
