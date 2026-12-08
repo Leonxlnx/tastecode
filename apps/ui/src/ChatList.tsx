@@ -91,19 +91,17 @@ import { ChevronIcon, DotsIcon, FolderIcon, ProjectIcon, SortIcon } from './page
 import { SwapText } from './pages/SwapText'
 import { NO_FOLDER } from './places'
 import { colorClass } from './projectLook'
-import { ArchiveIcon, RemoveFolderIcon, UnarchiveIcon } from './features/sidebar/icons'
+import { ArchiveIcon, UnarchiveIcon } from './features/sidebar/icons'
+import { ProjectMenu } from './features/sidebar/ProjectMenu'
 import {
   archiveChat,
   pinChat,
-  pinPlace,
   placed,
-  removePlace,
   renamePlace,
   shelved,
   usePlaces,
   useWishes,
 } from './features/sidebar/store'
-import { deleteChatsDetail, removeDetail } from './features/sidebar/words'
 
 const ORGANIZE: (Choice & { id: Organize })[] = [
   { id: 'project', label: 'Projects', detail: 'Each project’s chats', icon: <FolderIcon /> },
@@ -144,8 +142,6 @@ const HEAD_ICON = 10 + 8 - 4
 /** The middle of a row's 22px ⋯ button: a chat's menu hangs with its icons under it,
     opening to the right, over the card. */
 const MORE_ICON = 11
-/** From a project row's left edge to the middle of its icon: its menu's icons under it. */
-const PROJECT_ICON = 10 + 8
 const RETURN = { duration: 200, easing: 'cubic-bezier(0.25, 1, 0.5, 1)' }
 
 /** A drag in progress. */
@@ -525,45 +521,22 @@ export function ChatList({
   const projectChats = projectMenuOf
     ? chats.filter((chat) => chat.real && chat.project === projectMenuOf.path)
     : []
-  const projectChoices: Choice[] = projectMenuOf
-    ? [
-        {
-          id: 'pin',
-          label: projectMenuOf.pinned ? 'Unpin' : 'Pin',
-          icon: <PinIcon pinned={projectMenuOf.pinned} />,
-        },
-        { id: 'rename', label: 'Rename', icon: <PencilIcon /> },
-        {
-          id: 'look',
-          label: 'Icon and colour…',
-          icon: (
-            <ProjectIcon
-              id={glyphOf(projectMenuOf.path)}
-              className={colorClass(hueOf(projectMenuOf.path))}
-            />
-          ),
-        },
-      ]
-    : []
 
-  const pickForProject = (choice: string) => {
-    const place = projectMenuOf
-    if (!place) return
-    if (choice === 'pin') {
-      moving()
-      pinPlace(place.path, !place.pinned)
-    } else if (choice === 'rename') {
-      keepFocus.current = true
-      projectEditing.current = place.path
-      setRenamingProject(place.path)
-    } else if (choice === 'look') {
-      keepFocus.current = true
-      lookAnchor.current =
-        list.current?.querySelector<HTMLElement>(
-          `[data-flip="project:${CSS.escape(place.path)}"] .yl-cproj__icon`,
-        ) ?? null
-      setLookFor(place.path)
-    }
+  const renameProject = () => {
+    if (!projectMenuOf) return
+    keepFocus.current = true
+    projectEditing.current = projectMenuOf.path
+    setRenamingProject(projectMenuOf.path)
+  }
+
+  const lookProject = () => {
+    if (!projectMenuOf) return
+    keepFocus.current = true
+    lookAnchor.current =
+      list.current?.querySelector<HTMLElement>(
+        `[data-flip="project:${CSS.escape(projectMenuOf.path)}"] .yl-cproj__icon`,
+      ) ?? null
+    setLookFor(projectMenuOf.path)
   }
 
   const endProjectRename = (path: string, value: string | null) => {
@@ -1173,58 +1146,21 @@ export function ChatList({
         onPick={pickForChat}
         onClose={closeMenu}
       />
-      <ChoiceMenu
+      <ProjectMenu
         open={menu === 'project'}
-        fromKeys={menuKeys}
+        place={projectMenuOf}
+        chats={projectChats}
+        look={{
+          icon: projectMenuOf && glyphOf(projectMenuOf.path),
+          color: projectMenuOf && hueOf(projectMenuOf.path),
+        }}
         anchor={menuAnchor}
-        label="Project"
-        width={216}
-        iconMid={PROJECT_ICON}
         point={menuPoint}
-        choices={projectChoices}
-        value=""
-        actions={
-          projectMenuOf
-            ? [
-                ...(projectChats.length > 0
-                  ? [
-                      {
-                        id: 'delete',
-                        label: 'Delete chats…',
-                        icon: <TrashIcon />,
-                        confirm: {
-                          detail: deleteChatsDetail(projectChats.length),
-                          verb: 'Delete',
-                        },
-                        onSelect: () => {
-                          setMenu(null)
-                          moving()
-                          for (const chat of projectChats) {
-                            deleteChat(chat.id)
-                            onGone(chat.id)
-                          }
-                        },
-                      },
-                    ]
-                  : []),
-                {
-                  id: 'remove',
-                  label: 'Remove from sidebar…',
-                  icon: <RemoveFolderIcon />,
-                  confirm: { detail: removeDetail(projectChats), verb: 'Remove' },
-                  onSelect: () => {
-                    const path = projectMenuOf.path
-                    setMenu(null)
-                    moving()
-                    removePlace(path)
-                    // Its chats leave the list with it (they come back with the folder).
-                    for (const chat of projectChats) onGone(chat.id)
-                  },
-                },
-              ]
-            : []
-        }
-        onPick={pickForProject}
+        fromKeys={menuKeys}
+        onRename={renameProject}
+        onLook={lookProject}
+        onMove={() => moving()}
+        onGone={onGone}
         onClose={closeMenu}
       />
       <IconMenu
