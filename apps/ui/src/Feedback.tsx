@@ -27,10 +27,8 @@ import {
 import { ChatIcon, RunningIcon, YouIcon } from './icons'
 import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
+import { PRODUCT_NAME } from './product'
 import './styles/features/feedback.css'
-
-/** The product's name, until the brand constant lands (panels' `src/product.ts`). */
-const PRODUCT_NAME = 'TasteCode'
 
 const KINDS: { id: FeedbackKind; label: string; detail: string }[] = [
   { id: 'bug', label: 'Bug', detail: 'Something doesn’t work' },

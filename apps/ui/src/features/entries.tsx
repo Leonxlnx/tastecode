@@ -6,6 +6,7 @@
  * this build can send it.
  */
 import type { ReactNode } from 'react'
+import { HELP_LINKS } from '../help'
 import { ChatIcon } from '../icons'
 import type { PaletteItem } from '../Palette'
 import { askSettings } from '../settingsAsk'
@@ -16,6 +17,9 @@ import { canSendFeedback, openFeedback } from './feedback/feedback'
 type Row = (key: string, content: ReactNode) => ReactNode
 
 const USAGE_ROW = 'usage-history'
+/** Help's Send feedback row (the menu keys Help's rows `help-<n>`, in help.ts' order). Taken
+    over here when this build can send feedback; otherwise it keeps its link. */
+const FEEDBACK_ROW = `help-${HELP_LINKS.findIndex((link) => link.label === 'Send feedback')}`
 
 /** The rows added to the profile menu's usage card: the usage page. */
 export function profileRows(row: Row): ReactNode {
@@ -41,7 +45,7 @@ export function profilePick(row: string | null): boolean {
     askSettings('usage')
     return true
   }
-  return row === 'help-1' && openFeedback('account_menu')
+  return row === FEEDBACK_ROW && openFeedback('account_menu')
 }
 
 /** Search's actions: the usage page, and Send feedback… when this build can send it. */
