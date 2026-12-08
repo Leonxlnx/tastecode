@@ -71,11 +71,9 @@ describe('application menu in the luneri interface', () => {
         if (item.type === 'separator') expect(submenu[at + 1]?.type).not.toBe('separator')
       })
     }
-    expect(
-      (items.find((menu) => menu.label === 'Chat')?.submenu as MenuItemConstructorOptions[]).map(
-        (item) => item.label ?? item.type,
-      ),
-    ).toEqual([
+    const chat = (items.find((menu) => menu.label === 'Chat')?.submenu ??
+      []) as MenuItemConstructorOptions[]
+    expect(chat.map((item) => item.label ?? item.type)).toEqual([
       'Focus Composer',
       'Stop Response',
       'separator',
