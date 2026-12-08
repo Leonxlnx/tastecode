@@ -25,6 +25,8 @@ const RADIUS = 2
 /** Room kept between two axis labels, and the width of one character, in pixels. */
 const LABEL_GAP = 14
 const LABEL_CHAR = 6.2
+/** Room the reading needs on a bar's right before it goes to the left. */
+const TIP_ROOM = 260
 
 /** One axis for every chart on the page: each slot's name and the dates to print. */
 export type ChartAxis = {
@@ -202,13 +204,8 @@ export function UsageChart({
           <span
             className="f-usage-chart__tip"
             style={{ left: Math.round(active * slotWidth + slotWidth / 2) }}
-            data-side={
-              active * slotWidth < 90
-                ? 'start'
-                : active * slotWidth > width - 90
-                  ? 'end'
-                  : undefined
-            }
+            // Beside the read bar, on its right; on its left where the right runs out.
+            data-side={active * slotWidth > width - TIP_ROOM ? 'end' : undefined}
           >
             {axis.slots[active]}
             <span className="f-usage-chart__figures">

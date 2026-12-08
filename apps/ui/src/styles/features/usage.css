@@ -124,10 +124,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* The reading: a hint's white card over the plot, above the read bar. */
+/* The reading: a hint's white card in the plot, beside the read bar, so it never covers the
+   agent's figures above the chart. */
 .f-usage-chart__tip {
   position: absolute;
-  top: -30px;
+  top: 50%;
   z-index: 2;
   display: flex;
   align-items: center;
@@ -144,15 +145,11 @@
     var(--yl-card-edge),
     0 8px 20px -8px rgb(0 0 0 / 14%);
   pointer-events: none;
-  translate: -50% 0;
-}
-
-.f-usage-chart__tip[data-side='start'] {
-  translate: -18px 0;
+  translate: 14px -50%;
 }
 
 .f-usage-chart__tip[data-side='end'] {
-  translate: calc(-100% + 18px) 0;
+  translate: calc(-100% - 14px) -50%;
 }
 
 .f-usage-chart__figures {
