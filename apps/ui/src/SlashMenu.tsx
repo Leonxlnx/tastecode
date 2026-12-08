@@ -26,6 +26,7 @@ import { OWN } from './chat/commands'
 import { light } from './menu'
 import { glideHeight } from './glide'
 import { reducedMotion } from './pages/motion'
+import { PRODUCT_NAME } from './product'
 
 /** The most it shows; the rest come as you type. */
 const SHOWN = 60
@@ -61,7 +62,7 @@ export function matching(commands: ChatCommand[], typed: string): ChatCommand[] 
 
 /** Whose a command is: Yolren's own, the folder's or yours, or Claude Code's. */
 const whose = (command: ChatCommand) =>
-  OWN.some((own) => own === command) ? 'TasteCode' : command.own ? 'Yours' : 'Claude Code'
+  OWN.some((own) => own === command) ? PRODUCT_NAME : command.own ? 'Yours' : 'Claude Code'
 
 export function SlashMenu({
   open,

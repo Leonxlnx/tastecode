@@ -121,6 +121,7 @@ import { openNewProject, useNewProject } from '../projectDialog'
 import { onSettingsAsk } from '../settingsAsk'
 import type { SettingsSection } from '../Settings'
 import logo from '../assets/logo.png'
+import { PRODUCT_NAME } from '../product'
 
 /**
  * The sidebar's curve is mirror-symmetric (x2 = 1 - x1, y2 = 1 - y1), so
@@ -1001,7 +1002,7 @@ export function NewDesign() {
                 style={{ backgroundImage: `url(${logo})` }}
                 aria-hidden
               />
-              <span className="nd-workspace__name">TasteCode</span>
+              <span className="nd-workspace__name">{PRODUCT_NAME}</span>
               <svg
                 className="nd-workspace__chevron"
                 width="10"

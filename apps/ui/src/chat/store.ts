@@ -23,6 +23,7 @@ import type {
   HostMessage,
 } from '@yolren/contracts'
 import { host, request } from '../host'
+import { PRODUCT_NAME } from '../product'
 
 // Holds the window's state (and its line to the host): swapped in place by the dev
 // server's hot update it would start over empty, so the chats and what's open in them
@@ -187,7 +188,7 @@ export async function testNotification() {
   )
     await Notification.requestPermission()
   return showNotification(
-    'TasteCode',
+    PRODUCT_NAME,
     'Notifications are on. A chat that needs you shows here.',
     '',
   )

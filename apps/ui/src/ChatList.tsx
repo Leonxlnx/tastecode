@@ -91,6 +91,7 @@ import { ChevronIcon, DotsIcon, FolderIcon, ProjectIcon, SortIcon } from './page
 import { SwapText } from './pages/SwapText'
 import { NO_FOLDER } from './places'
 import { colorClass } from './projectLook'
+import { PRODUCT_NAME } from './product'
 
 const ORGANIZE: (Choice & { id: Organize })[] = [
   { id: 'project', label: 'Projects', detail: 'Each project’s chats', icon: <FolderIcon /> },
@@ -993,8 +994,7 @@ export function ChatList({
                   label: 'Delete chat…',
                   icon: <TrashIcon />,
                   confirm: {
-                    detail:
-                      'Its messages go from TasteCode. The files it changed stay as they are.',
+                    detail: `Its messages go from ${PRODUCT_NAME}. The files it changed stay as they are.`,
                     verb: 'Delete',
                   },
                   onSelect: () => {

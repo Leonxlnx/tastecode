@@ -11,6 +11,7 @@ import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal as XTerm, type ITheme } from '@xterm/xterm'
 import { useEffect, useRef } from 'react'
 import { host } from './host'
+import { PRODUCT_NAME } from './product'
 
 const FONT = '"Geist Mono Variable", ui-monospace, Menlo, Consolas, monospace'
 
@@ -131,7 +132,7 @@ function mount(container: HTMLElement, cwd: string | undefined, onExit: (code: n
   }
 
   if (!host.available) {
-    term.writeln('The terminal runs in the TasteCode desktop app.')
+    term.writeln(`The terminal runs in the ${PRODUCT_NAME} desktop app.`)
     return { term, dispose: teardown }
   }
 

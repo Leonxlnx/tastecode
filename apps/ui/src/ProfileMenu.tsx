@@ -38,6 +38,7 @@ import { HelpIcon, KeyboardIcon, PlusIcon, SettingsIcon } from './icons'
 import { ChevronIcon } from './pages/NavIcons'
 import { Tip } from './Tip'
 import { light } from './menu'
+import { PRODUCT_NAME } from './product'
 
 const HELP = HELP_LINKS.map((link) => link.label)
 
@@ -271,7 +272,7 @@ export function ProfileMenu({
             style={{ backgroundImage: `url(${avatar})` }}
             aria-hidden
           />
-          <span className="yl-dd__name">TasteCode</span>
+          <span className="yl-dd__name">{PRODUCT_NAME}</span>
           <div
             id={`${id}-settings`}
             data-row="settings"
