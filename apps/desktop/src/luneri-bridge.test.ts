@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LUNERI_ARGUMENT } from './interface-mode.js'
-import { HOST_PORT_MESSAGE, LUNERI_CHANNELS } from './luneri-channels.js'
+import { HOST_PORT_MESSAGE, LUNERI_CHANNELS, MENU_COMMAND_MESSAGE } from './luneri-channels.js'
 
 const electron = vi.hoisted(() => {
   const handlers = new Map<string, ((event: unknown, ...args: unknown[]) => void)[]>()
@@ -84,6 +84,18 @@ describe('createLuneriBridge', () => {
     const port = { name: 'port' }
     emit(LUNERI_CHANNELS.hostPort, { ports: [port] })
     expect(postMessage).toHaveBeenCalledExactlyOnceWith(HOST_PORT_MESSAGE, '*', [port])
+  })
+
+  it('hands a known page command to the page and drops anything else', async () => {
+    await bridge()
+    emit(LUNERI_CHANNELS.command, {}, 'openPullRequests')
+    emit(LUNERI_CHANNELS.command, {}, 'rollback')
+    emit(LUNERI_CHANNELS.command, {}, { command: 'nextChat' })
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith(
+      { type: MENU_COMMAND_MESSAGE, command: 'openPullRequests' },
+      '*',
+      [],
+    )
   })
 
   it('reports no native material', async () => {

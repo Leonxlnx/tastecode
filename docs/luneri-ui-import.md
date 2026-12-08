@@ -28,6 +28,19 @@ New files next to his: `apps/ui/CLAUDE.md`, `apps/desktop/tsconfig.host.json` (t
 `src/host` with his options; `@harness/desktop`'s `typecheck` runs it after `tsc -b`, and
 `apps/desktop/tsconfig.json` excludes `src/host`).
 
+### For the engine (chats and agents on TasteCode's server)
+
+The engine lives in `apps/ui/src/engine/` (ours). These files of his changed for it:
+
+| File                                   | Change                                                                                                                                                                                                             | Why                                                                                              |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `apps/ui/package.json`                 | `@harness/contracts` dependency, `happy-dom` dev dependency                                                                                                                                                        | the engine speaks the server's protocol; one test needs a `window`                               |
+| `apps/ui/src/main.tsx`                 | first import is `./engine/core/dev-runtime`                                                                                                                                                                        | Zod must be set to not use `new Function` before any message is checked (CSP)                    |
+| `apps/ui/src/host.ts`                  | `chat.*` and `agents.*` go to the engine and are dropped when the host sends them; `host.engine`; after a host restart open terminals are ended and unanswered reads asked again                                   | the server owns chats and agents; the host process can restart and hand the page a new port      |
+| `apps/ui/src/chat/store.ts`            | two conditions: `host.available \|\| host.engine` (start), `!host.available && !host.engine` (search); new `olderChat()`                                                                                           | the engine also runs in a browser with a server, where `host.available` is false; long chats     |
+| `apps/ui/src/chat/ChatView.tsx`        | Edit and Fork also need `info.can.edit` / `info.can.fork` not to be `false`; earlier turns are asked for near the top of a long chat (the reader's place is kept) and all of them when the find bar opens          | the server can't go back or fork yet; a chat is drawn whole and the server's can be very long    |
+| `packages/host-contracts/src/index.ts` | `AgentId` and `ChatEffort` are `string`; `Agent` gains `AgentExtras`; `ChatInfo` gains `can` and `older`; new message `chat.older`; imports and re-exports `agents-extra.ts` and `chat-extra.ts` (new files, ours) | every provider of the server, their models and efforts; controls hidden where a chat can't do it |
+
 ## Not imported
 
 `packages/mac-glass` (his macOS Liquid Glass addon) is not imported: his own switches leave it

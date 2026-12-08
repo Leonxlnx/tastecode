@@ -17,7 +17,7 @@
  *
  * The usage is real: every signed-in account of every agent (agents.ts), the one each
  * agent is using first; with nobody signed in, one row that opens Settings to connect.
- * The gear opens Settings. The tray's actions only close the menu for now.
+ * The gear opens Settings. Help's rows open TasteCode's pages on GitHub (help.ts).
  */
 import {
   useEffect,
@@ -30,14 +30,17 @@ import {
   type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { AGENT_LOGO, nameOf, resets, tightest, useAgents, useNow } from './agents'
+import { logoFor, nameOf, resets, tightest, useAgents, useNow } from './agents'
 import avatar from './assets/logo.png'
+import { openLink } from './chat/store'
+import { HELP_LINKS, helpLinkOf } from './help'
 import { HelpIcon, KeyboardIcon, PlusIcon, SettingsIcon } from './icons'
 import { ChevronIcon } from './pages/NavIcons'
 import { Tip } from './Tip'
 import { light } from './menu'
+import { PRODUCT_NAME } from './product'
 
-const HELP = ['Documentation', 'Send feedback', 'What’s new']
+const HELP = HELP_LINKS.map((link) => link.label)
 
 const MAC = navigator.userAgent.includes('Mac')
 /** How long the fade-out takes before it's removed (desktop.css matches). */
@@ -191,7 +194,11 @@ export function ProfileMenu({
       else if (active === 'settings' || active === 'connect' || active === 'shortcuts') {
         onClose(false)
         onSettings(active === 'shortcuts' ? 'shortcuts' : undefined)
-      } else onClose(true)
+      } else {
+        onClose(true)
+        const link = helpLinkOf(active)
+        if (link) openLink(link)
+      }
     } else if (e.key === 'Escape' || e.key === 'Tab') onClose(true)
     else handled = false
     if (handled) {
@@ -221,7 +228,9 @@ export function ProfileMenu({
       onClick={() => {
         if (opens) return toggle(key)
         onClose(false)
+        const link = helpLinkOf(key)
         if (key === 'shortcuts') onSettings('shortcuts')
+        else if (link) openLink(link)
       }}
     >
       {content}
@@ -263,7 +272,7 @@ export function ProfileMenu({
             style={{ backgroundImage: `url(${avatar})` }}
             aria-hidden
           />
-          <span className="yl-dd__name">Yolren</span>
+          <span className="yl-dd__name">{PRODUCT_NAME}</span>
           <div
             id={`${id}-settings`}
             data-row="settings"
@@ -307,12 +316,14 @@ export function ProfileMenu({
         )}
         {usage.map(({ key, agent, account, name }) => {
           const peak = tightest(account)?.percent
+          // An agent that reports no plan limits has nothing to open.
+          const opens = agent.can?.limits !== false
           return [
             row(
               key,
               <>
                 <span className="yl-dd__icon">
-                  <Logo src={AGENT_LOGO[agent.id]} />
+                  <Logo src={logoFor(agent)} />
                 </span>
                 <span className="yl-dd__label">
                   {name}
@@ -324,41 +335,42 @@ export function ProfileMenu({
                   </span>
                 )}
               </>,
-              { opens: true },
+              { opens },
             ),
-            below(
-              key,
-              <div className="yl-usage">
-                {account.limits.map((limit) => (
-                  <div
-                    key={limit.id}
-                    className="yl-limit"
-                    data-high={limit.percent >= HIGH ? '' : undefined}
-                  >
-                    <div className="yl-limit__top">
-                      <span>{limit.label}</span>
-                      <span className="yl-limit__value">{limit.percent}%</span>
-                    </div>
-                    <span
-                      className="yl-limit__track"
-                      role="progressbar"
-                      aria-label={`${name}, ${limit.label}`}
-                      aria-valuenow={limit.percent}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
+            opens &&
+              below(
+                key,
+                <div className="yl-usage">
+                  {account.limits.map((limit) => (
+                    <div
+                      key={limit.id}
+                      className="yl-limit"
+                      data-high={limit.percent >= HIGH ? '' : undefined}
                     >
-                      <span className="yl-limit__fill" style={{ width: `${limit.percent}%` }} />
-                    </span>
-                    <div className="yl-limit__resets">{resets(limit.resetsAt, now)}</div>
-                  </div>
-                ))}
-                {account.limits.length === 0 && (
-                  <div className="yl-limit__resets">
-                    {account.metered ? 'Billed by use: no plan limits.' : 'Limits not read yet.'}
-                  </div>
-                )}
-              </div>,
-            ),
+                      <div className="yl-limit__top">
+                        <span>{limit.label}</span>
+                        <span className="yl-limit__value">{limit.percent}%</span>
+                      </div>
+                      <span
+                        className="yl-limit__track"
+                        role="progressbar"
+                        aria-label={`${name}, ${limit.label}`}
+                        aria-valuenow={limit.percent}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                      >
+                        <span className="yl-limit__fill" style={{ width: `${limit.percent}%` }} />
+                      </span>
+                      <div className="yl-limit__resets">{resets(limit.resetsAt, now)}</div>
+                    </div>
+                  ))}
+                  {account.limits.length === 0 && (
+                    <div className="yl-limit__resets">
+                      {account.metered ? 'Billed by use: no plan limits.' : 'Limits not read yet.'}
+                    </div>
+                  )}
+                </div>,
+              ),
           ]
         })}
       </div>

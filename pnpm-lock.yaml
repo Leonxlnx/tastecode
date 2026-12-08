@@ -191,6 +191,9 @@ importers:
       '@fontsource-variable/inter':
         specifier: ^5.3.0
         version: 5.3.0
+      '@harness/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@lezer/highlight':
         specifier: ^1.2.5
         version: 1.2.5
@@ -234,6 +237,9 @@ importers:
       babel-plugin-react-compiler:
         specifier: ^1.0.0
         version: 1.0.0
+      happy-dom:
+        specifier: ^20.11.1
+        version: 20.11.1
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
