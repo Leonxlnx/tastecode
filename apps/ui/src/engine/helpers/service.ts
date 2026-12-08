@@ -31,7 +31,7 @@ import { clip } from '../chat/items'
 import { createLocal } from '../chat/local'
 import { blankInfo, ChatMirror, type Entry } from '../chat/mirror'
 import { FLUSH_MS, picks } from '../chat/service'
-import { NO_REASON, notAnswered, notRead, notStopped, SKIPPED } from '../chat/words'
+import { NO_REASON, notAnswered, notRead, notStopped, SECRET_ANSWER } from '../chat/words'
 import { omitted } from './words'
 
 /** A saved conversation is read again this often while its helper runs and it's open. */
@@ -490,18 +490,25 @@ export function createHelpersService(deps: {
     if (!asked) return
     const picked = allow && message.answers ? message.answers : {}
     const answers: Record<string, string[]> = {}
+    // As the chat half answers: what the answered question shows, a hidden one hidden.
+    const shown: Record<string, string> = {}
     for (const question of asked.questions) {
       const said = picked[question.question]
       if (typeof said !== 'string' || !said.trim()) continue
-      answers[question.id] = picks(
-        said.slice(0, 2000),
-        question.options?.map((one) => one.label),
-      )
+      const text = said.trim().slice(0, 2000)
+      // One choice is one answer, whatever its words; only a multiple choice was joined.
+      answers[question.id] =
+        question.multiSelect === true
+          ? picks(
+              text,
+              question.options?.map((one) => one.label),
+            )
+          : [text]
+      shown[question.question] = question.secret ? SECRET_ANSWER : text
     }
+    // Skipped: no answers at all, as the chat half sends it.
     const skipped = Object.keys(answers).length === 0
-    // As the chat half does: a skipped question is still answered, with the one word.
-    if (skipped) for (const question of asked.questions) answers[question.id] = [SKIPPED]
-    talk.mirror.settleQuestion(row, skipped ? null : (message.answers ?? {}))
+    talk.mirror.settleQuestion(row, skipped ? null : shown)
     schedule(talk)
     request('thread.respondToUserInput', { threadId, requestId: asked.id, answers }).catch(
       (error: unknown) => {

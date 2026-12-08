@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isRendererFileUrl, rendererFileUrl } from './own-renderer.js'
+import { devServerUrl, isRendererFileUrl, rendererFileUrl } from './own-renderer.js'
 
 // Chromium reports the canonical form of whatever URL was loaded.
 const loaded = (index: string, windows: boolean) => new URL(rendererFileUrl(index, windows)).href
@@ -47,5 +47,18 @@ describe('isRendererFileUrl', () => {
       '/Users/x/50% off/TasteCode.app/Contents/Resources/web/index.html',
     ])
       expect(isRendererFileUrl(loaded(index, false), index, false)).toBe(true)
+  })
+})
+
+describe('devServerUrl', () => {
+  const env = { HARNESS_DEV_SERVER: 'http://127.0.0.1:5184' }
+
+  it('uses the development server when the app runs from source', () => {
+    expect(devServerUrl(env, false)).toBe('http://127.0.0.1:5184')
+    expect(devServerUrl({}, false)).toBeUndefined()
+  })
+
+  it('ignores it in a packaged app', () => {
+    expect(devServerUrl(env, true)).toBeUndefined()
   })
 })

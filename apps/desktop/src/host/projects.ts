@@ -2,14 +2,11 @@
  * New project: a folder made for it (with git set up, if asked), or a repository cloned.
  * Where they go by default is a usual place for code in your home folder, else Documents.
  */
-import { execFile } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
-import { promisify } from 'node:util'
-
-const run = promisify(execFile)
+import { runGit } from './git'
 
 const isFolder = (path: string) => {
   try {
@@ -78,12 +75,10 @@ export async function createProject(parent: string, name: string, git: boolean) 
   }
   if (git) {
     try {
-      await run('git', ['init', '-b', 'main'], { cwd: path, timeout: 10_000, windowsHide: true })
+      await runGit(['init', '-b', 'main'], { cwd: path, timeout: 10_000 })
     } catch {
       // An older git without -b: plain init.
-      await run('git', ['init'], { cwd: path, timeout: 10_000, windowsHide: true }).catch(
-        () => undefined,
-      )
+      await runGit(['init'], { cwd: path, timeout: 10_000 }).catch(() => undefined)
     }
   }
   return { path }
@@ -112,13 +107,12 @@ export async function cloneProject(parent: string, url: string, name?: string) {
   const path = join(parent, folder)
   if (existsSync(path)) return { error: `${folder} is already there.` }
   try {
-    await run('git', ['clone', '--', address, path], {
+    await runGit(['clone', '--', address, path], {
       cwd: parent,
       timeout: 10 * 60_000,
       // Never stop to ask for a password: a clone that needs one fails with why.
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
       maxBuffer: 8 << 20,
-      windowsHide: true,
     })
     return { path }
   } catch (error) {
