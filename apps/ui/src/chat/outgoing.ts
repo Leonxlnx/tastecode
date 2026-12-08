@@ -7,9 +7,9 @@
  * Also how the chat box's choices map onto an agent: which of the picker's models an agent
  * can run, and by what name.
  */
-import type { AgentId, ChatEffort, ChatMode, ChatPart } from '@yolren/contracts'
+import type { AgentId, ChatEffort, ChatMode, ChatPart, ChatSetup } from '@yolren/contracts'
 import type { Attachment, Part } from '../message'
-import { MODELS, modelById } from '../models'
+import { agentOf, canRun, carryEffort, defaultModel, modelById, modelKey } from '../models'
 
 /** The longest side of a kept preview, in pixels. */
 const THUMB = 96
@@ -73,24 +73,56 @@ export async function outgoing(
   return out
 }
 
-/** The agent that runs one of the picker's models, and the agent's own name for it; null
-    for a model nothing can run yet. Claude Code takes its models by family name. */
+/** The agent that runs one of the picker's models, and the agent's own id for it; null for
+    a model no agent you can use lists (or none has been heard from yet). */
 export function runs(model: string): { agent: AgentId; model: string } | null {
   const entry = modelById(model)
-  if (entry.provider.id !== 'claude') return null
-  return { agent: 'claude', model: entry.id.split('-')[0]! }
+  const agent = entry.provider.id ? agentOf(entry.provider.id) : undefined
+  if (!agent || !canRun(agent) || !entry.provider.models.some((one) => one.id === entry.id))
+    return null
+  return { agent: agent.id, model: entry.model }
 }
 
-/** The picker's model for an agent's (its family name, or its full id). */
+/** The picker's model for an agent's (by the agent's own id for it; none named: the
+    agent's default). Null when the agent doesn't list it. */
 export function pickerModel(agent: AgentId, model: string): string | null {
-  const family = /fable|opus|sonnet|haiku/.exec(model)?.[0]
-  const found = MODELS.find(
-    (entry) => entry.provider.id === agent && family && entry.id.startsWith(family),
-  )
-  return found?.id ?? null
+  const owner = agentOf(agent)
+  const listed = owner?.models ?? []
+  const own = model
+    ? listed.find((one) => one.id === model)
+    : (listed.find((one) => one.default) ?? listed[0])
+  return owner && own ? modelKey(owner.id, own.id) : null
 }
 
-export const EFFORT_IDS: ChatEffort[] = ['low', 'medium', 'high', 'xhigh', 'max']
+/** The permission mode a chat on this agent runs in when you ask for `mode`: that one where
+    the agent can run it, else the most careful one it can (spec 4.6; access is never widened
+    by more than the agent forces). */
+export function runnableMode(agent: AgentId | undefined, mode: ChatMode): ChatMode {
+  const modes = agent ? agentOf(agent)?.modes : undefined
+  if (!modes || modes.length === 0 || modes.includes(mode)) return mode
+  return modes[0]!
+}
+
+/** A new chat's whole setup, for one started outside the chat box (a pull request): the
+    model given, else the agents' default, at the effort and permissions you chose last, each
+    as its agent can run them. With no agent heard from it names none, and the engine starts
+    the chat on its own default. */
+export function newSetup(model: string | undefined, choices = loadChoices()): ChatSetup {
+  const runner = (model ? runs(model) : null) ?? runs(defaultModel())
+  const entry = runner ? modelById(modelKey(runner.agent, runner.model)) : undefined
+  const effort = !entry
+    ? ''
+    : entry.efforts.includes(choices.effort)
+      ? choices.effort
+      : carryEffort(choices.effort, undefined, entry)
+  return {
+    agent: runner?.agent ?? '',
+    model: runner?.model ?? '',
+    effort,
+    mode: runnableMode(runner?.agent, choices.mode),
+    ...(choices.questions ? {} : { questions: false }),
+  }
+}
 
 /* ---------- What the chat box starts on ---------- */
 
@@ -109,9 +141,7 @@ export function loadChoices(): Choices {
       questions?: unknown
     } | null
     return {
-      effort: EFFORT_IDS.includes(saved?.effort as ChatEffort)
-        ? (saved!.effort as ChatEffort)
-        : 'high',
+      effort: typeof saved?.effort === 'string' ? saved.effort : 'high',
       mode: ['ask', 'auto', 'review', 'full'].includes(saved?.mode as string)
         ? (saved!.mode as ChatMode)
         : 'ask',
