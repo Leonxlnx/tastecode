@@ -110,3 +110,125 @@
 .f-code-bad {
   color: var(--yl-del);
 }
+
+/* ---------- A picture in a message ----------
+   His chip (Image 1, with its small preview), pressed to see the picture large. */
+.f-code-chip {
+  cursor: default;
+  transition: background-color var(--dur-hover) ease;
+}
+
+.f-code-chip:hover {
+  background: rgb(0 0 0 / 10%);
+}
+
+.f-code-chip:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 1px;
+}
+
+/* ---------- The picture, large (Lightbox.tsx) ----------
+   His modal: the window dimmed under his scrim, and a sheet (the menus' tray and edge, the
+   modal's shadow) with the picture on its white card, on the checks his Files tool shows a
+   picture on, so a transparent one reads as such. The tray under it: the picture's name,
+   its size in steps, Download. No title bar and no cross: the scrim or Escape closes it. */
+.yl-dd.f-code-lb {
+  z-index: 80;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  min-width: 360px;
+  max-width: calc(100vw - 96px);
+  box-shadow:
+    var(--yl-menu-shadow),
+    0 24px 56px -20px rgb(0 0 0 / 20%);
+  user-select: auto;
+}
+
+/* His entrance and exit, from the middle of the window where the sheet stands. */
+.yl-dd.f-code-lb {
+  animation-name: f-code-lb-in;
+}
+
+.yl-dd.f-code-lb[data-closing] {
+  animation-name: f-code-lb-out;
+}
+
+@keyframes f-code-lb-in {
+  from {
+    opacity: 0;
+    translate: -50% calc(-50% - 4px);
+  }
+}
+
+@keyframes f-code-lb-out {
+  to {
+    opacity: 0;
+    translate: -50% calc(-50% - 4px);
+  }
+}
+
+.f-code-lb__card {
+  padding: 4px;
+}
+
+.f-code-lb__view {
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  border-radius: calc(var(--yl-r-panel) - 4px);
+  corner-shape: squircle;
+  background: repeating-conic-gradient(var(--yl-menu-hover) 0 25%, #fff 0 50%) 0 0 / 16px 16px;
+  scrollbar-width: thin;
+}
+
+.f-code-lb__view img {
+  display: block;
+  max-width: none;
+  animation: yl-pop-soft 420ms var(--nd-glide) backwards;
+}
+
+/* While the picture comes, or if it doesn't. */
+.f-code-lb__wait {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 40px 48px;
+  color: var(--nd-text-2);
+  font: 400 13px / 18px var(--font-ui);
+}
+
+.f-code-lb__foot {
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 4px 4px 14px;
+}
+
+.f-code-lb__name {
+  overflow: hidden;
+  margin-right: auto;
+  color: var(--nd-text-2);
+  font: 400 13px / 16px var(--font-ui);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.f-code-lb__zoom {
+  min-width: 40px;
+  color: var(--nd-text-2);
+  font: 500 12px / 1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.f-code-lb__step {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  padding: 0;
+}
+
+.f-code-lb__step:disabled {
+  opacity: 0.35;
+}

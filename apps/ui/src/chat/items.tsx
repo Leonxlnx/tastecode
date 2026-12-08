@@ -50,6 +50,7 @@ import { CheckIcon, ChevronIcon, CloseIcon } from '../pages/NavIcons'
 import { reducedMotion } from '../pages/motion'
 import { baseName, dirName } from '../paths'
 import { Tip } from '../Tip'
+import { PictureChip } from './Lightbox'
 import {
   answerAsk,
   arrivesQuietly,
@@ -793,12 +794,15 @@ function EditMessage({
  * kept, so it couldn't be sent again); Fork from here (`canFork`).
  */
 export function UserMessage({
+  chat,
   item,
   canEdit,
   canFork,
   onEdit,
   onFork,
 }: {
+  /** The chat it's in: its pictures are read from there (Lightbox.tsx). */
+  chat?: string
   item: Of<'user'>
   canEdit: boolean
   canFork: boolean
@@ -900,10 +904,7 @@ export function UserMessage({
             'text' in part ? (
               <span key={i}>{part.text}</span>
             ) : 'image' in part ? (
-              <span key={i} className="yl-msg__chip" title={part.image}>
-                {part.thumb && <img src={part.thumb} alt="" />}
-                Image {++images}
-              </span>
+              <PictureChip key={i} chat={chat} picture={part} n={++images} />
             ) : (
               <span key={i} className="yl-msg__chip" title={part.file}>
                 <FileIcon size={13} />
