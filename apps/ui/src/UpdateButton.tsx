@@ -121,7 +121,8 @@ export function UpdateButton() {
         )}
         {percent !== null && <span className="f-shell-update__count">{percent}</span>}
         {waiting && <span className="f-shell-update__count">{running}</span>}
-        <Tip label={tip} />
+        {/* Not over its own menu. */}
+        {!(menu.open && asking) && <Tip label={tip} />}
       </button>
       <ChoiceMenu
         open={menu.open && asking}
