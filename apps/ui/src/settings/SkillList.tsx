@@ -158,10 +158,8 @@ function Install({ state, onDone }: { state: AgentSkillsState; onDone: (text: st
           else setTyping(!typing)
         }}
       >
-        <span
-          className="yl-set__icon yl-set__plus"
-          data-open={(!state.picker && typing) || undefined}
-        >
+        {/* A folder, not a plus: it stays still while the form is open (only his + turns). */}
+        <span className="yl-set__icon">
           {busy && state.picker ? <RunningIcon kind="chase" /> : <FolderPlusIcon />}
         </span>
         {busy && state.picker ? 'Installing…' : 'Install from a folder…'}
