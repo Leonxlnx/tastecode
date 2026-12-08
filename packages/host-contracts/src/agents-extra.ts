@@ -3,6 +3,7 @@
  * agents (TasteCode's server through the window's engine). Every field is optional: absent,
  * the window behaves as it did with the host that knew only Claude Code and Codex.
  */
+import type { AgentModelSetup } from './agentset-extra'
 import type { ChatMode } from './index'
 
 /** One of an agent's models, as the agent itself reports it. */
@@ -26,7 +27,7 @@ export type AgentModel = {
   released?: string
   /** Still listed but superseded or retiring. */
   deprecated?: boolean
-}
+} & AgentModelSetup
 
 /** What an agent can do. Absent, or an absent flag: as the two-agent host did (available). */
 export type AgentCan = {

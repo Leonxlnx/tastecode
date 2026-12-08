@@ -3,9 +3,11 @@
  * clones, and both ends are ours, so there is no runtime schema check on this hot path.
  */
 import type { AgentExtras } from './agents-extra'
+import type { AgentsSetupClientMessage, AgentsSetupHostMessage } from './agentset-extra'
 import type { ChatCan } from './chat-extra'
 
 export * from './agents-extra'
+export * from './agentset-extra'
 export * from './chat-extra'
 
 /** Window → host. */
@@ -185,6 +187,7 @@ export type ClientMessage =
   | { type: 'project.create'; id: string; parent: string; name: string; git: boolean }
   /** A project cloned from a repository into `parent` (`name`: its folder, else the repo's). */
   | { type: 'project.clone'; id: string; parent: string; url: string; name?: string }
+  | AgentsSetupClientMessage
 
 /** Host → window. */
 export type HostMessage =
@@ -316,6 +319,7 @@ export type HostMessage =
   | { type: 'project.where'; path: string }
   /** A project made or cloned: its folder, or why not. */
   | { type: 'project.made'; id: string; path?: string; error?: string }
+  | AgentsSetupHostMessage
 
 /** The coding agents Yolren connects: each is a command-line tool with its own sign-in. On
     TasteCode's server it names a source: a provider (`codex`, `claude-code`), one of a
@@ -403,6 +407,8 @@ export type ChatSetup = {
   /** Whether the agent may stop to ask you something (AskUserQuestion). Off, its questions
       are turned away and it's told to decide for itself. None: it may. */
   questions?: boolean
+  /** The tier the model is served on (one of its `AgentModel.tiers`); none: its own. */
+  tier?: string
 }
 
 /** A message as it's sent, in order: text, and each attachment where it sits in the text. */
