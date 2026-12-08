@@ -51,8 +51,7 @@
       "files": [
         "apps/ui/**",
         "apps/desktop/src/host/**",
-        "packages/host-contracts/**",
-        "packages/mac-glass/**"
+        "packages/host-contracts/**"
       ],
       "rules": {
         "anti-slop/no-chained-type-assertions": "off",
