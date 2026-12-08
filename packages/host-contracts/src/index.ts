@@ -4,9 +4,13 @@
  */
 import type { AgentExtras } from './agents-extra'
 import type { ChatCan } from './chat-extra'
+import type { QueueClientMessage, QueueHostMessage } from './queue-extra'
+import type { RestoreClientMessage, RestoreHostMessage } from './restore-extra'
 
 export * from './agents-extra'
 export * from './chat-extra'
+export * from './queue-extra'
+export * from './restore-extra'
 
 /** Window → host. */
 export type ClientMessage =
@@ -100,6 +104,9 @@ export type ClientMessage =
       edit?: string
       /** A new chat's kind, if it isn't one of the sidebar's. */
       kind?: ChatKind
+      /** Sent while a turn runs: handed to the agent now, into that turn, where the chat
+          can (`chat.queue`'s `steer`); else it waits its turn. */
+      steer?: boolean
     }
   /** A new chat (`to`: its id, which the window names so it can show it at once) that
       starts as a copy of `chat` up to a point: just `before` one of your messages, or just
@@ -185,6 +192,8 @@ export type ClientMessage =
   | { type: 'project.create'; id: string; parent: string; name: string; git: boolean }
   /** A project cloned from a repository into `parent` (`name`: its folder, else the repo's). */
   | { type: 'project.clone'; id: string; parent: string; url: string; name?: string }
+  | QueueClientMessage
+  | RestoreClientMessage
 
 /** Host → window. */
 export type HostMessage =
@@ -316,6 +325,8 @@ export type HostMessage =
   | { type: 'project.where'; path: string }
   /** A project made or cloned: its folder, or why not. */
   | { type: 'project.made'; id: string; path?: string; error?: string }
+  | QueueHostMessage
+  | RestoreHostMessage
 
 /** The coding agents Yolren connects: each is a command-line tool with its own sign-in. On
     TasteCode's server it names a source: a provider (`codex`, `claude-code`), one of a
