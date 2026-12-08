@@ -126,6 +126,14 @@
   color: var(--nd-text-2);
 }
 
-.f-git-detail [data-none] {
+.f-git-detail-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-git-detail-value[data-none] {
   color: var(--nd-text-3);
 }

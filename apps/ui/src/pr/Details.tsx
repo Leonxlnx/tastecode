@@ -155,7 +155,7 @@ export function PrDetailsSection({
               onClick={(e) => openMenu(row.id, e.detail === 0)}
             >
               <span className="f-git-detail-label">{row.label}</span>
-              <span className="yl-prd__itemname" data-none={value ? undefined : ''}>
+              <span className="f-git-detail-value" data-none={value ? undefined : ''}>
                 {value || 'None'}
               </span>
               {busy === row.id ? (
