@@ -74,7 +74,12 @@ const subscribe = (listener: () => void) => {
  */
 export function useCheckpoints(chat: string, working: boolean, first: string | undefined) {
   useEffect(() => {
-    if (host.engine && !working) host.send({ type: 'chat.checkpoints', chat })
+    // A card left open as the agent starts goes: what it said may not hold after the turn.
+    if (working) {
+      if (points.get(chat)?.asking) change(chat, { asking: undefined })
+      return
+    }
+    if (host.engine) host.send({ type: 'chat.checkpoints', chat })
   }, [chat, working, first])
   return useSyncExternalStore(subscribe, () => points.get(chat) ?? NONE)
 }

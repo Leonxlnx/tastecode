@@ -303,7 +303,7 @@ export function createChatService(deps: {
   /* ---------- Waiting messages, and going back (queue.ts, checkpoints.ts) ---------- */
 
   const chatOf = (ui: string) => chats.get(ui)
-  const waits = createQueue({ request, emit, chatOf, flush, note, why })
+  const waitList = createQueue({ request, emit, chatOf, flush, note, why })
   const points = createCheckpoints({
     request,
     emit,
@@ -347,7 +347,7 @@ export function createChatService(deps: {
   connection.on('thread.queue', ({ threadId, items, canSteer }) => {
     const chat = threads.get(threadId)
     if (chat && !chat.loading) queued(chat, items)
-    if (chat) waits.tell(chat, items, canSteer)
+    if (chat) waitList.tell(chat, items, canSteer)
   })
 
   connection.on('thread.settings', ({ threadId, settings }) => {
@@ -477,7 +477,7 @@ export function createChatService(deps: {
       confirm(chat, queue?.items.map((item) => item.id) ?? [])
       chat.loading = false
       sendHistory(chat)
-      if (queue) waits.tell(chat, queue.items, queue.canSteer)
+      if (queue) waitList.tell(chat, queue.items, queue.canSteer)
     } catch (error) {
       chat.loading = false
       chat.buffer = []
@@ -522,7 +522,7 @@ export function createChatService(deps: {
       if (queue) queued(chat, queue.items)
       confirm(chat, queue?.items.map((item) => item.id) ?? [])
       flush(chat)
-      if (queue) waits.tell(chat, queue.items, queue.canSteer)
+      if (queue) waitList.tell(chat, queue.items, queue.canSteer)
     } catch {
       // Still no connection: the next one tries again.
       chat.loading = false
@@ -749,8 +749,8 @@ export function createChatService(deps: {
       chat.mirror.setQueued(id, result.queued)
       // Sent to steer: it waits only until the agent is handed it (where it can be; else it
       // waits its turn, as the classic client's).
-      if (steer && result.queued && waits.canSteer(chat))
-        await waits.steer(chat, result.queuedTurn.id)
+      if (steer && result.queued && waitList.canSteer(chat))
+        await waitList.steer(chat, result.queuedTurn.id)
       if (chat.stop) {
         chat.stop = false
         await request('thread.interrupt', { threadId }).catch(() => undefined)
@@ -1122,7 +1122,7 @@ export function createChatService(deps: {
       case 'chat.unqueue':
       case 'chat.moveQueued':
       case 'chat.steer':
-        return waits.handle(message)
+        return waitList.handle(message)
       case 'chat.checkpoints':
       case 'chat.changedSince':
       case 'chat.restore':
