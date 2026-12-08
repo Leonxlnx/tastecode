@@ -8,11 +8,9 @@
  */
 import { useEffect, useState } from 'react'
 import { RunningIcon } from '../../icons'
+import { PRODUCT_NAME as PRODUCT } from '../../product'
 import { doneNotice, useEngineState, useNotice } from './store'
 import '../../styles/features/sidebar.css'
-
-/** The product's name, until the brand constant lands. */
-const PRODUCT = 'TasteCode'
 
 /** A reconnect this quick says nothing (the classic client's 1.2s). */
 const QUIET_MS = 1200
