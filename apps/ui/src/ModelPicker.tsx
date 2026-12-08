@@ -299,10 +299,10 @@ export function ModelPicker({
   // The last drag, so the field keeps its words while it folds away.
   const [lastDrag, setLastDrag] = useState<Drag | null>(null)
 
-  // Only the models of the agents you're signed in to (models.ts: usable), once the first
-  // full roster is in.
+  // Only the models of the agents you're signed in to (models.ts: usable); before the first
+  // full roster is in, those already known to be ready, filling in as they answer.
   const { agents, known, complete } = useAgents()
-  const providers = usable(agents, known && complete)
+  const providers = usable(agents, known, complete)
   const models: Entry[] = providers.flatMap((provider) =>
     provider.models.map((model) => ({ ...model, provider })),
   )

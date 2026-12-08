@@ -50,17 +50,58 @@ const lastUsed = (key: string) =>
   localStorage.setItem('yolren.models.recent', JSON.stringify([key]))
 
 describe('the chat box before the first full roster', () => {
-  it('sends nothing and picks no model, even with models listed', () => {
+  it('sends nothing and picks no model while no sign-in has answered, even with models listed', () => {
+    // Sign-ins not answered yet: every agent's state is still unknown.
+    roster.agents = roster.agents.map((one) => ({ ...one, accounts: [account(null)] }))
     lastUsed('codex:gpt-a')
     expect(startModel()).toBe('')
     expect(runs('codex:gpt-a')).toBeNull()
     expect(runs('')).toBeNull()
     // The chip's look while nothing is known: no name, no agent (so no "not signed in" note).
     expect(modelById('codex:gpt-a')).toMatchObject({ name: '', provider: { id: '' } })
-    expect(usable(roster.agents, roster.known && roster.complete)).toEqual([])
+    expect(usable(roster.agents, roster.known, roster.complete)).toEqual([])
+  })
+
+  it('starts at once on the model used last when its agent has answered signed in and lists it', () => {
+    // Claude Code's sign-in hasn't answered; Codex's has: used last, Codex's GPT-B.
+    roster.agents = roster.agents.map((one) =>
+      one.id === 'claude-code' ? { ...one, accounts: [account(null)] } : one,
+    )
+    lastUsed('codex:gpt-b')
+    expect(startModel()).toBe('codex:gpt-b')
+    expect(runs('codex:gpt-b')).toEqual({ agent: 'codex', model: 'gpt-b' })
+    expect(modelById('codex:gpt-b')).toMatchObject({ name: 'GPT-B', provider: { id: 'codex' } })
+    // The picker fills in with the agents already known to be ready, and only those.
+    expect(usable(roster.agents, roster.known, roster.complete).map((one) => one.id)).toEqual([
+      'codex',
+    ])
+    // One whose sign-in hasn't answered can't be sent to yet.
+    expect(runs('claude-code:opus')).toBeNull()
+  })
+
+  it('still waits when the agent used last is signed out, gone, or doesn’t list that model', () => {
+    // Codex is ready, but it wasn't used last: the box doesn't start on it before the roster.
+    for (const key of ['opencode:big-pickle', 'cursor:composer', 'codex:retired']) {
+      lastUsed(key)
+      expect(startModel()).toBe('')
+      expect(runs(key)).toBeNull()
+    }
+    // Nothing used yet: waits for the roster too.
+    localStorage.clear()
+    expect(startModel()).toBe('')
+  })
+
+  it('still waits when the agent used last hasn’t answered its sign-in', () => {
+    roster.agents = roster.agents.map((one) =>
+      one.id === 'claude-code' ? { ...one, accounts: [account(null)] } : one,
+    )
+    lastUsed('claude-code:opus')
+    expect(startModel()).toBe('')
+    expect(runs('claude-code:opus')).toBeNull()
   })
 
   it('sends once it is in', () => {
+    roster.agents = roster.agents.map((one) => ({ ...one, accounts: [account(null)] }))
     roster.complete = true
     expect(runs('codex:gpt-a')).toEqual({ agent: 'codex', model: 'gpt-a' })
     expect(modelById('codex:gpt-a')).toMatchObject({ name: 'GPT-A', provider: { id: 'codex' } })
