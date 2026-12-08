@@ -47,3 +47,111 @@
   height: 28px;
   color: var(--nd-text);
 }
+
+/* ---------- Devices (panel/Devices.tsx) ----------
+   The Simulator tool off macOS: the server's simulators and emulators as a list on the
+   white card, built like Background tasks: two-line rows (the name, then its system and
+   state in the muted tone), the icon column at 10px, Start or Shut down as a quiet text
+   button at the row's end. The device the agent opened sits first on the hover grey, with
+   a small tag. A note under the list says what can't run here (iOS off a Mac). */
+.f-browser-devices {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 8px 16px;
+}
+
+.f-browser-device__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 7px 6px 7px 10px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+}
+
+.f-browser-device[data-on] > .f-browser-device__row {
+  background: var(--yl-menu-hover);
+}
+
+.f-browser-device__icon {
+  color: var(--nd-text-2);
+}
+
+.f-browser-device:not([data-running]) .f-browser-device__icon {
+  color: var(--nd-text-3);
+}
+
+.f-browser-device__icon .yl-run {
+  width: 14px;
+  height: 14px;
+}
+
+.f-browser-device__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.f-browser-device__name {
+  overflow: hidden;
+  color: var(--nd-text);
+  font: 500 13px / 16px var(--font-ui);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.f-browser-device__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--nd-text-3);
+  font: 400 12px / 15px var(--font-ui);
+  white-space: nowrap;
+}
+
+.f-browser-device__agent {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgb(0 0 0 / 5%);
+  color: var(--nd-text-2);
+  font: 500 11px / 14px var(--font-ui);
+}
+
+.f-browser-device__go {
+  flex: none;
+  color: var(--nd-text);
+}
+
+.f-browser-device__go:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.f-browser-devices__note {
+  margin: 14px 10px 0;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  text-wrap: pretty;
+}
+
+.f-browser-devices__error {
+  margin: 2px 10px 6px 36px;
+  color: #c4372b;
+  font: 400 12px / 16px var(--font-ui);
+}
+
+/* Check again: the arrow turns while the server looks. */
+.f-browser-spin {
+  display: grid;
+}
+
+.f-browser-spin[data-spinning] svg {
+  animation: yl-prs-spin 800ms linear infinite;
+}
