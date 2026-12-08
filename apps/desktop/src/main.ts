@@ -728,54 +728,54 @@ function createWindow(): void {
           webPreferences: luneriWebPreferences(),
         }
       : {
-    icon: productIconPath,
-    title: nativeAppName,
-    ...restoredWindowState.bounds,
-    ...(restoredWindowState.fullScreen ? { fullscreen: true } : {}),
-    minWidth: minimumMainWindowSize.width,
-    minHeight: minimumMainWindowSize.height,
-    focusable: true,
-    movable: true,
-    skipTaskbar: false,
-    // Opaque unless the page shows what is behind the window: Electron makes
-    // this the page's base colour too, and an opaque one hides the material.
-    backgroundColor: initialBackground,
-    // Real glass: the OS draws its blur material behind the window (macOS
-    // under-window vibrancy, Windows 11 acrylic) and shows it wherever the
-    // page and the window colour above are transparent. CSS backdrop-filter
-    // cannot do this — inside the page there is nothing behind it to blur.
-    // Never a transparent window (Electron's `transparent` option); see
-    // windowBackdropOptions.
-    ...windowBackdropOptions(process.platform, materialSupport),
-    // Draw our own top bar, but keep native window controls on Windows.
-    titleBarStyle: 'hidden',
-    // Height and colour must match --titlebar-h and --titlebar-bg in the renderer's
-    // tokens. Windows sizes the caption buttons from this number, so if the two
-    // drift the buttons stand taller than the bar they sit in — which is
-    // invisible until someone screenshots it.
-    titleBarOverlay: initialTheme.titleBarOverlay,
-    show: false,
-    webPreferences: {
-      // Hardened from the first commit, not "later". The renderer gets no
-      // general native access; its small preload bridge exposes only native
-      // UI and tightly validated clipboard operations.
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      webSecurity: true,
-      webviewTag: true,
-      // Defaults to on, which loads Chromium's spellcheck service and
-      // downloads Hunspell dictionaries at first run — the only network
-      // traffic the app would ever do outside the renderer's own CSP.
-      spellcheck: false,
-      preload: path.join(here, 'preload.cjs'),
-      // The edition startOwnedServer hands this build's server, so setup's
-      // placeholder has the shape of the server's provider list from the start.
-      ...(app.isPackaged && !devServer
-        ? { additionalArguments: [editionArgument(readPackagedEdition())] }
-        : {}),
-    },
-  },
+          icon: productIconPath,
+          title: nativeAppName,
+          ...restoredWindowState.bounds,
+          ...(restoredWindowState.fullScreen ? { fullscreen: true } : {}),
+          minWidth: minimumMainWindowSize.width,
+          minHeight: minimumMainWindowSize.height,
+          focusable: true,
+          movable: true,
+          skipTaskbar: false,
+          // Opaque unless the page shows what is behind the window: Electron makes
+          // this the page's base colour too, and an opaque one hides the material.
+          backgroundColor: initialBackground,
+          // Real glass: the OS draws its blur material behind the window (macOS
+          // under-window vibrancy, Windows 11 acrylic) and shows it wherever the
+          // page and the window colour above are transparent. CSS backdrop-filter
+          // cannot do this — inside the page there is nothing behind it to blur.
+          // Never a transparent window (Electron's `transparent` option); see
+          // windowBackdropOptions.
+          ...windowBackdropOptions(process.platform, materialSupport),
+          // Draw our own top bar, but keep native window controls on Windows.
+          titleBarStyle: 'hidden',
+          // Height and colour must match --titlebar-h and --titlebar-bg in the renderer's
+          // tokens. Windows sizes the caption buttons from this number, so if the two
+          // drift the buttons stand taller than the bar they sit in — which is
+          // invisible until someone screenshots it.
+          titleBarOverlay: initialTheme.titleBarOverlay,
+          show: false,
+          webPreferences: {
+            // Hardened from the first commit, not "later". The renderer gets no
+            // general native access; its small preload bridge exposes only native
+            // UI and tightly validated clipboard operations.
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+            webSecurity: true,
+            webviewTag: true,
+            // Defaults to on, which loads Chromium's spellcheck service and
+            // downloads Hunspell dictionaries at first run — the only network
+            // traffic the app would ever do outside the renderer's own CSP.
+            spellcheck: false,
+            preload: path.join(here, 'preload.cjs'),
+            // The edition startOwnedServer hands this build's server, so setup's
+            // placeholder has the shape of the server's provider list from the start.
+            ...(app.isPackaged && !devServer
+              ? { additionalArguments: [editionArgument(readPackagedEdition())] }
+              : {}),
+          },
+        },
   )
   mainWindow = window
   if (!luneri) overlayWindows.add(window)
@@ -922,13 +922,14 @@ function createWindow(): void {
   }
 
   // The designer's page owns its zoom keys (its zoom pill shows the level).
-  if (!luneri) window.webContents.on('before-input-event', (event, input) => {
-    if (input.type !== 'keyDown') return
-    const action = zoomShortcut(input)
-    if (!action) return
-    event.preventDefault()
-    applyZoom(window, action)
-  })
+  if (!luneri)
+    window.webContents.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown') return
+      const action = zoomShortcut(input)
+      if (!action) return
+      event.preventDefault()
+      applyZoom(window, action)
+    })
 
   // If the user closes the last real window while a hidden capture is in
   // flight, the app must still quit/reset — transient windows don't get a vote.
@@ -1058,7 +1059,9 @@ function startLuneriHost(): void {
     launch: launchLuneriHost,
     createChannel: () => new MessageChannelMain(),
     killTree: (pid) =>
-      killTree(hostProcesses.get(pid) ?? { pid, exitCode: null, signalCode: null, kill: () => true }),
+      killTree(
+        hostProcesses.get(pid) ?? { pid, exitCode: null, signalCode: null, kill: () => true },
+      ),
     onLog: (line) => console.warn('[host]', line),
     onGaveUp: () => void diagnostics?.record('host', 'The host process keeps exiting'),
   })

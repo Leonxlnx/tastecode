@@ -310,7 +310,15 @@ describe('quit with the interface host running', () => {
     let finish!: () => void
     const stopped = new Promise<void>((resolve) => (finish = resolve))
     const host = { running: true, stop: vi.fn(() => stopped) }
-    const { app, events, context } = fixture(() => {}, 'idle', undefined, 0, undefined, 'win32', host)
+    const { app, events, context } = fixture(
+      () => {},
+      'idle',
+      undefined,
+      0,
+      undefined,
+      'win32',
+      host,
+    )
     app.quit()
     expect(events[0]!.preventDefault).toHaveBeenCalledOnce()
     await flush()

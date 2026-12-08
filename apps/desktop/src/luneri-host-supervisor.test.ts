@@ -180,7 +180,10 @@ describe('LuneriHost stop', () => {
     const { supervisor, hosts, killTree } = setup()
     supervisor.connect(new FakePage(1))
     await supervisor.stop()
-    expect(hosts[0]!.messages.at(-1)).toEqual({ message: { type: 'shutdown' }, transfer: undefined })
+    expect(hosts[0]!.messages.at(-1)).toEqual({
+      message: { type: 'shutdown' },
+      transfer: undefined,
+    })
     expect(hosts[0]!.killed).toBe(false)
     expect(killTree).not.toHaveBeenCalled()
   })

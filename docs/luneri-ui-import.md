@@ -33,7 +33,6 @@ New files next to his: `apps/ui/CLAUDE.md`, `apps/desktop/tsconfig.host.json` (t
 `packages/mac-glass` (his macOS Liquid Glass addon) is not imported: his own switches leave it
 off, and on Windows `@electron/rebuild` failed compiling it against AppKit.
 
-
 His root `package.json`, `README.md`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`,
 `.prettierrc.json`, `.prettierignore`, `.oxlintrc.json`, `.npmrc`, `.gitignore`,
 `.gitattributes`, `tools/dev.js`, `apps/desktop/src/main`, `apps/desktop/src/preload`,

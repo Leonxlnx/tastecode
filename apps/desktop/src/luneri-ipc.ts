@@ -1,5 +1,11 @@
 import path from 'node:path'
-import type { BrowserWindow, IpcMain, IpcMainEvent, IpcMainInvokeEvent, WebContents } from 'electron'
+import type {
+  BrowserWindow,
+  IpcMain,
+  IpcMainEvent,
+  IpcMainInvokeEvent,
+  WebContents,
+} from 'electron'
 import { LUNERI_CHANNELS as C } from './luneri-channels.js'
 
 /**
@@ -60,10 +66,7 @@ export function trashablePath(
 }
 
 /** A path the page may show in the file manager: absolute, normalised. */
-export function revealablePagePath(
-  value: unknown,
-  pathApi: PathApi = path,
-): string | undefined {
+export function revealablePagePath(value: unknown, pathApi: PathApi = path): string | undefined {
   if (typeof value !== 'string' || value.includes('\0') || !pathApi.isAbsolute(value))
     return undefined
   return pathApi.normalize(value)
