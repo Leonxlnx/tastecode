@@ -26,10 +26,12 @@ import { createEmitter } from './core/emitter'
 import { lazyTransport } from './core/lazy-transport'
 import { createProjectsStore } from './core/projects'
 import { createRosterStore } from './core/roster'
+import { createUsageService, type UsageClientMessage } from './usage/service'
 import type { AgentsClientMessage, ChatClientMessage, Emit, Kept, RosterStore } from './core/types'
 
 export interface Engine {
-  /** Whether a message is one of the engine's: its type starts with `chat.` or `agents.`. */
+  /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`
+      or `usage.`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -62,6 +64,8 @@ const isChat = (message: ClientMessage): message is ChatClientMessage =>
   message.type.startsWith('chat.')
 const isAgents = (message: ClientMessage): message is AgentsClientMessage =>
   message.type.startsWith('agents.')
+const isUsage = (message: ClientMessage): message is UsageClientMessage =>
+  message.type.startsWith('usage.')
 
 /** What's kept between runs when the page has no storage (a test): for this run only. */
 function memory(): Kept {
@@ -113,6 +117,7 @@ export function startEngine(
     kept: options.kept ?? pageStorage(),
   })
   const agents = createAgentsService({ connection, roster, emit })
+  const usage = createUsageService({ connection, roster, emit })
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
   connection.connect()
@@ -128,10 +133,11 @@ export function startEngine(
   }
 
   return {
-    handles: (message) => isChat(message) || isAgents(message),
+    handles: (message) => isChat(message) || isAgents(message) || isUsage(message),
     send(message) {
       if (isChat(message)) chat.handle(message)
       else if (isAgents(message)) agents.handle(message)
+      else if (isUsage(message)) usage.handle(message)
     },
     on,
   }
