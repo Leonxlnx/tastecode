@@ -51,6 +51,7 @@ import { reducedMotion } from '../pages/motion'
 import { baseName, dirName } from '../paths'
 import { Tip } from '../Tip'
 import { PictureChip } from './Lightbox'
+import { refill } from './refill'
 import {
   answerAsk,
   arrivesQuietly,
@@ -791,7 +792,8 @@ function EditMessage({
  * A message of yours: a grey bubble on the right, its attachments as chips. Beside it,
  * under the pointer (or the keys), its controls: Copy; Edit, where the chat can go back
  * to before it (`canEdit`), for a message that's only text (an attachment itself isn't
- * kept, so it couldn't be sent again); Fork from here (`canFork`).
+ * kept, so it couldn't be sent again); Fork from here (`canFork`). Where the chat can't go
+ * back, Edit puts the message in the chat box as a new one instead (refill.ts).
  */
 export function UserMessage({
   chat,
@@ -887,8 +889,12 @@ export function UserMessage({
         {!item.queued && (
           <div className="yl-msg__acts">
             <CopyAct text={() => wordsOf(item)} hints={near} />
-            {canEdit && plain && (
-              <Act label="Edit" hints={near} onClick={edit}>
+            {plain && (
+              <Act
+                label={canEdit ? 'Edit' : 'Edit as new message'}
+                hints={near}
+                onClick={canEdit ? edit : () => refill(bubble.current, wordsOf(item))}
+              >
                 <PencilIcon size={14} />
               </Act>
             )}
