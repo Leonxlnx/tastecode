@@ -17,7 +17,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 /** The interface the desktop opens: the designer's, served by Vite from apps/ui. */
 const RENDERER = { dir: 'apps/ui', port: 5184 }
 const VITE_URL = `http://127.0.0.1:${RENDERER.port}`
-const DEV_PORTS = new Set([4311, 5183, 5184])
+const DEV_PORTS = new Set([4311, 5184])
 const isWin = process.platform === 'win32'
 const children = []
 const execFileAsync = promisify(execFile)
