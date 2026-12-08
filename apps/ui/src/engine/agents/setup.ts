@@ -158,7 +158,7 @@ export function createSetupService(deps: {
   const runs = new Map<string, { kind: AgentRun['kind']; key: string }>()
   /** The last `agents.state` the agents service sent, to send again when hidden models
       change. */
-  let lastAgents: Agent[] | undefined
+  let lastState: Extract<HostMessage, { type: 'agents.state' }> | undefined
   let tell: Emit | undefined
 
   let queued = false
@@ -285,7 +285,7 @@ export function createSetupService(deps: {
     const next = new Set(keys)
     if (next.size === hidden.size && [...next].every((key) => hidden.has(key))) return
     hidden = next
-    if (tell && lastAgents) tell({ type: 'agents.state', agents: dress(lastAgents) })
+    if (tell && lastState) tell({ ...lastState, agents: dress(lastState.agents) })
   }
 
   /** Ended runs: an install that ended well goes once the agent shows as installed; an
@@ -529,8 +529,8 @@ export function createSetupService(deps: {
     tell = inner
     return (outgoing: HostMessage) => {
       if (outgoing.type !== 'agents.state') return inner(outgoing)
-      lastAgents = outgoing.agents
-      inner({ type: 'agents.state', agents: dress(outgoing.agents) })
+      lastState = outgoing
+      inner({ ...outgoing, agents: dress(outgoing.agents) })
     }
   }
 
