@@ -975,6 +975,12 @@ describe('what else the window asks', () => {
     await wait()
     expect(asked('thread.delete')).toEqual([{ threadId: 'th-1' }])
     expect(asked('thread.discardWorktree')).toEqual([])
+    // The one the server didn't let go is listed again.
+    const ids = of('chat.list')
+      .at(-1)
+      ?.chats.map((chat) => chat.id)
+    expect(ids).toContain('th-2')
+    expect(ids).not.toContain('th-1')
   })
 
   it('searches every chat, three hits a chat', async () => {

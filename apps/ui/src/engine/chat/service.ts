@@ -998,7 +998,9 @@ export function createChatService(deps: {
       await request('thread.delete', { threadId })
       local.forget(threadId)
     } catch {
-      // Not deleted: the server's list brings it back.
+      // Not deleted: it comes back. (Left out as gone, it stayed out for good: the server's
+      // list still has it, so nothing ever let it back in.)
+      projects.remove(threadId, true)
     }
     void projects.refresh()
   }
