@@ -2,7 +2,7 @@ import type { AgentMcpState, HostMessage } from '@yolren/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 // The classic client's fake transport: it checks every answer and push against the real
 // protocol, so what these tests feed the engine is what the server could send.
-import { TestTransport, type TestRequestResolver } from '../../../../web/src/test-transport.js'
+import { TestTransport, type TestRequestResolver } from '../lib/test-transport.js'
 import { createConnection } from '../core/connection'
 import type { McpCapabilities, McpServer } from '../core/dev-mcp'
 import type { RosterStore, Source } from '../core/types'
