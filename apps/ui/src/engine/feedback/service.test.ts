@@ -111,12 +111,12 @@ describe('the feedback half of the engine', () => {
       }
       throw new Error(`unexpected ${method}`)
     })
-    t.feedback.handle({ type: 'feedback.preview', id: 4, draft: DRAFT })
+    t.feedback.handle({ type: 'feedback.preview', id: 'preview-4', draft: DRAFT })
     await settle()
     expect(t.of('feedback.previewed')).toEqual([
       {
         type: 'feedback.previewed',
-        id: 4,
+        id: 'preview-4',
         payload: '{\n  "message": "The diff in ~/[path] jumps."\n}',
         redactions: 1,
       },

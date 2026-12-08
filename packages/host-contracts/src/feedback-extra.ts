@@ -71,7 +71,7 @@ export type FeedbackClientMessage =
   | { type: 'feedback.check' }
   /** The exact text a draft would send, with paths and secrets taken out: answered with
       `feedback.previewed` under the same `id`. */
-  | { type: 'feedback.preview'; id: number; draft: FeedbackDraft }
+  | { type: 'feedback.preview'; id: string; draft: FeedbackDraft }
   /** Send a draft. `id` is a new UUID per draft; sending the same draft again (a lost answer)
       keeps it, and the server sends it once. Answered with `feedback.sent`. */
   | { type: 'feedback.send'; id: string; draft: FeedbackDraft }
@@ -83,7 +83,7 @@ export type FeedbackHostMessage =
       secrets were taken out. */
   | {
       type: 'feedback.previewed'
-      id: number
+      id: string
       payload?: string
       redactions?: number
       error?: string

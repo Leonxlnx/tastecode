@@ -37,7 +37,7 @@ let request: FeedbackRequest | undefined
 let opened = 0
 let snapshot = { status, request }
 const listeners = new Set<() => void>()
-const previews = new Map<number, (answer: Previewed) => void>()
+const previews = new Map<string, (answer: Previewed) => void>()
 const sends = new Map<string, (answer: Sent) => void>()
 let nextPreview = 0
 
@@ -98,7 +98,7 @@ export function closeFeedback() {
 
 /** The exact text a draft would send, paths and secrets taken out, or why there's none. */
 export function previewFeedback(draft: FeedbackDraft): Promise<Previewed> {
-  const id = ++nextPreview
+  const id = `preview-${++nextPreview}`
   return new Promise((resolve) => {
     previews.set(id, resolve)
     host.send({ type: 'feedback.preview', id, draft })
