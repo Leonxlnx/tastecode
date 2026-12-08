@@ -37,6 +37,7 @@ import type {
 import type { ShownPart } from './items'
 import { createLocal } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
+import { createQueue } from './queue'
 import { atRest, summaryOf, track, type Live } from './summary'
 import {
   FILE_NOT_ATTACHED,
@@ -298,6 +299,11 @@ export function createChatService(deps: {
     schedule(chat)
   }
 
+  /* ---------- Waiting messages (queue.ts) ---------- */
+
+  const chatOf = (ui: string) => chats.get(ui)
+  const waits = createQueue({ request, emit, chatOf, flush, note, why })
+
   /* ---------- Events ---------- */
 
   connection.on('thread.event', ({ threadId, event, seq }) => {
@@ -328,9 +334,10 @@ export function createChatService(deps: {
     }
   })
 
-  connection.on('thread.queue', ({ threadId, items }) => {
+  connection.on('thread.queue', ({ threadId, items, canSteer }) => {
     const chat = threads.get(threadId)
     if (chat && !chat.loading) queued(chat, items)
+    if (chat) waits.tell(chat, items, canSteer)
   })
 
   connection.on('thread.settings', ({ threadId, settings }) => {
@@ -460,6 +467,7 @@ export function createChatService(deps: {
       confirm(chat, queue?.items.map((item) => item.id) ?? [])
       chat.loading = false
       sendHistory(chat)
+      if (queue) waits.tell(chat, queue.items, queue.canSteer)
     } catch (error) {
       chat.loading = false
       chat.buffer = []
@@ -504,6 +512,7 @@ export function createChatService(deps: {
       if (queue) queued(chat, queue.items)
       confirm(chat, queue?.items.map((item) => item.id) ?? [])
       flush(chat)
+      if (queue) waits.tell(chat, queue.items, queue.canSteer)
     } catch {
       // Still no connection: the next one tries again.
       chat.loading = false
@@ -705,7 +714,13 @@ export function createChatService(deps: {
     void projects.refresh()
   }
 
-  async function deliver(chat: Open, id: string, parts: ChatPart[], setup: ChatSetup) {
+  async function deliver(
+    chat: Open,
+    id: string,
+    parts: ChatPart[],
+    setup: ChatSetup,
+    steer = false,
+  ) {
     try {
       const threadId = chat.thread ?? (await start(chat, setup, parts))
       // The interface's own two agents (before its pickers knew the server's): its setup
@@ -722,6 +737,10 @@ export function createChatService(deps: {
         ...(says ? choice(setup, chat.source) : {}),
       })
       chat.mirror.setQueued(id, result.queued)
+      // Sent to steer: it waits only until the agent is handed it (where it can be; else it
+      // waits its turn, as the classic client's).
+      if (steer && result.queued && waits.canSteer(chat))
+        await waits.steer(chat, result.queuedTurn.id)
       if (chat.stop) {
         chat.stop = false
         await request('thread.interrupt', { threadId }).catch(() => undefined)
@@ -810,7 +829,8 @@ export function createChatService(deps: {
     const waits = target.mirror.running || lives.get(target.thread ?? '')?.running === true
     target.mirror.addUser(id, shownParts(parts), Date.now(), waits)
     schedule(target)
-    target.chain = target.chain.then(() => deliver(target, id, parts, setup))
+    const steer = message.steer === true
+    target.chain = target.chain.then(() => deliver(target, id, parts, setup, steer))
   }
 
   /* ---------- What else the window asks ---------- */
@@ -1089,6 +1109,10 @@ export function createChatService(deps: {
         return void commands(String(message.cwd))
       case 'chat.search':
         return void search(String(message.id), message.query)
+      case 'chat.unqueue':
+      case 'chat.moveQueued':
+      case 'chat.steer':
+        return waits.handle(message)
     }
   }
 

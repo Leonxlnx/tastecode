@@ -356,6 +356,8 @@ export class ChatMirror {
 
   /** A message of yours: in place of the one shown when it was sent, if it was sent here. */
   private said(item: Item): void {
+    // One that waited goes where the server says it: after what the agent did meanwhile.
+    if (this.waiting.has(item.id)) this.toEnd(item.id)
     const shown = this.rowAt(item.id)
     this.devs.set(item.id, { row: item.id, item, seen: this.now() })
     this.waiting.delete(item.id)
@@ -822,6 +824,15 @@ export class ChatMirror {
     this.given.delete(id)
     this.waiting.delete(id)
     this.open.delete(id)
+    this.reindex()
+    this.resetOwed = true
+  }
+
+  /** Moves a row to the chat's end. Events can't say that: the window gets the chat whole. */
+  private toEnd(id: string): void {
+    const index = this.at.get(id)
+    if (index === undefined || index === this.items.length - 1) return
+    this.items.push(...this.items.splice(index, 1))
     this.reindex()
     this.resetOwed = true
   }
