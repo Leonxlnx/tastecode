@@ -140,7 +140,11 @@ const TOKENS = {
   totalTokens: 0,
 }
 
-export function testServer(state = serverState()) {
+/** `around`: for a test that holds an answer back (a sign-in that's slow to come). */
+export function testServer(
+  state = serverState(),
+  around?: (method: MethodName, answer: () => unknown) => unknown,
+) {
   const answer = (method: MethodName, params: never): unknown => {
     const p = params as Record<string, string | undefined>
     const key = (provider?: string, agent?: string) => (agent ? `${provider}:${agent}` : provider)
@@ -241,6 +245,10 @@ export function testServer(state = serverState()) {
         throw new Error(`Unhandled test request: ${method}`)
     }
   }
-  const transport = new TestTransport((method, params) => answer(method, params as never))
+  const transport = new TestTransport((method, params) =>
+    around
+      ? around(method, () => answer(method, params as never))
+      : answer(method, params as never),
+  )
   return { state, transport }
 }

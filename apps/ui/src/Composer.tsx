@@ -39,6 +39,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -70,6 +71,7 @@ import {
   useCommands,
 } from './chat/store'
 import { ChoiceMenu } from './ChoiceMenu'
+import { DraftBack } from './features/answers/DraftBack'
 import { host } from './host'
 import { BranchIcon, NoFolderIcon, PlusIcon, QuestionIcon, SendIcon, StopIcon } from './icons'
 import {
@@ -95,9 +97,9 @@ import {
   carryEffort,
   effortName,
   findModel,
-  loadRecent,
   modelById,
   rememberModel,
+  startModel,
   versionOf,
 } from './models'
 import { cantRun } from './engine/agents/words'
@@ -206,12 +208,17 @@ export function Composer({
   // Whether the agent may stop to ask you things (the user's ask: a switch for it, by the
   // permissions): as you last left it, a chat's own under a chat.
   const [questions, setQuestions] = useState(() => loadChoices().questions)
-  // The model: the one you picked last (models.ts), changed in its picker (ModelPicker).
-  const [model, setModel] = useState(() => loadRecent()[0]!)
+  // The model: one picked in its picker (ModelPicker) or the chat's own; until then the one
+  // a new box starts on (models.ts, startModel: none before the first full roster), read
+  // again as the agents are heard from.
+  const [chosenModel, setModel] = useState<string | null>(null)
   const [picker, setPicker] = useState<{ fromKeys: boolean } | null>(null)
   const modelButton = useRef<HTMLButtonElement>(null)
   // The agents' models arrive from the agents service: read again when they change.
-  const { agents } = useAgents()
+  const roster = useAgents()
+  const { agents } = roster
+  const starting = useMemo(() => startModel(roster), [roster])
+  const model = chosenModel ?? starting
   const inUse = modelById(model)
   const runner = agents.find((one) => one.id === inUse.provider.id)
   // The modes the model's agent can run (all of them where it doesn't say), and the level
@@ -639,6 +646,7 @@ export function Composer({
           </button>
         </p>
       ) : null}
+      <DraftBack chat={chat?.id ?? null} field={field} attach={attach} />
       <div className="yl-chat__card">
         {/* The card's surface, tab and all (desktop.css draws its outline). */}
         <span className="yl-chat__paper" aria-hidden />

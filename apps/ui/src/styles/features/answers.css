@@ -1,0 +1,15 @@
+/* ---------- Words of your own for a question (features/answers/OwnAnswer.tsx) ----------
+   A question that takes typed words has one more choice after its options, "Something
+   else", drawn as they are (.yl-q__opt). Picked, New project's form field (.yl-np__field:
+   the soft grey, the fine ring while you're in it) folds open under it (.yl-acc), its edge
+   where the options' labels start (10px in, the 16px mark, 8px to the label), so it reads as
+   that choice's own. A question with no options has the field alone, open, its words where
+   the question's are. Nothing of his is restyled here: these place his parts. */
+
+.f-answers-field {
+  margin: 2px 4px 4px 34px;
+}
+
+.f-answers-own[data-alone] .f-answers-field {
+  margin: 0 0 2px;
+}
