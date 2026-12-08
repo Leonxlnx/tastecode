@@ -1,0 +1,162 @@
+/**
+ * The window's `Agent[]` from what the engine has read: one agent per roster source, its
+ * accounts with their sign-in and limits, its models, efforts and permission modes, and what
+ * it can do. Pure: the service gathers the reads, this only maps them, so it is tested with
+ * plain data.
+ */
+import type { Agent, AgentAccount, AgentModel, ChatMode } from '@yolren/contracts'
+import type { Capabilities, Model, ProviderId } from '../core/dev'
+import { DEFAULT_ACCOUNT, type ProviderAccount, type SourceDetail } from '../core/roster'
+import type { Source } from '../core/types'
+import { limitsOf, rowsOf, standingOf, type LimitSource } from './limits'
+
+/** What `auth.status` said for one account, or why it could not say. */
+export type AuthRead = { signedIn: boolean; email?: string; plan?: string } | { problem: string }
+
+/** A sign-in under way for one account. */
+export type SigningIn = { phase: 'starting' | 'browser'; loginId?: string; cli?: boolean }
+
+export type AgentsInput = {
+  sources: readonly Source[]
+  detail: (id: string) => SourceDetail | undefined
+  accounts: (provider: ProviderId) => readonly ProviderAccount[]
+  activeAccount: (provider: ProviderId) => string | undefined
+  /** By `accountKey(source, account)`. */
+  auth: ReadonlyMap<string, AuthRead>
+  signing: ReadonlyMap<string, SigningIn>
+  /** A sign-in or sign-out that failed, by `accountKey`. */
+  problems: ReadonlyMap<string, string>
+  /** By `limitKey(provider, account)`, with when they were read. */
+  limits: ReadonlyMap<string, { source: LimitSource; readAt: number }>
+  now: number
+}
+
+export const accountKey = (source: string, account: string) => `${source}@${account}`
+export const limitKey = (provider: ProviderId, account: string) => `${provider}@${account}`
+
+/** The permission modes a source can run, most careful first (spec 4.6). Capabilities not
+    declared yet count as absent. */
+export function modesOf(capabilities: Capabilities | undefined): ChatMode[] {
+  const modes: ChatMode[] = []
+  if (capabilities?.approvals && capabilities.askFirst !== false) modes.push('ask')
+  modes.push('auto')
+  if (capabilities?.autoReview === true) modes.push('review')
+  modes.push('full')
+  return modes
+}
+
+/** A model as the window lists it. */
+export function modelOf(model: Model): AgentModel {
+  const effort =
+    model.defaultReasoningEffort && model.reasoningEfforts.includes(model.defaultReasoningEffort)
+      ? model.defaultReasoningEffort
+      : undefined
+  return {
+    id: model.id,
+    name: model.displayName,
+    ...(model.description ? { description: model.description } : {}),
+    ...(model.isDefault ? { default: true } : {}),
+    efforts: [...model.reasoningEfforts],
+    ...(effort ? { effort } : {}),
+    ...(model.images !== undefined ? { images: model.images } : {}),
+    ...(model.family ? { family: model.family } : {}),
+    ...(model.released ? { released: model.released } : {}),
+    ...(model.deprecated ? { deprecated: true } : {}),
+  }
+}
+
+function accountOf(
+  input: AgentsInput,
+  source: Source,
+  detail: SourceDetail,
+  id: string,
+  listed: ProviderAccount | undefined,
+): AgentAccount {
+  const key = accountKey(source.id, id)
+  const read = input.auth.get(key)
+  const signing = input.signing.get(key)
+  const problem = input.problems.get(key) ?? (read && 'problem' in read ? read.problem : undefined)
+  const metered = detail.kind === 'connection'
+  // Until its own check answers, the default account goes by what the provider list said.
+  const signedIn =
+    read && 'signedIn' in read
+      ? read.signedIn
+      : metered || id === DEFAULT_ACCOUNT
+        ? source.auth === 'authenticated'
+          ? true
+          : source.auth === 'unauthenticated'
+            ? false
+            : null
+        : null
+  const email = (read && 'email' in read ? read.email : undefined) ?? listed?.email
+  const plan = (read && 'plan' in read ? read.plan : undefined) ?? listed?.plan
+  const held = detail.kind === 'provider' ? input.limits.get(limitKey(source.ref.provider, id)) : undefined
+  const limits = signedIn && !metered ? limitsOf(rowsOf(held?.source)) : []
+  const account: AgentAccount = {
+    id,
+    builtIn: id === DEFAULT_ACCOUNT,
+    signedIn,
+    ...(email ? { email } : {}),
+    ...(plan ? { plan } : {}),
+    ...(metered ? { metered: true } : {}),
+    limits,
+    ...(held ? { readAt: held.readAt } : {}),
+    standing: 'unknown',
+    ...(signing ? { signingIn: signing.phase } : {}),
+    ...(problem ? { problem } : {}),
+  }
+  const { standing, until } = standingOf(account, input.now)
+  account.standing = standing
+  if (until !== undefined) account.until = until
+  return account
+}
+
+export function agentsOf(input: AgentsInput): Agent[] {
+  const out: Agent[] = []
+  for (const source of input.sources) {
+    const detail = input.detail(source.id)
+    if (!detail) continue
+    const provider = source.ref.provider
+    const multiple = detail.kind === 'provider' && source.capabilities?.multipleAccounts === true
+    const listed = multiple ? input.accounts(provider) : []
+    const ids = listed.length ? listed.map((account) => account.id) : [DEFAULT_ACCOUNT]
+    const active = (multiple ? input.activeAccount(provider) : undefined) ?? DEFAULT_ACCOUNT
+    const capabilities = source.capabilities
+    const setup = detail.setup
+    const usable = source.models.filter((model) => !model.deprecated)
+    const models = (usable.length ? usable : source.models).map(modelOf)
+    out.push({
+      id: source.id,
+      name: source.name,
+      installed: source.installed,
+      ...(source.version ? { version: source.version } : {}),
+      active: ids.includes(active) ? active : DEFAULT_ACCOUNT,
+      chosen: ids.includes(active) ? active : DEFAULT_ACCOUNT,
+      accounts: ids.map((id) =>
+        accountOf(input, source, detail, id, listed.find((account) => account.id === id)),
+      ),
+      logo: detail.mark,
+      models,
+      modelsState: source.modelsState,
+      modes: modesOf(capabilities),
+      can: {
+        accounts: multiple,
+        images: capabilities?.images === true || capabilities?.imageFiles === true,
+        // No server switch turns an agent's questions away (spec G28).
+        questions: false,
+        stop: capabilities?.interrupt === true,
+      },
+      ...(setup && (setup.installCommand || setup.installUrl)
+        ? {
+            install: {
+              ...(setup.installCommand ? { command: setup.installCommand } : {}),
+              url: setup.installUrl,
+            },
+          }
+        : {}),
+      ...(setup ? { login: setup.login === 'app' ? ('browser' as const) : ('cli' as const) } : {}),
+      ...(detail.problem ? { problem: detail.problem } : {}),
+    })
+  }
+  return out
+}

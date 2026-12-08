@@ -15,8 +15,8 @@ import { useState } from 'react'
 import type { Agent, AgentId } from '@yolren/contracts'
 import {
   accountOf,
-  AGENT_LOGO,
   connected,
+  logoFor,
   nameOf,
   settled,
   tightest,
@@ -83,7 +83,7 @@ function wordsFor(state: Agents, seen: number, now: number): Words | null {
         ? 'Finish signing in in your browser.'
         : have.length
           ? `Sign in to ${have.map((agent) => agent.name).join(' or ')} to start.`
-          : 'Install Claude Code or Codex, then sign in here.',
+          : `Install ${agents.map((agent) => agent.name).join(' or ')}, then sign in here.`,
       action: { label: have.length ? 'Connect' : 'Set up', open: true },
     }
   }
@@ -136,7 +136,7 @@ export function AgentsCard({ onOpen }: { onOpen: () => void }) {
           <section className="yl-agents__card" aria-label="Agents">
             <div className="yl-agents__logos" aria-hidden>
               {shown.logos.map((id) => (
-                <ProviderLogo key={id} src={AGENT_LOGO[id]} />
+                <ProviderLogo key={id} src={logoFor(state.agents.find((agent) => agent.id === id))} />
               ))}
             </div>
             <div className="yl-agents__title">{shown.title}</div>

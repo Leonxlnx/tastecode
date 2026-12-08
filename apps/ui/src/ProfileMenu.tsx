@@ -30,7 +30,7 @@ import {
   type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { AGENT_LOGO, nameOf, resets, tightest, useAgents, useNow } from './agents'
+import { logoFor, nameOf, resets, tightest, useAgents, useNow } from './agents'
 import avatar from './assets/logo.png'
 import { HelpIcon, KeyboardIcon, PlusIcon, SettingsIcon } from './icons'
 import { ChevronIcon } from './pages/NavIcons'
@@ -312,7 +312,7 @@ export function ProfileMenu({
               key,
               <>
                 <span className="yl-dd__icon">
-                  <Logo src={AGENT_LOGO[agent.id]} />
+                  <Logo src={logoFor(agent)} />
                 </span>
                 <span className="yl-dd__label">
                   {name}

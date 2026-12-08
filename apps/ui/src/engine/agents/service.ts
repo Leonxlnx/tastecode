@@ -1,0 +1,388 @@
+/**
+ * The window's `agents.*` messages, answered from TasteCode's server (spec 3.5): the roster
+ * of every source with its accounts, sign-ins, limits, models, efforts and permission modes,
+ * sent as `agents.state` whenever any of it changes. Sign-in runs the provider's own flow:
+ * an in-app OAuth page (`auth.startLogin`) or its CLI in a server-side terminal
+ * (`providers.launch`, dev's provider-install.ts), whose first sign-in link is opened.
+ */
+import type { AgentsClientMessage, Connection, Emit, RosterStore, Source } from '../core/types'
+import {
+  beginLogin,
+  cancelInstall,
+  clearInstall,
+  installState,
+  loginKey,
+  subscribeInstalls,
+  type ProviderId,
+} from '../core/dev'
+import { DEFAULT_ACCOUNT, type ProviderAccount, type Roster, type SourceDetail } from '../core/roster'
+import { parseSourceId, sourceId } from '../core/sources'
+import type { LimitSource } from './limits'
+import {
+  accountKey,
+  agentsOf,
+  limitKey,
+  type AuthRead,
+  type SigningIn,
+} from './state'
+
+/** Focus fires often: a refresh without `now` skips what was read this recently. */
+const QUIET_MS = 60_000
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+/** A roster without the agents half's extras (A's stub) still serves the basics. */
+function extrasOf(roster: RosterStore): Pick<
+  Roster,
+  'detail' | 'accounts' | 'refresh' | 'refreshAccounts'
+> {
+  const full = roster as Partial<Roster>
+  return {
+    detail:
+      full.detail?.bind(full) ??
+      ((id) => (roster.source(id) ? ({ kind: 'provider', mark: 'custom' } as SourceDetail) : undefined)),
+    accounts: full.accounts?.bind(full) ?? (() => [] as ProviderAccount[]),
+    refresh: full.refresh?.bind(full) ?? (() => Promise.resolve()),
+    refreshAccounts: full.refreshAccounts?.bind(full) ?? (() => Promise.resolve()),
+  }
+}
+
+export function createAgentsService(deps: {
+  connection: Connection
+  roster: RosterStore
+  emit: Emit
+}): { handle(message: AgentsClientMessage): void } {
+  const { connection, roster, emit } = deps
+  const extra = extrasOf(roster)
+  const auth = new Map<string, AuthRead>()
+  const signing = new Map<string, SigningIn>()
+  const problems = new Map<string, string>()
+  const limits = new Map<string, { source: LimitSource; readAt: number }>()
+  /** When each account's sign-in was last asked, by `accountKey`. */
+  const asked = new Map<string, number>()
+  const limitsAsked = new Map<string, number>()
+  let watching = false
+  let queued = false
+
+  const say = () => {
+    if (!watching || !roster.known || queued) return
+    queued = true
+    queueMicrotask(() => {
+      queued = false
+      emit({
+        type: 'agents.state',
+        agents: agentsOf({
+          sources: roster.sources(),
+          detail: extra.detail,
+          accounts: extra.accounts,
+          activeAccount: (provider) => roster.activeAccount(provider),
+          auth,
+          signing,
+          problems,
+          limits,
+          now: Date.now(),
+        }),
+      })
+    })
+  }
+
+  /** The ids of a source's accounts, the default first. */
+  const accountIds = (source: Source) => {
+    const detail = extra.detail(source.id)
+    if (detail?.kind !== 'provider' || source.capabilities?.multipleAccounts !== true)
+      return [DEFAULT_ACCOUNT]
+    const listed = extra.accounts(source.ref.provider).map((account) => account.id)
+    return listed.length ? listed : [DEFAULT_ACCOUNT]
+  }
+
+  const target = (source: Source, account: string) => ({
+    provider: source.ref.provider,
+    ...(source.ref.agent ? { agent: source.ref.agent } : {}),
+    ...(account !== DEFAULT_ACCOUNT ? { accountId: account } : {}),
+  })
+
+  /** Whether the server can tell this source's sign-in (`auth.status` asks its CLI). */
+  const checkable = (source: Source) =>
+    source.installed === true && extra.detail(source.id)?.kind !== 'connection'
+
+  async function readAuth(source: Source, account: string) {
+    const key = accountKey(source.id, account)
+    asked.set(key, Date.now())
+    try {
+      const result = await connection.request('auth.status', target(source, account))
+      auth.set(key, {
+        signedIn: result.signedIn,
+        ...(result.email ? { email: result.email } : {}),
+        ...(result.plan ? { plan: result.plan } : {}),
+      })
+      if (result.signedIn) void readLimits(source, account, 'background')
+    } catch (error) {
+      auth.set(key, { problem: message(error) })
+    }
+    say()
+  }
+
+  /** Limits belong to a provider's accounts, not to the agents reached through it. */
+  async function readLimits(
+    source: Source,
+    account: string,
+    intent: 'background' | 'refresh',
+  ) {
+    if (extra.detail(source.id)?.kind !== 'provider') return
+    const provider = source.ref.provider
+    const key = limitKey(provider, account)
+    if (intent === 'background' && Date.now() - (limitsAsked.get(key) ?? 0) < QUIET_MS) return
+    limitsAsked.set(key, Date.now())
+    try {
+      const summary = await connection.request('usage.summary', {
+        provider,
+        ...(account !== DEFAULT_ACCOUNT ? { accountId: account } : {}),
+        intent,
+      })
+      const source: LimitSource =
+        summary.limitSource ??
+        (summary.limits.length
+          ? { provider, status: 'ready', limits: summary.limits }
+          : { provider, status: 'unavailable' })
+      limits.set(key, { source, readAt: Date.now() })
+      say()
+    } catch {
+      // Not read: the account keeps what it showed.
+    }
+  }
+
+  /** Reads every account's sign-in; `all` also those read within the quiet time. */
+  function readAll(all: boolean, intent: 'background' | 'refresh') {
+    const now = Date.now()
+    for (const source of roster.sources()) {
+      if (!checkable(source)) continue
+      for (const account of accountIds(source)) {
+        const key = accountKey(source.id, account)
+        if (all || now - (asked.get(key) ?? 0) >= QUIET_MS) void readAuth(source, account)
+        else if (intent === 'refresh') void readLimits(source, account, intent)
+      }
+    }
+  }
+
+  /** The source and account a message names, if they exist. */
+  function find(agent: string, account?: string) {
+    const ref = parseSourceId(agent)
+    const source = ref ? roster.source(sourceId(ref)) : undefined
+    if (!source) return undefined
+    const id = account ?? DEFAULT_ACCOUNT
+    if (account !== undefined && !accountIds(source).includes(id)) return undefined
+    return { source, account: id, key: accountKey(source.id, id) }
+  }
+
+  async function signIn(source: Source, account: string) {
+    const key = accountKey(source.id, account)
+    const setup = extra.detail(source.id)?.setup
+    if (!setup || signing.has(key)) return
+    problems.delete(key)
+    if (setup.login === 'app') {
+      signing.set(key, { phase: 'starting' })
+      say()
+      try {
+        const { loginId, authUrl } = await connection.request('auth.startLogin', target(source, account))
+        signing.set(key, { phase: authUrl ? 'browser' : 'starting', loginId })
+        if (authUrl) window.open(authUrl, '_blank', 'noopener,noreferrer')
+      } catch (error) {
+        signing.delete(key)
+        problems.set(key, message(error))
+      }
+      say()
+      return
+    }
+    // The provider's CLI signs in, in a terminal on the server; its first link is opened.
+    signing.set(key, { phase: 'starting', cli: true })
+    say()
+    try {
+      await beginLogin(connection.transport, target(source, account))
+    } catch (error) {
+      signing.delete(key)
+      problems.set(key, message(error))
+    }
+    watchCli()
+    say()
+  }
+
+  /** CLI sign-ins: the browser opened, or the CLI ended (then its sign-in is read again). */
+  function watchCli() {
+    for (const [key, state] of signing) {
+      if (!state.cli) continue
+      const [id, account] = [key.slice(0, key.lastIndexOf('@')), key.slice(key.lastIndexOf('@') + 1)]
+      const source = roster.source(id)
+      if (!source) continue
+      const login = loginKey(target(source, account))
+      const run = installState(login)
+      if (!run) continue
+      if (run.phase === 'running') {
+        if (run.openedAuthUrl && state.phase !== 'browser') signing.set(key, { ...state, phase: 'browser' })
+        continue
+      }
+      signing.delete(key)
+      if (run.phase === 'failed' && run.lastLine) problems.set(key, run.lastLine)
+      clearInstall(login)
+      void readAuth(source, account)
+    }
+    say()
+  }
+
+  async function cancel(source: Source, account: string) {
+    const key = accountKey(source.id, account)
+    const state = signing.get(key)
+    if (!state) return
+    signing.delete(key)
+    say()
+    try {
+      if (state.cli) await cancelInstall(connection.transport, loginKey(target(source, account)))
+      else if (state.loginId)
+        await connection.request('auth.cancelLogin', { ...target(source, account), loginId: state.loginId })
+    } catch {
+      // Already over: its end is read below.
+    }
+    void readAuth(source, account)
+  }
+
+  async function act(key: string, run: () => Promise<unknown>, after: () => Promise<unknown>) {
+    problems.delete(key)
+    try {
+      await run()
+    } catch (error) {
+      problems.set(key, message(error))
+    }
+    await after().catch(() => undefined)
+    say()
+  }
+
+  function handle(incoming: AgentsClientMessage) {
+    switch (incoming.type) {
+      case 'agents.watch':
+        watching = true
+        if (roster.known) readAll(false, 'background')
+        say()
+        return
+      case 'agents.refresh':
+        if (incoming.now) void extra.refresh().then(() => readAll(true, 'refresh'))
+        else readAll(false, 'background')
+        return
+      case 'agents.add': {
+        const found = find(incoming.agent)
+        if (!found || extra.detail(found.source.id)?.kind !== 'provider') return
+        if (found.source.capabilities?.multipleAccounts !== true) return
+        const provider: ProviderId = found.source.ref.provider
+        const count = extra.accounts(provider).length
+        void connection
+          .request('accounts.create', {
+            provider,
+            label: `Account ${Math.max(2, count + 1)}`,
+            home: { kind: 'managed' },
+          })
+          .then(async ({ account }) => {
+            await extra.refreshAccounts()
+            say()
+            await signIn(found.source, account.id)
+          })
+          .catch((error: unknown) => {
+            problems.set(found.key, message(error))
+            say()
+          })
+        return
+      }
+      case 'agents.remove': {
+        const found = find(incoming.agent, incoming.account)
+        if (!found || found.account === DEFAULT_ACCOUNT) return
+        void act(
+          found.key,
+          () =>
+            connection.request('accounts.remove', {
+              provider: found.source.ref.provider,
+              accountId: found.account,
+            }),
+          extra.refreshAccounts,
+        )
+        return
+      }
+      case 'agents.use': {
+        const found = find(incoming.agent, incoming.account)
+        if (!found || extra.detail(found.source.id)?.kind !== 'provider') return
+        void act(
+          found.key,
+          () =>
+            connection.request('accounts.setActive', {
+              provider: found.source.ref.provider,
+              accountId: found.account,
+            }),
+          extra.refreshAccounts,
+        )
+        return
+      }
+      case 'agents.signIn': {
+        const found = find(incoming.agent, incoming.account)
+        if (found) void signIn(found.source, found.account)
+        return
+      }
+      case 'agents.cancelSignIn': {
+        const found = find(incoming.agent, incoming.account)
+        if (found) void cancel(found.source, found.account)
+        return
+      }
+      case 'agents.signOut': {
+        const found = find(incoming.agent, incoming.account)
+        if (!found || extra.detail(found.source.id)?.signOut === false) return
+        void act(
+          found.key,
+          () => connection.request('auth.signOut', target(found.source, found.account)),
+          () => readAuth(found.source, found.account),
+        )
+        return
+      }
+    }
+  }
+
+  // The roster changed (a source came or went, models arrived, accounts changed): new
+  // accounts are asked about, and the window hears it.
+  let wasKnown = roster.known
+  roster.subscribe(() => {
+    if (watching) {
+      if (!wasKnown) readAll(false, 'background')
+      else
+        for (const source of roster.sources())
+          if (checkable(source))
+            for (const account of accountIds(source))
+              if (!asked.has(accountKey(source.id, account))) void readAuth(source, account)
+    }
+    wasKnown = roster.known
+    say()
+  })
+
+  connection.on('auth.event', (event) => {
+    const id = sourceId({ provider: event.provider, ...(event.agent ? { agent: event.agent } : {}) })
+    const source = roster.source(id)
+    if (!source) return
+    const account = event.accountId ?? DEFAULT_ACCOUNT
+    const key = accountKey(source.id, account)
+    signing.delete(key)
+    if (!event.success && event.error) problems.set(key, event.error)
+    void readAuth(source, account)
+    void readLimits(source, account, 'refresh')
+  })
+  connection.on('usage.limits', ({ source }) => {
+    limits.set(limitKey(source.provider, source.accountId ?? DEFAULT_ACCOUNT), {
+      source,
+      readAt: source.status === 'ready' ? (source.checkedAt ?? Date.now()) : Date.now(),
+    })
+    say()
+  })
+  connection.on('usage.changed', ({ provider, accountId }) => {
+    const source = roster.source(sourceId({ provider }))
+    if (source) void readLimits(source, accountId ?? DEFAULT_ACCOUNT, 'background')
+  })
+  connection.onResync(() => {
+    asked.clear()
+    if (watching) readAll(true, 'background')
+  })
+  subscribeInstalls(watchCli)
+
+  return { handle }
+}

@@ -9,7 +9,7 @@
  */
 import type { AgentId, ChatEffort, ChatMode, ChatPart } from '@yolren/contracts'
 import type { Attachment, Part } from '../message'
-import { MODELS, modelById } from '../models'
+import { modelById, modelKey } from '../models'
 
 /** The longest side of a kept preview, in pixels. */
 const THUMB = 96
@@ -73,23 +73,21 @@ export async function outgoing(
   return out
 }
 
-/** The agent that runs one of the picker's models, and the agent's own name for it; null
-    for a model nothing can run yet. Claude Code takes its models by family name. */
+/** The agent that runs one of the picker's models, and the agent's own id for it; null
+    for a model nothing can run (yet: no agent has been heard from). */
 export function runs(model: string): { agent: AgentId; model: string } | null {
   const entry = modelById(model)
-  if (entry.provider.id !== 'claude') return null
-  return { agent: 'claude', model: entry.id.split('-')[0]! }
+  if (!entry.provider.id || !entry.provider.models.some((one) => one.id === entry.id)) return null
+  return { agent: entry.provider.id, model: entry.model }
 }
 
-/** The picker's model for an agent's (its family name, or its full id). */
+/** The picker's model for an agent's (by the agent's own id for it). */
 export function pickerModel(agent: AgentId, model: string): string | null {
-  const family = /fable|opus|sonnet|haiku/.exec(model)?.[0]
-  const found = MODELS.find(
-    (entry) => entry.provider.id === agent && family && entry.id.startsWith(family),
-  )
-  return found?.id ?? null
+  const key = modelKey(agent, model)
+  return modelById(key).id === key ? key : null
 }
 
+/** The levels a new chat's effort may be saved as before any model is known. */
 export const EFFORT_IDS: ChatEffort[] = ['low', 'medium', 'high', 'xhigh', 'max']
 
 /* ---------- What the chat box starts on ---------- */
@@ -109,9 +107,7 @@ export function loadChoices(): Choices {
       questions?: unknown
     } | null
     return {
-      effort: EFFORT_IDS.includes(saved?.effort as ChatEffort)
-        ? (saved!.effort as ChatEffort)
-        : 'high',
+      effort: typeof saved?.effort === 'string' ? saved.effort : 'high',
       mode: ['ask', 'auto', 'review', 'full'].includes(saved?.mode as string)
         ? (saved!.mode as ChatMode)
         : 'ask',

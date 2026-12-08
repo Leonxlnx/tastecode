@@ -10,8 +10,14 @@
  */
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { Agent, AgentAccount, AgentId, AgentLimit, ClientMessage } from '@yolren/contracts'
+import antigravityLogo from './assets/providers/antigravity-mono.png'
 import claudeLogo from './assets/providers/claude-mono.png'
+import cursorLogo from './assets/providers/cursor.png'
+import devinLogo from './assets/providers/devin.png'
+import grokLogo from './assets/providers/grok.png'
 import openaiLogo from './assets/providers/openai.png'
+import opencodeLogo from './assets/providers/opencode.png'
+import { markUrl } from './engine/agents/logos'
 import { host } from './host'
 
 // Holds the window's state (and its line to the host): swapped in place by the dev
@@ -43,7 +49,7 @@ const subscribe = (listener: () => void) => {
 
 let send: (message: ClientMessage) => void = (message) => host.send(message)
 
-if (host.available) {
+if (host.available || host.engine) {
   host.on((message) => {
     if (message.type === 'agents.state') set(message.agents)
   })
@@ -59,6 +65,9 @@ if (host.available) {
 }
 
 export const useAgents = () => useSyncExternalStore(subscribe, () => state)
+
+/** The agents as last heard, outside React (models.ts reads its models from them). */
+export const agentsNow = () => state
 
 /** The time now, kept current while something on screen says "resets in…". */
 export function useNow(every = 30_000) {
@@ -83,8 +92,23 @@ export const cancelSignIn = (agent: AgentId, account: string) =>
 export const signOut = (agent: AgentId, account: string) =>
   send({ type: 'agents.signOut', agent, account })
 
-/** Each agent's logo: only its shape is used, painted in the text's colour. */
-export const AGENT_LOGO: Record<AgentId, string> = { claude: claudeLogo, codex: openaiLogo }
+/** Each agent's logo: only its shape is used, painted in the text's colour. Keyed by the
+    agent's `logo`; one without a picture here gets TasteCode's mark for it (or its generic
+    one). */
+const LOGOS: Record<string, string> = {
+  anthropic: claudeLogo,
+  openai: openaiLogo,
+  grok: grokLogo,
+  cursor: cursorLogo,
+  opencode: opencodeLogo,
+  antigravity: antigravityLogo,
+  devin: devinLogo,
+}
+const LEGACY_LOGO: Record<string, string> = { claude: 'anthropic', codex: 'openai' }
+export const logoFor = (agent: Pick<Agent, 'id' | 'logo'> | undefined) => {
+  const key = agent?.logo ?? LEGACY_LOGO[agent?.id ?? ''] ?? ''
+  return LOGOS[key] ?? markUrl(key)
+}
 
 /** Someone is signed in to some agent. */
 export const connected = (agents: Agent[]) =>

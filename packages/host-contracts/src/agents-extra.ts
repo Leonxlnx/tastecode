@@ -1,0 +1,59 @@
+/**
+ * What an agent carries beyond the two-agent host's fields, for a backend that runs many
+ * agents (TasteCode's server through the window's engine). Every field is optional: absent,
+ * the window behaves as it did with the host that knew only Claude Code and Codex.
+ */
+import type { ChatMode } from './index'
+
+/** One of an agent's models, as the agent itself reports it. */
+export type AgentModel = {
+  /** The agent's own id for the model; `ChatSetup.model` carries it verbatim. `''` is the
+      agent's default model, when it can't list its models. */
+  id: string
+  name: string
+  description?: string
+  /** The one the agent starts on when nothing is picked. */
+  default?: boolean
+  /** How hard it can think, low to high, as the agent names the levels. Empty: no effort
+      control. */
+  efforts: string[]
+  /** The level it starts on. */
+  effort?: string
+  /** Whether it sees attached images. Absent: the agent's `can.images` decides. */
+  images?: boolean
+  family?: string
+  /** Release date, YYYY-MM-DD. */
+  released?: string
+  /** Still listed but superseded or retiring. */
+  deprecated?: boolean
+}
+
+/** What an agent can do. Absent, or an absent flag: as the two-agent host did (available). */
+export type AgentCan = {
+  /** Further accounts can be added, chosen and removed. */
+  accounts?: boolean
+  /** Attached images reach the model. */
+  images?: boolean
+  /** Its questions can be turned off for a chat (`ChatSetup.questions`). */
+  questions?: boolean
+  /** A running turn can be stopped. */
+  stop?: boolean
+}
+
+export type AgentExtras = {
+  /** A key of the window's logo map; a key it doesn't know gets the generic mark. */
+  logo?: string
+  models?: AgentModel[]
+  /** `loading` while the models are read, `failed` when the agent couldn't list them. */
+  modelsState?: 'loading' | 'ready' | 'failed'
+  /** The permission modes it can run, most careful first. Absent: every mode. */
+  modes?: ChatMode[]
+  can?: AgentCan
+  /** How to get it when it's not installed. */
+  install?: { command?: string; url?: string }
+  /** How it signs in: on a page in the browser, or through its own command-line tool.
+      Absent: it can't be signed in from here (an API connection keeps its key elsewhere). */
+  login?: 'browser' | 'cli'
+  /** Why it can't be used now, in words to show as they are. */
+  problem?: string
+}

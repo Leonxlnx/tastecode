@@ -32,7 +32,6 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import type {
   Agent,
   AgentAccount,
-  AgentId,
   GitHubStatus,
   McpScope,
   McpServer,
@@ -40,9 +39,9 @@ import type {
 } from '@yolren/contracts'
 import {
   addAccount,
-  AGENT_LOGO,
   cancelSignIn,
   chooseAccount,
+  logoFor,
   nameOf,
   refreshAgents,
   removeAccount,
@@ -97,12 +96,6 @@ const MAC = navigator.userAgent.includes('Mac')
 /** At or above this share of a limit, it shows in the warning colour (as in the menu). */
 const HIGH = 80
 
-/** How to get an agent that isn't on this computer. */
-const INSTALL: Record<AgentId, string> = {
-  claude: 'npm install -g @anthropic-ai/claude-code',
-  codex: 'npm install -g @openai/codex',
-}
-
 /** What an account's row says at its end. */
 function standingText(account: AgentAccount, now: number): { text: string; high?: boolean } {
   if (account.signingIn)
@@ -127,11 +120,14 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
   const state = standingText(account, now)
   const name = nameOf(agent, account)
 
-  // The one thing to do with it now, at the row's end.
+  // The one thing to do with it now, at the row's end (signing in only where the agent can
+  // be signed in from here).
   const act = account.signingIn
     ? { label: 'Cancel', run: () => cancelSignIn(agent.id, account.id) }
     : !account.signedIn
-      ? { label: 'Sign in', ink: true, run: () => signIn(agent.id, account.id) }
+      ? agent.login
+        ? { label: 'Sign in', ink: true, run: () => signIn(agent.id, account.id) }
+        : null
       : !inUse
         ? { label: 'Use', run: () => chooseAccount(agent.id, account.id) }
         : null
@@ -241,7 +237,7 @@ function AgentSheet({ agent, now }: { agent: Agent; now: number }) {
       <div className="yl-set__card">
         <div className="yl-set__agent">
           <span className="yl-set__icon">
-            <ProviderLogo src={AGENT_LOGO[agent.id]} />
+            <ProviderLogo src={logoFor(agent)} />
           </span>
           <span className="yl-set__agent-name">{agent.name}</span>
           <span className="yl-set__version">
@@ -253,16 +249,22 @@ function AgentSheet({ agent, now }: { agent: Agent; now: number }) {
           </span>
         </div>
         {agent.installed === false ? (
-          <p className="yl-set__install">
-            Install it in a terminal, then come back: <code>{INSTALL[agent.id]}</code>
-          </p>
+          agent.install && (
+            <p className="yl-set__install">
+              Install it in a terminal, then come back:{' '}
+              <code>{agent.install.command ?? agent.install.url}</code>
+            </p>
+          )
         ) : (
-          agent.accounts.map((account) => (
-            <AccountRow key={account.id} agent={agent} account={account} now={now} />
-          ))
+          <>
+            {agent.problem && <p className="yl-set__note">{agent.problem}</p>}
+            {agent.accounts.map((account) => (
+              <AccountRow key={account.id} agent={agent} account={account} now={now} />
+            ))}
+          </>
         )}
       </div>
-      {agent.installed !== false && (
+      {agent.installed !== false && agent.can?.accounts !== false && (
         <button className="yl-set__add" onClick={() => addAccount(agent.id)}>
           <span className="yl-set__icon">
             <PlusIcon />
@@ -416,7 +418,7 @@ function Agents() {
           <Tip label="Read limits again" end />
         </button>
       </Heading>
-      {!host.available && (
+      {!host.available && !host.engine && (
         <p className="yl-set__hint">
           Examples: agents connect in the desktop app. Here, signing in just works.
         </p>
