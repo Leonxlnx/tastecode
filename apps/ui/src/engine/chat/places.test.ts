@@ -229,7 +229,7 @@ describe('places.watch', () => {
     expect(e.of('engine.notice').at(-1)?.text).toBe(NOT_RENAMED)
   })
 
-  it('pins a project, which goes first', async () => {
+  it('pins a project: pinned ones first, each in the server’s order', async () => {
     const e = engine()
     e.places.handle({ type: 'places.watch' })
     await wait()
@@ -239,7 +239,7 @@ describe('places.watch', () => {
         .of('places.list')
         .at(-1)
         ?.places.map((one) => one.name),
-    ).toEqual(['Site', 'empty', 'app'])
+    ).toEqual(['empty', 'Site', 'app'])
     await wait()
     expect(e.asked('projects.pin')).toEqual([{ path: 'E:/work/empty', pinned: true }])
   })
