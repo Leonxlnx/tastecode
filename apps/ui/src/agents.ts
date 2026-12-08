@@ -28,17 +28,22 @@ if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 export type Agents = {
   /** False until the host has said anything. */
   known: boolean
+  /** The first full roster is in (`agents.state`'s `complete`): every agent looked for and
+      every sign-in asked. Until then the chat box neither sends nor picks a model (models.ts).
+      Once in, it stays in. */
+  complete: boolean
   agents: Agent[]
 }
 
 let state: Agents = {
   known: false,
+  complete: false,
   agents: [],
 }
 const listeners = new Set<() => void>()
 
-function set(agents: Agent[]) {
-  state = { known: true, agents }
+function set(agents: Agent[], complete = true) {
+  state = { known: true, complete: state.complete || complete, agents }
   for (const listener of listeners) listener()
 }
 
@@ -63,7 +68,7 @@ if (!host.demo) {
       .catch(() => {
         // Not drawn: those agents go without a mark.
       })
-      .then(() => set(message.agents))
+      .then(() => set(message.agents, message.complete !== false))
   })
   host.send({ type: 'agents.watch' })
   window.addEventListener('focus', () => host.send({ type: 'agents.refresh' }))

@@ -73,15 +73,17 @@ const entriesOf = (providers: Provider[]): Entry[] =>
   providers.flatMap((provider) => provider.models.map((model) => ({ ...model, provider })))
 
 /** Whether an agent can take a chat now: it's there, nothing is wrong with it, and you're
-    signed in to it (one whose sign-in hasn't been read yet counts: hidden, a slow read would
-    empty the picker). */
+    signed in to it. Read only once the first full roster is in (`usable`), so an account
+    whose sign-in is still unknown then is one its tool couldn't tell (or that has no sign-in
+    here): it isn't held back for good. */
 export const canRun = (agent: Agent) =>
   agent.installed !== false &&
   !agent.problem &&
   agent.accounts.some((account) => account.signedIn !== false)
 
 /** The providers you can use: the agents that can run (`canRun`) and have models to pick.
-    None until the agents have been heard from; with nothing signed in the picker says so. */
+    None until the first full roster is in (`known`: the caller's `known && complete`);
+    with nothing signed in the picker says so. */
 export function usable(agents: Agent[], known: boolean): Provider[] {
   if (!known) return []
   return providersOf(agents.filter(canRun)).filter((provider) => provider.models.length > 0)
@@ -110,36 +112,72 @@ export function findModel(agent: Agent, typed: string) {
 
 /** The model a new chat starts on: the first usable agent's own default. */
 export function defaultModel(): string {
-  const { agents, known } = agentsNow()
-  const first = usable(agents, known)[0]
+  const { agents, known, complete } = agentsNow()
+  const first = usable(agents, known && complete)[0]
   return (first?.models.find((model) => model.default) ?? first?.models[0])?.id ?? ''
 }
 
-/** A model by its key, or the default one; while nothing is known, a stand-in that names
-    what the key names. */
+/** A model by its key, or the default one; with no agent listing any, a stand-in that names
+    what the key names. Until the first full roster is in, a stand-in with no name and no
+    agent: nothing is picked yet (the box's look while nothing is known; it can't send). */
 export function modelById(id: string): Entry {
-  const { agents, known } = agentsNow()
+  const { agents, known, complete } = agentsNow()
+  if (!known || !complete) return standIn(id, '', undefined)
   const all = entriesOf(providersOf(agents))
   const found = all.find((model) => model.id === id)
   if (found) return found
-  const usableOnes = entriesOf(usable(agents, known))
+  const usableOnes = entriesOf(usable(agents, true))
   const fallback =
     usableOnes.find((model) => model.id === defaultModel()) ?? usableOnes[0] ?? all[0]
-  if (fallback && known) return fallback
+  if (fallback) return fallback
   const parsed = parseModelKey(id)
-  const agent = agents.find((one) => one.id === parsed?.agent)
+  return standIn(
+    id,
+    parsed?.agent ?? '',
+    agents.find((one) => one.id === parsed?.agent),
+  )
+}
+
+/** A model no agent lists (yet): named by its key, under the agent given (none: no agent). */
+function standIn(id: string, agentId: AgentId, agent: Agent | undefined): Entry {
+  const parsed = agentId ? parseModelKey(id) : null
   return {
     id,
     model: parsed?.model ?? '',
     name: parsed?.model || '',
     efforts: [],
     provider: {
-      id: parsed?.agent ?? '',
+      id: agentId,
       name: agent?.name ?? '',
       logo: logoFor(agent),
       models: [],
     },
   }
+}
+
+/**
+ * The model a new chat's box starts on: none until the first full roster is in. Then the one
+ * you used last if its agent can run (that agent's default where the model is gone), else the
+ * default of the first agent that can, in the roster's order, else the one you used last (the
+ * box says why it can't run). Never another agent's because its list happened to come first.
+ */
+export function startModel({ agents, known, complete } = agentsNow()): string {
+  if (!known || !complete) return ''
+  const ready = usable(agents, true)
+  const last = loadRecent()[0] ?? ''
+  const parsed = parseModelKey(last)
+  const own = parsed
+    ? ready.find((one) => one.id === parsed.agent || sameSource(one.id, parsed.agent))
+    : undefined
+  const pick = (provider: Provider) =>
+    (
+      provider.models.find((model) => model.id === last) ??
+      provider.models.find((model) => model.default) ??
+      provider.models[0]
+    )?.id ?? ''
+  if (own) return pick(own)
+  if (ready[0]) return pick(ready[0])
+  return last
 }
 
 /** A model's version, for the effort's tab: "Opus 5.5" gives "5.5"; none without one. */

@@ -3,7 +3,7 @@ import type { Agent } from '@yolren/contracts'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The agents as the window last heard them: each test sets its own roster.
-const roster = vi.hoisted(() => ({ agents: [] as Agent[], known: true }))
+const roster = vi.hoisted(() => ({ agents: [] as Agent[], known: true, complete: true }))
 vi.mock('../agents', () => ({
   agentsNow: () => roster,
   logoFor: () => undefined,
