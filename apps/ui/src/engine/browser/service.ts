@@ -99,6 +99,8 @@ export function createBrowserService(deps: {
   threadOf: (chat: string) => string | undefined
   /** Told when a chat the window started gets the server's id. */
   onThread: (listener: (chat: string, thread: string) => void) => () => void
+  /** Told when the server's list of chats changes (the chat on screen may be in it now). */
+  onChats: (listener: () => void) => () => void
   /** Says this window shows a chat, for the server to send its agent's commands here;
       the function returned takes it back. */
   announce: (thread: string) => () => void
@@ -154,6 +156,10 @@ export function createBrowserService(deps: {
 
   deps.onThread((chat) => {
     if (chat === shown) announceShown()
+  })
+  // A chat put on screen before the server's list came is announced once the list has it.
+  deps.onChats(() => {
+    if (shown !== null && !announced) announceShown()
   })
 
   connection.on('browser.command', (command) => {

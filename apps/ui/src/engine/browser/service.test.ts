@@ -23,6 +23,7 @@ function setup(threads: Record<string, string> = { 'chat-1': THREAD }) {
   const announced: string[] = []
   const withdrawn: string[] = []
   const started = new Set<(chat: string, thread: string) => void>()
+  const listChanged = new Set<() => void>()
   const service = createBrowserService({
     connection,
     emit: (message) => void told.push(message),
@@ -30,6 +31,10 @@ function setup(threads: Record<string, string> = { 'chat-1': THREAD }) {
     onThread: (listener) => {
       started.add(listener)
       return () => void started.delete(listener)
+    },
+    onChats: (listener) => {
+      listChanged.add(listener)
+      return () => void listChanged.delete(listener)
     },
     announce: (thread) => {
       announced.push(thread)
@@ -69,6 +74,11 @@ function setup(threads: Record<string, string> = { 'chat-1': THREAD }) {
     command,
     turn,
     settle,
+    /** The server's list of chats comes (or changes). */
+    list: (chat: string, thread: string) => {
+      threads[chat] = thread
+      for (const listener of listChanged) listener()
+    },
     start: (chat: string, thread: string) => {
       threads[chat] = thread
       for (const listener of started) listener(chat, thread)
@@ -97,6 +107,17 @@ describe('the agent’s browser in the engine', () => {
     // Another chat starting elsewhere doesn't touch it.
     t.start('local-8', 'thread-8')
     expect(t.announced).toEqual(['thread-7'])
+  })
+
+  it('announces a chat put on screen before the server listed it, once it does', () => {
+    const t = setup({})
+    t.service.handle({ type: 'browser.show', chat: 'chat-9' })
+    expect(t.announced).toEqual([])
+    t.list('chat-other', 'thread-other')
+    expect(t.announced).toEqual([])
+    t.list('chat-9', 'thread-9')
+    t.list('chat-9', 'thread-9')
+    expect(t.announced).toEqual(['thread-9'])
   })
 
   it('hands a command to the window and takes its answer back to the server', async () => {

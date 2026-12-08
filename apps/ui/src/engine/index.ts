@@ -126,6 +126,7 @@ export function startEngine(
     emit,
     threadOf: chat.threadOf,
     onThread: chat.onThread,
+    onChats: (listener) => projects.subscribe(listener),
     announce: (thread) =>
       showBrowserThread(
         (capabilities) => transport.request('client.capabilities', capabilities),
