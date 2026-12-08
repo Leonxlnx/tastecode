@@ -48,8 +48,16 @@ import {
 import type { ChatCommand, ChatInfo, ChatSummary } from '@yolren/contracts'
 import { AttachMenu } from './AttachMenu'
 import { matching, SlashMenu } from './SlashMenu'
-import { commandsFor, ownCommand } from './chat/commands'
-import { EFFORT_IDS, loadChoices, outgoing, pickerModel, runs, saveChoices } from './chat/outgoing'
+import { commandsFor, ownCommand, type CommandContext } from './chat/commands'
+import { useAgents } from './agents'
+import {
+  loadChoices,
+  outgoing,
+  pickerModel,
+  runnableMode,
+  runs,
+  saveChoices,
+} from './chat/outgoing'
 import {
   askCommands,
   lastSaid,
@@ -81,7 +89,17 @@ import {
   type Part,
 } from './message'
 import { ModelPicker } from './ModelPicker'
-import { loadRecent, modelById, rememberModel, versionOf } from './models'
+import {
+  canRun,
+  carryEffort,
+  effortName,
+  findModel,
+  loadRecent,
+  modelById,
+  rememberModel,
+  versionOf,
+} from './models'
+import { cantRun } from './engine/agents/words'
 import { EffortPicker } from './pages/EffortPicker'
 import { openNewProject } from './projectDialog'
 import { ChevronIcon, CloneIcon, FolderOpenIcon, ProjectIcon } from './pages/NavIcons'
@@ -105,9 +123,6 @@ import {
   switchProject,
   useWorkspace,
 } from './workspace'
-
-/** How hard the model thinks before it answers. */
-const EFFORTS = ['Low', 'Medium', 'High', 'XHigh', 'Max']
 
 /** The tray's menus. */
 type TrayMenu = 'project' | 'branch' | 'workspace' | 'permission'
@@ -137,7 +152,8 @@ export function Composer({
   onCommand?: (name: 'clear' | 'fork') => void
 }) {
   const [parts, setParts] = useState<Part[]>([])
-  const [effort, setEffort] = useState(() => EFFORT_IDS.indexOf(loadChoices().effort))
+  // How hard the model thinks before it answers: one of the model's own levels.
+  const [effort, setEffort] = useState(() => loadChoices().effort)
   const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
   // Where the chat runs (places.ts): the project and its branch, shared with the right
   // panel (workspace.ts), the branches made here, and the workspace; each chip in the tray
@@ -186,7 +202,6 @@ export function Composer({
   const [permission, setPermission] = useState<PermissionId>(() => loadChoices().mode)
   const [permissionMoved, setPermissionMoved] = useState(false)
   const permissionButton = useRef<HTMLButtonElement>(null)
-  const mode = PERMISSIONS.find((one) => one.id === permission)!
   // Whether the agent may stop to ask you things (the user's ask: a switch for it, by the
   // permissions): as you last left it, a chat's own under a chat.
   const [questions, setQuestions] = useState(() => loadChoices().questions)
@@ -194,20 +209,29 @@ export function Composer({
   const [model, setModel] = useState(() => loadRecent()[0]!)
   const [picker, setPicker] = useState<{ fromKeys: boolean } | null>(null)
   const modelButton = useRef<HTMLButtonElement>(null)
+  // The agents' models arrive from the agents service: read again when they change.
+  const { agents } = useAgents()
   const inUse = modelById(model)
+  const runner = agents.find((one) => one.id === inUse.provider.id)
+  // The modes the model's agent can run (all of them where it doesn't say), and the level
+  // of effort as the model names it (its own default for one it doesn't have).
+  const modes = PERMISSIONS.filter((one) => !runner?.modes || runner.modes.includes(one.id))
+  const mode = modes.find((one) => one.id === permission) ?? modes[0] ?? PERMISSIONS[0]!
+  const level = inUse.efforts.includes(effort) ? effort : carryEffort(effort, undefined, inUse)
   // A chat's box shows how that chat runs: taken up as the chat, or what the host knows of
   // it, changes (choosing here tells the host at once, so this doesn't undo a choice).
   const setup = info?.setup
+  // The picker's key for the chat's model, once its agent has listed it.
+  const theirs = setup ? pickerModel(setup.agent, setup.model) : null
   const stamp =
     chat && setup
-      ? `${chat.id}:${setup.model}:${setup.effort}:${setup.mode}:${setup.questions !== false}`
+      ? `${chat.id}:${setup.agent}:${theirs ?? setup.model}:${setup.effort}:${setup.mode}:${setup.questions !== false}`
       : ''
   const [taken, setTaken] = useState('')
   if (setup && stamp !== taken) {
     setTaken(stamp)
-    const theirs = pickerModel(setup.agent, setup.model)
     if (theirs) setModel(theirs)
-    setEffort(EFFORT_IDS.indexOf(setup.effort))
+    setEffort(setup.effort)
     if (setup.mode !== permission) {
       setPermission(setup.mode)
       setPermissionMoved(true)
@@ -232,10 +256,16 @@ export function Composer({
   // start (SlashMenu.tsx). `typed`: the name so far; `active`: the row lit; `shut`: Escape
   // closed it for this text.
   const cwd = chat ? chat.cwd : folder
-  const theirs = useCommands(cwd)
+  const listed = useCommands(cwd)
   const [slash, setSlash] = useState<{ typed: string; active: number } | null>(null)
   const [slashShut, setSlashShut] = useState<string | null>(null)
-  const commands = slash ? matching(commandsFor(theirs, !!chat), slash.typed) : []
+  // Yolren's own commands as the chat and the agent in use allow (commands.ts).
+  const context: CommandContext = {
+    ...(info?.can?.fork === false ? { fork: false } : {}),
+    ...(runner ? { models: (runner.models ?? []).map((one) => one.name) } : {}),
+    ...(runner ? { efforts: inUse.efforts } : {}),
+  }
+  const commands = slash ? matching(commandsFor(listed, !!chat, context), slash.typed) : []
   const slashOpen = slash !== null && slashShut !== slash.typed
   const form = useRef<HTMLFormElement>(null)
   // TasteCode's: Ctrl Enter (⌘Enter on a Mac) while the agent works hands the message to it
@@ -336,23 +366,25 @@ export function Composer({
 
   /** Yolren's own commands, done here instead of being sent. Says whether it was one. */
   const runOwn = (text: string) => {
-    const own = ownCommand(text, !!chat)
+    const own = ownCommand(text, !!chat, context)
     if (!own) return false
     const { name, rest } = own
     if (name === 'clear' || name === 'fork') onCommand?.(name)
     else if (name === 'rename' && chat && rest) renameChat(chat.id, rest.slice(0, 120))
     else if (name === 'model') {
-      const id = pickerModel('claude', rest.toLowerCase())
+      // One of the agent in use's models, by its id, its name or a part of its name.
+      const named = runner ? findModel(runner, rest) : undefined
+      const id = runner && named ? pickerModel(runner.id, named.id) : null
       if (id) {
         setModel(id)
         rememberModel(id)
         choose({ model: id })
       }
     } else if (name === 'effort') {
-      const level = EFFORT_IDS.indexOf(rest.toLowerCase() as (typeof EFFORT_IDS)[number])
-      if (level >= 0) {
-        setEffort(level)
-        choose({ effort: level })
+      const named = inUse.efforts.find((one) => one === rest.trim().toLowerCase())
+      if (named) {
+        setEffort(named)
+        choose({ effort: named })
       }
     }
     return true
@@ -490,8 +522,8 @@ export function Composer({
         message,
         {
           ...agent,
-          effort: EFFORT_IDS[effort]!,
-          mode: permission,
+          effort: level,
+          mode: mode.id,
           ...(questions ? {} : { questions: false }),
         },
         chat ? undefined : folder,
@@ -507,22 +539,39 @@ export function Composer({
 
   /** The effort and permissions you chose, kept for the next chat, and told to this one. */
   const choose = (change: {
-    effort?: number
+    effort?: string
     mode?: PermissionId
     model?: string
     questions?: boolean
   }) => {
+    // Another model keeps the effort's intent on its own scale (models.ts: carryEffort).
+    const next = change.model ? modelById(change.model) : undefined
+    const carried = next ? carryEffort(level, inUse, next) : undefined
+    if (carried !== undefined) setEffort(carried)
     saveChoices({
-      effort: EFFORT_IDS[change.effort ?? effort]!,
-      mode: change.mode ?? permission,
+      effort: change.effort ?? carried ?? level,
+      mode: change.mode ?? mode.id,
       questions: change.questions ?? questions,
     })
     if (!chat) return
     const runsIt = change.model ? runs(change.model) : null
     setChatSetup(chat.id, {
-      ...(change.effort !== undefined ? { effort: EFFORT_IDS[change.effort]! } : {}),
+      ...(change.effort !== undefined ? { effort: change.effort } : {}),
       ...(change.mode ? { mode: change.mode } : {}),
-      ...(runsIt ? { model: runsIt.model } : {}),
+      // A model of another agent moves the chat to that agent.
+      ...(runsIt
+        ? {
+            model: runsIt.model,
+            effort: carried ?? level,
+            ...(runsIt.agent !== setup?.agent
+              ? {
+                  agent: runsIt.agent,
+                  // In a mode the agent it moves to can run.
+                  mode: runnableMode(runsIt.agent, change.mode ?? mode.id),
+                }
+              : {}),
+          }
+        : {}),
       ...(change.questions !== undefined ? { questions: change.questions } : {}),
     })
   }
@@ -582,10 +631,12 @@ export function Composer({
     >
       {/* Why this can't be sent as it is, when it can't. */}
       {!agent ? (
-        <p className="yl-chat__note">
-          {inUse.name} runs on {inUse.provider.name}, which Yolren can’t run yet. Pick a Claude Code
-          model to send.
-        </p>
+        // Nothing to say until the agents have named the model's agent.
+        runner ? (
+          <p className="yl-chat__note">
+            {cantRun(inUse.name, runner.name, canRun(runner) ? 'model' : runner)}
+          </p>
+        ) : null
       ) : folder === null ? (
         <p className="yl-chat__note">
           {here.name} is an example project, with nothing on disk.
@@ -760,16 +811,24 @@ export function Composer({
               <SwapText text={inUse.name} />
               <ChevronIcon size={14} />
             </button>
-            <span className="yl-chat__sep" aria-hidden />
-            <EffortPicker
-              levels={EFFORTS}
-              value={effort}
-              onChange={(level) => {
-                setEffort(level)
-                choose({ effort: level })
-              }}
-              version={versionOf(inUse.name)}
-            />
+            {/* Only for a model with levels to choose between (its own, keyed so another
+                model's scale starts afresh). */}
+            {inUse.efforts.length > 1 && (
+              <>
+                <span className="yl-chat__sep" aria-hidden />
+                <EffortPicker
+                  key={inUse.efforts.join()}
+                  levels={inUse.efforts.map(effortName)}
+                  value={Math.max(0, inUse.efforts.indexOf(level))}
+                  onChange={(at) => {
+                    const picked = inUse.efforts[at]!
+                    setEffort(picked)
+                    choose({ effort: picked })
+                  }}
+                  version={versionOf(inUse.name)}
+                />
+              </>
+            )}
           </div>
         </div>
         {/* While the agent works and nothing's typed, send is Stop. */}
@@ -942,28 +1001,33 @@ export function Composer({
         label="Permissions"
         width={264}
         twoLine
-        choices={PERMISSIONS.map((one) => ({
+        choices={modes.map((one) => ({
           id: one.id,
           label: one.label,
           detail: one.detail,
           icon: <one.icon />,
         }))}
-        actions={[
-          // Not a mode: a setting on the tray under them, flipped with the menu left open.
-          {
-            id: QUESTIONS,
-            label: 'Ask me questions',
-            icon: <QuestionIcon />,
-            on: questions,
-            onSelect: () => {
-              setQuestions(!questions)
-              choose({ questions: !questions })
-            },
-          },
-        ]}
-        value={permission}
+        actions={
+          // Not a mode: a setting on the tray under them, flipped with the menu left open;
+          // only where the agent's questions can be turned away.
+          runner?.can?.questions === false || info?.can?.questions === false
+            ? []
+            : [
+                {
+                  id: QUESTIONS,
+                  label: 'Ask me questions',
+                  icon: <QuestionIcon />,
+                  on: questions,
+                  onSelect: () => {
+                    setQuestions(!questions)
+                    choose({ questions: !questions })
+                  },
+                },
+              ]
+        }
+        value={mode.id}
         onPick={(id) => {
-          if (id === permission) return
+          if (id === mode.id) return
           setPermission(id as PermissionId)
           setPermissionMoved(true)
           choose({ mode: id as PermissionId })
@@ -995,7 +1059,7 @@ export function Composer({
         open={picker !== null}
         fromKeys={picker?.fromKeys ?? false}
         anchor={modelButton}
-        value={model}
+        value={inUse.id}
         onSelect={(id) => {
           setModel(id)
           choose({ model: id })

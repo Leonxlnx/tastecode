@@ -1,10 +1,12 @@
 import type { NativeMenuAction } from './menu-contract.js'
 
 /**
- * The designer's interface has no menu listener: every command is a key its page listens
- * for (pages/NewDesign.tsx, RightPanel.tsx, ZoomPill.tsx). So a menu item reaches it as the
- * same key press, dispatched in the page by the luneri bridge. `primary` is ⌘ on macOS and
- * Ctrl elsewhere, as his page reads it.
+ * The designer's interface has no menu listener of its own. A menu item whose command has a
+ * key there reaches it as the same key press, dispatched in the page by the luneri bridge
+ * (pages/NewDesign.tsx, RightPanel.tsx, ZoomPill.tsx listen). `primary` is ⌘ on macOS and
+ * Ctrl elsewhere, as his page reads it. A command it has with no key (focusing the chat box,
+ * opening Pull requests) arrives as a page command instead (apps/ui/src/desktopMenu.ts).
+ * Items for commands it doesn't have at all are left out of the menu.
  */
 export type LuneriKeyChord = {
   key: string
@@ -27,6 +29,8 @@ const MENU_KEYS = {
   // The right panel (his ⌘⌥B).
   toggleWorkspace: { key: 'b', code: 'KeyB', primary: true, alt: true },
   interrupt: { key: '.', code: 'Period', primary: true },
+  // Search lists the projects (as the classic Switch Project opens the palette on them).
+  switchProject: { key: 'k', code: 'KeyK', primary: true },
 } satisfies Partial<Record<NativeMenuAction, LuneriKeyChord>>
 
 /** The key press a menu action arrives as in the interface; undefined when it has none. */
@@ -40,9 +44,42 @@ export const LUNERI_ZOOM_KEYS = {
   reset: { key: '0', code: 'Digit0', primary: true },
 } satisfies Record<'in' | 'out' | 'reset', LuneriKeyChord>
 
-/** Menu actions the designer's interface has nothing for; their items do nothing there. */
+/**
+ * Commands the interface has with no key: the page does them when the bridge passes them on.
+ * focusComposer: the chat box of the tab that's up; previousChat / nextChat: the tab before or
+ * after (as its Ctrl+Shift+Tab / Ctrl+Tab); toggleSessionPin: pins or unpins the chat that's
+ * up; newProject: Open folder, its way of adding a folder; openPullRequests: Pull requests.
+ */
+export const LUNERI_PAGE_COMMANDS = [
+  'focusComposer',
+  'previousChat',
+  'nextChat',
+  'toggleSessionPin',
+  'newProject',
+  'openPullRequests',
+] as const satisfies readonly NativeMenuAction[]
+
+export type LuneriPageCommand = (typeof LUNERI_PAGE_COMMANDS)[number]
+
+const pageCommands = new Set<unknown>(LUNERI_PAGE_COMMANDS)
+
+export function isLuneriPageCommand(value: unknown): value is LuneriPageCommand {
+  return pageCommands.has(value)
+}
+
+/** What a menu action becomes in the interface: a key press, a page command, or nothing. */
+export type LuneriRoute =
+  { key: LuneriKeyChord; command?: never } | { command: LuneriPageCommand; key?: never } | undefined
+
+export function luneriRouteFor(action: NativeMenuAction): LuneriRoute {
+  const key = luneriKeyFor(action)
+  if (key) return { key }
+  return isLuneriPageCommand(action) ? { command: action } : undefined
+}
+
+/** Menu actions the designer's interface has nothing for: their items are left out there. */
 export function unroutedLuneriActions(all: readonly NativeMenuAction[]): NativeMenuAction[] {
-  return all.filter((action) => !luneriKeyFor(action))
+  return all.filter((action) => !luneriRouteFor(action))
 }
 
 export function isLuneriKeyChord(value: unknown): value is LuneriKeyChord {

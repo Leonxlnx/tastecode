@@ -312,11 +312,9 @@ export function ChatView({
     return (
       <div className="yl-thread" data-empty="">
         <div className="yl-empty">
-          <p className="yl-empty__title">
-            {host.available ? 'This chat is gone' : 'An example chat'}
-          </p>
+          <p className="yl-empty__title">{!host.demo ? 'This chat is gone' : 'An example chat'}</p>
           <p className="yl-empty__detail">
-            {host.available
+            {!host.demo
               ? 'It was deleted, here or in another window.'
               : 'It’s here to show how the list looks. Start a new chat to work with an agent.'}
           </p>
