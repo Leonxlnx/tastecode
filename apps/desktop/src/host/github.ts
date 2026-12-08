@@ -10,8 +10,7 @@
  * `gh auth login --web`, the one-time code passed on to type there) and switching between
  * gh's accounts (`switchGitHub`).
  */
-import { execFile, type ChildProcess } from 'node:child_process'
-import { promisify } from 'node:util'
+import type { ChildProcess } from 'node:child_process'
 import type {
   GitHubAccount,
   GitHubStatus,
@@ -20,9 +19,8 @@ import type {
   PullRequestCheck,
   PullRequestDetail,
 } from '@yolren/contracts'
+import { runGit } from './git'
 import { locate, runTool, startTool, stopTool } from './tools'
-
-const run = promisify(execFile)
 
 const fields = (value: unknown) =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
@@ -124,10 +122,9 @@ function repoOf(remote: string) {
 
 async function repoOfFolder(folder: string) {
   try {
-    const { stdout } = await run('git', ['config', '--get', 'remote.origin.url'], {
+    const { stdout } = await runGit(['config', '--get', 'remote.origin.url'], {
       cwd: folder,
       timeout: 4000,
-      windowsHide: true,
     })
     return repoOf(stdout)
   } catch {
