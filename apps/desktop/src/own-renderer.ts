@@ -27,3 +27,13 @@ export function isRendererFileUrl(
 export function rendererFileUrl(indexPath: string, windows = process.platform === 'win32'): string {
   return pathToFileURL(indexPath, { windows }).href
 }
+
+/**
+ * The development renderer server named by HARNESS_DEV_SERVER (set by `pnpm dev`), or
+ * undefined. A packaged app never honours it: its page is trusted as the app's own renderer
+ * and gets the bridge and the host port, so an environment variable (a poisoned shortcut, a
+ * launcher script, a user-level variable) must not be able to choose it.
+ */
+export function devServerUrl(env: NodeJS.ProcessEnv, packaged: boolean): string | undefined {
+  return packaged ? undefined : env['HARNESS_DEV_SERVER']
+}
