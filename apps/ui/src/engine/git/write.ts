@@ -109,10 +109,11 @@ export function said(error: unknown, fallback: string): string {
 }
 
 /** A path as compared: one kind of slash, no slash at the end, and a Windows drive's case. */
-const same = (path: string) => {
+const keyOf = (path: string) => {
   const flat = path.replace(/\\/g, '/').replace(/\/+$/, '')
   return /^[a-z]:\//i.test(flat) ? flat.toLowerCase() : flat
 }
+const same = (one: string, other: string) => keyOf(one) === keyOf(other)
 
 export function createRepoService(deps: {
   connection: Connection
