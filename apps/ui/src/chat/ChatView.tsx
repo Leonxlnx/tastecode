@@ -467,7 +467,7 @@ export function ChatView({
                       data-item={item.id}
                       data-live={item.live || undefined}
                     >
-                      <Markdown text={item.text} />
+                      <Markdown text={item.text} chat={id} />
                     </div>
                   )
                 case 'question':

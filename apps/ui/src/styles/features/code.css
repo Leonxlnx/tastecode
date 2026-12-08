@@ -222,3 +222,45 @@
 .f-code-lb__step:disabled {
   opacity: 0.35;
 }
+
+/* ---------- A picture in a reply (ReplyPicture.tsx) ----------
+   A screenshot an agent shows, in the reply's column: up to 320px high, on a hairline like
+   a sheet resting in a page, its corners the chat cards' squircle. Pressed, it opens large.
+   Before it's read, or if it can't be, its name in a quiet chip in its place. */
+.f-code-shots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+.f-code-shot {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: var(--yl-code-bg);
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 10%);
+  cursor: default;
+}
+
+.f-code-shot img {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  animation: yl-pop-soft 420ms var(--nd-glide) backwards;
+}
+
+.f-code-shot:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 1px;
+}
+
+.f-code-shot[data-state] {
+  height: 28px;
+  padding: 0 10px;
+  color: var(--nd-text-3);
+  font: 400 12px / 28px var(--font-ui);
+}

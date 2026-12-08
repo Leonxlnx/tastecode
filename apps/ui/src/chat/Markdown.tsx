@@ -11,6 +11,7 @@
  */
 import type { ReactNode } from 'react'
 import { CodeBlock } from './CodeBlock'
+import { PictureChat, ReplyPictures } from './ReplyPicture'
 import { openLink } from './store'
 
 type Item = { blocks: Block[]; task: boolean | null }
@@ -199,7 +200,11 @@ function inline(text: string, key = ''): ReactNode[] {
 function BlockView({ block }: { block: Block }): ReactNode {
   switch (block.kind) {
     case 'p':
-      return <p>{inline(block.text)}</p>
+      return (
+        <ReplyPictures text={block.text}>
+          <p>{inline(block.text)}</p>
+        </ReplyPictures>
+      )
     case 'h': {
       const Tag = `h${Math.min(block.level + 1, 6)}` as 'h2'
       return <Tag data-level={block.level}>{inline(block.text)}</Tag>
@@ -293,12 +298,15 @@ function chunks(text: string): string[] {
   return out
 }
 
-export function Markdown({ text }: { text: string }) {
+/** `chat`: the chat it's in, where its pictures are read from (ReplyPicture.tsx). */
+export function Markdown({ text, chat }: { text: string; chat?: string }) {
   return (
-    <div className="yl-md">
-      {chunks(text).map((source, i) => (
-        <Chunk key={i} source={source} />
-      ))}
-    </div>
+    <PictureChat value={chat}>
+      <div className="yl-md">
+        {chunks(text).map((source, i) => (
+          <Chunk key={i} source={source} />
+        ))}
+      </div>
+    </PictureChat>
   )
 }
