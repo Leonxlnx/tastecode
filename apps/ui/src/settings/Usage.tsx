@@ -106,6 +106,7 @@ export function Usage() {
   // only turns the refresh tool.
   const indexing =
     history?.scanning && (history.indexedAt === 0 || usage.rebuilt) ? history.scanning : undefined
+  const axis = history && axisOf(history, now)
 
   return (
     <>
@@ -191,7 +192,14 @@ export function Usage() {
       ) : history.agents.length === 0 ? (
         <div className="yl-set__sheet">
           <div className="yl-set__card">
-            <p className="yl-set__loading">No sessions {periodOf(history.period).within}.</p>
+            {indexing ? (
+              <p className="yl-set__loading">
+                <RunningIcon kind="chase" />
+                Reading your agents’ histories…
+              </p>
+            ) : (
+              <p className="yl-set__loading">No sessions {periodOf(history.period).within}.</p>
+            )}
           </div>
         </div>
       ) : (
@@ -199,7 +207,7 @@ export function Usage() {
           <AgentSheet
             key={`${history.period}:${agent.id}`}
             agent={agent}
-            axis={axisOf(history, now)}
+            axis={axis!}
             unit={history.span === 7 ? 'week' : 'day'}
           />
         ))
@@ -330,13 +338,16 @@ function Notes({
           {formatValue(history.value + history.cacheSavings)}.
         </p>
       )}
-      <p className="yl-set__hint">
-        Values are what the tokens would cost at public API list prices, not what your plans bill.
-        {partial &&
-          ` Public prices cover ${Math.floor((history.priced ?? 0) * 100)}% of these tokens, so the total is a partial estimate.`}
-        {history.warnings.map((warning) => ` ${warning}`)}
-        {sibling && ' ≈ marks a model priced from a sibling.'}
-      </p>
+      {(history.tokens > 0 || history.warnings.length > 0) && (
+        <p className="yl-set__hint">
+          {history.tokens > 0 &&
+            'Values are what the tokens would cost at public API list prices, not what your plans bill.'}
+          {partial &&
+            ` Public prices cover ${Math.floor((history.priced ?? 0) * 100)}% of these tokens, so the total is a partial estimate.`}
+          {history.warnings.map((warning) => ` ${warning}`)}
+          {sibling && ' ≈ marks a model priced from a sibling.'}
+        </p>
+      )}
       <p className="yl-set__hint">
         {indexing && history.scanning
           ? `Reading ${histories}. Figures so far are from ${plural(history.scanning.done, 'file', 'files')}.`
