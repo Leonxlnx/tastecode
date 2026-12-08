@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import type { AgentBrowserCommand, ClientMessage, HostMessage } from '@yolren/contracts'
-import { act, useRef, useState } from 'react'
+import { act, useRef, useState, type DetailedHTMLProps, type HTMLAttributes } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -295,7 +295,7 @@ function Panel({ onOpen }: { onOpen: (tool: 'browser') => void }) {
 declare module 'react' {
   namespace JSX {
     interface IntrinsicElements {
-      'webview-stub': React.DetailedHTMLProps<React.HTMLAttributes<HTMLElement>, HTMLElement> & {
+      'webview-stub': DetailedHTMLProps<HTMLAttributes<HTMLElement>, HTMLElement> & {
         src?: string
       }
     }
