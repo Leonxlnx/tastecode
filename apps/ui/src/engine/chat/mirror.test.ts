@@ -444,6 +444,28 @@ describe('questions', () => {
     })
   })
 
+  it('says which questions take words of your own, and which are typed hidden', () => {
+    const typed = {
+      ...request,
+      questions: [
+        { ...request.questions[0]!, allowOther: true },
+        { ...request.questions[0]!, id: 'key', question: 'Your key?', options: null, secret: true },
+      ],
+    }
+    const chat = run([started(), { type: 'user_input.requested', request: typed }])
+    const items = chat.history().items
+    // The card takes the words itself: no notice that it can't.
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      kind: 'question',
+      questions: [
+        { question: 'Which way?', other: true, options: [{ label: 'A' }, { label: 'B' }] },
+        { question: 'Your key?', other: true, secret: true, options: [] },
+      ],
+    })
+    expect(chat.history().items[0]).not.toHaveProperty('questions.0.secret')
+  })
+
   it('outlives its turn', () => {
     const chat = run([started(), { type: 'user_input.requested', request }, completed()])
     expect(chat.history().items[0]).toMatchObject({ kind: 'question', state: 'open' })

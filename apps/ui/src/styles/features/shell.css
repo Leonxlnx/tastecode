@@ -1,0 +1,35 @@
+/* ---------- The update in the sidebar's top bar (UpdateButton.tsx) ----------
+   A top-bar icon button like Search beside it (.nd-top__icon: 28px, the muted text colour,
+   full colour on hover), there only while an update has news. Ready, its arrow is in ink:
+   it's something to do, not a tool that's always there. Downloading or waiting, it widens
+   to say how far or for how many, in the hint's quiet weight and with figures that don't
+   jump as they tick. Its hint and hover are his (.nd-top__icon carries the hint anchor). */
+.f-shell-update {
+  gap: 5px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+}
+
+.f-shell-update[data-state='ready'] {
+  color: var(--nd-text);
+}
+
+.f-shell-update[data-wide] {
+  display: flex;
+  width: auto;
+  padding: 0 7px 0 6px;
+}
+
+.f-shell-update__count {
+  font: 500 12px / 1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.f-shell-update:disabled {
+  cursor: default;
+}
+
+.f-shell-update:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 1px;
+}

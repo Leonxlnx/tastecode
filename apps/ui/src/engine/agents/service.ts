@@ -22,12 +22,16 @@ import {
   type SourceDetail,
 } from '../core/roster'
 import { parseSourceId, sourceId } from '../core/sources'
+import { rosterComplete } from './complete'
 import type { LimitSource } from './limits'
 import { accountLabel } from './words'
 import { accountKey, agentsOf, limitKey, type AuthRead, type SigningIn } from './state'
 
 /** Focus fires often: a refresh without `now` skips what was read this recently. */
 const QUIET_MS = 60_000
+/** The longest the first full roster is waited for: a sign-in or a list of models that never
+    answers can't keep the chat box from sending for good. */
+const COMPLETE_WITHIN_MS = 20_000
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -56,6 +60,8 @@ export function createAgentsService(deps: {
   connection: Connection
   roster: RosterStore
   emit: Emit
+  /** For tests: how long the first full roster is waited for. */
+  completeWithinMs?: number
 }): { handle(message: AgentsClientMessage): void } {
   const { connection, roster, emit } = deps
   const extra = extrasOf(roster)
@@ -68,14 +74,36 @@ export function createAgentsService(deps: {
   const limitsAsked = new Map<string, number>()
   let watching = false
   let queued = false
+  // The first full roster (complete.ts): once in, it stays in.
+  let complete = false
+  let deadline: ReturnType<typeof setTimeout> | undefined
+  const isComplete = () => {
+    if (complete) return true
+    complete = rosterComplete({
+      known: roster.known,
+      sources: roster.sources(),
+      checkable,
+      accountIds,
+      auth,
+    })
+    if (complete && deadline !== undefined) clearTimeout(deadline)
+    else if (!complete && deadline === undefined)
+      deadline = setTimeout(() => {
+        complete = true
+        say()
+      }, deps.completeWithinMs ?? COMPLETE_WITHIN_MS)
+    return complete
+  }
 
   const say = () => {
     if (!watching || !roster.known || queued) return
     queued = true
     queueMicrotask(() => {
       queued = false
+      const whole = isComplete()
       emit({
         type: 'agents.state',
+        complete: whole,
         agents: agentsOf({
           sources: roster.sources(),
           detail: extra.detail,

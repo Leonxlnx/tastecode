@@ -10,7 +10,7 @@
  * against the classic client's in-memory demo server instead: no server, no agent, for trying
  * the engine itself.
  */
-import type { ClientMessage } from '@yolren/contracts'
+import type { ClientMessage, ShellClientMessage } from '@yolren/contracts'
 import { createAgentsService } from './agents/service'
 import { createChatService } from './chat/service'
 import { createConnection } from './core/connection'
@@ -27,12 +27,13 @@ import { lazyTransport } from './core/lazy-transport'
 import { createProjectsStore } from './core/projects'
 import { createRosterStore } from './core/roster'
 import { createFeedbackService, type FeedbackClientMessage } from './feedback/service'
+import { createShellService } from './shell/service'
 import { createUsageService, type UsageClientMessage } from './usage/service'
 import type { AgentsClientMessage, ChatClientMessage, Emit, Kept, RosterStore } from './core/types'
 
 export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`,
-      `usage.` or `feedback.`. */
+      `shell.`, `usage.` or `feedback.`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -65,6 +66,8 @@ const isChat = (message: ClientMessage): message is ChatClientMessage =>
   message.type.startsWith('chat.')
 const isAgents = (message: ClientMessage): message is AgentsClientMessage =>
   message.type.startsWith('agents.')
+const isShell = (message: ClientMessage): message is ShellClientMessage =>
+  message.type.startsWith('shell.')
 const isUsage = (message: ClientMessage): message is UsageClientMessage =>
   message.type.startsWith('usage.')
 const isFeedback = (message: ClientMessage): message is FeedbackClientMessage =>
@@ -120,6 +123,7 @@ export function startEngine(
     kept: options.kept ?? pageStorage(),
   })
   const agents = createAgentsService({ connection, roster, emit })
+  const shell = createShellService({ connection, emit })
   const usage = createUsageService({ connection, roster, emit })
   const feedback = createFeedbackService({ connection, projects, emit })
   // Every listener for the server's pushes is on by now: a push is only read for a channel
@@ -138,10 +142,15 @@ export function startEngine(
 
   return {
     handles: (message) =>
-      isChat(message) || isAgents(message) || isUsage(message) || isFeedback(message),
+      isChat(message) ||
+      isAgents(message) ||
+      isShell(message) ||
+      isUsage(message) ||
+      isFeedback(message),
     send(message) {
       if (isChat(message)) chat.handle(message)
       else if (isAgents(message)) agents.handle(message)
+      else if (isShell(message)) shell.handle(message)
       else if (isUsage(message)) usage.handle(message)
       else if (isFeedback(message)) feedback.handle(message)
     },
