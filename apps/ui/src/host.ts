@@ -55,19 +55,67 @@ const tell = (message: HostMessage) => {
 }
 engine?.on(tell)
 
+/**
+ * The host can start over (it crashed and was started again) and hand the page a new port.
+ * What it knew is gone with it, so: the terminals that were open are told they've ended, and
+ * what was being read when it went (never a write) is asked again, so nothing waits for good.
+ */
+const READS = new Set<ClientMessage['type']>([
+  'git.read',
+  'fs.list',
+  'fs.files',
+  'fs.read',
+  'git.status',
+  'git.diff',
+  'ports.list',
+  'sim.list',
+  'sim.settings',
+  'mcp.list',
+  'skills.list',
+  'prs.list',
+  'prs.detail',
+  'github.status',
+  'project.where',
+])
+/** Reads still unanswered, by their id, or by their type (and folder) for those with none. */
+const reading = new Map<string, ClientMessage>()
+const terminals = new Set<string>()
+/** The simulator being watched, to watch it again. */
+let watching: ClientMessage | null = null
+const keyOf = (message: ClientMessage | HostMessage) =>
+  'id' in message ? message.id : 'cwd' in message ? `${message.type}:${message.cwd}` : message.type
+
+function post(to: MessagePort, message: ClientMessage) {
+  if (message.type === 'pty.open') terminals.add(message.id)
+  else if (message.type === 'pty.close') terminals.delete(message.id)
+  else if (message.type === 'sim.watch') watching = message.udid ? message : null
+  else if (READS.has(message.type)) reading.set(keyOf(message), message)
+  to.postMessage(message)
+}
+
 if (window.yolren) {
   window.addEventListener('message', (event) => {
     if (event.source !== window || event.data !== 'yolren:host-port') return
     const [received] = event.ports
     if (!received) return
+    const before = port
     port = received
     port.onmessage = (message: MessageEvent<HostMessage>) => {
       // A host that still answers for the engine's families isn't the one to believe.
       if (engine && ours(message.data.type)) return
       if (message.data.type === 'ready') shell = message.data.shell
+      else if (message.data.type === 'pty.exit') terminals.delete(message.data.id)
+      else if (reading.size) reading.delete(keyOf(message.data))
       tell(message.data)
     }
-    for (const message of queue.splice(0)) port.postMessage(message)
+    if (before) {
+      before.close()
+      for (const id of terminals) tell({ type: 'pty.exit', id, code: -1 })
+      terminals.clear()
+      if (watching) port.postMessage(watching)
+      for (const message of reading.values()) port.postMessage(message)
+    }
+    for (const message of queue.splice(0)) post(port, message)
   })
   window.yolren.connect()
 }
@@ -81,7 +129,7 @@ export const host = {
 
   send(message: ClientMessage): void {
     if (engine?.handles(message)) engine.send(message)
-    else if (port) port.postMessage(message)
+    else if (port) post(port, message)
     else queue.push(message)
   },
 
