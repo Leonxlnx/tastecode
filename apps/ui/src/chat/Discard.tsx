@@ -14,7 +14,6 @@
  */
 import { useEffect, useState } from 'react'
 import { checkoutOf, discardCheckout, real } from '../features/git/where'
-import { useSummary } from './store'
 
 type Known = {
   chat: string
@@ -25,14 +24,14 @@ type Known = {
 
 /** The words, for the owner to review. */
 export const DISCARD_WORDS = {
-  detail: (branch: string | undefined) =>
-    `Its own checkout${branch ? ` on ${branch}` : ''} has changes nobody committed. They’re thrown away with it.`,
-  verb: 'Discard and delete',
-  busy: 'Discarding…',
+  // The chat menu is 184px wide (his): a short line, and the list's own verb, so Cancel and
+  // the verb keep their room. The chat's header names the checkout's branch.
+  detail: 'Its own checkout has changes nobody committed. They go with it.',
+  verb: 'Delete',
+  busy: 'Deleting…',
 } as const
 
 export function useDiscard(chat: string | null) {
-  const summary = useSummary(chat)
   const [known, setKnown] = useState<Known | null>(null)
 
   useEffect(() => {
@@ -49,7 +48,7 @@ export function useDiscard(chat: string | null) {
   const mine = known && known.chat === chat ? known : null
   const confirm = mine?.dirty
     ? {
-        detail: mine.error ?? DISCARD_WORDS.detail(summary?.branch),
+        detail: mine.error ?? DISCARD_WORDS.detail,
         verb: DISCARD_WORDS.verb,
         busy: mine.busy ? DISCARD_WORDS.busy : undefined,
       }
