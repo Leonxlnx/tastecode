@@ -31,6 +31,11 @@ const QUIET_MS = 60_000
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
+/** Opens a sign-in page in your browser (the desktop shell sends a window.open there). */
+const openUrl = (url: string) => {
+  if (typeof window !== 'undefined') window.open(url, '_blank', 'noopener,noreferrer')
+}
+
 /** A roster without the agents half's extras (A's stub) still serves the basics. */
 function extrasOf(
   roster: RosterStore,
@@ -105,7 +110,11 @@ export function createAgentsService(deps: {
   const checkable = (source: Source) =>
     source.installed === true && extra.detail(source.id)?.kind !== 'connection'
 
-  async function readAuth(source: Source, account: string) {
+  async function readAuth(
+    source: Source,
+    account: string,
+    intent: 'background' | 'refresh' = 'background',
+  ) {
     const key = accountKey(source.id, account)
     asked.set(key, Date.now())
     try {
@@ -115,7 +124,7 @@ export function createAgentsService(deps: {
         ...(result.email ? { email: result.email } : {}),
         ...(result.plan ? { plan: result.plan } : {}),
       })
-      if (result.signedIn) void readLimits(source, account, 'background')
+      if (result.signedIn) void readLimits(source, account, intent)
     } catch (error) {
       auth.set(key, { problem: message(error) })
     }
@@ -154,7 +163,7 @@ export function createAgentsService(deps: {
       if (!checkable(source)) continue
       for (const account of accountIds(source)) {
         const key = accountKey(source.id, account)
-        if (all || now - (asked.get(key) ?? 0) >= QUIET_MS) void readAuth(source, account)
+        if (all || now - (asked.get(key) ?? 0) >= QUIET_MS) void readAuth(source, account, intent)
         else if (intent === 'refresh') void readLimits(source, account, intent)
       }
     }
@@ -184,7 +193,7 @@ export function createAgentsService(deps: {
           target(source, account),
         )
         signing.set(key, { phase: authUrl ? 'browser' : 'starting', loginId })
-        if (authUrl) window.open(authUrl, '_blank', 'noopener,noreferrer')
+        if (authUrl) openUrl(authUrl)
       } catch (error) {
         signing.delete(key)
         problems.set(key, message(error))
@@ -196,7 +205,7 @@ export function createAgentsService(deps: {
     signing.set(key, { phase: 'starting', cli: true })
     say()
     try {
-      await beginLogin(connection.transport, target(source, account))
+      await beginLogin(connection.transport, target(source, account), openUrl)
     } catch (error) {
       signing.delete(key)
       problems.set(key, message(error))
