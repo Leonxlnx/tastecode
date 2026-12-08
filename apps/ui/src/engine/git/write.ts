@@ -156,7 +156,7 @@ export function createRepoService(deps: {
 
   async function read(message: Extract<RepoClientMessage, { type: 'repo.read' }>) {
     try {
-      const place = await placeOf(message.path, message.chat)
+      const place = await placeOf(message.path, message.inChat)
       const checkout = await connection.request('pullRequests.forCheckout', {
         ...place,
         ...(message.fresh ? { refresh: true } : {}),
@@ -170,7 +170,7 @@ export function createRepoService(deps: {
 
   async function draft(message: Extract<RepoClientMessage, { type: 'repo.draft' }>) {
     try {
-      const place = await placeOf(message.path, message.chat)
+      const place = await placeOf(message.path, message.inChat)
       const { message: text } = await connection.request(
         'backgroundModel.generateCommitMessage',
         place,
@@ -183,7 +183,7 @@ export function createRepoService(deps: {
 
   async function commit(message: Extract<RepoClientMessage, { type: 'repo.commit' }>) {
     try {
-      const place = await placeOf(message.path, message.chat)
+      const place = await placeOf(message.path, message.inChat)
       // Changes lists new files, so committing what it shows takes them too.
       const done = await connection.request('workspace.commit', {
         ...place,
@@ -203,7 +203,7 @@ export function createRepoService(deps: {
 
   async function push(message: Extract<RepoClientMessage, { type: 'repo.push' }>) {
     try {
-      const place = await placeOf(message.path, message.chat)
+      const place = await placeOf(message.path, message.inChat)
       const done = await connection.request('workspace.push', place)
       answer({ type: 'repo.pushed', id: message.id, branch: done.branch, remote: done.remote })
     } catch (error) {
@@ -213,7 +213,7 @@ export function createRepoService(deps: {
 
   async function open(message: Extract<RepoClientMessage, { type: 'repo.pr' }>) {
     try {
-      const place = await placeOf(message.path, message.chat)
+      const place = await placeOf(message.path, message.inChat)
       const made = await connection.request('pullRequests.create', {
         ...place,
         title: message.title,

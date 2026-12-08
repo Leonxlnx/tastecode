@@ -195,8 +195,8 @@ describe('the repo.* messages against the server', () => {
       'workspace.commit': () => ({ commit: HASH }),
       'workspace.push': () => ({ branch: 'feature', remote: 'origin' }),
     })
-    await ask({ type: 'repo.commit', id: 'c1', path: 'E:/work/app', chat: 'th-1', message: 'A' })
-    await ask({ type: 'repo.push', id: 'p1', path: 'E:/work/app', chat: 'th-own' })
+    await ask({ type: 'repo.commit', id: 'c1', path: 'E:/work/app', inChat: 'th-1', message: 'A' })
+    await ask({ type: 'repo.push', id: 'p1', path: 'E:/work/app', inChat: 'th-own' })
     expect(calls('workspace.commit')[0]).toMatchObject({ threadId: 'th-1' })
     expect(calls('workspace.push')).toEqual([{ projectPath: 'E:/work/app' }])
   })
@@ -208,7 +208,7 @@ describe('the repo.* messages against the server', () => {
       { 'workspace.push': () => ({ branch: 'f', remote: 'origin' }) },
       kept,
     )
-    await ask({ type: 'repo.push', id: 'p1', path: 'E:\\work\\app\\', chat: 'ui-7' })
+    await ask({ type: 'repo.push', id: 'p1', path: 'E:\\work\\app\\', inChat: 'ui-7' })
     expect(calls('workspace.push')).toEqual([{ projectPath: 'E:/work/app', threadId: 'th-1' }])
   })
 

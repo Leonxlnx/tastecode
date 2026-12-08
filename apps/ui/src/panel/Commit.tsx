@@ -108,7 +108,7 @@ export function CommitBox({
   const fresh = useRef(false)
   /** The message is a drafted one nobody has edited, and the changes it was drafted for. */
   const drafted = useRef<string | null>(null)
-  const place = { path, ...(chat ? { chat } : {}) }
+  const place = { path, ...(chat ? { inChat: chat } : {}) }
 
   useEffect(() => {
     alive.current = true

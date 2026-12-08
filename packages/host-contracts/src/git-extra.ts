@@ -3,7 +3,8 @@
  * host reads git (`git.status`, `git.diff`) but writes nothing; these are answered by the
  * engine from TasteCode's server, which owns the git and gh command lines. Each names a
  * folder (`path`: the chat's or the project's, as Changes shows it) and, for a chat, the
- * chat (`chat`: the window's id for it).
+ * chat (`inChat`: the window's id for it; not `chat`, which the window reads as "a message
+ * about this chat").
  */
 
 /** A pull request whose head is the folder's branch, as the Changes foot shows it. */
@@ -42,22 +43,22 @@ export type RepoState = {
 export type RepoClientMessage =
   /** What the folder's branch can do next (push, a pull request). `fresh`: ask GitHub again
       rather than take the server's last answer. Answered by `repo.state`. */
-  | { type: 'repo.read'; id: string; path: string; chat?: string; fresh?: boolean }
+  | { type: 'repo.read'; id: string; path: string; inChat?: string; fresh?: boolean }
   /** A commit message drafted from the folder's changes by the background model. Answered
       by `repo.drafted`. */
-  | { type: 'repo.draft'; id: string; path: string; chat?: string }
+  | { type: 'repo.draft'; id: string; path: string; inChat?: string }
   /** Commits every change Changes shows, new files included. Answered by
       `repo.committed`. */
-  | { type: 'repo.commit'; id: string; path: string; chat?: string; message: string }
+  | { type: 'repo.commit'; id: string; path: string; inChat?: string; message: string }
   /** Pushes the branch (publishes it on its first push). Never forces. Answered by
       `repo.pushed`. */
-  | { type: 'repo.push'; id: string; path: string; chat?: string }
+  | { type: 'repo.push'; id: string; path: string; inChat?: string }
   /** Opens a pull request from the pushed branch. Answered by `repo.opened`. */
   | {
       type: 'repo.pr'
       id: string
       path: string
-      chat?: string
+      inChat?: string
       title: string
       body: string
       draft: boolean
