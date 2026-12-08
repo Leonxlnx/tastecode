@@ -301,6 +301,69 @@ describe('chat.open', () => {
     ])
   })
 
+  it('opens a long chat with its newest turns, and brings earlier ones when asked', async () => {
+    const turn = (n: number, seq: number) => [
+      {
+        seq,
+        event: {
+          type: 'turn.started' as const,
+          turn: { id: `t${n}`, threadId: 'th-1', status: 'running' as const, createdAt: n * 1000 },
+        },
+      },
+      {
+        seq: seq + 1,
+        event: {
+          type: 'item.completed' as const,
+          item: {
+            id: `m${n}`,
+            turnId: `t${n}`,
+            type: 'message' as const,
+            role: 'assistant' as const,
+            status: 'completed' as const,
+            text: `answer ${n}`,
+            createdAt: n * 1000,
+          },
+        },
+      },
+      {
+        seq: seq + 2,
+        event: {
+          type: 'turn.completed' as const,
+          turnId: `t${n}`,
+          status: 'completed' as const,
+          completedAt: n * 1000 + 500,
+        },
+      },
+    ]
+    const { service, of, asked } = engine({
+      'thread.history': (params: { page?: { before?: string } }) =>
+        params.page?.before === 'older-1'
+          ? { events: turn(1, 1), running: false, page: { olderCursor: null, snapshotSeq: 6 } }
+          : {
+              events: turn(2, 4),
+              running: false,
+              page: { olderCursor: 'older-1', snapshotSeq: 6 },
+            },
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const first = of('chat.history')[0]
+    expect(first?.items.map((item) => item.id)).toEqual(['m2', 'turn:t2'])
+    expect(first?.info.older).toBe(true)
+    service.handle({ type: 'chat.older', chat: 'th-1' })
+    await wait()
+    expect(asked('thread.history').at(-1)).toEqual({
+      threadId: 'th-1',
+      page: { before: 'older-1', turnLimit: 30 },
+    })
+    const whole = of('chat.history')[1]
+    expect(whole?.items.map((item) => item.id)).toEqual(['m1', 'turn:t1', 'm2', 'turn:t2'])
+    expect(whole?.info).toMatchObject({ older: false, turns: 2, worked: 1000 })
+    // The rows that were there are the same objects: only the new ones are drawn.
+    expect(whole?.items[2]).toBe(first?.items[0])
+  })
+
   it('says a chat the server does not have is missing', async () => {
     const { service, of } = engine()
     await wait()

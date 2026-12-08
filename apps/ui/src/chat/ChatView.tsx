@@ -43,6 +43,7 @@ import {
   folderOf,
   doneFind,
   forkChat,
+  olderChat,
   rewindable,
   sendMessage,
   stopChat,
@@ -73,6 +74,8 @@ const MAC = navigator.userAgent.includes('Mac')
 const INFO_KEYS = MAC ? '⌘I' : 'Ctrl I'
 const CHANGES_KEYS = MAC ? '⇧⌘D' : 'Ctrl Shift D'
 const FIND_KEYS = MAC ? '⌘F' : 'Ctrl F'
+/** How near a long chat's top (in px) its earlier turns are asked for. */
+const OLDER_NEAR = 600
 
 /** The agent's task list, over the chat box while it works: how far along it is, and each
     task with its mark. It folds to its heading, which then names the task under way. */
@@ -230,6 +233,32 @@ export function ChatView({
   useLayoutEffect(() => {
     if (lastUser) follower.current?.toEnd(true)
   }, [lastUser])
+  // A long chat comes with its newest turns only (TasteCode's chats can be very long, and
+  // every item here is drawn): the earlier ones are asked for as you near its top. They go in
+  // above, so what you were reading is put back where it was.
+  const more = info?.older === true
+  const count = data.items.length
+  useEffect(() => {
+    const box = scroller.current
+    if (!box || !more) return
+    const near = () => {
+      if (box.scrollTop < OLDER_NEAR) olderChat(id)
+    }
+    box.addEventListener('scroll', near, { passive: true })
+    // A chat too short to scroll has no top to near: more comes at once.
+    near()
+    return () => box.removeEventListener('scroll', near)
+  }, [id, more, count])
+  const first = data.items[0]?.id
+  const top = useRef({ chat: id, first, height: 0 })
+  useLayoutEffect(() => {
+    const box = scroller.current
+    if (!box) return
+    const was = top.current
+    if (was.chat === id && was.first && was.first !== first && box.scrollHeight > was.height)
+      box.scrollTop += box.scrollHeight - was.height
+    top.current = { chat: id, first, height: box.scrollHeight }
+  })
   // Find in the chat (FindBar.tsx): ⌘F while this chat is the page that's up and nothing
   // else (the right panel, an editor) has the keys.
   const [finding, setFinding] = useState(false)
@@ -244,6 +273,10 @@ export function ChatView({
   useEffect(() => {
     if (findAsk) doneFind(findAsk.run)
   }, [findAsk])
+  // Find looks through what's in the column: with the bar up, all of a long chat is there.
+  useEffect(() => {
+    if (finding && more) olderChat(id, true)
+  }, [finding, more, id])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.altKey || e.shiftKey) return

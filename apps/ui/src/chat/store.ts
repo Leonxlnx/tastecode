@@ -533,6 +533,9 @@ export function forkChat(chat: string, at: { before: string } | { after: string 
   return id
 }
 
+/** Asks for more of a long chat's earlier turns (`ChatInfo.older`), or with `all` every one. */
+export const olderChat = (chat: string, all = false) =>
+  send({ type: 'chat.older', chat, ...(all ? { all } : {}) })
 export const stopChat = (chat: string) => send({ type: 'chat.stop', chat })
 export const answerAsk = (
   chat: string,
