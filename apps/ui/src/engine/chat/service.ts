@@ -37,6 +37,7 @@ import type {
 import type { ShownPart } from './items'
 import { createLocal } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
+import type { PlacesService } from './places'
 import { atRest, summaryOf, track, type Live } from './summary'
 import {
   FILE_NOT_ATTACHED,
@@ -64,6 +65,22 @@ export const OLDER_TURNS = 30
 /** The most turns the server gives in one page. */
 const PAGE_MAX = 100
 const TITLE_MAX = 64
+/** What the server turned down about a chat, said in the sidebar's foot (`engine.notice`). */
+export const NOT_PINNED = 'Couldn’t pin that chat.'
+export const NOT_UNPINNED = 'Couldn’t unpin that chat.'
+export const NOT_ARCHIVED = 'Couldn’t archive that chat.'
+export const NOT_UNARCHIVED = 'Couldn’t bring that chat back.'
+export const NOT_DELETED = 'Couldn’t delete that chat.'
+export const NOT_DELETED_WORK =
+  'That chat wasn’t deleted: its own checkout has changes that aren’t committed.'
+
+/** Without the places service (a test): only a chat you put away is put away. */
+const ARCHIVED_BY_YOU: Pick<PlacesService, 'archived' | 'subscribe'> = {
+  archived: (session) =>
+    session.lifecycle?.state === 'settled' && session.lifecycle.reason === 'manual',
+  subscribe: () => () => {},
+}
+
 /** A waiting message that left the server's list becomes an item about now, or was taken back. */
 const LEFT_QUEUE_MS = 1500
 /** The most of a pasted file sent as text (the host's limit). */
@@ -83,6 +100,9 @@ const modeOf = (approval: ApprovalMode | undefined): ChatMode =>
       : approval === 'full'
         ? 'full'
         : 'ask'
+
+/** Why a delete stopped short: the chat's own checkout has work in it. */
+const UNCOMMITTED = 'uncommitted work in its checkout'
 
 const why = (error: unknown) =>
   (error instanceof Error ? error.message : typeof error === 'string' ? error : '') || NO_REASON
@@ -134,8 +154,11 @@ export function createChatService(deps: {
   roster: RosterStore
   emit: Emit
   kept: Kept
+  /** Which chats are put away (places.ts). */
+  places?: Pick<PlacesService, 'archived' | 'subscribe'>
 }): { handle(message: ChatClientMessage): void } {
   const { connection, projects, roster, emit } = deps
+  const places = deps.places ?? ARCHIVED_BY_YOU
   const local = createLocal(deps.kept)
   const request = connection.request
 
@@ -145,6 +168,9 @@ export function createChatService(deps: {
   const lives = new Map<string, Live>()
   /** Chats the window made that the server's list doesn't have yet, by the window's id. */
   const fresh = new Map<string, { summary: ChatSummary; thread?: string }>()
+  /** Lifecycle changes of ours under way, by chat: an answer that comes after a newer one
+      is left alone. */
+  const shelving = new Map<string, number>()
   /** Chats asked for before the list was known. */
   const wanted = new Set<string>()
   let watching = false
@@ -155,18 +181,16 @@ export function createChatService(deps: {
   function summaries(): ChatSummary[] {
     const list: ChatSummary[] = []
     for (const project of projects.projects())
-      for (const session of project.sessions) {
-        // Put away (settled): this interface has no place for those.
-        if (session.lifecycle?.state === 'settled') continue
+      for (const session of project.sessions)
         list.push(
           summaryOf(project, session, {
             id: local.uiId(session.id),
             live: lives.get(session.id),
             unread: local.unread(session.id),
             kind: local.kind(session.id),
+            archived: places.archived(session),
           }),
         )
-      }
     for (const [ui, row] of fresh) {
       if (row.thread && projects.session(row.thread)) fresh.delete(ui)
       else list.push(row.summary)
@@ -183,6 +207,9 @@ export function createChatService(deps: {
       emit({ type: 'chat.list', chats: summaries() })
     })
   }
+
+  // Settled chats by themselves count as put away, or not (the sidebar's mode changed).
+  places.subscribe(tellList)
 
   projects.subscribe(() => {
     // The server's list is newer than what was noted from events for chats at rest.
@@ -654,6 +681,14 @@ export function createChatService(deps: {
     if (row) {
       row.thread = threadId
       if (row.summary.kind) local.setKind(threadId, row.summary.kind)
+      // Pinned while it was being started: shown here only, until now.
+      if (row.summary.pinned) {
+        projects.patch(threadId, { pinned: true })
+        void request('thread.pin', { threadId, pinned: true }).catch(() => {
+          projects.unpatch(threadId, 'pinned')
+          emit({ type: 'engine.notice', text: NOT_PINNED })
+        })
+      }
     }
     chat.mirror.patchInfo({
       setup: { ...merged, agent: source },
@@ -792,6 +827,8 @@ export function createChatService(deps: {
             updated: now,
             state: 'running',
             unread: false,
+            pinned: false,
+            archived: false,
             ...(message.kind === 'side' || message.kind === 'inline' ? { kind: message.kind } : {}),
           },
         })
@@ -968,15 +1005,68 @@ export function createChatService(deps: {
       // by itself when nothing in it is uncommitted: your work is never thrown away from here.
       const work = await request('thread.unsavedWork', { threadId })
       if (work.isolated) {
-        if (work.uncommitted) throw new Error('uncommitted work in its checkout')
+        if (work.uncommitted) throw new Error(UNCOMMITTED)
         await request('thread.discardWorktree', { threadId })
       }
       await request('thread.delete', { threadId })
       local.forget(threadId)
-    } catch {
-      // Not deleted: the server's list brings it back.
+    } catch (error) {
+      // Not deleted: it comes back, and the sidebar says why.
+      projects.remove(threadId, true)
+      const work = error instanceof Error && error.message === UNCOMMITTED
+      emit({ type: 'engine.notice', text: work ? NOT_DELETED_WORK : NOT_DELETED })
     }
     void projects.refresh()
+  }
+
+  /** Pins a chat on the server (every client shows it), or takes its pin away. */
+  function pin(ui: string, pinned: boolean) {
+    const threadId = threadOf(ui)
+    if (!threadId) {
+      // Being started: pinned here, and on the server once it has the chat.
+      const row = fresh.get(ui)
+      if (row) row.summary = { ...row.summary, pinned }
+      return tellList()
+    }
+    if ((projects.session(threadId)?.session.pinned === true) === pinned) return
+    projects.patch(threadId, { pinned })
+    request('thread.pin', { threadId, pinned }).catch(() => {
+      projects.unpatch(threadId, 'pinned')
+      emit({ type: 'engine.notice', text: pinned ? NOT_PINNED : NOT_UNPINNED })
+      void projects.refresh()
+    })
+  }
+
+  /** Puts a chat away (the server settles it), or brings it back. */
+  function archive(ui: string, archived: boolean) {
+    const threadId = threadOf(ui)
+    const entry = threadId ? projects.session(threadId) : undefined
+    if (!threadId || !entry) return
+    if (places.archived(entry.session) === archived) return
+    const turn = (shelving.get(threadId) ?? 0) + 1
+    shelving.set(threadId, turn)
+    // Shown at once; the server's own lifecycle takes its place when it answers.
+    projects.patch(threadId, {
+      lifecycle: archived
+        ? { state: 'settled', settledAt: Date.now(), reason: 'manual' }
+        : { state: 'active', keepActive: false },
+    })
+    const asked = archived
+      ? request('thread.settle', { threadId })
+      : request('thread.unsettle', { threadId })
+    asked
+      .then(({ lifecycle }) => {
+        if (shelving.get(threadId) === turn) projects.patch(threadId, { lifecycle })
+      })
+      .catch(() => {
+        if (shelving.get(threadId) !== turn) return
+        projects.unpatch(threadId, 'lifecycle')
+        emit({ type: 'engine.notice', text: archived ? NOT_ARCHIVED : NOT_UNARCHIVED })
+        void projects.refresh()
+      })
+      .finally(() => {
+        if (shelving.get(threadId) === turn) shelving.delete(threadId)
+      })
   }
 
   async function search(id: string, query: string) {
@@ -1085,6 +1175,10 @@ export function createChatService(deps: {
         return read(message.chat, message.unread === true)
       case 'chat.delete':
         return void remove(message.chat)
+      case 'chat.pin':
+        return pin(message.chat, message.pinned === true)
+      case 'chat.archive':
+        return archive(message.chat, message.archived === true)
       case 'chat.commands':
         return void commands(String(message.cwd))
       case 'chat.search':

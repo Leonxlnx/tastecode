@@ -169,6 +169,8 @@ describe('chat.watch', () => {
         updated: 300,
         state: 'idle',
         unread: false,
+        pinned: false,
+        archived: false,
       },
       {
         id: 'th-2',
@@ -179,6 +181,21 @@ describe('chat.watch', () => {
         updated: 200,
         state: 'running',
         unread: false,
+        pinned: false,
+        archived: false,
+      },
+      // Put away: listed, as archived (places.ts).
+      {
+        id: 'th-old',
+        title: 'Put away',
+        cwd: 'E:/work/app',
+        agent: 'codex',
+        created: 100,
+        updated: 100,
+        state: 'idle',
+        unread: false,
+        pinned: false,
+        archived: true,
       },
       {
         id: 'th-3',
@@ -190,6 +207,8 @@ describe('chat.watch', () => {
         state: 'idle',
         unread: true,
         work: 'E:/data/chats/2026-12-08-quiet-fox',
+        pinned: false,
+        archived: false,
       },
     ])
   })

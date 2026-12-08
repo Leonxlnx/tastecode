@@ -49,7 +49,11 @@ export const shellName = () =>
  * plain browser), which keeps the demo stand-ins.
  */
 const engine = engineEnabled() ? startEngine() : null
-const ours = (type: string) => type.startsWith('chat.') || type.startsWith('agents.')
+const ours = (type: string) =>
+  type.startsWith('chat.') ||
+  type.startsWith('agents.') ||
+  type.startsWith('places.') ||
+  type.startsWith('engine.')
 const tell = (message: HostMessage) => {
   for (const listener of listeners) listener(message)
 }

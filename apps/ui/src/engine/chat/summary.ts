@@ -110,7 +110,14 @@ export function stateOf(session: ServerSession, live: Live | undefined): ChatSta
 export function summaryOf(
   project: ServerProject,
   session: ServerSession,
-  more: { id: string; live: Live | undefined; unread: boolean; kind: ChatKind | undefined },
+  more: {
+    id: string
+    live: Live | undefined
+    unread: boolean
+    kind: ChatKind | undefined
+    /** Put away: listed under Archived (places.ts says which are). */
+    archived: boolean
+  },
 ): ChatSummary {
   // A chat with no project works in a folder the server made for it: no folder of its own
   // to the window, with that one as where its files are.
@@ -127,5 +134,8 @@ export function summaryOf(
     unread: more.unread || session.unread === true || (!more.live && session.status === 'ready'),
     ...(more.kind ? { kind: more.kind } : {}),
     ...(alone ? { work: project.path } : {}),
+    // The server keeps a chat's pin, so every client shows it.
+    pinned: session.pinned === true,
+    archived: more.archived,
   }
 }
