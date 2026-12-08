@@ -528,7 +528,7 @@ describe('what is known beside the items', () => {
 })
 
 describe('your own messages', () => {
-  it('keeps a sent message in place when the server says it', () => {
+  it('keeps a sent message in place when the server says it, its picture by its saved path', () => {
     const chat = mirror()
     chat.addUser(
       'local:1',
@@ -552,7 +552,10 @@ describe('your own messages', () => {
         id: 'local:1',
         kind: 'user',
         at: 1000,
-        parts: [{ text: 'do it' }, { image: 'shot.png', thumb: 'data:image/png;x' }],
+        parts: [
+          { text: 'do it' },
+          { image: 'shot.png', thumb: 'data:image/png;x', path: 'C:/t/shot.png' },
+        ],
       },
     ])
     expect(chat.confirmed('local:1')).toBe(true)
