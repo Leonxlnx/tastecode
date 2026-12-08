@@ -4,9 +4,11 @@
  */
 import type { AgentExtras } from './agents-extra'
 import type { ChatCan } from './chat-extra'
+import type { ChatActivity, ShellClientMessage, ShellHostMessage } from './shell-extra'
 
 export * from './agents-extra'
 export * from './chat-extra'
+export * from './shell-extra'
 
 /** Window → host. */
 export type ClientMessage =
@@ -185,6 +187,7 @@ export type ClientMessage =
   | { type: 'project.create'; id: string; parent: string; name: string; git: boolean }
   /** A project cloned from a repository into `parent` (`name`: its folder, else the repo's). */
   | { type: 'project.clone'; id: string; parent: string; url: string; name?: string }
+  | ShellClientMessage
 
 /** Host → window. */
 export type HostMessage =
@@ -316,6 +319,7 @@ export type HostMessage =
   | { type: 'project.where'; path: string }
   /** A project made or cloned: its folder, or why not. */
   | { type: 'project.made'; id: string; path?: string; error?: string }
+  | ShellHostMessage
 
 /** The coding agents Yolren connects: each is a command-line tool with its own sign-in. On
     TasteCode's server it names a source: a provider (`codex`, `claude-code`), one of a
@@ -439,6 +443,8 @@ export type ChatSummary = {
   unread: boolean
   /** Not one of the sidebar's chats. */
   kind?: ChatKind
+  /** What it's doing, finer than `state`, for the desktop shell's signals. */
+  activity?: ChatActivity
   /** For a chat with no folder: the folder Yolren keeps for it to work in, once made (the
       right panel's Files, Changes and Terminal show it). */
   work?: string
