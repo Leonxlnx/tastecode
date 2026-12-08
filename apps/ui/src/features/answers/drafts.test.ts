@@ -1,0 +1,74 @@
+import { describe, expect, it, vi } from 'vitest'
+
+// The window's line to the host isn't wanted here: messages are handed in directly.
+vi.mock('../../host', () => ({ host: { on: () => () => {} } }))
+// A plain browser: no desktop app to say where a file is.
+vi.stubGlobal('window', {})
+
+const { fileOf, handedBack, onHandedBack, takeBack } = await import('./drafts')
+const { pathOf } = await import('./paths')
+
+describe('a refused message handed back', () => {
+  it('waits for its own chat’s box, and is taken once', () => {
+    const heard = vi.fn()
+    const stop = onHandedBack(heard)
+    handedBack({ type: 'chat.draft', chat: 'c1', parts: [{ text: 'hello' }], why: 'No.' })
+    expect(heard).toHaveBeenCalledTimes(1)
+    expect(takeBack(null)).toBeUndefined()
+    expect(takeBack('c2')).toBeUndefined()
+    expect(takeBack('c1')).toMatchObject({ parts: [{ text: 'hello' }], why: 'No.' })
+    expect(takeBack('c1')).toBeUndefined()
+    stop()
+  })
+
+  it('goes to New chat’s box when its chat wasn’t started, one after another', () => {
+    handedBack({ type: 'chat.draft', chat: 'n1', parts: [{ text: 'first' }], why: 'A', gone: true })
+    handedBack({
+      type: 'chat.draft',
+      chat: 'n2',
+      parts: [{ text: 'second' }],
+      why: 'B',
+      gone: true,
+    })
+    expect(takeBack('n1')).toBeUndefined()
+    expect(takeBack(null)).toEqual({
+      type: 'chat.draft',
+      chat: 'n2',
+      parts: [{ text: 'first' }, { text: '\n\n' }, { text: 'second' }],
+      why: 'B',
+      gone: true,
+    })
+  })
+
+  it('keeps a side chat that wasn’t started out of New chat’s box', () => {
+    handedBack({
+      type: 'chat.draft',
+      chat: 's1',
+      parts: [{ text: 'aside' }],
+      why: 'A',
+      gone: true,
+      kind: 'side',
+    })
+    expect(takeBack(null)).toBeUndefined()
+    expect(takeBack('s1')).toBeUndefined()
+  })
+
+  it('ignores one with nothing in it', () => {
+    handedBack({ type: 'chat.draft', chat: 'c3', parts: [], why: 'x' })
+    expect(takeBack('c3')).toBeUndefined()
+  })
+
+  it('makes the attachments files again: an image’s bytes, a pasted text, a file by its path', async () => {
+    const image = fileOf({ image: { name: 'shot.png', mime: 'image/png', data: btoa('PNG!') } })
+    expect(image.name).toBe('shot.png')
+    expect(image.type).toBe('image/png')
+    expect(await image.text()).toBe('PNG!')
+    const pasted = fileOf({ file: { name: 'notes.txt', text: 'some notes' } })
+    expect(await pasted.text()).toBe('some notes')
+    expect(pathOf(pasted)).toBeUndefined()
+    const onDisk = fileOf({ file: { name: 'a.ts', path: 'E:/work/app/a.ts' } })
+    expect(onDisk.name).toBe('a.ts')
+    // Sent again, it goes by its path as it did the first time.
+    expect(pathOf(onDisk)).toBe('E:/work/app/a.ts')
+  })
+})

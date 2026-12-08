@@ -48,7 +48,7 @@ import {
   type ToolRow,
   type UserRow,
 } from './items'
-import { ALWAYS, EXTRA_ACCESS, risk, TOOL, TYPED_ANSWER } from './words'
+import { ALWAYS, EXTRA_ACCESS, risk, TOOL } from './words'
 
 export type Entry = { seq?: number | undefined; event: DomainEvent }
 export type ProviderNotice = NonNullable<Item['notice']>
@@ -725,11 +725,11 @@ export class ChatMirror {
         label: option.label,
         ...(option.description ? { detail: option.description } : {}),
       })),
+      // Words of your own: where the agent takes them, and always where there's nothing to pick.
+      ...(one.allowOther || !one.options?.length ? { other: true } : {}),
+      ...(one.secret ? { secret: true } : {}),
     }))
     this.put({ id: row, kind: 'question', questions, state: 'open' })
-    // The card has options to pick and no field to type in.
-    if (request.questions.some((one) => !one.options?.length))
-      this.put({ id: `${row}:typed`, kind: 'notice', text: TYPED_ANSWER, tone: 'warn' })
   }
 
   private questionResolved(id: string): void {

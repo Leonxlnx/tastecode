@@ -19,7 +19,7 @@ export function restartDelayMs(consecutiveFailures: number): number {
 
 /**
  * The longest whenReady() keeps a caller waiting for one launch attempt. Matches
- * OWN_SERVER_LISTEN_WAIT_MS in apps/web/src/transport.ts, after which the page
+ * OWN_SERVER_LISTEN_WAIT_MS in apps/ui/src/engine/lib/transport.ts, after which the page
  * dials anyway, so a server that stays silent leaves no waiter behind in main.
  */
 export const SERVER_READY_WAIT_MS = 5_000

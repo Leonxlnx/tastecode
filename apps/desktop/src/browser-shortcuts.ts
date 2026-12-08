@@ -2,9 +2,8 @@
  * Browser keys for the in-app Browser tab while focus is inside its page.
  *
  * A focused <webview> guest receives every key press itself, so the
- * renderer's own handler for these keys (browserShortcut in
- * apps/web/src/ui/workspace/browser-shortcuts.ts, which this mirrors) never
- * sees them. The guest's before-input-event takes them first, keeps them from
+ * renderer's own handler for these keys (the classic client's browserShortcut,
+ * which this mirrored) never sees them. The guest's before-input-event takes them first, keeps them from
  * the page and from the window menu, and tells the window which guest asked.
  */
 export const BROWSER_SHORTCUT_ACTIONS = [

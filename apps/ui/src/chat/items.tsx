@@ -63,6 +63,16 @@ import {
   took,
   wordsOf,
 } from './store'
+import {
+  afterPick,
+  answeredAll,
+  answersOf,
+  ownChosen,
+  trayWords,
+  withOwn,
+  type Own,
+} from '../features/answers/answers'
+import { OwnAnswer } from '../features/answers/OwnAnswer'
 
 type Of<K extends ChatItem['kind']> = Extract<ChatItem, { kind: K }>
 export type Tool = Of<'tool'>
@@ -933,6 +943,7 @@ export function UserMessage({
  */
 export function Question({ chat, item }: { chat: string; item: Of<'question'> }) {
   const [picked, setPicked] = useState<Record<string, string[]>>({})
+  const [own, setOwn] = useState<Own>({})
   const done = item.state !== 'open'
   const root = useRef<HTMLElement>(null)
   const height = useRef(0)
@@ -991,19 +1002,14 @@ export function Question({ chat, item }: { chat: string; item: Of<'question'> })
       </section>
     )
   }
-  const answers = (from: Record<string, string[]>) =>
-    Object.fromEntries(
-      item.questions.flatMap((one) => {
-        const chosen = from[one.question] ?? []
-        return chosen.length ? [[one.question, chosen.join(', ')]] : []
-      }),
-    )
+  const answers = (from: Record<string, string[]>) => answersOf(item.questions, from, own)
   const send = (from: Record<string, string[]>) =>
     answerAsk(chat, item.id, true, { answers: answers(from) })
   // One question with one answer goes as soon as it's picked.
   const quick = item.questions.length === 1 && !item.questions[0]!.multi
-  const complete = item.questions.every((one) => (picked[one.question] ?? []).length > 0)
+  const complete = answeredAll(item.questions, picked, own)
   const pick = (question: string, label: string, multi: boolean) => {
+    setOwn(afterPick(question, multi, own))
     const was = picked[question] ?? []
     const next = {
       ...picked,
@@ -1034,15 +1040,27 @@ export function Question({ chat, item }: { chat: string; item: Of<'question'> })
                 {option.detail && <span className="yl-q__detail">{option.detail}</span>}
               </button>
             ))}
+            {one.other && (
+              <OwnAnswer
+                question={one}
+                own={own}
+                onChange={(next) => {
+                  const after = withOwn(one, next, picked, own)
+                  setPicked(after.picked)
+                  setOwn(after.own)
+                }}
+                onEnter={() => complete && send(picked)}
+              />
+            )}
           </div>
         ))}
       </div>
       <div className="yl-q__tray">
-        <span className="yl-tl__q">{quick ? 'Pick one to answer' : 'Pick, then answer'}</span>
+        <span className="yl-tl__q">{trayWords(item.questions, quick)}</span>
         <button className="yl-set__btn" onClick={() => answerAsk(chat, item.id, false)}>
           Skip
         </button>
-        {!quick && (
+        {(!quick || ownChosen(item.questions[0]!, own)) && (
           <button
             className="yl-set__btn"
             data-ink=""

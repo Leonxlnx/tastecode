@@ -346,8 +346,8 @@ const LEADING_ABSOLUTE_CD =
   /^cd(?:\s+\/d)?\s+(?:"(?:[a-z]:|[\\/~])[^"]*"|'(?:[a-z]:|[\\/~])[^']*'|(?:[a-z]:|[\\/~])[^\s;&|]*)\s*(?:&&|;)\s*/i
 
 /**
- * The command that ran, as the desktop's transcript names it (`commandLabel` in
- * apps/web/src/ui/Thread.tsx). Codex wraps every command in a login shell, or in
+ * The command that ran, as the desktop's transcript named it (`commandLabel` in the
+ * classic client's Thread.tsx). Codex wraps every command in a login shell, or in
  * PowerShell on Windows, and Claude Code starts many with `cd "<project path>" &&`;
  * on a phone row that prefix took the whole line.
  */
