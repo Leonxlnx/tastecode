@@ -8,7 +8,8 @@
  * and sends the lot. While it's being turned into text the bar says so, with Cancel. Escape
  * throws the recording, or the text on its way, away. A recording stops by itself at two
  * minutes. What went wrong (no microphone, not allowed, nothing heard, the transcription
- * failed) shows as a line over the box, as the box's other notes do, until the next try.
+ * failed) shows as a line over the box, as the box's other notes do, until you try again or
+ * go on typing.
  *
  * The behaviour is the classic client's (apps/web `ComposerVoiceControl.tsx`,
  * `ComposerVoiceRecorderBar.tsx`); the recorder is voice-recorder.ts. While the agent works
@@ -163,6 +164,15 @@ export function Voice({
       }
     }
   }
+
+  // What went wrong stays until you try again or go on typing.
+  useEffect(() => {
+    const box = field.current
+    if (!error || !box) return
+    const clear = () => setError(null)
+    box.addEventListener('input', clear)
+    return () => box.removeEventListener('input', clear)
+  }, [error, field])
 
   // The time, while it records; at two minutes it stops by itself.
   useEffect(() => {
