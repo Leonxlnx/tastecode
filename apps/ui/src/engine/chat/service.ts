@@ -145,6 +145,8 @@ export function createChatService(deps: {
   const lives = new Map<string, Live>()
   /** Chats the window made that the server's list doesn't have yet, by the window's id. */
   const fresh = new Map<string, { summary: ChatSummary; thread?: string }>()
+  /** New chats that carry on an earlier one: the earlier one's window id, by the new one's. */
+  const continuing = new Map<string, string>()
   /** Chats asked for before the list was known. */
   const wanted = new Set<string>()
   let watching = false
@@ -645,6 +647,9 @@ export function createChatService(deps: {
       workspacePath = (await request('projects.add', { path: chat.cwd })).path
     const merged = { ...setup, ...chat.later }
     chat.later = undefined
+    // Carrying on an earlier chat: the server gives the new one its conversation.
+    const earlier = continuing.has(chat.ui) ? threadOf(continuing.get(chat.ui)!) : undefined
+    continuing.delete(chat.ui)
     const { threadId } = await request('thread.start', {
       provider: ref.provider,
       ...(ref.agent ? { agent: ref.agent } : {}),
@@ -652,6 +657,7 @@ export function createChatService(deps: {
       workspacePath,
       approval: MODES[merged.mode] ?? 'ask',
       ...choice(merged, source),
+      ...(earlier ? { continueFrom: earlier } : {}),
     })
     chat.thread = threadId
     threads.set(threadId, chat)
@@ -787,6 +793,7 @@ export function createChatService(deps: {
         if (typeof message.cwd !== 'string') return
         const now = Date.now()
         chat = make(message.chat, undefined, message.cwd, setup)
+        if (typeof message.from === 'string') continuing.set(message.chat, message.from)
         chat.mirror.patchInfo({ since: now, can: canOf(sourceOf(sourceFor(setup) ?? ''), false) })
         fresh.set(message.chat, {
           summary: {

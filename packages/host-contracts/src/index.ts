@@ -102,6 +102,9 @@ export type ClientMessage =
       edit?: string
       /** A new chat's kind, if it isn't one of the sidebar's. */
       kind?: ChatKind
+      /** A new chat that carries on an earlier one (its id): the earlier chat's conversation
+          goes along as context, and the earlier chat stays as it was. */
+      from?: string
     }
   /** A new chat (`to`: its id, which the window names so it can show it at once) that
       starts as a copy of `chat` up to a point: just `before` one of your messages, or just
