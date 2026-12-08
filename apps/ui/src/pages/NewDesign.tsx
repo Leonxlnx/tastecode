@@ -91,6 +91,7 @@ import { moved } from '../tabs'
 import { ZoomPill } from '../ZoomPill'
 import { ProfileMenu } from '../ProfileMenu'
 import { watchChats } from '../signals'
+import { UpdateButton } from '../UpdateButton'
 import {
   loadPanel,
   paneForKey,
@@ -996,6 +997,7 @@ export function NewDesign() {
               </svg>
             </button>
             <div className="nd-top__actions">
+              <UpdateButton />
               <button
                 className="nd-top__icon"
                 aria-label="Search"
