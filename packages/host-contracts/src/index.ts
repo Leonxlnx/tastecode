@@ -6,12 +6,14 @@ import type { AgentExtras, AgentsStateExtras } from './agents-extra'
 import type { ChatDraftMessage, ChatQuestionExtras } from './answers-extra'
 import type { ChatCan } from './chat-extra'
 import type { ImageClientMessage, ImageHostMessage } from './image-extra'
+import type { PhoneClientMessage, PhoneHostMessage } from './phone-extra'
 import type { ChatActivity, ShellClientMessage, ShellHostMessage } from './shell-extra'
 
 export * from './agents-extra'
 export * from './answers-extra'
 export * from './chat-extra'
 export * from './image-extra'
+export * from './phone-extra'
 export * from './shell-extra'
 
 /** Window → host. */
@@ -192,6 +194,7 @@ export type ClientMessage =
   /** A project cloned from a repository into `parent` (`name`: its folder, else the repo's). */
   | { type: 'project.clone'; id: string; parent: string; url: string; name?: string }
   | ImageClientMessage
+  | PhoneClientMessage
   | ShellClientMessage
 
 /** Host → window. */
@@ -326,6 +329,7 @@ export type HostMessage =
   /** A project made or cloned: its folder, or why not. */
   | { type: 'project.made'; id: string; path?: string; error?: string }
   | ImageHostMessage
+  | PhoneHostMessage
   | ShellHostMessage
 
 /** The coding agents Yolren connects: each is a command-line tool with its own sign-in. On
