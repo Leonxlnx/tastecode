@@ -1,0 +1,112 @@
+/* ---------- Code blocks and pictures in a chat (chat/CodeBlock.tsx, chat/Lightbox.tsx) ----------
+   TasteCode's additions to the chat, drawn from his parts: no new colour, size or radius.
+
+   A code block is the block his Markdown drew (a 12px squircle on the code grey, a hairline
+   ring) with a head row over the code: the language on the left, quiet like a hint, and on
+   the right what can be done with the block (Wrap, Download, Copy), there under the pointer
+   or the keys, as his Copy was. The code under it keeps his type: 12px mono on 19px lines.
+
+   Colours in code: his inks only. Emphasis is ink, as everywhere: keywords stand out by
+   weight, strings and punctuation step back to the second ink, comments to the third. Hues
+   appear only where they mean something: a diff's added and removed lines, a broken word. */
+
+.f-code {
+  position: relative;
+  margin: 0 0 12px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: var(--yl-code-bg);
+  box-shadow: inset 0 0 0 1px var(--yl-menu-line);
+}
+
+.f-code__head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  padding: 0 3px 0 14px;
+}
+
+.f-code__lang {
+  overflow: hidden;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+
+/* Wrap, Download, Copy: his quiet small buttons, there while the pointer or the keys are on
+   the block. */
+.f-code__acts {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.f-code:hover .f-code__acts,
+.f-code:focus-within .f-code__acts {
+  opacity: 1;
+}
+
+/* Wrap, while it's on: the ink of a word that's chosen. */
+.f-code__btn[aria-pressed='true'] {
+  color: var(--nd-text);
+}
+
+.f-code__pre {
+  margin: 0;
+  padding: 0 14px 10px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  color: var(--nd-text);
+  font: 400 12px / 19px var(--font-mono);
+  white-space: pre;
+  tab-size: 2;
+}
+
+.f-code[data-wrap] .f-code__pre {
+  white-space: pre-wrap;
+}
+
+/* The kinds of word (highlight.ts). */
+.f-code-k,
+.f-code-h,
+.f-code-b {
+  font-weight: 500;
+}
+
+.f-code-s,
+.f-code-r,
+.f-code-a,
+.f-code-p {
+  color: var(--nd-text-2);
+}
+
+.f-code-c {
+  color: var(--nd-text-3);
+}
+
+.f-code-i {
+  font-style: italic;
+}
+
+.f-code-u {
+  text-decoration: underline;
+  text-decoration-color: var(--nd-text-3);
+}
+
+.f-code-x {
+  text-decoration: line-through;
+}
+
+.f-code-add {
+  color: var(--yl-add);
+}
+
+.f-code-del,
+.f-code-bad {
+  color: var(--yl-del);
+}

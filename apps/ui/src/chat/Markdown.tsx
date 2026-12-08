@@ -9,7 +9,8 @@
  * tables, rules; and in a line: code, bold, italic, strikethrough and links. A link opens
  * in your browser (https only); it never takes the window anywhere. Styles: chat.css.
  */
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
+import { CodeBlock } from './CodeBlock'
 import { openLink } from './store'
 
 type Item = { blocks: Block[]; task: boolean | null }
@@ -17,7 +18,7 @@ type Item = { blocks: Block[]; task: boolean | null }
 type Block =
   | { kind: 'p'; text: string }
   | { kind: 'h'; level: number; text: string }
-  | { kind: 'code'; lang: string; text: string }
+  | { kind: 'code'; lang: string; text: string; closed: boolean }
   | { kind: 'quote'; blocks: Block[] }
   | { kind: 'list'; ordered: boolean; start: number; items: Item[] }
   | { kind: 'table'; head: string[]; rows: string[][] }
@@ -59,8 +60,9 @@ function parse(source: string): Block[] {
         !new RegExp(`^\\s*${mark[0]}{${mark.length},}\\s*$`).test(lines[at]!)
       )
         body.push(lines[at++]!.replace(new RegExp(`^\\s{0,${indent.length}}`), ''))
+      const closed = at < lines.length
       at++
-      blocks.push({ kind: 'code', lang, text: body.join('\n') })
+      blocks.push({ kind: 'code', lang, text: body.join('\n'), closed })
       continue
     }
     const heading = HEADING.exec(line)
@@ -194,28 +196,6 @@ function inline(text: string, key = ''): ReactNode[] {
   return out
 }
 
-function Code({ lang, text }: { lang: string; text: string }) {
-  const [copied, setCopied] = useState(false)
-  return (
-    <div className="yl-md__code">
-      <pre>
-        <code>{text}</code>
-      </pre>
-      <button
-        className="yl-md__copy"
-        aria-label={lang ? `Copy ${lang} code` : 'Copy code'}
-        onClick={() => {
-          void navigator.clipboard?.writeText(text)
-          setCopied(true)
-          window.setTimeout(() => setCopied(false), 1400)
-        }}
-      >
-        {copied ? 'Copied' : 'Copy'}
-      </button>
-    </div>
-  )
-}
-
 function BlockView({ block }: { block: Block }): ReactNode {
   switch (block.kind) {
     case 'p':
@@ -225,7 +205,7 @@ function BlockView({ block }: { block: Block }): ReactNode {
       return <Tag data-level={block.level}>{inline(block.text)}</Tag>
     }
     case 'code':
-      return <Code lang={block.lang} text={block.text} />
+      return <CodeBlock lang={block.lang} text={block.text} closed={block.closed} />
     case 'quote':
       return (
         <blockquote>
