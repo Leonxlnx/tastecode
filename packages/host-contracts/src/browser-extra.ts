@@ -58,7 +58,7 @@ export type AgentBrowserAnswer =
 export type AgentBrowserClientMessage =
   /** The chat on screen, whose agent may use this window's Browser; null for none. Sent
       when it changes, and only by a window whose Browser an agent can drive. */
-  | { type: 'browser.show'; chat: string | null }
+  | { type: 'browser.show'; shown: string | null }
   | { type: 'browser.answer'; answer: AgentBrowserAnswer }
   /** Stop pressed: the agent's command under way ends, and its next ones are refused until
       its turn ends. */

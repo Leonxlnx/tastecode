@@ -192,7 +192,7 @@ export function createBrowserService(deps: {
     handle(message) {
       switch (message.type) {
         case 'browser.show': {
-          shown = message.chat
+          shown = message.shown
           announceShown()
           return
         }

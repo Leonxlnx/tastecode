@@ -94,18 +94,18 @@ function setup(threads: Record<string, string> = { 'chat-1': THREAD }) {
 describe('the agent’s browser in the engine', () => {
   it('says which chat is on screen, by the server’s id, and takes it back', () => {
     const t = setup()
-    t.service.handle({ type: 'browser.show', chat: 'chat-1' })
+    t.service.handle({ type: 'browser.show', shown: 'chat-1' })
     expect(t.announced).toEqual([THREAD])
     // Said again for the same chat: nothing new.
-    t.service.handle({ type: 'browser.show', chat: 'chat-1' })
+    t.service.handle({ type: 'browser.show', shown: 'chat-1' })
     expect(t.announced).toEqual([THREAD])
-    t.service.handle({ type: 'browser.show', chat: null })
+    t.service.handle({ type: 'browser.show', shown: null })
     expect(t.withdrawn).toEqual([THREAD])
   })
 
   it('announces a chat the window started once the server gives it an id', () => {
     const t = setup({})
-    t.service.handle({ type: 'browser.show', chat: 'local-7' })
+    t.service.handle({ type: 'browser.show', shown: 'local-7' })
     expect(t.announced).toEqual([])
     t.start('local-7', 'thread-7')
     expect(t.announced).toEqual(['thread-7'])
@@ -116,7 +116,7 @@ describe('the agent’s browser in the engine', () => {
 
   it('announces a chat put on screen before the server listed it, once it does', () => {
     const t = setup({})
-    t.service.handle({ type: 'browser.show', chat: 'chat-9' })
+    t.service.handle({ type: 'browser.show', shown: 'chat-9' })
     expect(t.announced).toEqual([])
     t.list('chat-other', 'thread-other')
     expect(t.announced).toEqual([])
@@ -127,7 +127,7 @@ describe('the agent’s browser in the engine', () => {
 
   it('hands a command to the window and takes its answer back to the server', async () => {
     const t = setup()
-    t.service.handle({ type: 'browser.show', chat: 'chat-1' })
+    t.service.handle({ type: 'browser.show', shown: 'chat-1' })
     t.command(1, { action: 'click', selector: '#buy' })
     expect(t.told).toEqual([
       {
@@ -148,7 +148,7 @@ describe('the agent’s browser in the engine', () => {
   it('refuses at once a command for a chat that isn’t on screen', async () => {
     const t = setup()
     t.command(1, { action: 'screenshot' })
-    t.service.handle({ type: 'browser.show', chat: 'chat-1' })
+    t.service.handle({ type: 'browser.show', shown: 'chat-1' })
     t.command(2, { action: 'screenshot' }, 'thread-other')
     await t.settle()
     expect(t.told).toEqual([])
@@ -160,7 +160,7 @@ describe('the agent’s browser in the engine', () => {
 
   it('runs one command at a time', async () => {
     const t = setup()
-    t.service.handle({ type: 'browser.show', chat: 'chat-1' })
+    t.service.handle({ type: 'browser.show', shown: 'chat-1' })
     t.command(1, { action: 'read_text' })
     t.command(2, { action: 'read_text' })
     await t.settle()
@@ -176,7 +176,7 @@ describe('the agent’s browser in the engine', () => {
 
   it('checks an address by the address bar’s rule before the window sees it', async () => {
     const t = setup()
-    t.service.handle({ type: 'browser.show', chat: 'chat-1' })
+    t.service.handle({ type: 'browser.show', shown: 'chat-1' })
     t.command(1, { action: 'open', url: 'http://example.com/' })
     await t.settle()
     expect(t.told).toEqual([])
@@ -200,7 +200,7 @@ describe('the agent’s browser in the engine', () => {
 
   it('after Stop, refuses the chat’s commands until its turn ends', async () => {
     const t = setup()
-    t.service.handle({ type: 'browser.show', chat: 'chat-1' })
+    t.service.handle({ type: 'browser.show', shown: 'chat-1' })
     t.command(1, { action: 'scroll', dx: 0, dy: 400 })
     t.service.handle({ type: 'browser.stop', chat: 'chat-1' })
     // The window's answer, late, goes nowhere.
@@ -228,7 +228,7 @@ describe('the agent’s browser in the engine', () => {
 
   it('takes back a command the server ended, and one a lost connection ended', async () => {
     const t = setup()
-    t.service.handle({ type: 'browser.show', chat: 'chat-1' })
+    t.service.handle({ type: 'browser.show', shown: 'chat-1' })
     t.command(1, { action: 'screenshot' })
     t.transport.emit('browser.commandCancelled', { commandId: id(1) })
     expect(t.told.at(-1)).toEqual({ type: 'browser.ended', id: id(1) })
@@ -242,7 +242,7 @@ describe('the agent’s browser in the engine', () => {
 
   it('bounds an answer to what the server takes', async () => {
     const t = setup()
-    t.service.handle({ type: 'browser.show', chat: 'chat-1' })
+    t.service.handle({ type: 'browser.show', shown: 'chat-1' })
     t.command(1, { action: 'read_text' })
     t.service.handle({
       type: 'browser.answer',
@@ -302,7 +302,7 @@ describe('the agent’s browser in the engine', () => {
   it('hears the chat’s turns only while it is stopped', () => {
     const t = setup()
     const on = vi.spyOn(t.transport, 'on')
-    t.service.handle({ type: 'browser.show', chat: 'chat-1' })
+    t.service.handle({ type: 'browser.show', shown: 'chat-1' })
     t.service.handle({ type: 'browser.stop', chat: 'chat-1' })
     t.service.handle({ type: 'browser.stop', chat: 'chat-1' })
     expect(on.mock.calls.filter(([channel]) => channel === 'thread.event')).toHaveLength(1)

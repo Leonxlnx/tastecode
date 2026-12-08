@@ -332,7 +332,7 @@ describe('the Browser that’s up runs the agent’s commands', () => {
     const onOpen = vi.fn()
     line.current = 'chat-1'
     await act(async () => root.render(<Panel onOpen={onOpen} />))
-    expect(line.sent).toEqual([{ type: 'browser.show', chat: 'chat-1' }])
+    expect(line.sent).toEqual([{ type: 'browser.show', shown: 'chat-1' }])
     showChat('chat-1')
     expect(line.sent).toHaveLength(1)
     await act(async () =>
@@ -341,7 +341,7 @@ describe('the Browser that’s up runs the agent’s commands', () => {
     expect(onOpen).toHaveBeenCalledWith('browser')
     // Another chat up: the bar's news was the last one's.
     showChat('chat-2')
-    expect(line.sent.at(-1)).toEqual({ type: 'browser.show', chat: 'chat-2' })
+    expect(line.sent.at(-1)).toEqual({ type: 'browser.show', shown: 'chat-2' })
     showChat('chat-1')
   })
 

@@ -298,7 +298,7 @@ export function showChat(chat: string | null) {
   shownChat = chat
   // Another chat came up: what the bar said was the last one's.
   if (use && use.chat !== chat) set(null)
-  host.send({ type: 'browser.show', chat })
+  host.send({ type: 'browser.show', shown: chat })
 }
 
 /** A Browser takes the command to run it: false if another already has. */
