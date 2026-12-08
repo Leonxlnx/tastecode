@@ -33,7 +33,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import type { PullRequest, PullRequestCheck, PullRequestDetail } from '@yolren/contracts'
 import { Markdown } from './chat/Markdown'
 import { openLink, sendMessage } from './chat/store'
-import { loadChoices, runs } from './chat/outgoing'
+import { newSetup } from './chat/outgoing'
 import {
   checkoutPullRequest,
   keptDetail,
@@ -64,7 +64,7 @@ import {
   SearchIcon,
   SkippedIcon,
 } from './icons'
-import { defaultModel, loadRecent } from './models'
+import { loadRecent } from './models'
 import { ChevronIcon, FolderIcon, PullRequestIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { folderName } from './places'
@@ -954,14 +954,10 @@ export function PullRequests({
 
   /** A new chat about it, in its checkout here if there is one. */
   const chatAbout = (pr: PullRequest, review: boolean) => {
-    const model = runs(loadRecent()[0] ?? defaultModel()) ?? runs(defaultModel()) ?? {
-      agent: '',
-      model: '',
-    }
     const text = review
       ? `Review the pull request ${pr.url} ("${pr.title}"). Read its diff with gh, look for bugs, risky changes and anything missing, and tell me what you'd change. Don't post anything on GitHub.`
       : `I want to work on the pull request ${pr.url} ("${pr.title}", ${pr.branch} into ${pr.base}). Read it with gh first.`
-    const id = sendMessage(null, [{ text }], { ...model, ...loadChoices() }, pr.folder ?? '')
+    const id = sendMessage(null, [{ text }], newSetup(loadRecent()[0]), pr.folder ?? '')
     onChat(id)
   }
 

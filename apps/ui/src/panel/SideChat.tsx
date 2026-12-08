@@ -32,7 +32,7 @@ import type { ChatSetup, ChatSummary } from '@yolren/contracts'
 import { ago } from '../chats'
 import { Markdown } from '../chat/Markdown'
 import { Notice, Question, Steps } from '../chat/items'
-import { runs } from '../chat/outgoing'
+import { runnableMode, runs } from '../chat/outgoing'
 import { followEnd, type Follower } from '../chat/follow'
 import { rowsOf } from '../chat/rows'
 import { phaseOf, useThinkingWord } from '../chat/words'
@@ -297,12 +297,13 @@ export function SideChatPane({
     const said = what.trim()
     const agent = runs(model)
     if (!said || working || !agent) return
-    // Its model's lowest level of effort.
+    // Its model's lowest level of effort, asking first where the agent can (else its most
+    // careful mode).
     const setup: ChatSetup = {
       agent: agent.agent,
       model: agent.model,
       effort: entry.efforts[0] ?? '',
-      mode: 'ask',
+      mode: runnableMode(agent.agent, 'ask'),
     }
     const id = current
       ? sendMessage(current, [{ text: said }], setup)

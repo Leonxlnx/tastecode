@@ -11,6 +11,7 @@
  */
 import type { Agent, AgentId } from '@yolren/contracts'
 import { agentsNow, logoFor } from './agents'
+import { sameSource } from './engine/core/sources'
 
 export type Model = {
   /** The picker's key: `<agent>:<the agent's id, URI-encoded>`. */
@@ -71,19 +72,40 @@ const providersOf = (agents: Agent[]) => agents.map(providerOf)
 const entriesOf = (providers: Provider[]): Entry[] =>
   providers.flatMap((provider) => provider.models.map((model) => ({ ...model, provider })))
 
-/** The providers you can use: the agents you're signed in to (one whose sign-in hasn't been
-    read yet counts: hidden, a slow read would empty the picker), that have models to pick.
+/** Whether an agent can take a chat now: it's there, nothing is wrong with it, and you're
+    signed in to it (one whose sign-in hasn't been read yet counts: hidden, a slow read would
+    empty the picker). */
+export const canRun = (agent: Agent) =>
+  agent.installed !== false &&
+  !agent.problem &&
+  agent.accounts.some((account) => account.signedIn !== false)
+
+/** The providers you can use: the agents that can run (`canRun`) and have models to pick.
     None until the agents have been heard from; with nothing signed in the picker says so. */
 export function usable(agents: Agent[], known: boolean): Provider[] {
   if (!known) return []
-  return providersOf(
-    agents.filter(
-      (agent) =>
-        agent.installed !== false &&
-        !agent.problem &&
-        agent.accounts.some((account) => account.signedIn !== false),
-    ),
-  ).filter((provider) => provider.models.length > 0)
+  return providersOf(agents.filter(canRun)).filter((provider) => provider.models.length > 0)
+}
+
+/** An agent as last heard, by any of its names (`claude` is Claude Code's older one). */
+export function agentOf(id: AgentId): Agent | undefined {
+  return agentsNow().agents.find((agent) => agent.id === id || sameSource(agent.id, id))
+}
+
+/** One of an agent's models by what you typed (`/model`): its id, its name, or a part of its
+    name or id that only it has. Case doesn't matter. */
+export function findModel(agent: Agent, typed: string) {
+  const text = typed.trim().toLowerCase()
+  if (!text) return undefined
+  const models = agent.models ?? []
+  const exact = models.find(
+    (model) => model.id.toLowerCase() === text || model.name.toLowerCase() === text,
+  )
+  if (exact) return exact
+  const partly = models.filter(
+    (model) => model.name.toLowerCase().includes(text) || model.id.toLowerCase().includes(text),
+  )
+  return partly.length === 1 ? partly[0] : undefined
 }
 
 /** The model a new chat starts on: the first usable agent's own default. */
@@ -212,6 +234,7 @@ export function carryEffort(effort: string, from: Model | undefined, to: Model):
   const at = was.indexOf(effort)
   if (was.length > 1 && at === was.length - 1) return next[next.length - 1]!
   if (next.includes(effort)) return effort
-  if (at >= 0 && was.length > 1) return next[Math.round((at / (was.length - 1)) * (next.length - 1))]!
+  if (at >= 0 && was.length > 1)
+    return next[Math.round((at / (was.length - 1)) * (next.length - 1))]!
   return fallback
 }

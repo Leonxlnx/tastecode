@@ -48,7 +48,7 @@ import {
 import type { ChatCommand, ChatInfo, ChatSummary } from '@yolren/contracts'
 import { AttachMenu } from './AttachMenu'
 import { matching, SlashMenu } from './SlashMenu'
-import { commandsFor, ownCommand } from './chat/commands'
+import { commandsFor, ownCommand, type CommandContext } from './chat/commands'
 import { useAgents } from './agents'
 import { loadChoices, outgoing, pickerModel, runs, saveChoices } from './chat/outgoing'
 import {
@@ -83,13 +83,16 @@ import {
 } from './message'
 import { ModelPicker } from './ModelPicker'
 import {
+  canRun,
   carryEffort,
   effortName,
+  findModel,
   loadRecent,
   modelById,
   rememberModel,
   versionOf,
 } from './models'
+import { cantRun } from './engine/agents/words'
 import { EffortPicker } from './pages/EffortPicker'
 import { openNewProject } from './projectDialog'
 import { ChevronIcon, CloneIcon, FolderOpenIcon, ProjectIcon } from './pages/NavIcons'
@@ -211,14 +214,15 @@ export function Composer({
   // A chat's box shows how that chat runs: taken up as the chat, or what the host knows of
   // it, changes (choosing here tells the host at once, so this doesn't undo a choice).
   const setup = info?.setup
+  // The picker's key for the chat's model, once its agent has listed it.
+  const theirs = setup ? pickerModel(setup.agent, setup.model) : null
   const stamp =
     chat && setup
-      ? `${chat.id}:${setup.model}:${setup.effort}:${setup.mode}:${setup.questions !== false}`
+      ? `${chat.id}:${setup.agent}:${theirs ?? setup.model}:${setup.effort}:${setup.mode}:${setup.questions !== false}`
       : ''
   const [taken, setTaken] = useState('')
   if (setup && stamp !== taken) {
     setTaken(stamp)
-    const theirs = pickerModel(setup.agent, setup.model)
     if (theirs) setModel(theirs)
     setEffort(setup.effort)
     if (setup.mode !== permission) {
@@ -245,10 +249,16 @@ export function Composer({
   // start (SlashMenu.tsx). `typed`: the name so far; `active`: the row lit; `shut`: Escape
   // closed it for this text.
   const cwd = chat ? chat.cwd : folder
-  const theirs = useCommands(cwd)
+  const listed = useCommands(cwd)
   const [slash, setSlash] = useState<{ typed: string; active: number } | null>(null)
   const [slashShut, setSlashShut] = useState<string | null>(null)
-  const commands = slash ? matching(commandsFor(theirs, !!chat), slash.typed) : []
+  // Yolren's own commands as the chat and the agent in use allow (commands.ts).
+  const context: CommandContext = {
+    ...(info?.can?.fork === false ? { fork: false } : {}),
+    ...(runner ? { models: (runner.models ?? []).map((one) => one.name) } : {}),
+    ...(runner ? { efforts: inUse.efforts } : {}),
+  }
+  const commands = slash ? matching(commandsFor(listed, !!chat, context), slash.typed) : []
   const slashOpen = slash !== null && slashShut !== slash.typed
   const form = useRef<HTMLFormElement>(null)
   const field = useRef<HTMLDivElement>(null)
@@ -346,14 +356,15 @@ export function Composer({
 
   /** Yolren's own commands, done here instead of being sent. Says whether it was one. */
   const runOwn = (text: string) => {
-    const own = ownCommand(text, !!chat)
+    const own = ownCommand(text, !!chat, context)
     if (!own) return false
     const { name, rest } = own
     if (name === 'clear' || name === 'fork') onCommand?.(name)
     else if (name === 'rename' && chat && rest) renameChat(chat.id, rest.slice(0, 120))
     else if (name === 'model') {
-      // The model by the agent's own id for it, on the agent in use.
-      const id = pickerModel(inUse.provider.id, rest.trim())
+      // One of the agent in use's models, by its id, its name or a part of its name.
+      const named = runner ? findModel(runner, rest) : undefined
+      const id = runner && named ? pickerModel(runner.id, named.id) : null
       if (id) {
         setModel(id)
         rememberModel(id)
@@ -601,10 +612,9 @@ export function Composer({
       {!agent ? (
         // Nothing to say until the agents have named the model's agent.
         runner ? (
-        <p className="yl-chat__note">
-          {inUse.name} runs on {inUse.provider.name}, which Yolren can’t run yet. Pick a Claude Code
-          model to send.
-        </p>
+          <p className="yl-chat__note">
+            {cantRun(inUse.name, runner.name, canRun(runner) ? 'model' : runner)}
+          </p>
         ) : null
       ) : folder === null ? (
         <p className="yl-chat__note">
