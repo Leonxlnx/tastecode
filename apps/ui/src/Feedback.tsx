@@ -24,7 +24,7 @@ import {
   useFeedback,
   type FeedbackRequest,
 } from './features/feedback/feedback'
-import { ChatIcon, RunningIcon, YouIcon } from './icons'
+import { ChatIcon, RunningIcon } from './icons'
 import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { PRODUCT_NAME } from './product'
@@ -270,9 +270,6 @@ function Feedback({ request }: { request: FeedbackRequest }) {
             </div>
 
             <label className="yl-mp__search f-feedback__email">
-              <span className="yl-dd__icon">
-                <YouIcon />
-              </span>
               <input
                 className="yl-mp__input"
                 type="email"
