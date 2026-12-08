@@ -9,7 +9,6 @@
  * only there) plays a scripted agent, so the chat can be seen and tried.
  */
 import { useSyncExternalStore } from 'react'
-import { shellNotifies } from '../shell'
 import type {
   ChatCommand,
   ChatEvent,
@@ -191,8 +190,6 @@ export async function testNotification() {
 }
 
 function notify(was: ChatSummary[], now: ChatSummary[]) {
-  // In the desktop app the shell notifies, and badges the icon (attention.ts).
-  if (shellNotifies()) return
   if (!state.known || document.hasFocus()) return
   const level = notifyLevel()
   if (level === 'off') return
