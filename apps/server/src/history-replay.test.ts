@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DomainEvent, Item } from '@harness/contracts'
-import { emptyThread, reduceEventLog, threadItems } from '../../web/src/thread-store.js'
+import { emptyThread, reduceEventLog, threadItems } from '../../ui/src/engine/lib/thread-store.js'
 import { compactHistoryReplay } from './history-replay.js'
 
 const item = (id: string, text: string, status: Item['status'] = 'started'): Item => ({

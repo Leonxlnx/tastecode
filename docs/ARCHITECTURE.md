@@ -883,9 +883,9 @@ The rules that solve it:
 Build a 1,000-message fixture thread early, keep it in the repo, run every UI PR against it.
 **A PR that regresses a budget doesn't merge.**
 
-The [local Electron gate](./PERFORMANCE-CHECKS.md) measures real visible rows, repeated
-startup and stable idle memory. Reports also keep transient memory peaks. Hosted CI stays
-manual.
+The local Electron gate that measured these on the classic client was removed with it; the
+designer's interface has no automated budget gate yet, and its budgets are to be measured
+([performance checks](./PERFORMANCE-CHECKS.md)). Hosted CI stays manual.
 
 ---
 

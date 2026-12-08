@@ -7,6 +7,10 @@ originals as possible so his later pushes apply as a diff.
 
 ## Path mapping
 
+TasteCode's own classic client, which also lived in `apps/web`, was removed once this interface
+became the only one; the pieces its engine still needed moved to `apps/ui/src/engine/lib`. So
+`apps/web` below is always his.
+
 | His path (`luneri-dev`)           | Here                              | Package name                      |
 | --------------------------------- | --------------------------------- | --------------------------------- |
 | `apps/web/**`                     | `apps/ui/**`                      | `@harness/ui` (was `@yolren/web`) |
