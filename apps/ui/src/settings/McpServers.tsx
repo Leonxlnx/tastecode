@@ -241,36 +241,38 @@ function ServerRow({
                 </button>
               </div>
             ) : (
-              <div className="yl-set__ask">
-                {server.can.signIn &&
-                  server.auth !== 'needed' &&
-                  !waiting &&
-                  act('Sign in again', 'signIn')}
-                {server.can.reconnect && act('Reconnect', 'reconnect', () => 'Reconnected.')}
-                {server.can.signOut && act('Sign out', 'signOut', () => 'Signed out.')}
-                {server.can.turnOff &&
-                  act(
-                    'Turn off here',
-                    'turnOff',
-                    (done) => `${server.name} is off in this project. ${applies(done.applies)}`,
+              Object.keys(server.can).length > 0 && (
+                <div className="yl-set__ask">
+                  {server.can.signIn &&
+                    server.auth !== 'needed' &&
+                    !waiting &&
+                    act('Sign in again', 'signIn')}
+                  {server.can.reconnect && act('Reconnect', 'reconnect', () => 'Reconnected.')}
+                  {server.can.signOut && act('Sign out', 'signOut', () => 'Signed out.')}
+                  {server.can.turnOff &&
+                    act(
+                      'Turn off here',
+                      'turnOff',
+                      (done) => `${server.name} is off in this project. ${applies(done.applies)}`,
+                    )}
+                  {server.can.turnOn &&
+                    act(
+                      'Turn on here',
+                      'turnOn',
+                      (done) =>
+                        `${server.name} is on in this project again. ${applies(done.applies)}`,
+                    )}
+                  {server.can.remove && (
+                    <button
+                      className="yl-set__btn"
+                      disabled={busy !== null || waiting}
+                      onClick={() => setRemoving(true)}
+                    >
+                      Remove
+                    </button>
                   )}
-                {server.can.turnOn &&
-                  act(
-                    'Turn on here',
-                    'turnOn',
-                    (done) =>
-                      `${server.name} is on in this project again. ${applies(done.applies)}`,
-                  )}
-                {server.can.remove && (
-                  <button
-                    className="yl-set__btn"
-                    disabled={busy !== null || waiting}
-                    onClick={() => setRemoving(true)}
-                  >
-                    Remove
-                  </button>
-                )}
-              </div>
+                </div>
+              )
             )}
           </div>
         </div>
