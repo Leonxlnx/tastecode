@@ -81,7 +81,8 @@ export class HelperRows {
       this.rows.set(item.id, helper)
       changed = true
     }
-    for (const id of [...this.rows.keys()])
+    // Deleting the entry a Map's iteration is on is safe.
+    for (const id of this.rows.keys())
       if (!seen.has(id)) {
         this.rows.delete(id)
         changed = true
