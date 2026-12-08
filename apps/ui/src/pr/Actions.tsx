@@ -1,0 +1,400 @@
+/**
+ * Merge, on a pull request's page (TasteCode's, the classic client's merge box and its More
+ * menu): a section under Status in the page's own look, a heading with a More button at its
+ * end, then one white card with one line saying what can be done now and the control for it.
+ *
+ * Open and ready: how it merges (a chip that opens the ways the repository allows) and an ink
+ * Merge that asks first, in place, naming the pull request and where it goes. Blocked by
+ * what its base requires: Merge when ready (GitHub merges it once that has passed). Merging
+ * by itself already: Turn off. A draft: Ready for review. Behind its base: Update branch.
+ * Conflicts, or no write access: the line says so and offers nothing. Closed: Reopen. Merged:
+ * nothing here (the page says it). More holds the rest: draft or ready, update the branch,
+ * run the checks again, merge by itself, close.
+ *
+ * Everything is TasteCode's server's (engine/prs): read when the page opens and again after
+ * each change; a merge, an auto-merge and a review are bound to the head commit read here.
+ * What happened is said in the page's own notice; why something didn't is a line under the
+ * card. Shown only with the engine, and only once the server has answered.
+ */
+import { useEffect, useRef, useState } from 'react'
+import type { PrAction, PrMergeMethod, PrState, PullRequest } from '@yolren/contracts'
+import { ChoiceMenu, type Action, type Choice } from '../ChoiceMenu'
+import { actOnPr, METHOD_WORDS, readPr } from '../features/git/prs'
+import { real } from '../features/git/where'
+import { MergedIcon, PrClosedIcon, RefreshIcon, RunningIcon } from '../icons'
+import { ChevronIcon, DotsIcon } from '../pages/NavIcons'
+import { Tip } from '../Tip'
+
+type Known = { key: string; state?: PrState; error?: string }
+
+/** What the line says and offers, for where the pull request stands. */
+type Line = {
+  title: string
+  about: string
+  /** The one thing to do: Merge (asks first), or a plain action. */
+  act?: { kind: 'merge' } | { kind: 'do'; label: string; action: PrAction; ink?: boolean }
+  /** The ways to merge show (a chip), for Merge and Merge when ready. */
+  methods?: boolean
+}
+
+function lineOf(state: PrState, method: PrMergeMethod, repo: string): Line {
+  const into = `Merge into ${state.base}`
+  const how = METHOD_WORDS[method].label
+  if (state.state === 'closed')
+    return {
+      title: 'Closed',
+      about: 'Reopen it to merge it',
+      ...(state.canPush || state.mine
+        ? { act: { kind: 'do' as const, label: 'Reopen', action: { type: 'reopen' } as const } }
+        : {}),
+    }
+  if (state.draft)
+    return {
+      title: 'Draft',
+      about: 'It can merge once it’s ready for review',
+      ...(state.canPush || state.mine
+        ? {
+            act: {
+              kind: 'do' as const,
+              label: 'Ready for review',
+              action: { type: 'draft', draft: false } as const,
+            },
+          }
+        : {}),
+    }
+  if (!state.canPush) return { title: into, about: `Merging it needs write access to ${repo}` }
+  if (state.autoMerge)
+    return {
+      title: 'Merges by itself',
+      about: `${METHOD_WORDS[state.autoMerge].label} into ${state.base}, once what it requires has passed`,
+      act: {
+        kind: 'do',
+        label: 'Turn off',
+        action: { type: 'auto-merge', head: state.head },
+      },
+    }
+  if (state.mergeable === 'conflicts')
+    return { title: into, about: `Not until its conflicts with ${state.base} are resolved` }
+  if (state.merge === 'behind')
+    return {
+      title: into,
+      about: `Its branch is behind ${state.base}`,
+      act: {
+        kind: 'do',
+        label: 'Update branch',
+        action: { type: 'update-branch', rebase: false },
+      },
+    }
+  if (state.merge === 'blocked')
+    return {
+      title: into,
+      about: `Once the reviews and checks ${state.base} requires have passed`,
+      methods: true,
+      act: {
+        kind: 'do',
+        label: 'Merge when ready',
+        ink: true,
+        action: { type: 'auto-merge', method, head: state.head },
+      },
+    }
+  return {
+    title: into,
+    about: state.deletesBranch ? `${how} · its branch is deleted after` : how,
+    methods: true,
+    act: { kind: 'merge' },
+  }
+}
+
+export function PrActions({
+  pr,
+  onSay,
+  onChanged,
+}: {
+  pr: PullRequest
+  /** The page's notice: what happened. */
+  onSay: (text: string) => void
+  /** Something changed on GitHub: the page reads its list again. */
+  onChanged?: (() => void) | undefined
+}) {
+  const key = `${pr.repo}#${pr.number}`
+  const [known, setKnown] = useState<Known | null>(null)
+  const [fresh, setFresh] = useState(0)
+  const [method, setMethod] = useState<PrMergeMethod | null>(null)
+  // The merge's question, in place: asked, or being done.
+  const [ask, setAsk] = useState<'ask' | 'busy' | null>(null)
+  const [doing, setDoing] = useState<string | null>(null)
+  const [error, setError] = useState<{ key: string; text: string } | null>(null)
+  const [menu, setMenu] = useState<{ which: 'method' | 'more'; fromKeys: boolean } | null>(null)
+  const chip = useRef<HTMLButtonElement>(null)
+  const more = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (!real()) return
+    let live = true
+    void readPr(pr.repo, pr.number, fresh > 0).then((answer) => {
+      if (live) setKnown({ key, ...answer })
+    })
+    return () => {
+      live = false
+    }
+  }, [key, pr.repo, pr.number, pr.updated, fresh])
+
+  const mine = known?.key === key ? known : null
+  if (!real() || !mine) return null
+  const failed = error?.key === key ? error.text : null
+
+  if (mine.error || !mine.state)
+    return (
+      <section className="yl-prd__section f-git-pr">
+        <h3 className="yl-prd__heading">Merge</h3>
+        <p className="f-git-pr-error" role="alert">
+          {mine.error}
+          <button className="yl-set__btn" onClick={() => setFresh((at) => at + 1)}>
+            Try again
+          </button>
+        </p>
+      </section>
+    )
+
+  const state = mine.state
+  if (state.state === 'merged') return null
+  const chosen: PrMergeMethod =
+    method && state.methods.includes(method) ? method : (state.methods[0] ?? 'merge')
+  const line = lineOf(state, chosen, pr.repo)
+  const busy = doing !== null || ask === 'busy'
+
+  const run = async (action: PrAction, what: string) => {
+    setDoing(what)
+    setError(null)
+    const done = await actOnPr(pr.repo, pr.number, action)
+    setDoing(null)
+    if (!done.ok) {
+      setError({ key, text: done.error ?? 'That didn’t work.' })
+      return false
+    }
+    if (done.message) onSay(done.message)
+    setFresh((at) => at + 1)
+    onChanged?.()
+    return true
+  }
+
+  const merge = async () => {
+    setAsk('busy')
+    await run({ type: 'merge', method: chosen, head: state.head }, 'merge')
+    setAsk(null)
+  }
+
+  const open = state.state === 'open'
+  const canChange = state.canPush || state.mine
+  const moreChoices: Choice[] = open
+    ? [
+        ...(canChange
+          ? [
+              {
+                id: 'draft',
+                label: state.draft ? 'Ready for review' : 'Convert to draft',
+                icon: <MergedIcon />,
+              },
+              { id: 'update', label: 'Update branch', icon: <RefreshIcon /> },
+            ]
+          : []),
+        ...(state.failing > 0
+          ? [{ id: 'rerun-failed', label: 'Run failed checks again', icon: <RefreshIcon /> }]
+          : []),
+        ...(state.checks > 0
+          ? [{ id: 'rerun', label: 'Run all checks again', icon: <RefreshIcon /> }]
+          : []),
+        ...(state.canPush && !state.draft
+          ? [
+              {
+                id: 'auto',
+                label: 'Merge when ready',
+                icon: <MergedIcon />,
+                on: state.autoMerge !== undefined,
+              },
+            ]
+          : []),
+      ]
+    : []
+  const moreActions: Action[] =
+    open && canChange
+      ? [
+          {
+            id: 'close',
+            label: 'Close pull request…',
+            icon: <PrClosedIcon />,
+            confirm: {
+              detail: 'It can be opened again later. Its branch stays as it is.',
+              verb: 'Close',
+              busy: doing === 'close' ? 'Closing…' : undefined,
+            },
+            onSelect: () => {
+              void run({ type: 'close' }, 'close').then(() => setMenu(null))
+            },
+          },
+        ]
+      : []
+  const pickMore = (id: string) => {
+    setMenu(null)
+    if (id === 'draft') void run({ type: 'draft', draft: !state.draft }, id)
+    else if (id === 'update') void run({ type: 'update-branch', rebase: false }, id)
+    else if (id === 'rerun-failed') void run({ type: 'rerun', failedOnly: true }, id)
+    else if (id === 'rerun') void run({ type: 'rerun', failedOnly: false }, id)
+    else if (id === 'auto')
+      void run(
+        state.autoMerge
+          ? { type: 'auto-merge', head: state.head }
+          : { type: 'auto-merge', method: chosen, head: state.head },
+        id,
+      )
+  }
+  const hasMore = moreChoices.length + moreActions.length > 0
+
+  return (
+    <section className="yl-prd__section f-git-pr">
+      <h3 className="yl-prd__heading">
+        Merge
+        {hasMore && (
+          <button
+            ref={more}
+            className="nd-top__icon yl-tool f-git-pr-more"
+            aria-label="More"
+            aria-haspopup="menu"
+            aria-expanded={menu?.which === 'more' || undefined}
+            disabled={busy}
+            onClick={(e) =>
+              setMenu((was) => (was?.which === 'more' ? null : { which: 'more', fromKeys: e.detail === 0 }))
+            }
+          >
+            <DotsIcon />
+            <Tip label="More" end />
+          </button>
+        )}
+      </h3>
+      <div className="yl-prd__box">
+        <div className="yl-prd__status" data-open={ask ? '' : undefined}>
+          <div className="yl-prd__statusrow">
+            <span className="yl-prd__mark">
+              {busy ? (
+                <RunningIcon kind="chase" />
+              ) : state.state === 'closed' ? (
+                <PrClosedIcon size={14} />
+              ) : (
+                <MergedIcon size={14} />
+              )}
+            </span>
+            <span className="yl-prd__words">
+              <span className="yl-prd__what">{line.title}</span>
+              <span className="yl-prd__about">{line.about}</span>
+            </span>
+            {line.methods && state.methods.length > 1 && (
+              <button
+                ref={chip}
+                className="yl-chip yl-hov"
+                aria-label={`How it merges: ${METHOD_WORDS[chosen].label}`}
+                aria-haspopup="menu"
+                aria-expanded={menu?.which === 'method' || undefined}
+                disabled={busy}
+                onClick={(e) =>
+                  setMenu((was) =>
+                    was?.which === 'method' ? null : { which: 'method', fromKeys: e.detail === 0 },
+                  )
+                }
+              >
+                {METHOD_WORDS[chosen].label}
+                <ChevronIcon size={14} className="yl-chip__chevron" />
+              </button>
+            )}
+            {line.act?.kind === 'merge' ? (
+              <button
+                className="yl-np__btn f-git-pr-go"
+                data-ink=""
+                disabled={busy}
+                aria-expanded={ask !== null}
+                onClick={() => setAsk(ask ? null : 'ask')}
+              >
+                Merge
+              </button>
+            ) : line.act?.kind === 'do' ? (
+              <button
+                className={`yl-np__btn f-git-pr-go${line.act.ink ? '' : ' f-git-pr-quiet yl-hov'}`}
+                {...(line.act.ink ? { 'data-ink': '' } : {})}
+                disabled={busy}
+                onClick={() => {
+                  if (line.act?.kind === 'do') void run(line.act.action, 'line')
+                }}
+              >
+                {line.act.label}
+              </button>
+            ) : null}
+          </div>
+          <div className="yl-acc" data-open={ask ? '' : undefined} inert={!ask}>
+            <div className="yl-acc__inner">
+              <div className="f-git-pr-ask" role="group" aria-label="Merge">
+                <p className="yl-cm__confirm-text">
+                  Merge #{pr.number} into {state.base}? {METHOD_WORDS[chosen].detail}.
+                  {state.deletesBranch ? ` ${state.branch} is deleted after.` : ''}
+                </p>
+                <div className="yl-cm__confirm-actions">
+                  <button className="yl-cm__btn" disabled={ask === 'busy'} onClick={() => setAsk(null)}>
+                    Cancel
+                  </button>
+                  <button
+                    className="yl-cm__btn yl-cm__btn--ink"
+                    disabled={ask === 'busy'}
+                    aria-label={ask === 'busy' ? 'Merging…' : undefined}
+                    data-busy={ask === 'busy' ? '' : undefined}
+                    onClick={() => void merge()}
+                  >
+                    <span className="yl-cm__btn-text">Merge</span>
+                    {ask === 'busy' && <RunningIcon kind="chase" />}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      {failed && (
+        <p className="f-git-pr-error" role="alert">
+          {failed}
+        </p>
+      )}
+      <ChoiceMenu
+        open={menu?.which === 'method'}
+        fromKeys={menu?.fromKeys ?? false}
+        anchor={chip}
+        label="How it merges"
+        width={264}
+        twoLine
+        choices={state.methods.map((one) => ({
+          id: one,
+          label: METHOD_WORDS[one].label,
+          detail: METHOD_WORDS[one].detail,
+          icon: <MergedIcon />,
+        }))}
+        value={chosen}
+        onPick={(id) => setMethod(id as PrMergeMethod)}
+        onClose={(returnFocus) => {
+          setMenu(null)
+          if (returnFocus) chip.current?.focus({ preventScroll: true })
+        }}
+      />
+      <ChoiceMenu
+        open={menu?.which === 'more'}
+        fromKeys={menu?.fromKeys ?? false}
+        anchor={more}
+        label="More"
+        width={248}
+        choices={moreChoices}
+        value=""
+        actions={moreActions}
+        onPick={pickMore}
+        onClose={(returnFocus) => {
+          setMenu(null)
+          if (returnFocus) more.current?.focus({ preventScroll: true })
+        }}
+      />
+    </section>
+  )
+}

@@ -433,7 +433,7 @@ function Agents() {
 /* ---------- Pieces shared by Connections and Skills ---------- */
 
 /** A segmented choice: a grey well, the one picked on a white pill that glides there. */
-function Segments<T extends string>({
+export function Segments<T extends string>({
   value,
   options,
   onChange,

@@ -68,6 +68,8 @@ import { DEFAULT_MODEL, loadRecent } from './models'
 import { ChevronIcon, FolderIcon, PullRequestIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { folderName } from './places'
+import { PrActions } from './pr/Actions'
+import { PrReview } from './pr/Review'
 import { Tip } from './Tip'
 import { useWorkspace } from './workspace'
 import './styles/chat.css'
@@ -482,6 +484,7 @@ function Detail({
   onChat,
   onCheckout,
   onSay,
+  onChanged,
 }: {
   pr: PullRequest
   now: number
@@ -494,6 +497,8 @@ function Detail({
   onChat: (review: boolean) => void
   onCheckout: () => void
   onSay: (text: string) => void
+  /** Changed on GitHub from here (TasteCode's merge and review): read the list again. */
+  onChanged?: () => void
 }) {
   const [detail, setDetail] = useState<PullRequestDetail | null>(() => keptDetail(pr))
   const [error, setError] = useState<string | null>(null)
@@ -760,6 +765,8 @@ function Detail({
             </section>
           )}
 
+          <PrActions pr={pr} onSay={onSay} onChanged={onChanged} />
+
           <section className="yl-prd__section">
             <h3 className="yl-prd__heading">Description</h3>
             {detail.body ? (
@@ -780,6 +787,8 @@ function Detail({
               <FileRows detail={detail} url={pr.url} />
             </section>
           )}
+
+          <PrReview pr={pr} onSay={onSay} onChanged={onChanged} />
         </div>
       )}
     </article>
@@ -1201,6 +1210,7 @@ export function PullRequests({
                   onChat={(review) => chatAbout(current, review)}
                   onCheckout={() => void checkout(current)}
                   onSay={say}
+                  onChanged={() => void read()}
                 />
               </div>
             )}
