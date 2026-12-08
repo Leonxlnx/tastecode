@@ -14,6 +14,7 @@ import type { ChatSummary } from '@yolren/contracts'
 import { accountOf, nameOf, resets, tightest, useAgents, useNow } from '../agents'
 import { runningLook } from '../chats'
 import { pickerModel } from '../chat/outgoing'
+import { sameSource } from '../engine/core/sources'
 import {
   COMMIT,
   count,
@@ -33,15 +34,20 @@ import {
   TaskOpenIcon,
   WaitingIcon,
 } from '../icons'
-import { modelById } from '../models'
+import { effortName, modelById } from '../models'
 import { PERMISSIONS } from '../places'
 import type { PaneProps } from '../RightPanel'
 import { Empty } from './parts'
 import { baseName, dirName, shortPath } from '../paths'
 import '../styles/chat.css'
 
-const EFFORTS = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
-const AGENTS = { claude: 'Claude Code', codex: 'Codex' }
+const EFFORTS: Record<string, string> = {
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'Extra high',
+  max: 'Max',
+}
 
 /** The home folder as ~, as paths are shown elsewhere. */
 const short = shortPath
@@ -98,11 +104,17 @@ export function InfoPane({ open }: PaneProps) {
     )
   }
 
-  const agent = agents.find((one) => one.id === info.setup.agent)
+  const agent = agents.find(
+    (one) => one.id === info.setup.agent || sameSource(one.id, info.setup.agent),
+  )
   const account = agent && accountOf(agent, info.account ?? agent.active)
   const limit = account && tightest(account)
-  const picked = pickerModel(info.setup.agent, info.setup.model)
-  const model = picked ? modelById(picked).name : (info.model ?? info.setup.model)
+  // A chat that names no model runs on its agent's default.
+  const picked = info.setup.model ? pickerModel(info.setup.agent, info.setup.model) : null
+  const fallback = pickerModel(info.setup.agent, '')
+  const model = picked
+    ? modelById(picked).name
+    : (info.model ?? (info.setup.model || (fallback ? modelById(fallback).name : '')))
   const mode = PERMISSIONS.find((one) => one.id === info.setup.mode)
   const full = info.context ? Math.round((info.context.used / info.context.max) * 100) : 0
   const busy = chat.state === 'running' || chat.state === 'waiting'
@@ -122,7 +134,7 @@ export function InfoPane({ open }: PaneProps) {
 
         <section className="yl-info__group" aria-label="What runs it">
           <h3 className="yl-info__label">Runs on</h3>
-          <Row name="Agent">{AGENTS[info.setup.agent]}</Row>
+          <Row name="Agent">{agent?.name ?? info.setup.agent}</Row>
           {agent && account && <Row name="Account">{nameOf(agent, account)}</Row>}
           {limit && (
             <Row name={limit.label}>
@@ -131,7 +143,7 @@ export function InfoPane({ open }: PaneProps) {
             </Row>
           )}
           <Row name="Model">{model}</Row>
-          <Row name="Effort">{EFFORTS[info.setup.effort]}</Row>
+          <Row name="Effort">{EFFORTS[info.setup.effort] ?? effortName(info.setup.effort)}</Row>
           <Row name="Permissions">{mode?.label ?? info.setup.mode}</Row>
         </section>
 

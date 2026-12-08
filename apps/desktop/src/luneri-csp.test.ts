@@ -49,8 +49,9 @@ describe('the luneri interface Content-Security-Policy', () => {
     ])
   })
 
-  it('keeps the product name in the title', () => {
-    expect(/<title>([^<]*)<\/title>/.exec(source)?.[1]).toBe('Taste Code')
+  it('takes the title from the interface’s product name', () => {
+    // Filled in by its build from apps/ui/src/product.ts (apps/ui/vite.config.ts).
+    expect(/<title>([^<]*)<\/title>/.exec(source)?.[1]).toBe('__PRODUCT_NAME__')
     expect(source).not.toMatch(/yolren/i)
   })
 })
