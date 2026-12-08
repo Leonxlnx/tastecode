@@ -10,14 +10,13 @@ import { useState } from 'react'
 import type { Agent, AgentChoice } from '@yolren/contracts'
 import { connected, logoFor, settled, signIn, useAgents } from './agents'
 import { RunningIcon } from './icons'
+import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
 import { Toggle } from './Settings'
 import { allowHelpers, canSetUp, installAgent, listAgent, useSetup } from './features/agentset/store'
 import './styles/features/agentset.css'
 
 const KEY = 'yolren.welcome'
-/** The product's name, until the brand constant lands (agent "panels"). */
-const PRODUCT = 'TasteCode'
 
 function done(): boolean {
   try {
@@ -60,7 +59,7 @@ export function Welcome() {
   }
   return (
     <section className="f-agentset-welcome" aria-label="Welcome">
-      <h1 className="f-agentset-welcome__title">Welcome to {PRODUCT}</h1>
+      <h1 className="f-agentset-welcome__title">Welcome to {PRODUCT_NAME}</h1>
       <p className="f-agentset-welcome__lead">
         One window for the coding agents on this computer. Switch on the ones you use and sign
         in; you can change this any time in Settings.
