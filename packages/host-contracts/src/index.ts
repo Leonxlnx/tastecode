@@ -4,9 +4,16 @@
  */
 import type { AgentExtras } from './agents-extra'
 import type { ChatCan } from './chat-extra'
+import type {
+  ChatPlacesClientMessage,
+  ChatSummaryPlaces,
+  PlacesClientMessage,
+  PlacesHostMessage,
+} from './places-extra'
 
 export * from './agents-extra'
 export * from './chat-extra'
+export * from './places-extra'
 
 /** Window → host. */
 export type ClientMessage =
@@ -185,6 +192,8 @@ export type ClientMessage =
   | { type: 'project.create'; id: string; parent: string; name: string; git: boolean }
   /** A project cloned from a repository into `parent` (`name`: its folder, else the repo's). */
   | { type: 'project.clone'; id: string; parent: string; url: string; name?: string }
+  | PlacesClientMessage
+  | ChatPlacesClientMessage
 
 /** Host → window. */
 export type HostMessage =
@@ -316,6 +325,7 @@ export type HostMessage =
   | { type: 'project.where'; path: string }
   /** A project made or cloned: its folder, or why not. */
   | { type: 'project.made'; id: string; path?: string; error?: string }
+  | PlacesHostMessage
 
 /** The coding agents Yolren connects: each is a command-line tool with its own sign-in. On
     TasteCode's server it names a source: a provider (`codex`, `claude-code`), one of a
@@ -442,7 +452,7 @@ export type ChatSummary = {
   /** For a chat with no folder: the folder Yolren keeps for it to work in, once made (the
       right panel's Files, Changes and Terminal show it). */
   work?: string
-}
+} & ChatSummaryPlaces
 
 /** A message search found: the chat, the item, whose words, and the words around the match. */
 export type ChatHit = { chat: string; item: string; who: 'you' | 'agent'; text: string }
