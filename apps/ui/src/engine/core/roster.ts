@@ -255,7 +255,9 @@ export function createRosterStore(connection: Connection): Roster {
           api.capabilities,
           {
             kind: 'connection',
-            mark: markOfProvider(api.id),
+            // The service it reaches (OpenAI, Anthropic, OpenRouter...) names its mark, as in the
+            // classic client.
+            mark: entry.preset,
             ...(entry.problem ? { problem: entry.problem } : {}),
           },
         )
