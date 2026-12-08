@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
-import { HOST_PORT_MESSAGE, LUNERI_CHANNELS as C } from './luneri-channels.js'
-import { isLuneriKeyChord, type LuneriKeyChord } from './luneri-menu.js'
+import { HOST_PORT_MESSAGE, LUNERI_CHANNELS as C, MENU_COMMAND_MESSAGE } from './luneri-channels.js'
+import { isLuneriKeyChord, isLuneriPageCommand, type LuneriKeyChord } from './luneri-menu.js'
 
 /**
  * `window.yolren`: what the designer's interface asks of the desktop shell (its
@@ -77,6 +77,11 @@ export function pressKey(chord: LuneriKeyChord, mac = process.platform === 'darw
 export function createLuneriBridge(): LuneriBridge {
   ipcRenderer.on(C.key, (_event, chord: unknown) => {
     if (isLuneriKeyChord(chord)) pressKey(chord)
+  })
+  // A command with no key: handed to the page as a window message (to this window only).
+  ipcRenderer.on(C.command, (_event, command: unknown) => {
+    if (isLuneriPageCommand(command))
+      page().postMessage({ type: MENU_COMMAND_MESSAGE, command }, '*', [])
   })
 
   // The host's port lands here, in the isolated preload world, and is handed to the page.

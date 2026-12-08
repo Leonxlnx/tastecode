@@ -48,6 +48,7 @@ import {
 } from '../chat/store'
 import { Composer } from '../Composer'
 import { host } from '../host'
+import { onMenuCommand, steppedTab } from '../desktopMenu'
 import {
   ChatIcon,
   HideChatIcon,
@@ -122,6 +123,7 @@ import { paletteActions } from '../features/entries'
 import { FeedbackSheet } from '../Feedback'
 import type { SettingsSection } from '../Settings'
 import logo from '../assets/logo.png'
+import { PRODUCT_NAME } from '../product'
 
 /**
  * The sidebar's curve is mirror-symmetric (x2 = 1 - x1, y2 = 1 - y1), so
@@ -925,6 +927,25 @@ export function NewDesign() {
     return () => document.removeEventListener('keydown', onKey)
   })
 
+  // The desktop menu's items that have no key here (desktopMenu.ts); Pin is ChatList's.
+  useEffect(() =>
+    onMenuCommand((command) => {
+      if (command === 'focusComposer') focusBox()
+      else if (command === 'openPullRequests') go('pull-requests')
+      else if (command === 'newProject')
+        void openFolder().then(() => {
+          go('new-chat')
+          focusBox()
+        })
+      else if (command === 'previousChat' || command === 'nextChat') {
+        // As Ctrl+Tab: not while the chat is hidden behind the right panel.
+        if (panel.open && panel.wide) return
+        const next = steppedTab(pages, command === 'nextChat' ? 1 : -1)
+        if (next) setPages(next)
+      }
+    }),
+  )
+
   // The side chat's window handed its chat back (Back to the panel): the side chat comes up
   // here with it (SideChat.tsx).
   useEffect(() => {
@@ -984,7 +1005,7 @@ export function NewDesign() {
                 style={{ backgroundImage: `url(${logo})` }}
                 aria-hidden
               />
-              <span className="nd-workspace__name">Yolren</span>
+              <span className="nd-workspace__name">{PRODUCT_NAME}</span>
               <svg
                 className="nd-workspace__chevron"
                 width="10"

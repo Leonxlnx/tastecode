@@ -6,6 +6,7 @@ import './styles/desktop.css'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
+import { Recover } from './Recover'
 import { startZoom } from './zoom'
 
 document.documentElement.dataset['platform'] = window.yolren?.platform ?? 'web'
@@ -55,7 +56,9 @@ const root = document.getElementById('root')
 if (root) {
   createRoot(root).render(
     <StrictMode>
-      <App />
+      <Recover>
+        <App />
+      </Recover>
     </StrictMode>,
   )
 }
