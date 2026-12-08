@@ -24,6 +24,7 @@ import {
   KINDS,
   noneText,
   ranked,
+  textBeside,
   tokensIn,
   triggerAt,
   type Marker,
@@ -92,8 +93,7 @@ export function useResourceMenu({
     if (found.marker !== marker) setMarker(found.marker)
     if (typing?.marker !== found.marker || typing.query !== found.query) {
       // What's in the message already, but for what's being typed.
-      const typed = found.node.data.slice(found.start, found.end)
-      const taken = tokensIn((box.textContent ?? '').replace(typed, ' '))
+      const taken = tokensIn(textBeside(box, found))
       setTyping({ marker: found.marker, query: found.query, taken })
       setLit(null)
     }

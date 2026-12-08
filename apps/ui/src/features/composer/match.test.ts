@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import type { ResourceItem } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
-import { noneText, ranked, tokensIn, triggerAt } from './match'
+import { noneText, ranked, textBeside, tokensIn, triggerAt } from './match'
 
 /** A piece of the box's text, after another piece if given. */
 function textNode(data: string, before?: string) {
@@ -58,6 +58,15 @@ describe('the trigger at the caret', () => {
 })
 
 describe('the tokens already in the message', () => {
+  it('are read around the one being typed, wherever the same marker is', () => {
+    const box = document.createElement('div')
+    const node = document.createTextNode('$motion-design for the hero, and $mo')
+    box.append(node)
+    const trigger = triggerAt(node, node.length)!
+    expect(textBeside(box, trigger)).toBe('$motion-design for the hero, and  ')
+    expect([...tokensIn(textBeside(box, trigger))]).toEqual(['$motion-design'])
+  })
+
   it('are each $name and @server at a word’s start', () => {
     expect([...tokensIn('use $frontend-design with @github, not me@home.com or 5$')]).toEqual([
       '$frontend-design',

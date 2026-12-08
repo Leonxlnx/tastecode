@@ -44,6 +44,17 @@ export function triggerAt(node: Node, offset: number): Trigger | null {
   return { marker: found[2] as Marker, query, node: text, start, end }
 }
 
+/** The box's text on either side of a trigger, without it: what's in the message already. */
+export function textBeside(box: Node, trigger: Trigger): string {
+  const before = document.createRange()
+  before.selectNodeContents(box)
+  before.setEnd(trigger.node, trigger.start)
+  const after = document.createRange()
+  after.selectNodeContents(box)
+  after.setStart(trigger.node, trigger.end)
+  return `${before.toString()} ${after.toString()}`
+}
+
 /** The skills' and servers' tokens already in the message. */
 export function tokensIn(text: string): Set<string> {
   return new Set(text.match(/(?<=^|[\s([{])[$@][\w.:-]+/g) ?? [])
