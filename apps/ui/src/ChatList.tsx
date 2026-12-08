@@ -259,11 +259,14 @@ export function ChatList({
   const slideBack = useRef<{ id: string; by: number } | null>(null)
   const refocus = useRef<string | null>(null)
 
-  const {
-    pinned: pins,
-    sections,
-    archived,
-  } = organize(chats, pinned, view, now, hold, projectsOf(chats, EXAMPLES, places))
+  const { pinned: pins, sections, archived } = organize(
+    chats,
+    pinned,
+    view,
+    now,
+    hold,
+    projectsOf(chats, EXAMPLES, places),
+  )
   const label = ORGANIZE.find((one) => one.id === view.organize)!.label
   const dragged = drag ? chats.find((chat) => chat.id === drag.id) : undefined
 
