@@ -14,8 +14,15 @@ import {
 } from './dev-process-ownership.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const VITE_URL = 'http://127.0.0.1:5183'
-const DEV_PORTS = new Set([4311, 5183])
+/**
+ * The interface the desktop opens: the designer's (apps/ui on 5184) unless
+ * TASTECODE_CLASSIC_UI=1 asks for the classic renderer (apps/web on 5183). Electron
+ * inherits the same variable, so main opens the matching window.
+ */
+const CLASSIC_UI = process.env.TASTECODE_CLASSIC_UI === '1'
+const RENDERER = CLASSIC_UI ? { dir: 'apps/web', port: 5183 } : { dir: 'apps/ui', port: 5184 }
+const VITE_URL = `http://127.0.0.1:${RENDERER.port}`
+const DEV_PORTS = new Set([4311, 5183, 5184])
 const isWin = process.platform === 'win32'
 const children = []
 const execFileAsync = promisify(execFile)
@@ -289,6 +296,6 @@ run('server', 'apps/server', ['run', 'dev'], {
   // Phone access is a dev-only feature for now; builds started any other way leave it off.
   HARNESS_PHONE_ACCESS: '1',
 })
-run('web', 'apps/web', ['run', 'dev'])
-await waitForPort(5183)
+run('web', RENDERER.dir, ['run', 'dev'])
+await waitForPort(RENDERER.port)
 run('desktop', 'apps/desktop', ['run', 'start'], { HARNESS_DEV_SERVER: VITE_URL })
