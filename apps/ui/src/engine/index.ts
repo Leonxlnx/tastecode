@@ -6,7 +6,9 @@
  *
  * It's on in the desktop app (the preload's `window.harness` says so) and in a browser whose
  * build names a server (`VITE_HARNESS_SERVER_URL`); a plain browser with neither keeps the
- * interface's own demo stand-ins.
+ * interface's own demo stand-ins. A build with `VITE_ENGINE_TRANSPORT=demo` runs the engine
+ * against the classic client's in-memory demo server instead: no server, no agent, for trying
+ * the engine itself.
  */
 import type { ClientMessage } from '@yolren/contracts'
 import { createAgentsService } from './agents/service'
@@ -21,6 +23,7 @@ import {
   WebSocketTransport,
 } from './core/dev-runtime'
 import { createEmitter } from './core/emitter'
+import { lazyTransport } from './core/lazy-transport'
 import { createProjectsStore } from './core/projects'
 import { createRosterStore } from './core/roster'
 import type { AgentsClientMessage, ChatClientMessage, Emit, Kept, RosterStore } from './core/types'
@@ -32,13 +35,27 @@ export interface Engine {
   on(listener: Emit): () => void
 }
 
+// Read as written here (not through a variable): the build puts the values in by these names.
 const serverUrl = (): string | undefined => {
-  const url: unknown = import.meta.env['VITE_HARNESS_SERVER_URL']
+  const url: unknown = import.meta.env.VITE_HARNESS_SERVER_URL
   return typeof url === 'string' && url ? url : undefined
 }
+const demo = (): boolean => import.meta.env.VITE_ENGINE_TRANSPORT === 'demo'
 
 export function engineEnabled(): boolean {
-  return isDesktop || serverUrl() !== undefined
+  return isDesktop || serverUrl() !== undefined || demo()
+}
+
+function transportOf(): Transport {
+  // The demo server is a chunk of its own, and isn't in a build that doesn't ask for it.
+  if (import.meta.env.VITE_ENGINE_TRANSPORT === 'demo')
+    return lazyTransport(() =>
+      import('./core/dev-demo').then(({ demoTransport }) => demoTransport()),
+    )
+  return new WebSocketTransport(serverBaseUrl(serverUrl()), {
+    ownServerToken,
+    serverListening: ownServerListening(),
+  })
 }
 
 const isChat = (message: ClientMessage): message is ChatClientMessage =>
@@ -83,12 +100,7 @@ function pageStorage(): Kept {
 export function startEngine(
   options: { transport?: Transport; roster?: RosterStore; kept?: Kept } = {},
 ): Engine {
-  const transport =
-    options.transport ??
-    new WebSocketTransport(serverBaseUrl(serverUrl()), {
-      ownServerToken,
-      serverListening: ownServerListening(),
-    })
+  const transport = options.transport ?? transportOf()
   const connection = createConnection(transport)
   const { emit, on } = createEmitter()
   const projects = createProjectsStore(connection)
