@@ -26,7 +26,8 @@ const startups = []
 
 async function runChild(executable, args, environment, timeoutMs = 100_000) {
   const child = spawn(executable, args, {
-    env: { ...process.env, ...environment },
+    // The budgets were measured on the classic interface; the new one has none yet.
+    env: { ...process.env, TASTECODE_CLASSIC_UI: '1', ...environment },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   })
