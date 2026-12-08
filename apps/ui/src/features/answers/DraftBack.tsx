@@ -21,8 +21,15 @@ type Attach = (files: Iterable<File>, at?: Range | null) => void
 function putBack(field: HTMLElement, draft: ChatDraftMessage, attach: Attach) {
   if (field.textContent !== '' || field.querySelector('.yl-inline')) field.append('\n\n')
   for (const part of draft.parts) {
-    if ('text' in part) field.append(part.text)
-    else attach([fileOf(part)], endOf(field))
+    if ('text' in part) {
+      field.append(part.text)
+      continue
+    }
+    attach([fileOf(part)], endOf(field))
+    // The box puts a space after a chip to type on from; the message's own text carries the
+    // spaces it had, so that one goes again (or every chip would push its words a space on).
+    const gap = field.lastChild
+    if (gap instanceof Text && gap.data === ' ') gap.remove()
   }
   field.dispatchEvent(new Event('input', { bubbles: true }))
   // In view: you're in it, at its end, to send it again or change it.
