@@ -1,31 +1,9 @@
 /**
- * The chat box extras' icons, drawn as icons.tsx draws: 16×16 in currentColor, solid shapes
- * with their details cut out, or a 1.5 stroke with round ends for an action. The two helpers
- * are icons.tsx's, copied (they're private to that file).
+ * The chat box extras' icons, drawn as icons.tsx draws, with its helpers: 16×16 in
+ * currentColor, solid shapes with their details cut out, or a 1.5 stroke with round ends for
+ * an action.
  */
-import { useId, type ReactNode } from 'react'
-
-/** A mask id that's unique per icon and safe in url(#…). */
-function useMaskId(name: string) {
-  return `f-composer-${name}-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
-}
-
-/** Keeps everything except what's drawn inside it (in black). */
-function Cut({ id, children }: { id: string; children: ReactNode }) {
-  return (
-    <mask id={id} maskUnits="userSpaceOnUse" x="-4" y="-4" width="24" height="24">
-      <rect x="-4" y="-4" width="24" height="24" fill="#fff" />
-      {children}
-    </mask>
-  )
-}
-
-const line = {
-  fill: 'none',
-  stroke: 'currentColor',
-  strokeLinecap: 'round',
-  strokeLinejoin: 'round',
-} as const
+import { Cut, line, useMaskId } from '../../icons'
 
 /** Dictate: a solid microphone, its stand a stroke under it. */
 export function MicIcon({ size = 16 }: { size?: number }) {

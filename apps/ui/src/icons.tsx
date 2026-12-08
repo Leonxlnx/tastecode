@@ -10,12 +10,12 @@ import { KNOT_PATH, LOOP_PATH, type RunningKind } from './running-shape'
 export type { RunningKind } from './running-shape'
 
 /** A mask id that's unique per icon and safe in url(#…). */
-function useMaskId(name: string) {
+export function useMaskId(name: string) {
   return `yl-${name}-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
 }
 
 /** Keeps everything except what's drawn inside it (in black). */
-function Cut({ id, children }: { id: string; children: ReactNode }) {
+export function Cut({ id, children }: { id: string; children: ReactNode }) {
   return (
     <mask id={id} maskUnits="userSpaceOnUse" x="-4" y="-4" width="24" height="24">
       <rect x="-4" y="-4" width="24" height="24" fill="#fff" />
@@ -152,7 +152,7 @@ export function RightPanelIcon({ size = 16 }: { size?: number }) {
 
 /* ---------- The chat box (Composer.tsx) ---------- */
 
-const line = {
+export const line = {
   fill: 'none',
   stroke: 'currentColor',
   strokeLinecap: 'round',
