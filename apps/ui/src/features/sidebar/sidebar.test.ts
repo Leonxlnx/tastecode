@@ -94,7 +94,8 @@ describe('the project menu’s words', () => {
     )
   })
   it('counts the chats a delete takes', () => {
-    expect(deleteChatsDetail(1)).toMatch(/^Its chat goes/)
+    expect(deleteChatsDetail(1)).toMatch(/^Its chat goes, with its messages./)
+    expect(removeDetail([chat('idle')])).toMatch(/bring it back.$/)
     expect(deleteChatsDetail(3)).toMatch(/^All 3 of its chats go/)
   })
 })

@@ -11,7 +11,7 @@ export function removeDetail(chats: Chat[]): string {
   const kept =
     chats.length === 0
       ? 'The folder stays where it is.'
-      : `The folder and its ${chatsOf(chats.length)} stay where they are. Open the folder again to bring them back.`
+      : `The folder and its ${chatsOf(chats.length)} stay where they are. Open the folder again to bring ${chats.length === 1 ? 'it' : 'them'} back.`
   const running = chats.filter((chat) => chat.status === 'running' || chat.status === 'waiting')
   if (running.length === 0) return kept
   return `${kept} ${running.length === 1 ? 'Its running chat stops.' : `Its ${running.length} running chats stop.`}`
@@ -19,4 +19,4 @@ export function removeDetail(chats: Chat[]): string {
 
 /** Deleting a project's chats: their messages go, the folder's files stay. */
 export const deleteChatsDetail = (n: number) =>
-  `${n === 1 ? 'Its chat goes' : `All ${n} of its chats go`}, with their messages. The files in the folder stay as they are.`
+  `${n === 1 ? 'Its chat goes, with its messages' : `All ${n} of its chats go, with their messages`}. The files in the folder stay as they are.`
