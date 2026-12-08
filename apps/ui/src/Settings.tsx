@@ -89,6 +89,7 @@ import { panelTools } from './RightPanel'
 import { ChevronIcon } from './pages/NavIcons'
 import { joinPath, shortPath } from './paths'
 import { ProviderLogo } from './ProviderLogo'
+import { Usage, UsageNavIcon, usageAvailable } from './settings/Usage'
 import { SHOW_IN, TRASH } from './system'
 import { Tip } from './Tip'
 
@@ -303,11 +304,12 @@ function Toggle({
 }
 
 export type SettingsSection =
-  'general' | 'agents' | 'connections' | 'github' | 'skills' | 'shortcuts'
+  'general' | 'agents' | 'usage' | 'connections' | 'github' | 'skills' | 'shortcuts'
 
 const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'general', label: 'General', icon: <SettingsIcon /> },
   { id: 'agents', label: 'Agents', icon: <AgentsIcon /> },
+  ...(usageAvailable ? [{ id: 'usage' as const, label: 'Usage', icon: <UsageNavIcon /> }] : []),
   { id: 'connections', label: 'Connections', icon: <PlugIcon /> },
   { id: 'github', label: 'GitHub', icon: <GitHubIcon /> },
   { id: 'skills', label: 'Skills', icon: <ToolIcon /> },
@@ -1358,6 +1360,7 @@ export function Settings({
         <div className="yl-set__content" key={section}>
           {section === 'general' && <General />}
           {section === 'agents' && <Agents />}
+          {section === 'usage' && <Usage />}
           {section === 'connections' && <Connections />}
           {section === 'github' && <GitHub />}
           {section === 'skills' && <Skills />}

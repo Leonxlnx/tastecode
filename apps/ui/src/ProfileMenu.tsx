@@ -36,6 +36,7 @@ import { HelpIcon, KeyboardIcon, PlusIcon, SettingsIcon } from './icons'
 import { ChevronIcon } from './pages/NavIcons'
 import { Tip } from './Tip'
 import { light } from './menu'
+import { profilePick, profileRows } from './features/entries'
 
 const HELP = ['Documentation', 'Send feedback', 'What’s new']
 
@@ -191,7 +192,8 @@ export function ProfileMenu({
       else if (active === 'settings' || active === 'connect' || active === 'shortcuts') {
         onClose(false)
         onSettings(active === 'shortcuts' ? 'shortcuts' : undefined)
-      } else onClose(true)
+      } else if (profilePick(active)) onClose(false)
+      else onClose(true)
     } else if (e.key === 'Escape' || e.key === 'Tab') onClose(true)
     else handled = false
     if (handled) {
@@ -222,6 +224,7 @@ export function ProfileMenu({
         if (opens) return toggle(key)
         onClose(false)
         if (key === 'shortcuts') onSettings('shortcuts')
+        else profilePick(key)
       }}
     >
       {content}
@@ -361,6 +364,7 @@ export function ProfileMenu({
             ),
           ]
         })}
+        {profileRows(row)}
       </div>
 
       <div className="yl-dd__tray">
