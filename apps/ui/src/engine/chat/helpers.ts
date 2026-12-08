@@ -1,0 +1,152 @@
+/**
+ * A chat's helpers (the sub-agents its agent starts), as the window shows them: on the row of
+ * the call that started each (`ChatItem.helper`), and as the Helpers tool lists them.
+ *
+ * The server sends a helper's whole snapshot again on its call's item whenever it changes (a
+ * tool step at most, never per streamed piece), so a helper is made anew from its snapshot
+ * each time and nothing here is on the per-delta path.
+ *
+ * Pure: the service that keeps the lists current is `engine/helpers/service.ts`.
+ */
+import type { ChatEvent, ChatHelper, ChatItem } from '@yolren/contracts'
+import type { DomainEvent, Item, Subagent } from '../core/dev'
+
+export type ToolRowWithHelper = Extract<ChatItem, { kind: 'tool' }> & { helper: ChatHelper }
+
+const STATES: Record<Subagent['state'], ChatHelper['state']> = {
+  running: 'running',
+  completed: 'done',
+  failed: 'failed',
+  interrupted: 'stopped',
+}
+
+/**
+ * A helper from its snapshot on the call that started it. What it reported isn't here: the
+ * row carries it as its output (`report` is added where the row isn't at hand).
+ */
+export function helperOf(item: Pick<Item, 'id' | 'createdAt'>, agent: Subagent): ChatHelper {
+  const state = STATES[agent.state]
+  const running = state === 'running'
+  const task = agent.description?.trim()
+  return {
+    item: item.id,
+    ...(agent.name ? { name: agent.name } : {}),
+    ...(task ? { task } : {}),
+    state,
+    ...(agent.background ? { background: true } : {}),
+    ...(agent.toolUses ? { tools: agent.toolUses } : {}),
+    ...(agent.tokens ? { tokens: agent.tokens } : {}),
+    at: item.createdAt,
+    ...(!running && agent.durationMs !== undefined ? { ms: agent.durationMs } : {}),
+    ...(running && agent.lastTool ? { now: agent.lastTool } : {}),
+    ...(running && agent.attention ? { needs: agent.attention } : {}),
+  }
+}
+
+/**
+ * A helper whose call was left open when its turn ended (stopped, or failed on an error): the
+ * row says it failed, so the helper doesn't run on either. One sent to the background had its
+ * call end long before, and isn't touched.
+ */
+export function endedWithTurn(helper: ChatHelper, how: 'stopped' | 'failed'): ChatHelper {
+  if (helper.state !== 'running') return helper
+  const { now: _now, needs: _needs, ...rest } = helper
+  return { ...rest, state: how }
+}
+
+const isHelperRow = (item: ChatItem): item is ToolRowWithHelper =>
+  item.kind === 'tool' && item.helper !== undefined
+
+/** A row's helper with what it reported (the row's output). */
+const fromRow = (row: ToolRowWithHelper): ChatHelper =>
+  row.output ? { ...row.helper, report: row.output } : row.helper
+
+/**
+ * The helpers of one chat as the window was told them, kept from what goes to it: a whole
+ * chat (`chat.history`) and what happens in it since (`chat.events`). A whole chat is looked
+ * through once; events only for their own rows, and streamed text (`add`) not at all.
+ */
+export class HelperRows {
+  private readonly rows = new Map<string, ChatHelper>()
+
+  /** The whole chat, sent again. Returns whether its helpers changed. */
+  whole(items: readonly ChatItem[]): boolean {
+    let changed = false
+    const seen = new Set<string>()
+    for (const item of items) {
+      if (!isHelperRow(item)) continue
+      seen.add(item.id)
+      const helper = fromRow(item)
+      if (same(this.rows.get(item.id), helper)) continue
+      this.rows.set(item.id, helper)
+      changed = true
+    }
+    for (const id of [...this.rows.keys()])
+      if (!seen.has(id)) {
+        this.rows.delete(id)
+        changed = true
+      }
+    return changed
+  }
+
+  /** What happened since. Returns whether its helpers changed. */
+  events(events: readonly ChatEvent[]): boolean {
+    let changed = false
+    for (const event of events) {
+      if (!('item' in event) || !isHelperRow(event.item)) continue
+      const helper = fromRow(event.item)
+      if (same(this.rows.get(event.item.id), helper)) continue
+      this.rows.set(event.item.id, helper)
+      changed = true
+    }
+    return changed
+  }
+
+  get size(): number {
+    return this.rows.size
+  }
+
+  values(): IterableIterator<ChatHelper> {
+    return this.rows.values()
+  }
+}
+
+/** Two helpers that would be drawn the same. Small objects of plain values. */
+function same(a: ChatHelper | undefined, b: ChatHelper): boolean {
+  if (!a) return false
+  const keys = Object.keys(b) as (keyof ChatHelper)[]
+  return keys.length === Object.keys(a).length && keys.every((key) => a[key] === b[key])
+}
+
+/**
+ * One list from two: what the chat's rows say, and what the server lists of the helpers it
+ * started (those on pages of the chat not read yet among them). A row is the newer word.
+ * Running ones first, then the rest; newest first in each.
+ */
+export function helperList(
+  rows: Iterable<ChatHelper>,
+  listed: Iterable<ChatHelper>,
+  extra: (helper: ChatHelper) => ChatHelper = (helper) => helper,
+): ChatHelper[] {
+  const byItem = new Map<string, ChatHelper>()
+  for (const helper of listed) byItem.set(helper.item, helper)
+  for (const helper of rows) {
+    const was = byItem.get(helper.item)
+    // The server's list has what the row doesn't say (where it runs).
+    byItem.set(helper.item, was ? { ...was, ...helper } : helper)
+  }
+  const all = [...byItem.values()].map(extra)
+  const running = all.filter((one) => one.state === 'running').sort(newest)
+  const rest = all.filter((one) => one.state !== 'running').sort(newest)
+  return running.concat(rest)
+}
+
+const newest = (a: ChatHelper, b: ChatHelper) => b.at - a.at
+
+/**
+ * A saved conversation (`thread.subagentTranscript`: items, not events) as the events that
+ * would have told it, so the mirror makes its rows as it does any chat's.
+ */
+export function savedEvents(items: readonly Item[]): { event: DomainEvent }[] {
+  return items.map((item) => ({ event: { type: 'item.completed', item } }))
+}

@@ -1,0 +1,462 @@
+import type { ClientMessage, HostMessage } from '@yolren/contracts'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+// The classic client's fake transport: it checks every answer and push against the real
+// protocol, so what these tests feed the engine is what the server could send.
+import { TestTransport, type TestRequestResolver } from '../../../../web/src/test-transport.js'
+import { createChatService } from '../chat/service'
+import { createConnection } from '../core/connection'
+import type { DomainEvent, Item, MethodName, ResultOf, Subagent } from '../core/dev'
+import { createEmitter } from '../core/emitter'
+import { createProjectsStore } from '../core/projects'
+import type { Kept, RosterStore, Source } from '../core/types'
+import { createHelpersService, SAVED_POLL_MS } from './service'
+
+type Projects = ResultOf<'projects.list'>['projects']
+
+const PROJECTS: Projects = [
+  {
+    path: 'E:/work/app',
+    name: 'app',
+    pinned: false,
+    createdAt: 1,
+    sessions: [
+      { id: 'th-1', title: 'Codex chat', provider: 'codex', createdAt: 100, running: true },
+      { id: 'th-2', title: 'Claude chat', provider: 'claude-code', createdAt: 100, running: false },
+    ],
+  },
+]
+
+const source = (provider: 'codex' | 'claude-code', saved: boolean): Source => ({
+  id: provider,
+  ref: { provider },
+  name: provider === 'codex' ? 'Codex' : 'Claude Code',
+  installed: true,
+  auth: 'authenticated',
+  capabilities: {
+    steer: false,
+    fork: false,
+    interrupt: true,
+    reasoningItems: true,
+    approvals: true,
+    images: true,
+    subagents: 'progress',
+    ...(saved ? { subagentTranscript: true } : {}),
+  },
+  models: [],
+  modelsState: 'ready',
+})
+const SOURCES = [source('codex', false), source('claude-code', true)]
+
+const roster: RosterStore = {
+  known: true,
+  sources: () => SOURCES,
+  source: (id) => SOURCES.find((one) => one.id === id),
+  defaults: () => ({ source: 'codex', model: '' }),
+  activeAccount: () => undefined,
+  subscribe: () => () => {},
+}
+
+function memory(): Kept {
+  const all = new Map<string, string>()
+  return { getItem: (key) => all.get(key) ?? null, setItem: (key, value) => void all.set(key, value) }
+}
+
+const agent = (over: Partial<Subagent> = {}): Subagent => ({
+  id: 'a1',
+  name: 'Explore',
+  description: 'Find the token refresh',
+  state: 'running',
+  ...over,
+})
+
+const call = (
+  id: string,
+  subagent: Subagent,
+  status: Item['status'] = 'started',
+  thread = 't1',
+): Item => ({
+  id,
+  turnId: thread,
+  type: 'tool_call',
+  status,
+  text: 'Agent',
+  createdAt: 1000,
+  subagent,
+})
+
+const turn = (threadId = 'th-1'): DomainEvent => ({
+  type: 'turn.started',
+  turn: { id: 't1', threadId, status: 'running', createdAt: 900 },
+})
+
+type Answers = Partial<{ [M in MethodName]: (params: never) => unknown }>
+
+/** The engine's chat and helpers halves, wired as engine/index.ts wires them. */
+function engine(answers: Answers = {}) {
+  const base: Answers = {
+    'projects.list': () => ({ projects: PROJECTS }),
+    'thread.history': () => ({
+      events: [],
+      running: false,
+      page: { olderCursor: null, snapshotSeq: 0 },
+    }),
+    'thread.settings': () => ({}),
+    'thread.queue': () => ({ items: [], canSteer: false }),
+    'thread.subagents': () => ({ subagents: [] }),
+  }
+  const all = { ...base, ...answers }
+  const resolver: TestRequestResolver = (method, params) => {
+    const answer = all[method]
+    if (!answer) throw new Error(`Unhandled test request: ${method}`)
+    return answer(params as never)
+  }
+  const transport = new TestTransport(resolver)
+  const connection = createConnection(transport)
+  const projects = createProjectsStore(connection)
+  const { emit, on } = createEmitter()
+  const kept = memory()
+  const chat = createChatService({ connection, projects, roster, emit, kept })
+  const helpers = createHelpersService({ connection, projects, roster, emit, kept })
+  on(helpers.heard)
+  const out: HostMessage[] = []
+  on((message) => void out.push(message))
+  connection.connect()
+  const send = (message: ClientMessage) => {
+    if (helpers.handles(message)) helpers.handle(message)
+    else if (message.type.startsWith('chat.')) chat.handle(message as never)
+  }
+  const of = <T extends HostMessage['type']>(type: T) =>
+    out.filter((message): message is Extract<HostMessage, { type: T }> => message.type === type)
+  const lists = (id: string) => of('chat.helpers').filter((message) => message.chat === id)
+  const asked = (method: MethodName) =>
+    transport.requests.filter((one) => one.method === method).map((one) => one.params)
+  return { transport, send, out, of, lists, asked }
+}
+
+const wait = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
+
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('chat.helpers', () => {
+  it('lists the helpers the chat’s rows show, and keeps the list current', async () => {
+    const history = [
+      { seq: 1, event: turn() },
+      { seq: 2, event: { type: 'item.started', item: call('c1', agent({ toolUses: 2 })) } },
+    ] satisfies { seq: number; event: DomainEvent }[]
+    const { send, lists, transport, of } = engine({
+      'thread.history': () => ({
+        events: history,
+        running: true,
+        page: { olderCursor: null, snapshotSeq: 2 },
+      }),
+    })
+    send({ type: 'chat.watch' })
+    await wait()
+    send({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    // The chat's own row carries it.
+    const opened = of('chat.history').at(-1)
+    expect(opened?.items[0]).toMatchObject({ helper: { item: 'c1', name: 'Explore', tools: 2 } })
+
+    send({ type: 'chat.helpers', chat: 'th-1', watch: true })
+    await wait(30)
+    expect(lists('th-1').at(-1)?.helpers).toEqual([
+      { item: 'c1', name: 'Explore', task: 'Find the token refresh', state: 'running', tools: 2, at: 1000 },
+    ])
+
+    // It finishes: the list says so, with what it reported.
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      seq: 3,
+      event: {
+        type: 'item.completed',
+        item: call('c1', agent({ state: 'completed', toolUses: 5, durationMs: 41_000, summary: 'It is in auth.ts' }), 'completed'),
+      },
+    })
+    await wait(60)
+    expect(lists('th-1').at(-1)?.helpers).toEqual([
+      {
+        item: 'c1',
+        name: 'Explore',
+        task: 'Find the token refresh',
+        state: 'done',
+        tools: 5,
+        at: 1000,
+        ms: 41_000,
+        report: 'It is in auth.ts',
+      },
+    ])
+  })
+
+  it('tells nothing for streamed text, and only a change', async () => {
+    const { send, lists, transport } = engine({
+      'thread.history': () => ({
+        events: [
+          { seq: 1, event: turn() },
+          { seq: 2, event: { type: 'item.started', item: call('c1', agent()) } },
+        ],
+        running: true,
+        page: { olderCursor: null, snapshotSeq: 2 },
+      }),
+    })
+    send({ type: 'chat.watch' })
+    await wait()
+    send({ type: 'chat.open', chat: 'th-1' })
+    send({ type: 'chat.helpers', chat: 'th-1', watch: true })
+    await wait(60)
+    const told = lists('th-1').length
+    for (let i = 0; i < 50; i++)
+      transport.emit('thread.event', {
+        threadId: 'th-1',
+        seq: 3 + i,
+        event: { type: 'item.delta', turnId: 't1', itemId: 'say', textDelta: 'more ' },
+      })
+    await wait(60)
+    expect(lists('th-1').length).toBe(told)
+  })
+
+  it('adds the helpers TasteCode started that aren’t on a page read yet, with where they run', async () => {
+    const { send, lists } = engine({
+      'thread.subagents': () => ({
+        subagents: [
+          {
+            itemId: 'old',
+            createdAt: 50,
+            subagent: agent({
+              id: 'a9',
+              name: 'Reviewer',
+              state: 'completed',
+              provider: 'claude-code',
+              model: 'sonnet',
+              threadId: 'child-9',
+              summary: 'Looks fine',
+            }),
+          },
+        ],
+      }),
+    })
+    send({ type: 'chat.watch' })
+    await wait()
+    send({ type: 'chat.helpers', chat: 'th-1', watch: true })
+    await wait(60)
+    expect(lists('th-1').at(-1)?.helpers).toEqual([
+      {
+        item: 'old',
+        name: 'Reviewer',
+        task: 'Find the token refresh',
+        state: 'done',
+        at: 50,
+        report: 'Looks fine',
+        on: 'Claude Code · sonnet',
+        transcript: 'live',
+      },
+    ])
+  })
+
+  it('offers an agent’s own helper’s saved conversation where the agent keeps one', async () => {
+    const { send, lists } = engine({
+      'thread.history': ({ threadId }: { threadId: string }) => ({
+        events:
+          threadId === 'th-2'
+            ? [
+                { seq: 1, event: turn('th-2') },
+                { seq: 2, event: { type: 'item.started', item: call('c1', agent()) } },
+              ]
+            : [],
+        running: threadId === 'th-2',
+        page: { olderCursor: null, snapshotSeq: 2 },
+      }),
+    })
+    send({ type: 'chat.watch' })
+    await wait()
+    send({ type: 'chat.open', chat: 'th-2' })
+    send({ type: 'chat.helpers', chat: 'th-2', watch: true })
+    await wait(60)
+    expect(lists('th-2').at(-1)?.helpers[0]?.transcript).toBe('saved')
+  })
+})
+
+describe('chat.helper', () => {
+  async function live() {
+    const child: { seq: number; event: DomainEvent }[] = [
+      { seq: 1, event: { type: 'turn.started', turn: { id: 'k1', threadId: 'child-1', status: 'running', createdAt: 1 } } },
+      {
+        seq: 2,
+        event: {
+          type: 'item.completed',
+          item: { id: 'p', turnId: 'k1', type: 'message', role: 'user', status: 'completed', text: 'Review auth.ts', createdAt: 1 },
+        },
+      },
+    ]
+    const setup = engine({
+      'thread.subagents': () => ({
+        subagents: [
+          {
+            itemId: 'c1',
+            createdAt: 10,
+            subagent: agent({ name: 'Reviewer', provider: 'claude-code', threadId: 'child-1' }),
+          },
+        ],
+      }),
+      'thread.history': ({ threadId }: { threadId: string }) =>
+        threadId === 'child-1'
+          ? { events: child, running: true }
+          : { events: [], running: false, page: { olderCursor: null, snapshotSeq: 0 } },
+      'thread.respondToApproval': () => ({}),
+      'thread.interrupt': () => ({}),
+    })
+    setup.send({ type: 'chat.watch' })
+    await wait()
+    setup.send({ type: 'chat.helpers', chat: 'th-1', watch: true })
+    await wait(60)
+    setup.send({ type: 'chat.helper', chat: 'th-1', item: 'c1', as: 'h:c1', open: true })
+    await wait()
+    return setup
+  }
+
+  it('shows a helper TasteCode started as a chat of its own, and follows it', async () => {
+    const { of, transport } = await live()
+    const first = of('chat.history').filter((message) => message.chat === 'h:c1').at(-1)
+    expect(first?.items.map((item) => item.kind)).toEqual(['user'])
+
+    transport.emit('subagent.event', {
+      threadId: 'child-1',
+      parentThreadId: 'th-1',
+      seq: 3,
+      event: { type: 'item.delta', turnId: 'k1', itemId: 'say', textDelta: 'Looks ' },
+    })
+    transport.emit('subagent.event', {
+      threadId: 'child-1',
+      parentThreadId: 'th-1',
+      seq: 4,
+      event: { type: 'item.delta', turnId: 'k1', itemId: 'say', textDelta: 'fine.' },
+    })
+    // Another chat's helper isn't this one.
+    transport.emit('subagent.event', {
+      threadId: 'child-2',
+      parentThreadId: 'th-1',
+      seq: 1,
+      event: { type: 'item.delta', turnId: 'x', itemId: 'y', textDelta: 'no' },
+    })
+    await wait(30)
+    const events = of('chat.events').filter((message) => message.chat === 'h:c1')
+    expect(events.flatMap((message) => message.events)).toEqual([
+      { item: { id: 'say', kind: 'text', text: '', live: true } },
+      { add: 'say', text: 'Looks fine.' },
+    ])
+  })
+
+  it('answers its asks and stops it in its own chat', async () => {
+    const { send, transport, asked } = await live()
+    transport.emit('subagent.event', {
+      threadId: 'child-1',
+      parentThreadId: 'th-1',
+      seq: 3,
+      event: {
+        type: 'approval.requested',
+        request: { id: 'ap-1', kind: 'command', command: 'pnpm test', createdAt: 5 },
+      },
+    })
+    await wait(30)
+    send({ type: 'chat.answer', chat: 'h:c1', item: 'ask:ap-1', allow: true })
+    send({ type: 'chat.stop', chat: 'h:c1' })
+    await wait()
+    expect(asked('thread.respondToApproval')).toEqual([
+      { threadId: 'child-1', approvalId: 'ap-1', decision: 'approve' },
+    ])
+    expect(asked('thread.interrupt')).toEqual([{ threadId: 'child-1' }])
+  })
+
+  it('stops following a helper once it’s closed', async () => {
+    const { send, transport, of } = await live()
+    send({ type: 'chat.helper', chat: 'th-1', item: 'c1', as: 'h:c1', open: false })
+    transport.emit('subagent.event', {
+      threadId: 'child-1',
+      parentThreadId: 'th-1',
+      seq: 3,
+      event: { type: 'item.delta', turnId: 'k1', itemId: 'say', textDelta: 'late' },
+    })
+    await wait(30)
+    expect(of('chat.events').filter((message) => message.chat === 'h:c1')).toEqual([])
+    // Its chat.stop is the chat half's again (which has no such chat): nothing is stopped.
+    send({ type: 'chat.stop', chat: 'h:c1' })
+    await wait()
+  })
+
+  it('reads an agent’s own helper’s saved conversation, again while it runs', async () => {
+    let reads = 0
+    const { send, of } = engine({
+      'thread.history': ({ threadId }: { threadId: string }) => ({
+        events:
+          threadId === 'th-2'
+            ? [
+                { seq: 1, event: turn('th-2') },
+                { seq: 2, event: { type: 'item.started', item: call('c1', agent()) } },
+              ]
+            : [],
+        running: threadId === 'th-2',
+        page: { olderCursor: null, snapshotSeq: 2 },
+      }),
+      'thread.subagentTranscript': () => {
+        reads++
+        return {
+          items: [
+            { id: 's', turnId: 'x', type: 'message', role: 'assistant', status: 'completed', text: `Step ${reads}`, createdAt: 1 },
+          ],
+          omitted: 4,
+        }
+      },
+    })
+    send({ type: 'chat.watch' })
+    await wait()
+    send({ type: 'chat.open', chat: 'th-2' })
+    send({ type: 'chat.helpers', chat: 'th-2', watch: true })
+    await wait(60)
+    send({ type: 'chat.helper', chat: 'th-2', item: 'c1', as: 'h:c1', open: true })
+    await wait()
+    const history = () => of('chat.history').filter((message) => message.chat === 'h:c1')
+    expect(history().at(-1)?.items).toEqual([
+      { id: 'note:omitted', kind: 'notice', text: '4 earlier steps aren’t shown.' },
+      { id: 's', kind: 'text', text: 'Step 1' },
+    ])
+    await wait(SAVED_POLL_MS)
+    expect(reads).toBe(2)
+    expect(history().at(-1)?.items.at(-1)).toEqual({ id: 's', kind: 'text', text: 'Step 2' })
+    send({ type: 'chat.helper', chat: 'th-2', item: 'c1', as: 'h:c1', open: false })
+    await wait(SAVED_POLL_MS * 2)
+    expect(reads).toBe(2)
+  })
+
+  it('says there’s nothing to read when the saved conversation is empty', async () => {
+    const { send, of } = engine({
+      'thread.history': ({ threadId }: { threadId: string }) => ({
+        events:
+          threadId === 'th-2'
+            ? [
+                { seq: 1, event: turn('th-2') },
+                { seq: 2, event: { type: 'item.completed', item: call('c1', agent({ state: 'completed' }), 'completed') } },
+              ]
+            : [],
+        running: false,
+        page: { olderCursor: null, snapshotSeq: 2 },
+      }),
+      'thread.subagentTranscript': () => ({ items: [] }),
+    })
+    send({ type: 'chat.watch' })
+    await wait()
+    send({ type: 'chat.open', chat: 'th-2' })
+    send({ type: 'chat.helpers', chat: 'th-2', watch: true })
+    await wait(60)
+    send({ type: 'chat.helper', chat: 'th-2', item: 'c1', as: 'h:c1', open: true })
+    await wait()
+    expect(of('chat.history').filter((message) => message.chat === 'h:c1').at(-1)).toMatchObject({
+      items: [],
+      missing: true,
+    })
+  })
+})

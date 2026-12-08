@@ -27,6 +27,7 @@ import { lazyTransport } from './core/lazy-transport'
 import { createProjectsStore } from './core/projects'
 import { createRosterStore } from './core/roster'
 import type { AgentsClientMessage, ChatClientMessage, Emit, Kept, RosterStore } from './core/types'
+import { createHelpersService } from './helpers/service'
 
 export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.` or `agents.`. */
@@ -105,14 +106,18 @@ export function startEngine(
   const { emit, on } = createEmitter()
   const projects = createProjectsStore(connection)
   const roster = options.roster ?? createRosterStore(connection)
+  const kept = options.kept ?? pageStorage()
   const chat = createChatService({
     connection,
     projects,
     roster,
     emit,
-    kept: options.kept ?? pageStorage(),
+    kept,
   })
   const agents = createAgentsService({ connection, roster, emit })
+  // A chat's helpers: read from what the chat half tells the window, and their own messages.
+  const helpers = createHelpersService({ connection, projects, roster, emit, kept })
+  on(helpers.heard)
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
   connection.connect()
@@ -130,7 +135,8 @@ export function startEngine(
   return {
     handles: (message) => isChat(message) || isAgents(message),
     send(message) {
-      if (isChat(message)) chat.handle(message)
+      if (helpers.handles(message)) helpers.handle(message)
+      else if (isChat(message)) chat.handle(message)
       else if (isAgents(message)) agents.handle(message)
     },
     on,
