@@ -20,7 +20,7 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import type { McpScope, McpServer, Skill } from '@yolren/contracts'
-import { JsonLines, oneAtATime, runTool, within, type Tool } from './agents/cli'
+import { JsonLines, oneAtATime, runTool, within, type Tool } from './tools'
 
 /** What starts Claude Code on the sign-in in use (the agents service's seat). */
 export type Seat = { tool: Tool; dir?: string; key: string }

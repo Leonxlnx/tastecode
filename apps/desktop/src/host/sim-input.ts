@@ -174,7 +174,7 @@ export function simulatorInputs(tell: (udid: string, ok: boolean, error?: string
       return false
     }
     const dir = await developer()
-    if (!dir || !existsSync(HELPER)) return fail('Input needs Xcode and Yolren’s input helper.')
+    if (!dir || !existsSync(HELPER)) return fail('Input needs Xcode and TasteCode’s input helper.')
     return new Promise<boolean>((done) => {
       const child = spawn(HELPER, [dir, udid])
       let said = ''
