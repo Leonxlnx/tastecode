@@ -21,8 +21,8 @@ import type { PrAction, PrMergeMethod, PrState, PullRequest } from '@yolren/cont
 import { ChoiceMenu, type Action, type Choice } from '../ChoiceMenu'
 import { actOnPr, METHOD_WORDS, readPr } from '../features/git/prs'
 import { real } from '../features/git/where'
-import { MergedIcon, PrClosedIcon, RefreshIcon, RunningIcon } from '../icons'
-import { ChevronIcon, DotsIcon } from '../pages/NavIcons'
+import { BranchIcon, MergedIcon, PrClosedIcon, RefreshIcon, RunningIcon } from '../icons'
+import { ChevronIcon, DotsIcon, PullRequestIcon } from '../pages/NavIcons'
 import { Tip } from '../Tip'
 
 type Known = { key: string; state?: PrState; error?: string }
@@ -193,9 +193,9 @@ export function PrActions({
               {
                 id: 'draft',
                 label: state.draft ? 'Ready for review' : 'Convert to draft',
-                icon: <MergedIcon />,
+                icon: <PullRequestIcon />,
               },
-              { id: 'update', label: 'Update branch', icon: <RefreshIcon /> },
+              { id: 'update', label: 'Update branch', icon: <BranchIcon /> },
             ]
           : []),
         ...(state.failing > 0
