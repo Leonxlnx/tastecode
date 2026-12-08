@@ -61,7 +61,7 @@ const NAMES: Record<string, string> = {
   api: 'API connections',
 }
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+const reason = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 const documentVisibility: PageVisibility = {
   hidden: () => typeof document !== 'undefined' && document.visibilityState === 'hidden',
@@ -329,7 +329,7 @@ export function createUsageService(deps: {
         (error: unknown) => {
           if (request !== latest) return
           reading = undefined
-          failed = { action: 'read', error: message(error) }
+          failed = { action: 'read', error: reason(error) }
           say()
           if (pendingRefresh) read(true)
           // A failed read doesn't stop following a scan that's still running.
@@ -419,7 +419,7 @@ export function createUsageService(deps: {
             },
             (error: unknown) => {
               rebuilding = false
-              failed = { action: 'rebuild', error: message(error) }
+              failed = { action: 'rebuild', error: reason(error) }
               say()
             },
           )
