@@ -939,8 +939,8 @@ export function Composer({
         anchor={branchChip}
         label="Branch"
         width={256}
-        search="Find or create a branch"
         // TasteCode's server switches to a branch the folder has; it makes none.
+        search={real() ? 'Find a branch' : 'Find or create a branch'}
         {...(real() ? {} : { create: { verb: 'Create branch', name: branchName } })}
         choices={branches.map((name) => ({
           id: name,
