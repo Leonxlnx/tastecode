@@ -17,7 +17,7 @@ import devinLogo from './assets/providers/devin.png'
 import grokLogo from './assets/providers/grok.png'
 import openaiLogo from './assets/providers/openai.png'
 import opencodeLogo from './assets/providers/opencode.png'
-import { markUrl } from './engine/agents/logos'
+import { markUrl, warmMarks } from './engine/agents/logos'
 import { host } from './host'
 
 // Holds the window's state (and its line to the host): swapped in place by the dev
@@ -51,7 +51,10 @@ let send: (message: ClientMessage) => void = (message) => host.send(message)
 
 if (host.available || host.engine) {
   host.on((message) => {
-    if (message.type === 'agents.state') set(message.agents)
+    if (message.type !== 'agents.state') return
+    // Marks without a picture here are drawn now, outside any render (engine/agents/logos.ts).
+    warmMarks(message.agents.map((agent) => logoKey(agent)).filter((key) => !LOGOS[key]))
+    set(message.agents)
   })
   host.send({ type: 'agents.watch' })
   window.addEventListener('focus', () => host.send({ type: 'agents.refresh' }))
@@ -105,8 +108,10 @@ const LOGOS: Record<string, string> = {
   devin: devinLogo,
 }
 const LEGACY_LOGO: Record<string, string> = { claude: 'anthropic', codex: 'openai' }
+const logoKey = (agent: Pick<Agent, 'id' | 'logo'> | undefined) =>
+  agent?.logo ?? LEGACY_LOGO[agent?.id ?? ''] ?? ''
 export const logoFor = (agent: Pick<Agent, 'id' | 'logo'> | undefined) => {
-  const key = agent?.logo ?? LEGACY_LOGO[agent?.id ?? ''] ?? ''
+  const key = logoKey(agent)
   return LOGOS[key] ?? markUrl(key)
 }
 
