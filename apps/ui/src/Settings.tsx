@@ -89,6 +89,8 @@ import { panelTools } from './RightPanel'
 import { ChevronIcon } from './pages/NavIcons'
 import { joinPath, shortPath } from './paths'
 import { ProviderLogo } from './ProviderLogo'
+import { McpServers } from './settings/McpServers'
+import { SkillList } from './settings/SkillList'
 import { SHOW_IN, TRASH } from './system'
 import { Tip } from './Tip'
 
@@ -315,7 +317,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
 ]
 
 /** A heading over a group, with tools at its end. */
-function Heading({ title, children }: { title: string; children?: ReactNode }) {
+export function Heading({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="yl-set__heading">
       <h2>{title}</h2>
@@ -433,7 +435,7 @@ function Agents() {
 /* ---------- Pieces shared by Connections and Skills ---------- */
 
 /** A segmented choice: a grey well, the one picked on a white pill that glides there. */
-function Segments<T extends string>({
+export function Segments<T extends string>({
   value,
   options,
   onChange,
@@ -480,7 +482,7 @@ function Segments<T extends string>({
 }
 
 /** A form's field: its label over it, on the soft grey. */
-function Field({
+export function Field({
   label,
   value,
   placeholder,
@@ -824,6 +826,7 @@ function Connections() {
           </div>
         </div>
       </div>
+      <McpServers cwd={cwd} project={name} />
     </>
   )
 }
@@ -1040,6 +1043,7 @@ function Skills() {
           </div>
         </div>
       </div>
+      <SkillList cwd={cwd} project={name} />
     </>
   )
 }

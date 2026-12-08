@@ -1,0 +1,581 @@
+/**
+ * Settings › Connections, under the host's own "MCP servers" group (Claude Code's, read from
+ * its own configuration): every agent's MCP servers as TasteCode's server keeps them. Built
+ * from the page's own parts (a sheet: a white card on a grey tray; rows that open downwards;
+ * a form that unfolds in the tray) so the two groups read as one page.
+ *
+ * One agent at a time, picked from the chip in the heading (Skills shows the same one): the
+ * servers added here for its chats in this project, and the ones it loads from its own
+ * settings, each tagged with where it comes from. What a row offers follows what the agent
+ * says it can do: sign in on the server's page in the browser (again, or out), reconnect,
+ * turn one of the agent's own off here or back on, remove. Answered by the engine's `mcp`
+ * service (engine/mcp/service.ts), as the classic client's Settings › MCP servers did.
+ */
+import { useEffect, useState } from 'react'
+import type { AgentMcpAction, AgentMcpServer, AgentMcpState } from '@yolren/contracts'
+import { AgentPicker } from '../features/mcp/AgentPicker'
+import {
+  addServer,
+  type McpDone,
+  keepAgent,
+  keptAgent,
+  openPage,
+  refreshMcp,
+  serverDo,
+  unwatchMcp,
+  useAgentMcp,
+  watchMcp,
+} from '../features/mcp/store'
+import { host } from '../host'
+import { FailedIcon, PlusIcon, RefreshIcon, RunningIcon } from '../icons'
+import { ChevronIcon } from '../pages/NavIcons'
+import { Field, Heading, Segments } from '../Settings'
+import { Tip } from '../Tip'
+import '../styles/features/mcp.css'
+
+/** The product's name, until the shared brand constant lands (panels' `src/product.ts`). */
+const PRODUCT_NAME = 'TasteCode'
+
+const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
+
+/** His dot's states (`.yl-set__status[data-status]`): ink when connected, amber ring when it
+    needs you. */
+function dotOf(server: AgentMcpServer): string {
+  if (!server.on) return 'disabled'
+  if (server.auth === 'needed') return 'needs-auth'
+  return server.state === 'ready' ? 'connected' : server.state
+}
+
+function stateOf(server: AgentMcpServer, waiting: boolean): { text: string; high?: boolean } {
+  if (waiting) return { text: 'Waiting for your browser' }
+  if (!server.on) return { text: 'Off' }
+  if (server.state === 'failed') return { text: 'Failed', high: true }
+  if (server.auth === 'needed') return { text: 'Needs sign-in', high: true }
+  if (server.state === 'starting') return { text: 'Connecting' }
+  if (server.tools.length) return { text: plural(server.tools.length, 'tool') }
+  if (server.state === 'ready') return { text: 'Connected' }
+  if (server.state === 'stopped') return { text: 'Starts with a chat' }
+  return { text: '' }
+}
+
+/** When chats get a change: running ones once they finish, or the next ones. */
+const applies = (when: 'running' | 'new' | undefined) =>
+  when === 'running'
+    ? 'Running chats pick it up once they finish what they’re on.'
+    : 'New and resumed chats get it.'
+
+function ServerRow({
+  server,
+  state,
+  agentName,
+  onDone,
+}: {
+  server: AgentMcpServer
+  state: AgentMcpState
+  agentName: string
+  onDone: (text: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [removing, setRemoving] = useState(false)
+  const [busy, setBusy] = useState<AgentMcpAction | null>(null)
+  const [error, setError] = useState('')
+  const [said, setSaid] = useState('')
+  const signIn = state.signIn?.server === server.id ? state.signIn : undefined
+  const waiting = signIn?.state === 'waiting'
+  const end = stateOf(server, waiting)
+  const ours = server.from === 'tastecode'
+
+  const run = async (action: AgentMcpAction, after?: (done: McpDone) => string) => {
+    setBusy(action)
+    setError('')
+    setSaid('')
+    const done = await serverDo(state.agent, state.cwd, server.id, action)
+    setBusy(null)
+    setRemoving(false)
+    if (!done.ok) {
+      setError(done.error ?? 'That didn’t work.')
+      setOpen(true)
+      return
+    }
+    if (done.url) openPage(done.url)
+    const text = after?.(done) ?? ''
+    if (action === 'remove' || action === 'turnOff' || action === 'turnOn') onDone(text)
+    else setSaid(text)
+  }
+
+  const act = (label: string, action: AgentMcpAction, after?: (done: McpDone) => string) => (
+    <button
+      className="yl-set__btn"
+      disabled={busy !== null || waiting}
+      onClick={() => void run(action, after)}
+    >
+      {busy === action && <RunningIcon kind="chase" />}
+      {label}
+    </button>
+  )
+
+  return (
+    <div className="yl-set__account" data-open={open || undefined} data-flip={server.id}>
+      <div className="yl-set__line">
+        <button
+          className="yl-set__row"
+          aria-expanded={open}
+          onClick={() => {
+            setOpen(!open)
+            setRemoving(false)
+          }}
+        >
+          <span className="yl-set__icon yl-set__status" data-status={dotOf(server)}>
+            {server.on && server.state === 'failed' ? (
+              <FailedIcon />
+            ) : waiting || (server.on && server.state === 'starting') ? (
+              <RunningIcon kind="chase" />
+            ) : (
+              <span className="yl-set__dot" />
+            )}
+          </span>
+          <span className="yl-set__name">{server.name}</span>
+          {server.detail && <span className="yl-set__plan">{server.detail}</span>}
+          <span className="yl-set__tag">{ours ? 'Added here' : `${agentName}’s own`}</span>
+          <span className="yl-set__state" data-high={end.high || undefined}>
+            {end.text}
+          </span>
+          <ChevronIcon className="yl-dd__chevron" />
+        </button>
+        {waiting ? (
+          state.can.cancelSignIn && (
+            <button className="yl-set__btn" onClick={() => void run('cancelSignIn')}>
+              Cancel
+            </button>
+          )
+        ) : (
+          server.auth === 'needed' &&
+          server.can.signIn && (
+            <button
+              className="yl-set__btn"
+              data-ink=""
+              disabled={busy !== null || state.signIn?.state === 'waiting'}
+              onClick={() => void run('signIn')}
+            >
+              {busy === 'signIn' && <RunningIcon kind="chase" />}
+              Sign in
+            </button>
+          )
+        )}
+      </div>
+      <div className="yl-acc" data-open={open || undefined} inert={!open}>
+        <div className="yl-acc__inner">
+          <div className="yl-set__detail">
+            {server.error && <p className="yl-set__note yl-set__note--error">{server.error}</p>}
+            {signIn?.state === 'failed' && (
+              <p className="yl-set__note yl-set__note--error">
+                The sign-in didn’t finish{signIn.error ? `: ${signIn.error}` : '.'}
+              </p>
+            )}
+            {signIn?.state === 'done' && <p className="yl-set__note">Signed in.</p>}
+            {waiting && (
+              <p className="yl-set__note">
+                Its page opened in your browser. Sign in there, then come back.
+              </p>
+            )}
+            {server.signInElsewhere && (
+              <p className="yl-set__note">
+                It needs you to sign in, in {agentName} itself: {PRODUCT_NAME} can’t start this
+                one.
+              </p>
+            )}
+            {server.description && <p className="yl-set__note">{server.description}</p>}
+            <p className="yl-set__note">
+              {server.kind === 'stdio'
+                ? `Runs ${server.detail ?? 'a command'} on this computer.`
+                : server.detail
+                  ? `Calls ${server.detail}.`
+                  : `Set in ${agentName}’s own settings.`}{' '}
+              {ours
+                ? `Added in ${PRODUCT_NAME} for ${agentName}, in this project only.`
+                : `From ${agentName}’s own settings, so every project gets it.`}
+            </p>
+            {open && server.tools.length > 0 && (
+              <ul className="f-mcp-tools" aria-label={`${server.name}’s tools`}>
+                {server.tools.map((tool) => (
+                  <li key={tool.name} className="f-mcp-tool">
+                    <span className="f-mcp-tool__name">{tool.name}</span>
+                    {tool.description && (
+                      <span className="f-mcp-tool__about">{tool.description}</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {(server.resources > 0 || server.templates > 0) && (
+              <p className="yl-set__note">
+                {[
+                  server.resources > 0 && plural(server.resources, 'resource'),
+                  server.templates > 0 && plural(server.templates, 'resource template'),
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
+            )}
+            {error && <p className="yl-set__note yl-set__note--error">{error}</p>}
+            {said && <p className="yl-set__note">{said}</p>}
+            {removing ? (
+              <div className="yl-set__ask">
+                <span>
+                  {ours
+                    ? `Remove ${server.name} from this project?`
+                    : `Remove ${server.name} from ${agentName}’s settings? Every project loses it, and ${agentName} outside ${PRODUCT_NAME} too.`}
+                </span>
+                <button
+                  className="yl-set__btn"
+                  disabled={busy !== null}
+                  onClick={() => setRemoving(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="yl-set__btn"
+                  data-ink=""
+                  disabled={busy !== null}
+                  onClick={() =>
+                    void run('remove', (done) => `Removed ${server.name}. ${applies(done.applies)}`)
+                  }
+                >
+                  {busy === 'remove' && <RunningIcon kind="chase" />}
+                  Remove
+                </button>
+              </div>
+            ) : (
+              <div className="yl-set__ask">
+                {server.can.signIn &&
+                  server.auth !== 'needed' &&
+                  !waiting &&
+                  act('Sign in again', 'signIn')}
+                {server.can.reconnect && act('Reconnect', 'reconnect', () => 'Reconnected.')}
+                {server.can.signOut && act('Sign out', 'signOut', () => 'Signed out.')}
+                {server.can.turnOff &&
+                  act('Turn off here', 'turnOff', (done) => `${server.name} is off in this project. ${applies(done.applies)}`)}
+                {server.can.turnOn &&
+                  act('Turn on here', 'turnOn', (done) => `${server.name} is on in this project again. ${applies(done.applies)}`)}
+                {server.can.remove && (
+                  <button
+                    className="yl-set__btn"
+                    disabled={busy !== null || waiting}
+                    onClick={() => setRemoving(true)}
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** A form in the tray that unfolds under its row: one field and a verb, or the add form. */
+function AddServer({
+  state,
+  agentName,
+  project,
+  onDone,
+}: {
+  state: AgentMcpState
+  agentName: string
+  project: string | null
+  onDone: (text: string) => void
+}) {
+  const [adding, setAdding] = useState(false)
+  const [form, setForm] = useState({ name: '', kind: 'http' as 'http' | 'stdio', target: '' })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const nameOk = /^[\w.-]{1,64}$/.test(form.name.trim())
+  const targetOk =
+    form.kind === 'http' ? /^https?:\/\/\S+$/.test(form.target.trim()) : !!form.target.trim()
+  const add = async () => {
+    if (!nameOk || !targetOk || busy) return
+    setBusy(true)
+    setError('')
+    const done = await addServer(state.agent, state.cwd, form.name.trim(), form.kind, form.target)
+    setBusy(false)
+    if (!done.ok) return setError(done.error ?? 'It couldn’t be added.')
+    setAdding(false)
+    onDone(`Added ${form.name.trim()}. ${applies(done.applies)}`)
+    setForm({ name: '', kind: 'http', target: '' })
+  }
+  return (
+    <>
+      <button
+        className="yl-set__add"
+        aria-expanded={adding}
+        onClick={() => {
+          setAdding(!adding)
+          setError('')
+        }}
+      >
+        <span className="yl-set__icon yl-set__plus" data-open={adding || undefined}>
+          <PlusIcon />
+        </span>
+        Add a server
+      </button>
+      <div className="yl-acc" data-open={adding || undefined} inert={!adding}>
+        <div className="yl-acc__inner">
+          <form
+            className="yl-set__form"
+            aria-label={`Add a server for ${agentName}`}
+            onSubmit={(e) => {
+              e.preventDefault()
+              void add()
+            }}
+          >
+            <div className="yl-set__form-row">
+              <Field
+                label="Name"
+                value={form.name}
+                placeholder="github"
+                focus={adding}
+                onChange={(value) => setForm({ ...form, name: value })}
+              />
+              <Segments
+                label="Kind"
+                value={form.kind}
+                options={[
+                  { id: 'http', label: 'URL' },
+                  { id: 'stdio', label: 'Command' },
+                ]}
+                onChange={(kind) => setForm({ ...form, kind })}
+              />
+            </div>
+            <Field
+              label={form.kind === 'http' ? 'URL' : 'Command'}
+              value={form.target}
+              mono
+              placeholder={
+                form.kind === 'http'
+                  ? 'https://mcp.example.com/mcp'
+                  : 'npx -y @modelcontextprotocol/server-filesystem ~/Documents'
+              }
+              onChange={(value) => setForm({ ...form, target: value })}
+            />
+            <div className="yl-set__form-row yl-set__form-row--foot">
+              <span className="f-mcp-for">
+                For {agentName}
+                {project ? `, in ${project}` : ''}
+              </span>
+              <button
+                className="yl-set__btn yl-set__submit"
+                data-ink=""
+                type="submit"
+                disabled={!nameOk || !targetOk || busy}
+              >
+                {busy && <RunningIcon kind="chase" />}
+                Add
+              </button>
+            </div>
+            {error && <p className="yl-set__note yl-set__note--error">{error}</p>}
+          </form>
+        </div>
+      </div>
+    </>
+  )
+}
+
+/** Turns one of the agent's own servers off here by its name: for an agent that loads them
+    but can't list them. */
+function TurnOffByName({
+  state,
+  agentName,
+  onDone,
+}: {
+  state: AgentMcpState
+  agentName: string
+  onDone: (text: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const ok = !!name.trim()
+  const turnOff = async () => {
+    if (!ok || busy) return
+    setBusy(true)
+    setError('')
+    const done = await serverDo(state.agent, state.cwd, name.trim(), 'turnOff')
+    setBusy(false)
+    if (!done.ok) return setError(done.error ?? 'It couldn’t be turned off.')
+    setOpen(false)
+    onDone(`${name.trim()} is off in this project. ${agentName}’s own settings stay as they are.`)
+    setName('')
+  }
+  return (
+    <>
+      <button
+        className="yl-set__add f-mcp-add2"
+        aria-expanded={open}
+        onClick={() => {
+          setOpen(!open)
+          setError('')
+        }}
+      >
+        <span className="yl-set__icon yl-set__plus" data-open={open || undefined}>
+          <PlusIcon />
+        </span>
+        Turn off one of {agentName}’s own…
+      </button>
+      <div className="yl-acc" data-open={open || undefined} inert={!open}>
+        <div className="yl-acc__inner">
+          <form
+            className="yl-set__form"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void turnOff()
+            }}
+          >
+            <Field
+              label={`Its name in ${agentName}’s settings`}
+              value={name}
+              placeholder="github"
+              focus={open}
+              onChange={setName}
+            />
+            <div className="yl-set__form-row yl-set__form-row--foot">
+              <span className="f-mcp-for">Only in this project</span>
+              <button
+                className="yl-set__btn yl-set__submit"
+                data-ink=""
+                type="submit"
+                disabled={!ok || busy}
+              >
+                {busy && <RunningIcon kind="chase" />}
+                Turn off
+              </button>
+            </div>
+            {error && <p className="yl-set__note yl-set__note--error">{error}</p>}
+          </form>
+        </div>
+      </div>
+    </>
+  )
+}
+
+export function McpServers({ cwd, project }: { cwd: string; project: string | null }) {
+  const state = useAgentMcp()
+  const [agent, setAgent] = useState(keptAgent)
+  const [made, setMade] = useState('')
+
+  useEffect(() => {
+    if (host.engine) watchMcp(agent, cwd)
+  }, [agent, cwd])
+  useEffect(() => () => void (host.engine && unwatchMcp()), [])
+
+  if (!host.engine || !state) return null
+  const current = state.cwd === cwd ? state : null
+  const agentName = state.agents.find((one) => one.id === state.agent)?.name ?? ''
+  const pick = (id: string) => {
+    keepAgent(id)
+    setAgent(id)
+    setMade('')
+  }
+  const loading = !!current && (current.loading || current.checking)
+  const servers = current?.known ? current.servers : null
+
+  return (
+    <>
+      <Heading title="Every agent’s servers">
+        <span className="f-mcp-tools-head">
+          <AgentPicker agents={state.agents} value={state.agent} onPick={pick} />
+          <button
+            className="yl-tool yl-set__spin"
+            aria-label="Check again"
+            data-spinning={loading || undefined}
+            disabled={!cwd || !state.agent}
+            onClick={refreshMcp}
+          >
+            <RefreshIcon />
+            <Tip label="Check again" end />
+          </button>
+        </span>
+      </Heading>
+      <p className="yl-set__hint">
+        {agentName
+          ? `What ${agentName}’s chats load${project ? ` in ${project}` : ''}: the servers added here, and the ones in ${agentName}’s own settings.`
+          : `Each agent’s servers, as ${PRODUCT_NAME} gives them to its chats.`}
+      </p>
+      <div className="yl-set__sheet">
+        <div className="yl-set__card">
+          {!state.agentsKnown ? (
+            <p className="yl-set__loading">
+              <RunningIcon kind="chase" />
+              Looking for your agents…
+            </p>
+          ) : !state.agent ? (
+            <p className="yl-set__loading">No agent is installed yet.</p>
+          ) : !cwd ? (
+            <p className="yl-set__loading">Pick a project in the sidebar first.</p>
+          ) : servers === null ? (
+            current?.error ? (
+              <p className="yl-set__loading">{current.error}</p>
+            ) : (
+              <p className="yl-set__loading">
+                <RunningIcon kind="chase" />
+                Asking {agentName}…
+              </p>
+            )
+          ) : servers.length === 0 ? (
+            current?.checking ? (
+              <p className="yl-set__loading">
+                <RunningIcon kind="chase" />
+                {agentName} is still looking for its servers…
+              </p>
+            ) : (
+              <p className="yl-set__loading">{current?.error || 'No MCP servers yet.'}</p>
+            )
+          ) : (
+            servers.map((server) => (
+              <ServerRow
+                key={`${state.agent}:${server.id}`}
+                server={server}
+                state={current!}
+                agentName={agentName}
+                onDone={setMade}
+              />
+            ))
+          )}
+        </div>
+        {made && (
+          <div className="yl-set__made" key={made}>
+            <span>{made}</span>
+          </div>
+        )}
+        {current?.known && current.can.add && (
+          <AddServer
+            key={`add:${state.agent}`}
+            state={current}
+            agentName={agentName}
+            project={project}
+            onDone={setMade}
+          />
+        )}
+        {current?.known && !current.listed && current.can.turnOffByName && (
+          <TurnOffByName
+            key={`off:${state.agent}`}
+            state={current}
+            agentName={agentName}
+            onDone={setMade}
+          />
+        )}
+      </div>
+      {current?.error && servers && servers.length > 0 && (
+        <p className="yl-set__hint yl-set__hint--after f-mcp-error">{current.error}</p>
+      )}
+      {current?.known && !current.listed && (
+        <p className="yl-set__hint yl-set__hint--after">
+          Servers in {agentName}’s own settings load in its chats, but can’t be shown here.
+        </p>
+      )}
+    </>
+  )
+}
+
