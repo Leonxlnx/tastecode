@@ -30,7 +30,7 @@ export const COMMIT_WORDS = {
   message: 'Commit message',
   draft: 'Draft',
   drafting: 'Drafting…',
-  draftHint: 'Draft a message from these changes',
+  draftHint: 'Draft a message',
   commit: (files: number) => `Commit ${files} ${files === 1 ? 'file' : 'files'}`,
   committed: (commit: string, branch?: string) =>
     `Committed ${commit.slice(0, 7)}${branch ? ` to ${branch}` : ''}`,
@@ -290,6 +290,7 @@ export function CommitBox({
             <button
               className="f-commit-btn yl-hov yl-tipped"
               disabled={busy !== null || running}
+              aria-busy={busy === 'push' || undefined}
               aria-label={
                 push.upstream
                   ? COMMIT_WORDS.pushHint(push.ahead, push.upstream)
@@ -378,6 +379,7 @@ export function CommitBox({
                 className="f-commit-btn yl-hov yl-tipped"
                 aria-label={COMMIT_WORDS.draftHint}
                 disabled={busy !== null}
+                aria-busy={busy === 'draft' || undefined}
                 onClick={() => void draft()}
               >
                 {busy === 'draft' ? (
@@ -395,6 +397,7 @@ export function CommitBox({
                 className="f-commit-btn yl-tipped"
                 data-ink=""
                 disabled={!ready}
+                aria-busy={busy === 'commit' || undefined}
                 aria-label={COMMIT_WORDS.commit(files)}
               >
                 <Busyable busy={busy === 'commit'}>{COMMIT_WORDS.commit(files)}</Busyable>
@@ -537,6 +540,7 @@ function PullRequestForm({
           className="f-commit-btn yl-tipped"
           data-ink=""
           disabled={!ready}
+          aria-busy={busy || undefined}
           aria-label={COMMIT_WORDS.create}
         >
           <Busyable busy={busy}>{COMMIT_WORDS.create}</Busyable>

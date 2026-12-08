@@ -95,6 +95,12 @@
   cursor: default;
 }
 
+/* Busy is disabled too, but it's the thing happening: it stays at full strength. */
+.f-commit-btn[aria-busy='true'] {
+  opacity: 1;
+  cursor: progress;
+}
+
 .f-commit-btn:focus-visible,
 .f-commit-pr:focus-visible,
 .f-commit-switch:focus-visible {
