@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { NATIVE_MENU_ACTIONS } from './menu-contract.js'
 import {
   isLuneriKeyChord,
+  isLuneriPageCommand,
+  LUNERI_PAGE_COMMANDS,
   LUNERI_ZOOM_KEYS,
   luneriKeyFor,
+  luneriRouteFor,
   unroutedLuneriActions,
 } from './luneri-menu.js'
 
@@ -24,19 +27,31 @@ describe('LUNERI_MENU_KEYS', () => {
 
   it('lists what stays without a command in the interface', () => {
     expect(unroutedLuneriActions(NATIVE_MENU_ACTIONS)).toEqual([
-      'focusComposer',
-      'previousChat',
-      'nextChat',
-      'toggleSessionPin',
       'archiveSession',
       'rollback',
-      'switchProject',
-      'newProject',
-      'openPullRequests',
       'toggleFastMode',
       'toggleDesignMode',
       'toggleIsolatedSession',
     ])
+  })
+
+  it('sends the commands the interface has with no key as page commands', () => {
+    expect(luneriRouteFor('focusComposer')).toEqual({ command: 'focusComposer' })
+    expect(luneriRouteFor('openPullRequests')).toEqual({ command: 'openPullRequests' })
+    expect(luneriRouteFor('switchProject')).toEqual({ key: luneriKeyFor('commandPalette') })
+    expect(luneriRouteFor('newChat')).toEqual({ key: luneriKeyFor('newChat') })
+    expect(luneriRouteFor('rollback')).toBeUndefined()
+    for (const command of LUNERI_PAGE_COMMANDS) {
+      expect(NATIVE_MENU_ACTIONS).toContain(command)
+      expect(luneriKeyFor(command)).toBeUndefined()
+    }
+  })
+
+  it('accepts only the page commands it knows', () => {
+    expect(isLuneriPageCommand('nextChat')).toBe(true)
+    expect(isLuneriPageCommand('rollback')).toBe(false)
+    expect(isLuneriPageCommand('toString')).toBe(false)
+    expect(isLuneriPageCommand({})).toBe(false)
   })
 })
 

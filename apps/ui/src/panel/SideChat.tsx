@@ -2,8 +2,8 @@
  * Side chat: quick questions on the side, out of the main chat's way. A thread and a small
  * box under it; Enter sends, Shift+Enter starts a new line. It's a real agent: a chat of
  * the host's of its own kind (`side`), which the sidebar, the tabs and search leave out,
- * working in the chat box's project. It runs on a quicker model than the main chat (for
- * Claude Code, Sonnet 5.5, `SIDE_DEFAULT`), picked in the box (the model picker, kept in
+ * working in the chat box's project. It runs on the agents' default model until you pick
+ * another (`defaultModel` in models.ts), picked in the box (the model picker, kept in
  * `yolren.sidechat.model`) with a note on why beside it, at low effort, asking before it
  * changes anything. What it does shows as the chat's do (its steps, its questions, what
  * it asks to do), a size down.
@@ -32,7 +32,7 @@ import type { ChatSetup, ChatSummary } from '@yolren/contracts'
 import { ago } from '../chats'
 import { Markdown } from '../chat/Markdown'
 import { Notice, Question, Steps } from '../chat/items'
-import { runs } from '../chat/outgoing'
+import { runnableMode, runs } from '../chat/outgoing'
 import { followEnd, type Follower } from '../chat/follow'
 import { rowsOf } from '../chat/rows'
 import { phaseOf, useThinkingWord } from '../chat/words'
@@ -67,15 +67,14 @@ import {
   WaitingIcon,
 } from '../icons'
 import { ModelPicker } from '../ModelPicker'
-import { modelById } from '../models'
+import { defaultModel, modelById } from '../models'
+import { useAgents } from '../agents'
 import { ChevronIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
 import { Empty, PaneHead, Tool, useFolder } from './parts'
 
 const DAY = 24 * 60 * 60 * 1000
 
-/** What a side chat runs on until you pick another: the quicker of Claude Code's models. */
-const SIDE_DEFAULT = 'sonnet-5.5'
 const MODEL_KEY = 'yolren.sidechat.model'
 
 const STARTERS: { text: string; icon: ReactNode }[] = [
@@ -120,10 +119,10 @@ export function sideChatReturned(raw: string | null) {
   if (returned.handoff) returns.dispatchEvent(new Event('return'))
 }
 
-/** The model picked for side chats, if it's one an agent runs; else the default. */
+/** The model picked for side chats; else the default (one no agent lists falls back to it,
+    models.ts: modelById). */
 function loadModel() {
-  const kept = localStorage.getItem(MODEL_KEY)
-  return kept && runs(kept) ? kept : SIDE_DEFAULT
+  return localStorage.getItem(MODEL_KEY) || defaultModel()
 }
 
 /** A side chat's day, for History's groups. */
@@ -177,6 +176,8 @@ export function SideChatPane({
   const chat = current && summary ? summary : null
   const working = busy(chat)
   const { rows } = rowsOf(data.items)
+  // The agents' models arrive from the agents service: read again when they change.
+  useAgents()
   const entry = modelById(model)
 
   // A side chat that was deleted (here, or in the other window) is let go, once the host
@@ -296,7 +297,14 @@ export function SideChatPane({
     const said = what.trim()
     const agent = runs(model)
     if (!said || working || !agent) return
-    const setup: ChatSetup = { agent: agent.agent, model: agent.model, effort: 'low', mode: 'ask' }
+    // Its model's lowest level of effort, asking first where the agent can (else its most
+    // careful mode).
+    const setup: ChatSetup = {
+      agent: agent.agent,
+      model: agent.model,
+      effort: entry.efforts[0] ?? '',
+      mode: runnableMode(agent.agent, 'ask'),
+    }
     const id = current
       ? sendMessage(current, [{ text: said }], setup)
       : sendMessage(null, [{ text: said }], setup, path ?? '', undefined, 'side')
@@ -565,7 +573,7 @@ export function SideChatPane({
             open={picker !== null}
             fromKeys={picker?.fromKeys ?? false}
             anchor={modelButton}
-            value={model}
+            value={entry.id}
             onSelect={(id) => {
               setModel(id)
               try {

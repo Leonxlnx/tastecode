@@ -33,7 +33,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import type { PullRequest, PullRequestCheck, PullRequestDetail } from '@yolren/contracts'
 import { Markdown } from './chat/Markdown'
 import { openLink, sendMessage } from './chat/store'
-import { loadChoices, runs } from './chat/outgoing'
+import { newSetup } from './chat/outgoing'
 import {
   checkoutPullRequest,
   keptDetail,
@@ -65,12 +65,13 @@ import {
   SearchIcon,
   SkippedIcon,
 } from './icons'
-import { DEFAULT_MODEL, loadRecent } from './models'
+import { loadRecent } from './models'
 import { ChevronIcon, FolderIcon, PullRequestIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { folderName } from './places'
 import { Tip } from './Tip'
 import { useWorkspace } from './workspace'
+import { PRODUCT_NAME } from './product'
 import './styles/chat.css'
 
 /** How the list is organized: by where each stands, by repository, or one list. */
@@ -968,11 +969,10 @@ export function PullRequests({
 
   /** A new chat about it, in its checkout here if there is one. */
   const chatAbout = (pr: PullRequest, review: boolean) => {
-    const model = runs(loadRecent()[0] ?? DEFAULT_MODEL) ?? runs(DEFAULT_MODEL)!
     const text = review
       ? `Review the pull request ${pr.url} ("${pr.title}"). Read its diff with gh, look for bugs, risky changes and anything missing, and tell me what you'd change. Don't post anything on GitHub.`
       : `I want to work on the pull request ${pr.url} ("${pr.title}", ${pr.branch} into ${pr.base}). Read it with gh first.`
-    const id = sendMessage(null, [{ text }], { ...model, ...loadChoices() }, pr.folder ?? '')
+    const id = sendMessage(null, [{ text }], newSetup(loadRecent()[0]), pr.folder ?? '')
     onChat(id)
   }
 
@@ -997,8 +997,7 @@ export function PullRequests({
       : state === 'signed-out'
         ? {
             title: 'Sign in to GitHub',
-            detail:
-              'Yolren reads your pull requests through gh, signed in as you. It never sees your token: gh keeps it.',
+            detail: `${PRODUCT_NAME} reads your pull requests through gh, signed in as you. It never sees your token: gh keeps it.`,
           }
         : state === 'failed'
           ? {
