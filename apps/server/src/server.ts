@@ -60,11 +60,6 @@ import type { UsageHistoryService } from './usage-history.js'
 import { usageSummaryWithLimits } from './usage-summary.js'
 import { listWorkspaceBranches, readWorkspace } from './workspace.js'
 import { commitCheckout, pushCheckout } from './workspace-git.js'
-import {
-  listWorkspaceDirectory,
-  readWorkspaceTextFile,
-  searchWorkspaceFiles,
-} from './workspace-files.js'
 import { LifecycleScheduler } from './lifecycle-scheduler.js'
 import { parseFrequentMethodParams, parseRequestEnvelope } from './request-envelope.js'
 import { createHistoryResponseProjector } from './history-response.js'
@@ -1494,21 +1489,6 @@ export function startServer(
           // New commits on a pull request's head restart its checks.
           checkoutChanged(checkout)
         }
-      }
-
-      case 'workspace.listDirectory': {
-        const p = parseParams(method, params)
-        return listWorkspaceDirectory(workspaceForRequest(store, p), p.directory)
-      }
-
-      case 'workspace.searchFiles': {
-        const p = parseParams(method, params)
-        return searchWorkspaceFiles(workspaceForRequest(store, p), p.query, p.limit)
-      }
-
-      case 'workspace.readFile': {
-        const p = parseParams(method, params)
-        return readWorkspaceTextFile(workspaceForRequest(store, p), p.path)
       }
 
       case 'models.list': {
