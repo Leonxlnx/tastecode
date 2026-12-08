@@ -1,0 +1,543 @@
+/**
+ * The window's `agents.setup.*` family and the rest of setting the agents up, answered from
+ * TasteCode's server as the classic client does it (apps/web: Settings › Providers and
+ * Models, provider-roster.ts, provider-install.ts, provider-updates.ts, ProviderAccounts.tsx):
+ *
+ * - Which agents are listed: the saved provider roster (`providers.roster`, set with
+ *   `providers.setRoster`). Before one is saved every provider shows and no ACP agent, so the
+ *   first change saves what shows now plus the change.
+ * - Installing or updating an agent's tool (`providers.install`, `providers.update`): a
+ *   terminal on the server, followed to its end by the classic client's install store; the
+ *   roster is read again once it ends well. Newer releases come from `providers.updates`.
+ * - Whether an agent may start sub-agents on other agents (`subagents.*`).
+ * - Which models the picker leaves out (`models.hidden`, `models.setHidden`): every
+ *   `agents.state` the agents service sends passes through `decorate`, which marks those
+ *   models and adds the service tiers each model declares (a faster tier, say).
+ * - API connections and their keys (`connections.*`), offered only where the server answers
+ *   `connections.list`.
+ * - Account folders an agent's tool has used on this computer (`accounts.detect`), made
+ *   accounts here with `accounts.create`; an account's name (`accounts.rename`).
+ *
+ * What an agent can do is read from what the server declares, never from its name.
+ */
+import type {
+  Agent,
+  AgentChoice,
+  AgentRun,
+  AgentsSetup,
+  AgentsSetupClientMessage,
+  AgentTier,
+  AgentUpdate,
+  FoundAccount,
+  HostMessage,
+} from '@yolren/contracts'
+import type { ProviderId, ResultOf } from '../core/dev'
+import { agentMark, providerMark } from '../core/dev-agents'
+import {
+  beginInstall,
+  beginUpdate,
+  cancelInstall,
+  clearInstall,
+  installKey,
+  installState,
+  subscribeInstalls,
+  updateKey,
+  type DetectedAccountHome,
+  type ProviderUpdate,
+} from '../core/dev-agentset'
+import type { Roster } from '../core/roster'
+import { parseSourceId, sourceId } from '../core/sources'
+import type { Connection, Emit, RosterStore } from '../core/types'
+import { connectionOf, upsertOf } from './connections'
+
+type ProviderStatus = ResultOf<'providers.list'>['providers'][number]
+type AcpAgent = ResultOf<'acp.agents'>['agents'][number]
+type ServerConnection = ResultOf<'connections.list'>['connections'][number]
+
+/** A model's key, as the server keeps hidden models and the picker keys them (the classic
+    client's `modelChoiceKey`, the same as the window's `modelKey` in models.ts). */
+export const modelKey = (agent: string, model: string) =>
+  `${agent}:${encodeURIComponent(model || 'automatic')}`
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+/** A provider the server runs on its own (the roster names it by its id). */
+const isDirect = (status: ProviderStatus) =>
+  status.source ? status.source.direct && !status.source.connection : status.id !== 'acp' && status.id !== 'api'
+
+function markOf(provider: ProviderId): string {
+  try {
+    return providerMark(provider)
+  } catch {
+    return 'custom'
+  }
+}
+
+/** A run as the window shows it, from the classic client's install store. */
+function runOf(agent: string, kind: AgentRun['kind'], key: string): AgentRun | undefined {
+  const state = installState(key)
+  if (!state) return undefined
+  const phase =
+    state.phase === 'running'
+      ? 'running'
+      : state.phase === 'succeeded'
+        ? 'done'
+        : state.phase === 'canceled'
+          ? 'stopped'
+          : 'failed'
+  return { agent, kind, phase, ...(state.lastLine ? { line: state.lastLine } : {}) }
+}
+
+/** A newer release, as the window shows it. */
+function updateOf(update: ProviderUpdate): AgentUpdate {
+  return {
+    agent: update.provider,
+    ...(update.currentVersion ? { current: update.currentVersion } : {}),
+    ...(update.latestVersion ? { latest: update.latestVersion } : {}),
+    canUpdate: update.canUpdate,
+    url: update.updateUrl,
+  }
+}
+
+function foundOf(found: DetectedAccountHome): FoundAccount {
+  return {
+    agent: found.provider,
+    home: found.home,
+    name: found.label,
+    ...(found.lastUsed !== undefined ? { usedAt: found.lastUsed } : {}),
+  }
+}
+
+export type SetupService = {
+  handle(message: AgentsSetupClientMessage): void
+  /** The agents service's emit, with each `agents.state`'s models marked as hidden or not
+      and given the service tiers they declare. */
+  decorate(emit: Emit): Emit
+}
+
+export const isSetupMessage = (message: { type: string }): message is AgentsSetupClientMessage =>
+  SETUP_TYPES.has(message.type)
+const SETUP_TYPES = new Set<string>([
+  'agents.setup.watch',
+  'agents.list',
+  'agents.install',
+  'agents.update',
+  'agents.stopRun',
+  'agents.checkUpdates',
+  'agents.helpers',
+  'agents.hide',
+  'agents.connection',
+  'agents.dropConnection',
+  'agents.rename',
+  'agents.adopt',
+] satisfies AgentsSetupClientMessage['type'][])
+
+export function createSetupService(deps: {
+  connection: Connection
+  roster: RosterStore
+  emit: Emit
+}): SetupService {
+  const { connection, emit } = deps
+  const roster = deps.roster as Partial<Roster> & RosterStore
+  const ok = <T>(promise: Promise<T>, fallback: T) => promise.catch(() => fallback)
+
+  let watching = false
+  let known = false
+  let statuses: readonly ProviderStatus[] = []
+  let acpAgents: readonly AcpAgent[] = []
+  let rosterKeys: readonly string[] | null = null
+  let updates: readonly ProviderUpdate[] = []
+  let helpers: boolean | undefined
+  let hidden = new Set<string>()
+  /** null: the server keeps no API connections. */
+  let connections: readonly ServerConnection[] | null = null
+  let found: readonly DetectedAccountHome[] = []
+  /** Installs and updates started here, by agent. */
+  const runs = new Map<string, { kind: AgentRun['kind']; key: string }>()
+  /** The last `agents.state` the agents service sent, to send again when hidden models
+      change. */
+  let lastAgents: Agent[] | undefined
+  let tell: Emit | undefined
+
+  let queued = false
+  const say = () => {
+    if (!watching || queued) return
+    queued = true
+    queueMicrotask(() => {
+      queued = false
+      emit({ type: 'agents.setup', setup: snapshot() })
+    })
+  }
+
+  function choices(): AgentChoice[] {
+    const out: AgentChoice[] = []
+    for (const status of statuses.filter(isDirect)) {
+      out.push({
+        id: status.id,
+        name: status.displayName,
+        logo: markOf(status.id),
+        added: rosterKeys === null || rosterKeys.includes(status.id),
+        installed: status.installed,
+        ...(status.setup?.installCommand ? { canInstall: true } : {}),
+      })
+    }
+    const acp = statuses.find((status) => status.id === 'acp')
+    if (acp)
+      for (const agent of acpAgents) {
+        const id = sourceId({ provider: acp.id, agent: agent.id })
+        out.push({
+          id,
+          name: agent.name,
+          logo: agentMark(agent.id),
+          added: rosterKeys?.includes(id) ?? false,
+          installed: agent.installed,
+          through: acp.displayName,
+          ...(agent.setup.installCommand ? { canInstall: true } : {}),
+        })
+      }
+    return out
+  }
+
+  function snapshot(): AgentsSetup {
+    const listed: AgentRun[] = []
+    for (const [agent, run] of runs) {
+      const shown = runOf(agent, run.kind, run.key)
+      if (shown) listed.push(shown)
+    }
+    return {
+      known,
+      roster: choices(),
+      runs: listed,
+      updates: updates.filter((update) => update.updateAvailable).map(updateOf),
+      ...(helpers !== undefined ? { helpers } : {}),
+      connections: connections === null ? null : connections.map(connectionOf),
+      found: found.map(foundOf),
+    }
+  }
+
+  async function readStatuses() {
+    const [providers, agents, keys] = await Promise.all([
+      connection.request('providers.list', {}).then((result) => result.providers),
+      ok(
+        connection.request('acp.agents', {}).then((result) => result.agents),
+        acpAgents,
+      ),
+      ok(
+        connection.request('providers.roster', {}).then((result) => result.keys),
+        rosterKeys,
+      ),
+    ])
+    statuses = providers
+    acpAgents = agents
+    rosterKeys = keys
+    known = true
+    settleRuns()
+    say()
+  }
+
+  async function readUpdates(refresh: boolean) {
+    try {
+      updates = (await connection.request('providers.updates', { refresh })).updates
+    } catch {
+      // Not answered: what was read stays.
+    }
+    say()
+  }
+
+  async function readConnections() {
+    try {
+      connections = (await connection.request('connections.list', {})).connections
+    } catch {
+      // An older or a trimmed server keeps none: the window offers none.
+      connections = null
+    }
+    say()
+  }
+
+  async function readFound() {
+    found = await ok(
+      connection.request('accounts.detect', {}).then((result) => result.found),
+      found,
+    )
+    say()
+  }
+
+  async function readHelpers() {
+    try {
+      helpers = (await connection.request('subagents.settings', {})).otherProviders === true
+    } catch {
+      helpers = undefined
+    }
+    say()
+  }
+
+  async function readHidden() {
+    try {
+      setHidden((await connection.request('models.hidden', {})).keys)
+    } catch {
+      // An older server keeps none: every model shows.
+    }
+  }
+
+  function setHidden(keys: readonly string[]) {
+    const next = new Set(keys)
+    if (next.size === hidden.size && [...next].every((key) => hidden.has(key))) return
+    hidden = next
+    if (tell && lastAgents) tell({ type: 'agents.state', agents: dress(lastAgents) })
+  }
+
+  /** Ended runs: an install that ended well goes once the agent shows as installed; an
+      update once its new version is read. */
+  function settleRuns() {
+    for (const [agent, run] of runs) {
+      const state = installState(run.key)
+      if (!state) {
+        runs.delete(agent)
+        continue
+      }
+      if (state.phase !== 'succeeded') continue
+      const installed =
+        statuses.find((status) => status.id === agent)?.installed ??
+        acpAgents.find((one) => sourceId({ provider: 'acp', agent: one.id }) === agent)?.installed
+      const current =
+        run.kind === 'update'
+          ? !updates.some((update) => update.provider === agent && update.updateAvailable)
+          : installed === true
+      if (current) {
+        clearInstall(run.key)
+        runs.delete(agent)
+      }
+    }
+  }
+
+  /** A run that just ended: read what it changed. */
+  const ended = new Set<string>()
+  function follow() {
+    for (const run of runs.values()) {
+      const state = installState(run.key)
+      if (!state || state.phase === 'running' || ended.has(run.key)) continue
+      ended.add(run.key)
+      if (state.phase === 'succeeded') {
+        void Promise.all([
+          run.kind === 'update' ? readUpdates(true) : undefined,
+          roster.refresh?.(),
+        ]).then(() => readStatuses())
+      }
+    }
+    say()
+  }
+
+  async function start(agent: string, kind: AgentRun['kind']) {
+    const ref = parseSourceId(agent)
+    if (!ref || ref.connectionId) return
+    const target = { provider: ref.provider, ...(ref.agent ? { agent: ref.agent } : {}) }
+    const key = kind === 'install' ? installKey(target) : updateKey(ref.provider)
+    if (installState(key)?.phase === 'running') return
+    clearInstall(key)
+    ended.delete(key)
+    runs.set(agent, { kind, key })
+    say()
+    try {
+      if (kind === 'install') await beginInstall(connection.transport, target)
+      else await beginUpdate(connection.transport, ref.provider)
+    } catch {
+      // The store holds why (a failed start ends the run as failed).
+    }
+    follow()
+  }
+
+  async function stop(agent: string, forget: boolean) {
+    const run = runs.get(agent)
+    if (!run) return
+    if (installState(run.key)?.phase === 'running')
+      await cancelInstall(connection.transport, run.key).catch(() => undefined)
+    if (forget) {
+      clearInstall(run.key)
+      runs.delete(agent)
+    }
+    say()
+  }
+
+  async function list(agent: string, on: boolean) {
+    // Before a roster is saved, every provider shows: the first one keeps them.
+    const keys = rosterKeys ?? choices().filter((one) => one.added).map((one) => one.id)
+    const next = on ? (keys.includes(agent) ? keys : [...keys, agent]) : keys.filter((key) => key !== agent)
+    const before = rosterKeys
+    rosterKeys = next
+    say()
+    try {
+      await connection.request('providers.setRoster', { keys: [...next] })
+    } catch {
+      rosterKeys = before
+      say()
+    }
+  }
+
+  async function hide(keys: readonly string[], on: boolean) {
+    const next = new Set(hidden)
+    for (const key of keys) {
+      if (on) next.add(key)
+      else next.delete(key)
+    }
+    const before = [...hidden]
+    setHidden([...next])
+    try {
+      await connection.request('models.setHidden', { keys: [...next].sort() })
+    } catch {
+      setHidden(before)
+    }
+  }
+
+  async function done(id: string, run: () => Promise<unknown>) {
+    try {
+      await run()
+      emit({ type: 'agents.done', id, ok: true })
+    } catch (error) {
+      emit({ type: 'agents.done', id, ok: false, error: message(error) })
+    }
+  }
+
+  function handle(incoming: AgentsSetupClientMessage) {
+    switch (incoming.type) {
+      case 'agents.setup.watch':
+        if (!watching) {
+          watching = true
+          void readStatuses().catch(() => undefined)
+          void readUpdates(false)
+          void readHelpers()
+          void readConnections()
+          void readFound()
+        }
+        say()
+        return
+      case 'agents.list':
+        void list(incoming.agent, incoming.on)
+        return
+      case 'agents.install':
+      case 'agents.update':
+        void start(incoming.agent, incoming.type === 'agents.install' ? 'install' : 'update')
+        return
+      case 'agents.stopRun':
+        void stop(incoming.agent, incoming.forget === true)
+        return
+      case 'agents.checkUpdates':
+        void readUpdates(true)
+        return
+      case 'agents.helpers': {
+        const before = helpers
+        helpers = incoming.on
+        say()
+        void connection
+          .request('subagents.updateSettings', { otherProviders: incoming.on })
+          .then((result) => {
+            helpers = result.otherProviders === true
+          })
+          .catch(() => {
+            helpers = before
+          })
+          .finally(say)
+        return
+      }
+      case 'agents.hide':
+        void hide(incoming.keys, incoming.hidden)
+        return
+      case 'agents.connection': {
+        const { id, connection: made, key } = incoming
+        void done(id, async () => {
+          await connection.request('connections.upsert', upsertOf(made))
+          if (key) await connection.request('connections.setCredential', { connectionId: made.id, apiKey: key })
+          await Promise.all([readConnections(), roster.refresh?.()])
+        })
+        return
+      }
+      case 'agents.dropConnection':
+        void done(incoming.id, async () => {
+          await connection.request('connections.remove', { connectionId: incoming.connection })
+          await Promise.all([readConnections(), roster.refresh?.()])
+        })
+        return
+      case 'agents.rename': {
+        const ref = parseSourceId(incoming.agent)
+        if (!ref || ref.agent || ref.connectionId) return
+        void done(incoming.id, async () => {
+          await connection.request('accounts.rename', {
+            provider: ref.provider,
+            accountId: incoming.account,
+            label: incoming.name,
+          })
+          await roster.refreshAccounts?.()
+        })
+        return
+      }
+      case 'agents.adopt': {
+        const ref = parseSourceId(incoming.agent)
+        if (!ref || ref.agent || ref.connectionId) return
+        void done(incoming.id, async () => {
+          await connection.request('accounts.create', {
+            provider: ref.provider,
+            label: incoming.name,
+            home: { kind: 'existing', path: incoming.home },
+          })
+          await Promise.all([roster.refreshAccounts?.(), readFound()])
+        })
+        return
+      }
+    }
+  }
+
+  /** An agent's models with what the server says of each beyond the agents service. */
+  function dress(agents: Agent[]): Agent[] {
+    return agents.map((agent) => {
+      if (!agent.models?.length) return agent
+      const listed = roster.source(agent.id)?.models ?? []
+      return {
+        ...agent,
+        models: agent.models.map((model) => {
+          const own = listed.find((one) => one.id === model.id)
+          const tiers: AgentTier[] = (own?.serviceTiers ?? []).map((tier) => ({
+            id: tier.id,
+            name: tier.name,
+            ...(tier.description ? { description: tier.description } : {}),
+          }))
+          const off = hidden.has(modelKey(agent.id, model.id))
+          return {
+            ...model,
+            ...(off ? { hidden: true } : {}),
+            ...(tiers.length ? { tiers } : {}),
+            ...(own?.defaultServiceTier ? { tier: own.defaultServiceTier } : {}),
+          }
+        }),
+      }
+    })
+  }
+
+  function decorate(inner: Emit): Emit {
+    tell = inner
+    return (outgoing: HostMessage) => {
+      if (outgoing.type !== 'agents.state') return inner(outgoing)
+      lastAgents = outgoing.agents
+      inner({ type: 'agents.state', agents: dress(outgoing.agents) })
+    }
+  }
+
+  connection.on('providers.roster', ({ keys }) => {
+    rosterKeys = keys
+    say()
+  })
+  connection.on('models.hidden', ({ keys }) => setHidden(keys))
+  connection.on('accounts.changed', () => {
+    if (watching) void readFound()
+  })
+  connection.onResync(() => {
+    void readHidden()
+    if (watching) {
+      void readStatuses().catch(() => undefined)
+      void readHelpers()
+      void readConnections()
+    }
+  })
+  subscribeInstalls(follow)
+  void readHidden()
+
+  return { handle, decorate }
+}

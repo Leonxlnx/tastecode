@@ -1,0 +1,380 @@
+import type { Agent, AgentsSetup, HostMessage } from '@yolren/contracts'
+import { afterEach, describe, expect, it } from 'vitest'
+import { createConnection } from '../core/connection'
+import type { MethodName } from '../core/dev'
+import { TestTransport } from '../core/dev-agents'
+import { resetInstalls } from '../core/dev-agentset'
+import { createRosterStore } from '../core/roster'
+import { createAgentsService } from './service'
+import { createSetupService } from './setup'
+import { model, testServer } from './test-server'
+
+const settle = async () => {
+  for (let round = 0; round < 10; round += 1) await new Promise((done) => setTimeout(done, 0))
+}
+
+type Extra = {
+  roster: string[] | null
+  hidden: string[]
+  helpers: boolean | undefined
+  connections: boolean
+  updates: { provider: string; updateAvailable: boolean; canUpdate: boolean }[]
+  exits: number
+}
+
+/** B's test server, with what setting the agents up asks of it. */
+function start(change: Partial<Extra> = {}) {
+  const base = testServer()
+  base.state.models['codex'] = [
+    model('gpt-a', {
+      isDefault: true,
+      serviceTiers: [{ id: 'priority', name: 'Fast', description: 'Faster, at a higher cost' }],
+    }),
+    model('gpt-b'),
+  ]
+  const extra: Extra = {
+    roster: null,
+    hidden: [],
+    helpers: false,
+    connections: true,
+    updates: [],
+    exits: 0,
+    ...change,
+  }
+  base.state.roster = extra.roster
+  let terminals = 0
+  const transport: TestTransport = new TestTransport((method: MethodName, params: unknown) => {
+    const p = params as Record<string, unknown>
+    switch (method) {
+      case 'providers.roster':
+        return { keys: extra.roster }
+      case 'providers.setRoster':
+        extra.roster = p['keys'] as string[]
+        return {}
+      case 'models.hidden':
+        return { keys: extra.hidden }
+      case 'models.setHidden':
+        extra.hidden = p['keys'] as string[]
+        return {}
+      case 'subagents.settings':
+        if (extra.helpers === undefined) throw new Error('unknown method')
+        return { otherProviders: extra.helpers }
+      case 'subagents.updateSettings':
+        extra.helpers = p['otherProviders'] as boolean
+        return { otherProviders: extra.helpers }
+      case 'providers.updates':
+        return {
+          updates: extra.updates.map((one) => ({
+            ...one,
+            displayName: one.provider,
+            currentVersion: '0.80.0',
+            latestVersion: '0.81.0',
+            updateUrl: 'https://example.com/update',
+          })),
+        }
+      case 'providers.install':
+      case 'providers.update':
+        terminals += 1
+        return { terminalId: `t${terminals}` }
+      case 'terminal.status':
+        return { status: 'running', output: '', outputOffset: 0, exitCode: null }
+      case 'terminal.close':
+        return {}
+      case 'connections.list':
+        if (!extra.connections) throw new Error('unknown method')
+        return base.transport.request(method, params as never)
+      case 'connections.upsert':
+        return { connection: { ...(p as object), credentialConfigured: false } }
+      case 'connections.setCredential':
+        if (p['apiKey'] === 'bad') throw new Error('That key was refused.')
+        return { credentialConfigured: true }
+      case 'connections.remove':
+        return {}
+      case 'accounts.detect':
+        return {
+          found: [
+            {
+              provider: 'claude-code',
+              home: 'C:/Users/me/.claude-work',
+              label: 'claude-work',
+              lastUsed: 1,
+            },
+          ],
+        }
+      case 'accounts.rename':
+        return {
+          account: {
+            id: p['accountId'],
+            provider: p['provider'],
+            label: p['label'],
+            managed: true,
+          },
+        }
+      case 'accounts.create':
+        if ((p['home'] as { kind: string }).kind === 'existing')
+          return {
+            account: {
+              id: 'acc-9',
+              provider: p['provider'],
+              label: p['label'],
+              home: (p['home'] as { path: string }).path,
+              managed: false,
+            },
+          }
+        return base.transport.request(method, params as never)
+      default:
+        return base.transport.request(method, params as never)
+    }
+  })
+  const connection = createConnection(transport)
+  const roster = createRosterStore(connection)
+  const heard: HostMessage[] = []
+  const emit = (one: HostMessage) => heard.push(one)
+  const setup = createSetupService({ connection, roster, emit })
+  const agents = createAgentsService({ connection, roster, emit: setup.decorate(emit) })
+  const last = (): AgentsSetup => {
+    const one = heard.filter((message) => message.type === 'agents.setup').at(-1)
+    if (one?.type !== 'agents.setup') throw new Error('No setup heard')
+    return one.setup
+  }
+  const agent = (id: string): Agent | undefined => {
+    const one = heard.filter((message) => message.type === 'agents.state').at(-1)
+    return one?.type === 'agents.state' ? one.agents.find((a) => a.id === id) : undefined
+  }
+  const asked = (method: string) =>
+    transport.requests.filter((request) => request.method === method).map((one) => one.params)
+  return { transport, extra, setup, agents, heard, last, agent, asked }
+}
+
+afterEach(() => resetInstalls())
+
+describe('agents setup', () => {
+  it('lists every agent that can be listed, and which are', async () => {
+    const { setup, last } = start()
+    setup.handle({ type: 'agents.setup.watch' })
+    await settle()
+    const roster = last().roster
+    expect(roster.map((one) => [one.id, one.added])).toEqual([
+      ['claude-code', true],
+      ['codex', true],
+      ['cursor', true],
+      ['pi', true],
+      ['acp:gemini', false],
+      ['acp:copilot', false],
+    ])
+    expect(roster.find((one) => one.id === 'acp:gemini')).toMatchObject({
+      name: 'Gemini CLI',
+      through: 'ACP',
+      installed: true,
+    })
+    expect(roster.find((one) => one.id === 'claude-code')?.canInstall).toBe(true)
+    expect(roster.find((one) => one.id === 'codex')?.canInstall).toBeUndefined()
+  })
+
+  it('saves what shows, with the change, the first time the roster changes', async () => {
+    const { setup, last, asked, extra } = start()
+    setup.handle({ type: 'agents.setup.watch' })
+    await settle()
+    setup.handle({ type: 'agents.list', agent: 'acp:gemini', on: true })
+    await settle()
+    expect(asked('providers.setRoster').at(-1)).toEqual({
+      keys: ['claude-code', 'codex', 'cursor', 'pi', 'acp:gemini'],
+    })
+    setup.handle({ type: 'agents.list', agent: 'codex', on: false })
+    await settle()
+    expect(extra.roster).toEqual(['claude-code', 'cursor', 'pi', 'acp:gemini'])
+    expect(last().roster.find((one) => one.id === 'codex')?.added).toBe(false)
+  })
+
+  it('installs an agent in a terminal on the server and follows it to its end', async () => {
+    const { setup, transport, last, asked } = start()
+    setup.handle({ type: 'agents.setup.watch' })
+    await settle()
+    setup.handle({ type: 'agents.install', agent: 'cursor' })
+    await settle()
+    expect(asked('providers.install')).toEqual([{ provider: 'cursor', columns: 100, rows: 30 }])
+    expect(last().runs).toEqual([{ agent: 'cursor', kind: 'install', phase: 'running' }])
+    transport.emit('terminal.output', { terminalId: 't1', data: 'Fetching cursor-agent\r\n' })
+    await settle()
+    expect(last().runs[0]).toMatchObject({ phase: 'running', line: 'Fetching cursor-agent' })
+    const lists = asked('providers.list').length
+    transport.emit('terminal.exit', { terminalId: 't1', exitCode: 0 })
+    await settle()
+    expect(last().runs[0]).toMatchObject({ phase: 'done' })
+    // The roster is read again, for the agent's new state.
+    expect(asked('providers.list').length).toBeGreaterThan(lists)
+  })
+
+  it('says an install failed, and puts it away when asked', async () => {
+    const { setup, transport, last } = start()
+    setup.handle({ type: 'agents.setup.watch' })
+    await settle()
+    setup.handle({ type: 'agents.install', agent: 'acp:copilot' })
+    await settle()
+    transport.emit('terminal.output', { terminalId: 't1', data: 'npm ERR! EACCES\r\n' })
+    transport.emit('terminal.exit', { terminalId: 't1', exitCode: 1 })
+    await settle()
+    expect(last().runs).toEqual([
+      { agent: 'acp:copilot', kind: 'install', phase: 'failed', line: 'npm ERR! EACCES' },
+    ])
+    setup.handle({ type: 'agents.stopRun', agent: 'acp:copilot', forget: true })
+    await settle()
+    expect(last().runs).toEqual([])
+  })
+
+  it('offers newer releases and updates in a terminal', async () => {
+    const { setup, last, asked } = start({
+      updates: [
+        { provider: 'codex', updateAvailable: true, canUpdate: true },
+        { provider: 'claude-code', updateAvailable: false, canUpdate: true },
+      ],
+    })
+    setup.handle({ type: 'agents.setup.watch' })
+    await settle()
+    expect(last().updates).toEqual([
+      {
+        agent: 'codex',
+        current: '0.80.0',
+        latest: '0.81.0',
+        canUpdate: true,
+        url: 'https://example.com/update',
+      },
+    ])
+    setup.handle({ type: 'agents.update', agent: 'codex' })
+    await settle()
+    expect(asked('providers.update')).toEqual([{ provider: 'codex', columns: 100, rows: 30 }])
+    expect(last().runs[0]).toMatchObject({ agent: 'codex', kind: 'update', phase: 'running' })
+  })
+
+  it('stops a run under way by closing its terminal', async () => {
+    const { setup, asked } = start()
+    setup.handle({ type: 'agents.setup.watch' })
+    await settle()
+    setup.handle({ type: 'agents.install', agent: 'cursor' })
+    await settle()
+    setup.handle({ type: 'agents.stopRun', agent: 'cursor' })
+    await settle()
+    expect(asked('terminal.close')).toEqual([{ terminalId: 't1' }])
+  })
+
+  it('reads and sets whether sub-agents may run on other agents', async () => {
+    const { setup, last, asked } = start()
+    setup.handle({ type: 'agents.setup.watch' })
+    await settle()
+    expect(last().helpers).toBe(false)
+    setup.handle({ type: 'agents.helpers', on: true })
+    await settle()
+    expect(asked('subagents.updateSettings')).toEqual([{ otherProviders: true }])
+    expect(last().helpers).toBe(true)
+  })
+
+  it('leaves the sub-agents switch out where the server has none', async () => {
+    const { setup, last } = start({ helpers: undefined })
+    setup.handle({ type: 'agents.setup.watch' })
+    await settle()
+    expect(last().helpers).toBeUndefined()
+  })
+
+  it("marks hidden models and each model's tiers in the agents' state", async () => {
+    const { setup, agents, agent, asked, extra } = start({ hidden: ['codex:gpt-b'] })
+    agents.handle({ type: 'agents.watch' })
+    await settle()
+    const codex = agent('codex')!
+    expect(codex.models?.map((one) => [one.id, one.hidden ?? false])).toEqual([
+      ['gpt-a', false],
+      ['gpt-b', true],
+    ])
+    expect(codex.models?.[0]?.tiers).toEqual([
+      { id: 'priority', name: 'Fast', description: 'Faster, at a higher cost' },
+    ])
+    setup.handle({ type: 'agents.hide', keys: ['codex:gpt-a', 'claude-code:claude-opus'], hidden: true })
+    await settle()
+    expect(asked('models.setHidden').at(-1)).toEqual({
+      keys: ['claude-code:claude-opus', 'codex:gpt-a', 'codex:gpt-b'],
+    })
+    expect(extra.hidden).toHaveLength(3)
+    expect(agent('codex')!.models?.every((one) => one.hidden)).toBe(true)
+    setup.handle({ type: 'agents.hide', keys: ['codex:gpt-b'], hidden: false })
+    await settle()
+    expect(agent('codex')!.models?.map((one) => one.hidden ?? false)).toEqual([true, false])
+  })
+
+  it('makes an API connection with its key, and says why a key was refused', async () => {
+    const { setup, heard, asked, last } = start()
+    setup.handle({ type: 'agents.setup.watch' })
+    await settle()
+    expect(last().connections?.map((one) => [one.id, one.name, one.keySaved])).toEqual([
+      ['c1', 'My OpenRouter', true],
+    ])
+    const made = {
+      id: 'c2',
+      name: 'Work OpenAI',
+      service: 'openai' as const,
+      protocol: 'openai-responses' as const,
+      url: 'https://api.openai.com/v1',
+      on: true,
+    }
+    setup.handle({ type: 'agents.connection', id: 'ask-1', connection: made, key: 'sk-test' })
+    await settle()
+    expect(asked('connections.upsert')).toEqual([
+      {
+        id: 'c2',
+        displayName: 'Work OpenAI',
+        preset: 'openai',
+        transport: 'openai-responses',
+        baseUrl: 'https://api.openai.com/v1',
+        enabled: true,
+      },
+    ])
+    expect(asked('connections.setCredential')).toEqual([{ connectionId: 'c2', apiKey: 'sk-test' }])
+    expect(heard).toContainEqual({ type: 'agents.done', id: 'ask-1', ok: true })
+    setup.handle({ type: 'agents.connection', id: 'ask-2', connection: made, key: 'bad' })
+    await settle()
+    expect(heard).toContainEqual({
+      type: 'agents.done',
+      id: 'ask-2',
+      ok: false,
+      error: 'That key was refused.',
+    })
+  })
+
+  it('offers no API connections where the server keeps none', async () => {
+    const { setup, last } = start({ connections: false })
+    setup.handle({ type: 'agents.setup.watch' })
+    await settle()
+    expect(last().connections).toBeNull()
+  })
+
+  it('finds account folders on this computer and makes one an account', async () => {
+    const { setup, last, asked, heard } = start()
+    setup.handle({ type: 'agents.setup.watch' })
+    await settle()
+    expect(last().found).toEqual([
+      { agent: 'claude-code', home: 'C:/Users/me/.claude-work', name: 'claude-work', usedAt: 1 },
+    ])
+    setup.handle({
+      type: 'agents.adopt',
+      id: 'ask-1',
+      agent: 'claude-code',
+      home: 'C:/Users/me/.claude-work',
+      name: 'claude-work',
+    })
+    await settle()
+    expect(asked('accounts.create').at(-1)).toEqual({
+      provider: 'claude-code',
+      label: 'claude-work',
+      home: { kind: 'existing', path: 'C:/Users/me/.claude-work' },
+    })
+    expect(heard).toContainEqual({ type: 'agents.done', id: 'ask-1', ok: true })
+  })
+
+  it('names an account', async () => {
+    const { setup, asked, heard } = start()
+    setup.handle({ type: 'agents.rename', id: 'ask-1', agent: 'codex', account: 'acc-2', name: 'Work' })
+    await settle()
+    expect(asked('accounts.rename')).toEqual([
+      { provider: 'codex', accountId: 'acc-2', label: 'Work' },
+    ])
+    expect(heard).toContainEqual({ type: 'agents.done', id: 'ask-1', ok: true })
+  })
+})

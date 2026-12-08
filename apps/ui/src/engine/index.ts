@@ -12,6 +12,7 @@
  */
 import type { ClientMessage } from '@yolren/contracts'
 import { createAgentsService } from './agents/service'
+import { createSetupService, isSetupMessage } from './agents/setup'
 import { createChatService } from './chat/service'
 import { createConnection } from './core/connection'
 import type { Transport } from './core/dev'
@@ -112,7 +113,8 @@ export function startEngine(
     emit,
     kept: options.kept ?? pageStorage(),
   })
-  const agents = createAgentsService({ connection, roster, emit })
+  const setup = createSetupService({ connection, roster, emit })
+  const agents = createAgentsService({ connection, roster, emit: setup.decorate(emit) })
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
   connection.connect()
@@ -131,6 +133,7 @@ export function startEngine(
     handles: (message) => isChat(message) || isAgents(message),
     send(message) {
       if (isChat(message)) chat.handle(message)
+      else if (isSetupMessage(message)) setup.handle(message)
       else if (isAgents(message)) agents.handle(message)
     },
     on,
