@@ -118,6 +118,8 @@ export class ChatMirror {
   private readonly now: () => number
   private readonly noticeText: (notice: ProviderNotice) => string
   private at = new Map<string, number>()
+  /** The copy of each row last handed to the window, while the row is as it was then. */
+  private readonly given = new Map<string, ChatItem>()
   private readonly devs = new Map<string, Dev>()
   /** Rows still being written or run, with the server's item behind each. */
   private readonly open = new Map<string, string | undefined>()
@@ -199,6 +201,7 @@ export class ChatMirror {
     const row = this.items[this.at.get(dev.row) ?? -1]
     if (row?.kind === 'text') {
       row.text += text
+      this.given.delete(row.id)
       if (this.quiet) return
       const last = this.out[this.out.length - 1]
       if (last && 'add' in last && last.add === row.id) last.text += text
@@ -289,11 +292,21 @@ export class ChatMirror {
       this.at.set(item.id, this.items.length)
       this.items.push(item)
     } else this.items[index] = item
+    this.given.delete(item.id)
     if (this.quiet) return
+    const out = this.handed(item)
     const last = this.out[this.out.length - 1]
     // The same row told twice in one breath goes once, as it last stood.
-    if (last && 'item' in last && last.item.id === item.id) last.item = copy(item)
-    else this.out.push({ item: copy(item) })
+    if (last && 'item' in last && last.item.id === item.id) last.item = out
+    else this.out.push({ item: out })
+  }
+
+  /** The copy of a row the window gets: the same one for as long as the row doesn't change,
+      so a chat sent whole again redraws only the rows that did. */
+  private handed(item: ChatItem): ChatItem {
+    let out = this.given.get(item.id)
+    if (!out) this.given.set(item.id, (out = copy(item)))
+    return out
   }
 
   /** Changes what's known beside the items. */
@@ -751,7 +764,7 @@ export class ChatMirror {
   /** The chat as it stands, as copies. */
   history(): { items: ChatItem[]; info: ChatInfo } {
     this.rebuildDirty()
-    return { items: this.items.map(copy), info: { ...this.info } }
+    return { items: this.items.map((item) => this.handed(item)), info: { ...this.info } }
   }
 
   /* ---------- What the window does ---------- */
@@ -806,6 +819,7 @@ export class ChatMirror {
     const index = this.at.get(id)
     if (index === undefined) return
     this.items.splice(index, 1)
+    this.given.delete(id)
     this.waiting.delete(id)
     this.open.delete(id)
     this.reindex()
