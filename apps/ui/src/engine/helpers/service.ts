@@ -76,6 +76,8 @@ type Talk = {
   /** `saved`: its helper still runs, so it's read again. */
   running: boolean
   reading: boolean
+  /** Asked to read while a read was under way: once more after it. */
+  again: boolean
   closed: boolean
 }
 
@@ -103,6 +105,8 @@ export function createHelpersService(deps: {
   /** By `as`, and live ones by the helper's own chat. */
   const talks = new Map<string, Talk>()
   const talkOf = new Map<string, Talk>()
+  /** Every `as` ever opened: what's told of one is never taken for a chat's rows. */
+  const ours = new Set<string>()
 
   /** The server's id for a chat the window names (one it made has another). */
   function threadOf(ui: string): string | undefined {
@@ -230,7 +234,7 @@ export function createHelpersService(deps: {
   function heard(message: HostMessage) {
     if (message.type !== 'chat.history' && message.type !== 'chat.events') return
     // A helper's conversation of ours, not a chat of the chat half's.
-    if (talks.has(message.chat)) return
+    if (ours.has(message.chat)) return
     let rows = rowsOf.get(message.chat)
     let changed: boolean
     if (message.type === 'chat.history') {
@@ -318,8 +322,7 @@ export function createHelpersService(deps: {
     }
   }
 
-  const visible = () =>
-    typeof document === 'undefined' || document.visibilityState !== 'hidden'
+  const visible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
 
   function pollLater(talk: Talk) {
     clearTimeout(talk.poll)
@@ -335,7 +338,11 @@ export function createHelpersService(deps: {
 
   async function readSaved(talk: Talk) {
     const threadId = talk.thread
-    if (!threadId || talk.reading) return
+    if (!threadId) return
+    if (talk.reading) {
+      talk.again = true
+      return
+    }
     talk.reading = true
     try {
       const reply = await request('thread.subagentTranscript', { threadId, itemId: talk.item })
@@ -359,7 +366,10 @@ export function createHelpersService(deps: {
       sendHistory(talk)
     } finally {
       talk.reading = false
-      pollLater(talk)
+      if (talk.again && !talk.closed) {
+        talk.again = false
+        void readSaved(talk)
+      } else pollLater(talk)
     }
   }
 
@@ -417,9 +427,11 @@ export function createHelpersService(deps: {
       poll: undefined,
       running: helper?.state === 'running',
       reading: false,
+      again: false,
       closed: false,
     }
     talks.set(as, talk)
+    ours.add(as)
     if (kind === 'live' && child) {
       talkOf.set(child, talk)
       void readLive(talk)

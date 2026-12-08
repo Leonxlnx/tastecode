@@ -68,9 +68,18 @@ describe('helperOf', () => {
 
 describe('the rows a mirror makes', () => {
   it('carry the helper on the call that started it', () => {
-    const mirror = new ChatMirror({ cwd: 'E:/work', setup: { agent: '', model: '', effort: '', mode: 'ask' } })
+    const mirror = new ChatMirror({
+      cwd: 'E:/work',
+      setup: { agent: '', model: '', effort: '', mode: 'ask' },
+    })
     mirror.replay([
-      { seq: 1, event: { type: 'turn.started', turn: { id: 't1', threadId: 'th', status: 'running', createdAt: 900 } } },
+      {
+        seq: 1,
+        event: {
+          type: 'turn.started',
+          turn: { id: 't1', threadId: 'th', status: 'running', createdAt: 900 },
+        },
+      },
       { seq: 2, event: { type: 'item.started', item: call('c1', agent({ toolUses: 2 })) } },
     ])
     const row = mirror.history().items[0]
@@ -83,19 +92,31 @@ describe('the rows a mirror makes', () => {
   })
 
   it('stop the helper of a call left open when its turn is stopped', () => {
-    const mirror = new ChatMirror({ cwd: '', setup: { agent: '', model: '', effort: '', mode: 'ask' } })
+    const mirror = new ChatMirror({
+      cwd: '',
+      setup: { agent: '', model: '', effort: '', mode: 'ask' },
+    })
     const events: DomainEvent[] = [
-      { type: 'turn.started', turn: { id: 't1', threadId: 'th', status: 'running', createdAt: 900 } },
+      {
+        type: 'turn.started',
+        turn: { id: 't1', threadId: 'th', status: 'running', createdAt: 900 },
+      },
       { type: 'item.started', item: call('c1', agent({ lastTool: 'Grep' })) },
       // A background helper's call ends at once; the helper runs on.
-      { type: 'item.completed', item: call('c2', agent({ id: 'a2', background: true }), 'completed') },
+      {
+        type: 'item.completed',
+        item: call('c2', agent({ id: 'a2', background: true }), 'completed'),
+      },
       { type: 'turn.completed', turnId: 't1', status: 'interrupted', completedAt: 2000 },
     ]
     for (const event of events) mirror.apply(event)
     const rows = mirror.history().items.filter((item) => item.kind === 'tool')
     expect(rows[0]).toMatchObject({ state: 'failed', helper: { state: 'stopped' } })
     expect(rows[0]).not.toHaveProperty('helper.now')
-    expect(rows[1]).toMatchObject({ state: 'running', helper: { state: 'running', background: true } })
+    expect(rows[1]).toMatchObject({
+      state: 'running',
+      helper: { state: 'running', background: true },
+    })
   })
 })
 
@@ -122,7 +143,9 @@ describe('HelperRows', () => {
     const rows = new HelperRows()
     const text: ChatItem = { id: 'x', kind: 'text', text: 'hello' }
     expect(rows.whole([text, row('c1', { name: 'Explore' }, 'Found it')])).toBe(true)
-    expect([...rows.values()]).toEqual([helper({ item: 'c1', name: 'Explore', report: 'Found it' })])
+    expect([...rows.values()]).toEqual([
+      helper({ item: 'c1', name: 'Explore', report: 'Found it' }),
+    ])
     // The same again changes nothing.
     expect(rows.whole([text, row('c1', { name: 'Explore' }, 'Found it')])).toBe(false)
     // One gone (the chat read again without it) is gone here too.
@@ -132,7 +155,9 @@ describe('HelperRows', () => {
 
   it('reads only the helpers’ own rows of what happens, never streamed text', () => {
     const rows = new HelperRows()
-    expect(rows.events([{ add: 'x', text: 'more' }, { item: { id: 'x', kind: 'text', text: 'a' } }])).toBe(false)
+    expect(
+      rows.events([{ add: 'x', text: 'more' }, { item: { id: 'x', kind: 'text', text: 'a' } }]),
+    ).toBe(false)
     expect(rows.events([{ item: row('c1', { tools: 1 }) }])).toBe(true)
     expect(rows.events([{ item: row('c1', { tools: 1 }) }])).toBe(false)
     expect(rows.events([{ item: row('c1', { tools: 2 }) }])).toBe(true)
@@ -158,11 +183,37 @@ describe('helperList', () => {
 
 describe('savedEvents', () => {
   it('tells a saved conversation as the events that make its rows', () => {
-    const mirror = new ChatMirror({ cwd: '', setup: { agent: '', model: '', effort: '', mode: 'ask' } })
+    const mirror = new ChatMirror({
+      cwd: '',
+      setup: { agent: '', model: '', effort: '', mode: 'ask' },
+    })
     const items: Item[] = [
-      { id: 'u', turnId: 't', type: 'message', role: 'user', status: 'completed', text: 'Look around', createdAt: 1 },
-      { id: 'r', turnId: 't', type: 'tool_call', status: 'completed', text: 'Read\n{"file_path":"a.ts"}', createdAt: 2 },
-      { id: 's', turnId: 't', type: 'message', role: 'assistant', status: 'completed', text: 'Done.', createdAt: 3 },
+      {
+        id: 'u',
+        turnId: 't',
+        type: 'message',
+        role: 'user',
+        status: 'completed',
+        text: 'Look around',
+        createdAt: 1,
+      },
+      {
+        id: 'r',
+        turnId: 't',
+        type: 'tool_call',
+        status: 'completed',
+        text: 'Read\n{"file_path":"a.ts"}',
+        createdAt: 2,
+      },
+      {
+        id: 's',
+        turnId: 't',
+        type: 'message',
+        role: 'assistant',
+        status: 'completed',
+        text: 'Done.',
+        createdAt: 3,
+      },
     ]
     mirror.replay(savedEvents(items))
     expect(mirror.history().items.map((item) => item.kind)).toEqual(['user', 'tool', 'text'])

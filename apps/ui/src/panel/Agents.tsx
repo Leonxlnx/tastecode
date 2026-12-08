@@ -107,7 +107,11 @@ function Group({
 
 function Mark({ helper }: { helper: ChatHelper }) {
   if (helper.state === 'running')
-    return helper.needs ? <WaitingIcon /> : <RunningIcon {...runningLook(`helper:${helper.item}`)} />
+    return helper.needs ? (
+      <WaitingIcon />
+    ) : (
+      <RunningIcon {...runningLook(`helper:${helper.item}`)} />
+    )
   if (helper.state === 'failed') return <FailedIcon />
   if (helper.state === 'stopped') return <StopIcon size={14} />
   return <CheckIcon size={14} />

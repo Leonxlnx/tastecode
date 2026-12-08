@@ -58,7 +58,10 @@ const roster: RosterStore = {
 
 function memory(): Kept {
   const all = new Map<string, string>()
-  return { getItem: (key) => all.get(key) ?? null, setItem: (key, value) => void all.set(key, value) }
+  return {
+    getItem: (key) => all.get(key) ?? null,
+    setItem: (key, value) => void all.set(key, value),
+  }
 }
 
 const agent = (over: Partial<Subagent> = {}): Subagent => ({
@@ -166,7 +169,14 @@ describe('chat.helpers', () => {
     send({ type: 'chat.helpers', chat: 'th-1', watch: true })
     await wait(30)
     expect(lists('th-1').at(-1)?.helpers).toEqual([
-      { item: 'c1', name: 'Explore', task: 'Find the token refresh', state: 'running', tools: 2, at: 1000 },
+      {
+        item: 'c1',
+        name: 'Explore',
+        task: 'Find the token refresh',
+        state: 'running',
+        tools: 2,
+        at: 1000,
+      },
     ])
 
     // It finishes: the list says so, with what it reported.
@@ -175,7 +185,16 @@ describe('chat.helpers', () => {
       seq: 3,
       event: {
         type: 'item.completed',
-        item: call('c1', agent({ state: 'completed', toolUses: 5, durationMs: 41_000, summary: 'It is in auth.ts' }), 'completed'),
+        item: call(
+          'c1',
+          agent({
+            state: 'completed',
+            toolUses: 5,
+            durationMs: 41_000,
+            summary: 'It is in auth.ts',
+          }),
+          'completed',
+        ),
       },
     })
     await wait(60)
@@ -284,12 +303,26 @@ describe('chat.helpers', () => {
 describe('chat.helper', () => {
   async function live() {
     const child: { seq: number; event: DomainEvent }[] = [
-      { seq: 1, event: { type: 'turn.started', turn: { id: 'k1', threadId: 'child-1', status: 'running', createdAt: 1 } } },
+      {
+        seq: 1,
+        event: {
+          type: 'turn.started',
+          turn: { id: 'k1', threadId: 'child-1', status: 'running', createdAt: 1 },
+        },
+      },
       {
         seq: 2,
         event: {
           type: 'item.completed',
-          item: { id: 'p', turnId: 'k1', type: 'message', role: 'user', status: 'completed', text: 'Review auth.ts', createdAt: 1 },
+          item: {
+            id: 'p',
+            turnId: 'k1',
+            type: 'message',
+            role: 'user',
+            status: 'completed',
+            text: 'Review auth.ts',
+            createdAt: 1,
+          },
         },
       },
     ]
@@ -321,7 +354,9 @@ describe('chat.helper', () => {
 
   it('shows a helper TasteCode started as a chat of its own, and follows it', async () => {
     const { of, transport } = await live()
-    const first = of('chat.history').filter((message) => message.chat === 'h:c1').at(-1)
+    const first = of('chat.history')
+      .filter((message) => message.chat === 'h:c1')
+      .at(-1)
     expect(first?.items.map((item) => item.kind)).toEqual(['user'])
 
     transport.emit('subagent.event', {
@@ -406,7 +441,15 @@ describe('chat.helper', () => {
         reads++
         return {
           items: [
-            { id: 's', turnId: 'x', type: 'message', role: 'assistant', status: 'completed', text: `Step ${reads}`, createdAt: 1 },
+            {
+              id: 's',
+              turnId: 'x',
+              type: 'message',
+              role: 'assistant',
+              status: 'completed',
+              text: `Step ${reads}`,
+              createdAt: 1,
+            },
           ],
           omitted: 4,
         }
@@ -439,7 +482,13 @@ describe('chat.helper', () => {
           threadId === 'th-2'
             ? [
                 { seq: 1, event: turn('th-2') },
-                { seq: 2, event: { type: 'item.completed', item: call('c1', agent({ state: 'completed' }), 'completed') } },
+                {
+                  seq: 2,
+                  event: {
+                    type: 'item.completed',
+                    item: call('c1', agent({ state: 'completed' }), 'completed'),
+                  },
+                },
               ]
             : [],
         running: false,
@@ -454,7 +503,11 @@ describe('chat.helper', () => {
     await wait(60)
     send({ type: 'chat.helper', chat: 'th-2', item: 'c1', as: 'h:c1', open: true })
     await wait()
-    expect(of('chat.history').filter((message) => message.chat === 'h:c1').at(-1)).toMatchObject({
+    expect(
+      of('chat.history')
+        .filter((message) => message.chat === 'h:c1')
+        .at(-1),
+    ).toMatchObject({
       items: [],
       missing: true,
     })
