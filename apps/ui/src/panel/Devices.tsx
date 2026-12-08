@@ -23,7 +23,7 @@ import {
   systemOf,
   useDevices,
   useOpenedDevice,
-} from './devices'
+} from './server-devices'
 import { Empty, PaneHead, Tool } from './parts'
 import '../styles/features/browser.css'
 

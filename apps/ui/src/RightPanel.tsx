@@ -44,7 +44,7 @@ import {
   TerminalIcon,
 } from './icons'
 import { useAgentBrowserPanel } from './panel/AgentBrowser'
-import { serverDevices, useDevicesPanel } from './panel/devices'
+import { serverDevices, useDevicesPanel } from './panel/server-devices'
 import { reducedMotion } from './pages/motion'
 import { CloseIcon } from './pages/NavIcons'
 import { useFolder } from './panel/parts'
