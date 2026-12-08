@@ -39,7 +39,9 @@ function AgentModels({ agent }: { agent: Agent }) {
           </span>
           <span className="yl-set__agent-name">{agent.name}</span>
           <span className="yl-set__version">
-            {shown === models.length ? `All ${models.length} shown` : `${shown} of ${models.length} shown`}
+            {shown === models.length
+              ? `All ${models.length} shown`
+              : `${shown} of ${models.length} shown`}
           </span>
           <span className="f-agentset-bulk">
             <button
@@ -81,8 +83,8 @@ export function Models() {
     <>
       <Heading title="Model picker" />
       <p className="yl-set__hint">
-        The models each agent offers. One switched off stays out of the model picker; a chat
-        already on it keeps it.
+        The models each agent offers. One switched off stays out of the model picker; a chat already
+        on it keeps it.
       </p>
       {!canSetUp() ? null : !known ? (
         <p className="yl-set__hint">Looking for your agents…</p>

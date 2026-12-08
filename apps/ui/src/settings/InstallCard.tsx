@@ -9,13 +9,7 @@
  */
 import type { Agent } from '@yolren/contracts'
 import { FailedIcon, RunningIcon } from '../icons'
-import {
-  canSetUp,
-  installAgent,
-  stopRun,
-  updateAgent,
-  useSetup,
-} from '../features/agentset/store'
+import { canSetUp, installAgent, stopRun, updateAgent, useSetup } from '../features/agentset/store'
 import '../styles/features/agentset.css'
 
 /** Opens a page in your browser (the desktop shell sends a window.open there). */

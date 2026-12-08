@@ -18,8 +18,4 @@ export {
   updateKey,
   type InstallState,
 } from '../../../../web/src/provider-install.js'
-export type {
-  DetectedAccountHome,
-  ModelConnection,
-  ProviderUpdate,
-} from '@harness/contracts'
+export type { DetectedAccountHome, ModelConnection, ProviderUpdate } from '@harness/contracts'

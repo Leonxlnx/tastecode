@@ -63,7 +63,9 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 
 /** A provider the server runs on its own (the roster names it by its id). */
 const isDirect = (status: ProviderStatus) =>
-  status.source ? status.source.direct && !status.source.connection : status.id !== 'acp' && status.id !== 'api'
+  status.source
+    ? status.source.direct && !status.source.connection
+    : status.id !== 'acp' && status.id !== 'api'
 
 function markOf(provider: ProviderId): string {
   try {
@@ -360,8 +362,16 @@ export function createSetupService(deps: {
 
   async function list(agent: string, on: boolean) {
     // Before a roster is saved, every provider shows: the first one keeps them.
-    const keys = rosterKeys ?? choices().filter((one) => one.added).map((one) => one.id)
-    const next = on ? (keys.includes(agent) ? keys : [...keys, agent]) : keys.filter((key) => key !== agent)
+    const keys =
+      rosterKeys ??
+      choices()
+        .filter((one) => one.added)
+        .map((one) => one.id)
+    const next = on
+      ? keys.includes(agent)
+        ? keys
+        : [...keys, agent]
+      : keys.filter((key) => key !== agent)
     const before = rosterKeys
     rosterKeys = next
     say()
@@ -445,7 +455,11 @@ export function createSetupService(deps: {
         const { id, connection: made, key } = incoming
         void done(id, async () => {
           await connection.request('connections.upsert', upsertOf(made))
-          if (key) await connection.request('connections.setCredential', { connectionId: made.id, apiKey: key })
+          if (key)
+            await connection.request('connections.setCredential', {
+              connectionId: made.id,
+              apiKey: key,
+            })
           await Promise.all([readConnections(), roster.refresh?.()])
         })
         return

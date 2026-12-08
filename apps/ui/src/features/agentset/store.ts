@@ -89,8 +89,10 @@ export const allowHelpers = (on: boolean) => host.send({ type: 'agents.helpers',
 export const hideModels = (keys: string[], hidden: boolean) =>
   host.send({ type: 'agents.hide', keys, hidden })
 
-export const saveConnection = (connection: Omit<ApiConnection, 'keySaved' | 'problem'>, key?: string) =>
-  ask((id) => ({ type: 'agents.connection', id, connection, ...(key ? { key } : {}) }))
+export const saveConnection = (
+  connection: Omit<ApiConnection, 'keySaved' | 'problem'>,
+  key?: string,
+) => ask((id) => ({ type: 'agents.connection', id, connection, ...(key ? { key } : {}) }))
 export const dropConnection = (connection: string) =>
   ask((id) => ({ type: 'agents.dropConnection', id, connection }))
 export const renameAccount = (agent: AgentId, account: string, name: string) =>

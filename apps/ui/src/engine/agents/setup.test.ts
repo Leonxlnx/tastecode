@@ -287,7 +287,11 @@ describe('agents setup', () => {
     expect(codex.models?.[0]?.tiers).toEqual([
       { id: 'priority', name: 'Fast', description: 'Faster, at a higher cost' },
     ])
-    setup.handle({ type: 'agents.hide', keys: ['codex:gpt-a', 'claude-code:claude-opus'], hidden: true })
+    setup.handle({
+      type: 'agents.hide',
+      keys: ['codex:gpt-a', 'claude-code:claude-opus'],
+      hidden: true,
+    })
     await settle()
     expect(asked('models.setHidden').at(-1)).toEqual({
       keys: ['claude-code:claude-opus', 'codex:gpt-a', 'codex:gpt-b'],
@@ -370,7 +374,13 @@ describe('agents setup', () => {
 
   it('names an account', async () => {
     const { setup, asked, heard } = start()
-    setup.handle({ type: 'agents.rename', id: 'ask-1', agent: 'codex', account: 'acc-2', name: 'Work' })
+    setup.handle({
+      type: 'agents.rename',
+      id: 'ask-1',
+      agent: 'codex',
+      account: 'acc-2',
+      name: 'Work',
+    })
     await settle()
     expect(asked('accounts.rename')).toEqual([
       { provider: 'codex', accountId: 'acc-2', label: 'Work' },

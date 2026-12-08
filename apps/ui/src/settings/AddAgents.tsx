@@ -31,7 +31,11 @@ export function AddAgentsTool() {
     id: choice.id,
     label: choice.name,
     detail: stateOf(choice),
-    icon: <ProviderLogo src={logoFor({ id: choice.id, ...(choice.logo ? { logo: choice.logo } : {}) })} />,
+    icon: (
+      <ProviderLogo
+        src={logoFor({ id: choice.id, ...(choice.logo ? { logo: choice.logo } : {}) })}
+      />
+    ),
     on: choice.added,
   }))
   return (

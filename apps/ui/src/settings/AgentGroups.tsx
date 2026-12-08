@@ -76,8 +76,8 @@ function Found({ found }: { found: FoundAccount[] }) {
     <>
       <Heading title="Found on this computer" />
       <p className="yl-set__hint">
-        Sign-ins kept in folders of their own, by you or another tool. Add one to use it here as
-        a separate account.
+        Sign-ins kept in folders of their own, by you or another tool. Add one to use it here as a
+        separate account.
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
@@ -99,8 +99,8 @@ function Helpers({ on }: { on: boolean }) {
     <>
       <Heading title="Sub-agents" />
       <p className="yl-set__hint">
-        An agent can hand part of a task to a sub-agent. With this on, it may pick another agent
-        you use when that one’s model fits the task better.
+        An agent can hand part of a task to a sub-agent. With this on, it may pick another agent you
+        use when that one’s model fits the task better.
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">

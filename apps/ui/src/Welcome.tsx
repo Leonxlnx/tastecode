@@ -13,7 +13,13 @@ import { RunningIcon } from './icons'
 import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
 import { Toggle } from './Settings'
-import { allowHelpers, canSetUp, installAgent, listAgent, useSetup } from './features/agentset/store'
+import {
+  allowHelpers,
+  canSetUp,
+  installAgent,
+  listAgent,
+  useSetup,
+} from './features/agentset/store'
 import './styles/features/agentset.css'
 
 const KEY = 'yolren.welcome'
@@ -37,9 +43,13 @@ function stateOf(choice: AgentChoice, agent: Agent | undefined, running: boolean
   const account = agent?.accounts.find((one) => one.id === agent.active)
   if (!agent || !choice.added) return { text: 'Installed' }
   if (account?.signingIn) return { text: 'Waiting for your browser' }
-  if (account?.signedIn) return { text: account.email ? `Signed in · ${account.email}` : 'Signed in' }
+  if (account?.signedIn)
+    return { text: account.email ? `Signed in · ${account.email}` : 'Signed in' }
   if (account?.signedIn === false && agent.login)
-    return { text: 'Signed out', act: { label: 'Sign in', run: () => signIn(agent.id, account.id) } }
+    return {
+      text: 'Signed out',
+      act: { label: 'Sign in', run: () => signIn(agent.id, account.id) },
+    }
   return { text: 'Installed' }
 }
 
@@ -69,8 +79,8 @@ function Sheet({ agents, onDone }: { agents: Agents; onDone: () => void }) {
     <section className="f-agentset-welcome" aria-label="Welcome">
       <h1 className="f-agentset-welcome__title">Welcome to {PRODUCT_NAME}</h1>
       <p className="f-agentset-welcome__lead">
-        One window for the coding agents on this computer. Switch on the ones you use and sign
-        in; you can change this any time in Settings.
+        One window for the coding agents on this computer. Switch on the ones you use and sign in;
+        you can change this any time in Settings.
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">

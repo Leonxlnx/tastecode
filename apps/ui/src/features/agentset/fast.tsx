@@ -49,7 +49,8 @@ export function fastTierOf(key: string): AgentTier | undefined {
   const agent = agentsNow().agents.find((one) => one.id === named.agent)
   const tiers = agent?.models?.find((model) => model.id === named.model)?.tiers ?? []
   return tiers.find(
-    (tier) => ['priority', 'fast'].includes(tier.id.toLowerCase()) || tier.name.toLowerCase() === 'fast',
+    (tier) =>
+      ['priority', 'fast'].includes(tier.id.toLowerCase()) || tier.name.toLowerCase() === 'fast',
   )
 }
 
