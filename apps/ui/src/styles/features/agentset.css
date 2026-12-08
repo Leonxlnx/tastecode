@@ -1,0 +1,71 @@
+/* ---------- Setting the agents up (settings/AddAgents.tsx, InstallCard.tsx, AgentGroups.tsx,
+   Models.tsx, ApiConnection.tsx; Welcome.tsx) ----------
+   Built from Settings' own parts (.yl-set__*, .yl-switch, .yl-acc, .yl-np__field); what's here
+   is only what those don't have. Tokens and raw values are his (DESIGN-LANGUAGE.md 1.2-1.6). */
+
+/* A heading's second tool sits with the first at the end (the heading spreads its children). */
+.f-agentset-tool {
+  margin-left: auto;
+}
+
+/* An install or update in an agent's sheet: a row like an account's, in the icon column
+   what's going on, then its words and the last line the tool printed, the thing to do at the
+   end. */
+.f-agentset-run {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 32px;
+  padding: 4px 4px 4px 10px;
+}
+
+.f-agentset-run__words {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.f-agentset-run__state {
+  flex: none;
+  color: var(--nd-text);
+}
+
+.f-agentset-run[data-phase='failed'] .f-agentset-run__state,
+.f-agentset-run[data-phase='stopped'] .f-agentset-run__state {
+  color: var(--nd-text-2);
+}
+
+.f-agentset-run[data-phase='failed'] .yl-set__icon {
+  color: #c4372b;
+}
+
+.f-agentset-run__line {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--nd-text-3);
+  font: 400 11.5px / 16px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-agentset-run__meta {
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A newer release: an ink dot, as the account in use wears one. */
+.f-agentset-run__dot {
+  display: block;
+  width: 6px;
+  height: 6px;
+  margin: 5px;
+  border-radius: 50%;
+  background: var(--nd-text);
+}
+
+.f-agentset-run .yl-set__btn + .yl-set__btn {
+  margin-left: 2px;
+}

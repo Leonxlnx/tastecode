@@ -90,6 +90,10 @@ import { joinPath, shortPath } from './paths'
 import { ProviderLogo } from './ProviderLogo'
 import { SHOW_IN, TRASH } from './system'
 import { Tip } from './Tip'
+import { AddAgentsTool } from './settings/AddAgents'
+import { AgentGroups } from './settings/AgentGroups'
+import { AgentRunRows } from './settings/InstallCard'
+import { Models, ModelsIcon } from './settings/Models'
 
 const MAC = navigator.userAgent.includes('Mac')
 
@@ -263,6 +267,7 @@ function AgentSheet({ agent, now }: { agent: Agent; now: number }) {
             ))}
           </>
         )}
+        <AgentRunRows agent={agent} />
       </div>
       {agent.installed !== false && agent.can?.accounts !== false && (
         <button className="yl-set__add" onClick={() => addAccount(agent.id)}>
@@ -277,7 +282,7 @@ function AgentSheet({ agent, now }: { agent: Agent; now: number }) {
 }
 
 /** A setting that's on or off: its name, what it does under it, a switch at the end. */
-function Toggle({
+export function Toggle({
   label,
   detail,
   on,
@@ -305,11 +310,12 @@ function Toggle({
 }
 
 export type SettingsSection =
-  'general' | 'agents' | 'connections' | 'github' | 'skills' | 'shortcuts'
+  'general' | 'agents' | 'models' | 'connections' | 'github' | 'skills' | 'shortcuts'
 
 const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'general', label: 'General', icon: <SettingsIcon /> },
   { id: 'agents', label: 'Agents', icon: <AgentsIcon /> },
+  { id: 'models', label: 'Models', icon: <ModelsIcon /> },
   { id: 'connections', label: 'Connections', icon: <PlugIcon /> },
   { id: 'github', label: 'GitHub', icon: <GitHubIcon /> },
   { id: 'skills', label: 'Skills', icon: <ToolIcon /> },
@@ -317,7 +323,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
 ]
 
 /** A heading over a group, with tools at its end. */
-function Heading({ title, children }: { title: string; children?: ReactNode }) {
+export function Heading({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="yl-set__heading">
       <h2>{title}</h2>
@@ -413,6 +419,7 @@ function Agents() {
   return (
     <>
       <Heading title="Agents">
+        <AddAgentsTool />
         <button className="yl-tool" aria-label="Read limits again" onClick={refreshAgents}>
           <RefreshIcon />
           <Tip label="Read limits again" end />
@@ -428,6 +435,7 @@ function Agents() {
       ) : (
         <p className="yl-set__hint">Looking for your agents…</p>
       )}
+      <AgentGroups />
     </>
   )
 }
@@ -435,7 +443,7 @@ function Agents() {
 /* ---------- Pieces shared by Connections and Skills ---------- */
 
 /** A segmented choice: a grey well, the one picked on a white pill that glides there. */
-function Segments<T extends string>({
+export function Segments<T extends string>({
   value,
   options,
   onChange,
@@ -482,7 +490,7 @@ function Segments<T extends string>({
 }
 
 /** A form's field: its label over it, on the soft grey. */
-function Field({
+export function Field({
   label,
   value,
   placeholder,
@@ -1360,6 +1368,7 @@ export function Settings({
         <div className="yl-set__content" key={section}>
           {section === 'general' && <General />}
           {section === 'agents' && <Agents />}
+          {section === 'models' && <Models />}
           {section === 'connections' && <Connections />}
           {section === 'github' && <GitHub />}
           {section === 'skills' && <Skills />}

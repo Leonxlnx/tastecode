@@ -80,12 +80,21 @@ export const canRun = (agent: Agent) =>
   !agent.problem &&
   agent.accounts.some((account) => account.signedIn !== false)
 
-/** The providers you can use: the agents that can run (`canRun`) and have models to pick.
-    None until the agents have been heard from; with nothing signed in the picker says so. */
+/** The providers you can use: the agents that can run (`canRun`) and have models to pick,
+    without the ones you hid. None until the agents have been heard from; with nothing signed
+    in the picker says so. */
 export function usable(agents: Agent[], known: boolean): Provider[] {
   if (!known) return []
-  return providersOf(agents.filter(canRun)).filter((provider) => provider.models.length > 0)
+  return providersOf(agents.filter(canRun).map(shownOnly)).filter(
+    (provider) => provider.models.length > 0,
+  )
 }
+
+/** An agent with only the models you left in the picker (Settings › Models). */
+const shownOnly = (agent: Agent): Agent =>
+  agent.models?.some((model) => model.hidden)
+    ? { ...agent, models: agent.models.filter((model) => !model.hidden) }
+    : agent
 
 /** An agent as last heard, by any of its names (`claude` is Claude Code's older one). */
 export function agentOf(id: AgentId): Agent | undefined {
