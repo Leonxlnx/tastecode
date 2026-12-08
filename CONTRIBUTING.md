@@ -26,6 +26,12 @@ To work on the interface without the desktop app, the local server or a provider
 http://127.0.0.1:5184. The interface's engine then talks to an in-memory demo server
 (`apps/ui/src/engine/lib/demo`) instead of TasteCode's server, with hot reload.
 
+The interface in `apps/ui` (and `packages/host-contracts`, `apps/desktop/src/host`) is the
+designer's, and he keeps working on it. Prefer new files over rewriting his, keep any edit to
+his files small, and list it in [docs/luneri-ui-import.md](./docs/luneri-ui-import.md) so his
+later pushes can be imported again. His design rules are in `apps/ui/DESIGN.md`. TasteCode's own
+code for the interface lives in `apps/ui/src/engine`.
+
 Before requesting review, run:
 
 ```text
