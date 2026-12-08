@@ -66,7 +66,8 @@ export function withAsked(
 ): { list: PullRequests; row: PullRequest | null } {
   if (list.state !== 'ok') return { list, row: null }
   const same = (one: PullRequest) =>
-    one.url === pr.url || (one.repo.toLowerCase() === pr.repo.toLowerCase() && one.number === pr.number)
+    one.url === pr.url ||
+    (one.repo.toLowerCase() === pr.repo.toLowerCase() && one.number === pr.number)
   const there = list.prs.find(same)
   if (there) return { list, row: there }
   const row: PullRequest = {

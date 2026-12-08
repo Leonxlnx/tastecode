@@ -51,6 +51,7 @@ export const COMMIT_WORDS = {
   show: 'Show',
   showHint: 'Show in Pull requests',
   wait: 'Wait until the chat finishes its turn.',
+  failed: 'That didn’t work.',
   state: { open: 'Open', draft: 'Draft', merged: 'Merged', closed: 'Closed' },
 } as const
 
@@ -166,7 +167,7 @@ export function CommitBox({
     const answer = await ask((id) => ({ type: 'repo.draft', id, ...place }), 'repo.drafted')
     if (!alive.current) return
     setBusy(null)
-    if (answer.error || !answer.message) return setError(answer.error ?? null)
+    if (answer.error || !answer.message) return setError(answer.error ?? COMMIT_WORDS.failed)
     drafted.current = version
     setMessage(answer.message)
   }
@@ -183,7 +184,7 @@ export function CommitBox({
     )
     if (!alive.current) return
     setBusy(null)
-    if (answer.error || !answer.commit) return setError(answer.error ?? null)
+    if (answer.error || !answer.commit) return setError(answer.error ?? COMMIT_WORDS.failed)
     drafted.current = null
     // What was typed while it ran stays: it's the next commit's.
     setMessage((now) => (now === text ? '' : now))
@@ -201,7 +202,8 @@ export function CommitBox({
     const answer = await ask((id) => ({ type: 'repo.push', id, ...place }), 'repo.pushed')
     if (!alive.current) return
     setBusy(null)
-    if (answer.error || !answer.branch || !answer.remote) setError(answer.error ?? null)
+    if (answer.error || !answer.branch || !answer.remote)
+      setError(answer.error ?? COMMIT_WORDS.failed)
     else setDone({ text: COMMIT_WORDS.pushed(answer.branch, answer.remote) })
     // Even a refused push may have set the upstream or moved the remote branch.
     fresh.current = true
@@ -227,7 +229,7 @@ export function CommitBox({
     setBusy(null)
     fresh.current = true
     setReads((n) => n + 1)
-    if (answer.error || !answer.pr) return setError(answer.error ?? null)
+    if (answer.error || !answer.pr) return setError(answer.error ?? COMMIT_WORDS.failed)
     const made: AskedPullRequest = {
       ...answer.pr,
       title: input.title,
@@ -313,7 +315,6 @@ export function CommitBox({
           {create && !form && (
             <button
               className="f-commit-btn yl-hov"
-              aria-expanded={false}
               disabled={busy !== null || running}
               onClick={() => {
                 setError(null)
@@ -397,7 +398,7 @@ export function CommitBox({
                 aria-label={COMMIT_WORDS.commit(files)}
               >
                 <Busyable busy={busy === 'commit'}>{COMMIT_WORDS.commit(files)}</Busyable>
-                <Tip label={running ? COMMIT_WORDS.wait : 'Commit'} keys={running ? undefined : SUBMIT_KEYS} above end />
+                <Tip label="Commit" keys={SUBMIT_KEYS} above end />
               </button>
             </div>
           </form>

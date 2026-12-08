@@ -60,7 +60,10 @@ type Answers = Partial<{ [M in MethodName]: (params: never) => unknown }>
 
 function memory(): Kept {
   const all = new Map<string, string>()
-  return { getItem: (key) => all.get(key) ?? null, setItem: (key, value) => void all.set(key, value) }
+  return {
+    getItem: (key) => all.get(key) ?? null,
+    setItem: (key, value) => void all.set(key, value),
+  }
 }
 
 function engine(answers: Answers = {}, kept = memory()) {
@@ -162,9 +165,7 @@ describe('stateOf: what the branch can do next', () => {
       branch: 'feature',
       base: 'main',
     })
-    expect(stateOf(checkout({ pullRequest: { ...openPr, isDraft: true } })).pr?.state).toBe(
-      'draft',
-    )
+    expect(stateOf(checkout({ pullRequest: { ...openPr, isDraft: true } })).pr?.state).toBe('draft')
     // A merged one's checks no longer count, and a new pull request can be opened.
     const merged = stateOf(checkout({ pullRequest: { ...openPr, state: 'MERGED' } }))
     expect(merged.pr).toMatchObject({ state: 'merged', checks: '' })
@@ -177,7 +178,12 @@ describe('the repo.* messages against the server', () => {
     const { ask, calls } = engine({
       'workspace.commit': () => ({ commit: HASH, branch: 'feature' }),
     })
-    const answer = await ask({ type: 'repo.commit', id: 'c1', path: 'E:/work/app', message: 'Fix it' })
+    const answer = await ask({
+      type: 'repo.commit',
+      id: 'c1',
+      path: 'E:/work/app',
+      message: 'Fix it',
+    })
     expect(answer).toEqual({ type: 'repo.committed', id: 'c1', commit: HASH, branch: 'feature' })
     expect(calls('workspace.commit')).toEqual([
       { projectPath: 'E:/work/app', message: 'Fix it', includeUntracked: true },
@@ -198,7 +204,10 @@ describe('the repo.* messages against the server', () => {
   it('finds the server’s id for a chat the window named itself', async () => {
     const kept = memory()
     kept.setItem('tastecode.ui.chatAliases', JSON.stringify([['ui-7', 'th-1']]))
-    const { ask, calls } = engine({ 'workspace.push': () => ({ branch: 'f', remote: 'origin' }) }, kept)
+    const { ask, calls } = engine(
+      { 'workspace.push': () => ({ branch: 'f', remote: 'origin' }) },
+      kept,
+    )
     await ask({ type: 'repo.push', id: 'p1', path: 'E:\\work\\app\\', chat: 'ui-7' })
     expect(calls('workspace.push')).toEqual([{ projectPath: 'E:/work/app', threadId: 'th-1' }])
   })
@@ -225,7 +234,8 @@ describe('the repo.* messages against the server', () => {
   })
 
   it('says why a push was refused, and when there’s no remote', async () => {
-    const rejected = 'origin has commits this branch does not have. Pull them first, then push again.'
+    const rejected =
+      'origin has commits this branch does not have. Pull them first, then push again.'
     const { ask } = engine({
       'workspace.push': () => {
         throw new Error(rejected)
@@ -256,7 +266,9 @@ describe('the repo.* messages against the server', () => {
       id: 'r1',
       state: { branch: 'feature', push: { ahead: 3, upstream: 'origin/feature' } },
     })
-    expect(calls('pullRequests.forCheckout')).toEqual([{ projectPath: 'E:/work/app', refresh: true }])
+    expect(calls('pullRequests.forCheckout')).toEqual([
+      { projectPath: 'E:/work/app', refresh: true },
+    ])
   })
 
   it('without gh: says so in the state, and passes the server’s words when asked anyway', async () => {

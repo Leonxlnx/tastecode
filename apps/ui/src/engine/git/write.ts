@@ -147,9 +147,7 @@ export function createRepoService(deps: {
     const thread = chat ? threadOf(chat) : undefined
     const entry = thread ? projects.session(thread) : undefined
     const inFolder =
-      entry !== undefined &&
-      same(entry.project.path, projectPath) &&
-      !entry.session.worktreeBranch
+      entry !== undefined && same(entry.project.path, projectPath) && !entry.session.worktreeBranch
     return { projectPath, ...(inFolder && thread ? { threadId: thread } : {}) }
   }
 
