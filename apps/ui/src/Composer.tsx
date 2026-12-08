@@ -62,6 +62,7 @@ import {
   useCommands,
 } from './chat/store'
 import { ChoiceMenu } from './ChoiceMenu'
+import { DraftBack } from './features/answers/DraftBack'
 import { host } from './host'
 import { BranchIcon, NoFolderIcon, PlusIcon, QuestionIcon, SendIcon, StopIcon } from './icons'
 import {
@@ -586,6 +587,7 @@ export function Composer({
           </button>
         </p>
       ) : null}
+      <DraftBack chat={chat?.id ?? null} field={field} attach={attach} />
       <div className="yl-chat__card">
         {/* The card's surface, tab and all (desktop.css draws its outline). */}
         <span className="yl-chat__paper" aria-hidden />

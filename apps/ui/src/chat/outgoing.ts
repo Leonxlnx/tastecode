@@ -8,6 +8,7 @@
  * can run, and by what name.
  */
 import type { AgentId, ChatEffort, ChatMode, ChatPart } from '@yolren/contracts'
+import { pathOf } from '../features/answers/paths'
 import type { Attachment, Part } from '../message'
 import { MODELS, modelById } from '../models'
 
@@ -64,7 +65,7 @@ export async function outgoing(
       })
       continue
     }
-    const path = window.yolren?.pathForFile(item.file) || undefined
+    const path = pathOf(item.file)
     if (path) out.push({ file: { name: item.name, path } })
     else if (item.file.size <= TEXT_MAX)
       out.push({ file: { name: item.name, text: await item.file.text() } })

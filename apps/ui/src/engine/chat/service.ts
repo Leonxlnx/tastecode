@@ -733,17 +733,30 @@ export function createChatService(deps: {
         chat.unsure.add(id)
         return
       }
-      if (!chat.thread) return failedStart(chat)
+      // Not sent: what was written goes back to its box, and why is said.
+      const said = isIndeterminate(error) ? MAYBE_NOT_SENT : notSent(why(error))
+      if (!chat.thread) return failedStart(chat, parts, said)
       chat.mirror.removeItem(id)
-      chat.mirror.note(`note:${id}`, notSent(why(error)))
+      chat.mirror.note(`note:${id}`, said)
       flush(chat)
+      emit({ type: 'chat.draft', chat: chat.ui, parts, why: said })
     }
   }
 
-  /** A new chat the server didn't make: it goes from the window as it came. */
-  function failedStart(chat: Open) {
+  /** A new chat the server didn't make: it goes from the window as it came, and what was
+      written in it goes back to New chat's box, with why. */
+  function failedStart(chat: Open, parts: ChatPart[], said: string) {
+    const kind = fresh.get(chat.ui)?.summary.kind
     forget(chat)
     fresh.delete(chat.ui)
+    emit({
+      type: 'chat.draft',
+      chat: chat.ui,
+      parts,
+      why: said,
+      gone: true,
+      ...(kind ? { kind } : {}),
+    })
     emit({
       type: 'chat.history',
       chat: chat.ui,

@@ -1,0 +1,78 @@
+/**
+ * A message the host didn't take, back in the box it was written in (Composer.tsx mounts
+ * this once): its words and attachments as they were sent, after anything typed since with a
+ * blank line between, as TasteCode's classic client hands a refused prompt back. A chat's own
+ * box takes its chat's, also while its tab is out of sight; New chat's box takes a chat that
+ * wasn't started, the one in view (the tab you sent from turns back to New chat).
+ *
+ * Why it wasn't sent: for a chat that's there, the chat's own notice says it, just above the
+ * box. A chat that wasn't started has no chat to say it in, so New chat's box says it over
+ * itself, as it says why it can't send (.yl-chat__note), until the next send.
+ */
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import type { ChatDraftMessage } from '@yolren/contracts'
+import { caretAt, endOf } from '../../message'
+import { fileOf, onHandedBack, takeBack } from './drafts'
+
+/** The box's own way to set files into its text at a place (Composer's `attach`). */
+type Attach = (files: Iterable<File>, at?: Range | null) => void
+
+/** Puts a message's parts back at the end of the field, and tells the box it changed. */
+function putBack(field: HTMLElement, draft: ChatDraftMessage, attach: Attach) {
+  if (field.textContent !== '' || field.querySelector('.yl-inline')) field.append('\n\n')
+  for (const part of draft.parts) {
+    if ('text' in part) field.append(part.text)
+    else attach([fileOf(part)], endOf(field))
+  }
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+  // In view: you're in it, at its end, to send it again or change it.
+  if (field.checkVisibility({ visibilityProperty: true })) {
+    field.focus({ preventScroll: true })
+    caretAt(endOf(field))
+  }
+}
+
+export function DraftBack({
+  chat,
+  field,
+  attach,
+}: {
+  /** The chat whose box this is; none on New chat. */
+  chat: string | null
+  field: RefObject<HTMLDivElement | null>
+  attach: Attach
+}) {
+  const [why, setWhy] = useState<string | null>(null)
+  // The box's latest `attach` (it's made anew each time the box draws).
+  const attaching = useRef(attach)
+  useLayoutEffect(() => {
+    attaching.current = attach
+  })
+  useLayoutEffect(() => {
+    const take = () => {
+      const box = field.current
+      if (!box) return
+      // New chat's: only the box in view (another New chat tab, out of sight, isn't it).
+      if (chat === null && !box.checkVisibility({ visibilityProperty: true })) return
+      const draft = takeBack(chat)
+      if (!draft) return
+      putBack(box, draft, attaching.current)
+      if (draft.gone) setWhy(draft.why)
+    }
+    take()
+    return onHandedBack(take)
+  }, [chat, field])
+  // Sent again: what it said goes.
+  useEffect(() => {
+    const form = field.current?.closest('form')
+    if (!form) return
+    const sent = () => setWhy(null)
+    form.addEventListener('submit', sent)
+    return () => form.removeEventListener('submit', sent)
+  }, [field])
+  return why ? (
+    <p className="yl-chat__note" role="status">
+      {why}
+    </p>
+  ) : null
+}

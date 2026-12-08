@@ -467,8 +467,9 @@ describe('chat.send', () => {
     expect(items.at(-1)).toMatchObject({ item: { kind: 'user', queued: true } })
   })
 
-  it('takes a refused message out again and says why', async () => {
+  it('takes a refused message out again, says why, and hands it back to its box', async () => {
     const { service, of } = engine({
+      'attachments.saveImage': () => ({ path: 'E:/data/att/1.png' }),
       'thread.sendTurn': () => {
         throw new Error('This chat is moving to another provider.')
       },
@@ -476,7 +477,13 @@ describe('chat.send', () => {
     await wait()
     service.handle({ type: 'chat.open', chat: 'th-1' })
     await wait()
-    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'x' }], setup })
+    const parts = [
+      { text: 'Look at ' },
+      { image: { name: 'shot.png', mime: 'image/png', data: 'AAAA' } },
+      { text: ' and ' },
+      { file: { name: 'a.ts', path: 'E:/work/app/a.ts' } },
+    ]
+    service.handle({ type: 'chat.send', chat: 'th-1', parts, setup })
     await wait(FLUSH_MS)
     const last = of('chat.history').at(-1)
     expect(last?.items).toEqual([
@@ -484,6 +491,15 @@ describe('chat.send', () => {
         kind: 'notice',
         text: "That message wasn't sent: This chat is moving to another provider.",
       }),
+    ])
+    // Everything that was written, attachments and all, in order.
+    expect(of('chat.draft')).toEqual([
+      {
+        type: 'chat.draft',
+        chat: 'th-1',
+        parts,
+        why: "That message wasn't sent: This chat is moving to another provider.",
+      },
     ])
   })
 
@@ -577,7 +593,7 @@ describe('a chat being started', () => {
   })
 
   it('takes a chat the server could not start out of the window again', async () => {
-    const { service, of } = engine({
+    const { service, of, out } = engine({
       'projects.createChatFolder': folder,
       'thread.start': () => {
         throw new Error('Codex is not installed.')
@@ -589,6 +605,19 @@ describe('a chat being started', () => {
     service.handle({ type: 'chat.open', chat: 'ui-1' })
     await wait()
     expect(of('chat.history').at(-1)).toMatchObject({ chat: 'ui-1', missing: true })
+    // What was written goes back to New chat's box, before the chat goes, with why.
+    expect(of('chat.draft')).toEqual([
+      {
+        type: 'chat.draft',
+        chat: 'ui-1',
+        parts: [{ text: 'go' }],
+        why: "That message wasn't sent: Codex is not installed.",
+        gone: true,
+      },
+    ])
+    expect(out.findIndex((message) => message.type === 'chat.draft')).toBeLessThan(
+      out.findLastIndex((message) => message.type === 'chat.history'),
+    )
     expect(
       of('chat.list')
         .at(-1)
