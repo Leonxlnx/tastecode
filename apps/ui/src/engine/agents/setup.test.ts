@@ -107,6 +107,7 @@ function start(change: Partial<Extra> = {}) {
             id: p['accountId'],
             provider: p['provider'],
             label: p['label'],
+            home: 'E:/data/accounts/codex-acc-2',
             managed: true,
           },
         }
