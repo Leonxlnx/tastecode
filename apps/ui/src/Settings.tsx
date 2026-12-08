@@ -87,6 +87,7 @@ import { projectOf, useWorkspace } from './workspace'
 import { panelTools } from './RightPanel'
 import { ChevronIcon } from './pages/NavIcons'
 import { joinPath, shortPath } from './paths'
+import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
 import { SHOW_IN, TRASH } from './system'
 import { Tip } from './Tip'
@@ -204,7 +205,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
               </p>
             ) : removing ? (
               <div className="yl-set__ask">
-                <span>Remove this account and its settings from Yolren?</span>
+                <span>Remove this account and its settings from {PRODUCT_NAME}?</span>
                 <button className="yl-set__btn" onClick={() => setRemoving(false)}>
                   Cancel
                 </button>
@@ -395,7 +396,7 @@ function General() {
       </div>
       {MAC && host.available && (
         <p className="yl-set__hint yl-set__hint--after">
-          Nothing came? Allow Yolren’s notifications in System Settings, Notifications.
+          Nothing came? Allow {PRODUCT_NAME}’s notifications in System Settings, Notifications.
         </p>
       )}
     </>
@@ -425,7 +426,7 @@ function Agents() {
           <Tip label="Read limits again" end />
         </button>
       </Heading>
-      {!host.available && !host.engine && (
+      {host.demo && (
         <p className="yl-set__hint">
           Examples: agents connect in the desktop app. Here, signing in just works.
         </p>
@@ -625,7 +626,7 @@ function ServerRow({
                 ? `Runs ${server.detail ?? 'a command'} on this computer.`
                 : server.detail
                   ? `Calls ${server.detail}.`
-                  : 'Set outside Yolren.'}{' '}
+                  : `Set outside ${PRODUCT_NAME}.`}{' '}
               {server.scope === 'user'
                 ? 'Yours, in every project.'
                 : server.scope === 'project'
@@ -1102,7 +1103,7 @@ function GitHub() {
       </Heading>
       <p className="yl-set__hint">
         Pull requests, checkouts and reviews go through GitHub’s command-line tool, gh, signed in as
-        you. Yolren never sees your token: gh keeps it and asks GitHub itself.
+        you. {PRODUCT_NAME} never sees your token: gh keeps it and asks GitHub itself.
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
@@ -1199,7 +1200,7 @@ function GitHub() {
           />
           <Toggle
             label="Only repositories opened here"
-            detail="Hide pull requests whose repository isn’t one of the folders you’ve opened in Yolren."
+            detail={`Hide pull requests whose repository isn’t one of the folders you’ve opened in ${PRODUCT_NAME}.`}
             on={prefs.onlyOpened}
             onChange={(on) => setGitHubPrefs({ onlyOpened: on })}
           />

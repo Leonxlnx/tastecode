@@ -49,7 +49,9 @@ const subscribe = (listener: () => void) => {
 
 let send: (message: ClientMessage) => void = (message) => host.send(message)
 
-if (host.available || host.engine) {
+// The real agents wherever there's something to ask (the desktop host, or the engine and its
+// server); the designer's example agents only in a plain browser's demo.
+if (!host.demo) {
   // Marks without a picture here are drawn before the agents wearing them are shown, outside
   // any render (engine/agents/logos.ts); in order, so an older state never lands last.
   let shown = Promise.resolve()
