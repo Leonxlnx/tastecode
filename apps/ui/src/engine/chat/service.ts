@@ -52,6 +52,7 @@ import {
   notRead,
   notSent,
   notStopped,
+  SECRET_ANSWER,
   SKIPPED,
   switchedTo,
 } from './words'
@@ -854,19 +855,27 @@ export function createChatService(deps: {
     if (!asked) return
     const picked = allow && message.answers ? message.answers : {}
     const answers: Record<string, string[]> = {}
+    // What the answered question shows: what was given, a hidden one hidden.
+    const shown: Record<string, string> = {}
     for (const question of asked.questions) {
       const said = picked[question.question]
       if (typeof said !== 'string' || !said.trim()) continue
-      answers[question.id] = picks(
-        said.slice(0, 2000),
-        question.options?.map((one) => one.label),
-      )
+      const text = said.trim().slice(0, 2000)
+      // One choice is one answer, whatever its words; only a multiple choice was joined.
+      answers[question.id] =
+        question.multiSelect === true
+          ? picks(
+              text,
+              question.options?.map((one) => one.label),
+            )
+          : [text]
+      shown[question.question] = question.secret ? SECRET_ANSWER : text
     }
     const skipped = Object.keys(answers).length === 0
     // A skipped question still has to be answered for the turn to go on: every question
     // gets the one word.
     if (skipped) for (const question of asked.questions) answers[question.id] = [SKIPPED]
-    chat.mirror.settleQuestion(row, skipped ? null : (message.answers ?? {}))
+    chat.mirror.settleQuestion(row, skipped ? null : shown)
     schedule(chat)
     request('thread.respondToUserInput', { threadId, requestId: asked.id, answers }).catch(
       (error: unknown) => {

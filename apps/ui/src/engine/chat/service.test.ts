@@ -755,6 +755,89 @@ describe('what else the window asks', () => {
     ])
   })
 
+  it('answers typed words: a single choice whole, words alone, a hidden one never shown', async () => {
+    const { service, transport, asked, of } = engine({ 'thread.respondToUserInput': () => ({}) })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: {
+        type: 'user_input.requested',
+        request: {
+          id: 'q2',
+          turnId: 't1',
+          autoResolutionMs: null,
+          createdAt: 1,
+          questions: [
+            {
+              id: 'Which way?',
+              header: 'Way',
+              question: 'Which way?',
+              allowOther: true,
+              secret: false,
+              options: [
+                { label: 'A', description: 'one' },
+                { label: 'B', description: 'two' },
+              ],
+            },
+            {
+              id: 'name',
+              header: 'Name',
+              question: 'What should it be called?',
+              allowOther: false,
+              secret: false,
+              options: null,
+            },
+            {
+              id: 'key',
+              header: 'Key',
+              question: 'Your API key?',
+              allowOther: false,
+              secret: true,
+              options: null,
+            },
+          ],
+        },
+      },
+      seq: 1,
+    })
+    await wait(FLUSH_MS)
+    service.handle({
+      type: 'chat.answer',
+      chat: 'th-1',
+      item: 'q:q2',
+      allow: true,
+      answers: {
+        // Your own words for a single choice, holding the options' labels and a comma.
+        'Which way?': 'A, B',
+        'What should it be called?': '  north star  ',
+        'Your API key?': 'sk-hidden',
+      },
+    })
+    await wait(FLUSH_MS)
+    expect(asked('thread.respondToUserInput')).toEqual([
+      {
+        threadId: 'th-1',
+        requestId: 'q2',
+        answers: { 'Which way?': ['A, B'], name: ['north star'], key: ['sk-hidden'] },
+      },
+    ])
+    const shown = of('chat.events')
+      .flatMap((message) => message.events)
+      .flatMap((event) => ('item' in event && event.item.id === 'q:q2' ? [event.item] : []))
+      .at(-1)
+    expect(shown).toMatchObject({
+      state: 'answered',
+      answers: {
+        'Which way?': 'A, B',
+        'What should it be called?': 'north star',
+        'Your API key?': '••••••',
+      },
+    })
+    expect(JSON.stringify(of('chat.events'))).not.toContain('sk-hidden')
+  })
+
   it('changes the permissions at once and sends all of a chat’s settings together', async () => {
     const { service, asked } = engine({
       'thread.settings': () => ({ model: 'gpt-a', effort: 'low', serviceTier: 'fast' }),
