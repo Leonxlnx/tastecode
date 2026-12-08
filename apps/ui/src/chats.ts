@@ -4,7 +4,7 @@
  * sections, and what you changed (pins and their order; for the examples, names and what
  * you've read) and how you like the list shown, kept in localStorage.
  */
-import type { ChatSummary } from '@yolren/contracts'
+import type { ChatSummary, Place } from '@yolren/contracts'
 import type { RunningKind } from './icons'
 import { EXAMPLE_PROJECTS, NO_FOLDER, type Project } from './places'
 
@@ -26,6 +26,11 @@ export type Chat = {
   status: ChatStatus
   /** One of the host's chats (not an example): its project is the folder it runs in. */
   real?: boolean
+  /** Pinned, as TasteCode's server keeps it (every client shows it). None: the host keeps no
+      pins, the list's own say. */
+  pinned?: boolean
+  /** Archived: listed under Archived, at the end, not in its project. */
+  archived?: boolean
 }
 
 /** One of the host's chats as the list shows it. Finished and not looked at, it's ready. */
@@ -38,14 +43,38 @@ export function listed(chat: ChatSummary): Chat {
     updated: chat.updated,
     status: chat.state === 'idle' ? (chat.unread ? 'ready' : 'idle') : chat.state,
     real: true,
+    ...(chat.pinned === undefined ? {} : { pinned: chat.pinned }),
+    ...(chat.archived === undefined ? {} : { archived: chat.archived }),
   }
+}
+
+/** The pinned chats in your order: those the server says are pinned (the ones it hasn't
+    heard of from here go last), and those whose pins are kept here. */
+export function pinsOf(kept: string[], chats: Chat[]): string[] {
+  const byId = new Map(chats.map((chat) => [chat.id, chat]))
+  const own = kept.filter((id) => {
+    const chat = byId.get(id)
+    return chat !== undefined && chat.pinned !== false
+  })
+  const more = chats.filter((chat) => chat.pinned && !own.includes(chat.id)).map((one) => one.id)
+  return more.length ? [...own, ...more] : own
 }
 
 /** The projects the chats are in: a folder for each place the host's chats run, by name
     (so they don't swap places as chats move), No folder for those that have none, then
-    the examples' projects. */
-export function projectsOf(chats: Chat[], examples: boolean): Project[] {
+    the examples' projects. With the server's projects (`places`), those too (with no
+    chats as well), by their names there, the pinned ones first. */
+export function projectsOf(chats: Chat[], examples: boolean, places?: Place[] | null): Project[] {
   const folders = new Map<string, Project>()
+  for (const place of places ?? [])
+    folders.set(place.path, {
+      id: place.path,
+      name: place.name,
+      path: place.path,
+      main: '',
+      branches: [],
+      opened: true,
+    })
   for (const chat of chats) {
     if (!chat.real || folders.has(chat.project)) continue
     // In a plain browser a chat started in an example project is listed in it.
@@ -62,7 +91,11 @@ export function projectsOf(chats: Chat[], examples: boolean): Project[] {
   }
   // Chats with no folder are a project of their own, after the folders.
   const none = folders.delete(NO_FOLDER.id)
-  const named = [...folders.values()].sort((a, b) => a.name.localeCompare(b.name))
+  const pinned = new Set(places?.filter((place) => place.pinned).map((place) => place.path))
+  const named = [...folders.values()].sort(
+    (a, b) =>
+      Number(pinned.has(b.id)) - Number(pinned.has(a.id)) || a.name.localeCompare(b.name),
+  )
   return [...named, ...(none ? [NO_FOLDER] : []), ...(examples ? EXAMPLE_PROJECTS : [])]
 }
 
@@ -256,8 +289,8 @@ function dayOf(time: number, now: number): (typeof DAYS)[number] {
 
 /**
  * The list as it's drawn: the pinned chats (in your order, whatever the organizing), then
- * the rest in sections, newest first by the sort. Projects keep their own order (the
- * project menu's), so they don't swap places as chats move.
+ * the rest in sections, newest first by the sort, then the archived ones. Projects keep
+ * their own order (the project menu's), so they don't swap places as chats move.
  */
 export function organize(
   chats: Chat[],
@@ -266,11 +299,14 @@ export function organize(
   now: number,
   hold: Hold | null,
   projects: Project[],
-): { pinned: Chat[]; sections: Section[] } {
+): { pinned: Chat[]; sections: Section[]; archived: Chat[] } {
   const pins = pinned.flatMap((id) => chats.find((chat) => chat.id === id) ?? [])
-  const rest = chats
+  const all = chats
     .filter((chat) => !pinned.includes(chat.id))
     .sort((a, b) => timeOf(b, view.sort) - timeOf(a, view.sort) || a.id.localeCompare(b.id))
+  // Archived ones wait at the end, whatever the organizing (a pinned one stays pinned).
+  const rest = all.filter((chat) => !chat.archived)
+  const archived = all.filter((chat) => chat.archived)
   const statusOf = (chat: Chat) => (hold?.id === chat.id ? hold.status : chat.status)
 
   let sections: Section[]
@@ -298,7 +334,7 @@ export function organize(
   } else {
     sections = rest.length ? [{ kind: 'flat', key: 'list', chats: rest }] : []
   }
-  return { pinned: pins, sections }
+  return { pinned: pins, sections, archived }
 }
 
 /* ---------- Running marks ---------- */
