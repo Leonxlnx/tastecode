@@ -123,7 +123,13 @@ const LISTED = 8
  * goes back, read from the server: what came after leaves the chat, and the files changed
  * since go back as they were. Cancel, or Restore.
  */
-export function RestoreCard({ chat, asking }: { chat: string; asking: NonNullable<Points['asking']> }) {
+export function RestoreCard({
+  chat,
+  asking,
+}: {
+  chat: string
+  asking: NonNullable<Points['asking']>
+}) {
   const [files, setFiles] = useState<string[] | null>(null)
   const [readError, setReadError] = useState('')
   const [state, setState] = useState<'ask' | 'busy'>('ask')
@@ -163,7 +169,10 @@ export function RestoreCard({ chat, asking }: { chat: string; asking: NonNullabl
       'chat.restored',
     )
     if (answer.ok && answer.undo)
-      change(chat, { asking: undefined, restored: { label: point.label, undo: answer.undo, user: null } })
+      change(chat, {
+        asking: undefined,
+        restored: { label: point.label, undo: answer.undo, user: null },
+      })
     else if (answer.ok) change(chat, { asking: undefined })
     else {
       setState('ask')
@@ -216,9 +225,7 @@ export function RestoreCard({ chat, asking }: { chat: string; asking: NonNullabl
               </div>
             ))}
             {files && files.length > shown.length && (
-              <p className="f-chatflow-restore__more">
-                {files.length - shown.length} more files
-              </p>
+              <p className="f-chatflow-restore__more">{files.length - shown.length} more files</p>
             )}
           </>
         )}
@@ -265,7 +272,8 @@ export function Restored({
   const [error, setError] = useState('')
   // Your newest message as the chat stood just after the restore.
   useEffect(() => {
-    if (restored && restored.user === null) change(chat, { restored: { ...restored, user: lastUser } })
+    if (restored && restored.user === null)
+      change(chat, { restored: { ...restored, user: lastUser } })
   }, [chat, restored, lastUser])
   if (!restored || working || (restored.user !== null && restored.user !== lastUser)) return null
   const undo = async () => {

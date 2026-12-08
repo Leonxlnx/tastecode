@@ -180,9 +180,14 @@ export function createCheckpoints<C extends Restorable>(deps: {
   }
 
   /** Does something that changes the chat's files and log, then reads the chat again. */
-  async function change(id: string, chat: C | undefined, run: (threadId: string) => Promise<string | undefined>) {
+  async function change(
+    id: string,
+    chat: C | undefined,
+    run: (threadId: string) => Promise<string | undefined>,
+  ) {
     const threadId = chat?.thread
-    if (!chat || !threadId) return emit({ type: 'chat.restored', id, ok: false, error: why(undefined) })
+    if (!chat || !threadId)
+      return emit({ type: 'chat.restored', id, ok: false, error: why(undefined) })
     let undo: string | undefined
     try {
       undo = await run(threadId)

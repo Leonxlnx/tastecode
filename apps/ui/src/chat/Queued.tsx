@@ -59,7 +59,9 @@ host.on((message) => {
 function places(ids: readonly string[]) {
   const at = new Map<string, number>()
   for (const id of ids) {
-    const row = document.querySelector<HTMLElement>(`.yl-msg[data-queued][data-item="${CSS.escape(id)}"]`)
+    const row = document.querySelector<HTMLElement>(
+      `.yl-msg[data-queued][data-item="${CSS.escape(id)}"]`,
+    )
     if (row) at.set(id, row.getBoundingClientRect().top)
   }
   return at
@@ -70,7 +72,9 @@ function places(ids: readonly string[]) {
 function glide(from: Map<string, number>) {
   if (reducedMotion()) return
   for (const [id, top] of from) {
-    const row = document.querySelector<HTMLElement>(`.yl-msg[data-queued][data-item="${CSS.escape(id)}"]`)
+    const row = document.querySelector<HTMLElement>(
+      `.yl-msg[data-queued][data-item="${CSS.escape(id)}"]`,
+    )
     const dy = row ? top - row.getBoundingClientRect().top : 0
     if (!row || Math.abs(dy) < 0.5) continue
     row.animate([{ translate: `0 ${dy}px` }, { translate: '0 0' }], {
@@ -115,8 +119,7 @@ export function queuedLast(rows: Row[], queue: Queue): Row[] {
 export const waitNote = (working: boolean) =>
   working ? 'Goes when this turn ends' : 'Goes when you send again'
 
-const wordsOf = (item: Said) =>
-  item.parts.map((part) => ('text' in part ? part.text : '')).join('')
+const wordsOf = (item: Said) => item.parts.map((part) => ('text' in part ? part.text : '')).join('')
 
 /** Puts words at the start of a chat's box, before what's typed there, as typing would (the
     box's ↑ puts your last message back the same way), and leaves you in it. */
@@ -167,9 +170,7 @@ export function QueuedActs({
 
   const edit = () => {
     // The box is this chat's: found now, while the message is still in the chat.
-    const box = root.current
-      ?.closest('.yl-thread')
-      ?.querySelector<HTMLElement>('.yl-chat__field')
+    const box = root.current?.closest('.yl-thread')?.querySelector<HTMLElement>('.yl-chat__field')
     const words = wordsOf(item)
     void takeBack(() => {
       if (box?.isConnected) putInBox(box, words)

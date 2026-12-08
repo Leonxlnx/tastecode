@@ -67,7 +67,10 @@ const roster: RosterStore = {
 
 const kept = (): Kept => {
   const all = new Map<string, string>()
-  return { getItem: (key) => all.get(key) ?? null, setItem: (key, value) => void all.set(key, value) }
+  return {
+    getItem: (key) => all.get(key) ?? null,
+    setItem: (key, value) => void all.set(key, value),
+  }
 }
 
 const setup: ChatSetup = { agent: 'codex', model: '', effort: '', mode: 'ask' }
@@ -84,7 +87,15 @@ const ended = (id: string): DomainEvent => ({
 })
 const said = (id: string, turnId: string, words: string, at: number): DomainEvent => ({
   type: 'item.completed',
-  item: { id, turnId, type: 'message', role: 'user', status: 'completed', text: words, createdAt: at },
+  item: {
+    id,
+    turnId,
+    type: 'message',
+    role: 'user',
+    status: 'completed',
+    text: words,
+    createdAt: at,
+  },
 })
 const wrote = (id: string, turnId: string, words: string): DomainEvent => ({
   type: 'item.completed',
@@ -190,7 +201,9 @@ describe('waiting messages', () => {
     await wait()
     service.handle({ type: 'chat.open', chat: 'th-1' })
     await wait()
-    expect(of('chat.queue')).toEqual([{ type: 'chat.queue', chat: 'th-1', items: ['q1', 'q2'], steer: true }])
+    expect(of('chat.queue')).toEqual([
+      { type: 'chat.queue', chat: 'th-1', items: ['q1', 'q2'], steer: true },
+    ])
     // Sent from another window: shown waiting, in the server's order.
     transport.emit('thread.queue', {
       threadId: 'th-1',
@@ -302,7 +315,13 @@ describe('waiting messages', () => {
     await wait()
     service.handle({ type: 'chat.open', chat: 'th-1' })
     await wait()
-    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'now' }], setup, steer: true })
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-1',
+      parts: [{ text: 'now' }],
+      setup,
+      steer: true,
+    })
     await wait()
     const [sent] = asked('thread.sendTurn') as { clientSubmissionId: string }[]
     expect(asked('thread.steerQueuedTurn')).toEqual([
@@ -310,7 +329,13 @@ describe('waiting messages', () => {
     ])
     // Where it can't, it waits its turn, as the classic client's does.
     canSteer = false
-    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'later' }], setup, steer: true })
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-1',
+      parts: [{ text: 'later' }],
+      setup,
+      steer: true,
+    })
     await wait()
     expect(asked('thread.sendTurn')).toHaveLength(2)
     expect(asked('thread.steerQueuedTurn')).toHaveLength(1)
@@ -384,7 +409,9 @@ describe('matchCheckpoints', () => {
 
   it('guesses nothing where it can’t be sure', () => {
     // Not sent through TasteCode: its time isn't when it was sent.
-    expect(matchCheckpoints([user('imported', 'Hi', 100), turn('turn:t1')], [point(1, 'Hi', 101)])).toEqual([])
+    expect(
+      matchCheckpoints([user('imported', 'Hi', 100), turn('turn:t1')], [point(1, 'Hi', 101)]),
+    ).toEqual([])
     // Two points of one name and one message of it (an earlier turn not read yet).
     expect(
       matchCheckpoints(
@@ -398,9 +425,9 @@ describe('matchCheckpoints', () => {
 
   it('finds a name an older server cut without its ellipsis', () => {
     const long = 'y'.repeat(80)
-    expect(
-      matchCheckpoints([user('local:a', long, 100)], [point(1, 'y'.repeat(60), 101)]),
-    ).toEqual([{ id: 1, item: 'local:a', label: 'y'.repeat(60) }])
+    expect(matchCheckpoints([user('local:a', long, 100)], [point(1, 'y'.repeat(60), 101)])).toEqual(
+      [{ id: 1, item: 'local:a', label: 'y'.repeat(60) }],
+    )
   })
 })
 
@@ -451,7 +478,11 @@ describe('going back', () => {
     await wait()
     service.handle({ type: 'chat.checkpoints', chat: 'th-1' })
     await wait()
-    expect(of('chat.checkpoints')[0]).toEqual({ type: 'chat.checkpoints', chat: 'th-1', checkpoints: [] })
+    expect(of('chat.checkpoints')[0]).toEqual({
+      type: 'chat.checkpoints',
+      chat: 'th-1',
+      checkpoints: [],
+    })
   })
 
   it('says what changed since a point, or why it couldn’t', async () => {
@@ -498,7 +529,9 @@ describe('going back', () => {
     await wait()
     expect(asked('thread.restore')).toEqual([{ threadId: 'th-1', checkpointId: 7 }])
     expect(items()).toEqual([])
-    expect(of('chat.restored')).toEqual([{ type: 'chat.restored', id: 'r1', ok: true, undo: 'undo-token' }])
+    expect(of('chat.restored')).toEqual([
+      { type: 'chat.restored', id: 'r1', ok: true, undo: 'undo-token' },
+    ])
     // What's there now is told before the answer, so Restore's controls fit the chat.
     expect(of('chat.checkpoints').at(-1)?.checkpoints).toEqual([])
     service.handle({ type: 'chat.undoRestore', id: 'r2', chat: 'th-1', undo: 'undo-token' })
