@@ -1,7 +1,8 @@
 /**
- * The host process: owns terminals and the agents' accounts (agents/) now, and agent
- * sessions later. Runs as an Electron utility process and talks to each window over its
- * own MessagePort.
+ * The host process: owns terminals, files, git, GitHub, MCP servers, skills and the iOS
+ * simulator for the interface. Runs as an Electron utility process and talks to each window
+ * over its own MessagePort. In TasteCode chats and agent accounts belong to the server, so
+ * the designer's chat and agents services are not part of this host.
  */
 import type { MessagePortMain } from 'electron'
 import { spawn, type IPty } from 'node-pty'
@@ -12,8 +13,6 @@ import { homedir } from 'node:os'
 import { delimiter, join, sep } from 'node:path'
 import { promisify } from 'node:util'
 import type { ClientMessage, HostMessage } from '@yolren/contracts'
-import { agentsService } from './agents'
-import { chatService } from './chat'
 import {
   copyEntry,
   createEntry,
@@ -46,10 +45,14 @@ import {
   switchGitHub,
 } from './github'
 import { cloneProject, createProject, projectsHome } from './projects'
+import { claudeSeat } from './seat'
+import { openInBrowser } from './tools'
+import { killTree } from '@harness/proc/kill'
 
 enableCompileCache()
 
 const isWindows = process.platform === 'win32'
+const isMac = process.platform === 'darwin'
 
 /**
  * The terminal's shell. macOS and Linux: yours ($SHELL). Windows has no such setting: it's
@@ -119,25 +122,56 @@ const isFolder = (path: string) => {
   }
 }
 
-/** The agents' accounts and limits: one for the whole host, watched by every window. */
-const agents = agentsService()
-/** The chats, and the agents that run them: one for the whole host, so a chat goes on
-    while its window reloads, and every window sees the same chats. */
-const chats = chatService(agents)
-// Going (the app quitting): what's waiting to be written is written first.
-for (const signal of ['SIGTERM', 'SIGINT'] as const)
-  process.once(signal, () => {
-    chats.save()
-    process.exit(0)
+/**
+ * Ends a terminal. On Windows with its whole process tree: ConPTY ends the processes on its
+ * console, but not what they started detached (a dev server, a browser).
+ */
+function endTerminal(term: IPty): Promise<void> {
+  const kill = () => {
+    try {
+      term.kill()
+    } catch {
+      // Already gone.
+    }
+    return true
+  }
+  if (!isWindows) {
+    kill()
+    return Promise.resolve()
+  }
+  // taskkill walks the tree from the shell, so the shell stays until it has; the pty is
+  // closed only if that fails.
+  const target = { pid: term.pid, exitCode: null as number | null, signalCode: null, kill }
+  term.onExit(({ exitCode }) => {
+    target.exitCode = exitCode
   })
-process.once('exit', () => chats.save())
+  return killTree(target).catch(() => {
+    kill()
+  })
+}
+
+/** Each window's clean-up, run when its port closes or the app quits. */
+const sessions = new Set<() => Promise<unknown>>()
+/** How long quitting waits for terminal trees to end (main gives the host 2 s). */
+const SHUTDOWN_MS = 1_500
+
+/** The app is quitting: every window's terminals and helpers end, then the host. */
+function shutdown(): void {
+  const ended = Promise.all([...sessions].map((close) => close()))
+  const late = new Promise((done) => setTimeout(done, SHUTDOWN_MS))
+  void Promise.race([ended, late]).finally(() => process.exit(0))
+}
+
+// One bad message must not take every terminal down: log it and keep serving.
+process.on('uncaughtException', (error) => {
+  console.error('[host] uncaught', error)
+})
+process.on('unhandledRejection', (error) => {
+  console.error('[host] unhandled rejection', error)
+})
 
 function serve(port: MessagePortMain): void {
   const terminals = new Map<string, IPty>()
-  // Stops this window hearing about the agents, once it has asked to.
-  let unwatchAgents: (() => void) | null = null
-  // And about the chats.
-  let unwatchChats: (() => void) | null = null
   const pending = new Map<string, string>()
   let timer: NodeJS.Timeout | null = null
   // The simulator whose screen is being streamed to this window, if any.
@@ -161,7 +195,14 @@ function serve(port: MessagePortMain): void {
   }
 
   port.on('message', ({ data }) => {
-    const message = data as ClientMessage
+    try {
+      handle(data as ClientMessage)
+    } catch (error) {
+      console.error('[host] message failed', error)
+    }
+  })
+
+  const handle = (message: ClientMessage) => {
     switch (message.type) {
       case 'pty.open': {
         const { id } = message
@@ -169,8 +210,9 @@ function serve(port: MessagePortMain): void {
           name: 'xterm-256color',
           cols: message.cols,
           rows: message.rows,
-          cwd: message.cwd ?? homedir(),
-          env: { ...process.env, TERM_PROGRAM: 'Yolren' },
+          // A folder that was moved or deleted: the terminal opens at home instead.
+          cwd: message.cwd && isFolder(message.cwd) ? message.cwd : homedir(),
+          env: { ...process.env, TERM_PROGRAM: 'TasteCode' },
         })
         terminals.set(id, term)
         term.onData((chunk) => {
@@ -190,9 +232,11 @@ function serve(port: MessagePortMain): void {
       case 'pty.resize':
         terminals.get(message.id)?.resize(message.cols, message.rows)
         break
-      case 'pty.close':
-        terminals.get(message.id)?.kill()
+      case 'pty.close': {
+        const term = terminals.get(message.id)
+        if (term) void endTerminal(term)
         break
+      }
       case 'git.read': {
         const { id, path } = message
         void readGit(path).then((git) =>
@@ -270,7 +314,7 @@ function serve(port: MessagePortMain): void {
         break
       }
       case 'sim.open':
-        openSimulator(message.udid)
+        if (isMac) openSimulator(message.udid)
         break
       case 'sim.do': {
         const { id, udid, name, action } = message
@@ -287,43 +331,19 @@ function serve(port: MessagePortMain): void {
         break
       }
       case 'sim.input':
+        if (!isMac) break
         simulatorTouched(message.udid)
         inputs.send(message.udid, message.input)
         break
-      case 'agents.watch':
-        unwatchAgents ??= agents.watch(send)
-        break
-      case 'agents.refresh':
-      case 'agents.add':
-      case 'agents.remove':
-      case 'agents.use':
-      case 'agents.signIn':
-      case 'agents.cancelSignIn':
-      case 'agents.signOut':
-        agents.handle(message)
-        break
-      case 'chat.watch':
-        unwatchChats ??= chats.watch(send)
-        break
-      case 'chat.open':
-      case 'chat.send':
-      case 'chat.fork':
-      case 'chat.commands':
-      case 'chat.search':
-      case 'chat.stop':
-      case 'chat.answer':
-      case 'chat.setup':
-      case 'chat.dismiss':
-      case 'chat.rename':
-      case 'chat.read':
-      case 'chat.delete':
+      // Chats and agent accounts are the TasteCode server's; the interface reaches them
+      // through its engine, never through this host.
       case 'link.open':
-        chats.handle(message, send)
+        openInBrowser(message.url)
         break
       case 'mcp.list': {
         const { cwd } = message
         if (typeof cwd !== 'string' || (cwd && !isFolder(cwd))) break
-        void agents.seat('claude').then(async (seat) => {
+        void claudeSeat().then(async (seat) => {
           if ('problem' in seat)
             return send({ type: 'mcp.list', cwd, servers: [], error: seat.problem })
           try {
@@ -344,7 +364,7 @@ function serve(port: MessagePortMain): void {
         const { id, cwd, name, scope } = message
         if (typeof cwd !== 'string' || (cwd && !isFolder(cwd))) break
         if (scope !== 'user' && scope !== 'project' && scope !== 'local') break
-        void agents.seat('claude').then(async (seat) => {
+        void claudeSeat().then(async (seat) => {
           if ('problem' in seat)
             return send({ type: 'mcp.done', id, ok: false, error: seat.problem })
           const error =
@@ -365,7 +385,7 @@ function serve(port: MessagePortMain): void {
       case 'skills.list': {
         const { cwd } = message
         if (typeof cwd !== 'string' || (cwd && !isFolder(cwd))) break
-        void agents.seat('claude').then(async (seat) => {
+        void claudeSeat().then(async (seat) => {
           const skills = await listSkills('problem' in seat ? null : seat, cwd)
           send({ type: 'skills.list', cwd, skills })
         })
@@ -374,7 +394,7 @@ function serve(port: MessagePortMain): void {
       case 'skills.create': {
         const { id, cwd, where, name, description } = message
         if (typeof cwd !== 'string' || (cwd && !isFolder(cwd))) break
-        void agents.seat('claude').then(async (seat) => {
+        void claudeSeat().then(async (seat) => {
           const made = await createSkill(
             'problem' in seat ? null : seat,
             cwd,
@@ -449,7 +469,7 @@ function serve(port: MessagePortMain): void {
         unwatch?.()
         unwatch = null
         const { udid } = message
-        if (udid) {
+        if (udid && isMac) {
           unwatch = watchSimulator(udid, (data) =>
             send({ type: 'sim.frame', udid, data, mime: 'image/jpeg' }),
           )
@@ -457,27 +477,30 @@ function serve(port: MessagePortMain): void {
         break
       }
     }
-  })
+  }
 
-  // The window closed or reloaded: its terminals go with it.
-  port.on('close', () => {
+  // The window closed or reloaded, or the app quits: its terminals go with it.
+  const close = () => {
+    sessions.delete(close)
     if (timer) clearTimeout(timer)
     unwatch?.()
-    unwatchAgents?.()
-    unwatchChats?.()
     inputs.close()
     for (const udid of recording) stopRecording(udid)
     stopSignIn?.()
-    for (const term of terminals.values()) term.kill()
+    const ending = [...terminals.values()].map(endTerminal)
     terminals.clear()
     pending.clear()
-  })
+    return Promise.all(ending)
+  }
+  sessions.add(close)
+  port.on('close', () => void close())
 
   port.start()
   send({ type: 'ready', platform: process.platform, shell })
 }
 
-process.parentPort.on('message', ({ ports }) => {
+process.parentPort.on('message', ({ data, ports }) => {
+  if ((data as { type?: unknown } | null)?.type === 'shutdown') return shutdown()
   const [port] = ports
   if (port) serve(port)
 })

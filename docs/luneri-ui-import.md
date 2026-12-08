@@ -11,7 +11,6 @@ originals as possible so his later pushes apply as a diff.
 | --------------------------------- | --------------------------------- | --------------------------------- |
 | `apps/web/**`                     | `apps/ui/**`                      | `@harness/ui` (was `@yolren/web`) |
 | `packages/contracts/**`           | `packages/host-contracts/**`      | `@yolren/contracts` (unchanged)   |
-| `packages/mac-glass/**`           | `packages/mac-glass/**`           | `@yolren/mac-glass` (unchanged)   |
 | `apps/desktop/src/host/**`        | `apps/desktop/src/host/**`        | part of `@harness/desktop`        |
 | `apps/desktop/native/sim-input.m` | `apps/desktop/native/sim-input.m` | part of `@harness/desktop`        |
 | `CLAUDE.md` (his UI rulebook)     | `apps/ui/DESIGN.md`               |                                   |
@@ -24,7 +23,6 @@ originals as possible so his later pushes apply as a diff.
 | `apps/ui/package.json`                  | name `@harness/ui`, version `0.0.0`, `test` script, `vitest` dev dependency | workspace naming and dev's test runner                                           |
 | `apps/ui/tsconfig.json`                 | `extends` points at `../../tsconfig.luneri.json`                            | dev's root `tsconfig.base.json` is NodeNext + composite and would break his code |
 | `packages/host-contracts/tsconfig.json` | same `extends` change                                                       | same reason                                                                      |
-| `packages/mac-glass/package.json`       | `"os": ["darwin"]`                                                          | marks the addon macOS-only                                                       |
 
 New files next to his: `apps/ui/CLAUDE.md`, `apps/desktop/tsconfig.host.json` (type-checks
 `src/host` with his options; `@harness/desktop`'s `typecheck` runs it after `tsc -b`, and
@@ -45,6 +43,9 @@ The engine lives in `apps/ui/src/engine/` (ours). These files of his changed for
 
 ## Not imported
 
+`packages/mac-glass` (his macOS Liquid Glass addon) is not imported: his own switches leave it
+off, and on Windows `@electron/rebuild` failed compiling it against AppKit.
+
 His root `package.json`, `README.md`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`,
 `.prettierrc.json`, `.prettierignore`, `.oxlintrc.json`, `.npmrc`, `.gitignore`,
 `.gitattributes`, `tools/dev.js`, `apps/desktop/src/main`, `apps/desktop/src/preload`,
@@ -62,7 +63,6 @@ Fetch his branch, then from the repository root, with `<old>` the last imported 
 git fetch origin luneri-dev
 git diff <old> <new> --relative=apps/web/ | git apply -3 --directory=apps/ui/
 git diff <old> <new> --relative=packages/contracts/ | git apply -3 --directory=packages/host-contracts/
-git diff <old> <new> --relative=packages/mac-glass/ | git apply -3 --directory=packages/mac-glass/
 git diff <old> <new> --relative=apps/desktop/src/host/ | git apply -3 --directory=apps/desktop/src/host/
 git diff <old> <new> --relative=apps/desktop/native/ | git apply -3 --directory=apps/desktop/native/
 git show <new>:CLAUDE.md > apps/ui/DESIGN.md

@@ -5,6 +5,8 @@ import type { UpdateWindowState } from './update-window.js'
 import { isBrowserShortcutMessage, type BrowserShortcutAction } from './browser-shortcuts.js'
 import { clipboardText } from './clipboard-text.js'
 import { isNativeMenuActionMessage, type NativeMenuActionSource } from './menu-contract.js'
+import { isLuneriArgument } from './interface-mode.js'
+import { exposeLuneriBridge } from './luneri-bridge.js'
 import { editionFromArguments } from './owned-server-env.js'
 import {
   droppedFilePath,
@@ -182,6 +184,10 @@ const api = {
 }
 
 contextBridge.exposeInMainWorld('harness', api)
+
+// The designer's interface also gets its own bridge, `window.yolren`. Main passes the
+// argument only to that interface's windows; the classic renderer never sees it.
+if (isLuneriArgument(process.argv)) exposeLuneriBridge()
 
 if (startupBenchmarkEnabled) {
   ipcRenderer.send('harness:startupPreloadReady', Date.now() - startupStartedAt)
