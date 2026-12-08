@@ -1,0 +1,12 @@
+/* ---------- Waiting messages and going back (chat/Queued.tsx, chat/Restore.tsx) ----------
+   TasteCode's queue, steer, restore and undo, in the designer's chat. Almost all of it is his
+   own parts used as they are: a waiting message's controls are his message controls
+   (.yl-msg__acts, .yl-act); Restore's card is his files card (.yl-files) with his tray
+   buttons; the line after a restore is his turn line (.yl-turn). What's here is only what
+   those parts don't say: a chevron turned up, the card's few lines of words, the button
+   whose running mark takes its verb's place, and the error colour. */
+
+/* Move up: his chevron, turned. */
+.f-chatflow-up {
+  rotate: 180deg;
+}

@@ -238,6 +238,9 @@ export function Composer({
   const commands = slash ? matching(commandsFor(theirs, !!chat), slash.typed) : []
   const slashOpen = slash !== null && slashShut !== slash.typed
   const form = useRef<HTMLFormElement>(null)
+  // TasteCode's: Ctrl Enter (⌘Enter on a Mac) while the agent works hands the message to it
+  // now instead of after its turn (chat/Queued.tsx).
+  const steering = useRef(false)
   const field = useRef<HTMLDivElement>(null)
   const plus = useRef<HTMLButtonElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -457,6 +460,8 @@ export function Composer({
 
   const send = (e: FormEvent) => {
     e.preventDefault()
+    const steer = steering.current && working
+    steering.current = false
     // One of Yolren's own commands: done here, and the box cleared.
     const words = parts.every((part) => !('attachment' in part))
       ? parts.map((part) => ('text' in part ? part.text : '')).join('')
@@ -490,6 +495,9 @@ export function Composer({
           ...(questions ? {} : { questions: false }),
         },
         chat ? undefined : folder,
+        undefined,
+        undefined,
+        steer,
       )
       if (chat) return
       if (from) sentFrom = { rect: from, at: performance.now() }
@@ -643,6 +651,7 @@ export function Composer({
               }
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()
+                steering.current = /Mac/.test(navigator.userAgent) ? e.metaKey : e.ctrlKey
                 e.currentTarget.closest('form')?.requestSubmit()
                 return
               }

@@ -448,7 +448,7 @@ function StepFold({ open, children }: { open: boolean; children: ReactNode }) {
 
 /** A small icon button with a hint. `hints`: the hints are there (only while the pointer
     is near: a hint is a popover, and a long chat would hold hundreds of them). */
-function Act({
+export function Act({
   label,
   hints,
   onClick,
@@ -798,6 +798,7 @@ export function UserMessage({
   canFork,
   onEdit,
   onFork,
+  waits,
 }: {
   item: Of<'user'>
   canEdit: boolean
@@ -805,6 +806,8 @@ export function UserMessage({
   /** Sends `text` in this message's place. */
   onEdit: (text: string) => void
   onFork: () => void
+  /** A message that waits: its controls and what its note says (TasteCode's: chat/Queued.tsx). */
+  waits?: { acts: (hints: boolean) => ReactNode; note: string }
 }) {
   const [editing, setEditing] = useState(false)
   // Back from editing, the bubble is simply there again: it doesn't rise in a second time;
@@ -895,6 +898,7 @@ export function UserMessage({
             )}
           </div>
         )}
+        {item.queued && waits?.acts(near)}
         <div className="yl-msg__bubble" ref={bubble}>
           {item.parts.map((part, i) =>
             'text' in part ? (
@@ -913,7 +917,9 @@ export function UserMessage({
           )}
         </div>
       </div>
-      {item.queued && <span className="yl-msg__note">Goes when this turn ends</span>}
+      {item.queued && (
+        <span className="yl-msg__note">{waits?.note ?? 'Goes when this turn ends'}</span>
+      )}
     </div>
   )
 }

@@ -383,6 +383,8 @@ export function sendMessage(
   edit?: string,
   /** A new chat's kind: a side chat, or the editor's agent. */
   kind?: ChatKind,
+  /** Sent while a turn runs: to the agent now (TasteCode's, chat/Queued.tsx). */
+  steer?: boolean,
 ): string {
   const id = chat ?? crypto.randomUUID()
   const quiet = kind ?? state.chats.find((one) => one.id === chat)?.kind
@@ -438,6 +440,7 @@ export function sendMessage(
     ...(cwd === undefined ? {} : { cwd }),
     ...(chat && edit ? { edit } : {}),
     ...(!chat && kind ? { kind } : {}),
+    ...(chat && steer ? { steer: true } : {}),
   })
   if (!state.open[id]?.loaded) {
     set({ open: { ...state.open, [id]: BLANK } })
