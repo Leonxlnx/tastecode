@@ -186,7 +186,6 @@ describe('DemoTransport', () => {
     await call(transport.request('usage.history', { range: '30d' }))
     await call(transport.request('backgroundModel.settings', {}))
     await call(transport.request('accounts.list', {}))
-    await call(transport.request('workspace.listDirectory', { projectPath: projects[0]!.path }))
     // A method the sandbox does not model answers when its reply is empty.
     await expect(
       call(transport.request('thread.close', { threadId: projects[0]!.sessions[0]!.id })),

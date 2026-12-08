@@ -101,8 +101,6 @@ type DemoProjectState = {
   files: DemoFile[]
 }
 
-type FileEntry = ResultOf<'workspace.listDirectory'>['entries'][number]
-
 type Step = { delay: number; run: () => void }
 type Run = {
   turnId: string
@@ -619,35 +617,6 @@ export class DemoServer {
     return { lifecycle }
   }
 
-  #listFiles(project: DemoProjectState, directory: string): ResultOf<'workspace.listDirectory'> {
-    const folder = directory.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
-    const prefix = folder ? `${folder}/` : ''
-    const entries = new Map<string, FileEntry>()
-    for (const file of project.files) {
-      if (!file.path.startsWith(prefix)) continue
-      const [name, ...rest] = file.path.slice(prefix.length).split('/')
-      if (!name || entries.has(name)) continue
-      entries.set(name, this.#entry(`${prefix}${name}`, rest.length > 0 ? undefined : file))
-    }
-    return {
-      path: folder,
-      entries: [...entries.values()].sort((a, b) =>
-        a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'directory' ? -1 : 1,
-      ),
-    }
-  }
-
-  #entry(path: string, file: DemoFile | undefined): FileEntry {
-    return {
-      name: path.split('/').at(-1) ?? path,
-      path,
-      kind: file ? 'file' : 'directory',
-      size: file ? file.content.length : 0,
-      modifiedAt: this.#now() - DAY,
-      restricted: false,
-    }
-  }
-
   #search(params: ParamsOf<'search.sessions'>): ResultOf<'search.sessions'> {
     const needle = params.query.trim().toLowerCase()
     const results: SessionSearchResult[] = []
@@ -1038,39 +1007,6 @@ export class DemoServer {
         version: 'sandbox',
         files: [],
       }),
-      'workspace.listDirectory': (params) =>
-        this.#listFiles(this.#projectFor(params), params.directory ?? ''),
-      'workspace.searchFiles': (params) => {
-        const needle = params.query.toLowerCase()
-        const project = this.#projectFor(params)
-        const paths = new Set<string>()
-        for (const file of project.files) {
-          const parts = file.path.split('/')
-          parts.forEach((_, index) => paths.add(parts.slice(0, index + 1).join('/')))
-        }
-        const entries = [...paths]
-          .filter((path) => path.toLowerCase().includes(needle))
-          .map((path) =>
-            this.#entry(
-              path,
-              project.files.find((file) => file.path === path),
-            ),
-          )
-        return { entries: entries.slice(0, params.limit ?? 200), truncated: false }
-      },
-      'workspace.readFile': (params) => {
-        const path = params.path.replace(/\\/g, '/')
-        const file = this.#projectFor(params).files.find((entry) => entry.path === path)
-        if (!file) throw new Error('That file is not part of the design sandbox.')
-        return {
-          name: path.split('/').at(-1) ?? path,
-          path,
-          size: file.content.length,
-          binary: false,
-          truncated: false,
-          content: file.content,
-        }
-      },
       'pullRequests.list': () => ({
         account: {
           available: false,
