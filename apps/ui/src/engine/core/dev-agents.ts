@@ -30,3 +30,6 @@ export {
   type InstallState,
 } from '../../../../web/src/provider-install.js'
 export { ProviderIcon } from '../../../../web/src/ui/ProviderIcon.js'
+/** For tests only: the classic client's fake transport, which checks every answer and push it
+    is given against the server's protocol. Unused in the page, so it's left out of the build. */
+export { TestTransport } from '../../../../web/src/test-transport.js'

@@ -1,0 +1,239 @@
+import type { Agent, HostMessage } from '@yolren/contracts'
+import { describe, expect, it } from 'vitest'
+import { createConnection } from '../core/connection'
+import { createRosterStore } from '../core/roster'
+import { createAgentsService } from './service'
+import { testServer } from './test-server'
+
+const settle = async () => {
+  for (let round = 0; round < 6; round += 1) await new Promise((done) => setTimeout(done, 0))
+}
+
+function start(change?: (state: ReturnType<typeof testServer>['state']) => void) {
+  const server = testServer()
+  change?.(server.state)
+  const connection = createConnection(server.transport)
+  const roster = createRosterStore(connection)
+  const heard: HostMessage[] = []
+  const service = createAgentsService({ connection, roster, emit: (one) => heard.push(one) })
+  /** The agents as the window last heard them. */
+  const agents = (): Agent[] => {
+    const last = heard.filter((one) => one.type === 'agents.state').at(-1)
+    return last?.type === 'agents.state' ? last.agents : []
+  }
+  const agent = (id: string) => agents().find((one) => one.id === id)
+  return { ...server, service, heard, agents, agent }
+}
+
+const asked = (transport: ReturnType<typeof testServer>['transport'], method: string) =>
+  transport.requests.filter((request) => request.method === method).map((one) => one.params)
+
+describe('agents service', () => {
+  it('says nothing until the window watches', async () => {
+    const { heard, service, agents } = start()
+    await settle()
+    expect(heard).toEqual([])
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    expect(agents().map((one) => one.id)).toEqual([
+      'claude-code',
+      'codex',
+      'cursor',
+      'pi',
+      'api:c1',
+    ])
+  })
+
+  it("shows each agent's accounts, sign-in, models, modes and what it can do", async () => {
+    const { service, agent } = start()
+    service.handle({ type: 'agents.watch' })
+    await settle()
+
+    const codex = agent('codex')!
+    expect(codex).toMatchObject({
+      name: 'Codex',
+      installed: true,
+      version: '0.80.0',
+      active: 'default',
+      logo: 'openai',
+      login: 'browser',
+      modes: ['ask', 'auto', 'review', 'full'],
+      can: { accounts: true, images: true, questions: false, stop: true },
+    })
+    expect(codex.accounts.map((one) => [one.id, one.builtIn, one.signedIn])).toEqual([
+      ['default', true, true],
+      ['acc-2', false, false],
+    ])
+    expect(codex.accounts[0]).toMatchObject({
+      email: 'me@example.com',
+      plan: 'pro',
+      standing: 'ready',
+      limits: [{ id: 'five_hour', label: '5-hour limit', percent: 40, kind: 'session' }],
+    })
+    // A deprecated model is left out while there are others; levels are the model's own.
+    expect(codex.models).toEqual([
+      {
+        id: 'gpt-a',
+        name: 'gpt-a',
+        default: true,
+        efforts: ['low', 'medium', 'high', 'xhigh'],
+        effort: 'medium',
+      },
+    ])
+
+    expect(agent('claude-code')).toMatchObject({
+      install: { command: 'npm install -g example-claude', url: 'https://example.com/claude' },
+      accounts: [{ id: 'default', signedIn: false, standing: 'off', limits: [] }],
+    })
+
+    // Not installed, approvals not declared, no stop, signs in with its own CLI.
+    expect(agent('cursor')).toMatchObject({
+      installed: false,
+      login: 'cli',
+      modes: ['auto', 'full'],
+      can: { accounts: false, images: false, stop: false },
+      install: { url: 'https://example.com/cursor' },
+    })
+    // Asking first is declared unsupported; its chats need a harness, so no models.
+    expect(agent('pi')).toMatchObject({ modes: ['auto', 'full'], models: [] })
+
+    // An API connection is billed by use and has no plan limits to read.
+    const api = agent('api:c1')!
+    expect(api).toMatchObject({ name: 'My OpenRouter', logo: 'openrouter' })
+    expect(api.can?.limits).toBe(false)
+    expect(api.accounts).toMatchObject([{ id: 'default', signedIn: true, metered: true }])
+    expect(api.login).toBeUndefined()
+  })
+
+  it('says a provider that reports no limits has none to show', async () => {
+    const { service, agent } = start((state) => {
+      state.signedIn.add('claude-code@default')
+    })
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    // Claude Code's usage.summary answered "unsupported" in this server.
+    expect(agent('claude-code')?.can?.limits).toBe(false)
+    expect(agent('claude-code')?.accounts[0]?.limits).toEqual([])
+    expect(agent('codex')?.can?.limits).toBeUndefined()
+  })
+
+  it('chooses, adds and removes accounts on the server', async () => {
+    const { service, transport, agent } = start()
+    service.handle({ type: 'agents.watch' })
+    await settle()
+
+    service.handle({ type: 'agents.use', agent: 'codex', account: 'acc-2' })
+    await settle()
+    expect(asked(transport, 'accounts.setActive')).toEqual([
+      { provider: 'codex', accountId: 'acc-2' },
+    ])
+    expect(agent('codex')?.active).toBe('acc-2')
+
+    // The account every provider has is never removed.
+    service.handle({ type: 'agents.remove', agent: 'codex', account: 'default' })
+    service.handle({ type: 'agents.remove', agent: 'codex', account: 'acc-2' })
+    await settle()
+    expect(asked(transport, 'accounts.remove')).toEqual([{ provider: 'codex', accountId: 'acc-2' }])
+
+    // Only where the provider has further accounts.
+    service.handle({ type: 'agents.add', agent: 'cursor' })
+    service.handle({ type: 'agents.add', agent: 'claude-code' })
+    await settle()
+    expect(asked(transport, 'accounts.create')).toEqual([
+      { provider: 'claude-code', label: 'Account 2', home: { kind: 'managed' } },
+    ])
+    // The new account goes straight to its sign-in.
+    expect(asked(transport, 'auth.startLogin')).toEqual([
+      { provider: 'claude-code', accountId: 'acc-3' },
+    ])
+  })
+
+  it('signs in through the browser and hears when it is done', async () => {
+    const { service, transport, agent, state } = start()
+    service.handle({ type: 'agents.watch' })
+    await settle()
+
+    service.handle({ type: 'agents.signIn', agent: 'claude-code', account: 'default' })
+    await settle()
+    expect(asked(transport, 'auth.startLogin')).toEqual([{ provider: 'claude-code' }])
+    expect(agent('claude-code')?.accounts[0]?.signingIn).toBe('browser')
+
+    state.signedIn.add('claude-code@default')
+    transport.emit('auth.event', {
+      provider: 'claude-code',
+      loginId: 'login-1',
+      success: true,
+      error: null,
+    })
+    await settle()
+    expect(agent('claude-code')?.accounts[0]).toMatchObject({ signedIn: true })
+    expect(agent('claude-code')?.accounts[0]?.signingIn).toBeUndefined()
+  })
+
+  it('cancels a sign-in and keeps a failed one’s reason', async () => {
+    const { service, transport, agent } = start()
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    service.handle({ type: 'agents.signIn', agent: 'claude', account: 'default' })
+    await settle()
+    service.handle({ type: 'agents.cancelSignIn', agent: 'claude-code', account: 'default' })
+    await settle()
+    expect(asked(transport, 'auth.cancelLogin')).toEqual([
+      { provider: 'claude-code', loginId: 'login-1' },
+    ])
+    expect(agent('claude-code')?.accounts[0]?.signingIn).toBeUndefined()
+
+    transport.emit('auth.event', {
+      provider: 'claude-code',
+      loginId: 'login-2',
+      success: false,
+      error: 'The browser window was closed',
+    })
+    await settle()
+    expect(agent('claude-code')?.accounts[0]?.problem).toBe('The browser window was closed')
+  })
+
+  it('reads limits again when asked, and takes pushed ones as they come', async () => {
+    const { service, transport, agent } = start()
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    const before = asked(transport, 'usage.summary').length
+    service.handle({ type: 'agents.refresh', now: true })
+    await settle()
+    expect(asked(transport, 'usage.summary').slice(before)).toContainEqual({
+      provider: 'codex',
+      intent: 'refresh',
+    })
+
+    transport.emit('usage.limits', {
+      source: {
+        provider: 'codex',
+        status: 'ready',
+        limits: [
+          {
+            id: 'five_hour',
+            label: '5-hour limit',
+            usedPercent: 100,
+            windowMinutes: 300,
+            resetsAt: Date.now() + 60_000,
+          },
+        ],
+      },
+    })
+    await settle()
+    expect(agent('codex')?.accounts[0]).toMatchObject({
+      standing: 'held',
+      limits: [{ percent: 100, kind: 'session' }],
+    })
+  })
+
+  it('asks a source again on focus only after a quiet minute', async () => {
+    const { service, transport } = start()
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    const before = asked(transport, 'auth.status').length
+    service.handle({ type: 'agents.refresh' })
+    await settle()
+    expect(asked(transport, 'auth.status').length).toBe(before)
+  })
+})
