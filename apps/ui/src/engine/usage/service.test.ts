@@ -2,7 +2,7 @@ import type { HostMessage, UsageState } from '@yolren/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 // The classic client's fake transport: it checks every answer and push against the real
 // protocol, so what these tests feed the engine is what the server could send.
-import { TestTransport, type TestRequestResolver } from '../../../../web/src/test-transport.js'
+import { TestTransport, type TestRequestResolver } from '../lib/test-transport.js'
 import { createConnection } from '../core/connection'
 import type { UsageHistoryResult, UsageHistoryTotals } from '../core/dev-usage'
 import type { RosterStore } from '../core/types'
