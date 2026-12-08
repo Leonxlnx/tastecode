@@ -180,8 +180,11 @@ function DeviceRow({
         <span className="f-browser-device__text">
           <span className="f-browser-device__name">{device.name}</span>
           <span className="f-browser-device__meta">
-            {systemOf(device)}
-            {device.physical ? ' · On a cable' : ''} · {state}
+            <span>
+              {[systemOf(device), device.physical ? 'On a cable' : '', state]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
             {device.agent && <span className="f-browser-device__agent">Opened by the agent</span>}
           </span>
         </span>
