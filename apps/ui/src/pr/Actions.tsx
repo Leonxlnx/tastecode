@@ -289,7 +289,8 @@ export function PrActions({
               <span className="yl-prd__what">{line.title}</span>
               <span className="yl-prd__about">{line.about}</span>
             </span>
-            {line.methods && state.methods.length > 1 && (
+            {/* While the question is asked, its buttons stand in for these. */}
+            {!ask && line.methods && state.methods.length > 1 && (
               <button
                 ref={chip}
                 className="yl-chip yl-hov"
@@ -308,15 +309,17 @@ export function PrActions({
               </button>
             )}
             {line.act?.kind === 'merge' ? (
-              <button
-                className="yl-np__btn f-git-pr-go"
-                data-ink=""
-                disabled={busy}
-                aria-expanded={ask !== null}
-                onClick={() => setAsk(ask ? null : 'ask')}
-              >
-                Merge
-              </button>
+              !ask && (
+                <button
+                  className="yl-np__btn f-git-pr-go"
+                  data-ink=""
+                  disabled={busy}
+                  aria-expanded={ask !== null}
+                  onClick={() => setAsk('ask')}
+                >
+                  Merge
+                </button>
+              )
             ) : line.act?.kind === 'do' ? (
               <button
                 className={`yl-np__btn f-git-pr-go${line.act.ink ? '' : ' f-git-pr-quiet yl-hov'}`}
