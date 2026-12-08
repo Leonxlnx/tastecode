@@ -76,7 +76,7 @@ import {
   type NativeMenuShortcuts,
 } from './menu-contract.js'
 import { NativeMenuDispatch } from './native-menu-dispatch.js'
-import { isRendererFileUrl, rendererFileUrl } from './own-renderer.js'
+import { devServerUrl, isRendererFileUrl, rendererFileUrl } from './own-renderer.js'
 import { configurePreviewNavigation } from './preview-navigation.js'
 import { savePastedFile } from './pasted-file.js'
 import {
@@ -202,7 +202,8 @@ function sameOrigin(url: string, base: string): boolean {
     return false
   }
 }
-const devServer = process.env['HARNESS_DEV_SERVER']
+// Only `pnpm dev` (unpackaged) may point the window at another renderer; see devServerUrl.
+const devServer = devServerUrl(process.env, app.isPackaged)
 let startupWindowReady = false
 let startupServerReady = Boolean(devServer)
 let startupRendererReady = false
