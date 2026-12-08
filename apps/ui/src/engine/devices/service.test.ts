@@ -218,11 +218,12 @@ describe('the devices half of the engine', () => {
           : ON,
       { chat: null, thread: undefined },
     )
+    t.devices.handle({ type: 'devices.watch' })
+    await settle()
     t.devices.handle({ type: 'devices.start', device: PIXEL.id })
     await settle()
-    expect(t.calls()[0]).toEqual([
-      'simulator.open',
-      { threadId: NO_CHAT, deviceId: PIXEL.id, platform: 'android' },
+    expect(t.calls().filter(([method]) => method === 'simulator.open')).toEqual([
+      ['simulator.open', { threadId: NO_CHAT, deviceId: PIXEL.id, platform: 'android' }],
     ])
   })
 
