@@ -53,7 +53,6 @@ import {
   notSent,
   notStopped,
   SECRET_ANSWER,
-  SKIPPED,
   switchedTo,
 } from './words'
 
@@ -871,10 +870,10 @@ export function createChatService(deps: {
           : [text]
       shown[question.question] = question.secret ? SECRET_ANSWER : text
     }
+    // Skipped: no answers at all, which ends the wait in every agent as "none given" (Codex
+    // answers a question it can't show, or one open as its turn stops, the same way; OpenCode
+    // gives each question an empty answer; Claude Code's tool takes an empty set).
     const skipped = Object.keys(answers).length === 0
-    // A skipped question still has to be answered for the turn to go on: every question
-    // gets the one word.
-    if (skipped) for (const question of asked.questions) answers[question.id] = [SKIPPED]
     chat.mirror.settleQuestion(row, skipped ? null : shown)
     schedule(chat)
     request('thread.respondToUserInput', { threadId, requestId: asked.id, answers }).catch(

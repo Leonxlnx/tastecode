@@ -67,8 +67,6 @@ export const SECRET_ANSWER = '••••••'
 export const IMAGE_NOT_ATTACHED = '(not attached: this agent takes no images here)'
 /** A pasted file too big to send as text. The host's words. */
 export const FILE_NOT_ATTACHED = "it couldn't be attached"
-/** What a skipped question is answered with where the agent has no way to skip. New. */
-export const SKIPPED = 'Skipped'
 /** A new chat's name until it has one. The interface's own (chat/store.ts). */
 export const NEW_CHAT = 'New chat'
 /** When the server gave no reason. New. */

@@ -755,6 +755,56 @@ describe('what else the window asks', () => {
     ])
   })
 
+  it('skips a question with no answers at all, not with a word the agent would read', async () => {
+    const { service, transport, asked, of } = engine({ 'thread.respondToUserInput': () => ({}) })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: {
+        type: 'user_input.requested',
+        request: {
+          id: 'q3',
+          turnId: 't1',
+          autoResolutionMs: null,
+          createdAt: 1,
+          questions: [
+            {
+              id: 'which',
+              header: 'Way',
+              question: 'Which way?',
+              allowOther: true,
+              secret: false,
+              options: [{ label: 'A', description: 'one' }],
+            },
+            {
+              id: 'why',
+              header: 'Why',
+              question: 'Why?',
+              allowOther: true,
+              secret: false,
+              options: null,
+            },
+          ],
+        },
+      },
+      seq: 1,
+    })
+    await wait(FLUSH_MS)
+    // Skip, and an answer with nothing in it, are the same.
+    service.handle({ type: 'chat.answer', chat: 'th-1', item: 'q:q3', allow: false })
+    await wait(FLUSH_MS)
+    expect(asked('thread.respondToUserInput')).toEqual([
+      { threadId: 'th-1', requestId: 'q3', answers: {} },
+    ])
+    const shown = of('chat.events')
+      .flatMap((message) => message.events)
+      .flatMap((event) => ('item' in event && event.item.id === 'q:q3' ? [event.item] : []))
+      .at(-1)
+    expect(shown).toMatchObject({ kind: 'question', state: 'skipped' })
+  })
+
   it('answers typed words: a single choice whole, words alone, a hidden one never shown', async () => {
     const { service, transport, asked, of } = engine({ 'thread.respondToUserInput': () => ({}) })
     await wait()
