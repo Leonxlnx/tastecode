@@ -31,8 +31,10 @@ describe('roster', () => {
       'codex',
       'cursor',
       'pi',
+      'codex:wrap',
       'api:c1',
     ])
+    expect(roster.detail('codex:wrap')).toMatchObject({ kind: 'harness', mark: 'openai' })
     expect(roster.detail('api:c1')).toMatchObject({ kind: 'connection', mark: 'openrouter' })
     expect(roster.detail('codex')).toMatchObject({ kind: 'provider', mark: 'openai' })
   })
@@ -46,6 +48,7 @@ describe('roster', () => {
       'codex',
       'acp:gemini',
       'acp:copilot',
+      'codex:wrap',
       'api:c1',
     ])
     expect(roster.source('acp:gemini')).toMatchObject({
@@ -65,6 +68,7 @@ describe('roster', () => {
     expect(asked(transport, 'models.list')).toEqual([
       { provider: 'claude-code' },
       { provider: 'codex' },
+      { provider: 'codex', agent: 'wrap' },
     ])
     expect(asked(transport, 'connections.models')).toEqual([{ connectionId: 'c1' }])
     // Pi's chats all name a harness: it has no models of its own.
@@ -114,6 +118,11 @@ describe('roster', () => {
     state.roster = ['claude-code']
     transport.emit('providers.roster', { keys: ['claude-code'] })
     await settle()
-    expect(roster.sources().map((source) => source.id)).toEqual(['claude-code', 'api:c1'])
+    // A harness runs through its provider, which the server still has.
+    expect(roster.sources().map((source) => source.id)).toEqual([
+      'claude-code',
+      'codex:wrap',
+      'api:c1',
+    ])
   })
 })

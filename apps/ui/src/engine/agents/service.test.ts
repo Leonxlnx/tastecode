@@ -40,6 +40,7 @@ describe('agents service', () => {
       'codex',
       'cursor',
       'pi',
+      'codex:wrap',
       'api:c1',
     ])
   })
@@ -98,6 +99,16 @@ describe('agents service', () => {
     // Asking first is declared unsupported; its chats need a harness, so no models.
     expect(agent('pi')).toMatchObject({ modes: ['auto', 'full'], models: [] })
 
+    // A harness that lists no models runs whatever it's set up to.
+    expect(agent('codex:wrap')?.models).toEqual([
+      {
+        id: '',
+        name: 'Provider default',
+        description: 'The model this provider is configured to use',
+        default: true,
+        efforts: [],
+      },
+    ])
     // An API connection is billed by use and has no plan limits to read.
     const api = agent('api:c1')!
     expect(api).toMatchObject({ name: 'My OpenRouter', logo: 'openrouter' })

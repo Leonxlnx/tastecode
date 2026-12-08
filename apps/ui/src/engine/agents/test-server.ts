@@ -167,7 +167,17 @@ export function testServer(state = serverState()) {
           ],
         }
       case 'harnesses.list':
-        return { harnesses: [] }
+        return {
+          harnesses: [
+            {
+              id: 'wrap',
+              displayName: 'My Codex wrapper',
+              provider: 'codex',
+              command: 'wrap',
+              args: [],
+            },
+          ],
+        }
       case 'connections.list':
         return {
           connections: [

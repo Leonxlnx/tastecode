@@ -31,3 +31,10 @@ export function cantRun(
     return `${model} runs on ${agent}, which you’re not signed in to. Pick another model to send.`
   return `${model} runs on ${agent}, which can’t run here yet. Pick another model to send.`
 }
+
+/** The one choice of a custom harness that can't list its models: whatever it is set up to
+    run. Classic client's words (model-catalog.ts, automaticModel). */
+export const PROVIDER_DEFAULT = {
+  name: 'Provider default',
+  description: 'The model this provider is configured to use',
+}

@@ -9,6 +9,7 @@ import type { Capabilities, Model, ProviderId } from '../core/dev'
 import { DEFAULT_ACCOUNT, type ProviderAccount, type SourceDetail } from '../core/roster'
 import type { Source } from '../core/types'
 import { limitsOf, rowsOf, standingOf, type LimitSource } from './limits'
+import { PROVIDER_DEFAULT } from './words'
 
 /** What `auth.status` said for one account, or why it could not say. */
 export type AuthRead = { signedIn: boolean; email?: string; plan?: string } | { problem: string }
@@ -145,7 +146,13 @@ export function agentsOf(input: AgentsInput): Agent[] {
     const capabilities = source.capabilities
     const setup = detail.setup
     const usable = source.models.filter((model) => !model.deprecated)
-    const models = (usable.length ? usable : source.models).map(modelOf)
+    const own = (usable.length ? usable : source.models).map(modelOf)
+    // A custom harness that lists no models still runs whatever it's set up to (as in the
+    // classic client); an agent or provider without models has nothing to pick.
+    const models =
+      own.length === 0 && detail.kind === 'harness' && source.modelsState !== 'loading'
+        ? [{ id: '', ...PROVIDER_DEFAULT, default: true, efforts: [] }]
+        : own
     out.push({
       id: source.id,
       name: source.name,
