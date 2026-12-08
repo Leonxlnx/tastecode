@@ -70,6 +70,7 @@ import {
   isOwnRendererPermission,
 } from './media-permissions.js'
 import {
+  NATIVE_MENU_ACTIONS,
   parseNativeMenuShortcuts,
   type NativeMenuAction,
   type NativeMenuActionSource,
@@ -134,7 +135,7 @@ import {
   reportLuneriFrame,
   type LuneriNote,
 } from './luneri-ipc.js'
-import { luneriKeyFor, LUNERI_ZOOM_KEYS } from './luneri-menu.js'
+import { luneriRouteFor, LUNERI_ZOOM_KEYS, unroutedLuneriActions } from './luneri-menu.js'
 import {
   LUNERI_BACKGROUND,
   LUNERI_MIN_SIZE,
@@ -1255,6 +1256,8 @@ function installApplicationMenu(): void {
           else applyZoom(window, action)
         },
         pageOwnsKeys: luneri,
+        // Items for commands the designer's interface doesn't have are left out there.
+        ...(luneri ? { hiddenActions: new Set(unroutedLuneriActions(NATIVE_MENU_ACTIONS)) } : {}),
         onOpenDiagnostics: () => void openDiagnosticsDirectory(),
       }),
     ),
@@ -1266,9 +1269,11 @@ function sendNativeMenuAction(action: NativeMenuAction, source: NativeMenuAction
   const window = mainWindow
   if (!window || window.isDestroyed()) return
   if (luneri) {
-    // The designer's page has no menu listener: the item arrives as the key it listens for.
-    const chord = luneriKeyFor(action)
-    if (chord) window.webContents.send(LUNERI_CHANNELS.key, chord)
+    // The designer's page has no menu listener: the item arrives as the key it listens for,
+    // or, for a command it has with no key, as a page command.
+    const route = luneriRouteFor(action)
+    if (route?.key) window.webContents.send(LUNERI_CHANNELS.key, route.key)
+    else if (route?.command) window.webContents.send(LUNERI_CHANNELS.command, route.command)
     return
   }
   nativeMenuDispatch.send(window.webContents, { action, source })
