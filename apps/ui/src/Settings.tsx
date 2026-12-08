@@ -69,6 +69,7 @@ import {
   useGitHubAccount,
   useGitHubPrefs,
 } from './connect'
+import { ArchiveSetting } from './features/sidebar/ArchiveSetting'
 import { GitHubSignIn } from './GitHubSignIn'
 import { host, revealEntry } from './host'
 import {
@@ -315,7 +316,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
 ]
 
 /** A heading over a group, with tools at its end. */
-function Heading({ title, children }: { title: string; children?: ReactNode }) {
+export function Heading({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="yl-set__heading">
       <h2>{title}</h2>
@@ -390,6 +391,7 @@ function General() {
           Nothing came? Allow Yolren’s notifications in System Settings, Notifications.
         </p>
       )}
+      <ArchiveSetting />
     </>
   )
 }
