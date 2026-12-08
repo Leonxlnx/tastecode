@@ -3,10 +3,12 @@
  * clones, and both ends are ours, so there is no runtime schema check on this hot path.
  */
 import type { AgentExtras } from './agents-extra'
+import type { ChatDraftMessage, ChatQuestionExtras } from './answers-extra'
 import type { ChatCan } from './chat-extra'
 import type { ChatActivity, ShellClientMessage, ShellHostMessage } from './shell-extra'
 
 export * from './agents-extra'
+export * from './answers-extra'
 export * from './chat-extra'
 export * from './shell-extra'
 
@@ -288,6 +290,7 @@ export type HostMessage =
   | { type: 'chat.history'; chat: string; items: ChatItem[]; info: ChatInfo; missing?: boolean }
   /** What happened in a chat since, in order, a few at a time. */
   | { type: 'chat.events'; chat: string; events: ChatEvent[] }
+  | ChatDraftMessage
   /** A folder's MCP servers (`error`: Claude Code couldn't be asked). */
   | { type: 'mcp.list'; cwd: string; servers: McpServer[]; error?: string }
   /** An MCP server added or removed, or why not. */
@@ -573,7 +576,7 @@ export type ChatQuestion = {
   /** More than one option can be picked. */
   multi: boolean
   options: { label: string; detail?: string }[]
-}
+} & ChatQuestionExtras
 
 /** One thing in a chat, in the order it happened. An item sent again (same id) replaces
     the one before: a tool finishing, an ask answered. */
