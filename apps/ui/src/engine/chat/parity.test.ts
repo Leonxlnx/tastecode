@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 // The classic client's reducer, long tested against every provider's streams: the same log
 // through it and through the mirror must give the same messages with the same words.
-import { emptyThread, reduceEventLog, threadItems } from '../../../../web/src/thread-store.js'
+import { emptyThread, reduceEventLog, threadItems } from '../lib/thread-store.js'
 import type { DomainEvent, Item } from '../core/dev'
 import { ChatMirror, type Entry } from './mirror'
 

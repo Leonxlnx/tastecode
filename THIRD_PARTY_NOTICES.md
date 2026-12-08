@@ -24,33 +24,19 @@ The table below is generated from `licenses/direct-runtime-dependencies.json` an
 | `@fontsource-variable/geist` | Geist variable font | OFL-1.1 | [source](https://github.com/fontsource/font-files) |
 | `@fontsource-variable/geist-mono` | Geist Mono variable font | OFL-1.1 | [source](https://github.com/fontsource/font-files) |
 | `@fontsource-variable/inter` | Inter variable font | OFL-1.1 | [source](https://github.com/fontsource/font-files) |
-| `@fontsource-variable/jetbrains-mono` | JetBrains Mono variable font | OFL-1.1 | [source](https://github.com/fontsource/font-files) |
 | `@lezer/highlight` | Code editor syntax highlighting | MIT | [source](https://code.haverbeke.berlin/lezer/highlight) |
 | `@napi-rs/keyring` | OS credential-store integration | MIT | [source](https://github.com/Brooooooklyn/keyring-node) |
 | `@opencode-ai/sdk` | OpenCode adapter client | MIT | [source](https://github.com/anomalyco/opencode) |
-| `@pierre/diffs` | Pull-request diff rendering | Apache-2.0 | [source](https://github.com/pierrecomputer/pierre) |
-| `@shikijs/langs` | Syntax highlighting grammars | MIT | [source](https://github.com/shikijs/shiki) |
-| `@shikijs/themes` | Syntax highlighting themes | MIT | [source](https://github.com/shikijs/shiki) |
-| `@streamdown/math` | Math rendering in replies | Apache-2.0 | [source](https://github.com/vercel/streamdown) |
 | `@tabler/icons-react` | Interface icons | MIT | [source](https://github.com/tabler/tabler-icons) |
-| `@tanstack/react-virtual` | Thread virtualization | MIT | [source](https://github.com/TanStack/virtual) |
 | `@xterm/addon-fit` | Terminal sizing | MIT | [source](https://github.com/xtermjs/xterm.js) |
-| `@xterm/addon-unicode11` | Terminal Unicode width support | MIT | [source](https://github.com/xtermjs/xterm.js) |
-| `@xterm/addon-web-links` | Terminal link detection | MIT | [source](https://github.com/xtermjs/xterm.js) |
 | `@xterm/addon-webgl` | Terminal WebGL renderer | MIT | [source](https://github.com/xtermjs/xterm.js) |
 | `@xterm/xterm` | Terminal UI | MIT | [source](https://github.com/xtermjs/xterm.js) |
 | `electron` | Desktop runtime | MIT | [source](https://github.com/electron/electron) |
 | `electron-updater` | Desktop update client | MIT | [source](https://github.com/electron-userland/electron-builder) |
-| `katex` | Math typesetting and its fonts | MIT | [source](https://github.com/KaTeX/KaTeX) |
-| `micromark` | Markdown parsing | MIT | [source](https://github.com/micromark/micromark) |
-| `micromark-util-decode-string` | Markdown string decoding | MIT | [source](https://github.com/micromark/micromark) |
 | `node-pty` | Pseudoterminal integration | MIT | [source](https://github.com/microsoft/node-pty) |
-| `qrcode-generator` | Phone pairing code | MIT | [source](https://github.com/kazuhikoarase/qrcode-generator) |
 | `react` | Renderer UI | MIT | [source](https://github.com/facebook/react) |
 | `react-dom` | Renderer DOM integration | MIT | [source](https://github.com/facebook/react) |
 | `semver` | Desktop release version ordering | ISC | [source](https://github.com/npm/node-semver) |
-| `shiki` | Syntax highlighting | MIT | [source](https://github.com/shikijs/shiki) |
-| `streamdown` | Streaming Markdown rendering | Apache-2.0 | [source](https://github.com/vercel/streamdown) |
 | `ws` | WebSocket runtime | MIT | [source](https://github.com/websockets/ws) |
 | `zod` | Runtime schema validation | MIT | [source](https://github.com/colinhacks/zod) |
 

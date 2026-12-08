@@ -74,6 +74,7 @@ import {
   AgentsIcon,
   FailedIcon,
   GitHubIcon,
+  InfoIcon,
   KeyboardIcon,
   PlugIcon,
   PlusIcon,
@@ -92,6 +93,7 @@ import { ProviderLogo } from './ProviderLogo'
 import { Phone, PhoneNavIcon } from './settings/Phone'
 import { SHOW_IN, TRASH } from './system'
 import { Tip } from './Tip'
+import { About } from './settings/About'
 
 const MAC = navigator.userAgent.includes('Mac')
 
@@ -307,7 +309,7 @@ export function Toggle({
 }
 
 export type SettingsSection =
-  'general' | 'agents' | 'connections' | 'github' | 'phone' | 'skills' | 'shortcuts'
+  'general' | 'agents' | 'connections' | 'github' | 'phone' | 'skills' | 'shortcuts' | 'about'
 
 const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'general', label: 'General', icon: <SettingsIcon /> },
@@ -317,6 +319,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'phone', label: 'Phone', icon: <PhoneNavIcon /> },
   { id: 'skills', label: 'Skills', icon: <ToolIcon /> },
   { id: 'shortcuts', label: 'Keyboard shortcuts', icon: <KeyboardIcon /> },
+  { id: 'about', label: 'About', icon: <InfoIcon /> },
 ]
 
 /** A heading over a group, with tools at its end. */
@@ -1368,6 +1371,7 @@ export function Settings({
           {section === 'phone' && <Phone />}
           {section === 'skills' && <Skills />}
           {section === 'shortcuts' && <Shortcuts />}
+          {section === 'about' && <About />}
         </div>
       </div>
     </div>

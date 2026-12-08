@@ -4,6 +4,14 @@ State of the chat surface, the invariants that hold it together, and what is sti
 Written after the 2026-08-06 overnight session (PRs #298–#367, 73 merged) so the next
 session can pick the work up without re-deriving any of it.
 
+**Status 2026-12-08: this describes the classic client (`apps/web`), which is deleted on
+`dev`.** The interface is now the designer's (`apps/ui`, see
+[luneri-ui-import.md](./luneri-ui-import.md) and his rules in `apps/ui/DESIGN.md`). The
+client-side invariants and names below (`.thread-shell`, `App.tsx`, `Sidebar`, `StageHeader`,
+the virtualized rows, Shiki) belong to the deleted client and are kept as history and as lessons
+for the new one. The invariants that live in `AGENTS.md` and `rules/security.md`, and the
+server-side open items (3 and 5), still apply.
+
 ## Scope
 
 **This document covers UI, UX and features.** The design agent and the taste/skill rules
@@ -166,7 +174,8 @@ Deliberately not changing:
 
 ## Working here
 
-`pnpm dev` brings up server (`127.0.0.1:4311`), Vite (`127.0.0.1:5183`) and Electron.
+`pnpm dev` brings up server (`127.0.0.1:4311`), Vite for `apps/ui` (`127.0.0.1:5184`) and
+Electron.
 Gates before every PR: `pnpm exec prettier --write`, `pnpm typecheck`, the affected
 package's `vitest run`, `pnpm lint`. Contracts changes ship as their own PR first.
 
