@@ -90,6 +90,7 @@ import {
 import { moved } from '../tabs'
 import { ZoomPill } from '../ZoomPill'
 import { ProfileMenu } from '../ProfileMenu'
+import { watchChats } from '../signals'
 import {
   loadPanel,
   paneForKey,
@@ -938,6 +939,8 @@ export function NewDesign() {
 
   // A chat's notification pressed: that chat comes up.
   useEffect(() => onNotified((id) => setPages((was) => goTo(was, `chat:${id}`))), [])
+  // The desktop shell hears which chats work or need you; its notifications open them too.
+  useEffect(() => watchChats((id) => setPages((was) => goTo(was, `chat:${id}`))), [])
 
   return (
     <div
