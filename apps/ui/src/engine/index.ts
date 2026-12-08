@@ -26,12 +26,13 @@ import { createEmitter } from './core/emitter'
 import { lazyTransport } from './core/lazy-transport'
 import { createProjectsStore } from './core/projects'
 import { createRosterStore } from './core/roster'
+import { createFeedbackService, type FeedbackClientMessage } from './feedback/service'
 import { createUsageService, type UsageClientMessage } from './usage/service'
 import type { AgentsClientMessage, ChatClientMessage, Emit, Kept, RosterStore } from './core/types'
 
 export interface Engine {
-  /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`
-      or `usage.`. */
+  /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`,
+      `usage.` or `feedback.`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -66,6 +67,8 @@ const isAgents = (message: ClientMessage): message is AgentsClientMessage =>
   message.type.startsWith('agents.')
 const isUsage = (message: ClientMessage): message is UsageClientMessage =>
   message.type.startsWith('usage.')
+const isFeedback = (message: ClientMessage): message is FeedbackClientMessage =>
+  message.type.startsWith('feedback.')
 
 /** What's kept between runs when the page has no storage (a test): for this run only. */
 function memory(): Kept {
@@ -118,6 +121,7 @@ export function startEngine(
   })
   const agents = createAgentsService({ connection, roster, emit })
   const usage = createUsageService({ connection, roster, emit })
+  const feedback = createFeedbackService({ connection, projects, emit })
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
   connection.connect()
@@ -133,11 +137,13 @@ export function startEngine(
   }
 
   return {
-    handles: (message) => isChat(message) || isAgents(message) || isUsage(message),
+    handles: (message) =>
+      isChat(message) || isAgents(message) || isUsage(message) || isFeedback(message),
     send(message) {
       if (isChat(message)) chat.handle(message)
       else if (isAgents(message)) agents.handle(message)
       else if (isUsage(message)) usage.handle(message)
+      else if (isFeedback(message)) feedback.handle(message)
     },
     on,
   }
