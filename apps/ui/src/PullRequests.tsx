@@ -69,6 +69,7 @@ import { ChevronIcon, FolderIcon, PullRequestIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { folderName } from './places'
 import { PrActions } from './pr/Actions'
+import { PrDetailsSection } from './pr/Details'
 import { PrReview } from './pr/Review'
 import { Tip } from './Tip'
 import { useWorkspace } from './workspace'
@@ -787,6 +788,8 @@ function Detail({
               <FileRows detail={detail} url={pr.url} />
             </section>
           )}
+
+          <PrDetailsSection key={`details:${pr.url}`} pr={pr} onSay={onSay} onChanged={onChanged} />
 
           <PrReview key={pr.url} pr={pr} onSay={onSay} onChanged={onChanged} />
         </div>

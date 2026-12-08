@@ -117,3 +117,15 @@
 .f-git-review-verb[data-busy] {
   visibility: hidden;
 }
+
+/* Details: a row per field, its name in a column of its own and the value after it, the
+   chevron (his) showing under the pointer. A field with nothing in it says None, quieter. */
+.f-git-detail .f-git-detail-label {
+  flex: none;
+  width: 88px;
+  color: var(--nd-text-2);
+}
+
+.f-git-detail [data-none] {
+  color: var(--nd-text-3);
+}

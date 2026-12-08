@@ -9,8 +9,18 @@
  * since; the repository's own setting deletes a merged branch (gh's `--delete-branch` would
  * also touch a local checkout); a comment that isn't a verdict goes on the conversation.
  */
-import type { PrAction, PrClientMessage, PrMergeMethod, PrState } from '@yolren/contracts'
-import type { PullRequestAction, PullRequestDetail } from '../core/dev-prs'
+import type {
+  PrAction,
+  PrClientMessage,
+  PrMergeMethod,
+  PrOptions,
+  PrState,
+} from '@yolren/contracts'
+import type {
+  PullRequestAction,
+  PullRequestDetail,
+  PullRequestMetadataOptions,
+} from '../core/dev-prs'
 import type { Connection, Emit } from '../core/types'
 
 /** The words this half says itself; the server's own (gh's, GitHub's) pass through. */
@@ -68,8 +78,42 @@ export function stateOf(detail: PullRequestDetail): PrState {
     failing: detail.checks.filter((check) => check.state === 'failure').length,
     base: detail.baseRefName,
     branch: detail.headRefName,
+    details: {
+      base: detail.baseRefName,
+      reviewers: detail.requestedReviewers.map((one) => one.login),
+      assignees: detail.assignees.map((one) => one.login),
+      labels: detail.labels.map((one) => one.name),
+      ...(detail.milestone ? { milestone: detail.milestone } : {}),
+    },
   }
 }
+
+/** What can be picked, from the server's read of the repository. */
+export function optionsOf(options: PullRequestMetadataOptions): PrOptions {
+  return {
+    reviewers: options.reviewers.map((one) => one.login),
+    assignees: options.assignees.map((one) => one.login),
+    labels: options.labels.map((one) => one.name),
+    milestones: options.milestones.map((one) => one.title),
+    bases: options.baseBranches,
+    missing: options.unavailable.map((one) => (one === 'baseBranches' ? 'bases' : one)),
+  }
+}
+
+const NONE = {
+  addReviewers: [],
+  removeReviewers: [],
+  addAssignees: [],
+  removeAssignees: [],
+  addLabels: [],
+  removeLabels: [],
+}
+const names = (list: unknown) =>
+  Array.isArray(list)
+    ? list
+        .filter((one): one is string => typeof one === 'string' && one.trim() !== '')
+        .slice(0, 100)
+    : []
 
 /** The server's action for one of the window's, or why there's none. */
 export function actionOf(action: PrAction): PullRequestAction | string {
@@ -106,6 +150,26 @@ export function actionOf(action: PrAction): PullRequestAction | string {
       return { type: 'update_branch', rebase: action.rebase === true }
     case 'rerun':
       return { type: 'rerun_checks', failedOnly: action.failedOnly === true }
+    case 'details': {
+      const add = names(action.add)
+      const remove = names(action.remove)
+      if (add.length + remove.length === 0) return PR_WORDS.act
+      if (action.field === 'reviewers')
+        return { type: 'update_metadata', ...NONE, addReviewers: add, removeReviewers: remove }
+      if (action.field === 'assignees')
+        return { type: 'update_metadata', ...NONE, addAssignees: add, removeAssignees: remove }
+      if (action.field === 'labels')
+        return { type: 'update_metadata', ...NONE, addLabels: add, removeLabels: remove }
+      return PR_WORDS.act
+    }
+    case 'base': {
+      const base = typeof action.base === 'string' ? action.base.trim() : ''
+      return base ? { type: 'update_metadata', ...NONE, baseRefName: base } : PR_WORDS.act
+    }
+    case 'milestone': {
+      const milestone = typeof action.milestone === 'string' ? action.milestone.trim() : null
+      return { type: 'update_metadata', ...NONE, milestone: milestone || null }
+    }
     default:
       return PR_WORDS.act
   }
@@ -128,6 +192,16 @@ export function createPrService(deps: { connection: Connection; emit: Emit }): {
       emit({ type: 'pr.state', id, state: stateOf(detail) })
     } catch (error) {
       emit({ type: 'pr.state', id, error: said(error, PR_WORDS.read) })
+    }
+  }
+
+  async function choices(id: string, repo: unknown) {
+    if (!isTarget(repo, 1)) return emit({ type: 'pr.choices', id, error: PR_WORDS.wrong })
+    try {
+      const options = await request('pullRequests.metadataOptions', { repository: repo })
+      emit({ type: 'pr.choices', id, options: optionsOf(options) })
+    } catch (error) {
+      emit({ type: 'pr.choices', id, error: said(error, PR_WORDS.read) })
     }
   }
 
@@ -155,6 +229,8 @@ export function createPrService(deps: { connection: Connection; emit: Emit }): {
           return void read(String(message.id), message.repo, message.number, message.fresh === true)
         case 'pr.act':
           return void act(String(message.id), message.repo, message.number, message.action)
+        case 'pr.options':
+          return void choices(String(message.id), message.repo)
       }
     },
   }

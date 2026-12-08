@@ -3,7 +3,7 @@
  * TasteCode's server merges, reviews, closes and so on through the GitHub CLI. The desktop
  * host only reads pull requests (connect.ts); these are on only with the engine.
  */
-import type { PrAction, PrMergeMethod, PrState } from '@yolren/contracts'
+import type { PrAction, PrMergeMethod, PrOptions, PrState } from '@yolren/contracts'
 import { request } from '../../host'
 
 export async function readPr(
@@ -28,6 +28,14 @@ export async function actOnPr(
     'pr.done',
   )
   return { ok, ...(message ? { message } : {}), ...(error ? { error } : {}) }
+}
+
+/** What can be picked for a repository's pull requests (Details' menus). */
+export async function readPrOptions(
+  repo: string,
+): Promise<{ options?: PrOptions; error?: string }> {
+  const { options, error } = await request((id) => ({ type: 'pr.options', id, repo }), 'pr.choices')
+  return options ? { options } : { error: error ?? 'GitHub didn’t answer.' }
 }
 
 /** A way to merge as GitHub names it, and what it does, for its menu. */

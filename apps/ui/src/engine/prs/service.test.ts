@@ -93,6 +93,7 @@ describe('stateOf', () => {
       failing: 1,
       base: 'main',
       branch: 'feature',
+      details: { base: 'main', reviewers: [], assignees: [], labels: [] },
     })
   })
 
@@ -187,6 +188,76 @@ describe('actionOf', () => {
       ],
     ]
     for (const [action, server] of cases) expect(actionOf(action)).toEqual(server)
+  })
+})
+
+describe('details', () => {
+  it('reads who is asked, assigned and what it is labelled', () => {
+    const state = stateOf(
+      detail({
+        requestedReviewers: [{ login: 'jules', isBot: false }],
+        assignees: [{ login: 'mara', isBot: false }],
+        labels: [{ name: 'api', color: 'ededed' }],
+        milestone: 'v1',
+      }),
+    )
+    expect(state.details).toEqual({
+      base: 'main',
+      reviewers: ['jules'],
+      assignees: ['mara'],
+      labels: ['api'],
+      milestone: 'v1',
+    })
+  })
+
+  it('turns a flip into one metadata change, the rest left alone', () => {
+    expect(actionOf({ type: 'details', field: 'labels', add: ['api'], remove: [] })).toEqual({
+      type: 'update_metadata',
+      addReviewers: [],
+      removeReviewers: [],
+      addAssignees: [],
+      removeAssignees: [],
+      addLabels: ['api'],
+      removeLabels: [],
+    })
+    expect(
+      actionOf({ type: 'details', field: 'reviewers', add: [], remove: ['jules'] }),
+    ).toMatchObject({
+      removeReviewers: ['jules'],
+      addReviewers: [],
+    })
+    expect(actionOf({ type: 'base', base: 'release' })).toMatchObject({ baseRefName: 'release' })
+    expect(actionOf({ type: 'milestone', milestone: null })).toMatchObject({ milestone: null })
+    expect(actionOf({ type: 'details', field: 'labels', add: [], remove: [] })).toBe(PR_WORDS.act)
+  })
+
+  it('reads what can be picked for the repository', async () => {
+    const { service, answered } = engine({
+      'pullRequests.metadataOptions': () => ({
+        reviewers: [{ login: 'jules', isBot: false }],
+        assignees: [{ login: 'mara', isBot: false }],
+        labels: [{ name: 'api', color: 'ededed' }],
+        milestones: [{ number: 1, title: 'v1' }],
+        baseBranches: ['main', 'release'],
+        unavailable: ['baseBranches'],
+        truncated: false,
+      }),
+    })
+    service.handle({ type: 'pr.options', id: 'o', repo: 'owner/app' })
+    expect(await answered()).toEqual([
+      {
+        type: 'pr.choices',
+        id: 'o',
+        options: {
+          reviewers: ['jules'],
+          assignees: ['mara'],
+          labels: ['api'],
+          milestones: ['v1'],
+          bases: ['main', 'release'],
+          missing: ['bases'],
+        },
+      },
+    ])
   })
 })
 

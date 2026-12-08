@@ -33,6 +33,29 @@ export type PrState = {
   failing: number
   base: string
   branch: string
+  /** Who and what it's tagged with (the page's Details). */
+  details: PrDetails
+}
+
+/** Who's asked to review it, who it's assigned to, its labels and milestone, and the branch
+    it goes into, as GitHub has them now. */
+export type PrDetails = {
+  base: string
+  /** Asked for a review and not answered yet: their login. */
+  reviewers: string[]
+  assignees: string[]
+  labels: string[]
+  milestone?: string
+}
+
+/** What can be picked for a repository's pull requests (`missing`: lists GitHub kept back). */
+export type PrOptions = {
+  reviewers: string[]
+  assignees: string[]
+  labels: string[]
+  milestones: string[]
+  bases: string[]
+  missing: ('reviewers' | 'assignees' | 'labels' | 'milestones' | 'bases')[]
 }
 
 /** What to do. `head`: the head commit shown, from `PrState`. */
@@ -46,15 +69,28 @@ export type PrAction =
   | { type: 'draft'; draft: boolean }
   | { type: 'update-branch'; rebase: boolean }
   | { type: 'rerun'; failedOnly: boolean }
+  /** People or labels added to it or taken off. */
+  | {
+      type: 'details'
+      field: 'reviewers' | 'assignees' | 'labels'
+      add: string[]
+      remove: string[]
+    }
+  | { type: 'base'; base: string }
+  /** `null` takes it off its milestone. */
+  | { type: 'milestone'; milestone: string | null }
 
 /** Window → engine. */
 export type PrClientMessage =
   /** `fresh`: past the server's short cache (after a change). */
   | { type: 'pr.read'; id: string; repo: string; number: number; fresh?: boolean }
   | { type: 'pr.act'; id: string; repo: string; number: number; action: PrAction }
+  /** What can be picked for the repository's pull requests (Details' menus). */
+  | { type: 'pr.options'; id: string; repo: string }
 
 /** Engine → window. */
 export type PrHostMessage =
   | { type: 'pr.state'; id: string; state?: PrState; error?: string }
   /** `message`: what happened, in the server's words ("Pull request merged"). */
   | { type: 'pr.done'; id: string; ok: boolean; message?: string; error?: string }
+  | { type: 'pr.choices'; id: string; options?: PrOptions; error?: string }
