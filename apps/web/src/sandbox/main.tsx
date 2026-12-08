@@ -18,7 +18,7 @@ import {
   resolveTheme,
 } from '../theme.js'
 import { backdropColorScheme } from '../theme-colors.js'
-import { DemoTransport } from './demo-transport.js'
+import { DemoTransport } from '../../../ui/src/engine/lib/demo/demo-transport.js'
 import '../styles/tokens.css'
 import '../styles/app.css'
 import './sandbox.css'

@@ -2,9 +2,9 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { rememberedChipTokens, resetRememberedChipTokens } from '../composer-chip-memory.js'
-import { emptyThread, reduce } from '../thread-store.js'
-import type { Transport } from '../transport.js'
-import { TestTransport } from '../test-transport.js'
+import { emptyThread, reduce } from '../../../ui/src/engine/lib/thread-store.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
+import { TestTransport } from '../../../ui/src/engine/lib/test-transport.js'
 import { Composer, composerResourceTriggerAt } from './Composer.js'
 import {
   browserCommentChipText,

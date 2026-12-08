@@ -7,7 +7,7 @@ import {
   pruneInactiveQueueMetadata,
   pruneInactiveThreadStates,
 } from './thread-state-cache.js'
-import { emptyThread, type ThreadState } from './thread-store.js'
+import { emptyThread, type ThreadState } from '../../ui/src/engine/lib/thread-store.js'
 import { ThreadOwnedMap } from './workspace-idle.js'
 
 const OPTIONS = { iterations: 100, time: 0, warmupIterations: 10, warmupTime: 0 }

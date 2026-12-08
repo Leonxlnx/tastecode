@@ -2,7 +2,7 @@
 import { afterAll, bench, describe, vi } from 'vitest'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import type { PullRequestListItem, PullRequestListResult } from '@harness/contracts'
-import { TestTransport } from '../../test-transport.js'
+import { TestTransport } from '../../../../ui/src/engine/lib/test-transport.js'
 import { PullRequestsView } from './PullRequestsView.js'
 
 vi.mock('./PullRequestDetailPane.js', () => ({

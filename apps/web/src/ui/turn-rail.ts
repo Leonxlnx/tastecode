@@ -1,5 +1,5 @@
-import { sliceCodeUnits } from '../slice-code-units.js'
-import type { TurnMark, TurnPresentation } from './turns.js'
+import { sliceCodeUnits } from '../../../ui/src/engine/lib/slice-code-units.js'
+import type { TurnMark, TurnPresentation } from '../../../ui/src/engine/lib/turns.js'
 
 /** A turn the user started with a prompt: one tick on the turn rail. */
 export type TurnRailEntry = {

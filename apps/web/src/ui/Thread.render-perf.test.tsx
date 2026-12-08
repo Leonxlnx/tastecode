@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render } from '@testing-library/react'
 import type { Item } from '@harness/contracts'
 import { ThreadFrameStore } from '../thread-frame-store.js'
-import { emptyThread } from '../thread-store.js'
+import { emptyThread } from '../../../ui/src/engine/lib/thread-store.js'
 
 const markdownRender = vi.hoisted(() => vi.fn())
 const virtualizerOptions = vi.hoisted(() => vi.fn())

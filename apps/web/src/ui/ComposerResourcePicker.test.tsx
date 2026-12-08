@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ResultOf } from '@harness/contracts'
 import { appCommands } from '../app-commands.js'
-import { TestTransport } from '../test-transport.js'
+import { TestTransport } from '../../../ui/src/engine/lib/test-transport.js'
 import { ComposerResourcePicker, type ComposerResource } from './ComposerResourcePicker.js'
 import type { ComposerResourcePickerHandle, ComposerResourceTrigger } from './composer-resource.js'
 

@@ -2,7 +2,7 @@ import { memo, useEffect, useRef } from 'react'
 import type { Item, Subagent } from '@harness/contracts'
 import { IconChevronRight as ChevronRight, IconSubtask as SubagentIcon } from '@tabler/icons-react'
 import { useDisclosure } from './disclosure.js'
-import { parseToolCall } from './tool-call-text.js'
+import { parseToolCall } from '../../../ui/src/engine/lib/tool-call-text.js'
 import '../styles/subagent.css'
 
 /**

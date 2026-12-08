@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { Transport } from '../transport.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import { SkillsSettings } from './SkillsSettings.js'
 
 const pickSkillFolder = vi.hoisted(() => vi.fn())

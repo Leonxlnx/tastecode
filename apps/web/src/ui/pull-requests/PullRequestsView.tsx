@@ -24,7 +24,7 @@ import {
   IconX as X,
   type TablerIcon,
 } from '@tabler/icons-react'
-import type { Transport } from '../../transport.js'
+import type { Transport } from '../../../../ui/src/engine/lib/transport.js'
 import { errorMessage as messageOf } from '../../boundary.js'
 import {
   beginGitHubSetup,

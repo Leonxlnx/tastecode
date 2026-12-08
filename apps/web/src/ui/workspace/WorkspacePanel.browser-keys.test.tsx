@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { TestTransport } from '../../test-transport.js'
+import { TestTransport } from '../../../../ui/src/engine/lib/test-transport.js'
 import { WorkspacePanel } from './WorkspacePanel.js'
 
 // Each fake Browser surface hands the test its Ctrl+W callback, the way the

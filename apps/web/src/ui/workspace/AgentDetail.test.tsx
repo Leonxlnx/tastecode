@@ -3,9 +3,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { memo, useSyncExternalStore } from 'react'
 import type { ApprovalDecision, DomainEvent, Item, Subagent } from '@harness/contracts'
-import { TestTransport } from '../../test-transport.js'
+import { TestTransport } from '../../../../ui/src/engine/lib/test-transport.js'
 import { ThreadFrameStore } from '../../thread-frame-store.js'
-import { emptyThread } from '../../thread-state.js'
+import { emptyThread } from '../../../../ui/src/engine/lib/thread-state.js'
 
 vi.mock('../Thread.js', () => ({
   Thread: memo(

@@ -1,5 +1,5 @@
 import type { ApprovalMode, DataOf, DomainEvent, QueuedTurn } from '@harness/contracts'
-import type { Transport } from './transport.js'
+import type { Transport } from '../../ui/src/engine/lib/transport.js'
 import { ThreadFrameStore } from './thread-frame-store.js'
 import {
   appendUserMessage,
@@ -10,7 +10,7 @@ import {
   reduceEventLog,
   removeOptimisticMessage,
   type ThreadState,
-} from './thread-store.js'
+} from '../../ui/src/engine/lib/thread-store.js'
 import {
   appendBackgroundThreadDelta,
   appendThreadDelta,

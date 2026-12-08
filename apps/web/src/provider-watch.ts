@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import type { ProviderId } from '@harness/contracts'
-import type { Transport } from './transport.js'
+import type { Transport } from '../../ui/src/engine/lib/transport.js'
 
 /** List requests acquire the lease. Only the mounted viewer renews it. */
 export function useProviderWatch(

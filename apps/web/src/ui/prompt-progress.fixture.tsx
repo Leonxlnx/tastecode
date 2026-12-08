@@ -6,7 +6,7 @@ import {
   reduce,
   reduceDeltas,
   type ThreadState,
-} from '../thread-store.js'
+} from '../../../ui/src/engine/lib/thread-store.js'
 import { makeFixtureThread } from './fixture.js'
 import { Thread } from './Thread.js'
 

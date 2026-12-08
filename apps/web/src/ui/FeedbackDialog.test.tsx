@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import type { FeedbackSubmitResult } from '@harness/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { FeedbackRequest } from '../feedback-state.js'
-import type { Transport } from '../transport.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import { FeedbackDialog } from './FeedbackDialog.js'
 
 afterEach(() => {

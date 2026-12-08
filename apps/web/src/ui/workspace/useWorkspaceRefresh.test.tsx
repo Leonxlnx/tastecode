@@ -2,7 +2,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react'
 import type { Item } from '@harness/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { TestTransport } from '../../test-transport.js'
+import { TestTransport } from '../../../../ui/src/engine/lib/test-transport.js'
 import { LIVE_REFRESH_MS, useWorkspaceRefresh } from './useWorkspaceRefresh.js'
 
 afterEach(() => {

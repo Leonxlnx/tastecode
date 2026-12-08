@@ -5,7 +5,7 @@ import type {
   FeedbackSource,
   FeedbackStatus,
 } from '@harness/contracts'
-import type { Transport } from './transport.js'
+import type { Transport } from '../../ui/src/engine/lib/transport.js'
 
 /** What opens the feedback dialog. Context is gathered by the app at that moment. */
 export type FeedbackRequest = {

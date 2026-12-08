@@ -2,7 +2,7 @@
 import { methods } from '@harness/contracts'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { TestTransport } from '../../test-transport.js'
+import { TestTransport } from '../../../../ui/src/engine/lib/test-transport.js'
 
 const shell = vi.hoisted(() => ({
   reveal: vi.fn(async (_path: string, _root: string) => {}),

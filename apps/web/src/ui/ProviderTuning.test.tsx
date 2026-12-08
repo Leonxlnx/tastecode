@@ -12,7 +12,7 @@ import {
 } from '@testing-library/react'
 import type { Capabilities, Model, ProviderId, ProviderStatus } from '@harness/contracts'
 import { choicesFor } from '../model-catalog.js'
-import { TestTransport } from '../test-transport.js'
+import { TestTransport } from '../../../ui/src/engine/lib/test-transport.js'
 import {
   formatTokens,
   ProviderTuning,

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DomainEvent } from '@harness/contracts'
 import { memo, useSyncExternalStore } from 'react'
 import type { ThreadFrameStore } from '../../thread-frame-store.js'
-import type { Transport } from '../../transport.js'
+import type { Transport } from '../../../../ui/src/engine/lib/transport.js'
 
 const sideThreadRenders = vi.hoisted(() => vi.fn())
 

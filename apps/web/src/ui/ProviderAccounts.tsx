@@ -43,7 +43,7 @@ import {
   subscribeInstalls,
   type ProviderLoginTerminalTarget,
 } from '../provider-install.js'
-import type { Transport } from '../transport.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import { AccountEmail } from './AccountEmail.js'
 import { Menu, MenuItem } from './Menu.js'
 import { ProviderIcon } from './ProviderIcon.js'

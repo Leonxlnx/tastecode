@@ -4,7 +4,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DomainEvent } from '@harness/contracts'
 import { useSyncExternalStore, type ComponentProps } from 'react'
 import type { ThreadFrameStore } from '../../thread-frame-store.js'
-import { IndeterminateRequestError, type Transport } from '../../transport.js'
+import {
+  IndeterminateRequestError,
+  type Transport,
+} from '../../../../ui/src/engine/lib/transport.js'
 import { UserInput } from '../../design-agent/UserInput.js'
 import { WorkspaceSideChat } from './WorkspaceSideChat.js'
 

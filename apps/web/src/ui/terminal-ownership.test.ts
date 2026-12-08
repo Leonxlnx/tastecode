@@ -1,6 +1,10 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { TRANSPORT_LIMITS, type ConnectionState, type Transport } from '../transport.js'
+import {
+  TRANSPORT_LIMITS,
+  type ConnectionState,
+  type Transport,
+} from '../../../ui/src/engine/lib/transport.js'
 import { acquireTerminalLease } from './terminal-ownership.js'
 
 beforeEach(() => vi.useFakeTimers())

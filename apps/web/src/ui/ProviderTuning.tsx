@@ -34,7 +34,7 @@ import {
   type ModelChoice,
 } from '../model-catalog.js'
 import type { ProviderDefault } from '../provider-defaults.js'
-import type { Transport } from '../transport.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import { APPROVAL_MODES } from './approval-modes.js'
 import { Menu, MenuItem } from './Menu.js'
 import { formatModelName, getFriendlyEffortLabel } from './model-selector-utils.js'

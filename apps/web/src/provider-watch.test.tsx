@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { TestTransport } from './test-transport.js'
+import { TestTransport } from '../../ui/src/engine/lib/test-transport.js'
 import { useProviderWatch } from './provider-watch.js'
 
 afterEach(() => {

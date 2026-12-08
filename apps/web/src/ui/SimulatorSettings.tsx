@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { SimulatorDevice, SimulatorState } from '@harness/contracts'
-import type { Transport } from '../transport.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import { Skeleton, SkeletonStatus } from './Skeleton.js'
 import {
   SettingsNotice,

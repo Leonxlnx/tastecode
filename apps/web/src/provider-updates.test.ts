@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ProviderUpdate } from '@harness/contracts'
-import { TestTransport } from './test-transport.js'
+import { TestTransport } from '../../ui/src/engine/lib/test-transport.js'
 import {
   ProviderUpdatesStore,
   SIMULATED_INSTALL_MS,

@@ -22,7 +22,7 @@ import {
   IconSearch as Search,
 } from '@tabler/icons-react'
 import { writeClipboardText } from '../../bridge.js'
-import type { Transport } from '../../transport.js'
+import type { Transport } from '../../../../ui/src/engine/lib/transport.js'
 import { FileTypeIcon } from '../FileTypeIcon.js'
 import { IconMorph } from '../IconMorph.js'
 import { SkeletonCode, SkeletonStatus } from '../Skeleton.js'

@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { DiffDecision, DiffHunk, SessionDiff } from '@harness/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Transport } from '../transport.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import { DiffReview } from './DiffReview.js'
 
 afterEach(cleanup)

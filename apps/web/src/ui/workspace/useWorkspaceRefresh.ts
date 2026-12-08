@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import type { Transport } from '../../transport.js'
+import type { Transport } from '../../../../ui/src/engine/lib/transport.js'
 
 /** A long turn's edits show at most this often while the tool is on screen. */
 export const LIVE_REFRESH_MS = 2_000

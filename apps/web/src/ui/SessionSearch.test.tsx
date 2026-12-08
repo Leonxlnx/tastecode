@@ -2,7 +2,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ProviderId, SessionSearchResult } from '@harness/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { TestTransport, type TestRequestResolver } from '../test-transport.js'
+import {
+  TestTransport,
+  type TestRequestResolver,
+} from '../../../ui/src/engine/lib/test-transport.js'
 import { SessionSearch } from './SessionSearch.js'
 
 const RESULT: SessionSearchResult = {

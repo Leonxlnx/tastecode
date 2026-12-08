@@ -7,7 +7,10 @@ import {
   type PullRequestDetail,
   type PullRequestMetadataOptions,
 } from '@harness/contracts'
-import { TestTransport, type TestRequestResolver } from '../../test-transport.js'
+import {
+  TestTransport,
+  type TestRequestResolver,
+} from '../../../../ui/src/engine/lib/test-transport.js'
 import { PullRequestDetailPane } from './PullRequestDetailPane.js'
 
 afterEach(cleanup)

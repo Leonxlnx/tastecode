@@ -6,7 +6,7 @@ import {
   IconRotate as RotateCcw,
   IconX as X,
 } from '@tabler/icons-react'
-import type { LiveItemUpdate } from '../thread-store.js'
+import type { LiveItemUpdate } from '../../../ui/src/engine/lib/thread-store.js'
 import type { ThreadFrameStore } from '../thread-frame-store.js'
 import {
   createLiveThreadSearch,

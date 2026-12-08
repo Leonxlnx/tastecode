@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import type { ParamsOf, ResultOf, UsageHistoryRange, UsageHistoryTotals } from '@harness/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { IndeterminateRequestError } from './transport.js'
+import { IndeterminateRequestError } from '../../ui/src/engine/lib/transport.js'
 import { UsageHistoryController, type PageVisibility } from './usage-history-state.js'
 
 type History = ResultOf<'usage.history'>

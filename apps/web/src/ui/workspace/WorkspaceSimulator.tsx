@@ -46,7 +46,7 @@ import type {
   SimulatorToggleSetting,
 } from '@harness/contracts'
 import { errorMessage } from '../../boundary.js'
-import type { Transport } from '../../transport.js'
+import type { Transport } from '../../../../ui/src/engine/lib/transport.js'
 import { Menu, MenuItem } from '../Menu.js'
 import { RowIssue } from '../RowIssue.js'
 import { Skeleton, SkeletonRows, SkeletonStatus } from '../Skeleton.js'

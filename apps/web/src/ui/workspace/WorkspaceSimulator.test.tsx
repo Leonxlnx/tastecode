@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SimulatorDetail, SimulatorState } from '@harness/contracts'
-import { TestTransport } from '../../test-transport.js'
+import { TestTransport } from '../../../../ui/src/engine/lib/test-transport.js'
 import { SimulatorSettings } from '../SimulatorSettings.js'
 import { WorkspacePanel } from './WorkspacePanel.js'
 import { WorkspaceSimulator } from './WorkspaceSimulator.js'

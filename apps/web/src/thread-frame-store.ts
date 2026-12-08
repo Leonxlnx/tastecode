@@ -1,4 +1,4 @@
-import { changedLiveItemIndices, type ThreadState } from './thread-store.js'
+import { changedLiveItemIndices, type ThreadState } from '../../ui/src/engine/lib/thread-store.js'
 
 type Listener = () => void
 type ItemRangeSubscription = { first: number; last: number; listener: Listener }

@@ -11,7 +11,7 @@ import {
 } from 'react'
 import type { Account, ProviderId, ProviderStatus, UsageHistoryDay } from '@harness/contracts'
 import { IconDice5 as Dice, IconRefresh as RefreshCw } from '@tabler/icons-react'
-import type { Transport } from '../transport.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import { useUsageHistory } from '../usage-history-state.js'
 import { providerPresentation } from '../provider-presentation.js'
 import { SourceIdentity } from './SourceIdentity.js'

@@ -2,7 +2,7 @@
 import { createRef } from 'react'
 import { render } from '@testing-library/react'
 import { afterAll, bench, describe } from 'vitest'
-import { TestTransport } from '../test-transport.js'
+import { TestTransport } from '../../../ui/src/engine/lib/test-transport.js'
 import { SessionSearchHost, type SessionSearchHandle } from './SessionSearchHost.js'
 
 const OPTIONS = { time: 1_200, warmupTime: 300 }

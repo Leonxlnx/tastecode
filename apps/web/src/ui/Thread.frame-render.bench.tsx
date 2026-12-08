@@ -4,7 +4,11 @@ import { createRoot } from 'react-dom/client'
 import { afterAll, bench, describe, vi } from 'vitest'
 import type { Item } from '@harness/contracts'
 import { ThreadFrameStore } from '../thread-frame-store.js'
-import { emptyThread, type LiveItemUpdate, type ThreadState } from '../thread-store.js'
+import {
+  emptyThread,
+  type LiveItemUpdate,
+  type ThreadState,
+} from '../../../ui/src/engine/lib/thread-store.js'
 
 vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count }: { count: number }) => ({

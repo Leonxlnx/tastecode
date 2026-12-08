@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { SessionDiff } from '@harness/contracts'
-import { TestTransport } from '../../test-transport.js'
+import { TestTransport } from '../../../../ui/src/engine/lib/test-transport.js'
 import { WorkspaceReview } from './WorkspaceReview.js'
 
 const loads = vi.hoisted(() => ({ parser: vi.fn(), view: vi.fn() }))

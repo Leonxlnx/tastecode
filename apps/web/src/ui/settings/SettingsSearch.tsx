@@ -2,7 +2,7 @@ import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from
 import { IconSearch as Search } from '@tabler/icons-react'
 import { readAppBackground, subscribeAppBackground } from '../../app-background.js'
 import { canNotifyChats, isDesktop } from '../../bridge.js'
-import type { Transport } from '../../transport.js'
+import type { Transport } from '../../../../ui/src/engine/lib/transport.js'
 import { type Account, type ProviderStatus } from '@harness/contracts'
 import { useProviderAccounts } from '../../provider-accounts-state.js'
 import { rememberedAccountReads } from '../../provider-account-reads.js'

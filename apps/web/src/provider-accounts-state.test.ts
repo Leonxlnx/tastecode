@@ -8,7 +8,7 @@ import {
   namedNewChatAccount,
   ProviderAccountsStore,
 } from './provider-accounts-state.js'
-import { TestTransport } from './test-transport.js'
+import { TestTransport } from '../../ui/src/engine/lib/test-transport.js'
 
 /** Each test starts with nothing remembered about which account the user picked. */
 const stored = new Map<string, string>()

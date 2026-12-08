@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { TestTransport } from '../test-transport.js'
+import { TestTransport } from '../../../ui/src/engine/lib/test-transport.js'
 import { InstallTerminal } from './InstallTerminal.js'
 
 const xterm = vi.hoisted(() => ({

@@ -1,7 +1,7 @@
 import type { Item } from '@harness/contracts'
 import { describe, expect, it } from 'vitest'
 import { createThreadSearchIndexer, findThreadSearchHits } from './thread-search-index.js'
-import { emptyThread, reduce } from './thread-store.js'
+import { emptyThread, reduce } from '../../ui/src/engine/lib/thread-store.js'
 
 const items: Item[] = [
   {

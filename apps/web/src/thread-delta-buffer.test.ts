@@ -10,7 +10,12 @@ import {
   shouldRetainThreadTranscript,
   type PendingThreadDeltaBatch,
 } from './thread-delta-buffer.js'
-import { emptyThread, threadItemAt, type ItemDeltaEvent, type ThreadState } from './thread-store.js'
+import {
+  emptyThread,
+  threadItemAt,
+  type ItemDeltaEvent,
+  type ThreadState,
+} from '../../ui/src/engine/lib/thread-store.js'
 
 const liveItem: Item = {
   id: 'answer',

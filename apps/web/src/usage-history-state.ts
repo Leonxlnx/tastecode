@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import type { ParamsOf, ResultOf, UsageHistoryRange } from '@harness/contracts'
-import { IndeterminateRequestError, type Transport } from './transport.js'
+import { IndeterminateRequestError, type Transport } from '../../ui/src/engine/lib/transport.js'
 
 type History = ResultOf<'usage.history'>
 type LoadHistory = (params: ParamsOf<'usage.history'>) => Promise<History>

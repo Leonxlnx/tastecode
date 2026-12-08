@@ -1,4 +1,4 @@
-import { sliceCodeUnits } from '../slice-code-units.js'
+import { sliceCodeUnits } from './slice-code-units.js'
 
 /**
  * Every adapter writes a tool call into `Item.text` the same way, so the

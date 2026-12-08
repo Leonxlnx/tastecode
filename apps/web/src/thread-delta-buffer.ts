@@ -1,5 +1,5 @@
-import type { ItemDeltaEvent, ThreadState } from './thread-store.js'
-import { emptyThread, reduceDeltas } from './thread-store.js'
+import type { ItemDeltaEvent, ThreadState } from '../../ui/src/engine/lib/thread-store.js'
+import { emptyThread, reduceDeltas } from '../../ui/src/engine/lib/thread-store.js'
 
 export const BACKGROUND_DELTA_EVENT_LIMIT = 256
 export const BACKGROUND_DELTA_TEXT_LIMIT = 64 * 1024

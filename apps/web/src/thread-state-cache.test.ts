@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { Item } from '@harness/contracts'
-import { emptyThread, threadItemById, type ThreadState } from './thread-store.js'
+import {
+  emptyThread,
+  threadItemById,
+  type ThreadState,
+} from '../../ui/src/engine/lib/thread-store.js'
 import {
   completePendingQueueRead,
   MAX_INACTIVE_THREAD_CHARACTERS,

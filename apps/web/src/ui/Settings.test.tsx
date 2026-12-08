@@ -17,8 +17,11 @@ import {
 } from '../app-update-install.js'
 import { HAPTICS_KEY, writeAppHaptics } from '../haptics.js'
 import { TERMINAL_PLACEMENT_KEY, writeTerminalPlacement } from '../terminal-placement.js'
-import type { Transport } from '../transport.js'
-import { TestTransport, type TestRequestResolver } from '../test-transport.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
+import {
+  TestTransport,
+  type TestRequestResolver,
+} from '../../../ui/src/engine/lib/test-transport.js'
 import { ProviderSettings, Settings, type SettingsSection } from './Settings.js'
 import { createDefaultKeybindings, type KeybindingId, type Shortcut } from '../shortcuts.js'
 import * as bridge from '../bridge.js'

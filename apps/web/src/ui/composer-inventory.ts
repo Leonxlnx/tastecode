@@ -1,5 +1,5 @@
 import type { ProviderId, ResultOf } from '@harness/contracts'
-import type { Transport } from '../transport.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 
 /**
  * What the composer's `/`, `$` and `@` menus list, kept per connection,

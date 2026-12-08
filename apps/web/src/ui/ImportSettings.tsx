@@ -12,7 +12,7 @@ import {
   IconSearch as Search,
 } from '@tabler/icons-react'
 import { providerMark, type ProviderMark } from '../model-catalog.js'
-import type { Transport } from '../transport.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import {
   ALL_SOURCES,
   archivedCount,

@@ -7,7 +7,7 @@ import {
   subscribeInstalls,
   updateKey,
 } from './provider-install.js'
-import type { Transport } from './transport.js'
+import type { Transport } from '../../ui/src/engine/lib/transport.js'
 
 export type UpdateOperation = {
   /** Shared by every phase of one update attempt; each phase is a new object. */

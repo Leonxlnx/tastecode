@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom'
 import type { Item } from '@harness/contracts'
 import { Thread } from '../../../web/src/ui/Thread.js'
 import { ThreadFrameStore } from '../../../web/src/thread-frame-store.js'
-import { emptyThread } from '../../../web/src/thread-store.js'
+import { emptyThread } from '../../../ui/src/engine/lib/thread-store.js'
 
 const TOOL_CALLS = 300
 const OUTPUT_CHARACTERS = 128 * 1024

@@ -49,7 +49,7 @@ import {
   IconX as X,
   IconCircleX as XCircle,
 } from '@tabler/icons-react'
-import type { Transport } from '../../transport.js'
+import type { Transport } from '../../../../ui/src/engine/lib/transport.js'
 import { AppSelect } from '../AppSelect.js'
 import { EmptyState } from '../EmptyState.js'
 import { IconMorph } from '../IconMorph.js'

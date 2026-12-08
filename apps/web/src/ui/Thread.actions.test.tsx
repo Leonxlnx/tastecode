@@ -5,7 +5,7 @@ import type { ApprovalRequest, Item } from '@harness/contracts'
 import { StrictMode } from 'react'
 import { ThreadFrameStore } from '../thread-frame-store.js'
 import { browserCommentBlock } from './browser-comments.js'
-import { emptyThread } from '../thread-store.js'
+import { emptyThread } from '../../../ui/src/engine/lib/thread-store.js'
 import {
   createRepeatedDesignRowProjector,
   Thread,

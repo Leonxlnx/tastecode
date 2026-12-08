@@ -6,7 +6,7 @@ import {
   IconSquare as Square,
 } from '@tabler/icons-react'
 import { providerDisplayName } from '../../provider-presentation.js'
-import type { Transport } from '../../transport.js'
+import type { Transport } from '../../../../ui/src/engine/lib/transport.js'
 import { SubagentStatus } from '../SubagentRow.js'
 import { Thread } from '../Thread.js'
 import type { AgentEntry } from './agents-list.js'

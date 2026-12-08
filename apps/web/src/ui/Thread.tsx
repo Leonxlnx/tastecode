@@ -65,11 +65,15 @@ import {
   NEXT_TURN_SHORTCUT,
   PREVIOUS_TURN_SHORTCUT,
 } from '../shortcuts.js'
-import type { Transport } from '../transport.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import { Approval } from './Approval.js'
 import { ChangeStats, Diff, parseDiff } from './Diff.js'
 import { ProjectRootContext, projectRelativePath } from './project-relative-path.js'
-import { parseToolCall, toolArgumentEntries, toolArgumentSnippet } from './tool-call-text.js'
+import {
+  parseToolCall,
+  toolArgumentEntries,
+  toolArgumentSnippet,
+} from '../../../ui/src/engine/lib/tool-call-text.js'
 import { browserCommentsAsPlainText } from './browser-comments.js'
 import { CopyButton } from './CopyButton.js'
 import { LazyMediaViewer as MediaViewer, preloadMediaViewer } from './LazyMediaViewer.js'
@@ -108,7 +112,7 @@ import {
   pendingSteerIndex,
   type TurnActivityGroup,
   type TurnPresentation,
-} from './turns.js'
+} from '../../../ui/src/engine/lib/turns.js'
 import { activeTurnAnchor, isAtBottom, modeForNewTurn, type ScrollMode } from './scroll-mode.js'
 import { createFollowGlide, type FollowGlide } from './scroll-follow.js'
 import { useVirtualItemKey } from './use-virtual-item-key.js'
@@ -124,7 +128,7 @@ import {
   activeTurnIsSearching,
   threadItemAt,
   type LiveItemUpdate,
-} from '../thread-store.js'
+} from '../../../ui/src/engine/lib/thread-store.js'
 import type { ThreadFrameStore } from '../thread-frame-store.js'
 import {
   checkpointForItem,

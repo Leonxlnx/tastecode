@@ -2,7 +2,7 @@
 import type { Item } from '@harness/contracts'
 import { describe, expect, it } from 'vitest'
 import { estimateThreadRowSize, overscanVisibleRows } from './Thread.js'
-import { projectThreadItems } from './turns.js'
+import { projectThreadItems } from '../../../ui/src/engine/lib/turns.js'
 
 function item(id: string, fields: Partial<Item>): Item {
   return { id, turnId: 'turn', status: 'completed', createdAt: 1, ...fields } as Item

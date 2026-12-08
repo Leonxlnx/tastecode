@@ -4,7 +4,7 @@ import '@xterm/xterm/css/xterm.css'
 import { memo, useLayoutEffect, useRef } from 'react'
 import { isMacOS } from '../bridge.js'
 import { installState, subscribeInstalls } from '../provider-install.js'
-import type { Transport } from '../transport.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import {
   copyTerminalSelection,
   followTerminalTheme,

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { Transport } from '../transport.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import { cachedInventory, inventoryChanged, loadInventory } from './composer-inventory.js'
 
 const place = { provider: 'claude-code' as const, projectPath: '/work/site' }

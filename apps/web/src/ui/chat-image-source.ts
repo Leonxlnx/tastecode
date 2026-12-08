@@ -1,4 +1,4 @@
-import type { Transport } from '../transport.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 
 const CACHE_BYTES = 64 * 1024 * 1024
 const caches = new WeakMap<Transport, ChatImageCache>()

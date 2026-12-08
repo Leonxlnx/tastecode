@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { DiffDecision, DiffHunk, DiffLine, SessionDiff } from '@harness/contracts'
 import { IconCheck as Check, IconRefresh as RefreshCw, IconX as X } from '@tabler/icons-react'
-import type { Transport } from '../transport.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import { SkeletonCode, SkeletonStatus } from './Skeleton.js'
 
 /**

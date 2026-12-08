@@ -48,7 +48,7 @@ import { appCommands, parseAppActionCommand, type AppScreen } from '../app-comma
 import { rememberChipTokens, rememberedChipTokens } from '../composer-chip-memory.js'
 import { parseFeedbackCommand } from '../feedback-command.js'
 import { DEFAULT_KEYBINDINGS, shortcutAria, type Keybindings } from '../shortcuts.js'
-import type { Transport } from '../transport.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import { type VoiceRecording } from '../voice-capability.js'
 import type { ProjectChoice } from '../project-choices.js'
 import type { ComposerVoiceState } from './ComposerVoiceControl.js'

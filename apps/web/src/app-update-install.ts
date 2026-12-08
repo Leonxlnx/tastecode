@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { installAppUpdate, reportRunningAgents, reportWorkingAgents } from './bridge.js'
-import type { Transport } from './transport.js'
+import type { Transport } from '../../ui/src/engine/lib/transport.js'
 import type { Project, Session } from './ui/Sidebar.js'
 
 /**

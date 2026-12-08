@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import type { PullRequestDetail } from '@harness/contracts'
-import type { Transport } from '../../transport.js'
+import type { Transport } from '../../../../ui/src/engine/lib/transport.js'
 import { PullRequestFiles } from './PullRequestFiles.js'
 
 vi.mock('./PullRequestDiffRenderer.js', () => ({

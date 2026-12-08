@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Item } from '@harness/contracts'
 import { ThreadFrameStore } from '../thread-frame-store.js'
-import { emptyThread, type ThreadState } from '../thread-store.js'
+import { emptyThread, type ThreadState } from '../../../ui/src/engine/lib/thread-store.js'
 import { mockKeyboardModifierState } from '../test-keyboard.js'
 import { Thread } from './Thread.js'
 

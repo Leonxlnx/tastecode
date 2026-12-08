@@ -1,5 +1,5 @@
 import type { Item } from '@harness/contracts'
-import type { LiveItemUpdate } from './thread-store.js'
+import type { LiveItemUpdate } from '../../ui/src/engine/lib/thread-store.js'
 
 export type ThreadSearchIndex = {
   searchable: readonly string[]

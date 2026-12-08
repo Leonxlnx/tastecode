@@ -13,13 +13,17 @@ import { StrictMode, type ComponentProps } from 'react'
 import { z } from 'zod'
 import { ACCOUNT_CHECK_SEND_GRACE_MS, App, resolveSendAvailability, titleFrom } from './App.js'
 import type { NativeMenuAction, NativeMenuActionSource } from './bridge.js'
-import { CREATIFY_ATTACHMENT } from './creatify.js'
+import { CREATIFY_ATTACHMENT } from '../../ui/src/engine/lib/demo/creatify.js'
 import { serializeModelCatalogCache as serializeCatalogWithinLimits } from './model-catalog-cache.js'
 import { choicesFor, type ModelChoice } from './model-catalog.js'
 import { parseModelVisibility, type ModelVisibilityRecord } from './model-catalog-visibility.js'
 import { KEYBINDING_DEFINITIONS, type Shortcut } from './shortcuts.js'
 import { TERMINAL_PLACEMENT_KEY } from './terminal-placement.js'
-import { IndeterminateRequestError, type ConnectionState, type Transport } from './transport.js'
+import {
+  IndeterminateRequestError,
+  type ConnectionState,
+  type Transport,
+} from '../../ui/src/engine/lib/transport.js'
 import { resetInstalls } from './provider-install.js'
 import { PROVIDER_RECHECK_INTERVAL_MS } from './provider-recheck.js'
 import { providerUpdatesStore } from './provider-updates.js'
@@ -121,8 +125,8 @@ const droppedProjectFolderPaths = vi.hoisted(() =>
   vi.fn<(files: ArrayLike<File>) => Promise<string[]>>(),
 )
 
-vi.mock('./transport.js', async (importOriginal) => {
-  const original = await importOriginal<typeof import('./transport.js')>()
+vi.mock('../../ui/src/engine/lib/transport.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../ui/src/engine/lib/transport.js')>()
   return {
     ...original,
     Transport: class {

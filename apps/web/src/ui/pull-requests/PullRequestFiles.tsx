@@ -19,7 +19,7 @@ import {
   IconTrash as Trash2,
   IconX as X,
 } from '@tabler/icons-react'
-import type { Transport } from '../../transport.js'
+import type { Transport } from '../../../../ui/src/engine/lib/transport.js'
 import { IconMorph } from '../IconMorph.js'
 import { Markdown } from '../Markdown.js'
 import { Menu, MenuItem } from '../Menu.js'

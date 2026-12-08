@@ -2,12 +2,12 @@
 import type { BrowserCommand } from '@harness/contracts'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { deliverAgentBrowserEvent } from '../../browser-capability.js'
-import { TestTransport } from '../../test-transport.js'
+import { deliverAgentBrowserEvent } from '../../../../ui/src/engine/lib/browser-capability.js'
+import { TestTransport } from '../../../../ui/src/engine/lib/test-transport.js'
 import type { AgentBrowserLink } from './WorkspaceBrowser.js'
 
-vi.mock('../../server-bridge.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../server-bridge.js')>()),
+vi.mock('../../../../ui/src/engine/lib/server-bridge.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../ui/src/engine/lib/server-bridge.js')>()),
   isDesktop: true,
 }))
 

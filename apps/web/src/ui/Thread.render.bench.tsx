@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterAll, bench, describe } from 'vitest'
 import type { Item } from '@harness/contracts'
 import { ThreadFrameStore } from '../thread-frame-store.js'
-import { emptyThread } from '../thread-store.js'
+import { emptyThread } from '../../../ui/src/engine/lib/thread-store.js'
 import { Thread } from './Thread.js'
 import { makeFixtureThread } from './fixture.js'
 

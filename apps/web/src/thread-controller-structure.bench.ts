@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { bench, describe } from 'vitest'
 import type { DomainEvent } from '@harness/contracts'
-import { TestTransport } from './test-transport.js'
+import { TestTransport } from '../../ui/src/engine/lib/test-transport.js'
 import { ThreadController } from './thread-controller.js'
 
 const OPTIONS = { time: 1_200, warmupTime: 300 }

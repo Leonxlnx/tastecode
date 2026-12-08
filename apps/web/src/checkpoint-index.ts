@@ -1,5 +1,8 @@
 import type { Item } from '@harness/contracts'
-import { CHECKPOINT_LABEL_UNITS, checkpointLabel } from './slice-code-units.js'
+import {
+  CHECKPOINT_LABEL_UNITS,
+  checkpointLabel,
+} from '../../ui/src/engine/lib/slice-code-units.js'
 
 export type CheckpointEntry = {
   label: string

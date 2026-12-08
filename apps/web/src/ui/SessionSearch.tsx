@@ -14,7 +14,7 @@ import {
   sourcePresentation,
   type ProviderPresentation,
 } from '../provider-presentation.js'
-import type { Transport } from '../transport.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import { SourceIdentity } from './SourceIdentity.js'
 import { isComposingKey, isConfirmEnter } from '../shortcuts.js'
 import { AppSelect } from './AppSelect.js'

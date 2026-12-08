@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { Transport } from '../transport.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import { EXECUTABLE_PATH_LABEL, executablePathSearchId } from './settings/provider-tuning-search.js'
 import '../styles/provider-executable-path.css'
 

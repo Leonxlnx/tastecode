@@ -1,4 +1,4 @@
-import type { Transport } from '../../transport.js'
+import type { Transport } from '../../../../ui/src/engine/lib/transport.js'
 
 const CACHE_TTL_MS = 5 * 60_000
 const CACHE_BYTES = 32 * 1024 * 1024

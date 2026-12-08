@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { render } from '@testing-library/react'
 import { afterAll, bench, describe } from 'vitest'
-import { TestTransport } from '../../test-transport.js'
+import { TestTransport } from '../../../../ui/src/engine/lib/test-transport.js'
 import { WorkspacePanel } from './WorkspacePanel.js'
 
 const OPTIONS = { time: 1_200, warmupTime: 300 }

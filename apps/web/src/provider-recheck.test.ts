@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
 import type { ProviderStatus } from '@harness/contracts'
-import { TestTransport } from './test-transport.js'
+import { TestTransport } from '../../ui/src/engine/lib/test-transport.js'
 import {
   PROVIDER_RECHECK_INTERVAL_MS,
   providerScanChanged,

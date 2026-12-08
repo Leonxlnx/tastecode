@@ -2,7 +2,7 @@
 import { methods } from '@harness/contracts'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { TestTransport } from '../../test-transport.js'
+import { TestTransport } from '../../../../ui/src/engine/lib/test-transport.js'
 import { WorkspaceFiles } from './WorkspaceFiles.js'
 
 const file = (name: string, path = name) => ({

@@ -2,7 +2,7 @@ import type { ProviderLimit, ResultOf } from '@harness/contracts'
 import { ProviderIdSchema } from '@harness/contracts/ids'
 import { z } from 'zod'
 import { sameAccount } from './usage-summary-state.js'
-import type { Transport } from './transport.js'
+import type { Transport } from '../../ui/src/engine/lib/transport.js'
 
 /** All exhausted windows must reset, including a longer weekly window. */
 export function usageResetAt(limits: readonly ProviderLimit[], now: number): number | undefined {

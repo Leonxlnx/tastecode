@@ -8,8 +8,8 @@ import {
   reduceDeltas,
   reduceEventLog,
   type ThreadState,
-} from '../../thread-store.js'
-import type { Transport } from '../../transport.js'
+} from '../../../../ui/src/engine/lib/thread-store.js'
+import type { Transport } from '../../../../ui/src/engine/lib/transport.js'
 
 type SequencedEvent = { event: DomainEvent; seq?: number | undefined }
 /** A hidden window draws no frames; an event held for one is drawn after this. */

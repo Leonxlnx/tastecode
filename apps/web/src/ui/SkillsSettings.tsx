@@ -5,7 +5,7 @@ import {
   IconFolderPlus as FolderPlus,
 } from '@tabler/icons-react'
 import { pickSkillFolder } from '../bridge.js'
-import type { Transport } from '../transport.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import { useProviderWatch } from '../provider-watch.js'
 import {
   SettingsEmpty,

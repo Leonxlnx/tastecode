@@ -8,7 +8,7 @@ import type {
 } from '@harness/contracts'
 import { DEFAULT_ACCOUNT_ID } from '@harness/contracts/ids'
 import { errorMessage } from './boundary.js'
-import type { Transport } from './transport.js'
+import type { Transport } from '../../ui/src/engine/lib/transport.js'
 
 /** An account per provider, such as the one new chats start on. */
 type AccountChoices = Partial<Record<ProviderId, AccountId>>

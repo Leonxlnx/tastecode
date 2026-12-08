@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { UserInput } from './UserInput.js'
-import { IndeterminateRequestError } from '../transport.js'
+import { IndeterminateRequestError } from '../../../ui/src/engine/lib/transport.js'
 
 afterEach(() => {
   cleanup()

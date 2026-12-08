@@ -1,4 +1,4 @@
-import type { ConnectionState, Transport } from '../transport.js'
+import type { ConnectionState, Transport } from '../../../ui/src/engine/lib/transport.js'
 
 type CloseResource = (transport: Transport, id: string, resourceId?: string) => Promise<unknown>
 type WorkspaceLease = { views: number; id?: string | undefined; resourceId?: string }

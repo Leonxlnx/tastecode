@@ -3,7 +3,7 @@ import { parsePatchFiles } from '@pierre/diffs'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { CheckoutPullRequestResult, PullRequestTarget, SessionDiff } from '@harness/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { TestTransport } from '../../test-transport.js'
+import { TestTransport } from '../../../../ui/src/engine/lib/test-transport.js'
 import { WorkspaceReview } from './WorkspaceReview.js'
 
 vi.mock('@pierre/diffs', { spy: true })

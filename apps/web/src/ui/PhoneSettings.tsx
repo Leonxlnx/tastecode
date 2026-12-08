@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import qrcode from 'qrcode-generator'
 import type { PhoneAccessStatus, PhoneAddress, PhonePairing } from '@harness/contracts'
 import { writeClipboardText } from '../bridge.js'
-import type { Transport } from '../transport.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import { RowIssue } from './RowIssue.js'
 import { Skeleton, SkeletonStatus } from './Skeleton.js'
 import {

@@ -52,7 +52,7 @@ import {
   clearAgentBrowserEvents,
   deliverAgentBrowserEvent,
   showBrowserThread,
-} from './browser-capability.js'
+} from '../../ui/src/engine/lib/browser-capability.js'
 import {
   createDefaultKeybindings,
   DEBUG_SETTINGS_SHORTCUT,
@@ -66,7 +66,7 @@ import {
   type KeybindingId,
   type Shortcut,
 } from './shortcuts.js'
-import { sliceCodeUnits } from './slice-code-units.js'
+import { sliceCodeUnits } from '../../ui/src/engine/lib/slice-code-units.js'
 import { readTerminalPlacement, subscribeTerminalPlacement } from './terminal-placement.js'
 import { useChatNotifications } from './use-chat-notifications.js'
 import {
@@ -78,7 +78,11 @@ import {
 import { ProviderUpdateNotice } from './ui/ProviderUpdates.js'
 import { AppUpdateToast } from './ui/AppUpdateToast.js'
 import { NoticeBody } from './ui/Notice.js'
-import { IndeterminateRequestError, Transport, type MissingServer } from './transport.js'
+import {
+  IndeterminateRequestError,
+  Transport,
+  type MissingServer,
+} from '../../ui/src/engine/lib/transport.js'
 import { OptimisticMutations } from './optimistic-mutations.js'
 import {
   appendUserMessage,
@@ -88,7 +92,7 @@ import {
   lastSentPrompt,
   removeOptimisticMessage,
   type ThreadState,
-} from './thread-store.js'
+} from '../../ui/src/engine/lib/thread-store.js'
 import {
   ThreadController,
   removePendingSubmission,
@@ -193,8 +197,8 @@ import { TitleBar } from './ui/TitleBar.js'
 import { ZoomHud } from './ui/ZoomHud.js'
 import { holdChatDeleteOwner, recoverChatDelete } from './chat-delete-owner.js'
 import { useDeferredArchiveQueue } from './ui/useDeferredArchiveQueue.js'
-import { serverBaseUrl } from './server-url.js'
-import { withCreatify } from './creatify.js'
+import { serverBaseUrl } from '../../ui/src/engine/lib/server-url.js'
+import { withCreatify } from '../../ui/src/engine/lib/demo/creatify.js'
 import { sourceSupportsAttachments } from './attachment-capability.js'
 import { canCaptureVoice, type VoiceRecording } from './voice-capability.js'
 import { pollUsageLimits, UsageLimitsController, type LimitTarget } from './usage-limits-state.js'

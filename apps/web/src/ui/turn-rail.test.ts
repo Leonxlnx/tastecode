@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Item } from '@harness/contracts'
-import { projectThreadItems } from './turns.js'
+import { projectThreadItems } from '../../../ui/src/engine/lib/turns.js'
 import { replyPreview, rowAtOffset, turnAt, turnRailEntries } from './turn-rail.js'
 
 const message = (id: string, turnId: string, role: 'user' | 'assistant', text: string): Item => ({

@@ -7,7 +7,7 @@ import type {
   PullRequestListResult,
 } from '@harness/contracts'
 import { resetInstalls } from '../../provider-install.js'
-import { TestTransport } from '../../test-transport.js'
+import { TestTransport } from '../../../../ui/src/engine/lib/test-transport.js'
 import { PullRequestsView } from './PullRequestsView.js'
 
 afterEach(() => {

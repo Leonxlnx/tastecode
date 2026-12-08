@@ -1,7 +1,7 @@
 import type { Item } from '@harness/contracts'
-import type { TurnTiming } from '../thread-state.js'
+import type { TurnTiming } from './thread-state.js'
 
-export type { TurnTiming } from '../thread-state.js'
+export type { TurnTiming } from './thread-state.js'
 
 const EMPTY_TURN_TIMING: TurnTiming = {}
 const projectionCache = new WeakMap<

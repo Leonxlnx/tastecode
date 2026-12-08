@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { emptyThread } from './thread-store.js'
+import { emptyThread } from '../../ui/src/engine/lib/thread-store.js'
 import { ThreadFrameStore } from './thread-frame-store.js'
 
 describe('ThreadFrameStore', () => {

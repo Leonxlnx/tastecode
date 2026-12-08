@@ -1,5 +1,5 @@
-import type { ThreadState } from './thread-state.js'
-import { releaseThreadItemIndex } from './thread-store.js'
+import type { ThreadState } from '../../ui/src/engine/lib/thread-state.js'
+import { releaseThreadItemIndex } from '../../ui/src/engine/lib/thread-store.js'
 
 /**
  * Chats kept for an instant switch back are bounded by their text: three

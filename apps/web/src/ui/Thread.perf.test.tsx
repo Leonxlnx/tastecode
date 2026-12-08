@@ -10,7 +10,7 @@ import {
   activeTurnIsSearching,
   emptyThread,
   reduce,
-} from '../thread-store.js'
+} from '../../../ui/src/engine/lib/thread-store.js'
 
 /**
  * Performance budgets, enforced rather than aspired to.

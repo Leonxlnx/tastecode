@@ -10,7 +10,7 @@ import {
   installState,
   resetInstalls,
 } from './provider-install.js'
-import { TestTransport } from './test-transport.js'
+import { TestTransport } from '../../ui/src/engine/lib/test-transport.js'
 import { InstallTerminal } from './ui/InstallTerminal.js'
 
 const terminal = vi.hoisted(() => ({ writes: [] as string[], resets: 0 }))

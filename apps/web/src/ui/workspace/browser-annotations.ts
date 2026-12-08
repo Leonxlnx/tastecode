@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { sliceCodeUnits } from '../../slice-code-units.js'
+import { sliceCodeUnits } from '../../../../ui/src/engine/lib/slice-code-units.js'
 
 const coordinate = z.number().finite().min(-10_000_000).max(10_000_000)
 const Box = z.object({

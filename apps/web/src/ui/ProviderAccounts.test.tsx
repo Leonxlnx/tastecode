@@ -8,7 +8,7 @@ import type {
   ProviderStatus,
   ResultOf,
 } from '@harness/contracts'
-import { TestTransport } from '../test-transport.js'
+import { TestTransport } from '../../../ui/src/engine/lib/test-transport.js'
 import {
   AddAccountSection,
   FoundAccountsSection,

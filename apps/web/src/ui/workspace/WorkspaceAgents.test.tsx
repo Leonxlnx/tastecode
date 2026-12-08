@@ -2,9 +2,9 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Item, Subagent, ThreadSubagent } from '@harness/contracts'
-import { TestTransport } from '../../test-transport.js'
+import { TestTransport } from '../../../../ui/src/engine/lib/test-transport.js'
 import { ThreadFrameStore } from '../../thread-frame-store.js'
-import { emptyThread } from '../../thread-state.js'
+import { emptyThread } from '../../../../ui/src/engine/lib/thread-state.js'
 import { WorkspaceAgents } from './WorkspaceAgents.js'
 
 const detailLoaded = vi.hoisted(() => vi.fn())

@@ -7,7 +7,7 @@ import {
   type ItemDeltaEvent,
   type LiveItemUpdate,
   type ThreadState,
-} from './thread-store.js'
+} from '../../ui/src/engine/lib/thread-store.js'
 
 const OPTIONS = { time: 1_200, warmupTime: 300 }
 

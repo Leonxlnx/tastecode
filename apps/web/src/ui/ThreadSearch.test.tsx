@@ -3,7 +3,11 @@ import type { Item } from '@harness/contracts'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ThreadFrameStore } from '../thread-frame-store.js'
-import { emptyThread, reduceDeltas, type ThreadState } from '../thread-store.js'
+import {
+  emptyThread,
+  reduceDeltas,
+  type ThreadState,
+} from '../../../ui/src/engine/lib/thread-store.js'
 import { ThreadSearch } from './ThreadSearch.js'
 
 afterEach(cleanup)

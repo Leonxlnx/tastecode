@@ -2,9 +2,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Item, Subagent } from '@harness/contracts'
-import { TestTransport, type TestRequestResolver } from '../../test-transport.js'
+import {
+  TestTransport,
+  type TestRequestResolver,
+} from '../../../../ui/src/engine/lib/test-transport.js'
 import { ThreadFrameStore } from '../../thread-frame-store.js'
-import { emptyThread } from '../../thread-state.js'
+import { emptyThread } from '../../../../ui/src/engine/lib/thread-state.js'
 import { WorkspaceAgents } from './WorkspaceAgents.js'
 
 // Keep the real Thread renderer; happy-dom does not measure scroll viewports.

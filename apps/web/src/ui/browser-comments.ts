@@ -1,4 +1,4 @@
-import { sliceCodeUnits } from '../slice-code-units.js'
+import { sliceCodeUnits } from '../../../ui/src/engine/lib/slice-code-units.js'
 
 /**
  * Comments pinned on a page in the browser. In the composer and the transcript

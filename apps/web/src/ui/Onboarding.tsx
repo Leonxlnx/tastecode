@@ -35,7 +35,7 @@ import { ProviderIcon } from './ProviderIcon.js'
 import { Skeleton, SkeletonGroup, SkeletonStatus } from './Skeleton.js'
 import { useDialogFocus } from './dialog-focus.js'
 import { catchIn, fly, flyText, morphInto, prefersReducedMotion } from './onboarding-motion.js'
-import type { Transport } from '../transport.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 
 const STEPS = [
   { id: 'welcome', label: 'Welcome', hint: undefined },

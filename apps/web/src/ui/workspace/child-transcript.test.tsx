@@ -2,8 +2,8 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DomainEvent } from '@harness/contracts'
-import { TestTransport } from '../../test-transport.js'
-import { threadItems } from '../../thread-store.js'
+import { TestTransport } from '../../../../ui/src/engine/lib/test-transport.js'
+import { threadItems } from '../../../../ui/src/engine/lib/thread-store.js'
 import { useChildTranscript } from './child-transcript.js'
 
 const step = (index: number, status: 'started' | 'completed'): DomainEvent => ({

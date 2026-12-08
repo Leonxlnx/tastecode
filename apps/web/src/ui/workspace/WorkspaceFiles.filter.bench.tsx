@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { fireEvent, render, type RenderResult } from '@testing-library/react'
 import { afterAll, beforeAll, bench, describe, vi } from 'vitest'
-import { TestTransport } from '../../test-transport.js'
+import { TestTransport } from '../../../../ui/src/engine/lib/test-transport.js'
 
 vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count }: { count: number }) => ({

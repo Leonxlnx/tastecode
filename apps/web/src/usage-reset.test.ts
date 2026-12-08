@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProviderId } from '@harness/contracts'
-import type { Transport } from './transport.js'
+import type { Transport } from '../../ui/src/engine/lib/transport.js'
 import { UsageResetController, usageResetAt } from './usage-reset.js'
 
 const NOW = 1_800_000_000_000

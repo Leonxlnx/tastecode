@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { Transport } from '../../transport.js'
+import type { Transport } from '../../../../ui/src/engine/lib/transport.js'
 import { PullRequestImageCache, pullRequestImageUrl } from './pull-request-image-source.js'
 
 describe('pull-request image URL resolution', () => {

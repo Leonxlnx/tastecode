@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { fireEvent, render } from '@testing-library/react'
 import { afterAll, bench, describe, vi } from 'vitest'
-import type { Transport } from '../transport.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import { Composer } from './Composer.js'
 
 const OPTIONS = { time: 1_200, warmupTime: 300 }

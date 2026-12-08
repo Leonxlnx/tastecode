@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type WheelEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { UserInputRequest } from '@harness/contracts'
 import { IconLoader2 } from '@tabler/icons-react'
-import { IndeterminateRequestError } from '../transport.js'
+import { IndeterminateRequestError } from '../../../ui/src/engine/lib/transport.js'
 import './user-input.css'
 
 type Answer = { options: string[]; custom: boolean; text: string }

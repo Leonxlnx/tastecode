@@ -7,7 +7,7 @@ import { IconCopy as Copy, IconRotate as RotateCcw, IconX as X } from '@tabler/i
 import { memo, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { isMacOS, writeClipboardText } from '../bridge.js'
 import { prepareAppHaptics } from '../haptics.js'
-import type { Transport, ConnectionState } from '../transport.js'
+import type { Transport, ConnectionState } from '../../../ui/src/engine/lib/transport.js'
 import { errorMessage } from '../boundary.js'
 import { beginPanelResize } from './panel-resize.js'
 import { acquireTerminalLease } from './terminal-ownership.js'

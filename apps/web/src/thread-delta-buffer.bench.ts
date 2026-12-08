@@ -8,7 +8,12 @@ import {
   shouldRetainThreadTranscript,
   type PendingThreadDeltaBatch,
 } from './thread-delta-buffer.js'
-import { emptyThread, reduceDeltas, type ItemDeltaEvent, type ThreadState } from './thread-store.js'
+import {
+  emptyThread,
+  reduceDeltas,
+  type ItemDeltaEvent,
+  type ThreadState,
+} from '../../ui/src/engine/lib/thread-store.js'
 
 const OPTIONS = { time: 1_200, warmupTime: 300 }
 const THREAD_COUNT = 100

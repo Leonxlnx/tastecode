@@ -4,7 +4,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ResultOf } from '@harness/contracts'
 import { TerminalManager } from '../../../server/src/terminal.js'
-import { IndeterminateRequestError, type ConnectionState, type Transport } from '../transport.js'
+import {
+  IndeterminateRequestError,
+  type ConnectionState,
+  type Transport,
+} from '../../../ui/src/engine/lib/transport.js'
 import { TerminalPane, terminalCopyShortcut } from './TerminalPane.js'
 
 const xterm = vi.hoisted(() => ({

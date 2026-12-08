@@ -11,9 +11,9 @@ import {
   threadItemById,
   type ItemDeltaEvent,
   type ThreadState,
-} from '../thread-store.js'
+} from '../../../ui/src/engine/lib/thread-store.js'
 import { makeFixtureThread } from './fixture.js'
-import { createThreadProjector, projectThreadItems } from './turns.js'
+import { createThreadProjector, projectThreadItems } from '../../../ui/src/engine/lib/turns.js'
 
 const OPTIONS = { time: 1_200, warmupTime: 300 }
 const FAST_OPTIONS = { iterations: 1_000_000, time: 0, warmupIterations: 100_000, warmupTime: 0 }

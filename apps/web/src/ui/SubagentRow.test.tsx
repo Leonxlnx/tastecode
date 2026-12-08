@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { Item, Subagent } from '@harness/contracts'
 import { ThreadFrameStore } from '../thread-frame-store.js'
-import { emptyThread } from '../thread-store.js'
+import { emptyThread } from '../../../ui/src/engine/lib/thread-store.js'
 import { SubagentRow, subagentClockRunning } from './SubagentRow.js'
 import { Thread } from './Thread.js'
 

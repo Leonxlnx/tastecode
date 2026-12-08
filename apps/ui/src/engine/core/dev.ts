@@ -34,8 +34,8 @@ export type {
   UserInputQuestion,
   UserInputRequest,
 } from '@harness/contracts'
-export type { ConnectionState, MissingServer, Transport } from '../../../../web/src/transport.js'
-export { parseToolCall, toolArgumentSnippet } from '../../../../web/src/ui/tool-call-text.js'
+export type { ConnectionState, MissingServer, Transport } from '../lib/transport.js'
+export { parseToolCall, toolArgumentSnippet } from '../lib/tool-call-text.js'
 
 /** The server may have taken a request whose answer was lost (the transport's
     `IndeterminateRequestError`, told by its name so this file stays free of the page). */

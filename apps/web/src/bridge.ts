@@ -7,7 +7,7 @@ import {
   startAppUpdateSimulation,
   type AppUpdateSimulation,
 } from './app-update-simulation.js'
-import type { ServerBridge } from './server-bridge.js'
+import type { ServerBridge } from '../../ui/src/engine/lib/server-bridge.js'
 
 export {
   cancelPreviewCapture,
@@ -19,7 +19,7 @@ export {
   ownServerToken,
   reportStartupMilestone,
   type RendererStartupMilestone,
-} from './server-bridge.js'
+} from '../../ui/src/engine/lib/server-bridge.js'
 
 /**
  * The native bridge, when one exists.

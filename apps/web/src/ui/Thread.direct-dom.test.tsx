@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Item } from '@harness/contracts'
 import { ThreadFrameStore } from '../thread-frame-store.js'
-import { emptyThread } from '../thread-store.js'
+import { emptyThread } from '../../../ui/src/engine/lib/thread-store.js'
 
 /** One call per transcript render: the real virtual list, counted. */
 const transcriptRenders = vi.hoisted(() => vi.fn())

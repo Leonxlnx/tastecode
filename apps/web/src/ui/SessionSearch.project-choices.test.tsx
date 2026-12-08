@@ -2,7 +2,7 @@
 import { cleanup, render } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { TestTransport } from '../test-transport.js'
+import { TestTransport } from '../../../ui/src/engine/lib/test-transport.js'
 import { SessionSearch } from './SessionSearch.js'
 
 type SelectProps = ComponentProps<(typeof import('./AppSelect.js'))['AppSelect']>

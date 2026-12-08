@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from 'react'
-import type { Transport } from '../../transport.js'
+import type { Transport } from '../../../../ui/src/engine/lib/transport.js'
 import { MarkdownImageContext } from '../MarkdownImage.js'
 import { pullRequestImageUrl, resolvePullRequestImage } from './pull-request-image-source.js'
 

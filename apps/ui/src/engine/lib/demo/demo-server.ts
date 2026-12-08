@@ -35,7 +35,7 @@ import {
   type DemoPlatform,
   type DemoTurn,
 } from './demo-data.js'
-import { CREATIFY_ATTACHMENT } from '../creatify.js'
+import { CREATIFY_ATTACHMENT } from './creatify.js'
 
 /**
  * An in-memory stand-in for the local server, for the design sandbox. It

@@ -21,7 +21,7 @@ import {
   IconRefresh as Refresh,
 } from '@tabler/icons-react'
 import { canRevealProjectFile, revealProjectFile } from '../../bridge.js'
-import type { Transport } from '../../transport.js'
+import type { Transport } from '../../../../ui/src/engine/lib/transport.js'
 import { FileTypeIcon } from '../FileTypeIcon.js'
 import { IconMorph } from '../IconMorph.js'
 import { Skeleton, SkeletonCode, SkeletonRows, SkeletonStatus } from '../Skeleton.js'

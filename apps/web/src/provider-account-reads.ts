@@ -1,5 +1,5 @@
 import type { Account } from '@harness/contracts'
-import type { Transport } from './transport.js'
+import type { Transport } from '../../ui/src/engine/lib/transport.js'
 
 /**
  * The last answer of each account read the Providers page made, per server

@@ -18,7 +18,7 @@ import { IconChevronDown as ChevronDown, IconRefresh as RefreshCw } from '@table
 import { accountLabelOf, useProviderAccounts } from '../provider-accounts-state.js'
 import { providerDisplayName, providerMark } from '../provider-presentation.js'
 import '../styles/usage-page.css'
-import type { Transport } from '../transport.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import { useUsageHistory } from '../usage-history-state.js'
 import { limitKey } from '../usage-limits-state.js'
 import type { UsageSummaryState } from '../usage-summary-state.js'

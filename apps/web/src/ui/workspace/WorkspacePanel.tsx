@@ -27,11 +27,11 @@ import {
 } from '@tabler/icons-react'
 import type { BrowserCommand, BrowserResult, PullRequestTarget } from '@harness/contracts'
 import { isDesktop } from '../../bridge.js'
-import { receiveAgentBrowserEvents } from '../../browser-capability.js'
+import { receiveAgentBrowserEvents } from '../../../../ui/src/engine/lib/browser-capability.js'
 import { performAppHaptic, prepareAppHaptics } from '../../haptics.js'
 import { cancelInstall, installState, subscribeInstalls } from '../../provider-install.js'
 import type { ThreadFrameStore } from '../../thread-frame-store.js'
-import type { Transport } from '../../transport.js'
+import type { Transport } from '../../../../ui/src/engine/lib/transport.js'
 import { beginPanelResize, settlePanelSize } from '../panel-resize.js'
 import type {
   SideChatParentStatus,

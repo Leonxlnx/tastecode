@@ -21,7 +21,7 @@ import {
   type ItemDeltaEvent,
   type ThreadState,
 } from './thread-store.js'
-import { projectThreadItems } from './ui/turns.js'
+import { projectThreadItems } from './turns.js'
 
 const item = (over: Partial<Item> = {}): Item => ({
   id: 'i1',

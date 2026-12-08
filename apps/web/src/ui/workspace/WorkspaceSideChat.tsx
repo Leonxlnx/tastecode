@@ -22,9 +22,12 @@ import {
   reduceEventLog,
   removeOptimisticMessage,
   type ThreadState,
-} from '../../thread-store.js'
+} from '../../../../ui/src/engine/lib/thread-store.js'
 import { ThreadFrameStore } from '../../thread-frame-store.js'
-import { IndeterminateRequestError, type Transport } from '../../transport.js'
+import {
+  IndeterminateRequestError,
+  type Transport,
+} from '../../../../ui/src/engine/lib/transport.js'
 import { createWorkspaceLeases } from '../workspace-ownership.js'
 import { IconMorph } from '../IconMorph.js'
 import { SkeletonStatus, ThreadSkeleton } from '../Skeleton.js'

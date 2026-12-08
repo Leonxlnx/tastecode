@@ -11,7 +11,7 @@ import {
 import { useProviderUpdates, type UpdateOperation } from '../provider-updates.js'
 import { installState, updateKey } from '../provider-install.js'
 import { providerMark } from '../model-catalog.js'
-import type { Transport } from '../transport.js'
+import type { Transport } from '../../../ui/src/engine/lib/transport.js'
 import { NoticePresence } from './NoticePresence.js'
 import { ProviderIcon } from './ProviderIcon.js'
 import { IconMorph } from './IconMorph.js'

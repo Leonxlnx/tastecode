@@ -32,7 +32,7 @@ vi.mock('@tanstack/react-virtual', () => ({
 }))
 
 import { PROMPT_PROGRESS_SCENARIOS, runPromptProgress } from './prompt-progress.fixture.js'
-import { threadItems } from '../thread-store.js'
+import { threadItems } from '../../../ui/src/engine/lib/thread-store.js'
 
 /** happy-dom's emulated device. The fixture reads the live reply right after
  * each delta, so text lands as it arrives instead of being paced over frames. */

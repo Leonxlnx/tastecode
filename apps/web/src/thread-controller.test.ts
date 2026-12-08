@@ -4,8 +4,8 @@ import { runInNewContext } from 'node:vm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DomainEvent, ResultOf } from '@harness/contracts'
 import { NEWEST_HISTORY_TURNS, OLDER_HISTORY_TURNS, ThreadController } from './thread-controller.js'
-import { TestTransport } from './test-transport.js'
-import { emptyThread, reduce, threadItems } from './thread-store.js'
+import { TestTransport } from '../../ui/src/engine/lib/test-transport.js'
+import { emptyThread, reduce, threadItems } from '../../ui/src/engine/lib/thread-store.js'
 import { MAX_INACTIVE_THREAD_CHARACTERS, MAX_INACTIVE_THREAD_STATES } from './thread-state-cache.js'
 
 const started: DomainEvent = {

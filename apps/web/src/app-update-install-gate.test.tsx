@@ -2,7 +2,7 @@
 import type { MethodName } from '@harness/contracts'
 import { cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { TestTransport } from './test-transport.js'
+import { TestTransport } from '../../ui/src/engine/lib/test-transport.js'
 import type { Project, Session } from './ui/Sidebar.js'
 
 const bridge = vi.hoisted(() => ({

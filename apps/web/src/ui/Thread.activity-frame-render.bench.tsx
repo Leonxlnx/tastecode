@@ -9,7 +9,7 @@ import {
   reduceDeltas,
   type LiveItemUpdate,
   type ThreadState,
-} from '../thread-store.js'
+} from '../../../ui/src/engine/lib/thread-store.js'
 
 vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count }: { count: number }) => ({

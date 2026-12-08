@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type { Item } from '@harness/contracts'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { ThreadFrameStore } from '../thread-frame-store.js'
-import { emptyThread, reduce, type ThreadState } from '../thread-store.js'
+import { emptyThread, reduce, type ThreadState } from '../../../ui/src/engine/lib/thread-store.js'
 import { Markdown } from './Markdown.js'
 import { Thread } from './Thread.js'
 

@@ -4,9 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSyncExternalStore } from 'react'
 import type { DomainEvent, Item } from '@harness/contracts'
 import { ThreadController } from '../thread-controller.js'
-import { TestTransport } from '../test-transport.js'
+import { TestTransport } from '../../../ui/src/engine/lib/test-transport.js'
 import { ThreadFrameStore } from '../thread-frame-store.js'
-import { emptyThread, reduceDeltas, type ThreadState } from '../thread-store.js'
+import {
+  emptyThread,
+  reduceDeltas,
+  type ThreadState,
+} from '../../../ui/src/engine/lib/thread-store.js'
 import { LiveMarkdownParser } from './live-markdown.js'
 
 const virtualizerRender = vi.hoisted(() => vi.fn())

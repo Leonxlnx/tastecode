@@ -4,8 +4,8 @@
  * Kept apart from `dev.ts` so the rest of the engine loads without a `window`.
  */
 // Zod must not compile its schemas with `new Function`: the page's CSP has no `unsafe-eval`.
-import '../../../../web/src/zod-jitless.js'
+import '../lib/zod-jitless.js'
 
-export { Transport as WebSocketTransport } from '../../../../web/src/transport.js'
-export { serverBaseUrl } from '../../../../web/src/server-url.js'
-export { isDesktop, ownServerListening, ownServerToken } from '../../../../web/src/server-bridge.js'
+export { Transport as WebSocketTransport } from '../lib/transport.js'
+export { serverBaseUrl } from '../lib/server-url.js'
+export { isDesktop, ownServerListening, ownServerToken } from '../lib/server-bridge.js'
