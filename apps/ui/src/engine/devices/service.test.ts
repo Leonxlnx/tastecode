@@ -85,6 +85,7 @@ describe('the devices half of the engine', () => {
       known: true,
       available: true,
       on: true,
+      agents: false,
       platforms: OFF.platforms,
       devices: [
         {
@@ -118,6 +119,7 @@ describe('the devices half of the engine', () => {
       known: true,
       available: false,
       on: false,
+      agents: false,
       platforms: [],
       devices: [],
     })
@@ -172,6 +174,31 @@ describe('the devices half of the engine', () => {
       { threadId: 'thread-1', deviceId: PIXEL.id, platform: 'android' },
     ])
     expect(t.calls()).toContainEqual(['simulator.shutdown', { deviceId: PIXEL.id }])
+  })
+
+  it('lets agents use the devices, and stops letting them', async () => {
+    let state = ON
+    const t = setup((method, params) => {
+      if (method === 'simulator.configure')
+        state = {
+          ...state,
+          agentAccessEnabled: (params as { agentAccessEnabled: boolean }).agentAccessEnabled,
+        }
+      return state
+    })
+    t.devices.handle({ type: 'devices.watch' })
+    await settle()
+    expect(t.last().agents).toBe(false)
+    t.devices.handle({ type: 'devices.agents', on: true })
+    await settle()
+    expect(t.last().agents).toBe(true)
+    t.devices.handle({ type: 'devices.agents', on: false })
+    await settle()
+    expect(t.last().agents).toBe(false)
+    expect(t.calls().filter(([method]) => method === 'simulator.configure')).toEqual([
+      ['simulator.configure', { agentAccessEnabled: true }],
+      ['simulator.configure', { agentAccessEnabled: false }],
+    ])
   })
 
   it('starts a device for the panel itself when no chat is on screen', async () => {

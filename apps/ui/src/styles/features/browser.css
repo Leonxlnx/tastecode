@@ -155,3 +155,35 @@
 .f-browser-spin[data-spinning] svg {
   animation: yl-prs-spin 800ms linear infinite;
 }
+
+/* Whether agents may use the devices: a switch row under the list, as Settings' toggles are
+   (the words on the left, the switch at the end), on the white card with the hover card. */
+.f-browser-devices__agents {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 10px;
+  padding: 8px 10px 9px 36px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  text-align: left;
+}
+
+.f-browser-devices__words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.f-browser-devices__label {
+  color: var(--nd-text);
+  font: 400 13px / 16px var(--font-ui);
+}
+
+.f-browser-devices__about {
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  text-wrap: pretty;
+}

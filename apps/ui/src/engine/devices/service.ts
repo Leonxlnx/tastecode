@@ -46,6 +46,7 @@ export function createDevicesService(deps: {
         known: missing || failed !== undefined,
         available: false,
         on: false,
+        agents: false,
         platforms: [],
         devices: [],
         ...extras,
@@ -72,6 +73,7 @@ export function createDevicesService(deps: {
       known: true,
       available: true,
       on: server.enabled && server.onboardingCompleted,
+      agents: server.agentAccessEnabled,
       ...(hub ? { hub } : {}),
       platforms: server.platforms.map(({ platform, available, reason }) => ({
         platform,
@@ -169,6 +171,11 @@ export function createDevicesService(deps: {
             say()
             return request('simulator.list', {})
           })
+          return
+        case 'devices.agents':
+          void ask('agents', () =>
+            request('simulator.configure', { agentAccessEnabled: message.on }),
+          )
           return
         case 'devices.start': {
           const device = server?.devices.find((one) => one.id === message.device)

@@ -15,6 +15,7 @@ import type { Device, DevicesState } from '@yolren/contracts'
 import { PowerIcon, RefreshIcon, RunningIcon, SimulatorIcon } from '../icons'
 import type { PaneProps } from '../RightPanel'
 import {
+  letAgentsUseDevices,
   refreshDevices,
   setUpDevices,
   startDevice,
@@ -133,6 +134,21 @@ function Body({
       {sorted.map((device) => (
         <DeviceRow key={device.id} device={device} devices={devices} first={device.id === opened} />
       ))}
+      <button
+        className="f-browser-devices__agents yl-hov"
+        role="switch"
+        aria-checked={devices.agents}
+        disabled={devices.busy?.action === 'agents'}
+        onClick={() => letAgentsUseDevices(!devices.agents)}
+      >
+        <span className="f-browser-devices__words">
+          <span className="f-browser-devices__label">Agents can use them</span>
+          <span className="f-browser-devices__about">
+            Start, look at and tap a device, in chats started from now on
+          </span>
+        </span>
+        <span className="yl-switch" data-on={devices.agents ? '' : undefined} aria-hidden />
+      </button>
       {ios?.available === false && (
         <p className="f-browser-devices__note">
           {ios.reason ?? 'The iOS Simulator needs a Mac with Xcode.'}

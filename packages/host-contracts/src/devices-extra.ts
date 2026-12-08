@@ -28,7 +28,7 @@ export type DevicePlatformState = { platform: DevicePlatform; available: boolean
 
 /** What's asked of the devices, for what's under way (`busy`) and what didn't happen
     (`failed`). `read`: asking the server for them. */
-export type DeviceAction = 'read' | 'setup' | 'start' | 'stop'
+export type DeviceAction = 'read' | 'setup' | 'agents' | 'start' | 'stop'
 
 /** The devices as they stand, told whole on every change (`devices.state`). */
 export type DevicesState = {
@@ -38,6 +38,8 @@ export type DevicesState = {
   available: boolean
   /** Turned on and set up on the server. Off, the tool offers to turn them on. */
   on: boolean
+  /** Agents may use them (their device tools are offered to new agent sessions). */
+  agents: boolean
   /** The server's device hub getting ready (`installing`, `starting`), or why it can't. */
   hub?: { state: 'installing' | 'starting' | 'failed'; detail?: string }
   platforms: DevicePlatformState[]
@@ -57,6 +59,8 @@ export type DevicesClientMessage =
   | { type: 'devices.refresh' }
   /** Turns the server's devices on and marks them set up. */
   | { type: 'devices.setup' }
+  /** Lets agents use the devices, or stops letting them (new agent sessions). */
+  | { type: 'devices.agents'; on: boolean }
   /** Starts a device for the chat on screen (it's attached to that chat's agent too). */
   | { type: 'devices.start'; device: string }
   /** Shuts a device down. */

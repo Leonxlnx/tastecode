@@ -18,6 +18,7 @@ const NOTHING: DevicesState = {
   known: false,
   available: false,
   on: false,
+  agents: false,
   platforms: [],
   devices: [],
 }
@@ -60,6 +61,7 @@ export const useOpenedDevice = () => useSyncExternalStore(subscribe, () => opene
 
 export const refreshDevices = () => host.send({ type: 'devices.refresh' })
 export const setUpDevices = () => host.send({ type: 'devices.setup' })
+export const letAgentsUseDevices = (on: boolean) => host.send({ type: 'devices.agents', on })
 export const startDevice = (device: string) => host.send({ type: 'devices.start', device })
 export const stopDevice = (device: string) => host.send({ type: 'devices.stop', device })
 
