@@ -3,7 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Yolren</title>
+    <!-- One local server endpoint in connect-src: the desktop shell reads it to choose the
+         port its own server listens on. The running-marks worker is an inline blob: worker.
+         Remote images: GitHub avatars only (the host passes on nothing else); dev-server
+         favicons on the Browser start page are loopback. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; connect-src 'self' __HARNESS_SERVER_ORIGIN__ __HARNESS_SERVER_HTTP_ORIGIN__; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: __HARNESS_SERVER_HTTP_ORIGIN__ tastecode-attachment: https://avatars.githubusercontent.com http://localhost:* http://127.0.0.1:*; media-src 'self' blob: tastecode-attachment:; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Taste Code</title>
   </head>
   <body>
     <div id="root"></div>
