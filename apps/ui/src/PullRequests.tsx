@@ -70,6 +70,7 @@ import { SwapText } from './pages/SwapText'
 import { folderName } from './places'
 import { Tip } from './Tip'
 import { useWorkspace } from './workspace'
+import { PRODUCT_NAME } from './product'
 import './styles/chat.css'
 
 /** How the list is organized: by where each stands, by repository, or one list. */
@@ -982,8 +983,7 @@ export function PullRequests({
       : state === 'signed-out'
         ? {
             title: 'Sign in to GitHub',
-            detail:
-              'Yolren reads your pull requests through gh, signed in as you. It never sees your token: gh keeps it.',
+            detail: `${PRODUCT_NAME} reads your pull requests through gh, signed in as you. It never sees your token: gh keeps it.`,
           }
         : state === 'failed'
           ? {
