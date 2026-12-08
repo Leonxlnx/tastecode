@@ -121,6 +121,7 @@ import {
 } from './NavIcons'
 import { openNewProject, useNewProject } from '../projectDialog'
 import { onSettingsAsk } from '../settingsAsk'
+import { onPullRequestAsk } from '../features/commit/ask'
 import type { SettingsSection } from '../Settings'
 import logo from '../assets/logo.png'
 import { PRODUCT_NAME } from '../product'
@@ -529,6 +530,7 @@ export function NewDesign() {
   }
   // Asked for from deeper in (the model picker's Connect a provider).
   useEffect(() => onSettingsAsk((section) => openSettings(section)))
+  useEffect(() => onPullRequestAsk(() => inTab('pull-requests')))
   const closeSettings = () => {
     const tab = pages.tabs.find((one) => one.page === 'settings')
     if (tab) closePage(tab.id)

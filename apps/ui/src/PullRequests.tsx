@@ -45,6 +45,7 @@ import {
 } from './connect'
 import { Avatar } from './Avatar'
 import { ChoiceMenu, type Choice } from './ChoiceMenu'
+import { findAsked, useAskedPullRequest } from './features/commit/ask'
 import { GitHubSignIn } from './GitHubSignIn'
 import {
   ActivityIcon,
@@ -920,6 +921,19 @@ export function PullRequests({
     setOpened(true)
     pane.current?.scrollTo({ top: 0 })
   }
+
+  // One opened from Changes (features/commit/ask.ts): read again until GitHub's list has it,
+  // then open it.
+  useAskedPullRequest((asked) => {
+    setLoading(true)
+    void findAsked(() => listPullRequests(folders), asked).then(({ list, row }) => {
+      cache = { answer: list, at: Date.now() }
+      setAnswer(list)
+      setLoading(false)
+      setNow(Date.now())
+      if (row) open(row)
+    })
+  })
 
   /** Back to the list, the row it came from under the keys again. */
   const back = () => {

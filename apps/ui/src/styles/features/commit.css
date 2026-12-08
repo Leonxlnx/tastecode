@@ -1,0 +1,262 @@
+/* ---------- Commit, push, open a pull request (panel/Commit.tsx) ----------
+   The foot of Changes. Built from the side chat's box (`yl-side__box`, `yl-side__field`,
+   `yl-side__tools`, used as they are): the message is typed where the side chat's question
+   is, at the same place in the panel, and the buttons sit in the box's own row. Over it, a
+   row naming the branch the commit lands on, with what the branch can do next at its end:
+   Push (or Publish) and Create PR, and its pull request once it has one. What happened
+   comes as a quiet line under the box, an error in the error red; nothing floats, nothing
+   bounces. Only this file's own classes are styled here. */
+
+.f-commit {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  padding: 4px 0 12px;
+}
+
+/* The box keeps its own space below; it doesn't get the foot's too. */
+.f-commit:has(> .f-commit-box:last-child) {
+  padding-bottom: 0;
+}
+
+/* The branch, then its pull request, then its actions at the end. Its name lines up with
+   the message's first letter in the box under it. */
+.f-commit-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 28px;
+  margin: 0 12px 6px;
+  padding-left: 14px;
+}
+
+.f-commit-branch {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--nd-text-3);
+}
+
+.f-commit-name {
+  overflow: hidden;
+  color: var(--nd-text-2);
+  font: 400 12.5px / 16px var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-commit-gap {
+  flex: 1;
+}
+
+/* A button of the foot: the size of a confirm button, quiet (its grey comes in under the
+   pointer, yl-hov) or ink for the thing to do. */
+.f-commit-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  font: 500 12.5px / 1 var(--font-ui);
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-hover) ease,
+    color var(--dur-hover) ease;
+}
+
+.f-commit-btn:not([data-ink]) {
+  --yl-hover: rgb(0 0 0 / 5%);
+}
+
+.f-commit-btn:hover:not(:disabled) {
+  color: var(--nd-text);
+}
+
+.f-commit-btn[data-ink] {
+  background: var(--nd-text);
+  color: #fff;
+}
+
+.f-commit-btn[data-ink]:hover:not(:disabled) {
+  background: #36363b;
+  color: #fff;
+}
+
+.f-commit-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* Busy is disabled too, but it's the thing happening: it stays at full strength. */
+.f-commit-btn[aria-busy='true'] {
+  opacity: 1;
+  cursor: progress;
+}
+
+.f-commit-btn:focus-visible,
+.f-commit-pr:focus-visible,
+.f-commit-switch:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 1px;
+}
+
+.f-commit-btn .yl-run {
+  width: 12px;
+  height: 12px;
+}
+
+/* Commits to push, after Push. */
+.f-commit-count {
+  margin-left: 1px;
+  color: var(--nd-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.f-commit-btn[data-ink] .f-commit-count {
+  color: inherit;
+}
+
+/* A busy button keeps its width: its words stay (unseen) under the running mark. */
+.f-commit-stack {
+  display: inline-grid;
+  place-items: center;
+}
+
+.f-commit-stack > * {
+  grid-area: 1 / 1;
+}
+
+.f-commit-verb {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.f-commit-stack[data-busy] > .f-commit-verb {
+  visibility: hidden;
+}
+
+/* The branch's pull request: its mark, its number and where it stands. Quiet; it opens on
+   the Pull requests page. */
+.f-commit-pr {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px 0 6px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text);
+  font: 500 12px / 1 var(--font-ui);
+  white-space: nowrap;
+}
+
+.f-commit-pr[data-state='merged'],
+.f-commit-pr[data-state='closed'] {
+  color: var(--nd-text-2);
+}
+
+.f-commit-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.f-commit-word {
+  color: var(--nd-text-3);
+  font-weight: 400;
+}
+
+/* A pull request's form: from which branch into which, its title, what it's about. */
+.f-commit-route {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 28px;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+}
+
+.f-commit-route code {
+  overflow: hidden;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgb(0 0 0 / 5%);
+  color: var(--nd-text-2);
+  font: 400 11.5px / 16px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-commit-title {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 0 2px;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--nd-text);
+  font: 500 13.5px / 18px var(--font-ui);
+}
+
+.f-commit-title::placeholder {
+  color: var(--nd-text-3);
+}
+
+/* Draft or not: a switch with its word, in the box's row. */
+.f-commit-switch {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  font: 500 12.5px / 1 var(--font-ui);
+}
+
+.f-commit-switch[aria-checked='true'] {
+  color: var(--nd-text);
+}
+
+/* Under the box (or the branch's row): why it waits, what went wrong, what was done. */
+.f-commit-note {
+  margin: -6px 12px 0;
+  padding: 0 14px;
+  text-wrap: pretty;
+}
+
+.f-commit-head + .f-commit-note {
+  margin-top: 0;
+}
+
+.f-commit-done {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  margin: -6px 12px 0;
+  padding: 0 4px 0 14px;
+  color: var(--nd-text-2);
+  font: 400 12.5px / 16px var(--font-ui);
+  animation: yl-np-row 320ms var(--yl-pop) backwards;
+}
+
+.f-commit-head + .f-commit-done {
+  margin-top: 0;
+}
+
+.f-commit-done > span {
+  flex: 1;
+  min-width: 0;
+}

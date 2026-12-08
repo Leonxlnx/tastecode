@@ -10,7 +10,7 @@
  * against the classic client's in-memory demo server instead: no server, no agent, for trying
  * the engine itself.
  */
-import type { ClientMessage, ShellClientMessage } from '@yolren/contracts'
+import type { ClientMessage, RepoClientMessage, ShellClientMessage } from '@yolren/contracts'
 import { createAgentsService } from './agents/service'
 import { createChatService } from './chat/service'
 import { createConnection } from './core/connection'
@@ -27,12 +27,13 @@ import { lazyTransport } from './core/lazy-transport'
 import { createProjectsStore } from './core/projects'
 import { createRosterStore } from './core/roster'
 import { createPhoneService, type PhoneClientMessage } from './phone/service'
+import { createRepoService } from './git/write'
 import { createShellService } from './shell/service'
 import type { AgentsClientMessage, ChatClientMessage, Emit, Kept, RosterStore } from './core/types'
 
 export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`,
-      `shell.` or `phone.`. */
+      `shell.`, `phone.` or `repo.` (commit, push, open a pull request). */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -67,6 +68,8 @@ const isAgents = (message: ClientMessage): message is AgentsClientMessage =>
   message.type.startsWith('agents.')
 const isPhone = (message: ClientMessage): message is PhoneClientMessage =>
   message.type.startsWith('phone.')
+const isRepo = (message: ClientMessage): message is RepoClientMessage =>
+  message.type.startsWith('repo.')
 const isShell = (message: ClientMessage): message is ShellClientMessage =>
   message.type.startsWith('shell.')
 
@@ -112,15 +115,17 @@ export function startEngine(
   const { emit, on } = createEmitter()
   const projects = createProjectsStore(connection)
   const roster = options.roster ?? createRosterStore(connection)
+  const kept = options.kept ?? pageStorage()
   const chat = createChatService({
     connection,
     projects,
     roster,
     emit,
-    kept: options.kept ?? pageStorage(),
+    kept,
   })
   const agents = createAgentsService({ connection, roster, emit })
   const phone = createPhoneService({ connection, emit })
+  const repo = createRepoService({ connection, projects, kept, emit })
   const shell = createShellService({ connection, emit })
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
@@ -138,12 +143,17 @@ export function startEngine(
 
   return {
     handles: (message) =>
-      isChat(message) || isAgents(message) || isShell(message) || isPhone(message),
+      isChat(message) ||
+      isAgents(message) ||
+      isShell(message) ||
+      isPhone(message) ||
+      isRepo(message),
     send(message) {
       if (isChat(message)) chat.handle(message)
       else if (isAgents(message)) agents.handle(message)
       else if (isShell(message)) shell.handle(message)
       else if (isPhone(message)) phone.handle(message)
+      else if (isRepo(message)) repo.handle(message)
     },
     on,
   }

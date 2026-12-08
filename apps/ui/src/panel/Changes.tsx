@@ -12,6 +12,7 @@ import { readChanges, readPatch, type Changes } from '../host'
 import { CollapseIcon, RefreshIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
+import { CommitBox } from './Commit'
 import { Empty, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './parts'
 
 /** How often the changes are read again while they're up. */
@@ -180,6 +181,15 @@ export function ChangesPane({ active }: PaneProps) {
           </div>
         )}
       </div>
+      {folder.path && data?.repo && (
+        <CommitBox
+          key={folder.path}
+          path={folder.path}
+          changes={data}
+          active={active}
+          onChanged={() => setSpins((n) => n + 1)}
+        />
+      )}
     </>
   )
 }
