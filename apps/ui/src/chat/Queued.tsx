@@ -24,6 +24,7 @@ import type { ChatItem } from '@yolren/contracts'
 import { host, request } from '../host'
 import { PencilIcon, SendIcon } from '../icons'
 import { ChevronIcon, CloseIcon } from '../pages/NavIcons'
+import { reducedMotion } from '../pages/motion'
 import { Act } from './items'
 import type { Row } from './rows'
 import '../styles/features/chatflow.css'
@@ -43,9 +44,41 @@ const listeners = new Set<() => void>()
 
 host.on((message) => {
   if (message.type !== 'chat.queue') return
+  const was = queues.get(message.chat)?.items ?? []
+  const moved =
+    was.length === message.items.length &&
+    was.some((id, at) => message.items[at] !== id) &&
+    was.every((id) => message.items.includes(id))
+  const from = moved ? places(was) : null
   queues.set(message.chat, { items: message.items, steer: message.steer })
   for (const listener of listeners) listener()
+  if (from) requestAnimationFrame(() => glide(from))
 })
+
+/** Where each waiting message's row is now, by its id. */
+function places(ids: readonly string[]) {
+  const at = new Map<string, number>()
+  for (const id of ids) {
+    const row = document.querySelector<HTMLElement>(`.yl-msg[data-queued][data-item="${CSS.escape(id)}"]`)
+    if (row) at.set(id, row.getBoundingClientRect().top)
+  }
+  return at
+}
+
+/** The rows that changed places glide there from where they were, as his lists reshuffle
+    (flip.ts: 340ms on the glide curve). */
+function glide(from: Map<string, number>) {
+  if (reducedMotion()) return
+  for (const [id, top] of from) {
+    const row = document.querySelector<HTMLElement>(`.yl-msg[data-queued][data-item="${CSS.escape(id)}"]`)
+    const dy = row ? top - row.getBoundingClientRect().top : 0
+    if (!row || Math.abs(dy) < 0.5) continue
+    row.animate([{ translate: `0 ${dy}px` }, { translate: '0 0' }], {
+      duration: 340,
+      easing: 'cubic-bezier(0.25, 1, 0.5, 1)',
+    })
+  }
+}
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener)
