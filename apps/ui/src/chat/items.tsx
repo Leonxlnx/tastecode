@@ -798,6 +798,7 @@ export function UserMessage({
   canFork,
   onEdit,
   onFork,
+  more,
   waits,
 }: {
   item: Of<'user'>
@@ -806,6 +807,8 @@ export function UserMessage({
   /** Sends `text` in this message's place. */
   onEdit: (text: string) => void
   onFork: () => void
+  /** More controls after Fork (TasteCode's: chat/Restore.tsx), given whether hints show. */
+  more?: (hints: boolean) => ReactNode
   /** A message that waits: its controls and what its note says (TasteCode's: chat/Queued.tsx). */
   waits?: { acts: (hints: boolean) => ReactNode; note: string }
 }) {
@@ -896,6 +899,7 @@ export function UserMessage({
                 <ForkIcon size={14} />
               </Act>
             )}
+            {more?.(near)}
           </div>
         )}
         {item.queued && waits?.acts(near)}
@@ -1101,6 +1105,8 @@ export function Turn({
   onFork,
   onChanges,
   onSay,
+  more,
+  undo,
 }: {
   item: Of<'turn'>
   /** The turn's changes, by file. */
@@ -1116,6 +1122,10 @@ export function Turn({
   onFork: (() => void) | null
   onChanges: () => void
   onSay: (text: string) => void
+  /** More controls after Fork (TasteCode's: chat/Restore.tsx), given whether hints show. */
+  more?: (hints: boolean) => ReactNode
+  /** Undo for its files, after Review changes (TasteCode's: chat/Restore.tsx). */
+  undo?: ReactNode
 }) {
   const { near, on } = useNear()
   const added = item.files.reduce((sum, file) => sum + file.added, 0)
@@ -1144,6 +1154,7 @@ export function Turn({
               <button className="yl-set__btn" onClick={onChanges}>
                 Review changes
               </button>
+              {undo}
               <span className="yl-files__gap" />
               <button className="yl-set__btn" disabled={busy} onClick={() => onSay(COMMIT)}>
                 Commit
@@ -1187,7 +1198,7 @@ export function Turn({
         ) : (
           `Worked for ${took(item.ms)}${item.tokens ? ` · ${count(item.tokens)} tokens` : ''}`
         )}
-        {(said || onFork) && (
+        {(said || onFork || more) && (
           <span className="yl-turn__acts">
             {said && <CopyAct text={() => said} hints={near} />}
             {onFork && (
@@ -1195,6 +1206,7 @@ export function Turn({
                 <ForkIcon size={14} />
               </Act>
             )}
+            {more?.(near)}
           </span>
         )}
       </p>
