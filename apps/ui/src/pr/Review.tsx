@@ -108,7 +108,7 @@ export function PrReview({
             <Segments value={kind} options={verdicts} onChange={setVerdict} label="Kind of review" />
           )}
           <button
-            className="yl-np__btn f-git-pr-go f-git-review-send"
+            className="yl-np__btn f-git-review-send"
             data-ink=""
             disabled={!ready}
             aria-label={busy ? `${verb}…` : verb}

@@ -765,7 +765,7 @@ function Detail({
             </section>
           )}
 
-          <PrActions pr={pr} onSay={onSay} onChanged={onChanged} />
+          <PrActions key={pr.url} pr={pr} onSay={onSay} onChanged={onChanged} />
 
           <section className="yl-prd__section">
             <h3 className="yl-prd__heading">Description</h3>
@@ -788,7 +788,7 @@ function Detail({
             </section>
           )}
 
-          <PrReview pr={pr} onSay={onSay} onChanged={onChanged} />
+          <PrReview key={pr.url} pr={pr} onSay={onSay} onChanged={onChanged} />
         </div>
       )}
     </article>
