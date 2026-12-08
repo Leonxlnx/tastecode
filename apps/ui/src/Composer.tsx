@@ -50,7 +50,14 @@ import { AttachMenu } from './AttachMenu'
 import { matching, SlashMenu } from './SlashMenu'
 import { commandsFor, ownCommand, type CommandContext } from './chat/commands'
 import { useAgents } from './agents'
-import { loadChoices, outgoing, pickerModel, runs, saveChoices } from './chat/outgoing'
+import {
+  loadChoices,
+  outgoing,
+  pickerModel,
+  runnableMode,
+  runs,
+  saveChoices,
+} from './chat/outgoing'
 import {
   askCommands,
   lastSaid,
@@ -548,7 +555,13 @@ export function Composer({
         ? {
             model: runsIt.model,
             effort: carried ?? level,
-            ...(runsIt.agent !== setup?.agent ? { agent: runsIt.agent } : {}),
+            ...(runsIt.agent !== setup?.agent
+              ? {
+                  agent: runsIt.agent,
+                  // In a mode the agent it moves to can run.
+                  mode: runnableMode(runsIt.agent, change.mode ?? mode.id),
+                }
+              : {}),
           }
         : {}),
       ...(change.questions !== undefined ? { questions: change.questions } : {}),
