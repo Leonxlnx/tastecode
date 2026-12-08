@@ -35,6 +35,7 @@ import type {
   UserInputRequest,
 } from '../core/dev'
 import { filesOf, mergeFiles } from './diff'
+import { withPaths } from './images'
 import {
   clip,
   oneLine,
@@ -365,7 +366,7 @@ export class ChatMirror {
       at: item.createdAt,
       // What was shown as it was sent keeps its order and its previews; the server's copy
       // has the words first and the attachments by their paths.
-      parts: shown?.kind === 'user' ? shown.parts : userParts(item),
+      parts: shown?.kind === 'user' ? withPaths(shown.parts, item) : userParts(item),
     })
   }
 

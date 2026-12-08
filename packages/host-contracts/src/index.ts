@@ -5,11 +5,13 @@
 import type { AgentExtras, AgentsStateExtras } from './agents-extra'
 import type { ChatDraftMessage, ChatQuestionExtras } from './answers-extra'
 import type { ChatCan } from './chat-extra'
+import type { ImageClientMessage, ImageHostMessage } from './image-extra'
 import type { ChatActivity, ShellClientMessage, ShellHostMessage } from './shell-extra'
 
 export * from './agents-extra'
 export * from './answers-extra'
 export * from './chat-extra'
+export * from './image-extra'
 export * from './shell-extra'
 
 /** Window → host. */
@@ -189,6 +191,7 @@ export type ClientMessage =
   | { type: 'project.create'; id: string; parent: string; name: string; git: boolean }
   /** A project cloned from a repository into `parent` (`name`: its folder, else the repo's). */
   | { type: 'project.clone'; id: string; parent: string; url: string; name?: string }
+  | ImageClientMessage
   | ShellClientMessage
 
 /** Host → window. */
@@ -322,6 +325,7 @@ export type HostMessage =
   | { type: 'project.where'; path: string }
   /** A project made or cloned: its folder, or why not. */
   | { type: 'project.made'; id: string; path?: string; error?: string }
+  | ImageHostMessage
   | ShellHostMessage
 
 /** The coding agents Yolren connects: each is a command-line tool with its own sign-in. On
@@ -585,7 +589,11 @@ export type ChatItem =
       id: string
       kind: 'user'
       at: number
-      parts: ({ text: string } | { image: string; thumb?: string } | { file: string })[]
+      /** An image's `path`: where it was saved on the computer the chat runs on, which
+          `chat.image` reads it from. */
+      parts: (
+        { text: string } | { image: string; thumb?: string; path?: string } | { file: string }
+      )[]
       /** Sent while a turn was under way: it goes to the agent when that ends. */
       queued?: boolean
     }

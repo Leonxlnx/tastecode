@@ -1,0 +1,103 @@
+// @vitest-environment happy-dom
+import type { ClientMessage } from '@yolren/contracts'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { localPath, picturesOf, PictureChat, ReplyPictures } from './ReplyPicture'
+
+const server = vi.hoisted(() => ({ engine: true, asked: [] as ClientMessage[] }))
+vi.mock('../host', () => ({
+  host: {
+    get engine() {
+      return server.engine
+    },
+  },
+  request: async (make: (id: string) => ClientMessage) => {
+    server.asked.push(make('ask-1'))
+    return { type: 'chat.image', id: 'ask-1', url: 'data:image/png;base64,SHOT' }
+  },
+}))
+vi.mock('../icons', () => ({ PlusIcon: () => null, RunningIcon: () => null }))
+vi.mock('../Tip', () => ({ Tip: () => null }))
+
+describe('pictures in a reply', () => {
+  it('reads a path on this computer from an image source, never a web address', () => {
+    expect(localPath('C:\\shots\\a.png')).toBe('C:\\shots\\a.png')
+    expect(localPath('/tmp/a%20b.png')).toBe('/tmp/a b.png')
+    expect(localPath('file:///C:/shots/a.png')).toBe('C:/shots/a.png')
+    expect(localPath('https://example.com/a.png')).toBeUndefined()
+    expect(localPath('//example.com/a.png')).toBeUndefined()
+    expect(localPath('a.png')).toBeUndefined()
+  })
+
+  it('takes a paragraph as pictures only when it is nothing else', () => {
+    expect(picturesOf('![The header](C:\\shots\\header.png)')).toEqual([
+      { alt: 'The header', path: 'C:\\shots\\header.png' },
+    ])
+    expect(picturesOf('![a](/s/a.png)\n![](/s/b.png)')).toHaveLength(2)
+    expect(picturesOf('Look: ![a](/s/a.png)')).toBeNull()
+    expect(picturesOf('![a](https://example.com/a.png)')).toBeNull()
+    expect(picturesOf('Just words')).toBeNull()
+  })
+})
+
+describe('ReplyPictures', () => {
+  let page: HTMLDivElement
+  let root: Root
+  beforeAll(() => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    vi.stubGlobal('IntersectionObserver', undefined)
+  })
+  beforeEach(() => {
+    server.asked = []
+    page = document.createElement('div')
+    document.body.append(page)
+    root = createRoot(page)
+  })
+  afterEach(() => {
+    act(() => root.unmount())
+    page.remove()
+  })
+
+  it("draws a screenshot the reply names, read from the chat's server", async () => {
+    await act(async () =>
+      root.render(
+        <PictureChat value="chat-3">
+          <ReplyPictures text="![The header](C:\shots\header.png)">
+            <p>words</p>
+          </ReplyPictures>
+        </PictureChat>,
+      ),
+    )
+    expect(server.asked).toEqual([
+      { type: 'chat.image', id: 'ask-1', chat: 'chat-3', path: 'C:\\shots\\header.png' },
+    ])
+    expect(page.querySelector('img')!.getAttribute('src')).toBe('data:image/png;base64,SHOT')
+    await act(async () => page.querySelector('button')!.click())
+    expect(document.querySelector('[role="dialog"]')!.getAttribute('aria-label')).toBe('The header')
+  })
+
+  it('stays words outside a chat, or with no server', async () => {
+    await act(async () =>
+      root.render(
+        <ReplyPictures text="![a](/s/a.png)">
+          <p>words</p>
+        </ReplyPictures>,
+      ),
+    )
+    expect(page.innerHTML).toBe('<p>words</p>')
+    server.engine = false
+    await act(async () =>
+      root.render(
+        <PictureChat value="chat-3">
+          <ReplyPictures text="![a](/s/a.png)">
+            <p>words</p>
+          </ReplyPictures>
+        </PictureChat>,
+      ),
+    )
+    expect(page.innerHTML).toBe('<p>words</p>')
+    expect(server.asked).toEqual([])
+    server.engine = true
+  })
+})

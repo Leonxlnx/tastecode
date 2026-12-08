@@ -446,6 +446,7 @@ export function ChatView({
                   return (
                     <UserMessage
                       key={item.id}
+                      chat={id}
                       item={item}
                       canEdit={back && !working && Boolean(info) && info?.can?.edit !== false}
                       canFork={back && info?.can?.fork !== false}
@@ -464,7 +465,7 @@ export function ChatView({
                       data-item={item.id}
                       data-live={item.live || undefined}
                     >
-                      <Markdown text={item.text} />
+                      <Markdown text={item.text} chat={id} />
                     </div>
                   )
                 case 'question':

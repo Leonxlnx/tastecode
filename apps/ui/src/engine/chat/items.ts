@@ -22,7 +22,7 @@ export type ShownPart = UserRow['parts'][number]
 /** The most of a tool's output that's kept (the host's limit). */
 const OUTPUT_MAX = 12_000
 
-const IMAGE = /\.(png|jpe?g|gif|webp|bmp|avif|heic|tiff?)$/i
+export const IMAGE = /\.(png|jpe?g|gif|webp|bmp|avif|heic|tiff?)$/i
 
 const slashes = (path: string) => path.replace(/\\/g, '/')
 export const baseName = (path: string) => slashes(path).split('/').filter(Boolean).pop() ?? path
@@ -208,6 +208,6 @@ export function toolRow(id: string, item: Item, cwd: string): ToolRow {
 export function userParts(item: Pick<Item, 'text' | 'attachments'>): ShownPart[] {
   const parts: ShownPart[] = item.text ? [{ text: item.text }] : []
   for (const path of item.attachments ?? [])
-    parts.push(IMAGE.test(path) ? { image: baseName(path) } : { file: baseName(path) })
+    parts.push(IMAGE.test(path) ? { image: baseName(path), path } : { file: baseName(path) })
   return parts.length ? parts : [{ text: '' }]
 }

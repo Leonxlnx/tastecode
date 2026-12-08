@@ -9,7 +9,9 @@
  * tables, rules; and in a line: code, bold, italic, strikethrough and links. A link opens
  * in your browser (https only); it never takes the window anywhere. Styles: chat.css.
  */
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
+import { CodeBlock } from './CodeBlock'
+import { PictureChat, ReplyPictures } from './ReplyPicture'
 import { openLink } from './store'
 
 type Item = { blocks: Block[]; task: boolean | null }
@@ -17,7 +19,7 @@ type Item = { blocks: Block[]; task: boolean | null }
 type Block =
   | { kind: 'p'; text: string }
   | { kind: 'h'; level: number; text: string }
-  | { kind: 'code'; lang: string; text: string }
+  | { kind: 'code'; lang: string; text: string; closed: boolean }
   | { kind: 'quote'; blocks: Block[] }
   | { kind: 'list'; ordered: boolean; start: number; items: Item[] }
   | { kind: 'table'; head: string[]; rows: string[][] }
@@ -59,8 +61,9 @@ function parse(source: string): Block[] {
         !new RegExp(`^\\s*${mark[0]}{${mark.length},}\\s*$`).test(lines[at]!)
       )
         body.push(lines[at++]!.replace(new RegExp(`^\\s{0,${indent.length}}`), ''))
+      const closed = at < lines.length
       at++
-      blocks.push({ kind: 'code', lang, text: body.join('\n') })
+      blocks.push({ kind: 'code', lang, text: body.join('\n'), closed })
       continue
     }
     const heading = HEADING.exec(line)
@@ -194,38 +197,20 @@ function inline(text: string, key = ''): ReactNode[] {
   return out
 }
 
-function Code({ lang, text }: { lang: string; text: string }) {
-  const [copied, setCopied] = useState(false)
-  return (
-    <div className="yl-md__code">
-      <pre>
-        <code>{text}</code>
-      </pre>
-      <button
-        className="yl-md__copy"
-        aria-label={lang ? `Copy ${lang} code` : 'Copy code'}
-        onClick={() => {
-          void navigator.clipboard?.writeText(text)
-          setCopied(true)
-          window.setTimeout(() => setCopied(false), 1400)
-        }}
-      >
-        {copied ? 'Copied' : 'Copy'}
-      </button>
-    </div>
-  )
-}
-
 function BlockView({ block }: { block: Block }): ReactNode {
   switch (block.kind) {
     case 'p':
-      return <p>{inline(block.text)}</p>
+      return (
+        <ReplyPictures text={block.text}>
+          <p>{inline(block.text)}</p>
+        </ReplyPictures>
+      )
     case 'h': {
       const Tag = `h${Math.min(block.level + 1, 6)}` as 'h2'
       return <Tag data-level={block.level}>{inline(block.text)}</Tag>
     }
     case 'code':
-      return <Code lang={block.lang} text={block.text} />
+      return <CodeBlock lang={block.lang} text={block.text} closed={block.closed} />
     case 'quote':
       return (
         <blockquote>
@@ -313,12 +298,15 @@ function chunks(text: string): string[] {
   return out
 }
 
-export function Markdown({ text }: { text: string }) {
+/** `chat`: the chat it's in, where its pictures are read from (ReplyPicture.tsx). */
+export function Markdown({ text, chat }: { text: string; chat?: string }) {
   return (
-    <div className="yl-md">
-      {chunks(text).map((source, i) => (
-        <Chunk key={i} source={source} />
-      ))}
-    </div>
+    <PictureChat value={chat}>
+      <div className="yl-md">
+        {chunks(text).map((source, i) => (
+          <Chunk key={i} source={source} />
+        ))}
+      </div>
+    </PictureChat>
   )
 }
