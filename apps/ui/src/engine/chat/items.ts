@@ -84,14 +84,14 @@ function describe(
   const some = (detail: string) => (detail ? { detail } : {})
   switch (name) {
     case 'Read':
-      return { tool: 'read', title: 'Read', ...some(path) }
+      return { tool: 'read', title: TOOL.read, ...some(path) }
     case 'Glob':
     case 'Grep':
-      return { tool: 'search', title: 'Search', ...some(oneLine(str(fields['pattern']))) }
+      return { tool: 'search', title: TOOL.search, ...some(oneLine(str(fields['pattern']))) }
     case 'WebFetch':
-      return { tool: 'web', title: 'Fetch', ...some(site(str(fields['url']))) }
+      return { tool: 'web', title: TOOL.fetch, ...some(site(str(fields['url']))) }
     case 'WebSearch':
-      return { tool: 'web', title: 'Search the web', ...some(oneLine(str(fields['query']))) }
+      return { tool: 'web', title: TOOL.webSearch, ...some(oneLine(str(fields['query']))) }
     case 'Task':
     case 'Agent':
       return {
@@ -100,11 +100,11 @@ function describe(
         ...some(oneLine(str(fields['description']) || str(fields['prompt']), 120)),
       }
     case 'Skill':
-      return { tool: 'other', title: 'Skill', ...some(str(fields['skill'])) }
+      return { tool: 'other', title: TOOL.skill, ...some(str(fields['skill'])) }
     case 'ToolSearch':
-      return { tool: 'other', title: 'Find tools', ...some(oneLine(str(fields['query']))) }
+      return { tool: 'other', title: TOOL.findTools, ...some(oneLine(str(fields['query']))) }
     case 'ExitPlanMode':
-      return { tool: 'other', title: 'Plan', ...some(oneLine(str(fields['plan']), 120)) }
+      return { tool: 'other', title: TOOL.plan, ...some(oneLine(str(fields['plan']), 120)) }
   }
   // Any other agent's tool: told by what its name says it does.
   const lower = name.toLowerCase()

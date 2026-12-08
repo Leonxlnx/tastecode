@@ -7,17 +7,28 @@
  * (apps/desktop/src/host/chat). The few that neither had are marked "new".
  */
 
-/** What a tool row is called. The host's words (host/chat/describe.ts). */
+/** What a tool row is called. The host's words (host/chat/describe.ts). A tool with none of
+    these names is called by its own, made readable ("list_issues" is "List issues"). */
 export const TOOL = {
   run: 'Run',
   edit: 'Edit',
   write: 'Write',
   agent: 'Agent',
+  read: 'Read',
+  search: 'Search',
+  fetch: 'Fetch',
+  webSearch: 'Search the web',
+  skill: 'Skill',
+  findTools: 'Find tools',
+  plan: 'Plan',
   /** An automatic reviewer deciding on a risky step. Classic client: "Auto-review" (ui/approval-modes.ts). */
   review: 'Auto-review',
   /** Something the agent reported that has no row of its own. New. */
   event: 'Event',
 } as const
+
+/** How risky the automatic reviewer found a step, over its reasons. New. */
+export const risk = (level: string) => `Risk: ${level}`
 
 /** A request for more access with no command or file to it. Classic client's ask
     (ui/Approval.tsx: "Grant extra access?"), as a row's name. */

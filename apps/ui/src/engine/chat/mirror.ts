@@ -47,7 +47,7 @@ import {
   type ToolRow,
   type UserRow,
 } from './items'
-import { ALWAYS, EXTRA_ACCESS, TOOL, TYPED_ANSWER } from './words'
+import { ALWAYS, EXTRA_ACCESS, risk, TOOL, TYPED_ANSWER } from './words'
 
 export type Entry = { seq?: number | undefined; event: DomainEvent }
 export type ProviderNotice = NonNullable<Item['notice']>
@@ -687,7 +687,7 @@ export class ChatMirror {
           : review.status === 'denied'
             ? 'denied'
             : 'failed'
-    const said = [review.riskLevel ? `Risk: ${review.riskLevel}` : '', review.rationale ?? '']
+    const said = [review.riskLevel ? risk(review.riskLevel) : '', review.rationale ?? '']
       .filter(Boolean)
       .join('\n')
     this.put({
