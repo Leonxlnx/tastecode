@@ -54,6 +54,20 @@
         "anti-slop/no-known-value-widening": "off",
         "anti-slop/no-widen-then-assert": "off"
       }
+    },
+    {
+      "files": ["apps/ui/src/engine/lib/**"],
+      "rules": {
+        "anti-slop/no-chained-type-assertions": "error",
+        "anti-slop/no-known-value-widening": "error",
+        "anti-slop/no-widen-then-assert": "error"
+      }
+    },
+    {
+      "files": ["apps/ui/src/engine/lib/**/*.test.ts", "apps/ui/src/engine/lib/**/*.test.tsx"],
+      "rules": {
+        "anti-slop/no-chained-type-assertions": "off"
+      }
     }
   ],
   "rules": {

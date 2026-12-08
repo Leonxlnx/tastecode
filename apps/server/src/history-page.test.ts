@@ -5,7 +5,7 @@ import {
   prependCompleteHistory,
   reduceEventLog,
   threadItems,
-} from '../../web/src/thread-store.js'
+} from '../../ui/src/engine/lib/thread-store.js'
 import {
   DEFAULT_HISTORY_PAGE_TURNS,
   InvalidHistoryCursorError,

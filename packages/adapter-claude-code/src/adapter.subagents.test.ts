@@ -7,7 +7,7 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk'
 import type { DomainEvent, Item, Subagent } from '@harness/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { reduce, emptyThread } from '../../../apps/web/src/thread-store.js'
+import { reduce, emptyThread } from '../../../apps/ui/src/engine/lib/thread-store.js'
 import { ClaudeCodeAdapter, CLAUDE_CAPABILITIES } from './adapter.js'
 import type { ClaudeQueryFactory, ClaudeQueryRuntime } from './sdk-runtime.js'
 

@@ -6,12 +6,10 @@
  */
 import type { MessagePortMain } from 'electron'
 import { spawn, type IPty } from 'node-pty'
-import { execFile } from 'node:child_process'
 import { lstatSync, statSync } from 'node:fs'
 import { enableCompileCache } from 'node:module'
 import { homedir } from 'node:os'
 import { delimiter, join, sep } from 'node:path'
-import { promisify } from 'node:util'
 import type { ClientMessage, HostMessage } from '@yolren/contracts'
 import {
   copyEntry,
@@ -44,6 +42,7 @@ import {
   signInGitHub,
   switchGitHub,
 } from './github'
+import { runGit } from './git'
 import { cloneProject, createProject, projectsHome } from './projects'
 import { claudeSeat } from './seat'
 import { openInBrowser } from './tools'
@@ -82,7 +81,6 @@ const shellArgs = isWindows ? ['-NoLogo'] : ['-l']
 /** Terminal output collects this long, then crosses to the window as one message, not hundreds. */
 const FLUSH_MS = 4
 
-const run = promisify(execFile)
 /** How long a git command may take before it counts as no answer. */
 const GIT_TIMEOUT_MS = 4000
 
@@ -98,9 +96,7 @@ function display(path: string) {
  */
 async function readGit(path: string) {
   const git = async (...args: string[]) =>
-    (
-      await run('git', args, { cwd: path, timeout: GIT_TIMEOUT_MS, windowsHide: true })
-    ).stdout.trim()
+    (await runGit(args, { cwd: path, timeout: GIT_TIMEOUT_MS })).stdout.trim()
   try {
     const listed = await git('branch', '--format=%(refname:short)')
     const branches = listed ? listed.split('\n').filter(Boolean) : []

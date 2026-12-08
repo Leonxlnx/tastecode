@@ -285,17 +285,338 @@
       <div class="topbar-inner">
         <h1>TasteCode</h1>
         <nav>
+          <a href="#interface">Interface</a>
           <a href="#scope">Scope</a>
           <a href="#ready">Checklist</a>
           <a href="#parked">Dev builds only</a>
           <a href="./feature-inventory.html">Inventory</a>
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
-        <span class="meta">2026-12-06 dev 710c610b · nightly 8a60342f · main dd8f4264</span>
+        <span class="meta"
+          >2026-12-08 dev after the luneri-ui landing (base 26f261e61; final dev SHA to follow) ·
+          nightly 8a60342f · main dd8f4264</span
+        >
       </div>
     </div>
 
     <div class="wrap">
+      <section id="interface">
+        <h2>The designer's interface on dev</h2>
+        <p class="sub">
+          December 8: the classic interface (<code>apps/web</code>) and the desktop's classic mode
+          are deleted on dev. The only interface is the designer Luneri's (<code>apps/ui</code>,
+          imported from his app "Yolren", <code>luneri-dev</code> 14aa60ec5). Chats, agents,
+          accounts, models and limits run on TasteCode's server for every provider through a
+          renderer-side engine (<code>apps/ui/src/engine</code>); terminal, files, git, GitHub and
+          pull requests, projects and the iOS Simulator run on his desktop host
+          (<code>apps/desktop/src/host</code>). Light theme only for now. The visible product name
+          lives in one constant, <code>PRODUCT_NAME</code> in <code>apps/ui/src/product.ts</code>
+          ("TasteCode"), because a rename is coming. The landing branch is
+          <code>feat/luneri-ui-base</code> at 26f261e61 (draft PR
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2712">#2712</a> carries
+          <code>feat/luneri-ui</code> to dev); the dev SHA after the landing is filled in when it
+          merges. Edits to his files and how to import his later pushes:
+          <a href="./luneri-ui-import.md">luneri-ui-import.md</a>. Per-feature status:
+          <a href="./feature-inventory.html">feature-inventory.html</a>.
+        </p>
+        <p class="sub">
+          Verified on 26f261e61, per the integration report: hosted CI run 48111188868 green on
+          Windows and macOS (frozen install, lint, typecheck, every test, build); a packaged Windows
+          <code>--dir</code> build ran off screen with its own isolated server and data, signed out,
+          and passed 40 of 40 flow checks (start and sidebar, open a chat, a send refused while
+          signed out, pickers, attachments menu, rename, pin, delete, search, Settings, right panel
+          and pull requests page, relaunch keeps state, clean quit); approvals and questions passed
+          13 of 13 in the unpackaged desktop app against a scripted server with stand-in agents. Not
+          verified: a packaged macOS or Linux build, and a signed-in turn on a real provider (one
+          real OpenCode turn ran by accident, see open problems).
+        </p>
+        <div class="lanes">
+          <div class="lane l-done">
+            <header>In the base <span class="count">9</span></header>
+            <ul>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Scaffold
+                  <span class="d"
+                    >his app imported byte for byte under the path mapping (apps/web → apps/ui,
+                    contracts → packages/host-contracts, host → apps/desktop/src/host), workspace
+                    wiring, license inventory</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Desktop shell
+                  <span class="d"
+                    >Electron opens only his interface; his host runs as a utility process on a
+                    MessagePort handed only to the interface's own page; restarted when it exits;
+                    CSP with one local server endpoint; Windows packaging without his macOS-only
+                    native addon</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Engine, chat half
+                  <span class="d"
+                    >list, open, stream, send, stop, approvals and questions, permissions, rename,
+                    mark, delete, search and slash commands through TasteCode's server; editing an
+                    earlier message and forking stay hidden because the server cannot do them</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Engine, agents half
+                  <span class="d"
+                    >every source the server has (providers, ACP agents, custom harnesses, API
+                    connections) with install state, sign-in per account, models, efforts,
+                    permission modes, capabilities and plan limits where the server reports
+                    them</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Panels
+                  <span class="d"
+                    >no example data outside his plain-browser demo, the product name from
+                    PRODUCT_NAME, Help rows to the readme, issues and releases, a recover view with
+                    Reload, desktop menu items wired or left out</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Shell signals and updates (package A)
+                  <span class="d"
+                    >update button and Settings › About (check, download, restart to install),
+                    working and running counts to the shell (keep awake, quit gate), taskbar or dock
+                    badge and open-chat from a notification</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Typed answers and draft back (package D, part of C)
+                  <span class="d"
+                    >questions take typed and secret answers, Skip sends no answer, a message the
+                    server refuses goes back into its box with the reason</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Clean
+                  <span class="d"
+                    >apps/web (787 files), the desktop's classic mode and its benchmarks, the
+                    server's workspace file listing and its three contract methods removed; the
+                    engine's client modules moved to apps/ui/src/engine/lib; dev port 5184</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Base fixes
+                  <span class="d"
+                    >a missing word no longer blanks the window (SwapText), the Files editor's agent
+                    is the one in use instead of a fixed Claude Code</span
+                  >
+                </span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="lane l-active">
+            <header>Redesign packages, draft PRs <span class="count">12</span></header>
+            <ul>
+              <li>
+                <i class="tick">●</i>
+                <span
+                  >Phone pairing (B) <span class="d">gap row 1; branch feat/luneri-ui-phone</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">●</i>
+                <span
+                  >Queue, steer, restore and undo (C, E)
+                  <span class="d">gap rows 8, 9, 23, 24; branch feat/luneri-ui-chatflow</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">●</i>
+                <span
+                  >Code blocks and pictures (F)
+                  <span class="d">gap rows 25, 27, 28; branch feat/luneri-ui-code</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">●</i>
+                <span
+                  >Branches, private checkouts, pull request actions (G, S)
+                  <span class="d">gap rows 13, 14, 15, 39; branch feat/luneri-ui-git</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">●</i>
+                <span
+                  >Chat and project management in the sidebar (H)
+                  <span class="d">gap rows 43, 44, 45, 51; branch feat/luneri-ui-sidebar</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">●</i>
+                <span
+                  >Commit, push, open a pull request (I)
+                  <span class="d">gap rows 36, 37, 38; branch feat/luneri-ui-commit</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">●</i>
+                <span
+                  >Agents, models and first run, API connections and accounts (J, K, L)
+                  <span class="d"
+                    >gap rows 11, 12, 54 to 59, 78; branch feat/luneri-ui-agentset</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">●</i>
+                <span
+                  >Usage page and feedback sheet (M, N)
+                  <span class="d">gap rows 60, 61; branch feat/luneri-ui-usage</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">●</i>
+                <span
+                  >Subagents (O)
+                  <span class="d">gap rows 29, 30; branch feat/luneri-ui-subagents</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">●</i>
+                <span
+                  >Skill and MCP pickers, Creatify, voice dictation (P)
+                  <span class="d">gap rows 16, 17, 18; branch feat/luneri-ui-composer</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">●</i>
+                <span
+                  >The agent's browser and devices (Q)
+                  <span class="d">gap rows 79 in part, 80, 81; branch feat/luneri-ui-browser</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">●</i>
+                <span
+                  >MCP servers and skills for every agent (R)
+                  <span class="d">gap rows 68, 69, 70; branch feat/luneri-ui-mcp</span>
+                </span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="lane l-todo">
+            <header>Open P1 gaps <span class="count">12</span></header>
+            <ul>
+              <li>
+                <i class="tick"></i>
+                <span>Phone pairing in Settings <span class="d">row 1; draft phone</span></span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Queued prompts: edit, remove, reorder
+                  <span class="d">row 8; draft chatflow</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span>Steer a running turn <span class="d">row 9; draft chatflow</span></span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Real branch switch from the composer <span class="d">row 13; draft git</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Isolated chat in a private worktree <span class="d">row 14; draft git</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Checkpoint restore per turn, undo the restore
+                  <span class="d">row 23; draft chatflow</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >One-click undo of a turn's edited files
+                  <span class="d">row 24; draft chatflow</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Syntax highlighting in code blocks <span class="d">row 25; draft code</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span>Commit from the app <span class="d">row 36; draft commit</span></span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span>Push or publish the branch <span class="d">row 37; draft commit</span></span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Create a pull request from the review <span class="d">row 38; draft commit</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Dark theme
+                  <span class="d"
+                    >row 71; no package: needs a dark token set from the designer or Leon</span
+                  >
+                </span>
+              </li>
+            </ul>
+          </div>
+        </div>
+        <p class="sub">
+          "Row" is a row of the coordination GAP-LIST (86 classic features missing or partial in the
+          new interface, kept outside the repository). Its P1 rows 2, 3, 4, 10 and 22 are done in
+          the base; the other P1 rows are the twelve above. Fourteen redesign packages are planned
+          as separate draft PRs, none of them in this landing; the twelve listed are the
+          <code>feat/luneri-ui-*</code> package branches on GitHub on December 8, and each PR states
+          its own verification. Open problems from the integration: right after start the chat box
+          can send before the agents' sign-ins are read (one real OpenCode turn ran that way in an
+          isolated profile); while agents load the box's model changes once or twice; deleting a
+          project's last chat removes the project from the sidebar. The menu items Archive chat,
+          Rollback, Fast mode, Creatify and Isolated chat are left out until their features return.
+        </p>
+      </section>
+
       <section id="scope">
         <p>
           December 6 on dev (710c610b, not on nightly or main): 34 pull requests merged, each after
@@ -2219,7 +2540,9 @@
                     (#2248) and one notice look (#2250), the narrow pull request pane (#2247) and
                     the beta's hotfixes merged down from main (#2254); a packaged Windows smoke of
                     eeb4d3e5 passed; not verified: macOS, a real Codex Design run past Build, and
-                    the update toast</span
+                    the update toast. These UI items live in the classic client, which dev no longer
+                    has since the luneri-ui landing (December 8); nightly keeps them until dev is
+                    promoted again</span
                   >
                 </span>
               </li>
@@ -2334,7 +2657,9 @@
           and other unpackaged runs, or a local package from pnpm run dist or dist:dir) offers the
           providers below; a release build offers only Claude Code, Codex, Grok, Cursor and
           Antigravity. Cursor and Antigravity left this list with v0.5 (#2007). Phone access is
-          separate: it needs HARNESS_PHONE_ACCESS=1, which pnpm dev sets.
+          separate: it needs HARNESS_PHONE_ACCESS=1, which pnpm dev sets. On dev the designer's
+          interface lists every provider the server offers; pairing a phone from Settings › Phone is
+          not in it yet (draft feat/luneri-ui-phone).
         </p>
         <div class="parked">
           <span>OpenCode adapter, also for a user's own API key</span>
