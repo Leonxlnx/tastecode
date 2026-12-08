@@ -1,0 +1,933 @@
+/**
+ * One chat as the window knows it (its items and what's known beside them), kept current
+ * from the server's events: the same events whether they come from the chat's saved log
+ * (`replay`, when a chat is opened) or live (`apply` and `delta`), so a chat reads the same
+ * after a reload as it did while it happened.
+ *
+ * The server's model and the window's differ in a few ways this makes up for:
+ * - A turn's end is an event there and a row here (how it went, how long, what it changed).
+ * - A permission ask is a request of its own there, tied to no item; here it's the tool's own
+ *   row, asking. The request takes the row of the step it's about when there is one, and a
+ *   row of its own otherwise, which the step then takes over when it starts.
+ * - Thinking has text there and none here.
+ *
+ * Pure: no server, no timers, no page. What it gives out (`history`, `drain`) are copies; its
+ * own items are changed in place (a text grows as it streams), so they're never handed over.
+ *
+ * Streamed text is the hot path: hundreds of pieces a second. `delta` is one lookup and one
+ * string append; nothing is scanned or copied per piece.
+ */
+import type {
+  ChatEvent,
+  ChatFile,
+  ChatInfo,
+  ChatItem,
+  ChatQuestion,
+  ChatSetup,
+} from '@yolren/contracts'
+import type {
+  ApprovalRequest,
+  ApprovalReview,
+  DomainEvent,
+  Item,
+  QueuedTurn,
+  Usage,
+  UserInputRequest,
+} from '../core/dev'
+import { filesOf, mergeFiles } from './diff'
+import {
+  clip,
+  oneLine,
+  samePath,
+  shown,
+  toolRow,
+  userParts,
+  type QuestionRow,
+  type ShownPart,
+  type ToolRow,
+  type UserRow,
+} from './items'
+import { ALWAYS, EXTRA_ACCESS, TOOL, TYPED_ANSWER } from './words'
+
+export type Entry = { seq?: number | undefined; event: DomainEvent }
+export type ProviderNotice = NonNullable<Item['notice']>
+
+/** One of the server's items, and the row it's drawn as. */
+type Dev = {
+  row: string
+  /** As last heard; a tool's text grows here as its output streams. */
+  item: Item
+  /** When this window first heard of it. */
+  seen: number
+  /** It began while this window watched (not read from a log): its time can be told. */
+  watched?: boolean
+  /** Its output is past what's kept: more of it changes nothing. */
+  full?: boolean
+  /** Its change is in the turn's files already. */
+  counted?: boolean
+}
+
+type Turn = {
+  id: string
+  startedAt?: number
+  /** The first and last times its items carry, for a turn whose start or end says none. */
+  firstAt?: number
+  lastAt?: number
+  /** The output tokens used before it. */
+  out: number
+  files: ChatFile[]
+  diff?: string
+  error?: string
+}
+
+type Ask = {
+  request: ApprovalRequest
+  /** None while a log is replayed: an ask answered long ago gets no row. */
+  row?: string
+  /** The row is the ask's own, not a step's. */
+  own: boolean
+  state: 'open' | 'allowed' | 'denied' | 'resolved'
+}
+
+type Question = { request: UserInputRequest; row?: string }
+
+export function blankInfo(setup: ChatSetup): ChatInfo {
+  return {
+    setup,
+    tasks: [],
+    files: [],
+    turns: 0,
+    worked: 0,
+    tokens: { in: 0, out: 0, cached: 0 },
+    cost: 0,
+  }
+}
+
+const copy = <T extends object>(value: T): T => ({ ...value })
+
+export class ChatMirror {
+  /** The chat's rows, in order. Private to the mirror: take `history()` for a copy. */
+  readonly items: ChatItem[] = []
+  readonly info: ChatInfo
+  /** The place in the chat's log of the last event taken in. */
+  cursor: number | undefined
+  /** An event came with no place in the log: a later read can't ask for "what's after". */
+  lost = false
+
+  private readonly cwd: string
+  private readonly now: () => number
+  private readonly noticeText: (notice: ProviderNotice) => string
+  private at = new Map<string, number>()
+  private readonly devs = new Map<string, Dev>()
+  /** Rows still being written or run, with the server's item behind each. */
+  private readonly open = new Map<string, string | undefined>()
+  /** Tools whose output grew since their row was last told. */
+  private readonly dirty = new Set<string>()
+  private out: ChatEvent[] = []
+  private resetOwed = false
+  /** Replaying a log: nothing is queued for the window. */
+  private quiet = false
+  private turn: Turn | undefined
+  private readonly asks = new Map<string, Ask>()
+  private readonly askRows = new Map<string, string>()
+  private readonly questions = new Map<string, Question>()
+  private readonly questionRows = new Map<string, string>()
+  /** Your messages waiting for the turn under way to end, by row. */
+  private readonly waiting = new Set<string>()
+  /** Those of them the server's own list had, the last time it said. */
+  private listed = new Set<string>()
+  /** The server's item behind a tool's row. */
+  private readonly steps = new Map<string, string>()
+  private errors = 0
+
+  constructor(options: {
+    cwd: string
+    setup: ChatSetup
+    now?: () => number
+    /** What a "moved to another provider" line says. */
+    noticeText?: (notice: ProviderNotice) => string
+  }) {
+    this.cwd = options.cwd
+    this.info = blankInfo(options.setup)
+    this.now = options.now ?? Date.now
+    this.noticeText = options.noticeText ?? ((notice) => notice.provider)
+  }
+
+  /* ---------- In ---------- */
+
+  /** Takes in a chat's log. Nothing is queued: the window gets the result whole. */
+  replay(entries: readonly Entry[]): void {
+    this.quiet = true
+    try {
+      for (const { seq, event } of entries) this.fold(event, seq)
+      this.rebuildDirty()
+      this.showOpenAsks()
+    } finally {
+      this.quiet = false
+    }
+  }
+
+  /** Takes in one live event, and queues what the window is to hear of it. */
+  apply(event: DomainEvent, seq?: number): void {
+    this.fold(event, seq)
+  }
+
+  /** A piece of streamed text for an item. */
+  delta(itemId: string, turnId: string, text: string, seq?: number): void {
+    if (!this.fresh(seq)) return
+    let dev = this.devs.get(itemId)
+    if (!dev) {
+      // Text for an item that hasn't been announced: an answer the agent began writing.
+      // Not one for another turn than the one under way (a late piece of an old one).
+      if (this.turn && turnId !== this.turn.id) return
+      dev = {
+        row: itemId,
+        seen: this.now(),
+        item: {
+          id: itemId,
+          turnId: this.turn?.id ?? '',
+          type: 'message',
+          role: 'assistant',
+          status: 'started',
+          createdAt: this.now(),
+        },
+      }
+      this.devs.set(itemId, dev)
+      this.open.set(itemId, itemId)
+      this.put({ id: itemId, kind: 'text', text: '', live: true })
+    }
+    const row = this.items[this.at.get(dev.row) ?? -1]
+    if (row?.kind === 'text') {
+      row.text += text
+      if (this.quiet) return
+      const last = this.out[this.out.length - 1]
+      if (last && 'add' in last && last.add === row.id) last.text += text
+      else this.out.push({ add: row.id, text })
+    } else if (row?.kind === 'tool') {
+      dev.item.text = (dev.item.text ?? '') + text
+      if (!dev.full) this.dirty.add(itemId)
+    }
+    // Thinking has no text here.
+  }
+
+  /** Whether an event at this place in the log is new, noting the place. */
+  private fresh(seq: number | undefined): boolean {
+    if (seq === undefined) {
+      this.lost = true
+      return true
+    }
+    if (this.cursor !== undefined && seq <= this.cursor) return false
+    this.cursor = seq
+    return true
+  }
+
+  private fold(event: DomainEvent, seq: number | undefined): void {
+    if (event.type === 'item.delta')
+      return this.delta(event.itemId, event.turnId, event.textDelta, seq)
+    if (!this.fresh(seq)) return
+    switch (event.type) {
+      case 'turn.started': {
+        const startedAt = event.turn.createdAt
+        this.turn = { id: event.turn.id, startedAt, out: this.info.tokens.out, files: [] }
+        // A new turn starts with no plan: the last one's described work that's done.
+        this.tell({ since: startedAt, doing: '', tasks: [] })
+        break
+      }
+      case 'turn.completed':
+        this.endTurn(event.turnId, event.status, event.completedAt)
+        break
+      case 'item.started':
+        this.heard(event.item, false)
+        break
+      case 'item.completed':
+        this.heard(event.item, true)
+        break
+      case 'thread.error':
+        this.failed(event.message)
+        break
+      case 'plan.updated':
+        this.tell({ tasks: event.steps.map((step) => ({ text: step.text, state: step.status })) })
+        break
+      case 'usage.updated':
+        this.used(event.usage)
+        break
+      case 'diff.updated':
+        this.turnFor(event.turnId).diff = event.diff
+        break
+      case 'approval.requested':
+        this.asked(event.request)
+        break
+      case 'approval.resolved':
+        this.askResolved(event.id)
+        break
+      case 'user_input.requested':
+        this.questioned(event.request)
+        break
+      case 'user_input.resolved':
+        this.questionResolved(event.id)
+        break
+      case 'approval.review.started':
+      case 'approval.review.completed':
+        this.reviewed(event.review)
+        break
+      case 'thread.started':
+        break
+    }
+  }
+
+  /* ---------- Rows ---------- */
+
+  private rowAt(id: string): ChatItem | undefined {
+    const index = this.at.get(id)
+    return index === undefined ? undefined : this.items[index]
+  }
+
+  /** Adds a row, or puts it in place of the one with its id; the window hears of it. */
+  private put(item: ChatItem): void {
+    const index = this.at.get(item.id)
+    if (index === undefined) {
+      this.at.set(item.id, this.items.length)
+      this.items.push(item)
+    } else this.items[index] = item
+    if (this.quiet) return
+    const last = this.out[this.out.length - 1]
+    // The same row told twice in one breath goes once, as it last stood.
+    if (last && 'item' in last && last.item.id === item.id) last.item = copy(item)
+    else this.out.push({ item: copy(item) })
+  }
+
+  /** Changes what's known beside the items. */
+  private tell(info: Partial<ChatInfo>): void {
+    Object.assign(this.info, info)
+    if (this.quiet) return
+    const last = this.out[this.out.length - 1]
+    if (last && 'info' in last) Object.assign(last.info, info)
+    else this.out.push({ info: { ...info } })
+  }
+
+  /** The turn an event belongs to: the one under way, or one whose start wasn't heard. */
+  private turnFor(id: string): Turn {
+    if (this.turn?.id !== id) this.turn = { id, out: this.info.tokens.out, files: [] }
+    return this.turn
+  }
+
+  private heard(item: Item, done: boolean): void {
+    const was = this.devs.get(item.id)
+    // Finished is finished: a start that arrives late (again, after a reconnect) changes nothing.
+    if (was && !done && was.item.status !== 'started') return
+    if (item.turnId && this.turn?.id === item.turnId) {
+      this.turn.firstAt ??= item.createdAt
+      this.turn.lastAt = Math.max(this.turn.lastAt ?? 0, item.createdAt)
+    }
+    if (item.type === 'message' && item.role === 'user') return this.said(item)
+    if (item.type === 'message' || item.type === 'plan') return this.wrote(item, was)
+    if (item.type === 'reasoning') return this.thought(item, was)
+    if (item.type === 'error') {
+      if (this.turn) this.turn.error = item.text ?? ''
+      this.devs.set(item.id, { row: item.id, item, seen: was?.seen ?? this.now() })
+      return this.put({ id: item.id, kind: 'notice', text: item.text ?? '', tone: 'warn' })
+    }
+    if (item.type === 'notice') {
+      const notice = item.notice
+      if (!notice) return
+      this.devs.set(item.id, { row: item.id, item, seen: was?.seen ?? this.now() })
+      return this.put({
+        id: item.id,
+        kind: 'notice',
+        text: this.noticeText(notice),
+        ...(notice.reason === 'session_missing' ? { tone: 'warn' as const } : {}),
+      })
+    }
+    this.did(item, was)
+  }
+
+  /** A message of yours: in place of the one shown when it was sent, if it was sent here. */
+  private said(item: Item): void {
+    const shown = this.rowAt(item.id)
+    this.devs.set(item.id, { row: item.id, item, seen: this.now() })
+    this.waiting.delete(item.id)
+    this.put({
+      id: item.id,
+      kind: 'user',
+      at: item.createdAt,
+      // What was shown as it was sent keeps its order and its previews; the server's copy
+      // has the words first and the attachments by their paths.
+      parts: shown?.kind === 'user' ? shown.parts : userParts(item),
+    })
+  }
+
+  private wrote(item: Item, was: Dev | undefined): void {
+    const row = was?.row ?? item.id
+    const shown = this.rowAt(row)
+    // What streamed stays when the event itself carries no text.
+    const text = item.text || (shown?.kind === 'text' ? shown.text : '')
+    // The row has the words; the item is kept without a second copy of them.
+    this.devs.set(item.id, { row, item: { ...item, text: undefined }, seen: this.now() })
+    const live = item.status === 'started'
+    if (live) this.open.set(row, item.id)
+    else this.open.delete(row)
+    this.put({ id: row, kind: 'text', text, ...(live ? { live } : {}) })
+  }
+
+  private thought(item: Item, was: Dev | undefined): void {
+    const row = was?.row ?? item.id
+    const seen = was?.seen ?? this.now()
+    const watched = was ? was.watched === true : !this.quiet
+    this.devs.set(item.id, { row, item: { ...item, text: undefined }, seen, watched })
+    const live = item.status === 'started'
+    if (live) this.open.set(row, item.id)
+    else this.open.delete(row)
+    // How long it thought: what the agent says, else what this window watched (not a log's).
+    const ms = live ? 0 : (item.durationMs ?? (was?.watched ? this.now() - seen : 0))
+    this.put({ id: row, kind: 'thinking', ...(live ? { live } : {}), ...(ms > 0 ? { ms } : {}) })
+  }
+
+  /** A command, a change, a tool call. */
+  private did(item: Item, was: Dev | undefined): void {
+    const row = was?.row ?? this.rowOfAsk(item) ?? item.id
+    // A tool's event without text keeps what streamed (its output so far).
+    const kept = !item.text && was?.item.text ? { ...item, text: was.item.text } : item
+    const dev: Dev = { row, item: kept, seen: was?.seen ?? this.now() }
+    if (was?.counted) dev.counted = true
+    this.devs.set(item.id, dev)
+    this.steps.set(row, item.id)
+    this.dirty.delete(item.id)
+    if (kept.status === 'started') this.open.set(row, item.id)
+    else this.open.delete(row)
+    if (kept.type === 'file_change' && kept.status === 'completed' && !dev.counted) {
+      dev.counted = true
+      const made = toolRow(row, kept, this.cwd)
+      if (made.file && this.turn) this.turn.files = mergeFiles(this.turn.files, [made.file])
+    }
+    this.put(this.asking(toolRow(row, kept, this.cwd)))
+  }
+
+  /** A row as it stands while an ask about it is open: asking, with "don't ask again". */
+  private asking(row: ToolRow): ToolRow {
+    const ask = this.asks.get(this.askRows.get(row.id) ?? '')
+    if (!ask) return row
+    if (ask.state === 'open') return { ...row, state: 'asking', always: ALWAYS }
+    if (ask.state === 'denied') return { ...row, state: 'denied' }
+    return row
+  }
+
+  /** Tools whose output streamed since they were last told: told again, once each. */
+  private rebuildDirty(): void {
+    if (this.dirty.size === 0) return
+    for (const id of this.dirty) {
+      const dev = this.devs.get(id)
+      if (!dev) continue
+      const row = this.asking(toolRow(dev.row, dev.item, this.cwd))
+      if (row.cut) dev.full = true
+      this.put(row)
+    }
+    this.dirty.clear()
+  }
+
+  /* ---------- Turns ---------- */
+
+  private endTurn(
+    id: string,
+    status: 'completed' | 'interrupted' | 'failed',
+    completedAt: number | undefined,
+    error?: string,
+  ): void {
+    const rowId = `turn:${id}`
+    // Said already (a chat's error ended it): the end itself adds nothing.
+    if (this.at.has(rowId)) {
+      if (this.turn?.id === id) this.turn = undefined
+      return
+    }
+    const turn = this.turnFor(id)
+    this.rebuildDirty()
+    const state = status === 'completed' ? 'done' : status === 'interrupted' ? 'stopped' : 'failed'
+
+    // What the turn left open is closed: nothing is written, thought or run any more.
+    for (const [row] of this.open) {
+      const item = this.rowAt(row)
+      if (!item) continue
+      if (item.kind === 'text' || item.kind === 'thinking') {
+        const { live: _live, ...rest } = item
+        this.put(rest)
+      } else if (item.kind === 'tool' && item.state === 'running') {
+        this.put({ ...item, state: 'failed' })
+      }
+    }
+    this.open.clear()
+    this.closeAsks(state === 'done')
+
+    const from = turn.startedAt ?? turn.firstAt
+    const to = completedAt ?? (this.quiet ? turn.lastAt : this.now())
+    const ms = from !== undefined && to !== undefined ? Math.max(0, to - from) : 0
+    const files = turn.diff ? this.shownFiles(filesOf(turn.diff)) : turn.files
+    const tokens = this.info.tokens.out - turn.out
+    const why = error ?? turn.error
+    this.put({
+      id: rowId,
+      kind: 'turn',
+      state,
+      ms,
+      ...(tokens > 0 ? { tokens } : {}),
+      files,
+      ...(state === 'failed' && why ? { error: why } : {}),
+    })
+    this.turn = undefined
+    this.tell({
+      doing: '',
+      since: 0,
+      turns: this.info.turns + 1,
+      worked: this.info.worked + ms,
+      files: mergeFiles(this.info.files, files),
+    })
+  }
+
+  /**
+   * The asks are over with their turn: one nobody answered can't be answered now (the host
+   * marks it denied too); one that was allowed, and whose step never showed as an item of its
+   * own, went the way the turn did.
+   */
+  private closeAsks(well: boolean): void {
+    for (const ask of this.asks.values()) {
+      const item = ask.row ? this.rowAt(ask.row) : undefined
+      if (item?.kind !== 'tool') continue
+      const { always: _always, ...rest } = item
+      if (item.state === 'asking') this.put({ ...rest, state: 'denied' })
+      else if (ask.own && item.state === 'running')
+        this.put({ ...rest, state: well ? 'done' : 'failed' })
+    }
+    this.asks.clear()
+    this.askRows.clear()
+  }
+
+  private shownFiles(files: ChatFile[]): ChatFile[] {
+    return files.map((file) => ({ ...file, path: shown(file.path, this.cwd) }))
+  }
+
+  /** The chat failed: it says so, what was open is closed, and the turn ends on it. */
+  private failed(message: string): void {
+    this.put({ id: `error:${++this.errors}`, kind: 'notice', text: message, tone: 'warn' })
+    for (const [id, question] of this.questions) {
+      const item = question.row ? this.rowAt(question.row) : undefined
+      if (item?.kind === 'question' && item.state === 'open')
+        this.put({ ...item, state: 'skipped' })
+      this.questions.delete(id)
+    }
+    this.questionRows.clear()
+    if (this.turn) this.endTurn(this.turn.id, 'failed', undefined, message)
+    else this.closeAsks(false)
+  }
+
+  private used(usage: Usage): void {
+    const counted =
+      usage.inputTokens !== 0 ||
+      usage.cachedInputTokens !== 0 ||
+      usage.outputTokens !== 0 ||
+      usage.reasoningTokens !== 0
+    const info: Partial<ChatInfo> = {}
+    // A report with a window says how full the context is, unless its numbers are the
+    // session's running totals (or more than the window holds): those are spend, not context.
+    // The classic client reads it the same way (thread-store.ts).
+    const window = usage.contextWindow
+    if (window !== undefined && usage.totalTokens <= window && !(usage.cumulative && counted))
+      info.context = { used: usage.totalTokens, max: window }
+    if (counted) {
+      const { tokens } = this.info
+      info.tokens = usage.cumulative
+        ? { in: usage.inputTokens, out: usage.outputTokens, cached: usage.cachedInputTokens }
+        : {
+            in: tokens.in + usage.inputTokens,
+            out: tokens.out + usage.outputTokens,
+            cached: tokens.cached + usage.cachedInputTokens,
+          }
+    }
+    if (usage.costUsd !== undefined)
+      info.cost = usage.cumulative ? usage.costUsd : this.info.cost + usage.costUsd
+    if (usage.model) info.model = usage.model
+    if (Object.keys(info).length > 0) this.tell(info)
+  }
+
+  /* ---------- Asks ---------- */
+
+  /** The running step an ask is about, if it shows as an item already. */
+  private stepOf(request: ApprovalRequest): string | undefined {
+    for (const [row, id] of this.open) {
+      const item = id === undefined ? undefined : this.devs.get(id)?.item
+      if (!item || this.askRows.has(row)) continue
+      if (request.kind === 'command' && item.type === 'command') {
+        if (request.command && item.command?.trim() === request.command.trim()) return row
+      } else if (request.kind === 'file_change' && item.type === 'file_change') {
+        if (request.path && item.path && samePath(item.path, request.path)) return row
+      }
+    }
+    return undefined
+  }
+
+  /** An ask's own row that a step now starting is about: the step takes the row over. */
+  private rowOfAsk(item: Item): string | undefined {
+    if (item.type !== 'command' && item.type !== 'file_change') return undefined
+    for (const ask of this.asks.values()) {
+      if (!ask.own || !ask.row || ask.state === 'denied') continue
+      const { request } = ask
+      const same =
+        item.type === 'command'
+          ? request.kind === 'command' &&
+            !!request.command &&
+            item.command?.trim() === request.command.trim()
+          : request.kind === 'file_change' &&
+            !!request.path &&
+            !!item.path &&
+            samePath(item.path, request.path)
+      if (!same) continue
+      ask.own = false
+      return ask.row
+    }
+    return undefined
+  }
+
+  private ownRow(id: string, request: ApprovalRequest): ToolRow {
+    const detail =
+      request.kind === 'command'
+        ? oneLine(request.command ?? '')
+        : request.kind === 'file_change'
+          ? shown(request.path ?? '', this.cwd)
+          : oneLine(request.reason ?? '') || shown(request.path ?? '', this.cwd)
+    return {
+      id,
+      kind: 'tool',
+      tool: request.kind === 'command' ? 'run' : request.kind === 'file_change' ? 'edit' : 'other',
+      name: request.kind,
+      title:
+        request.kind === 'command'
+          ? TOOL.run
+          : request.kind === 'file_change'
+            ? TOOL.edit
+            : EXTRA_ACCESS,
+      ...(detail ? { detail } : {}),
+      state: 'asking',
+      always: ALWAYS,
+      // Why the agent says it needs it, in its words.
+      ...(request.kind !== 'permissions' ? clip(request.reason) : {}),
+    }
+  }
+
+  private asked(request: ApprovalRequest): void {
+    if (this.asks.has(request.id)) return
+    // In a log the ask is only noted: most were answered long ago, and how isn't recorded.
+    // Those still open when the log ends get their rows then (showOpenAsks).
+    if (this.quiet) {
+      this.asks.set(request.id, { request, own: true, state: 'open' })
+      return
+    }
+    this.showAsk(request)
+  }
+
+  private showAsk(request: ApprovalRequest): void {
+    const step = this.stepOf(request)
+    const row = step ?? `ask:${request.id}`
+    this.asks.set(request.id, { request, row, own: step === undefined, state: 'open' })
+    this.askRows.set(row, request.id)
+    const item = step === undefined ? undefined : this.rowAt(step)
+    if (item?.kind === 'tool') this.put({ ...item, state: 'asking', always: ALWAYS })
+    else this.put(this.ownRow(row, request))
+  }
+
+  private showOpenAsks(): void {
+    for (const [id, ask] of this.asks) {
+      if (ask.row || ask.state !== 'open') continue
+      this.asks.delete(id)
+      this.showAsk(ask.request)
+    }
+    for (const question of this.questions.values()) if (!question.row) this.showQuestion(question)
+  }
+
+  /** The row an answered ask goes back to: the step's own state, or running for its own row. */
+  private afterAsk(ask: Ask, allow: boolean): void {
+    const item = ask.row ? this.rowAt(ask.row) : undefined
+    if (item?.kind !== 'tool') return
+    const { always: _always, ...rest } = item
+    if (!allow) return this.put({ ...rest, state: 'denied' })
+    const step = ask.own ? undefined : this.devs.get(this.steps.get(item.id) ?? '')
+    this.put(step ? toolRow(item.id, step.item, this.cwd) : { ...rest, state: 'running' })
+  }
+
+  private askResolved(id: string): void {
+    const ask = this.asks.get(id)
+    if (!ask) return
+    if (!ask.row) {
+      this.asks.delete(id)
+      return
+    }
+    // Answered here: the row says so already. Answered elsewhere: how isn't said, so the
+    // step is taken to go on, and what it then does shows.
+    if (ask.state === 'open') {
+      ask.state = 'resolved'
+      this.afterAsk(ask, true)
+    }
+  }
+
+  private reviewed(review: ApprovalReview): void {
+    const state: ToolRow['state'] =
+      review.status === 'in_progress'
+        ? 'running'
+        : review.status === 'approved'
+          ? 'done'
+          : review.status === 'denied'
+            ? 'denied'
+            : 'failed'
+    const said = [review.riskLevel ? `Risk: ${review.riskLevel}` : '', review.rationale ?? '']
+      .filter(Boolean)
+      .join('\n')
+    this.put({
+      id: `review:${review.id}`,
+      kind: 'tool',
+      tool: 'other',
+      name: 'review',
+      title: TOOL.review,
+      ...(review.description ? { detail: oneLine(review.description) } : {}),
+      state,
+      ...clip(said),
+    })
+  }
+
+  /* ---------- Questions ---------- */
+
+  private questioned(request: UserInputRequest): void {
+    if (this.questions.has(request.id)) return
+    const question: Question = { request }
+    this.questions.set(request.id, question)
+    if (!this.quiet) this.showQuestion(question)
+  }
+
+  private showQuestion(question: Question): void {
+    const { request } = question
+    const row = `q:${request.id}`
+    question.row = row
+    this.questionRows.set(row, request.id)
+    const questions: ChatQuestion[] = request.questions.map((one) => ({
+      question: one.question,
+      ...(one.header ? { header: one.header } : {}),
+      multi: one.multiSelect === true,
+      options: (one.options ?? []).map((option) => ({
+        label: option.label,
+        ...(option.description ? { detail: option.description } : {}),
+      })),
+    }))
+    this.put({ id: row, kind: 'question', questions, state: 'open' })
+    // The card has options to pick and no field to type in.
+    if (request.questions.some((one) => !one.options?.length))
+      this.put({ id: `${row}:typed`, kind: 'notice', text: TYPED_ANSWER, tone: 'warn' })
+  }
+
+  private questionResolved(id: string): void {
+    const question = this.questions.get(id)
+    if (!question) return
+    this.questions.delete(id)
+    if (!question.row) return
+    this.questionRows.delete(question.row)
+    const item = this.rowAt(question.row)
+    // Answered here it says how already; answered elsewhere, what was picked isn't told.
+    if (item?.kind === 'question' && item.state === 'open')
+      this.put({ ...item, state: 'answered', answers: {} })
+  }
+
+  /* ---------- Out ---------- */
+
+  /** What's queued for the window since the last time. `reset`: rows went, which events
+      can't say, so the window gets the chat whole (`history`). */
+  drain(): { events: ChatEvent[]; reset: boolean } {
+    this.rebuildDirty()
+    const events = this.out
+    const reset = this.resetOwed
+    this.out = []
+    this.resetOwed = false
+    return { events, reset }
+  }
+
+  /** Whether anything is queued. */
+  get pending(): boolean {
+    return this.out.length > 0 || this.resetOwed || this.dirty.size > 0
+  }
+
+  /** The chat as it stands, as copies. */
+  history(): { items: ChatItem[]; info: ChatInfo } {
+    this.rebuildDirty()
+    return { items: this.items.map(copy), info: { ...this.info } }
+  }
+
+  /* ---------- What the window does ---------- */
+
+  /** A message of yours, shown at once; the server's copy takes its place under the same id. */
+  addUser(id: string, parts: ShownPart[], at: number, queued: boolean): void {
+    if (queued) this.waiting.add(id)
+    this.put({ id, kind: 'user', at, parts, ...(queued ? { queued } : {}) })
+  }
+
+  /** Whether one of your messages is (still) waiting for the turn under way. */
+  setQueued(id: string, queued: boolean): void {
+    const item = this.rowAt(id)
+    if (item?.kind !== 'user' || Boolean(item.queued) === queued) return
+    if (queued) this.waiting.add(id)
+    else this.waiting.delete(id)
+    const { queued: _queued, ...rest } = item
+    this.put(queued ? { ...rest, queued } : rest)
+  }
+
+  /**
+   * The messages waiting on the server for the turn under way, as it lists them. One the
+   * window doesn't have yet (sent from another window) is shown waiting. Returns the rows
+   * that wait here and aren't in the list any more: each either went to the agent (its copy
+   * comes as an item with the same id) or was taken back elsewhere.
+   */
+  setQueue(queue: readonly QueuedTurn[]): string[] {
+    const listed = new Set<string>()
+    for (const turn of queue) {
+      listed.add(turn.id)
+      const item = this.rowAt(turn.id)
+      if (!item) {
+        this.waiting.add(turn.id)
+        this.put({
+          id: turn.id,
+          kind: 'user',
+          at: turn.createdAt,
+          parts: userParts(turn),
+          queued: true,
+        })
+      } else if (item.kind === 'user' && !item.queued && !this.devs.has(turn.id)) {
+        this.setQueued(turn.id, true)
+      }
+    }
+    const left = [...this.listed].filter((id) => !listed.has(id) && this.waiting.has(id))
+    this.listed = listed
+    return left
+  }
+
+  /** Takes a row out. Events can't say that: the window gets the chat whole next. */
+  removeItem(id: string): void {
+    const index = this.at.get(id)
+    if (index === undefined) return
+    this.items.splice(index, 1)
+    this.waiting.delete(id)
+    this.open.delete(id)
+    this.reindex()
+    this.resetOwed = true
+  }
+
+  private reindex(): void {
+    this.at = new Map(this.items.map((item, index) => [item.id, index]))
+  }
+
+  /** Earlier rows of the chat (an older page of its log, already made into rows), put
+      before what's here, with what they add to the chat's totals. */
+  prepend(items: ChatItem[], totals: Pick<ChatInfo, 'turns' | 'worked' | 'files'>): void {
+    const fresh = items.filter((item) => !this.at.has(item.id))
+    if (fresh.length > 0) {
+      const all = fresh.concat(this.items)
+      this.items.length = 0
+      for (const item of all) this.items.push(item)
+      this.reindex()
+    }
+    Object.assign(this.info, {
+      turns: this.info.turns + totals.turns,
+      worked: this.info.worked + totals.worked,
+      files: mergeFiles(totals.files, this.info.files),
+    })
+    this.resetOwed = true
+  }
+
+  /** A line of the engine's own in the chat (a message that couldn't be sent, say). */
+  note(id: string, text: string, warn = true): void {
+    this.put({ id, kind: 'notice', text, ...(warn ? { tone: 'warn' as const } : {}) })
+  }
+
+  patchInfo(info: Partial<ChatInfo>): void {
+    this.tell(info)
+  }
+
+  /** The open ask a row stands for. */
+  approvalOf(row: string): string | undefined {
+    const id = this.askRows.get(row)
+    return id !== undefined && this.asks.get(id)?.state === 'open' ? id : undefined
+  }
+
+  questionOf(row: string): UserInputRequest | undefined {
+    return this.questions.get(this.questionRows.get(row) ?? '')?.request
+  }
+
+  /** Your answer to an ask, shown at once. `null` puts the ask back (the answer didn't go). */
+  settleApproval(row: string, allow: boolean | null): void {
+    const ask = this.asks.get(this.askRows.get(row) ?? '')
+    if (!ask) return
+    if (allow === null) {
+      ask.state = 'open'
+      const item = this.rowAt(row)
+      if (item?.kind === 'tool') this.put({ ...item, state: 'asking', always: ALWAYS })
+      return
+    }
+    ask.state = allow ? 'allowed' : 'denied'
+    this.afterAsk(ask, allow)
+  }
+
+  /** Your answer to a question, shown at once: what you picked, or `null` for skipped.
+      `undefined` puts the question back (the answer didn't go). */
+  settleQuestion(row: string, answers: Record<string, string> | null | undefined): void {
+    const item = this.rowAt(row)
+    if (item?.kind !== 'question') return
+    const { answers: _answers, ...rest } = item
+    const next: QuestionRow =
+      answers === undefined
+        ? { ...rest, state: 'open' }
+        : answers === null
+          ? { ...rest, state: 'skipped' }
+          : { ...rest, state: 'answered', answers }
+    this.put(next)
+  }
+
+  /** Whether a turn is under way, as far as the events say. */
+  get running(): boolean {
+    return this.turn !== undefined
+  }
+
+  /** Nothing is under way after all (the server says so), though the log ends mid-turn. */
+  stopped(): void {
+    if (this.turn) this.endTurn(this.turn.id, 'interrupted', undefined)
+  }
+
+  /** Whether the server has said a row's item (a message of yours it took). */
+  confirmed(id: string): boolean {
+    return this.devs.has(id)
+  }
+
+  /** The message that holds some found words: one of yours or the agent's, for search. */
+  find(words: string): { id: string; who: 'you' | 'agent' } | undefined {
+    const needle = words.replace(/\s+/g, ' ').trim().slice(0, 60).toLowerCase()
+    if (!needle) return undefined
+    for (const item of this.items) {
+      const text =
+        item.kind === 'text'
+          ? item.text
+          : item.kind === 'user'
+            ? item.parts.map((part) => ('text' in part ? part.text : '')).join(' ')
+            : ''
+      if (text && text.replace(/\s+/g, ' ').toLowerCase().includes(needle))
+        return { id: item.id, who: item.kind === 'user' ? 'you' : 'agent' }
+    }
+    return undefined
+  }
+
+  /** Your messages shown here that the server hasn't said yet (sent, on their way). */
+  unsaid(): UserRow[] {
+    return this.items.filter(
+      (item): item is UserRow => item.kind === 'user' && !this.devs.has(item.id),
+    )
+  }
+
+  /** One of your messages by its row, if it's there. */
+  userRow(id: string): UserRow | undefined {
+    const item = this.rowAt(id)
+    return item?.kind === 'user' ? item : undefined
+  }
+
+  has(id: string): boolean {
+    return this.at.has(id)
+  }
+}
