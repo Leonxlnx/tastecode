@@ -37,29 +37,48 @@ describe('isAllowedLuneriSender', () => {
 
 describe('trashablePath', () => {
   const data = 'C:\\Users\\me\\AppData\\Roaming\\TasteCode'
+  const home = 'C:\\Users\\me'
   const win = path.win32
 
   it('allows an absolute file outside the app data', () => {
-    expect(trashablePath('C:\\work\\app\\old.txt', data, win)).toBe('C:\\work\\app\\old.txt')
-    expect(trashablePath('C:/work/app/../app/old.txt', data, win)).toBe('C:\\work\\app\\old.txt')
-    expect(trashablePath('D:\\elsewhere', data, win)).toBe('D:\\elsewhere')
+    expect(trashablePath('C:\\work\\app\\old.txt', data, home, win)).toBe('C:\\work\\app\\old.txt')
+    expect(trashablePath('C:/work/app/../app/old.txt', data, home, win)).toBe(
+      'C:\\work\\app\\old.txt',
+    )
+    expect(trashablePath('D:\\elsewhere', data, home, win)).toBe('D:\\elsewhere')
+  })
+
+  it('allows what is inside the home folder, and other users’ folders', () => {
+    expect(trashablePath('C:\\Users\\me\\Desktop\\old', data, home, win)).toBe(
+      'C:\\Users\\me\\Desktop\\old',
+    )
+    expect(trashablePath('C:\\Users\\other', data, home, win)).toBe('C:\\Users\\other')
   })
 
   it.each([
     ['a relative path', 'old.txt'],
     ['a drive root', 'C:\\'],
+    ['another drive root', 'D:\\'],
+    ['a UNC share root', '\\\\server\\share'],
     ['the app data', data],
     ['a file in the app data', `${data}\\window-state.json`],
     ['a folder holding the app data', 'C:\\Users\\me\\AppData'],
+    ['the home folder', home],
+    ['the home folder in another case and with a trailing slash', 'c:\\users\\ME\\'],
+    ['the home folder through ..', 'C:\\Users\\me\\Desktop\\..'],
+    ['the folder holding the home folder', 'C:\\Users'],
     ['a NUL byte', 'C:\\work\\a\0b'],
     ['not a string', 42],
   ])('refuses %s', (_name, value) => {
-    expect(trashablePath(value, data, win)).toBeUndefined()
+    expect(trashablePath(value, data, home, win)).toBeUndefined()
   })
 
-  it('refuses the POSIX root', () => {
-    expect(trashablePath('/', '/Users/me/Library/Application Support/TasteCode', path.posix)).toBe(
-      undefined,
+  it('refuses the POSIX root, the home folder and every folder holding it', () => {
+    const mac = '/Users/me/Library/Application Support/TasteCode'
+    for (const value of ['/', '/Users', '/Users/me', '/users/me/', '/Users/me/work/..'])
+      expect(trashablePath(value, mac, '/Users/me', path.posix)).toBeUndefined()
+    expect(trashablePath('/Users/me/work/old', mac, '/Users/me', path.posix)).toBe(
+      '/Users/me/work/old',
     )
   })
 })
@@ -104,6 +123,7 @@ describe('registerLuneriIpc', () => {
       trash: vi.fn(async () => true),
       reveal: vi.fn(),
       protectedDirectory: path.resolve('app-data'),
+      homeDirectory: path.resolve('home', 'me'),
       popOut: vi.fn(),
       isSideChatWindow: () => false,
       notify: vi.fn(),
@@ -144,6 +164,8 @@ describe('registerLuneriIpc', () => {
     expect(await allowed.call(LUNERI_CHANNELS.trash, file)).toBe(true)
     expect(allowed.deps.trash).toHaveBeenCalledExactlyOnceWith(file)
     expect(await allowed.call(LUNERI_CHANNELS.trash, path.resolve('app-data', 'x'))).toBe(false)
+    expect(await allowed.call(LUNERI_CHANNELS.trash, path.resolve('home', 'me'))).toBe(false)
+    expect(await allowed.call(LUNERI_CHANNELS.trash, path.resolve('home'))).toBe(false)
     expect(allowed.deps.trash).toHaveBeenCalledOnce()
   })
 })
