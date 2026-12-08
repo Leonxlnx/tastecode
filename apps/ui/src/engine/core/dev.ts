@@ -1,7 +1,7 @@
 /**
- * TasteCode's server protocol and the classic client's helpers, as the engine uses them.
- * With `dev-runtime.ts` this is the only place in `apps/ui` that reaches into
- * `@harness/contracts` and `apps/web/src`, so a move of either changes two files.
+ * TasteCode's server protocol and the client helpers in `../lib` (from the classic client), as
+ * the engine uses them. With `dev-runtime.ts` this is the only place of the chat half that
+ * reaches into `@harness/contracts` and `../lib`, so a move of either changes two files.
  *
  * Nothing here touches the page (`window`): the chat mapping and its tests load it in Node.
  * What does (the WebSocket transport, the desktop bridge) is in `dev-runtime.ts`.
@@ -34,8 +34,8 @@ export type {
   UserInputQuestion,
   UserInputRequest,
 } from '@harness/contracts'
-export type { ConnectionState, MissingServer, Transport } from '../../../../web/src/transport.js'
-export { parseToolCall, toolArgumentSnippet } from '../../../../web/src/ui/tool-call-text.js'
+export type { ConnectionState, MissingServer, Transport } from '../lib/transport.js'
+export { parseToolCall, toolArgumentSnippet } from '../lib/tool-call-text.js'
 
 /** The server may have taken a request whose answer was lost (the transport's
     `IndeterminateRequestError`, told by its name so this file stays free of the page). */

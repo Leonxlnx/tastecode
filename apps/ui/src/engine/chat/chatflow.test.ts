@@ -5,7 +5,7 @@
  */
 import type { ChatItem, ChatSetup, HostMessage } from '@yolren/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { TestTransport, type TestRequestResolver } from '../../../../web/src/test-transport.js'
+import { TestTransport, type TestRequestResolver } from '../lib/test-transport.js'
 import { createConnection } from '../core/connection'
 import type { DomainEvent, MethodName, ResultOf } from '../core/dev'
 import { createProjectsStore } from '../core/projects'

@@ -59,3 +59,12 @@ export type AgentExtras = {
   /** Why it can't be used now, in words to show as they are. */
   problem?: string
 }
+
+/** What `agents.state` carries beyond the agents. */
+export type AgentsStateExtras = {
+  /** The first full roster is in: every agent looked for, every installed agent's sign-in
+      asked (answered, or it couldn't say) and the models of each that may run read, or the
+      reads ran out of time. Until then the chat box neither sends nor picks a model. Absent:
+      the host answers whole (the two-agent host, the demo), so it is complete. */
+  complete?: boolean
+}

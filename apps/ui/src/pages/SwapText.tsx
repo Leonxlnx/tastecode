@@ -43,7 +43,8 @@ const letters = (text: string) =>
   ))
 
 export function SwapText({
-  text,
+  // A word that isn't there (a level a picker doesn't list): no letters, not a blank window.
+  text = '',
   dir = 1,
   className = '',
 }: {

@@ -18,7 +18,17 @@
  * before the app or the page started do not notify.
  */
 
-export const NOTIFICATION_MODES = ['off', 'needs-you', 'needs-you-or-finished'] as const
+/**
+ * `badge-only`: the page shows its own notifications (the designer's interface does, in its
+ * own words and with its own click path), so the shell shows none and only keeps the badge,
+ * counted as for `needs-you`.
+ */
+export const NOTIFICATION_MODES = [
+  'off',
+  'needs-you',
+  'needs-you-or-finished',
+  'badge-only',
+] as const
 export type NotificationMode = (typeof NOTIFICATION_MODES)[number]
 
 export const CHAT_STATES = ['working', 'approval', 'input', 'failed'] as const
@@ -86,6 +96,7 @@ export class ChatAttention {
     const previous = this.#states
     const previousTitles = this.#titles
     const announce = !this.#baseline && away && report.mode !== 'off'
+    const shows = report.mode !== 'badge-only'
     this.#baseline = false
     this.#states = new Map(report.chats.map((chat) => [chat.id, chat.state]))
     this.#titles = new Map(report.chats.map((chat) => [chat.id, notificationTitle(chat.title)]))
@@ -100,7 +111,8 @@ export class ChatAttention {
         this.#unseen.delete(chat.id)
       } else if (announce) {
         this.#unseen.add(chat.id)
-        notify.push({ chatId: chat.id, title: this.#titles.get(chat.id)!, notice: chat.state })
+        if (shows)
+          notify.push({ chatId: chat.id, title: this.#titles.get(chat.id)!, notice: chat.state })
       }
     }
     for (const [id, before] of previous) {

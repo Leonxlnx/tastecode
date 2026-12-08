@@ -2,15 +2,19 @@
  * Messages between the window and the host process. They cross a MessagePort as structured
  * clones, and both ends are ours, so there is no runtime schema check on this hot path.
  */
-import type { AgentExtras } from './agents-extra'
+import type { AgentExtras, AgentsStateExtras } from './agents-extra'
+import type { ChatDraftMessage, ChatQuestionExtras } from './answers-extra'
 import type { ChatCan } from './chat-extra'
 import type { QueueClientMessage, QueueHostMessage } from './queue-extra'
 import type { RestoreClientMessage, RestoreHostMessage } from './restore-extra'
+import type { ChatActivity, ShellClientMessage, ShellHostMessage } from './shell-extra'
 
 export * from './agents-extra'
+export * from './answers-extra'
 export * from './chat-extra'
 export * from './queue-extra'
 export * from './restore-extra'
+export * from './shell-extra'
 
 /** Window → host. */
 export type ClientMessage =
@@ -194,6 +198,7 @@ export type ClientMessage =
   | { type: 'project.clone'; id: string; parent: string; url: string; name?: string }
   | QueueClientMessage
   | RestoreClientMessage
+  | ShellClientMessage
 
 /** Host → window. */
 export type HostMessage =
@@ -284,7 +289,7 @@ export type HostMessage =
       that changes): no, with why, when this Xcode has nothing to send it through. */
   | { type: 'sim.inputs'; udid: string; ok: boolean; error?: string }
   /** The agents, their accounts and limits as the host knows them now (`agents.watch`). */
-  | { type: 'agents.state'; agents: Agent[] }
+  | ({ type: 'agents.state'; agents: Agent[] } & AgentsStateExtras)
   /** Every chat, newest first. */
   | { type: 'chat.list'; chats: ChatSummary[] }
   | { type: 'chat.found'; id: string; hits: ChatHit[] }
@@ -294,6 +299,7 @@ export type HostMessage =
   | { type: 'chat.history'; chat: string; items: ChatItem[]; info: ChatInfo; missing?: boolean }
   /** What happened in a chat since, in order, a few at a time. */
   | { type: 'chat.events'; chat: string; events: ChatEvent[] }
+  | ChatDraftMessage
   /** A folder's MCP servers (`error`: Claude Code couldn't be asked). */
   | { type: 'mcp.list'; cwd: string; servers: McpServer[]; error?: string }
   /** An MCP server added or removed, or why not. */
@@ -327,6 +333,7 @@ export type HostMessage =
   | { type: 'project.made'; id: string; path?: string; error?: string }
   | QueueHostMessage
   | RestoreHostMessage
+  | ShellHostMessage
 
 /** The coding agents Yolren connects: each is a command-line tool with its own sign-in. On
     TasteCode's server it names a source: a provider (`codex`, `claude-code`), one of a
@@ -450,6 +457,8 @@ export type ChatSummary = {
   unread: boolean
   /** Not one of the sidebar's chats. */
   kind?: ChatKind
+  /** What it's doing, finer than `state`, for the desktop shell's signals. */
+  activity?: ChatActivity
   /** For a chat with no folder: the folder Yolren keeps for it to work in, once made (the
       right panel's Files, Changes and Terminal show it). */
   work?: string
@@ -578,7 +587,7 @@ export type ChatQuestion = {
   /** More than one option can be picked. */
   multi: boolean
   options: { label: string; detail?: string }[]
-}
+} & ChatQuestionExtras
 
 /** One thing in a chat, in the order it happened. An item sent again (same id) replaces
     the one before: a tool finishing, an ask answered. */
