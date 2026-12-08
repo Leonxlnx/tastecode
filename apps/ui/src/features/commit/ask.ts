@@ -10,8 +10,7 @@ import type { PullRequests } from '../../connect'
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
-/** A pull request as the one asking knows it: enough to draw its row until GitHub's list
-    has it (its search can be a little behind a pull request made a moment ago). */
+/** A pull request as the one asking knows it. */
 export type AskedPullRequest = {
   repo: string
   number: number
@@ -58,35 +57,27 @@ export function useAskedPullRequest(take: (pr: AskedPullRequest) => void) {
   }, [now])
 }
 
-/** The list with the asked pull request in it, and its row. GitHub's own row wins; until
-    it has one, a row from what the asker knows (nothing made up: no counts, no checks). */
-export function withAsked(
-  list: PullRequests,
+/** Waits between reads of the list for a pull request GitHub's search doesn't have yet:
+    it indexes a new one within seconds. */
+export const ASK_WAITS = [0, 2000, 4000, 8000]
+
+/** The list, read until it has the asked pull request (or it can't be read, or the waits run
+    out), and its row. Only GitHub's own row: none is made up, so its counts are real. */
+export async function findAsked(
+  read: () => Promise<PullRequests>,
   pr: AskedPullRequest,
-): { list: PullRequests; row: PullRequest | null } {
-  if (list.state !== 'ok') return { list, row: null }
+  waits: readonly number[] = ASK_WAITS,
+): Promise<{ list: PullRequests; row: PullRequest | null }> {
   const same = (one: PullRequest) =>
     one.url === pr.url ||
     (one.repo.toLowerCase() === pr.repo.toLowerCase() && one.number === pr.number)
-  const there = list.prs.find(same)
-  if (there) return { list, row: there }
-  const row: PullRequest = {
-    url: pr.url,
-    number: pr.number,
-    title: pr.title,
-    repo: pr.repo,
-    author: list.login ?? '',
-    state: pr.draft ? 'draft' : 'open',
-    updated: Date.now(),
-    branch: pr.branch,
-    base: pr.base ?? '',
-    added: 0,
-    removed: 0,
-    review: '',
-    checks: '',
-    mine: true,
-    reviewing: false,
-    ...(pr.folder ? { folder: pr.folder } : {}),
+  let list: PullRequests = { state: 'failed', prs: [] }
+  for (const wait of waits) {
+    if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
+    list = await read()
+    if (list.state !== 'ok') return { list, row: null }
+    const row = list.prs.find(same)
+    if (row) return { list, row }
   }
-  return { list: { ...list, prs: [row, ...list.prs] }, row }
+  return { list, row: null }
 }
