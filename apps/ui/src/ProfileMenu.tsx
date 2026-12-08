@@ -17,7 +17,7 @@
  *
  * The usage is real: every signed-in account of every agent (agents.ts), the one each
  * agent is using first; with nobody signed in, one row that opens Settings to connect.
- * The gear opens Settings. The tray's actions only close the menu for now.
+ * The gear opens Settings. Help's rows open TasteCode's pages on GitHub (help.ts).
  */
 import {
   useEffect,
@@ -32,12 +32,14 @@ import {
 import { createPortal } from 'react-dom'
 import { AGENT_LOGO, nameOf, resets, tightest, useAgents, useNow } from './agents'
 import avatar from './assets/logo.png'
+import { openLink } from './chat/store'
+import { HELP_LINKS, helpLinkOf } from './help'
 import { HelpIcon, KeyboardIcon, PlusIcon, SettingsIcon } from './icons'
 import { ChevronIcon } from './pages/NavIcons'
 import { Tip } from './Tip'
 import { light } from './menu'
 
-const HELP = ['Documentation', 'Send feedback', 'What’s new']
+const HELP = HELP_LINKS.map((link) => link.label)
 
 const MAC = navigator.userAgent.includes('Mac')
 /** How long the fade-out takes before it's removed (desktop.css matches). */
@@ -191,7 +193,11 @@ export function ProfileMenu({
       else if (active === 'settings' || active === 'connect' || active === 'shortcuts') {
         onClose(false)
         onSettings(active === 'shortcuts' ? 'shortcuts' : undefined)
-      } else onClose(true)
+      } else {
+        onClose(true)
+        const link = helpLinkOf(active)
+        if (link) openLink(link)
+      }
     } else if (e.key === 'Escape' || e.key === 'Tab') onClose(true)
     else handled = false
     if (handled) {
@@ -221,7 +227,9 @@ export function ProfileMenu({
       onClick={() => {
         if (opens) return toggle(key)
         onClose(false)
+        const link = helpLinkOf(key)
         if (key === 'shortcuts') onSettings('shortcuts')
+        else if (link) openLink(link)
       }}
     >
       {content}
