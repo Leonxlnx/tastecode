@@ -10,7 +10,11 @@
  * starts on one sign-in folder go one at a time (`oneAtATime`), and a process is let go by
  * closing its input and waiting for it to finish; it's only told to stop if it hangs.
  */
-import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import {
+  execFile,
+  type ChildProcess,
+  type ChildProcessWithoutNullStreams,
+} from 'node:child_process'
 import {
   accessSync,
   closeSync,
@@ -23,6 +27,8 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
+import { spawnCli } from '@harness/proc/cli'
+import { killTree, spawnOwned } from '@harness/proc/kill'
 
 const isWindows = process.platform === 'win32'
 
@@ -206,14 +212,34 @@ export async function locate(name: string): Promise<Tool | null> {
   return tool
 }
 
-/** How a tool is started: directly, or (a .cmd shim on Windows that couldn't be read) through
-    the shell with every argument quoted. The arguments are Yolren's own, never text from
-    outside. */
-function command(tool: Tool, args: string[]) {
-  if (!tool.shim) return { file: tool.file, args: [...(tool.lead ?? []), ...args], shell: false }
-  const quoted = [tool.file, ...args].map((arg) => `"${arg.replaceAll('"', '')}"`).join(' ')
-  return { file: quoted, args: [], shell: true }
+/**
+ * Starts a tool: directly, or (a .cmd shim on Windows that couldn't be read) through
+ * TasteCode's `spawnCli`, which routes it through cmd.exe with every argument escaped for
+ * cmd. Either way the process is owned as a tree, so stopping it stops what it started.
+ */
+function start(
+  tool: Tool,
+  args: string[],
+  options: { env?: NodeJS.ProcessEnv; cwd?: string } = {},
+): ChildProcessWithoutNullStreams {
+  const env = { ...tool.env, ...options.env }
+  if (tool.shim) {
+    return spawnCli(tool.file, args, {
+      env,
+      replaceEnv: true,
+      ...(options.cwd ? { cwd: options.cwd } : {}),
+    })
+  }
+  return spawnOwned(tool.file, [...(tool.lead ?? []), ...args], {
+    env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+    ...(options.cwd ? { cwd: options.cwd } : {}),
+  })
 }
+
+/** The most a tool may print before it counts as runaway and is stopped. */
+const OUTPUT_MAX = 4 << 20
 
 /** Runs a tool to its end: its exit code (null if it couldn't run or took too long) and
     what it printed. Never throws. */
@@ -222,38 +248,54 @@ export function runTool(
   args: string[],
   options: { env?: NodeJS.ProcessEnv; timeout?: number; cwd?: string } = {},
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
-  const { file, args: argv, shell } = command(tool, args)
   return new Promise((done) => {
-    const child = execFile(
-      file,
-      argv,
-      {
-        shell,
-        cwd: options.cwd,
-        env: { ...tool.env, ...options.env },
-        timeout: options.timeout ?? 15_000,
-        encoding: 'utf8',
-        maxBuffer: 4 << 20,
-        windowsHide: true,
-      },
-      (error, stdout, stderr) => {
-        const code = error ? (typeof error.code === 'number' ? error.code : null) : 0
-        done({ code, stdout: stdout ?? '', stderr: stderr ?? '' })
-      },
-    )
-    child.stdin?.end()
+    let child: ChildProcessWithoutNullStreams
+    try {
+      child = start(tool, args, options)
+    } catch {
+      done({ code: null, stdout: '', stderr: '' })
+      return
+    }
+    let stdout = ''
+    let stderr = ''
+    let failed = false
+    const stop = () => {
+      failed = true
+      void killTree(child).catch(() => {})
+    }
+    const timer = setTimeout(stop, options.timeout ?? 15_000)
+    child.stdout.setEncoding('utf8')
+    child.stderr.setEncoding('utf8')
+    child.stdout.on('data', (chunk: string) => {
+      stdout += chunk
+      if (stdout.length > OUTPUT_MAX) stop()
+    })
+    child.stderr.on('data', (chunk: string) => {
+      stderr += chunk
+      if (stderr.length > OUTPUT_MAX) stop()
+    })
+    child.stdin.on('error', () => {})
+    child.stdin.end()
+    let settled = false
+    const finish = (code: number | null) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      done({ code: failed ? null : code, stdout, stderr })
+    }
+    child.on('error', () => finish(null))
+    child.on('close', (code) => finish(code))
   })
 }
 
 /** Starts a tool that runs a while (a sign-in), its output piped back. */
 export function startTool(tool: Tool, args: string[], env: NodeJS.ProcessEnv = {}) {
-  const { file, args: argv, shell } = command(tool, args)
-  return spawn(file, argv, {
-    shell,
-    env: { ...tool.env, ...env },
-    stdio: 'pipe',
-    windowsHide: true,
-  })
+  return start(tool, args, { env })
+}
+
+/** Stops a tool started here, with everything it started. */
+export function stopTool(child: ChildProcess): void {
+  void killTree(child).catch(() => {})
 }
 
 const lines = new Map<string, Promise<void>>()
@@ -298,14 +340,7 @@ export class JsonLines {
   onMessage: (message: Record<string, unknown>) => void = () => {}
 
   constructor(tool: Tool, args: string[], options: { env?: NodeJS.ProcessEnv; cwd?: string } = {}) {
-    const { file, args: argv, shell } = command(tool, args)
-    this.child = spawn(file, argv, {
-      shell,
-      cwd: options.cwd,
-      env: { ...tool.env, ...options.env },
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-    })
+    this.child = start(tool, args, options)
     this.exited = new Promise((done) => {
       this.child.on('error', () => done(null))
       this.child.on('exit', (code) => done(code))
@@ -356,10 +391,12 @@ export class JsonLines {
         new Promise<boolean>((done) => setTimeout(() => done(false), ms).unref()),
       ])
     if (await gone(now ? 300 : FINISH_MS)) return
-    this.child.kill('SIGTERM')
-    if (await gone(STOP_MS)) return
-    this.child.kill('SIGKILL')
-    await this.exited
+    // Told to stop as a tree: a tool started through a shim leaves its program running when
+    // only the shim goes.
+    await Promise.race([
+      killTree(this.child).catch(() => {}),
+      new Promise<void>((done) => setTimeout(done, STOP_MS * 2).unref()),
+    ])
   }
 }
 

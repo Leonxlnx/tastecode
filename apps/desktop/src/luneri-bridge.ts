@@ -1,0 +1,149 @@
+import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
+import { HOST_PORT_MESSAGE, LUNERI_CHANNELS as C } from './luneri-channels.js'
+import { isLuneriKeyChord, type LuneriKeyChord } from './luneri-menu.js'
+
+/**
+ * `window.yolren`: what the designer's interface asks of the desktop shell (its
+ * `DesktopBridge`, packages/host-contracts). Exposed next to `window.harness`, and only in
+ * the luneri interface. Its shape is checked against the contract by
+ * luneri-bridge-contract.ts (type-checked with the host's settings).
+ */
+export type LuneriMaterial = 'glass' | 'vibrancy' | 'acrylic' | 'none'
+
+export type LuneriBridge = {
+  platform: string
+  material: LuneriMaterial
+  connect(): void
+  openFolder(): Promise<string | null>
+  onFullScreen(listener: (full: boolean) => void): void
+  trash(path: string): Promise<boolean>
+  reveal(path: string): void
+  pathForFile(file: File): string
+  popOut(): void
+  setPinned(pinned: boolean): void
+  notify(note: { title: string; body: string; tag: string }): void
+  onNotificationClick(listener: (tag: string) => void): void
+  frame: {
+    minimize(): void
+    toggleMaximize(): void
+    close(): void
+    onMaximized(listener: (maximized: boolean) => void): () => void
+  }
+  zoom: {
+    get(): number
+    set(factor: number): void
+  }
+}
+
+/**
+ * A menu item reaches the page as the key press it listens for, dispatched where a real one
+ * would land (the focused element, else the body) so it bubbles to the page's document and
+ * window listeners. Synthetic: it never goes back to the native menu.
+ */
+/** The page's globals the bridge uses; the desktop package compiles without the DOM lib. */
+type PageGlobals = {
+  document: { activeElement: EventTarget | null; body: EventTarget }
+  KeyboardEvent: new (type: string, init: Record<string, unknown>) => Event
+  postMessage(message: unknown, targetOrigin: string, transfer: readonly unknown[]): void
+}
+function isPage(value: object): value is PageGlobals {
+  return 'document' in value && 'KeyboardEvent' in value && 'postMessage' in value
+}
+/** The window this preload runs in; it always is one. */
+function page(): PageGlobals {
+  const scope: object = globalThis
+  if (!isPage(scope)) throw new Error('The luneri bridge runs only in a page')
+  return scope
+}
+
+export function pressKey(chord: LuneriKeyChord, mac = process.platform === 'darwin'): void {
+  const { document, KeyboardEvent } = page()
+  const target = document.activeElement ?? document.body
+  target.dispatchEvent(
+    new KeyboardEvent('keydown', {
+      key: chord.key,
+      code: chord.code,
+      metaKey: mac,
+      ctrlKey: !mac,
+      shiftKey: chord.shift === true,
+      altKey: chord.alt === true,
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+    }),
+  )
+}
+
+export function createLuneriBridge(): LuneriBridge {
+  ipcRenderer.on(C.key, (_event, chord: unknown) => {
+    if (isLuneriKeyChord(chord)) pressKey(chord)
+  })
+
+  // The host's port lands here, in the isolated preload world, and is handed to the page.
+  // A file:// page's origin is "null", which cannot be named as a target; the message goes
+  // to this window only either way.
+  ipcRenderer.on(C.hostPort, (event) => {
+    page().postMessage(HOST_PORT_MESSAGE, '*', event.ports)
+  })
+
+  // Whether the window is maximised: main says so after each load and on every change.
+  let maximized = false
+  const maximizedListeners = new Set<(maximized: boolean) => void>()
+  ipcRenderer.on(C.maximized, (_event, value: unknown) => {
+    maximized = value === true
+    for (const listener of maximizedListeners) listener(maximized)
+  })
+
+  return {
+    platform: process.platform,
+    // Native window materials are off in TasteCode: the page paints its own sidebar colour.
+    material: 'none',
+    connect: () => ipcRenderer.send(C.hostConnect),
+    openFolder: async () => {
+      const folder: unknown = await ipcRenderer.invoke(C.openFolder)
+      return typeof folder === 'string' ? folder : null
+    },
+    onFullScreen: (listener) => {
+      ipcRenderer.on(C.fullScreen, (_event, full: unknown) => listener(full === true))
+    },
+    trash: async (path) => (await ipcRenderer.invoke(C.trash, path)) === true,
+    reveal: (path) => ipcRenderer.send(C.reveal, path),
+    pathForFile: (file) => {
+      try {
+        return webUtils.getPathForFile(file)
+      } catch {
+        return ''
+      }
+    },
+    popOut: () => ipcRenderer.send(C.popOut),
+    setPinned: (pinned) => ipcRenderer.send(C.pin, pinned === true),
+    notify: (note) => ipcRenderer.send(C.notify, note),
+    onNotificationClick: (listener) => {
+      ipcRenderer.on(C.notificationClick, (_event, tag: unknown) => {
+        if (typeof tag === 'string') listener(tag)
+      })
+    },
+    frame: {
+      minimize: () => ipcRenderer.send(C.minimize),
+      toggleMaximize: () => ipcRenderer.send(C.toggleMaximize),
+      close: () => ipcRenderer.send(C.close),
+      onMaximized: (listener) => {
+        maximizedListeners.add(listener)
+        listener(maximized)
+        return () => {
+          maximizedListeners.delete(listener)
+        }
+      },
+    },
+    zoom: {
+      get: () => webFrame.getZoomFactor(),
+      set: (factor) => {
+        if (Number.isFinite(factor) && factor >= 0.25 && factor <= 5) webFrame.setZoomFactor(factor)
+      },
+    },
+  }
+}
+
+export function exposeLuneriBridge(): void {
+  contextBridge.exposeInMainWorld('yolren', createLuneriBridge())
+}
