@@ -105,6 +105,7 @@ import {
   switchProject,
   useWorkspace,
 } from './workspace'
+import { openFeedback } from './features/feedback/feedback'
 
 /** How hard the model thinks before it answers. */
 const EFFORTS = ['Low', 'Medium', 'High', 'XHigh', 'Max']
@@ -338,6 +339,7 @@ export function Composer({
     const { name, rest } = own
     if (name === 'clear' || name === 'fork') onCommand?.(name)
     else if (name === 'rename' && chat && rest) renameChat(chat.id, rest.slice(0, 120))
+    else if (name === 'feedback') openFeedback('slash_command', { message: rest, chat: chat?.id })
     else if (name === 'model') {
       const id = pickerModel('claude', rest.toLowerCase())
       if (id) {

@@ -119,6 +119,7 @@ import {
 import { openNewProject, useNewProject } from '../projectDialog'
 import { onSettingsAsk } from '../settingsAsk'
 import { paletteActions } from '../features/entries'
+import { FeedbackSheet } from '../Feedback'
 import type { SettingsSection } from '../Settings'
 import logo from '../assets/logo.png'
 
@@ -1222,6 +1223,7 @@ export function NewDesign() {
           onClose={closeSearch}
         />
       )}
+      <FeedbackSheet />
     </div>
   )
 }

@@ -18,6 +18,7 @@ export const OWN: (ChatCommand & { chat?: boolean })[] = [
     own: true,
   },
   { name: 'effort', description: 'Set how hard it thinks', hint: 'low … max', own: true },
+  { name: 'feedback', description: 'Send feedback to the TasteCode team', own: true },
 ]
 
 /** Other names for Yolren's own, as Claude Code and other apps call them. */

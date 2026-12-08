@@ -1,13 +1,16 @@
 /**
- * Where Settings › Usage is reached from, besides Settings' own list: a row in the profile
- * menu's usage card, and search's actions. Kept here so each of his files gains one line that
- * calls in. Each way in shows only when there's something behind it: usage with TasteCode's
- * server.
+ * Where Settings › Usage and the feedback sheet are reached from, besides Settings' own list:
+ * a row in the profile menu's usage card, the profile menu's Help › Send feedback, and
+ * search's actions. Kept here so each of his files gains one line that calls in. Each way in
+ * shows only when there's something behind it: usage with TasteCode's server, feedback when
+ * this build can send it.
  */
 import type { ReactNode } from 'react'
+import { ChatIcon } from '../icons'
 import type { PaletteItem } from '../Palette'
 import { askSettings } from '../settingsAsk'
 import { UsageNavIcon, usageAvailable } from '../settings/Usage'
+import { canSendFeedback, openFeedback } from './feedback/feedback'
 
 /** The profile menu's own way of making a row (`ProfileMenu.tsx`'s `row`). */
 type Row = (key: string, content: ReactNode) => ReactNode
@@ -29,7 +32,8 @@ export function profileRows(row: Row): ReactNode {
 }
 
 /**
- * Does what a profile menu row added here does: the usage page. Says whether it was one of
+ * Does what a profile menu row added or taken over here does: the usage page, or the
+ * feedback sheet for Help's Send feedback (its second row). Says whether it was one of
  * these, so the menu's own action for the row doesn't run too.
  */
 export function profilePick(row: string | null): boolean {
@@ -37,12 +41,24 @@ export function profilePick(row: string | null): boolean {
     askSettings('usage')
     return true
   }
-  return false
+  return row === 'help-1' && openFeedback('account_menu')
 }
 
-/** Search's actions: the usage page. */
+/** Search's actions: the usage page, and Send feedback… when this build can send it. */
 export function paletteActions(): Omit<PaletteItem, 'group'>[] {
-  return usageAvailable
-    ? [{ id: 'usage', label: 'Usage', icon: <UsageNavIcon />, run: () => askSettings('usage') }]
-    : []
+  return [
+    ...(usageAvailable
+      ? [{ id: 'usage', label: 'Usage', icon: <UsageNavIcon />, run: () => askSettings('usage') }]
+      : []),
+    ...(canSendFeedback()
+      ? [
+          {
+            id: 'feedback',
+            label: 'Send feedback…',
+            icon: <ChatIcon />,
+            run: () => void openFeedback('command_palette'),
+          },
+        ]
+      : []),
+  ]
 }
