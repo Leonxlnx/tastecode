@@ -1,0 +1,64 @@
+/**
+ * The desktop shell's own bridge, `window.harness` (apps/desktop/src/preload.ts), as this
+ * interface uses it: typed, and every call optional, so the page runs the same in a plain
+ * browser (where there is no bridge) and in a build whose shell lacks a call (it's then
+ * simply not made). The designer's bridge, `window.yolren`, is host.ts's.
+ *
+ * Read through a local type rather than a global declaration: the engine loads the classic
+ * client's bridge module, which declares `window.harness` with its own type.
+ */
+
+/** The app updater's state, as the shell reports it (apps/desktop/src/app-updater.ts). */
+export type UpdateState = {
+  status:
+    | 'unsupported'
+    | 'idle'
+    | 'checking'
+    | 'downloading'
+    | 'preparing'
+    | 'current'
+    | 'ready'
+    | 'error'
+  currentVersion: string
+  version?: string
+  progress?: number
+  error?: string
+}
+
+/** What a chat is doing, as the shell's notifications care (apps/desktop/src/chat-attention.ts). */
+export type ReportedChatState = 'working' | 'approval' | 'input' | 'failed'
+export type ReportedChat = { id: string; title: string; state: ReportedChatState }
+/** Which chats the shell notifies about: none, those that need you, or also those that end. */
+export type ChatNotificationMode = 'off' | 'needs-you' | 'needs-you-or-finished'
+export type ChatAttentionReport = { mode: ChatNotificationMode; chats: ReportedChat[] }
+
+type Off = () => void
+
+/** The calls this interface makes, each one possibly missing. */
+export type ShellBridge = {
+  isDesktop?: true
+  getUpdateState?: () => Promise<UpdateState>
+  checkForUpdates?: () => Promise<UpdateState>
+  installUpdate?: () => Promise<boolean>
+  onUpdateState?: (listener: (state: UpdateState) => void) => Off
+  /** Chats with a turn under way: a quit that begins while any runs installs no update. */
+  reportRunningAgents?: (count: number) => void
+  /** Chats whose agent works: the computer stays awake while above zero. */
+  reportWorkingAgents?: (count: number) => void
+  /** The chats that aren't at rest: the shell decides what to notify and badges the icon. */
+  reportChatAttention?: (report: ChatAttentionReport) => void
+  /** A chat's notification was pressed. */
+  onOpenChat?: (listener: (chatId: string) => void) => Off
+}
+
+/** The bridge, if this page runs in the desktop app. */
+export function shellBridge(): ShellBridge | undefined {
+  const bridge: unknown = (globalThis as { harness?: unknown }).harness
+  return typeof bridge === 'object' && bridge !== null ? (bridge as ShellBridge) : undefined
+}
+
+/** In the desktop app (its shell is there to tell), not a plain browser. */
+export const inDesktop = (): boolean => shellBridge()?.isDesktop === true
+
+/** Whether the shell shows the notifications and the badge for chats (else the page does). */
+export const shellNotifies = (): boolean => shellBridge()?.reportChatAttention !== undefined

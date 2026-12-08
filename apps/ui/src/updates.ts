@@ -1,0 +1,282 @@
+/**
+ * TasteCode's own updates, as the classic client handled them (apps/web/src/bridge.ts and
+ * app-update-install.ts): the app updater's state from the desktop shell, a check when asked,
+ * and the install.
+ *
+ * The shell checks by itself (soon after it starts, then hourly) and downloads what it finds;
+ * a failure it found on its own stays quiet until someone asks. Installing restarts
+ * TasteCode, and the restart cuts off every chat that is still working, so Update asks first
+ * while chats run: stop them and install now, or wait and install by itself once the last one
+ * ends. The sidebar's count says which chats run (it changes on status changes, never per
+ * streamed delta), and the server has the last word before anything installs, because a
+ * queued prompt starts the next turn a moment after the last one ended.
+ *
+ * Only a turn holds the install. Queued prompts on their own don't: they're saved and come
+ * back after the restart, and a chat can hold them for good with no turn running, which
+ * would keep the update waiting forever.
+ */
+import type { SourceCheck } from '@yolren/contracts'
+import type { ShellBridge, UpdateState } from './shell'
+
+export type { UpdateState }
+
+/** The product's name in what the update says. Stands in for the single brand constant
+    (apps/ui/src/product.ts, on its way) until that lands. */
+export const PRODUCT = 'TasteCode'
+
+export type InstallState =
+  | { phase: 'idle'; failed?: boolean }
+  /** Asking the server whether chats run before a click installs. */
+  | { phase: 'checking' }
+  /** Update was pressed while chats run: stop them now, or wait for them? */
+  | { phase: 'confirming'; running: number }
+  /** Installs by itself once `running` reaches zero. */
+  | { phase: 'waiting'; running: number }
+  /** Install now: stopping the running chats, then installing. */
+  | { phase: 'stopping'; running: number }
+  | { phase: 'installing' }
+
+export type UpdateGate = {
+  /** How many chats the server runs a turn in, or is starting one in; undefined: it can't say. */
+  runningChats(): Promise<number | undefined>
+  /** Ends the running turns; queued prompts stay for after the restart. */
+  stopRunningChats(): Promise<void>
+}
+
+/** A chat that ends sends its next queued prompt within a moment; wait that long first. */
+export const INSTALL_SETTLE_MS = 750
+const MAX_RECHECK_MS = 8_000
+
+/** "1 chat", "3 chats". */
+export const chatCount = (running: number) => `${running} ${running === 1 ? 'chat' : 'chats'}`
+/** The chats a restart would stop, while Update asks about them. */
+export const runningLabel = (running: number) => `${chatCount(running)} still running`
+/** The update waits for them. */
+export const waitingLabel = (running: number) =>
+  `Installs when ${chatCount(running)} ${running === 1 ? 'finishes' : 'finish'}`
+
+/** Where the update stands for a button that offers it: shown only while there's news. */
+export const offered = (state: UpdateState | undefined) =>
+  !!state && ['downloading', 'preparing', 'ready', 'error'].includes(state.status)
+
+export type Updates = ReturnType<typeof createUpdates>
+
+export function createUpdates(deps: {
+  bridge: Pick<
+    ShellBridge,
+    'getUpdateState' | 'checkForUpdates' | 'installUpdate' | 'onUpdateState'
+  > | null
+  gate: UpdateGate | null
+  /** Compares a checkout with GitHub, for a build without the app updater. */
+  source?: () => Promise<SourceCheck>
+  setTimeoutFn?: typeof setTimeout
+  clearTimeoutFn?: typeof clearTimeout
+}) {
+  const { bridge, gate } = deps
+  const later = deps.setTimeoutFn ?? setTimeout
+  const cancel = deps.clearTimeoutFn ?? clearTimeout
+  const listeners = new Set<() => void>()
+  let update: UpdateState | undefined
+  let install: InstallState = { phase: 'idle' }
+  /** The sidebar's running count, as last reported. */
+  let live = 0
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let recheck = INSTALL_SETTLE_MS
+  let started = false
+
+  const changed = () => {
+    for (const listener of listeners) listener()
+  }
+  const publish = (next: InstallState) => {
+    install = next
+    changed()
+  }
+  /** Read afresh after an await: a press or a report may have moved it on. */
+  const phase = (): InstallState['phase'] => install.phase
+  const take = (next: UpdateState) => {
+    update = next
+    changed()
+  }
+
+  /** Reads the shell's state once and follows it; a push that comes first wins. */
+  function start() {
+    if (started) return
+    started = true
+    if (!bridge?.getUpdateState) {
+      take({ status: 'unsupported', currentVersion: '' })
+      return
+    }
+    let pushed = false
+    bridge.onUpdateState?.((next) => {
+      pushed = true
+      take(next)
+    })
+    void bridge.getUpdateState().then(
+      (next) => {
+        if (!pushed) take(next)
+      },
+      () => {
+        if (!pushed) take({ status: 'unsupported', currentVersion: '' })
+      },
+    )
+  }
+
+  const clearTimer = () => {
+    if (timer !== undefined) cancel(timer)
+    timer = undefined
+  }
+
+  async function serverRunning(): Promise<number | undefined> {
+    if (!gate) return undefined
+    try {
+      return await gate.runningChats()
+    } catch {
+      return undefined
+    }
+  }
+
+  async function installNow(): Promise<void> {
+    clearTimer()
+    recheck = INSTALL_SETTLE_MS
+    publish({ phase: 'installing' })
+    let installed = false
+    try {
+      installed = (await bridge?.installUpdate?.()) ?? false
+    } catch {
+      installed = false
+    }
+    // An install that started quits the app; until then this window keeps showing it.
+    if (!installed) publish({ phase: 'idle', failed: true })
+  }
+
+  function scheduleSettle() {
+    if (timer !== undefined) return
+    timer = later(() => {
+      timer = undefined
+      void settle()
+    }, recheck)
+  }
+
+  async function settle(): Promise<void> {
+    if (install.phase !== 'waiting' || live > 0) return
+    const running = await serverRunning()
+    if (install.phase !== 'waiting' || live > 0) return
+    if (!running) {
+      await installNow()
+      return
+    }
+    // The server still runs a chat the sidebar doesn't show yet (a queued prompt starting):
+    // look again until its status arrives.
+    if (install.running !== running) publish({ phase: 'waiting', running })
+    recheck = Math.min(recheck * 2, MAX_RECHECK_MS)
+    scheduleSettle()
+  }
+
+  return {
+    subscribe(listener: () => void) {
+      start()
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+    /** The updater's state; undefined until the shell has said. */
+    update: () => update,
+    install: () => install,
+
+    /** Looks for an update now. A failure shows, as the person asked. */
+    async check(): Promise<UpdateState | undefined> {
+      start()
+      if (!bridge?.checkForUpdates) return update
+      try {
+        const next = await bridge.checkForUpdates()
+        take(next)
+      } catch (cause) {
+        take({
+          status: 'error',
+          currentVersion: update?.currentVersion ?? '',
+          error: cause instanceof Error ? cause.message : String(cause),
+        })
+      }
+      return update
+    },
+
+    /** Compares this checkout with GitHub, for a build without the app updater. */
+    source: (): Promise<SourceCheck> =>
+      deps.source ? deps.source() : Promise.resolve({ error: 'There’s no server to ask.' }),
+
+    /** The sidebar's running count, after every status change (attention.ts). */
+    reportRunningChats(count: number): void {
+      const before = live
+      live = count
+      if (install.phase === 'confirming') {
+        // Once the last chat it asked about ends there's nothing left to stop; Update
+        // installs at once again. Nothing installs without a press.
+        if (count === 0) {
+          if (before > 0) publish({ phase: 'idle' })
+        } else if (install.running !== count) publish({ phase: 'confirming', running: count })
+        return
+      }
+      if (install.phase !== 'waiting') return
+      if (count > 0) {
+        clearTimer()
+        recheck = INSTALL_SETTLE_MS
+        if (install.running !== count) publish({ phase: 'waiting', running: count })
+        return
+      }
+      scheduleSettle()
+    },
+
+    /** Update: installs now when no chat runs, otherwise asks what to do with them. */
+    async requestInstall(): Promise<void> {
+      if (install.phase !== 'idle') return
+      if (live > 0) {
+        publish({ phase: 'confirming', running: live })
+        return
+      }
+      if (!gate) {
+        await installNow()
+        return
+      }
+      publish({ phase: 'checking' })
+      const server = await serverRunning()
+      // Install later or a second press may have moved on meanwhile.
+      if (phase() !== 'checking') return
+      // A turn the sidebar saw start while the server answered counts too.
+      const running = Math.max(server ?? 0, live)
+      if (running === 0) {
+        await installNow()
+        return
+      }
+      publish({ phase: 'confirming', running })
+    },
+
+    /** The answer to Update: wait, and install by itself once the running chats end. */
+    installWhenChatsFinish(): void {
+      if (install.phase !== 'confirming') return
+      publish({ phase: 'waiting', running: install.running })
+      // Only the server knows of a chat that is still starting: look again until it says.
+      if (live === 0) scheduleSettle()
+    },
+
+    /** The answer to Update, or Install now while waiting: stops the running chats, then
+        installs at once. */
+    async stopChatsAndInstall(): Promise<void> {
+      if (install.phase !== 'confirming' && install.phase !== 'waiting') return
+      clearTimer()
+      publish({ phase: 'stopping', running: install.running })
+      try {
+        await gate?.stopRunningChats()
+      } catch {
+        // Quitting ends those chats too; the person asked for the install now.
+      }
+      await installNow()
+    },
+
+    /** Install later: stop waiting, and forget a failed install. */
+    cancelInstall(): void {
+      clearTimer()
+      recheck = INSTALL_SETTLE_MS
+      if (install.phase === 'idle' && !install.failed) return
+      publish({ phase: 'idle' })
+    },
+  }
+}
