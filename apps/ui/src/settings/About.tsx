@@ -16,7 +16,8 @@ import { useEffect, useState } from 'react'
 import type { SourceCheck } from '@yolren/contracts'
 import { openLink } from '../chat/store'
 import { host } from '../host'
-import { RunningIcon } from '../icons'
+import { UpdateIcon } from '../features/shell/icons'
+import { GitHubIcon, InfoIcon, RunningIcon } from '../icons'
 import { Heading } from '../Settings'
 import { inDesktop } from '../shell'
 import { updates, useInstall, useUpdate } from '../signals'
@@ -126,6 +127,9 @@ export function About() {
       <div className="yl-set__sheet">
         <div className="yl-set__card">
           <div className="yl-set__agent">
+            <span className="yl-set__icon">
+              <InfoIcon />
+            </span>
             <span className="yl-set__agent-name">{PRODUCT}</span>
             <span className="yl-set__version">
               {update === undefined ? 'Looking for it' : `${version}${commit}`}
@@ -134,6 +138,9 @@ export function About() {
           <div className="yl-set__account" data-open={unfolded ? '' : undefined}>
             <div className="yl-set__line">
               <div className="yl-set__row" data-still="">
+                <span className="yl-set__icon">
+                  <UpdateIcon />
+                </span>
                 <span className="yl-set__name">Updates</span>
                 {state && (
                   <span className="yl-set__state">
@@ -230,6 +237,9 @@ export function About() {
           <div className="yl-set__account">
             <div className="yl-set__line">
               <div className="yl-set__row" data-still="">
+                <span className="yl-set__icon">
+                  <GitHubIcon />
+                </span>
                 <span className="yl-set__name">github.com/Leonxlnx/tastecode</span>
               </div>
               <button
