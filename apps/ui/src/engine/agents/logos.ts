@@ -5,28 +5,30 @@
  *
  * ProviderIcon is a component (the React Compiler gives it a memo cache), so it is rendered
  * by React's own static renderer, never called as a function: a direct call would put its
- * hooks into whichever component happened to be rendering. `warmMarks` draws the marks when
- * the agents arrive, so a render only reads them.
+ * hooks into whichever component happened to be rendering. That renderer is large, so it is
+ * loaded only when a mark is first needed, and `warmMarks` draws the marks before the agents
+ * that wear them are shown: a render only reads them.
  */
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { ProviderIcon, type ProviderMark } from '../core/dev-agents'
 
 const drawn = new Map<string, string>()
+/** Nothing at all, for a mark not drawn yet (a mask of it shows nothing). */
+const BLANK = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg"/>')}`
+let renderer: Promise<typeof import('react-dom/server')> | undefined
 
-export function markUrl(mark: string): string {
-  let url = drawn.get(mark)
-  if (!url) {
+/** A mark's picture, once `warmMarks` has drawn it. */
+export const markUrl = (mark: string): string => drawn.get(mark) ?? BLANK
+
+/** Draws the marks of the keys given, before the agents that wear them are shown. */
+export async function warmMarks(marks: Iterable<string>): Promise<void> {
+  const missing = [...new Set(marks)].filter((mark) => !drawn.has(mark))
+  if (missing.length === 0) return
+  const { renderToStaticMarkup } = await (renderer ??= import('react-dom/server'))
+  for (const mark of missing) {
     const svg = renderToStaticMarkup(
       createElement(ProviderIcon, { mark: (mark || 'custom') as ProviderMark, size: 24 }),
     ).replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"')
-    url = `data:image/svg+xml,${encodeURIComponent(svg)}`
-    drawn.set(mark, url)
+    drawn.set(mark, `data:image/svg+xml,${encodeURIComponent(svg)}`)
   }
-  return url
-}
-
-/** Draws the marks of the keys given ahead of any render that shows them. */
-export function warmMarks(marks: Iterable<string>) {
-  for (const mark of marks) markUrl(mark)
 }

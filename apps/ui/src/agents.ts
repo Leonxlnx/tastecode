@@ -50,11 +50,18 @@ const subscribe = (listener: () => void) => {
 let send: (message: ClientMessage) => void = (message) => host.send(message)
 
 if (host.available || host.engine) {
+  // Marks without a picture here are drawn before the agents wearing them are shown, outside
+  // any render (engine/agents/logos.ts); in order, so an older state never lands last.
+  let shown = Promise.resolve()
   host.on((message) => {
     if (message.type !== 'agents.state') return
-    // Marks without a picture here are drawn now, outside any render (engine/agents/logos.ts).
-    warmMarks(message.agents.map((agent) => logoKey(agent)).filter((key) => !LOGOS[key]))
-    set(message.agents)
+    const marks = message.agents.map((agent) => logoKey(agent)).filter((key) => !LOGOS[key])
+    shown = shown
+      .then(() => warmMarks(marks))
+      .catch(() => {
+        // Not drawn: those agents go without a mark.
+      })
+      .then(() => set(message.agents))
   })
   host.send({ type: 'agents.watch' })
   window.addEventListener('focus', () => host.send({ type: 'agents.refresh' }))
