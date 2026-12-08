@@ -32,7 +32,8 @@
  * at once), its folder and branch in place of the project menus, and while the agent works
  * send is Stop until you type (a message sent meanwhile waits its turn). A model no agent
  * here can run, or an example project with no folder, says so above the box instead of
- * sending. The workspace (Local or Worktree) is still a placeholder. Enter sends,
+ * sending. The branch and the workspace are TasteCode's (features/git): picking a branch
+ * switches the folder to it, and Worktree starts the chat in a private checkout. Enter sends,
  * Shift+Enter starts a new line. The field grows with its text up to a cap, then scrolls.
  * Styles: desktop.css (.yl-chat, .yl-inline).
  */
@@ -62,6 +63,7 @@ import {
   useCommands,
 } from './chat/store'
 import { ChoiceMenu } from './ChoiceMenu'
+import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { host } from './host'
 import { BranchIcon, NoFolderIcon, PlusIcon, QuestionIcon, SendIcon, StopIcon } from './icons'
 import {
@@ -181,7 +183,24 @@ export function Composer({
   const workspaceChip = useRef<HTMLButtonElement>(null)
   const here = projectOf(where)
   const branches = [...here.branches, ...(made[project] ?? [])]
-  const space = WORKSPACES.find((one) => one.id === workspace)!
+  // TasteCode's (features/git): the folder's git as it is now, read again as the branch menu
+  // opens and after a switch, and a switch that didn't go through. A private checkout needs a
+  // repository; a chat's own box shows how that chat runs.
+  const [readAt, setReadAt] = useState(0)
+  const [switchError, setSwitchError] = useState<{ cwd: string; text: string } | null>(null)
+  const repo = useRepo(!chat && here.opened ? here.id : null, readAt)
+  const isolates = !real() || repo?.repo === true
+  const runsIn: WorkspaceId = chat
+    ? real()
+      ? chat.branch
+        ? 'worktree'
+        : 'local'
+      : workspace
+    : isolates
+      ? workspace
+      : 'local'
+  const space = WORKSPACES.find((one) => one.id === runsIn)!
+  const changed = repo ? changedNote(repo.changed) : undefined
   // What the agent may do without asking: as you last left it (Ask first to begin with).
   const [permission, setPermission] = useState<PermissionId>(() => loadChoices().mode)
   const [permissionMoved, setPermissionMoved] = useState(false)
@@ -490,10 +509,31 @@ export function Composer({
           ...(questions ? {} : { questions: false }),
         },
         chat ? undefined : folder,
+        undefined,
+        undefined,
+        !chat && runsIn === 'worktree' && real()
+          ? { isolate: true, ...(branch !== repo?.branch ? { base: branch } : {}) }
+          : undefined,
       )
       if (chat) return
       if (from) sentFrom = { rect: from, at: performance.now() }
       onSent?.(id)
+    })
+  }
+
+  /** A branch picked (TasteCode's, features/git): a chat in the folder itself works on the
+      branch the folder is on, so the folder switches to it at once (git's reason under the
+      box if it can't, and the chip back on the branch it's on); for a private checkout it's
+      only where that checkout starts. */
+  const pickBranch = (name: string) => {
+    setSwitchError(null)
+    setBranch(name)
+    if (!real() || runsIn === 'worktree' || name === repo?.branch) return
+    const cwd = here.id
+    void switchBranch(cwd, name).then((done) => {
+      if (!done.ok) setSwitchError({ cwd, text: done.error ?? '' })
+      void refreshProject(cwd, true)
+      setReadAt((at) => at + 1)
     })
   }
 
@@ -584,6 +624,10 @@ export function Composer({
           <button type="button" className="yl-set__btn" onClick={() => void openFolder()}>
             Open folder…
           </button>
+        </p>
+      ) : !chat && switchError?.cwd === here.id && switchError.text ? (
+        <p className="yl-chat__note f-git-error" role="alert">
+          {switchError.text}
         </p>
       ) : null}
       <div className="yl-chat__card">
@@ -818,6 +862,7 @@ export function Composer({
               onClick={(e) => {
                 // An opened folder's branches are read again as its menu opens.
                 if (tray?.which !== 'branch') void refreshProject(here.id, false)
+                if (tray?.which !== 'branch') setReadAt((at) => at + 1)
                 openTray('branch')(e)
               }}
             >
@@ -895,10 +940,16 @@ export function Composer({
         label="Branch"
         width={256}
         search="Find or create a branch"
-        create={{ verb: 'Create branch', name: branchName }}
-        choices={branches.map((name) => ({ id: name, label: name, icon: <BranchIcon /> }))}
+        // TasteCode's server switches to a branch the folder has; it makes none.
+        {...(real() ? {} : { create: { verb: 'Create branch', name: branchName } })}
+        choices={branches.map((name) => ({
+          id: name,
+          label: name,
+          icon: <BranchIcon />,
+          ...(changed && name === repo?.branch ? { note: changed } : {}),
+        }))}
         value={branch}
-        onPick={setBranch}
+        onPick={pickBranch}
         onCreate={(name) => {
           setMade((all) => ({ ...all, [project]: [...(all[project] ?? []), name] }))
           setBranch(name)
@@ -912,17 +963,19 @@ export function Composer({
         label="Where it runs"
         width={256}
         twoLine
-        choices={WORKSPACES.map((one) => ({
+        choices={WORKSPACES.filter((one) => one.id === 'local' || isolates).map((one) => ({
           id: one.id,
           label: one.label,
           detail: one.detail,
           icon: <one.icon />,
         }))}
-        value={workspace}
+        value={runsIn}
         onPick={(id) => {
-          if (id === workspace) return
+          if (id === runsIn) return
           setWorkspace(id as WorkspaceId)
           setWorkspaceMoved(true)
+          // Back in the folder itself: the branch is the one it's on again.
+          if (id === 'local' && real() && here.opened) void refreshProject(here.id, true)
         }}
         onClose={closeTray(workspaceChip)}
       />
