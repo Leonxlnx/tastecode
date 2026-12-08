@@ -506,6 +506,8 @@ export function takeDraft(chat: string) {
 export function forkChat(chat: string, at: { before: string } | { after: string }) {
   const from = state.chats.find((one) => one.id === chat)
   if (!from) return null
+  // Its agent can't be forked where it runs: there's no copy to make.
+  if (state.open[chat]?.info?.can?.fork === false) return null
   const id = crypto.randomUUID()
   pending.add(id)
   const now = Date.now()
