@@ -1,74 +1,64 @@
 /* ---------- Code blocks and pictures in a chat (chat/CodeBlock.tsx, chat/Lightbox.tsx) ----------
    TasteCode's additions to the chat, drawn from his parts: no new colour, size or radius.
 
-   A code block is the block his Markdown drew (a 12px squircle on the code grey, a hairline
-   ring) with a head row over the code: the language on the left, quiet like a hint, and on
-   the right what can be done with the block (Wrap, Download, Copy), there under the pointer
-   or the keys, as his Copy was. The code under it keeps his type: 12px mono on 19px lines.
+   A code block stays the block his Markdown drew (chat.css `.yl-md__code`: the code card,
+   his Copy pill in the corner under the pointer); what's added sits beside his Copy and
+   comes and goes with it, and the code's words get their inks.
 
    Colours in code: his inks only. Emphasis is ink, as everywhere: keywords stand out by
    weight, strings and punctuation step back to the second ink, comments to the third. Hues
    appear only where they mean something: a diff's added and removed lines, a broken word. */
 
-.f-code {
-  position: relative;
-  margin: 0 0 12px;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  background: var(--yl-code-bg);
-  box-shadow: inset 0 0 0 1px var(--yl-menu-line);
-}
-
-.f-code__head {
+/* Beside his Copy pill, in his block's corner, under the pointer or the keys as it is: the
+   language (quiet words on the code's grey), Wrap and Download, each his pill (white, his
+   card edge, 22px), Copy in his place at the end. Wrap, while it's on, takes the ink. */
+.f-code-bar {
+  position: absolute;
+  top: 6px;
+  right: 6px;
   display: flex;
   align-items: center;
-  gap: 2px;
-  height: 30px;
-  padding: 0 3px 0 14px;
-}
-
-.f-code__lang {
-  overflow: hidden;
-  color: var(--nd-text-3);
-  font: 400 12px / 16px var(--font-ui);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  user-select: none;
-}
-
-/* Wrap, Download, Copy: his quiet small buttons, there while the pointer or the keys are on
-   the block. */
-.f-code__acts {
-  display: flex;
-  gap: 2px;
-  margin-left: auto;
+  gap: 4px;
   opacity: 0;
+  user-select: none;
   transition: opacity 120ms ease;
 }
 
-.f-code:hover .f-code__acts,
-.f-code:focus-within .f-code__acts {
+.yl-md__code:hover .f-code-bar,
+.f-code-bar:focus-within {
   opacity: 1;
 }
 
-/* Wrap, while it's on: the ink of a word that's chosen. */
-.f-code__btn[aria-pressed='true'] {
+.f-code-lang {
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 7px;
+  background: var(--yl-code-bg);
+  color: var(--nd-text-3);
+  font: 400 11.5px / 22px var(--font-ui);
+  white-space: nowrap;
+}
+
+.f-code-pill {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: #fff;
+  color: var(--nd-text-2);
+  font: 500 11.5px / 1 var(--font-ui);
+  white-space: nowrap;
+  box-shadow: var(--yl-card-edge);
+  transition: color var(--dur-hover) ease;
+}
+
+.f-code-pill:hover,
+.f-code-pill[aria-pressed='true'] {
   color: var(--nd-text);
 }
 
-.f-code__pre {
-  margin: 0;
-  padding: 0 14px 10px;
-  overflow-x: auto;
-  scrollbar-width: thin;
-  color: var(--nd-text);
-  font: 400 12px / 19px var(--font-mono);
-  white-space: pre;
-  tab-size: 2;
-}
-
-.f-code[data-wrap] .f-code__pre {
-  white-space: pre-wrap;
+.f-code-pill:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 1px;
 }
 
 /* The kinds of word (highlight.ts). */

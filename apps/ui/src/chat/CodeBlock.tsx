@@ -1,13 +1,14 @@
 /**
- * A fenced code block in what an agent writes (Markdown.tsx): the language on a head row
- * over the code, and under the pointer (or the keys) Wrap, Download and Copy, as the classic
- * client's blocks have. Its words get their colours from highlight.ts: once its fence has
- * closed, and while it's still arriving at most every few hundred milliseconds, never once
- * per piece of text. What came in since the last painting shows plain after the painted part
- * until the next one, so the block never goes back to plain as it grows.
+ * A fenced code block in what an agent writes (Markdown.tsx): his block as he drew it (the
+ * code card, his Copy pill in its corner under the pointer), with what the classic client's
+ * blocks also have added beside his Copy, there under the pointer (or the keys) as it is:
+ * the language, Wrap and Download. Its words get their colours from highlight.ts: once its
+ * fence has closed, and while it's still arriving at most every few hundred milliseconds,
+ * never once per piece of text. What came in since the last painting shows plain after the
+ * painted part until the next one, so the block never goes back to plain as it grows.
  *
  * Wrap is one choice for every block, kept. Download saves the block as a file named for its
- * language (`code.ts`). Styles: styles/features/code.css.
+ * language (`code.ts`). Styles: his chat.css (`.yl-md__code`), styles/features/code.css.
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
@@ -83,35 +84,8 @@ export function CodeBlock({ lang, text, closed }: { lang: string; text: string; 
   // The painted part, if it's still the start of the text (it is, as a block streams).
   const fits = painted !== null && painted.lang === lang && text.startsWith(painted.text)
   return (
-    <div className="f-code" ref={root} data-wrap={wrap || undefined}>
-      <div className="f-code__head">
-        <span className="f-code__lang">{labelOf(lang)}</span>
-        <span className="f-code__acts">
-          <button
-            className="yl-set__btn f-code__btn"
-            aria-pressed={wrap}
-            onClick={() => setWrap(!wrap)}
-          >
-            Wrap
-          </button>
-          <button className="yl-set__btn f-code__btn" onClick={() => download(text, fileOf(lang))}>
-            Download
-          </button>
-          <button
-            className="yl-set__btn f-code__btn"
-            aria-label={copied ? 'Copied' : lang ? `Copy ${labelOf(lang)} code` : 'Copy code'}
-            onClick={() => {
-              void navigator.clipboard?.writeText(text).then(
-                () => setCopied(true),
-                () => {},
-              )
-            }}
-          >
-            {copied ? 'Copied' : 'Copy'}
-          </button>
-        </span>
-      </div>
-      <pre className="f-code__pre">
+    <div className="yl-md__code" ref={root} data-wrap={wrap || undefined}>
+      <pre style={wrap ? { whiteSpace: 'pre-wrap' } : undefined}>
         <code>
           {fits ? (
             <>
@@ -123,6 +97,25 @@ export function CodeBlock({ lang, text, closed }: { lang: string; text: string; 
           )}
         </code>
       </pre>
+      <span className="f-code-bar">
+        <span className="f-code-lang">{labelOf(lang)}</span>
+        <button className="f-code-pill" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>
+          Wrap
+        </button>
+        <button className="f-code-pill" onClick={() => download(text, fileOf(lang))}>
+          Download
+        </button>
+        <button
+          className="f-code-pill"
+          aria-label={copied ? 'Copied' : lang ? `Copy ${lang} code` : 'Copy code'}
+          onClick={() => {
+            void navigator.clipboard?.writeText(text)
+            setCopied(true)
+          }}
+        >
+          {copied ? 'Copied' : 'Copy'}
+        </button>
+      </span>
     </div>
   )
 }

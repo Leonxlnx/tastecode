@@ -7,6 +7,8 @@ import { counted, keptPaint, paint, STREAM_MS } from './highlight'
 import { Markdown } from './Markdown'
 
 vi.mock('./store', () => ({ openLink: () => {} }))
+vi.mock('../icons', () => ({ PlusIcon: () => null, RunningIcon: () => null }))
+vi.mock('../Tip', () => ({ Tip: () => null }))
 
 let page: HTMLDivElement
 let root: Root
@@ -58,16 +60,18 @@ describe('CodeBlock', () => {
     expect(keptPaint('ts', text)).toBeDefined()
   })
 
-  it('says the language and offers Wrap, Download and Copy', async () => {
+  it('keeps his block and Copy, and adds the language, Wrap and Download beside it', async () => {
     const written: string[] = []
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText: async (text: string) => void written.push(text) },
     })
     await draw(<CodeBlock lang="py" text={'print("hi")'} closed />)
-    expect(page.querySelector('.f-code__lang')!.textContent).toBe('Python')
+    expect(page.querySelector('.yl-md__code > pre > code')).not.toBeNull()
+    expect(page.querySelector('.f-code-lang')!.textContent).toBe('Python')
     const buttons = [...page.querySelectorAll('button')].map((button) => button.textContent)
     expect(buttons).toEqual(['Wrap', 'Download', 'Copy'])
+    expect(page.querySelectorAll('button')[2]!.getAttribute('aria-label')).toBe('Copy py code')
     await act(async () => page.querySelectorAll('button')[2]!.click())
     expect(written).toEqual(['print("hi")'])
     expect(page.querySelectorAll('button')[2]!.textContent).toBe('Copied')
@@ -80,13 +84,14 @@ describe('CodeBlock', () => {
         <CodeBlock lang="" text="plain" closed />
       </>,
     )
-    const blocks = () => [...page.querySelectorAll('.f-code')]
+    const blocks = () => [...page.querySelectorAll('.yl-md__code')]
     expect(blocks().every((block) => !block.hasAttribute('data-wrap'))).toBe(true)
-    await act(async () => page.querySelector<HTMLButtonElement>('.f-code__btn')!.click())
+    await act(async () => page.querySelector<HTMLButtonElement>('.f-code-pill')!.click())
     expect(blocks().every((block) => block.hasAttribute('data-wrap'))).toBe(true)
-    expect(page.querySelector('.f-code__btn')!.getAttribute('aria-pressed')).toBe('true')
+    expect(page.querySelector('.f-code-pill')!.getAttribute('aria-pressed')).toBe('true')
+    expect(page.querySelector('pre')!.style.whiteSpace).toBe('pre-wrap')
     expect(localStorage.getItem('yolren.chat.codeWrap')).toBe('on')
-    await act(async () => page.querySelector<HTMLButtonElement>('.f-code__btn')!.click())
+    await act(async () => page.querySelector<HTMLButtonElement>('.f-code-pill')!.click())
     expect(localStorage.getItem('yolren.chat.codeWrap')).toBe('off')
   })
 })
@@ -98,7 +103,7 @@ describe('Markdown fences', () => {
     await draw(<Markdown text={'Before\n\n```ts\nconst open = 1'} />)
     // Still arriving: not painted at once.
     expect(counted.paints).toBe(before)
-    expect(page.querySelector('.f-code__lang')!.textContent).toBe('TypeScript')
+    expect(page.querySelector('.f-code-lang')!.textContent).toBe('TypeScript')
     await draw(<Markdown text={'Before\n\n```ts\nconst open = 1\n```\n\nAfter'} />)
     await act(() => vi.advanceTimersByTimeAsync(0))
     expect(counted.paints).toBe(before + 1)
