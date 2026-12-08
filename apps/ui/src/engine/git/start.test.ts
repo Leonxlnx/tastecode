@@ -3,7 +3,7 @@
 import { methods } from '@harness/contracts'
 import type { ChatWhere, HostMessage } from '@yolren/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { TestTransport, type TestRequestResolver } from '../../../../web/src/test-transport.js'
+import { TestTransport, type TestRequestResolver } from '../lib/test-transport.js'
 import { createChatService } from '../chat/service'
 import { createConnection } from '../core/connection'
 import type { MethodName, ResultOf } from '../core/dev'

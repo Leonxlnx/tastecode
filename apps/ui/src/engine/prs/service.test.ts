@@ -3,7 +3,7 @@ import type { HostMessage, PrAction } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
 // The classic client's fake transport: it checks every answer against the real protocol, so
 // what these tests feed the engine is what the server could send.
-import { TestTransport, type TestRequestResolver } from '../../../../web/src/test-transport.js'
+import { TestTransport, type TestRequestResolver } from '../lib/test-transport.js'
 import { createConnection } from '../core/connection'
 import type { MethodName } from '../core/dev'
 import type { PullRequestDetail } from '../core/dev-prs'
