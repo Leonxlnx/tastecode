@@ -62,7 +62,8 @@ export function useResourceMenu({
   const open = typing !== null && shut !== `${typing.marker}${typing.query}`
   const first = items.findIndex((item) => !item.off)
   const litAt = items.findIndex((item) => item.token === lit)
-  const active = litAt >= 0 && !items[litAt]!.off ? litAt : Math.max(0, first)
+  // The pointer may light one that can't be used (its card says why); the keys skip it.
+  const active = litAt >= 0 ? litAt : Math.max(0, first)
   const byName = new Map(items.map((item) => [item.token.slice(1), item]))
   const rows: ChatCommand[] = items.map((item) => ({
     name: item.token.slice(1),
