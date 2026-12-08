@@ -126,7 +126,7 @@ const isFolder = (path: string) => {
  * Ends a terminal. On Windows with its whole process tree: ConPTY ends the processes on its
  * console, but not what they started detached (a dev server, a browser).
  */
-function endTerminal(term: IPty): void {
+function endTerminal(term: IPty): Promise<void> {
   const kill = () => {
     try {
       term.kill()
@@ -137,7 +137,7 @@ function endTerminal(term: IPty): void {
   }
   if (!isWindows) {
     kill()
-    return
+    return Promise.resolve()
   }
   // taskkill walks the tree from the shell, so the shell stays until it has; the pty is
   // closed only if that fails.
@@ -145,16 +145,21 @@ function endTerminal(term: IPty): void {
   term.onExit(({ exitCode }) => {
     target.exitCode = exitCode
   })
-  void killTree(target).catch(kill)
+  return killTree(target).catch(() => {
+    kill()
+  })
 }
 
 /** Each window's clean-up, run when its port closes or the app quits. */
-const sessions = new Set<() => void>()
+const sessions = new Set<() => Promise<unknown>>()
+/** How long quitting waits for terminal trees to end (main gives the host 2 s). */
+const SHUTDOWN_MS = 1_500
 
 /** The app is quitting: every window's terminals and helpers end, then the host. */
 function shutdown(): void {
-  for (const close of [...sessions]) close()
-  process.exit(0)
+  const ended = Promise.all([...sessions].map((close) => close()))
+  const late = new Promise((done) => setTimeout(done, SHUTDOWN_MS))
+  void Promise.race([ended, late]).finally(() => process.exit(0))
 }
 
 // One bad message must not take every terminal down: log it and keep serving.
@@ -229,7 +234,7 @@ function serve(port: MessagePortMain): void {
         break
       case 'pty.close': {
         const term = terminals.get(message.id)
-        if (term) endTerminal(term)
+        if (term) void endTerminal(term)
         break
       }
       case 'git.read': {
@@ -482,12 +487,13 @@ function serve(port: MessagePortMain): void {
     inputs.close()
     for (const udid of recording) stopRecording(udid)
     stopSignIn?.()
-    for (const term of terminals.values()) endTerminal(term)
+    const ending = [...terminals.values()].map(endTerminal)
     terminals.clear()
     pending.clear()
+    return Promise.all(ending)
   }
   sessions.add(close)
-  port.on('close', close)
+  port.on('close', () => void close())
 
   port.start()
   send({ type: 'ready', platform: process.platform, shell })
