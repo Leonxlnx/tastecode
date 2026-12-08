@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { PreviewCaptureResult } from '@harness/contracts'
 import { Transport } from './transport.js'
 
@@ -37,6 +37,13 @@ class Socket {
     this.onopen?.()
   }
 }
+// The transport loads its protocol validators on the first push. Cold, that load takes about
+// a second here (apps/ui transforms the contracts on the way), which the first case's one-second
+// wait for the capture would otherwise pay; the validators are what both cases share, not what
+// they check.
+beforeAll(async () => {
+  await import('./transport-validation.js')
+})
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.clearAllMocks()
