@@ -189,6 +189,23 @@ describe('places.watch', () => {
     expect(e.of('places.list')).toHaveLength(told)
   })
 
+  it('adds a folder opened here as a project, once, and not one the server has', async () => {
+    const e = engine({
+      'projects.add': (params: { path: string }) => ({
+        path: params.path,
+        name: 'new',
+        pinned: false,
+        createdAt: 9,
+      }),
+    })
+    await wait()
+    e.places.handle({ type: 'places.add', path: 'E:/work/new' })
+    e.places.handle({ type: 'places.add', path: 'E:/work/new' })
+    e.places.handle({ type: 'places.add', path: 'E:/work/app' })
+    await wait()
+    expect(e.asked('projects.add')).toEqual([{ path: 'E:/work/new' }])
+  })
+
   it('renames a project at once, and puts the name back when the server refuses', async () => {
     const e = engine({
       'projects.rename': () => {

@@ -157,6 +157,20 @@ export function createPlacesService(deps: {
 
   const projectOf = (path: string) => projects.projects().find((one) => one.path === path)
 
+  /** Folders being added, so one opened twice quickly is asked for once. */
+  const adding = new Set<string>()
+
+  function add(path: string) {
+    if (!path || adding.has(path) || projectOf(path)) return
+    adding.add(path)
+    request('projects.add', { path })
+      .then(() => projects.refresh())
+      .catch(() => {
+        // Gone from disk, say: it stays a folder of this window's only.
+      })
+      .finally(() => adding.delete(path))
+  }
+
   function rename(path: string, name: string) {
     const project = projectOf(path)
     const next = String(name).replace(/\s+/g, ' ').trim().slice(0, NAME_MAX)
@@ -221,6 +235,8 @@ export function createPlacesService(deps: {
         if (settingsKnown) emit({ type: 'places.settings', archiveAfter: archiveAfter(settings) })
         // Known already: told now; else once the list is read.
         return tellPlaces()
+      case 'places.add':
+        return add(String(message.path))
       case 'places.rename':
         return rename(String(message.path), message.name)
       case 'places.pin':

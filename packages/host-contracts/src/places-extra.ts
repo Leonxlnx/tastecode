@@ -28,6 +28,8 @@ export type PlacesClientMessage =
   /** Start hearing about the projects: answered with `places.list` and `places.settings`
       at once and on every change. */
   | { type: 'places.watch' }
+  /** A folder opened here becomes one of the server's projects (one it has already stays). */
+  | { type: 'places.add'; path: string }
   | { type: 'places.rename'; path: string; name: string }
   | { type: 'places.pin'; path: string; pinned: boolean }
   /** Takes a project off the list; its folder and its chats stay where they are, and come

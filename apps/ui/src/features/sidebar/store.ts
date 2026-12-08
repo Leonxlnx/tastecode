@@ -86,12 +86,37 @@ function granted(said: (key: string) => boolean | string | undefined) {
 const PINS_MOVED_KEY = 'yolren.chats.pins-moved'
 /** The chat list's own record of what you pinned (chats.ts). */
 const CHATS_KEY = 'yolren.chats'
+/** Set once the folders opened here before have gone to the server. */
+const FOLDERS_MOVED_KEY = 'yolren.projects.moved'
+/** The folders you've opened, as places.ts keeps them. */
+const OPENED_KEY = 'yolren.projects'
 
-function pinsMoved() {
+function moved(key: string) {
   try {
-    return localStorage.getItem(PINS_MOVED_KEY) !== null
+    return localStorage.getItem(key) !== null
   } catch {
     return true
+  }
+}
+
+const pinsMoved = () => moved(PINS_MOVED_KEY)
+
+/**
+ * Once, on the first list of projects: the folders opened here before the server kept them
+ * all become its projects, so the sidebar lists them as the chat box's project menu does.
+ */
+function moveFolders(places: Place[]) {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(OPENED_KEY) ?? '[]')
+    const known = new Set(places.map((place) => place.path))
+    if (Array.isArray(saved))
+      for (const one of saved) {
+        const path: unknown = one && typeof one === 'object' ? (one as { id?: unknown }).id : null
+        if (typeof path === 'string' && path && !known.has(path)) addPlace(path)
+      }
+    localStorage.setItem(FOLDERS_MOVED_KEY, '1')
+  } catch {
+    // Unreadable or not kept: nothing to move.
   }
 }
 
@@ -121,6 +146,7 @@ function hear(message: HostMessage) {
   switch (message.type) {
     case 'places.list': {
       set({ places: message.places })
+      if (!moved(FOLDERS_MOVED_KEY)) moveFolders(message.places)
       const byPath = new Map(message.places.map((place) => [place.path, place]))
       granted((key) => {
         if (key.startsWith('place-pin:')) return byPath.get(key.slice(10))?.pinned
@@ -203,6 +229,12 @@ export function pinChat(chat: string, pinned: boolean) {
 export function archiveChat(chat: string, archived: boolean) {
   wish(`archive:${chat}`, archived)
   host.send({ type: 'chat.archive', chat, archived })
+}
+
+/** A folder opened here (Open folder, New project, a clone) joins the server's projects. */
+export function addPlace(path: string) {
+  // A folder by its whole path only (a plain browser's examples go by a name).
+  if (host.engine && /^(?:[a-zA-Z]:[\\/]|[\\/])/.test(path)) host.send({ type: 'places.add', path })
 }
 
 export function renamePlace(path: string, name: string) {

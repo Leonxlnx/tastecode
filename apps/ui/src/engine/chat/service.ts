@@ -1051,7 +1051,7 @@ export function createChatService(deps: {
         ? { state: 'settled', settledAt: Date.now(), reason: 'manual' }
         : { state: 'active', keepActive: false },
     })
-    const asked = archived
+    const asked: Promise<ResultOf<'thread.settle'>> = archived
       ? request('thread.settle', { threadId })
       : request('thread.unsettle', { threadId })
     asked
