@@ -116,9 +116,12 @@ export function createProjectsStore(connection: Connection): ProjectsStore {
       patches.set(threadId, { ...patches.get(threadId), ...change })
       build()
     },
-    remove(threadId) {
-      removed.add(threadId)
-      patches.delete(threadId)
+    remove(threadId, back = false) {
+      if (back) removed.delete(threadId)
+      else {
+        removed.add(threadId)
+        patches.delete(threadId)
+      }
       build()
     },
     subscribe(listener) {

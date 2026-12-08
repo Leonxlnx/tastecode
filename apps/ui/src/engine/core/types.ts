@@ -61,8 +61,9 @@ export interface ProjectsStore {
   refresh(): Promise<void>
   /** A change of ours, shown until the server's list says the same. */
   patch(threadId: string, change: Partial<ServerSession>): void
-  /** A chat of ours that's gone: left out even if a list on its way still has it. */
-  remove(threadId: string): void
+  /** A chat of ours that's gone: left out even if a list on its way still has it; or
+      (`back`) one the server didn't let go after all. */
+  remove(threadId: string, back?: boolean): void
   subscribe(listener: () => void): () => void
 }
 
