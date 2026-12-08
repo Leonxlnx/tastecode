@@ -3,9 +3,9 @@ import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
 import { PRODUCT_NAME } from './src/product'
 
-/** The TasteCode server the interface reaches (as in apps/web): its origin goes into the CSP. */
+/** The TasteCode server the interface reaches: its origin goes into the CSP. */
 const harnessServerUrl = process.env['VITE_HARNESS_SERVER_URL'] ?? 'ws://127.0.0.1:4311'
-/** The classic renderer keeps 5183; this one has its own port so both can be served. */
+/** Not the classic client's old 5183, so a tab still open on that port is no accepted origin. */
 const DEV_PORT = 5184
 
 /** Fills the server's origins into index.html's Content-Security-Policy. */

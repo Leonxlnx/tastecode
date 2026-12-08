@@ -5,6 +5,7 @@
 import type { ChatKind, ChatState, ChatSummary } from '@yolren/contracts'
 import type { DomainEvent } from '../core/dev'
 import { sourceId } from '../core/sources'
+import { activityField } from '../shell/activity'
 import type { ServerProject, ServerSession } from '../core/types'
 
 /** What a chat's events have said since the list was last read. */
@@ -124,6 +125,7 @@ export function summaryOf(
     created: session.createdAt,
     updated: session.lastActiveAt ?? session.createdAt,
     state: stateOf(session, more.live),
+    ...activityField(session, more.live),
     unread: more.unread || session.unread === true || (!more.live && session.status === 'ready'),
     ...(more.kind ? { kind: more.kind } : {}),
     ...(alone ? { work: project.path } : {}),

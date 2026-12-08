@@ -10,7 +10,7 @@
  * against the classic client's in-memory demo server instead: no server, no agent, for trying
  * the engine itself.
  */
-import type { ClientMessage } from '@yolren/contracts'
+import type { ClientMessage, ShellClientMessage } from '@yolren/contracts'
 import { createAgentsService } from './agents/service'
 import { createChatService } from './chat/service'
 import { createConnection } from './core/connection'
@@ -28,12 +28,13 @@ import { createProjectsStore } from './core/projects'
 import { createRosterStore } from './core/roster'
 import { pickSkillFolder } from './core/dev-mcp'
 import { createMcpService, type McpClientMessage } from './mcp/service'
+import { createShellService } from './shell/service'
 import { createSkillsService, type SkillsClientMessage } from './skills/service'
 import type { AgentsClientMessage, ChatClientMessage, Emit, Kept, RosterStore } from './core/types'
 
 export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`,
-      `agentMcp.` or `agentSkills.`. */
+      `shell.`, `agentMcp.` or `agentSkills.`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -70,6 +71,8 @@ const isMcp = (message: ClientMessage): message is McpClientMessage =>
   message.type.startsWith('agentMcp.')
 const isSkills = (message: ClientMessage): message is SkillsClientMessage =>
   message.type.startsWith('agentSkills.')
+const isShell = (message: ClientMessage): message is ShellClientMessage =>
+  message.type.startsWith('shell.')
 
 /** What's kept between runs when the page has no storage (a test): for this run only. */
 function memory(): Kept {
@@ -128,6 +131,7 @@ export function startEngine(
     emit,
     ...(isDesktop ? { pickFolder: pickSkillFolder } : {}),
   })
+  const shell = createShellService({ connection, emit })
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
   connection.connect()
@@ -144,10 +148,15 @@ export function startEngine(
 
   return {
     handles: (message) =>
-      isChat(message) || isAgents(message) || isMcp(message) || isSkills(message),
+      isChat(message) ||
+      isAgents(message) ||
+      isShell(message) ||
+      isMcp(message) ||
+      isSkills(message),
     send(message) {
       if (isChat(message)) chat.handle(message)
       else if (isAgents(message)) agents.handle(message)
+      else if (isShell(message)) shell.handle(message)
       else if (isMcp(message)) mcp.handle(message)
       else if (isSkills(message)) skills.handle(message)
     },

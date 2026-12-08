@@ -2,7 +2,7 @@ import type { HostMessage } from '@yolren/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // The classic client's fake transport: it checks every answer and push against the real
 // protocol, so what these tests feed the engine is what the server could send.
-import { TestTransport, type TestRequestResolver } from '../../../../web/src/test-transport.js'
+import { TestTransport, type TestRequestResolver } from '../lib/test-transport.js'
 import { createConnection } from '../core/connection'
 import type { DomainEvent, MethodName, ResultOf } from '../core/dev'
 import { createProjectsStore } from '../core/projects'
@@ -178,6 +178,7 @@ describe('chat.watch', () => {
         created: 100,
         updated: 200,
         state: 'running',
+        activity: 'working',
         unread: false,
       },
       {
@@ -467,8 +468,9 @@ describe('chat.send', () => {
     expect(items.at(-1)).toMatchObject({ item: { kind: 'user', queued: true } })
   })
 
-  it('takes a refused message out again and says why', async () => {
+  it('takes a refused message out again, says why, and hands it back to its box', async () => {
     const { service, of } = engine({
+      'attachments.saveImage': () => ({ path: 'E:/data/att/1.png' }),
       'thread.sendTurn': () => {
         throw new Error('This chat is moving to another provider.')
       },
@@ -476,7 +478,13 @@ describe('chat.send', () => {
     await wait()
     service.handle({ type: 'chat.open', chat: 'th-1' })
     await wait()
-    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'x' }], setup })
+    const parts = [
+      { text: 'Look at ' },
+      { image: { name: 'shot.png', mime: 'image/png', data: 'AAAA' } },
+      { text: ' and ' },
+      { file: { name: 'a.ts', path: 'E:/work/app/a.ts' } },
+    ]
+    service.handle({ type: 'chat.send', chat: 'th-1', parts, setup })
     await wait(FLUSH_MS)
     const last = of('chat.history').at(-1)
     expect(last?.items).toEqual([
@@ -484,6 +492,15 @@ describe('chat.send', () => {
         kind: 'notice',
         text: "That message wasn't sent: This chat is moving to another provider.",
       }),
+    ])
+    // Everything that was written, attachments and all, in order.
+    expect(of('chat.draft')).toEqual([
+      {
+        type: 'chat.draft',
+        chat: 'th-1',
+        parts,
+        why: "That message wasn't sent: This chat is moving to another provider.",
+      },
     ])
   })
 
@@ -577,7 +594,7 @@ describe('a chat being started', () => {
   })
 
   it('takes a chat the server could not start out of the window again', async () => {
-    const { service, of } = engine({
+    const { service, of, out } = engine({
       'projects.createChatFolder': folder,
       'thread.start': () => {
         throw new Error('Codex is not installed.')
@@ -589,6 +606,19 @@ describe('a chat being started', () => {
     service.handle({ type: 'chat.open', chat: 'ui-1' })
     await wait()
     expect(of('chat.history').at(-1)).toMatchObject({ chat: 'ui-1', missing: true })
+    // What was written goes back to New chat's box, before the chat goes, with why.
+    expect(of('chat.draft')).toEqual([
+      {
+        type: 'chat.draft',
+        chat: 'ui-1',
+        parts: [{ text: 'go' }],
+        why: "That message wasn't sent: Codex is not installed.",
+        gone: true,
+      },
+    ])
+    expect(out.findIndex((message) => message.type === 'chat.draft')).toBeLessThan(
+      out.findLastIndex((message) => message.type === 'chat.history'),
+    )
     expect(
       of('chat.list')
         .at(-1)
@@ -753,6 +783,139 @@ describe('what else the window asks', () => {
     expect(asked('thread.respondToUserInput')).toEqual([
       { threadId: 'th-1', requestId: 'q1', answers: { colors: ['Red', 'Blue, deep'] } },
     ])
+  })
+
+  it('skips a question with no answers at all, not with a word the agent would read', async () => {
+    const { service, transport, asked, of } = engine({ 'thread.respondToUserInput': () => ({}) })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: {
+        type: 'user_input.requested',
+        request: {
+          id: 'q3',
+          turnId: 't1',
+          autoResolutionMs: null,
+          createdAt: 1,
+          questions: [
+            {
+              id: 'which',
+              header: 'Way',
+              question: 'Which way?',
+              allowOther: true,
+              secret: false,
+              options: [{ label: 'A', description: 'one' }],
+            },
+            {
+              id: 'why',
+              header: 'Why',
+              question: 'Why?',
+              allowOther: true,
+              secret: false,
+              options: null,
+            },
+          ],
+        },
+      },
+      seq: 1,
+    })
+    await wait(FLUSH_MS)
+    // Skip, and an answer with nothing in it, are the same.
+    service.handle({ type: 'chat.answer', chat: 'th-1', item: 'q:q3', allow: false })
+    await wait(FLUSH_MS)
+    expect(asked('thread.respondToUserInput')).toEqual([
+      { threadId: 'th-1', requestId: 'q3', answers: {} },
+    ])
+    const shown = of('chat.events')
+      .flatMap((message) => message.events)
+      .flatMap((event) => ('item' in event && event.item.id === 'q:q3' ? [event.item] : []))
+      .at(-1)
+    expect(shown).toMatchObject({ kind: 'question', state: 'skipped' })
+  })
+
+  it('answers typed words: a single choice whole, words alone, a hidden one never shown', async () => {
+    const { service, transport, asked, of } = engine({ 'thread.respondToUserInput': () => ({}) })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: {
+        type: 'user_input.requested',
+        request: {
+          id: 'q2',
+          turnId: 't1',
+          autoResolutionMs: null,
+          createdAt: 1,
+          questions: [
+            {
+              id: 'Which way?',
+              header: 'Way',
+              question: 'Which way?',
+              allowOther: true,
+              secret: false,
+              options: [
+                { label: 'A', description: 'one' },
+                { label: 'B', description: 'two' },
+              ],
+            },
+            {
+              id: 'name',
+              header: 'Name',
+              question: 'What should it be called?',
+              allowOther: false,
+              secret: false,
+              options: null,
+            },
+            {
+              id: 'key',
+              header: 'Key',
+              question: 'Your API key?',
+              allowOther: false,
+              secret: true,
+              options: null,
+            },
+          ],
+        },
+      },
+      seq: 1,
+    })
+    await wait(FLUSH_MS)
+    service.handle({
+      type: 'chat.answer',
+      chat: 'th-1',
+      item: 'q:q2',
+      allow: true,
+      answers: {
+        // Your own words for a single choice, holding the options' labels and a comma.
+        'Which way?': 'A, B',
+        'What should it be called?': '  north star  ',
+        'Your API key?': 'sk-hidden',
+      },
+    })
+    await wait(FLUSH_MS)
+    expect(asked('thread.respondToUserInput')).toEqual([
+      {
+        threadId: 'th-1',
+        requestId: 'q2',
+        answers: { 'Which way?': ['A, B'], name: ['north star'], key: ['sk-hidden'] },
+      },
+    ])
+    const shown = of('chat.events')
+      .flatMap((message) => message.events)
+      .flatMap((event) => ('item' in event && event.item.id === 'q:q2' ? [event.item] : []))
+      .at(-1)
+    expect(shown).toMatchObject({
+      state: 'answered',
+      answers: {
+        'Which way?': 'A, B',
+        'What should it be called?': 'north star',
+        'Your API key?': '••••••',
+      },
+    })
+    expect(JSON.stringify(of('chat.events'))).not.toContain('sk-hidden')
   })
 
   it('changes the permissions at once and sends all of a chat’s settings together', async () => {
