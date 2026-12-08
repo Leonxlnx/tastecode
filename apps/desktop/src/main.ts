@@ -1057,12 +1057,16 @@ function startLuneriHost(): void {
   luneriHost = new LuneriHost({
     launch: launchLuneriHost,
     createChannel: () => new MessageChannelMain(),
-    killTree: (pid) => killTree({ pid, exitCode: null, signalCode: null, kill: () => true }),
+    killTree: (pid) =>
+      killTree(hostProcesses.get(pid) ?? { pid, exitCode: null, signalCode: null, kill: () => true }),
     onLog: (line) => console.warn('[host]', line),
     onGaveUp: () => void diagnostics?.record('host', 'The host process keeps exiting'),
   })
   luneriHost.start()
 }
+
+/** Each host process by pid, as killTree needs it: whether it is gone. */
+const hostProcesses = new Map<number, Parameters<typeof killTree>[0]>()
 
 function launchLuneriHost() {
   const child = utilityProcess.fork(path.join(here, 'host.cjs'), [], {
@@ -1070,6 +1074,24 @@ function launchLuneriHost() {
     env: { ...process.env, PWD: productDataPath },
     serviceName: 'Taste Code Host',
     stdio: 'pipe',
+  })
+  const killable = {
+    get pid() {
+      return child.pid
+    },
+    exitCode: null as number | null,
+    signalCode: null,
+    kill: () => child.kill(),
+  }
+  child.once('spawn', () => {
+    if (child.pid !== undefined) hostProcesses.set(child.pid, killable)
+  })
+  child.once('exit', (code) => {
+    killable.exitCode = code
+    // Kept briefly so a stop racing the exit still sees it gone.
+    setTimeout(() => {
+      if (child.pid !== undefined) hostProcesses.delete(child.pid)
+    }, 10_000).unref()
   })
   const forward = (stream: NodeJS.ReadableStream | null, write: (line: string) => void) => {
     let rest = ''

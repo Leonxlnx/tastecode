@@ -127,15 +127,25 @@ const isFolder = (path: string) => {
  * console, but not what they started detached (a dev server, a browser).
  */
 function endTerminal(term: IPty): void {
-  if (isWindows) {
-    const target = { pid: term.pid, exitCode: null, signalCode: null, kill: () => true }
-    void killTree(target).catch(() => {})
+  const kill = () => {
+    try {
+      term.kill()
+    } catch {
+      // Already gone.
+    }
+    return true
   }
-  try {
-    term.kill()
-  } catch {
-    // Already gone.
+  if (!isWindows) {
+    kill()
+    return
   }
+  // taskkill walks the tree from the shell, so the shell stays until it has; the pty is
+  // closed only if that fails.
+  const target = { pid: term.pid, exitCode: null as number | null, signalCode: null, kill }
+  term.onExit(({ exitCode }) => {
+    target.exitCode = exitCode
+  })
+  void killTree(target).catch(kill)
 }
 
 /** Each window's clean-up, run when its port closes or the app quits. */
