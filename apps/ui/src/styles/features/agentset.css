@@ -62,8 +62,8 @@
 }
 
 /* ---------- The first run (Welcome.tsx) ----------
-   On New chat, in the chat box's own cell of the page's grid, hung from the top so the chat
-   box stays where it always is: a page title, a line, then Settings' sheets. */
+   On New chat, the page grid's first cell, hung from its top: a page title, a line, then
+   Settings' sheets. While it's up the chat box takes the next cell, under it. */
 .f-agentset-welcome {
   grid-area: 1 / 1;
   align-self: start;
