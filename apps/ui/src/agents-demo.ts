@@ -8,16 +8,27 @@
  * second account to an agent plays a limit: a few seconds on, the first runs out of its
  * 5-hour limit (work stays on it: nothing moves to another account by itself).
  */
-import type { Agent, AgentAccount, AgentId, ClientMessage } from '@yolren/contracts'
+import type { Agent, AgentAccount, AgentModel, ClientMessage } from '@yolren/contracts'
 
 const HOUR = 3_600_000
 const PEOPLE = ['you@example.com', 'work@example.com', 'studio@example.com']
-const PLANS: Record<AgentId, string[]> = { claude: ['Max', 'Pro', 'Max'], codex: ['Plus', 'Pro'] }
+const PLANS: Record<string, string[]> = { claude: ['Max', 'Pro', 'Max'], codex: ['Plus', 'Pro'] }
 const USED: [session: number, week: number][] = [
   [38, 22],
   [9, 61],
   [72, 14],
 ]
+
+/** The example agents' models: names only, every level of effort. */
+const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max']
+const demoModels = (names: string[]): AgentModel[] =>
+  names.map((name, at) => ({
+    id: name.toLowerCase().replace(/\s+/g, '-'),
+    name,
+    efforts: LEVELS,
+    effort: 'high',
+    ...(at === 0 ? { default: true } : {}),
+  }))
 
 export function startDemo(tell: (agents: Agent[]) => void) {
   const blank = (id: string, builtIn: boolean): AgentAccount => ({
@@ -36,6 +47,9 @@ export function startDemo(tell: (agents: Agent[]) => void) {
       active: 'default',
       chosen: 'default',
       accounts: [blank('default', true)],
+      login: 'browser',
+      can: { accounts: true },
+      models: demoModels(['Opus 5.5', 'Fable 5.2', 'Sonnet 5.5', 'Haiku 5.5']),
     },
     {
       id: 'codex',
@@ -45,6 +59,9 @@ export function startDemo(tell: (agents: Agent[]) => void) {
       active: 'default',
       chosen: 'default',
       accounts: [blank('default', true)],
+      login: 'browser',
+      can: { accounts: true },
+      models: demoModels(['GPT-5.6 Sol', 'GPT-5.6 Terra']),
     },
   ]
   const timers = new Map<AgentAccount, number>()
@@ -53,7 +70,7 @@ export function startDemo(tell: (agents: Agent[]) => void) {
   function finish(agent: Agent, account: AgentAccount) {
     const nth = agent.accounts.indexOf(account)
     const [session, week] = USED[nth % USED.length]!
-    const plans = PLANS[agent.id]
+    const plans = PLANS[agent.id] ?? ['Pro']
     delete account.signingIn
     Object.assign(account, {
       signedIn: true,

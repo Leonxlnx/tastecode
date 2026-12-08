@@ -1,9 +1,11 @@
 /**
  * Background tasks, shared: the Tasks tool lists them, and the panel's launcher and + menu
- * count the ones running. Examples until agents run real ones: two keep printing for as
- * long as anything is watching.
+ * count the ones running. TasteCode's server reports no background tasks yet, so in the app
+ * the list is empty. Only the designer's demo (a plain browser with no server) shows the
+ * examples, two of which keep printing for as long as anything is watching.
  */
 import { useSyncExternalStore } from 'react'
+import { host } from './host'
 
 // Holds the window's state (and its line to the host): swapped in place by the dev
 // server's hot update it would start over empty, so the chats and what's open in them
@@ -107,7 +109,7 @@ const EXAMPLES: Task[] = [
   },
 ]
 
-let tasks = EXAMPLES
+let tasks = host.demo ? EXAMPLES : []
 const listeners = new Set<() => void>()
 let feeds: number[] = []
 
@@ -118,6 +120,7 @@ function set(next: Task[]) {
 
 /** The examples that keep printing, each at its own pace. */
 function startFeeds() {
+  if (!host.demo) return
   feeds = EXAMPLES.filter((example) => example.feed).map((example, n) => {
     let next = 0
     return window.setInterval(
