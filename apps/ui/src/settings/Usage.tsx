@@ -75,6 +75,10 @@ export function UsageNavIcon({ size = 16 }: { size?: number }) {
   )
 }
 
+/** " · 3 of 12 files", once the server knows how many there are. */
+const progressOf = ({ done, total }: { done: number; total: number }) =>
+  total > 0 ? ` · ${formatInteger(done)} of ${formatInteger(total)} files` : ''
+
 /** The period's axis, shared by every agent's chart. */
 function axisOf(history: UsageHistory, now: number): ChartAxis {
   const year = Number(history.endDate.slice(0, 4))
@@ -136,7 +140,7 @@ export function Usage() {
         </span>
       </div>
 
-      {history && (
+      {history && history.sessions + history.tokens > 0 && (
         <p className="yl-set__hint f-usage-totals">
           <span>
             <b>{formatTokens(history.tokens)}</b> tokens
@@ -151,13 +155,9 @@ export function Usage() {
           </span>
         </p>
       )}
-      {indexing && (
+      {indexing && history.agents.length > 0 && (
         <p className="yl-set__hint">
-          Reading your agents’ histories
-          {indexing.total > 0
-            ? ` · ${formatInteger(indexing.done)} of ${formatInteger(indexing.total)} files`
-            : ''}
-          . The figures fill in as it goes.
+          Reading your agents’ histories{progressOf(indexing)}. The figures fill in as it goes.
         </p>
       )}
       {readFailed && history && (
@@ -195,7 +195,7 @@ export function Usage() {
             {indexing ? (
               <p className="yl-set__loading">
                 <RunningIcon kind="chase" />
-                Reading your agents’ histories…
+                Reading your agents’ histories{progressOf(indexing)}…
               </p>
             ) : (
               <p className="yl-set__loading">No sessions {periodOf(history.period).within}.</p>
@@ -330,6 +330,20 @@ function Notes({
     : 'the histories'
   const partial = history.priced !== undefined && history.priced < 0.95
   const sibling = history.agents.some((agent) => agent.models.some((m) => m.pricing === 'family'))
+  const meaning = [
+    ...(history.tokens > 0
+      ? [
+          'Values are what the tokens would cost at public API list prices, not what your plans bill.',
+        ]
+      : []),
+    ...(partial
+      ? [
+          `Public prices cover ${Math.floor((history.priced ?? 0) * 100)}% of these tokens, so the total is a partial estimate.`,
+        ]
+      : []),
+    ...history.warnings,
+    ...(sibling ? ['≈ marks a model priced from a sibling.'] : []),
+  ]
   return (
     <div className="f-usage-notes">
       {history.tokens > 0 && (
@@ -338,23 +352,15 @@ function Notes({
           {formatValue(history.value + history.cacheSavings)}.
         </p>
       )}
-      {(history.tokens > 0 || history.warnings.length > 0) && (
+      {meaning.length > 0 && <p className="yl-set__hint">{meaning.join(' ')}</p>}
+      {/* While a first index runs, the line above the sheets says how far it is. */}
+      {!indexing && (
         <p className="yl-set__hint">
-          {history.tokens > 0 &&
-            'Values are what the tokens would cost at public API list prices, not what your plans bill.'}
-          {partial &&
-            ` Public prices cover ${Math.floor((history.priced ?? 0) * 100)}% of these tokens, so the total is a partial estimate.`}
-          {history.warnings.map((warning) => ` ${warning}`)}
-          {sibling && ' ≈ marks a model priced from a sibling.'}
-        </p>
-      )}
-      <p className="yl-set__hint">
-        {indexing && history.scanning
-          ? `Reading ${histories}. Figures so far are from ${plural(history.scanning.done, 'file', 'files')}.`
-          : history.indexedAt > 0
+          {history.indexedAt > 0
             ? `Indexed ${ago(history.indexedAt, now)} from ${plural(history.files, 'file', 'files')} in ${histories}.`
             : 'Not indexed yet.'}
-      </p>
+        </p>
+      )}
     </div>
   )
 }
