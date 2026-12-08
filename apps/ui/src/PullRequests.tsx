@@ -64,7 +64,7 @@ import {
   SearchIcon,
   SkippedIcon,
 } from './icons'
-import { DEFAULT_MODEL, loadRecent } from './models'
+import { defaultModel, loadRecent } from './models'
 import { ChevronIcon, FolderIcon, PullRequestIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { folderName } from './places'
@@ -954,7 +954,10 @@ export function PullRequests({
 
   /** A new chat about it, in its checkout here if there is one. */
   const chatAbout = (pr: PullRequest, review: boolean) => {
-    const model = runs(loadRecent()[0] ?? DEFAULT_MODEL) ?? runs(DEFAULT_MODEL)!
+    const model = runs(loadRecent()[0] ?? defaultModel()) ?? runs(defaultModel()) ?? {
+      agent: '',
+      model: '',
+    }
     const text = review
       ? `Review the pull request ${pr.url} ("${pr.title}"). Read its diff with gh, look for bugs, risky changes and anything missing, and tell me what you'd change. Don't post anything on GitHub.`
       : `I want to work on the pull request ${pr.url} ("${pr.title}", ${pr.branch} into ${pr.base}). Read it with gh first.`
