@@ -7,6 +7,7 @@ vi.mock('./server-bridge.js', async (importOriginal) => ({
 }))
 
 const {
+  answerBrowserCommands,
   clearAgentBrowserEvents,
   clientCapabilities,
   deliverAgentBrowserEvent,
@@ -17,8 +18,8 @@ const {
 const ID = '00000000-0000-4000-8000-000000000001'
 
 describe('agent browser capability', () => {
-  // Nothing in the interface answers browser commands yet, so none are announced, not even in
-  // the desktop app (mocked above) and not for a chat a panel shows.
+  // Until the Browser answers browser commands none are announced, not even in the desktop app
+  // (mocked above) and not for a chat a panel shows.
   it('announces no browser tools, in the desktop app too', async () => {
     const sent: unknown[] = []
     const send = async (capabilities: unknown) => sent.push(capabilities)
@@ -26,6 +27,24 @@ describe('agent browser capability', () => {
     hide()
     expect(sent).toEqual([{ previewCapture: false }, { previewCapture: false }])
     expect(clientCapabilities()).toEqual({ previewCapture: false })
+  })
+
+  // Once the window's Browser answers them (engine/browser), the chats on screen are offered.
+  it('announces browser tools and the chats on screen once the Browser answers', async () => {
+    const sent: unknown[] = []
+    const send = async (capabilities: unknown) => sent.push(capabilities)
+    answerBrowserCommands()
+    const hide = showBrowserThread(send, 'chat-1')
+    expect(clientCapabilities()).toEqual({
+      previewCapture: false,
+      browserTools: true,
+      browserThreads: ['chat-1'],
+    })
+    hide()
+    expect(sent).toEqual([
+      { previewCapture: false, browserTools: true, browserThreads: ['chat-1'] },
+      { previewCapture: false, browserTools: true, browserThreads: [] },
+    ])
   })
 
   // The workspace panel loads on first use; a command that came first must still reach it.

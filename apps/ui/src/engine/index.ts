@@ -20,6 +20,7 @@ import {
   isDesktop,
   ownServerListening,
   ownServerToken,
+  answerBrowserCommands,
   serverBaseUrl,
   showBrowserThread,
   WebSocketTransport,
@@ -131,11 +132,15 @@ export function startEngine(
     threadOf: chat.threadOf,
     onThread: chat.onThread,
     onChats: (listener) => projects.subscribe(listener),
-    announce: (thread) =>
-      showBrowserThread(
+    // A window that says which chat is on screen runs the agent's browser commands: from then
+    // on its announcement offers browser tools (lib/browser-capability.ts).
+    announce: (thread) => {
+      answerBrowserCommands()
+      return showBrowserThread(
         (capabilities) => transport.request('client.capabilities', capabilities),
         thread,
-      ),
+      )
+    },
   })
   const devices = createDevicesService({ connection, emit, shown: browser.shown })
   // Every listener for the server's pushes is on by now: a push is only read for a channel
