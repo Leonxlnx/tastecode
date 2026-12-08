@@ -161,6 +161,7 @@ describe('running an agent’s command on a page', () => {
     document.body.innerHTML = '<main id="main">Hello there</main>'
     const page = guest({
       // happy-dom has no layout, so innerText is its textContent here.
+      // eslint-disable-next-line no-eval -- the page's own scripts, against the test document
       executeJavaScript: async (code) => (0, eval)(code.replaceAll('innerText', 'textContent')),
     })
     expect(await run({ action: 'read_text', selector: '#main' }, page)).toMatchObject({
@@ -243,6 +244,7 @@ function fakeView(el: HTMLElement): FakeView {
     loadURL: vi.fn(async (to: string) => {
       url = to
     }),
+    // eslint-disable-next-line no-eval -- the page's own scripts, against the test document
     executeJavaScript: async (code: string) => (0, eval)(code),
     capturePage: async () => ({ toDataURL: () => 'data:image/png;base64,AAAA' }),
   })
