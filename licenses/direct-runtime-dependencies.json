@@ -1,5 +1,5 @@
 {
-  "workspaceRoots": ["apps/desktop", "apps/web"],
+  "workspaceRoots": ["apps/desktop", "apps/web", "apps/ui"],
   "runtimeDevDependencies": {
     "@harness/desktop": ["electron"]
   },
@@ -10,6 +10,55 @@
       "license": "LicenseRef-Anthropic-Commercial-Terms",
       "metadataLicenses": ["SEE LICENSE IN LICENSE.md", "SEE LICENSE IN README.md"],
       "source": "https://github.com/anthropics/claude-agent-sdk-typescript"
+    },
+    {
+      "name": "@codemirror/autocomplete",
+      "use": "Code editor completion",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://code.haverbeke.berlin/codemirror/autocomplete"
+    },
+    {
+      "name": "@codemirror/commands",
+      "use": "Code editor commands",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://code.haverbeke.berlin/codemirror/commands"
+    },
+    {
+      "name": "@codemirror/language",
+      "use": "Code editor language support",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://code.haverbeke.berlin/codemirror/language"
+    },
+    {
+      "name": "@codemirror/language-data",
+      "use": "Code editor language registry",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://github.com/codemirror/language-data"
+    },
+    {
+      "name": "@codemirror/search",
+      "use": "Code editor search",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://code.haverbeke.berlin/codemirror/search"
+    },
+    {
+      "name": "@codemirror/state",
+      "use": "Code editor state",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://code.haverbeke.berlin/codemirror/state"
+    },
+    {
+      "name": "@codemirror/view",
+      "use": "Code editor view",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://code.haverbeke.berlin/codemirror/view"
     },
     {
       "name": "@fontsource-variable/geist",
@@ -38,6 +87,13 @@
       "license": "OFL-1.1",
       "metadataLicenses": ["OFL-1.1"],
       "source": "https://github.com/fontsource/font-files"
+    },
+    {
+      "name": "@lezer/highlight",
+      "use": "Code editor syntax highlighting",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://code.haverbeke.berlin/lezer/highlight"
     },
     {
       "name": "@napi-rs/keyring",

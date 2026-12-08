@@ -14,10 +14,18 @@ The table below is generated from `licenses/direct-runtime-dependencies.json` an
 | npm package | Use | Reviewed license | Source |
 | --- | --- | --- | --- |
 | `@anthropic-ai/claude-agent-sdk` | Claude Code adapter runtime | LicenseRef-Anthropic-Commercial-Terms | [source](https://github.com/anthropics/claude-agent-sdk-typescript) |
+| `@codemirror/autocomplete` | Code editor completion | MIT | [source](https://code.haverbeke.berlin/codemirror/autocomplete) |
+| `@codemirror/commands` | Code editor commands | MIT | [source](https://code.haverbeke.berlin/codemirror/commands) |
+| `@codemirror/language` | Code editor language support | MIT | [source](https://code.haverbeke.berlin/codemirror/language) |
+| `@codemirror/language-data` | Code editor language registry | MIT | [source](https://github.com/codemirror/language-data) |
+| `@codemirror/search` | Code editor search | MIT | [source](https://code.haverbeke.berlin/codemirror/search) |
+| `@codemirror/state` | Code editor state | MIT | [source](https://code.haverbeke.berlin/codemirror/state) |
+| `@codemirror/view` | Code editor view | MIT | [source](https://code.haverbeke.berlin/codemirror/view) |
 | `@fontsource-variable/geist` | Geist variable font | OFL-1.1 | [source](https://github.com/fontsource/font-files) |
 | `@fontsource-variable/geist-mono` | Geist Mono variable font | OFL-1.1 | [source](https://github.com/fontsource/font-files) |
 | `@fontsource-variable/inter` | Inter variable font | OFL-1.1 | [source](https://github.com/fontsource/font-files) |
 | `@fontsource-variable/jetbrains-mono` | JetBrains Mono variable font | OFL-1.1 | [source](https://github.com/fontsource/font-files) |
+| `@lezer/highlight` | Code editor syntax highlighting | MIT | [source](https://code.haverbeke.berlin/lezer/highlight) |
 | `@napi-rs/keyring` | OS credential-store integration | MIT | [source](https://github.com/Brooooooklyn/keyring-node) |
 | `@opencode-ai/sdk` | OpenCode adapter client | MIT | [source](https://github.com/anomalyco/opencode) |
 | `@pierre/diffs` | Pull-request diff rendering | Apache-2.0 | [source](https://github.com/pierrecomputer/pierre) |

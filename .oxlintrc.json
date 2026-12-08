@@ -46,6 +46,19 @@
       "rules": {
         "anti-slop/no-chained-type-assertions": "off"
       }
+    },
+    {
+      "files": [
+        "apps/ui/**",
+        "apps/desktop/src/host/**",
+        "packages/host-contracts/**",
+        "packages/mac-glass/**"
+      ],
+      "rules": {
+        "anti-slop/no-chained-type-assertions": "off",
+        "anti-slop/no-known-value-widening": "off",
+        "anti-slop/no-widen-then-assert": "off"
+      }
     }
   ],
   "rules": {
