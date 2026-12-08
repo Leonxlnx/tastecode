@@ -356,7 +356,11 @@ function Talk({
             )
           case 'notice':
             return <Notice key={item.id} item={item} />
-          case 'turn':
+          case 'turn': {
+            // The chat's error is the line just above already: it isn't said twice.
+            const above = rows[i - 1]
+            const said = above?.kind === 'item' && above.item.kind === 'notice' && above.item.text
+            if (item.state === 'failed' && item.error && item.error === said) return null
             return item.state === 'failed' ? (
               <p key={item.id} className="yl-side__failed">
                 {item.error ?? 'The agent stopped on an error.'}
@@ -366,6 +370,7 @@ function Talk({
                 Stopped
               </p>
             ) : null
+          }
           default:
             return null
         }
