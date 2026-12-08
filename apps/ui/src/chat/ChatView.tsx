@@ -416,8 +416,8 @@ export function ChatView({
                     <UserMessage
                       key={item.id}
                       item={item}
-                      canEdit={back && !working && Boolean(info)}
-                      canFork={back}
+                      canEdit={back && !working && Boolean(info) && info?.can?.edit !== false}
+                      canFork={back && info?.can?.fork !== false}
                       onEdit={(text) => {
                         if (info) sendMessage(id, [{ text }], info.setup, undefined, item.id)
                       }}
