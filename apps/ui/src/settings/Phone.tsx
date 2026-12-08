@@ -32,12 +32,9 @@ import {
 import { modulePixels, qrPath } from '../features/phone/qr'
 import { CopyIcon, PlusIcon, RunningIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
+import { PRODUCT_NAME } from '../product'
 import { Heading, Toggle } from '../Settings'
 import '../styles/features/phone.css'
-
-/** The product's name. The panels package keeps it in `src/product.ts` (`PRODUCT_NAME`); until
-    that lands here it's written once, in this line, to become that import. */
-const PRODUCT_NAME = 'TasteCode'
 
 const MAC = navigator.userAgent.includes('Mac')
 
