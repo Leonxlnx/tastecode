@@ -10,7 +10,7 @@
  * against the classic client's in-memory demo server instead: no server, no agent, for trying
  * the engine itself.
  */
-import type { ClientMessage } from '@yolren/contracts'
+import type { ClientMessage, ShellClientMessage } from '@yolren/contracts'
 import { createAgentsService } from './agents/service'
 import { createPlacesService } from './chat/places'
 import { createChatService } from './chat/service'
@@ -27,6 +27,7 @@ import { createEmitter } from './core/emitter'
 import { lazyTransport } from './core/lazy-transport'
 import { createProjectsStore } from './core/projects'
 import { createRosterStore } from './core/roster'
+import { createShellService } from './shell/service'
 import type {
   AgentsClientMessage,
   ChatClientMessage,
@@ -38,7 +39,7 @@ import type {
 
 export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`,
-      `places.` or `engine.`. */
+      `shell.`, `places.` or `engine.`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -71,6 +72,8 @@ const isChat = (message: ClientMessage): message is ChatClientMessage =>
   message.type.startsWith('chat.')
 const isAgents = (message: ClientMessage): message is AgentsClientMessage =>
   message.type.startsWith('agents.')
+const isShell = (message: ClientMessage): message is ShellClientMessage =>
+  message.type.startsWith('shell.')
 const isPlaces = (message: ClientMessage): message is PlacesClientMessage =>
   message.type.startsWith('places.') || message.type.startsWith('engine.')
 
@@ -126,6 +129,7 @@ export function startEngine(
     places,
   })
   const agents = createAgentsService({ connection, roster, emit })
+  const shell = createShellService({ connection, emit })
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
   connection.connect()
@@ -141,10 +145,12 @@ export function startEngine(
   }
 
   return {
-    handles: (message) => isChat(message) || isAgents(message) || isPlaces(message),
+    handles: (message) =>
+      isChat(message) || isAgents(message) || isShell(message) || isPlaces(message),
     send(message) {
       if (isChat(message)) chat.handle(message)
       else if (isAgents(message)) agents.handle(message)
+      else if (isShell(message)) shell.handle(message)
       else if (isPlaces(message)) places.handle(message)
     },
     on,

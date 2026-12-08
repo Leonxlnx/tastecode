@@ -26,8 +26,8 @@ import type { ClaudeQueryFactory, ClaudeQueryRuntime } from './sdk-runtime.js'
 import { createClaudeMcpBootstrap } from './mcp-bootstrap.js'
 import { claudeProjectFolder } from './session-copy.js'
 import { Store } from '../../../apps/server/src/store.js'
-import { reduce, emptyThread } from '../../../apps/web/src/thread-store.js'
-import { projectThreadItems } from '../../../apps/web/src/ui/turns.js'
+import { reduce, emptyThread } from '../../../apps/ui/src/engine/lib/thread-store.js'
+import { projectThreadItems } from '../../../apps/ui/src/engine/lib/turns.js'
 
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>()
