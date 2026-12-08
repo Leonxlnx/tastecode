@@ -1,23 +1,8 @@
 /**
  * The Helpers tool's icon, drawn as his own are (icons.tsx): 16×16, solid in currentColor,
- * details cut out with a mask. His two helpers for that are private to icons.tsx, so the few
- * lines are here again.
+ * details cut out with a mask, with his own two helpers for that.
  */
-import { useId, type ReactNode } from 'react'
-
-function useMaskId(name: string) {
-  return `f-subagents-${name}-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
-}
-
-/** Keeps everything except what's drawn inside it (in black). */
-function Cut({ id, children }: { id: string; children: ReactNode }) {
-  return (
-    <mask id={id} maskUnits="userSpaceOnUse" x="-4" y="-4" width="24" height="24">
-      <rect x="-4" y="-4" width="24" height="24" fill="#fff" />
-      {children}
-    </mask>
-  )
-}
+import { Cut, useMaskId } from '../../icons'
 
 /** Helpers: a solid figure, head and shoulders, with a smaller one standing behind it, the
     front one's outline cut out of the one behind. */
