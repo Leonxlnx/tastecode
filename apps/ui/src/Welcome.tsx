@@ -8,7 +8,7 @@
  */
 import { useState } from 'react'
 import type { Agent, AgentChoice } from '@yolren/contracts'
-import { connected, logoFor, settled, signIn, useAgents } from './agents'
+import { connected, logoFor, settled, signIn, useAgents, type Agents } from './agents'
 import { RunningIcon } from './icons'
 import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
@@ -46,9 +46,10 @@ function stateOf(choice: AgentChoice, agent: Agent | undefined, running: boolean
 export function Welcome() {
   const [gone, setGone] = useState(done)
   const agents = useAgents()
-  const setup = useSetup()
-  if (gone || !canSetUp() || !setup.known || !settled(agents) || connected(agents.agents))
-    return null
+  // Once up it stays until Done, also after an agent is signed in from it.
+  const [up, setUp] = useState(false)
+  if (!up && !gone && canSetUp() && settled(agents) && !connected(agents.agents)) setUp(true)
+  if (!up || gone) return null
   const finish = () => {
     try {
       localStorage.setItem(KEY, 'done')
@@ -57,6 +58,13 @@ export function Welcome() {
     }
     setGone(true)
   }
+  return <Sheet agents={agents} onDone={finish} />
+}
+
+/** The welcome itself: asks the server about the agents' setup only once it's up. */
+function Sheet({ agents, onDone }: { agents: Agents; onDone: () => void }) {
+  const setup = useSetup()
+  if (!setup.known) return null
   return (
     <section className="f-agentset-welcome" aria-label="Welcome">
       <h1 className="f-agentset-welcome__title">Welcome to {PRODUCT_NAME}</h1>
@@ -119,7 +127,7 @@ export function Welcome() {
         </div>
       )}
       <div className="f-agentset-welcome__foot">
-        <button className="yl-set__btn" data-ink="" onClick={finish}>
+        <button className="yl-set__btn" data-ink="" onClick={onDone}>
           Done
         </button>
       </div>

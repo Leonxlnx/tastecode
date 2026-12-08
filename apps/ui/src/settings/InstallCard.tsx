@@ -65,7 +65,7 @@ export function AgentRunRows({ agent }: { agent: Agent }) {
         ) : run.phase === 'done' ? null : (
           <>
             <button className="yl-set__btn" onClick={() => stopRun(agent.id, true)}>
-              Dismiss
+              OK
             </button>
             <button className="yl-set__btn" data-ink="" onClick={again}>
               Try again
