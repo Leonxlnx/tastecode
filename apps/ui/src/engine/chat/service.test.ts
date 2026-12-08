@@ -543,6 +543,137 @@ describe('chat.send', () => {
   })
 })
 
+describe('a chat being started', () => {
+  const setup = { agent: 'codex', model: '', effort: '', mode: 'ask' as const }
+  const folder = () => ({
+    path: 'E:/data/chats/new',
+    name: 'new',
+    pinned: false,
+    createdAt: 9,
+    chat: true as const,
+  })
+
+  it('starts with the setup chosen meanwhile, and stops as soon as the server has it', async () => {
+    let made: (value: unknown) => void = () => {}
+    const { service, asked } = engine({
+      'projects.createChatFolder': () => new Promise((resolve) => (made = resolve)),
+      'thread.start': () => ({ threadId: 'th-new' }),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+      'thread.interrupt': () => ({}),
+    })
+    await wait()
+    service.handle({ type: 'chat.send', chat: 'ui-1', parts: [{ text: 'go' }], setup, cwd: '' })
+    service.handle({ type: 'chat.setup', chat: 'ui-1', setup: { mode: 'full' } })
+    service.handle({ type: 'chat.stop', chat: 'ui-1' })
+    await wait()
+    expect(asked('thread.start')).toEqual([])
+    made(folder())
+    await wait()
+    expect(asked('thread.start')).toEqual([
+      { provider: 'codex', workspacePath: 'E:/data/chats/new', approval: 'full' },
+    ])
+    expect(asked('thread.sendTurn')).toHaveLength(1)
+    expect(asked('thread.interrupt')).toEqual([{ threadId: 'th-new' }])
+  })
+
+  it('takes a chat the server could not start out of the window again', async () => {
+    const { service, of } = engine({
+      'projects.createChatFolder': folder,
+      'thread.start': () => {
+        throw new Error('Codex is not installed.')
+      },
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    service.handle({ type: 'chat.send', chat: 'ui-1', parts: [{ text: 'go' }], setup, cwd: '' })
+    service.handle({ type: 'chat.open', chat: 'ui-1' })
+    await wait()
+    expect(of('chat.history').at(-1)).toMatchObject({ chat: 'ui-1', missing: true })
+    expect(
+      of('chat.list')
+        .at(-1)
+        ?.chats.some((chat) => chat.id === 'ui-1'),
+    ).toBe(false)
+  })
+})
+
+describe('what the server says about a chat', () => {
+  it('follows the chat’s settings when another client changes them', async () => {
+    const { service, of, transport } = engine()
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    transport.emit('thread.settings', {
+      threadId: 'th-1',
+      settings: { model: 'gpt-b', effort: 'high', approval: 'full' },
+    })
+    await wait(FLUSH_MS)
+    expect(of('chat.events').at(-1)?.events).toEqual([
+      { info: { setup: { agent: 'codex', model: 'gpt-b', effort: 'high', mode: 'full' } } },
+    ])
+  })
+
+  it('words a move to another provider as the classic client does', async () => {
+    const { service, of } = engine({
+      'thread.history': () => ({
+        events: [
+          {
+            seq: 1,
+            event: {
+              type: 'item.completed',
+              item: {
+                id: 'n1',
+                turnId: '',
+                type: 'notice',
+                status: 'completed',
+                createdAt: 5,
+                notice: { kind: 'provider', provider: 'claude-code', model: 'opus-5' },
+              },
+            },
+          },
+        ],
+        running: false,
+        page: { olderCursor: null, snapshotSeq: 1 },
+      }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    expect(of('chat.history')[0]?.items).toEqual([
+      { id: 'n1', kind: 'notice', text: 'Switched to Claude Code · opus-5' },
+    ])
+  })
+
+  it('reads a chat again when the server says its log changed under it', async () => {
+    let calls = 0
+    const { service, of, transport, asked } = engine({
+      'thread.history': (params: { afterSeq?: number }) => {
+        calls += 1
+        if (params.afterSeq !== undefined) return { events: [], running: false, reset: true }
+        return {
+          events: [
+            { seq: 1, event: text(calls === 1 ? 'm1' : 'm9', calls === 1 ? 'before' : 'after') },
+          ],
+          running: false,
+          page: { olderCursor: null, snapshotSeq: 1 },
+        }
+      },
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    transport.emitState('reconnecting')
+    transport.emitState('open')
+    await wait(FLUSH_MS)
+    expect(asked('thread.history').map((params) => Object.keys(params as object).sort())).toEqual([
+      ['page', 'threadId'],
+      ['afterSeq', 'threadId'],
+      ['page', 'threadId'],
+    ])
+    expect(of('chat.history').at(-1)?.items).toEqual([{ id: 'm9', kind: 'text', text: 'after' }])
+  })
+})
+
 describe('what else the window asks', () => {
   it('stops a turn', async () => {
     const { service, asked } = engine({ 'thread.interrupt': () => ({}) })
