@@ -102,7 +102,11 @@ export function createBrowserService(deps: {
   /** Says this window shows a chat, for the server to send its agent's commands here;
       the function returned takes it back. */
   announce: (thread: string) => () => void
-}): { handle(message: BrowserClientMessage): void } {
+}): {
+  handle(message: BrowserClientMessage): void
+  /** The chat on screen (the window's id) and the server's id for it, once it has one. */
+  shown(): { chat: string | null; thread: string | undefined }
+} {
   const { connection, emit } = deps
   /** The chat on screen, as the window names it, and the server's id announced for it. */
   let shown: string | null = null
@@ -178,6 +182,7 @@ export function createBrowserService(deps: {
   })
 
   return {
+    shown: () => ({ chat: shown, thread: announced?.thread }),
     handle(message) {
       switch (message.type) {
         case 'browser.show': {

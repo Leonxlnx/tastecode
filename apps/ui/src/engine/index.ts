@@ -28,11 +28,12 @@ import { createEmitter } from './core/emitter'
 import { lazyTransport } from './core/lazy-transport'
 import { createProjectsStore } from './core/projects'
 import { createRosterStore } from './core/roster'
+import { createDevicesService, type DevicesClientMessage } from './devices/service'
 import type { AgentsClientMessage, ChatClientMessage, Emit, Kept, RosterStore } from './core/types'
 
 export interface Engine {
-  /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.` or
-      `browser.`. */
+  /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`,
+      `browser.` or `devices.`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -67,6 +68,8 @@ const isAgents = (message: ClientMessage): message is AgentsClientMessage =>
   message.type.startsWith('agents.')
 const isBrowser = (message: ClientMessage): message is BrowserClientMessage =>
   message.type.startsWith('browser.')
+const isDevices = (message: ClientMessage): message is DevicesClientMessage =>
+  message.type.startsWith('devices.')
 
 /** What's kept between runs when the page has no storage (a test): for this run only. */
 function memory(): Kept {
@@ -129,6 +132,7 @@ export function startEngine(
         thread,
       ),
   })
+  const devices = createDevicesService({ connection, emit, shown: browser.shown })
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
   connection.connect()
@@ -144,11 +148,13 @@ export function startEngine(
   }
 
   return {
-    handles: (message) => isChat(message) || isAgents(message) || isBrowser(message),
+    handles: (message) =>
+      isChat(message) || isAgents(message) || isBrowser(message) || isDevices(message),
     send(message) {
       if (isChat(message)) chat.handle(message)
       else if (isAgents(message)) agents.handle(message)
       else if (isBrowser(message)) browser.handle(message)
+      else if (isDevices(message)) devices.handle(message)
     },
     on,
   }
