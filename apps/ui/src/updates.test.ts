@@ -42,7 +42,11 @@ function setup(
   }
   const updates = createUpdates({ bridge, gate: options.gate === false ? null : gate })
   const seen: string[] = []
-  updates.subscribe(() => seen.push(updates.install().phase))
+  // Each step the install takes (the updater's own changes tell the same step again).
+  updates.subscribe(() => {
+    const phase = updates.install().phase
+    if (seen.at(-1) !== phase) seen.push(phase)
+  })
   return {
     bridge,
     gate,
