@@ -121,6 +121,9 @@ function setup(resolver: TestRequestResolver, sources = AGENTS) {
   }
 }
 
+const byId = <T extends { id: string }>(answers: T[]) =>
+  [...answers].sort((a, b) => a.id.localeCompare(b.id))
+
 const settle = async () => {
   for (let i = 0; i < 10; i += 1) await Promise.resolve()
 }
@@ -404,7 +407,8 @@ describe('the mcp half of the engine', () => {
     add('a2', 'tastecode')
     await settle()
     expect(t.calls()).not.toContain('mcp.reload')
-    expect(t.done).toEqual([
+    // Each answers when it's done, not in the order asked: a refusal comes back sooner.
+    expect(byId(t.done)).toEqual([
       { type: 'agentMcp.done', id: 'a1', ok: true, applies: 'new' },
       { type: 'agentMcp.done', id: 'a2', ok: false, error: '"tastecode" is reserved' },
     ])
@@ -466,9 +470,9 @@ describe('the mcp half of the engine', () => {
       action: 'reconnect',
     })
     await settle()
-    expect(t.done).toEqual([
-      { type: 'agentMcp.done', id: 's', ok: true },
+    expect(byId(t.done)).toEqual([
       { type: 'agentMcp.done', id: 'c', ok: false, error: 'linear isn’t running' },
+      { type: 'agentMcp.done', id: 's', ok: true },
     ])
     expect(t.calls()).not.toContain('mcp.reload')
   })
