@@ -1,15 +1,15 @@
 /**
  * The chat box's extras, for Composer.tsx to mount: the `$` skills and `@` MCP servers menu
- * (ResourceMenu.tsx) and its start from the + menu, the Creatify switch (Creatify.tsx) and
- * the marker it puts on a message, and dictation (Voice.tsx). Each listens to the box itself
- * where it needs to (its text, keys, sending), so the box only places them.
+ * (ResourceMenu.tsx) and its start from the + menu, the Creatify switch (CreatifyButton.tsx)
+ * and the marker it puts on a message, and dictation (Voice.tsx). Each listens to the box
+ * itself where it needs to (its text, keys, sending), so the box only places them.
  */
 import type { RefObject } from 'react'
 import type { ChatPart } from '@yolren/contracts'
 import '../../styles/features/composer.css'
 import { useResourceMenu } from '../../ResourceMenu'
 import { Voice } from '../../Voice'
-import { Creatify } from './Creatify'
+import { CreatifyButton } from './CreatifyButton'
 import { creatifyStarted, isCreatify, withCreatify } from './creatify'
 
 export function useComposerExtras({
@@ -43,7 +43,7 @@ export function useComposerExtras({
     /** The + menu's Skills (`$`) and MCP servers (`@`) rows. */
     start: resources.start,
     /** In the row, after the permissions. */
-    creatify: <Creatify chat={chat} />,
+    creatify: <CreatifyButton chat={chat} />,
     /** In the row, between its two ends: it takes the room there, the microphone at its end. */
     voice: <Voice agent={agent} busy={busy} field={field} form={form} place={place} />,
     /** The message as it goes: with Creatify's marker while Creatify is on. */

@@ -9,7 +9,7 @@ import { Tip } from '../../Tip'
 import { setCreatify, useCreatify } from './creatify'
 import { PaletteIcon } from './icons'
 
-export function Creatify({ chat }: { chat: string | null }) {
+export function CreatifyButton({ chat }: { chat: string | null }) {
   const on = useCreatify(chat)
   return (
     <button
