@@ -27,6 +27,14 @@ export function zoomShortcut(input: {
   }
 }
 
+/**
+ * The zoom a window gets once its page has loaded: the default, unless the page already set
+ * one of its own (the interface puts back the level it keeps), which then stays.
+ */
+export function startupZoomFactor(shown: number): number | undefined {
+  return shown === 1 ? DEFAULT_ZOOM_FACTOR : undefined
+}
+
 export function nextZoomFactor(current: number, action: ZoomAction): number {
   if (action === 'reset') return DEFAULT_ZOOM_FACTOR
   const delta = action === 'in' ? 0.1 : -0.1

@@ -61,17 +61,35 @@ const isStart = (text: string, i: number) => {
   )
 }
 
+/** Whether `letters` from `next` on all come in order in `lower` from `from`. */
+function fits(lower: string, letters: string[], next: number, from: number) {
+  let at = from
+  for (let i = next; i < letters.length; i++) {
+    const found = lower.indexOf(letters[i]!, at)
+    if (found < 0) return false
+    at = found + 1
+  }
+  return true
+}
+
 /** The query's letters in order in `text` from `from`, as early as they come, preferring
-    the start of a word when one is near. Their places, or null. */
+    the start of a word when one is near and the rest still follows it. Their places, or
+    null. */
 function subsequence(text: string, lower: string, query: string, from: number) {
   const marks: number[] = []
+  const letters = [...query]
   let at = from
-  for (const letter of query) {
+  for (const [index, letter] of letters.entries()) {
     let found = lower.indexOf(letter, at)
     if (found < 0) return null
     // A word's start a little further on reads better than a letter mid-word.
     for (let ahead = found + 1; ahead < Math.min(lower.length, found + 12); ahead++) {
-      if (lower[ahead] === letter && isStart(text, ahead) && !isStart(text, found)) {
+      if (
+        lower[ahead] === letter &&
+        isStart(text, ahead) &&
+        !isStart(text, found) &&
+        fits(lower, letters, index + 1, ahead + 1)
+      ) {
         found = ahead
         break
       }
@@ -82,7 +100,7 @@ function subsequence(text: string, lower: string, query: string, from: number) {
   return marks
 }
 
-function score(path: string, query: string): Found | null {
+export function score(path: string, query: string): Found | null {
   const lower = path.toLowerCase()
   const nameAt = path.lastIndexOf('/') + 1
   // In the file's own name first, else anywhere in the path.

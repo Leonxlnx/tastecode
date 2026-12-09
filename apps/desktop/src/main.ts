@@ -76,7 +76,12 @@ import {
   type NativeMenuShortcuts,
 } from './menu-contract.js'
 import { NativeMenuDispatch } from './native-menu-dispatch.js'
-import { devServerUrl, isRendererFileUrl, rendererFileUrl } from './own-renderer.js'
+import {
+  devServerUrl,
+  isOwnRendererReload,
+  isRendererFileUrl,
+  rendererFileUrl,
+} from './own-renderer.js'
 import { configurePreviewNavigation } from './preview-navigation.js'
 import { savePastedFile } from './pasted-file.js'
 import {
@@ -113,9 +118,9 @@ import {
 } from './window-theme.js'
 import { windowBackgroundColor, windowMaterialSupport } from './window-material.js'
 import {
-  DEFAULT_ZOOM_FACTOR,
   isZoomAction,
   nextZoomFactor,
+  startupZoomFactor,
   type ZoomAction,
 } from './zoom-shortcuts.js'
 import { nativeAttachment, PickedImagePaths, viewedImagePath } from './viewed-image-path.js'
@@ -697,9 +702,10 @@ function createWindow(): void {
   })
   mainWindow = window
   windowBackgrounds.set(window, initialBackground)
-  window.webContents.once('did-finish-load', () =>
-    window.webContents.setZoomFactor(DEFAULT_ZOOM_FACTOR),
-  )
+  window.webContents.once('did-finish-load', () => {
+    const factor = startupZoomFactor(window.webContents.getZoomFactor())
+    if (factor !== undefined) window.webContents.setZoomFactor(factor)
+  })
   window.webContents.on('render-process-gone', () => nativeMenuDispatch.reset(window.webContents))
   // A page that is gone cannot report its chats ending, so it stops holding off sleep.
   window.webContents.on('render-process-gone', () => keepAwake.pageGone())
@@ -874,6 +880,8 @@ function configureLuneriWindow(window: BrowserWindow): void {
   })
   const restrict = (event: ElectronEvent, url: string) => {
     if (devServer !== undefined && sameOrigin(url, devServer)) return
+    // The recovery screen's Reload (location.reload()) is a navigation the page starts.
+    if (isOwnRendererReload(url, contents.getURL(), rendererIndexPath())) return
     event.preventDefault()
     openHttps(url)
   }

@@ -73,6 +73,7 @@ import {
   useCommands,
 } from './chat/store'
 import { ChoiceMenu } from './ChoiceMenu'
+import { composerNote } from './chat/composerNote'
 import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
 import { useKeptDraft } from './features/drafts/kept'
@@ -295,6 +296,13 @@ export function Composer({
   // at all (in a plain browser the stand-in agent needs neither).
   const agent = chat ? ownRuns(model) : runs(model)
   const folder = chat ? chat.cwd : here.opened || none || !host.available ? here.id : null
+  // Why this can't be sent as it is, or git's reason a branch pick failed (chat/composerNote).
+  const note = composerNote({
+    agent: !!agent,
+    runner: !!runner,
+    example: folder === null,
+    switchFailed: !chat && switchError?.cwd === here.id && !!switchError.text,
+  })
   const working = chat?.state === 'running' || chat?.state === 'waiting'
   const [dropping, setDropping] = useState(false)
   // Slash commands: the menu over the box while a command's name is being typed at its
@@ -710,21 +718,18 @@ export function Composer({
       }}
     >
       {/* Why this can't be sent as it is, when it can't. */}
-      {!agent ? (
-        // Nothing to say until the agents have named the model's agent.
-        runner ? (
-          <p className="yl-chat__note">
-            {cantRun(inUse.name, runner.name, canRun(runner) ? 'model' : runner)}
-          </p>
-        ) : null
-      ) : folder === null ? (
+      {note === 'cant-run' && runner ? (
+        <p className="yl-chat__note">
+          {cantRun(inUse.name, runner.name, canRun(runner) ? 'model' : runner)}
+        </p>
+      ) : note === 'example' ? (
         <p className="yl-chat__note">
           {here.name} is an example project, with nothing on disk.
           <button type="button" className="yl-set__btn" onClick={() => void openFolder()}>
             Open folder…
           </button>
         </p>
-      ) : !chat && switchError?.cwd === here.id && switchError.text ? (
+      ) : note === 'switch-failed' && switchError ? (
         <p className="yl-chat__note f-git-error" role="alert">
           {switchError.text}
         </p>
