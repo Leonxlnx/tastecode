@@ -184,6 +184,19 @@ if (host.engine) {
 /* ---------- Reading ---------- */
 
 export const usePlaces = () => useSyncExternalStore(subscribe, () => state.places)
+
+/** Hears the server's projects outside React: now, and on every new list. */
+export function watchPlaces(listener: (places: Place[] | null) => void) {
+  let last = state.places
+  listener(last)
+  const hear = () => {
+    if (state.places === last) return
+    last = state.places
+    listener(last)
+  }
+  listeners.add(hear)
+  return () => listeners.delete(hear)
+}
 export const useArchiveAfter = () => useSyncExternalStore(subscribe, () => state.archiveAfter)
 export const useEngineState = () => useSyncExternalStore(subscribe, () => state.engine)
 export const useNotice = () => useSyncExternalStore(subscribe, () => state.notice)
