@@ -20,6 +20,7 @@ import type {
 import { createAgentsService } from './agents/service'
 import { createPlacesService } from './chat/places'
 import { createSetupService, isSetupMessage } from './agents/setup'
+import { createBrowserService, type BrowserClientMessage } from './browser/service'
 import { createChatService } from './chat/service'
 import { createConnection } from './core/connection'
 import type { Transport } from './core/dev'
@@ -27,7 +28,9 @@ import {
   isDesktop,
   ownServerListening,
   ownServerToken,
+  answerBrowserCommands,
   serverBaseUrl,
+  showBrowserThread,
   WebSocketTransport,
 } from './core/dev-runtime'
 import { createEmitter } from './core/emitter'
@@ -40,6 +43,7 @@ import { createPhoneService, type PhoneClientMessage } from './phone/service'
 import { createRepoService } from './git/write'
 import { pickSkillFolder } from './core/dev-mcp'
 import { createMcpService, type McpClientMessage } from './mcp/service'
+import { createDevicesService, type DevicesClientMessage } from './devices/service'
 import { createShellService } from './shell/service'
 import { createSkillsService, type SkillsClientMessage } from './skills/service'
 import { createFeedbackService, type FeedbackClientMessage } from './feedback/service'
@@ -59,8 +63,8 @@ import { createHelpersService } from './helpers/service'
 export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`, `phone.`,
       `repo.` (commit, push, open a pull request), `agentMcp.`, `agentSkills.`, `branch.`,
-      `checkout.`, `pr.`, `shell.`, `usage.`, `feedback.`, `resources.`, `voice.`, `places.` or
-      `engine.`. */
+      `checkout.`, `pr.`, `shell.`, `usage.`, `feedback.`, `resources.`, `voice.`, `places.`,
+      `engine.`, `browser.` or `devices.`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -116,6 +120,10 @@ const isVoice = (message: ClientMessage): message is VoiceClientMessage =>
   message.type.startsWith('voice.')
 const isPlaces = (message: ClientMessage): message is PlacesClientMessage =>
   message.type.startsWith('places.') || message.type.startsWith('engine.')
+const isBrowser = (message: ClientMessage): message is BrowserClientMessage =>
+  message.type.startsWith('browser.')
+const isDevices = (message: ClientMessage): message is DevicesClientMessage =>
+  message.type.startsWith('devices.')
 
 /** What's kept between runs when the page has no storage (a test): for this run only. */
 function memory(): Kept {
@@ -190,6 +198,23 @@ export function startEngine(
   const feedback = createFeedbackService({ connection, projects, emit })
   const resources = createResourcesService({ connection, projects, roster, emit })
   const voice = createVoiceService({ connection, emit })
+  const browser = createBrowserService({
+    connection,
+    emit,
+    threadOf: chat.threadOf,
+    onThread: chat.onThread,
+    onChats: (listener) => projects.subscribe(listener),
+    // A window that says which chat is on screen runs the agent's browser commands: from then
+    // on its announcement offers browser tools (lib/browser-capability.ts).
+    announce: (thread) => {
+      answerBrowserCommands()
+      return showBrowserThread(
+        (capabilities) => transport.request('client.capabilities', capabilities),
+        thread,
+      )
+    },
+  })
+  const devices = createDevicesService({ connection, emit, shown: browser.shown })
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
   connection.connect()
@@ -219,7 +244,9 @@ export function startEngine(
       isVoice(message) ||
       isWorkspace(message) ||
       isPr(message) ||
-      isPlaces(message),
+      isPlaces(message) ||
+      isBrowser(message) ||
+      isDevices(message),
     send(message) {
       if (helpers.handles(message)) helpers.handle(message)
       else if (isChat(message)) chat.handle(message)
@@ -237,6 +264,8 @@ export function startEngine(
       else if (isWorkspace(message)) workspace.handle(message)
       else if (isPr(message)) prs.handle(message)
       else if (isPlaces(message)) places.handle(message)
+      else if (isBrowser(message)) browser.handle(message)
+      else if (isDevices(message)) devices.handle(message)
     },
     on,
   }

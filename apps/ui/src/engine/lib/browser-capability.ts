@@ -4,14 +4,31 @@ import { canCapturePreview } from './server-bridge.js'
 /** The chats whose own browser tab this window shows, one entry per workspace panel. */
 const shown = new Map<symbol, string>()
 
+/** This window's Browser runs the agent's commands (the engine says so, engine/browser). */
+let answering = false
+
 /**
- * What this window tells the server it can do. No browser tools, not even in the desktop app:
- * nothing in the designer's interface answers `browser.command` yet, and announcing them made
- * the server hand agents a browser tool that never answered. The browser panel that runs those
- * commands turns them back on (`browserTools` and the shown chats as `browserThreads`).
+ * The window's Browser answers `browser.command` from now on: the engine calls this once the
+ * window has said which chat is on screen, which only a window whose Browser an agent can
+ * drive does (panel/AgentBrowser.ts).
+ */
+export function answerBrowserCommands(): void {
+  answering = true
+}
+
+/**
+ * What this window tells the server it can do. Browser tools only once its Browser answers
+ * `browser.command` (`answerBrowserCommands`): announcing them with nothing to answer made the
+ * server hand agents a browser tool that never answered. With them, the chats on screen
+ * (`browserThreads`): the server sends commands only for those.
  */
 export function clientCapabilities(): ParamsOf<'client.capabilities'> {
-  return { previewCapture: canCapturePreview }
+  return {
+    previewCapture: canCapturePreview,
+    ...(answering
+      ? { browserTools: true, browserThreads: [...new Set(shown.values())].slice(0, 16) }
+      : {}),
+  }
 }
 
 /**

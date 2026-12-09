@@ -21,6 +21,8 @@ import type {
   PlacesClientMessage,
   PlacesHostMessage,
 } from './places-extra'
+import type { AgentBrowserClientMessage, AgentBrowserHostMessage } from './browser-extra'
+import type { DevicesClientMessage, DevicesHostMessage } from './devices-extra'
 import type { ChatActivity, ShellClientMessage, ShellHostMessage } from './shell-extra'
 import type { FeedbackClientMessage, FeedbackHostMessage } from './feedback-extra'
 import type { UsageClientMessage, UsageHostMessage } from './usage-extra'
@@ -29,6 +31,7 @@ import type { ComposerClientMessage, ComposerHostMessage } from './composer-extr
 export * from './agents-extra'
 export * from './agentset-extra'
 export * from './answers-extra'
+export * from './browser-extra'
 export * from './chat-extra'
 export * from './image-extra'
 export * from './phone-extra'
@@ -40,6 +43,7 @@ export * from './workspace-extra'
 export * from './queue-extra'
 export * from './restore-extra'
 export * from './places-extra'
+export * from './devices-extra'
 export * from './shell-extra'
 export * from './feedback-extra'
 export * from './usage-extra'
@@ -246,6 +250,8 @@ export type ClientMessage =
   | FeedbackClientMessage
   | ComposerClientMessage
   | AgentsSetupClientMessage
+  | AgentBrowserClientMessage
+  | DevicesClientMessage
 
 /** Host → window. */
 export type HostMessage =
@@ -393,6 +399,8 @@ export type HostMessage =
   | FeedbackHostMessage
   | ComposerHostMessage
   | AgentsSetupHostMessage
+  | AgentBrowserHostMessage
+  | DevicesHostMessage
 
 /** The coding agents Yolren connects: each is a command-line tool with its own sign-in. On
     TasteCode's server it names a source: a provider (`codex`, `claude-code`), one of a

@@ -162,7 +162,13 @@ export function createChatService(deps: {
   kept: Kept
   /** Which chats are put away (places.ts). */
   places?: Pick<PlacesService, 'archived' | 'subscribe'>
-}): { handle(message: ChatClientMessage): void; threadOf(ui: string): string | undefined } {
+}): {
+  handle(message: ChatClientMessage): void
+  /** The server's id for a chat the window names, once the server has it. */
+  threadOf(ui: string): string | undefined
+  /** Told when a chat the window started gets the server's id. */
+  onThread(listener: (ui: string, thread: string) => void): () => void
+} {
   const { connection, projects, roster, emit } = deps
   const places = deps.places ?? ARCHIVED_BY_YOU
   const local = createLocal(deps.kept)
@@ -179,6 +185,8 @@ export function createChatService(deps: {
   const shelving = new Map<string, number>()
   /** New chats that carry on an earlier one: the earlier one's window id, by the new one's. */
   const continuing = new Map<string, string>()
+  /** Who is told when a chat the window started gets the server's id. */
+  const started = new Set<(ui: string, thread: string) => void>()
   /** Chats asked for before the list was known. */
   const wanted = new Set<string>()
   /** Where new chats start (a private checkout), by the window's id, until they're made. */
@@ -719,6 +727,7 @@ export function createChatService(deps: {
     chat.thread = threadId
     threads.set(threadId, chat)
     local.alias(chat.ui, threadId)
+    for (const listener of started) listener(chat.ui, threadId)
     const row = fresh.get(chat.ui)
     if (row) {
       row.thread = threadId
@@ -1274,7 +1283,14 @@ export function createChatService(deps: {
     }
   }
 
-  return { handle, threadOf }
+  return {
+    handle,
+    threadOf,
+    onThread(listener) {
+      started.add(listener)
+      return () => void started.delete(listener)
+    },
+  }
 }
 
 /**
