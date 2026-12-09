@@ -259,14 +259,24 @@ export function ChatView({
     return () => box.removeEventListener('scroll', near)
   }, [id, more, count])
   const first = data.items[0]?.id
-  const top = useRef({ chat: id, first, height: 0 })
+  // The row that was first is noted, not the column's height: reading a height here after
+  // every render laid the whole chat out again for each piece of streamed text. Only when
+  // earlier turns went in above is a position read: how far that row moved down.
+  const top = useRef<{ chat: string; first: string | undefined; row: HTMLElement | null }>({
+    chat: id,
+    first,
+    row: null,
+  })
   useLayoutEffect(() => {
-    const box = scroller.current
-    if (!box) return
     const was = top.current
-    if (was.chat === id && was.first && was.first !== first && box.scrollHeight > was.height)
-      box.scrollTop += box.scrollHeight - was.height
-    top.current = { chat: id, first, height: box.scrollHeight }
+    const row = column.current?.firstElementChild
+    const now = row instanceof HTMLElement ? row : null
+    const box = scroller.current
+    if (box && now && was.chat === id && was.first && was.first !== first && was.row?.isConnected) {
+      const added = was.row.offsetTop - now.offsetTop
+      if (added > 0) box.scrollTop += added
+    }
+    top.current = { chat: id, first, row: now }
   })
   // Find in the chat (FindBar.tsx): ⌘F while this chat is the page that's up and nothing
   // else (the right panel, an editor) has the keys.
