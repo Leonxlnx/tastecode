@@ -232,13 +232,31 @@ describe('running an agent’s command on a page', () => {
 
 type FakeView = HTMLElement & Record<string, unknown>
 
+/** Next view: no page id until `attachGuest`, as a <webview> just put in the DOM. */
+let attachLater = false
+
 /** A <webview> stand-in: its page is the test document. */
 function fakeView(el: HTMLElement): FakeView {
   const view = el as FakeView
   if (view['getWebContentsId']) return view
   let url = el.getAttribute('src') ?? ''
+  let id: number | undefined = attachLater ? undefined : 42
   Object.assign(view, {
-    getWebContentsId: () => 42,
+    getWebContentsId: () => {
+      if (id === undefined)
+        throw new Error(
+          'The WebView must be attached to the DOM and the dom-ready event emitted before this method can be called.',
+        )
+      return id
+    },
+    // Electron's order: `did-attach` is dispatched, the id its create call returned is
+    // stored a task later.
+    attachGuest: () => {
+      view.dispatchEvent(new Event('did-attach'))
+      setTimeout(() => {
+        id = 42
+      }, 0)
+    },
     getURL: () => url,
     getTitle: () => 'Shop',
     loadURL: vi.fn(async (to: string) => {
@@ -317,6 +335,7 @@ beforeEach(() => {
   line.sent.length = 0
   opened.length = 0
   viewEl = null
+  attachLater = false
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -361,6 +380,26 @@ describe('the Browser that’s up runs the agent’s commands', () => {
     await flush()
     expect(answers()).toEqual([{ id: ID, ok: true, url: 'https://shop.test/', title: 'Shop' }])
     // The page is the agent's while it uses it: its downloads are dropped.
+    expect(shell.setAgentBrowserGuest).toHaveBeenLastCalledWith(42, true)
+  })
+
+  it('waits for the first page’s id, which Electron stores only after did-attach', async () => {
+    attachLater = true
+    await act(async () => root.render(<Pane active />))
+    await act(async () =>
+      tell({
+        type: 'browser.command',
+        command: command({ action: 'open', url: 'https://shop.test/' }, 'c-21'),
+      }),
+    )
+    await flush()
+    await act(async () => (viewEl!['attachGuest'] as () => void)())
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 80))
+    })
+    await act(async () => viewEl!.dispatchEvent(new Event('did-stop-loading')))
+    await flush()
+    expect(answers()).toEqual([{ id: 'c-21', ok: true, url: 'https://shop.test/', title: 'Shop' }])
     expect(shell.setAgentBrowserGuest).toHaveBeenLastCalledWith(42, true)
   })
 
