@@ -380,13 +380,25 @@ function once(view: HTMLElement, name: string, already = false) {
   )
 }
 
-/** Waits until a view has its page (its webContents id can be read). */
-function attached(view: AgentWebview) {
-  try {
-    view.getWebContentsId()
-    return Promise.resolve()
-  } catch {
-    return once(view, 'did-attach')
+/** How long a new view may take before its page can be named. */
+const ATTACH_WAIT_MS = 10_000
+
+/**
+ * Waits until a view has its page (its webContents id can be read). Electron dispatches
+ * `did-attach` before it has stored the id its create call returns, so a read right after
+ * that event can still throw "The WebView must be attached to the DOM..." (QA 2026-12-09:
+ * the agent's first page loaded, but its open answered that error). So the id is read
+ * again until it's there, not taken from the event.
+ */
+async function attached(view: AgentWebview) {
+  for (const started = Date.now(); ;) {
+    try {
+      view.getWebContentsId()
+      return
+    } catch (error) {
+      if (Date.now() - started >= ATTACH_WAIT_MS) throw error
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25))
   }
 }
 
