@@ -582,16 +582,16 @@ export function WarningIcon({ size = 14 }: { size?: number }) {
     <svg className="yl-mark-warning" width={size} height={size} viewBox="0 0 14 14" aria-hidden>
       <defs>
         <Cut id={cut}>
-          <path d="M7 5.2v3" strokeWidth="1.5" {...cutLine} />
-          <circle cx="7" cy="10.35" r="0.85" fill="#000" />
+          <path d="M7 5v2.8" strokeWidth="1.7" {...cutLine} />
+          <circle cx="7" cy="10.4" r="0.95" fill="#000" />
         </Cut>
       </defs>
       <path
         mask={`url(#${cut})`}
-        d="M7 2.1 12.4 11.6H1.6Z"
+        d="M7 1.9 12.9 12.1H1.1Z"
         fill="currentColor"
         stroke="currentColor"
-        strokeWidth="2.2"
+        strokeWidth="1.6"
         strokeLinejoin="round"
       />
     </svg>
