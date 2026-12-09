@@ -20,6 +20,7 @@ import type {
 import { createAgentsService } from './agents/service'
 import { createPlacesService } from './chat/places'
 import { createSetupService, isSetupMessage } from './agents/setup'
+import { readComposerDefaults } from './agents/defaults'
 import { createBrowserService, type BrowserClientMessage } from './browser/service'
 import { createChatService } from './chat/service'
 import { createConnection } from './core/connection'
@@ -179,6 +180,8 @@ export function startEngine(
   })
   const setup = createSetupService({ connection, roster, emit })
   const agents = createAgentsService({ connection, roster, emit: setup.decorate(emit) })
+  // What a new chat started on last, for a window that has chosen nothing yet (an upgrade).
+  void readComposerDefaults(connection)
   const phone = createPhoneService({ connection, emit })
   const repo = createRepoService({ connection, projects, kept, emit })
   const mcp = createMcpService({ connection, roster, emit })
