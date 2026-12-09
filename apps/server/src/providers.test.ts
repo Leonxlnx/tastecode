@@ -274,8 +274,11 @@ describe('detectProviders', () => {
       })
     }, 250)
     next.keepIn(snapshot)
-    // No wait at all: the last launch's answer, with the check started behind it.
+    // No wait at all: the last launch's answer, with the check started behind it once that
+    // answer is out.
     await expect(next.read('codex')).resolves.toBe('authenticated')
+    expect(checks).toBe(0)
+    await vi.advanceTimersByTimeAsync(0)
     expect(checks).toBe(1)
     answer('unauthenticated')
     await vi.advanceTimersByTimeAsync(0)

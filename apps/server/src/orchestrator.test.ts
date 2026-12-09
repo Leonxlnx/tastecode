@@ -9786,7 +9786,8 @@ describe('a send right after a launch', () => {
 
   it('waits for the sign-in read and is refused when it says signed out', async () => {
     let answer!: (account: { signedIn: boolean }) => void
-    const account = vi.fn(() => new Promise<{ signedIn: boolean }>((resolve) => (answer = resolve)))
+    const pending = new Promise<{ signedIn: boolean }>((resolve) => (answer = resolve))
+    const account = vi.fn(() => pending)
     const { orchestrator, sessions, store } = harness(
       undefined,
       lastLaunchSignedIn(),

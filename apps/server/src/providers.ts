@@ -262,7 +262,13 @@ export class SignInChecks {
     }
     const current = entry
     if (!current.running) {
-      const running = this.check(provider).then(
+      // Kept from the last launch, the answer goes out first: the check starts
+      // its CLI on this turn otherwise, ahead of the listing that waits for it.
+      const keptAnswer = current.kept && current.last !== undefined
+      const checking = keptAnswer
+        ? new Promise<void>((resolve) => setImmediate(resolve)).then(() => this.check(provider))
+        : this.check(provider)
+      const running = checking.then(
         (value) => value,
         (): AuthStatus => 'unknown',
       )

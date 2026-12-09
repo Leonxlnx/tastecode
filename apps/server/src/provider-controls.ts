@@ -1575,7 +1575,10 @@ export class ProviderControls {
       this.#accountRead(provider, account)
       this.#options.onLogin?.(provider, { loginId: null, success: account.signedIn, error: null })
     }
-    const reading = read()
+    // Answered from the last launch, the answer goes out first: the read loads
+    // the provider's adapter and starts its CLI on this turn otherwise (20-60 ms
+    // on Windows), ahead of this answer and of every request queued behind it.
+    const reading = (launch === undefined ? read() : nextTurn().then(read))
       .then(
         (account) => {
           if (owned()) {
@@ -2176,6 +2179,14 @@ export class ProviderControls {
 
 function accountKey(provider: ProviderId, agent: string | undefined): string {
   return agent === undefined ? provider : `${provider}\u0000${agent}`
+}
+
+/**
+ * Settles on the event loop's next turn, after the requests that arrived with
+ * this one: an immediate set while immediates run waits for the next turn.
+ */
+function nextTurn(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve))
 }
 
 function duration(value: number | undefined, fallback: number, minimum: number): number {

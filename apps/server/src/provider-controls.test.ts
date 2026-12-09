@@ -1143,6 +1143,9 @@ describe('cached account reads', () => {
       })
       const grok = registry.forProvider('grok')
       await expect(grok.account()).resolves.toEqual(signedIn)
+      // The read starts once the answer is out (it loads the adapter and starts the CLI).
+      expect(account).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(0)
       // Every caller gets that answer until the read behind it ends.
       await expect(grok.account()).resolves.toEqual(signedIn)
       expect(account).toHaveBeenCalledOnce()
@@ -1167,6 +1170,7 @@ describe('cached account reads', () => {
       await expect(claude.account()).resolves.toEqual(signedIn)
       const confirmed = registry.launchSignIn('claude-code')
       answer.resolve({ signedIn: false })
+      await vi.advanceTimersByTimeAsync(0)
       await expect(confirmed).resolves.toBe(false)
       expect(hooks.onLogin).toHaveBeenCalledWith('claude-code', {
         loginId: null,
@@ -1187,6 +1191,7 @@ describe('cached account reads', () => {
         services: { cursor: { account } },
       })
       await expect(registry.forProvider('cursor').account()).resolves.toEqual({ signedIn: false })
+      await vi.advanceTimersByTimeAsync(0)
       await flush()
       expect(hooks.onLogin).toHaveBeenCalledWith('cursor', {
         loginId: null,
@@ -1206,8 +1211,10 @@ describe('cached account reads', () => {
         services: { grok: { account } },
       })
       await expect(registry.forProvider('grok').account()).resolves.toEqual(signedIn)
+      const confirmed = registry.launchSignIn('grok')
+      await vi.advanceTimersByTimeAsync(0)
       // A send is let through: no answer says signed out.
-      expect(await registry.launchSignIn('grok')).toBeUndefined()
+      expect(await confirmed).toBeUndefined()
       expect(hooks.onLogin).not.toHaveBeenCalled()
       // Only the first read of a launch answers from the last one.
       await expect(registry.forProvider('grok').account()).rejects.toThrow('fixture-account-failed')
@@ -2880,6 +2887,7 @@ describe('a failed limit read from the last session', () => {
       // The launch's first read answers with the last launch's sign-in at once; the read
       // behind it is what names the new account.
       await expect(after.claude.account()).resolves.toEqual(first)
+      await vi.advanceTimersByTimeAsync(0)
       await flush()
       expect(after.claude.heldLimitSource('visible')).toBeUndefined()
       const saved = snapshot.read()
@@ -2896,8 +2904,10 @@ describe('a failed limit read from the last session', () => {
     it('keeps them while the same account is signed in', async () => {
       const snapshot = lastSession('claude-code')
       await launch(snapshot, first).claude.account()
+      await vi.advanceTimersByTimeAsync(0)
       const after = launch(snapshot, first)
       await after.claude.account()
+      await vi.advanceTimersByTimeAsync(0)
       expect(after.claude.heldLimitSource('visible')).toEqual({ ...failed, retryAt: 5 * 60_000 })
       await expect(after.claude.usageLimitSource('visible')).rejects.toThrow(NOT_REPORTED)
       expect(after.usageLimitSource).not.toHaveBeenCalled()
