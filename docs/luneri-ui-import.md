@@ -257,6 +257,16 @@ Each entry names the step of the base work that made the edit:
   asks after the first. Why: it ran only where Claude Code was installed and signed in; now the
   agent in use.
 
+### `apps/ui/src`: fixes after the QA run of 2026-12-09
+
+Each entry names the bug of the QA report it fixes. A file edited only here is not in the counts
+above.
+
+- `panel/QuickOpen.tsx` (bug 32, Go to file): `subsequence` takes a word's start further on only
+  when the rest of the query still follows it (`fits`); `score` is exported for its test
+  (`panel/QuickOpen.test.ts`, ours). Why: "note" found nothing for notes.txt and "readme" nothing
+  for README.md, because the jump to "txt" / ".md" left no room for the last letters.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
