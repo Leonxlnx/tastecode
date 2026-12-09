@@ -48,14 +48,17 @@ export function kimiCredentialFile(home: string, env: NodeJS.ProcessEnv = proces
  * `.oauth` table, as Kimi writes them. Anything unreadable leaves the defaults,
  * which name the same file the probe used before.
  */
-function readProviderEndpoints(file: string): { baseUrl?: string; oauthHost?: string } {
+/** The endpoints of Kimi's managed provider that decide its token slot. */
+type KimiProviderEndpoints = { baseUrl?: string | undefined; oauthHost?: string | undefined }
+
+function readProviderEndpoints(file: string): KimiProviderEndpoints {
   let text: string
   try {
     text = readFileSync(file, 'utf8')
   } catch {
     return {}
   }
-  const found: { baseUrl?: string; oauthHost?: string } = {}
+  const found: KimiProviderEndpoints = {}
   let table = ''
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim()
