@@ -139,11 +139,12 @@ const busy = (chat: ChatSummary | null) => chat?.state === 'running' || chat?.st
 export function SideChatPane({
   active,
   close,
-  windowed = false,
+  windowed: windowedIn,
 }: PaneProps & {
   /** In its own window (SideChatWindow.tsx): Pin and Back to the panel, no Pop out. */
   windowed?: boolean
 }) {
+  const windowed = windowedIn ?? false
   const threads = useSideChats()
   // The window starts on the side chat it was handed; the panel on a fresh one.
   const [handed] = useState(() => (windowed ? readHandoff(localStorage.getItem(OUT)) : null))
@@ -229,11 +230,10 @@ export function SideChatPane({
   useEffect(() => {
     if (!windowed) return
     window.yolren?.setPinned?.(pinned)
+    const value = pinned ? '1' : '0'
     try {
-      localStorage.setItem(PINNED, pinned ? '1' : '0')
-    } catch {
-      // Not kept.
-    }
+      localStorage.setItem(PINNED, value)
+    } catch {}
   }, [windowed, pinned])
 
   const popOut = () => {

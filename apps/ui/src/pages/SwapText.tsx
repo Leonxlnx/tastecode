@@ -44,14 +44,17 @@ const letters = (text: string) =>
 
 export function SwapText({
   // A word that isn't there (a level a picker doesn't list): no letters, not a blank window.
-  text = '',
-  dir = 1,
-  className = '',
+  text: textIn,
+  dir: dirIn,
+  className: classNameIn,
 }: {
   text: string
   dir?: 1 | -1
   className?: string
 }) {
+  const text = textIn ?? ''
+  const dir = dirIn ?? 1
+  const className = classNameIn ?? ''
   const [items, setItems] = useState<Item[]>([{ text, key: 0, out: false, dir: 0 }])
   const box = useRef<HTMLSpanElement>(null)
   const measure = useRef<HTMLSpanElement>(null)

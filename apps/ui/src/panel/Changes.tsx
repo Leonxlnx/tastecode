@@ -320,8 +320,8 @@ function Diff({ patch }: { patch: Patch | undefined }) {
   )
 }
 
-/** While the first read is on its way: rows of soft bars, shimmering. */
-export function Skeleton({ rows = 6 }: { rows?: number }) {
+export function Skeleton({ rows: rowsIn }: { rows?: number }) {
+  const rows = rowsIn ?? 6
   return (
     <div className="yl-skel" aria-busy aria-label="Loading">
       {Array.from({ length: rows }, (_, i) => (

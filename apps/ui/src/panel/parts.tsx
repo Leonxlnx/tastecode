@@ -47,7 +47,7 @@ export function Tool({
   onClick,
   disabled,
   pressed,
-  className = '',
+  className: classNameIn,
   children,
 }: {
   label: string
@@ -58,6 +58,7 @@ export function Tool({
   className?: string
   children: ReactNode
 }) {
+  const className = classNameIn ?? ''
   return (
     <button
       className={`nd-top__icon yl-tool ${className}`}

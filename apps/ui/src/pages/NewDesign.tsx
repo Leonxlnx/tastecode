@@ -255,7 +255,43 @@ export function NewDesign() {
   const [wideShown, setWideShown] = useState(panel.open && panel.wide)
   const panelSliding = useRef<(() => void) | null>(null)
   const panelColumn = useRef<HTMLElement | null>(null)
-  // Another card tab came up: its panel is as that tab left it, at once (no slide).
+  const keepPanel = ({ width, ...change }: Partial<PanelState>) => {
+    if (width !== undefined) {
+      setPanelWidth(width)
+      savePanel({ ...panel, width })
+    }
+    if (Object.keys(change).length) setPages((was) => withPanel(was, was.on, change))
+  }
+
+  const setWide = (wide: boolean) => {
+    if (!panel.open || wide === panel.wide) return
+    keepPanel({ wide })
+    const root = shell.current
+    const column = panelColumn.current
+    const railBox = rail.current?.getBoundingClientRect()
+    if (!root || !column || !railBox) return setWideShown(wide)
+    panelSliding.current?.()
+    root.style.removeProperty('--yl-panel-now')
+    const inset = cssPx('--nd-card-inset', 8)
+    const room = window.innerWidth - railBox.width
+    const from = column.getBoundingClientRect().left - railBox.right
+    const fit = Math.max(PANEL_WIDTH.min, Math.min(panel.width, room - 460))
+    const to = wide ? (railOpen ? 0 : inset) : room - fit - inset
+    const frame = (w: number) => root.style.setProperty('--yl-main-now', `${snap(w)}px`)
+    const done = () => {
+      panelSliding.current = null
+      root.style.removeProperty('--yl-main-now')
+      if (!wide) flushSync(() => setWideShown(false))
+    }
+    frame(from)
+    if (wide) flushSync(() => setWideShown(true))
+    if (reducedMotion()) {
+      done()
+      return
+    }
+    panelSliding.current = tween(from, to, WIDE_MS, easePanelIn, frame, done)
+  }
+
   const [panelFor, setPanelFor] = useState(pages.on)
   if (panelFor !== pages.on) {
     setPanelFor(pages.on)
@@ -491,14 +527,6 @@ export function NewDesign() {
         ?.focus({ preventScroll: true }),
     )
 
-  /** A new tab (the +, ⌘T): New chat, ready to type in. */
-  const newTab = () => {
-    if (panel.open && panel.wide) setWide(false)
-    setPages((was) => openTab(was, 'new-chat'))
-    focusBox()
-  }
-
-  /** Closes a tab. Settings goes back to the tab it was opened from. */
   const closePage = (id: string) => {
     const tab = pages.tabs.find((one) => one.id === id)
     if (!tab) return
@@ -534,23 +562,6 @@ export function NewDesign() {
     if (tab) closePage(tab.id)
   }
 
-  /** Changes the panel of the card's tab that's up (its width: every tab's). */
-  const keepPanel = ({ width, ...change }: Partial<PanelState>) => {
-    if (width !== undefined) {
-      setPanelWidth(width)
-      savePanel({ ...panel, width })
-    }
-    if (Object.keys(change).length) setPages((was) => withPanel(was, was.on, change))
-  }
-
-  /**
-   * Slides the right panel open or shut: its column widens from nothing to the card's
-   * width (plus its gap) or back, frame by frame in device pixels, the card sliding in
-   * whole from beyond the window's edge while the dashboard gives way (what's in it rises
-   * in behind it: RightPanel.tsx).
-   * Pressed again mid-way, it turns round from wherever it is. `change`: anything else to
-   * keep with it (the tab a shortcut opens).
-   */
   const setPanelOpen = (open: boolean, change: Partial<PanelState> = {}) => {
     // It always opens beside the chat; shut, the chat comes back as it slides away.
     keepPanel({ ...change, open, wide: false })
@@ -593,42 +604,10 @@ export function NewDesign() {
   /** The right panel: its button and ⌥⌘B both land here. */
   const toggleRightPanel = () => setPanelOpen(!panel.open)
 
-  /**
-   * Hides the chat card so the panel fills the window, or brings it back: the middle
-   * column narrows to the dashboard's left gap or widens again, frame by frame on the
-   * panel's curve, the panel's card growing or giving way with it (in the wide layout it
-   * takes the rest of the row). The chat's content fades out at once, and back in as its
-   * card settles.
-   */
-  const setWide = (wide: boolean) => {
-    if (!panel.open || wide === panel.wide) return
-    keepPanel({ wide })
-    const root = shell.current
-    const column = panelColumn.current
-    const railBox = rail.current?.getBoundingClientRect()
-    if (!root || !column || !railBox) return setWideShown(wide)
-    panelSliding.current?.()
-    root.style.removeProperty('--yl-panel-now')
-    const inset = cssPx('--nd-card-inset', 8)
-    const room = window.innerWidth - railBox.width
-    const from = column.getBoundingClientRect().left - railBox.right
-    // Wide, the middle column keeps only the dashboard's left gap; back, its width beside
-    // the panel at its own width (panel.css: --yl-panel-fit).
-    const fit = Math.max(PANEL_WIDTH.min, Math.min(panel.width, room - 460))
-    const to = wide ? (railOpen ? 0 : inset) : room - fit - inset
-    const frame = (w: number) => root.style.setProperty('--yl-main-now', `${snap(w)}px`)
-    const done = () => {
-      panelSliding.current = null
-      root.style.removeProperty('--yl-main-now')
-      if (!wide) flushSync(() => setWideShown(false))
-    }
-    frame(from)
-    if (wide) flushSync(() => setWideShown(true))
-    if (reducedMotion()) {
-      done()
-      return
-    }
-    panelSliding.current = tween(from, to, WIDE_MS, easePanelIn, frame, done)
+  const newTab = () => {
+    if (panel.open && panel.wide) setWide(false)
+    setPages((was) => openTab(was, 'new-chat'))
+    focusBox()
   }
 
   /** Puts an open tab up. */
@@ -1240,7 +1219,7 @@ export function NewDesign() {
       {search && (
         <Palette
           key={searchRun}
-          items={searchItems()}
+          itemsOf={searchItems}
           findMessages={findMessages}
           closing={search === 'closing'}
           onClose={closeSearch}

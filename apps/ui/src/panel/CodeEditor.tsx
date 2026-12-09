@@ -606,7 +606,7 @@ export default function CodeEditor({
   path,
   text,
   readOnly,
-  autoFocus = false,
+  autoFocus: autoFocusIn,
   onDirty,
   onSave,
   agent,
@@ -624,6 +624,7 @@ export default function CodeEditor({
   /** Where the agent box's asks go; without it the box says agents aren't here. */
   agent?: EditorAgent
 }) {
+  const autoFocus = autoFocusIn ?? false
   const box = useRef<HTMLDivElement>(null)
   // Found once from what it opens with.
   const [indent] = useState(() => detectIndent(text))
@@ -654,7 +655,7 @@ export default function CodeEditor({
 
   /** Tells CodeMirror the box's height changed, and has it measure. */
   const remeasure = (editor: EditorView) => {
-    askEl.dataset['h'] = String(askEl.getBoundingClientRect().height)
+    askEl.setAttribute('data-h', String(askEl.getBoundingClientRect().height))
     editor.requestMeasure()
   }
 

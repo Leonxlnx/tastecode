@@ -113,8 +113,7 @@ type Row =
   | { key: string; kind: 'provider'; provider: Provider }
   | { key: string; kind: 'connect' }
 
-/** A model being dragged: which row it came from, and whether it's over the pin field. */
-type Drag = { entry: Entry; where: Where; key: string; over: boolean }
+type Drag = { entry: Entry; where: Where; key: string; over: boolean; w: number }
 
 const modelKey = (entry: Entry, where: Where) => `${where === 'list' ? 'model' : where}:${entry.id}`
 
@@ -526,7 +525,8 @@ export function ModelPicker({
       listLight.current?.animate([{ translate: `0 ${litShift}px` }, { translate: '0 0' }], SHIFT)
     }
     const origin = list.getBoundingClientRect()
-    for (const [key, { box, copy }] of from) {
+    for (const gone of from) {
+      const [key, { box, copy }] = gone
       if (used.has(key) || !copy) continue
       Object.assign(copy.style, {
         position: 'absolute',
@@ -712,7 +712,7 @@ export function ModelPicker({
         copy.style.transform = `translate(${x}px, ${y}px)`
       }
       const over = overField(ev.clientX, ev.clientY)
-      const next: Drag = { entry, where, key, over }
+      const next: Drag = { entry, where, key, over, w: grab.current.w }
       setDrag((now) => (now && now.over === over ? now : next))
       setLastDrag((now) => (now && now.over === over && now.key === key ? now : next))
     }
@@ -1041,13 +1041,14 @@ export function ModelPicker({
       {/* The model being dragged: a lifted copy of its row, under the pointer. */}
       {drag && (
         <div
-          ref={ghost}
+          ref={(el) => {
+            ghost.current = el
+            if (el)
+              el.style.transform = `translate(${Math.round(grab.current.x - grab.current.dx)}px, ${Math.round(grab.current.y - grab.current.dy)}px)`
+          }}
           className="yl-mp__ghost"
           data-over={drag.over ? '' : undefined}
-          style={{
-            width: grab.current.w,
-            transform: `translate(${Math.round(grab.current.x - grab.current.dx)}px, ${Math.round(grab.current.y - grab.current.dy)}px)`,
-          }}
+          style={{ width: drag.w }}
           aria-hidden
         >
           <span className="yl-dd__icon">

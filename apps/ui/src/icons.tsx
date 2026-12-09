@@ -31,8 +31,8 @@ const cutLine = {
   strokeLinejoin: 'round',
 } as const
 
-/** Settings: a solid gear, six rounded teeth, its hub cut out. */
-export function SettingsIcon({ size = 16 }: { size?: number }) {
+export function SettingsIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('settings')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -59,8 +59,8 @@ export function SettingsIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Keyboard shortcuts: a solid key board, its keys and space bar cut out. */
-export function KeyboardIcon({ size = 16 }: { size?: number }) {
+export function KeyboardIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('keyboard')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -77,8 +77,8 @@ export function KeyboardIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Help: a solid disc with a question mark cut out. */
-export function HelpIcon({ size = 16 }: { size?: number }) {
+export function HelpIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('help')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -97,14 +97,8 @@ export function HelpIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/**
- * The right panel: the lab's solid rounded panel square (as in its sidebar icon) with a
- * window cut into its right side. Hover: the window widens to the left, the panel sliding
- * open (desktop.css).
- */
-/** Hiding the chat: the window again, its cut-out the chat's column on the left, wide
-    while the chat shows and a sliver once it's hidden (panel.css: .yl-chat__window). */
-export function HideChatIcon({ size = 16 }: { size?: number }) {
+export function HideChatIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const mask = useMaskId('hide-chat')
   return (
     <svg className="nd-hicon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -127,7 +121,8 @@ export function HideChatIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-export function RightPanelIcon({ size = 16 }: { size?: number }) {
+export function RightPanelIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const mask = useMaskId('right-panel')
   return (
     <svg className="nd-hicon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -150,8 +145,6 @@ export function RightPanelIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/* ---------- The chat box (Composer.tsx) ---------- */
-
 const line = {
   fill: 'none',
   stroke: 'currentColor',
@@ -159,8 +152,8 @@ const line = {
   strokeLinejoin: 'round',
 } as const
 
-/** Attach: a plain plus. */
-export function PlusIcon({ size = 16 }: { size?: number }) {
+export function PlusIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path d="M8 3.25v9.5M3.25 8h9.5" strokeWidth="1.7" {...line} />
@@ -168,8 +161,8 @@ export function PlusIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Full access: a solid key, the hole in its bow cut out. */
-export function KeyIcon({ size = 16 }: { size?: number }) {
+export function KeyIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('key')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -186,8 +179,8 @@ export function KeyIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Branch: a solid dot at each end of the trunk, and one on the branch curving off it. */
-export function BranchIcon({ size = 16 }: { size?: number }) {
+export function BranchIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path d="M4.75 4v8M11.25 4v.9c0 2.6-6.5 2.2-6.5 5.6" strokeWidth="1.5" {...line} />
@@ -198,8 +191,8 @@ export function BranchIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** No folder: the solid folder struck through, the stroke's room cut out of it. */
-export function NoFolderIcon({ size = 16 }: { size?: number }) {
+export function NoFolderIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('no-folder')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -217,8 +210,8 @@ export function NoFolderIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** A chat, on its tab: a solid speech bubble with two lines cut out of it. */
-export function ChatIcon({ size = 16 }: { size?: number }) {
+export function ChatIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('chat')
   return (
     <svg className="nd-hicon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -235,9 +228,8 @@ export function ChatIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Open in new tab: a tab as the strip draws it (round on top, feet curving out), solid,
-    with a plus cut out. */
-export function NewTabIcon({ size = 16 }: { size?: number }) {
+export function NewTabIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('new-tab')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -254,8 +246,8 @@ export function NewTabIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Fork from here: one line parting into two, a dot at each end. */
-export function ForkIcon({ size = 16 }: { size?: number }) {
+export function ForkIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path
@@ -270,8 +262,8 @@ export function ForkIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Local: a solid laptop, its screen and base. */
-export function LaptopIcon({ size = 16 }: { size?: number }) {
+export function LaptopIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <rect x="2.75" y="2.75" width="10.5" height="7.75" rx="1.8" />
@@ -280,8 +272,8 @@ export function LaptopIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Send: an arrow pointing up. */
-export function SendIcon({ size = 16 }: { size?: number }) {
+export function SendIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path d="M8 12.9V3.4M3.9 7.4 8 3.3l4.1 4.1" strokeWidth="1.8" {...line} />
@@ -289,10 +281,8 @@ export function SendIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/* ---------- The + menu (AttachMenu.tsx) ---------- */
-
-/** Add files or photos: a paperclip. */
-export function PaperclipIcon({ size = 16 }: { size?: number }) {
+export function PaperclipIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path
@@ -304,8 +294,8 @@ export function PaperclipIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Slash commands: a solid key with a slash cut out. */
-export function SlashIcon({ size = 16 }: { size?: number }) {
+export function SlashIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('slash')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -319,8 +309,8 @@ export function SlashIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Search: a plain magnifier. */
-export function SearchIcon({ size = 16 }: { size?: number }) {
+export function SearchIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <circle cx="7.1" cy="7.1" r="4.6" strokeWidth="1.6" {...line} />
@@ -329,14 +319,9 @@ export function SearchIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/**
- * Pin: a push pin, leaning 45° (head up and right, needle down and left): a cap, a short
- * neck and a bell that flares to a flat base. In outline until it's pinned; then solid,
- * and pushed in along its needle, so less of the needle shows. desktop.css fills and pushes
- * it (by `pinned`, or its button's aria-pressed). The outline stays on when solid, so it's
- * the same size either way.
- */
-export function PinIcon({ size = 16, pinned = false }: { size?: number; pinned?: boolean }) {
+export function PinIcon({ size: sizeIn, pinned: pinnedIn }: { size?: number; pinned?: boolean }) {
+  const size = sizeIn ?? 16
+  const pinned = pinnedIn ?? false
   return (
     <svg
       className="yl-pin"
@@ -359,8 +344,8 @@ export function PinIcon({ size = 16, pinned = false }: { size?: number; pinned?:
   )
 }
 
-/** A worktree: a fork, two solid dots above joining into one below. */
-export function WorktreeIcon({ size = 16 }: { size?: number }) {
+export function WorktreeIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path
@@ -375,14 +360,11 @@ export function WorktreeIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/* ---------- Permissions (places.ts) ---------- */
-
-/** The shield the permission icons share. */
 const SHIELD =
   'M8 1.4c.15 0 .3.03.44.09l4.2 1.75c.37.15.61.51.61.91v3.3c0 3.1-2.07 5.73-4.96 6.95a.75.75 0 0 1-.58 0C4.82 13.18 2.75 10.55 2.75 7.45v-3.3c0-.4.24-.76.61-.91l4.2-1.75c.14-.06.29-.09.44-.09Z'
 
-/** Ask first: a solid shield with a question mark cut out. */
-export function ShieldAskIcon({ size = 16 }: { size?: number }) {
+export function ShieldAskIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('shield-ask')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -401,8 +383,8 @@ export function ShieldAskIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Auto-approve: a solid shield with a tick cut out. */
-export function ShieldCheckIcon({ size = 16 }: { size?: number }) {
+export function ShieldCheckIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('shield-check')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -416,8 +398,8 @@ export function ShieldCheckIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Auto-review: a solid shield with an eye cut out (its pupil left in). */
-export function ShieldReviewIcon({ size = 16 }: { size?: number }) {
+export function ShieldReviewIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('shield-review')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -435,10 +417,8 @@ export function ShieldReviewIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/* ---------- The chat list (ChatList.tsx) ---------- */
-
-/** Organize by activity: a solid rounded square with a pulse line cut out. */
-export function ActivityIcon({ size = 16 }: { size?: number }) {
+export function ActivityIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('activity')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -452,8 +432,8 @@ export function ActivityIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Organize by date: a solid clock, its hands cut out. */
-export function TimelineIcon({ size = 16 }: { size?: number }) {
+export function TimelineIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('timeline')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -467,8 +447,8 @@ export function TimelineIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** One list: three solid rows, each with its dot. */
-export function ListIcon({ size = 16 }: { size?: number }) {
+export function ListIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <circle cx="2.9" cy="4" r="1.15" />
@@ -481,8 +461,8 @@ export function ListIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Rename: a solid pencil, leaning. */
-export function PencilIcon({ size = 16 }: { size?: number }) {
+export function PencilIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path d="M10.6 2.55a1.6 1.6 0 0 1 2.27 0l.58.58a1.6 1.6 0 0 1 0 2.27l-.9.9-2.85-2.85.9-.9Z" />
@@ -491,9 +471,8 @@ export function PencilIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Mark as unread: a solid chat bubble with the list's dot for something new at its corner,
-    cut clear of it. */
-export function UnreadIcon({ size = 16 }: { size?: number }) {
+export function UnreadIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('unread')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -511,8 +490,8 @@ export function UnreadIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** A chat that needs you: a crisp ring with a solid dot in it. */
-export function WaitingIcon({ size = 12 }: { size?: number }) {
+export function WaitingIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 12
   return (
     <svg className="yl-mark-waiting" width={size} height={size} viewBox="0 0 12 12" aria-hidden>
       <circle cx="6" cy="6" r="4.75" fill="none" stroke="currentColor" strokeWidth="1.5" />
@@ -521,22 +500,18 @@ export function WaitingIcon({ size = 12 }: { size?: number }) {
   )
 }
 
-/**
- * A chat that's running, in one of several marks (the chat list gives each chat one at
- * random, with its own `phase`, 0 to 1 of a turn, and `pace`, so no two keep step; their
- * shapes are in running-shape.ts). All ink, or the text's colour where it sits. A handful of
- * dots drawn on a canvas by a worker (running.ts, running.worker.ts, which says why), so the
- * page does no work while a chat runs; the faint curve a comet rides is drawn here, still.
- */
 export function RunningIcon({
-  kind = 'loop',
-  phase = 0,
-  pace = 1,
+  kind: kindIn,
+  phase: phaseIn,
+  pace: paceIn,
 }: {
   kind?: RunningKind
   phase?: number
   pace?: number
 }) {
+  const kind = kindIn ?? 'loop'
+  const phase = phaseIn ?? 0
+  const pace = paceIn ?? 1
   const track = kind === 'loop' ? LOOP_PATH : kind === 'knot' ? KNOT_PATH : null
   return (
     <span className="yl-run" data-kind={kind} aria-hidden>
@@ -558,8 +533,8 @@ export function RunningIcon({
   )
 }
 
-/** A chat that failed: a solid disc with an exclamation mark cut out. */
-export function FailedIcon({ size = 12 }: { size?: number }) {
+export function FailedIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 12
   const cut = useMaskId('failed')
   return (
     <svg className="yl-mark-failed" width={size} height={size} viewBox="0 0 12 12" aria-hidden>
@@ -574,9 +549,8 @@ export function FailedIcon({ size = 12 }: { size?: number }) {
   )
 }
 
-/** A warning (editing a message drops what came after it): a solid triangle with round
-    corners and an exclamation mark cut out. Its colour is its place's. */
-export function WarningIcon({ size = 14 }: { size?: number }) {
+export function WarningIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 14
   const cut = useMaskId('warning')
   return (
     <svg className="yl-mark-warning" width={size} height={size} viewBox="0 0 14 14" aria-hidden>
@@ -598,12 +572,8 @@ export function WarningIcon({ size = 14 }: { size?: number }) {
   )
 }
 
-/* ---------- The right panel (RightPanel.tsx) ----------
-   Its tools' icons (tabs, launcher, + menu) are solid like the top bar's, details cut
-   out, and keep still. Its toolbars' icons are plain strokes. */
-
-/** Changes: a solid square with a plus over a minus cut out. */
-export function ChangesIcon({ size = 16 }: { size?: number }) {
+export function ChangesIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('changes')
   return (
     <svg className="nd-hicon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -618,8 +588,8 @@ export function ChangesIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Files: a solid folder, its lid parted from it by a cut. */
-export function FilesIcon({ size = 16 }: { size?: number }) {
+export function FilesIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg className="nd-hicon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path d="M1.5 4.1a2 2 0 0 1 2-2h2.4a1.5 1.5 0 0 1 1.1.46l.86.92h4.64a2 2 0 0 1 2 2v.12H1.5Z" />
@@ -628,8 +598,8 @@ export function FilesIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Terminal: a solid square with a prompt and a cursor cut out. */
-export function TerminalIcon({ size = 16 }: { size?: number }) {
+export function TerminalIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('terminal')
   return (
     <svg className="nd-hicon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -644,8 +614,8 @@ export function TerminalIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Browser: a solid globe, a meridian and the equator cut out. */
-export function BrowserIcon({ size = 16 }: { size?: number }) {
+export function BrowserIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('browser')
   return (
     <svg className="nd-hicon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -660,8 +630,8 @@ export function BrowserIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Side chat: a solid speech bubble with three dots cut out. */
-export function SideChatIcon({ size = 16 }: { size?: number }) {
+export function SideChatIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('side-chat')
   return (
     <svg className="nd-hicon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -680,8 +650,8 @@ export function SideChatIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Background tasks: a solid card with a play mark cut out, another stacked behind it. */
-export function TasksIcon({ size = 16 }: { size?: number }) {
+export function TasksIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('tasks')
   return (
     <svg className="nd-hicon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -702,8 +672,8 @@ export function TasksIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Simulator: a solid phone with its island cut out. */
-export function SimulatorIcon({ size = 16 }: { size?: number }) {
+export function SimulatorIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('simulator')
   return (
     <svg className="nd-hicon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -717,8 +687,8 @@ export function SimulatorIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Refresh: an arc with an arrowhead, going round. */
-export function RefreshIcon({ size = 16 }: { size?: number }) {
+export function RefreshIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg className="yl-refresh" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path d="M12.9 8a4.9 4.9 0 1 1-1.44-3.47" strokeWidth="1.5" {...line} />
@@ -727,8 +697,8 @@ export function RefreshIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** History: a clock whose ring runs back round to an arrowhead. */
-export function HistoryIcon({ size = 16 }: { size?: number }) {
+export function HistoryIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path d="M3.2 8a4.8 4.8 0 1 1 1.41 3.39" strokeWidth="1.5" {...line} />
@@ -738,8 +708,8 @@ export function HistoryIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Pop out: a window, a smaller solid one lifting out of its corner. */
-export function PopOutIcon({ size = 16 }: { size?: number }) {
+export function PopOutIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path
@@ -752,8 +722,15 @@ export function PopOutIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** An arrow: back, or (flipped by `forward`) forward. */
-export function ArrowIcon({ size = 16, forward = false }: { size?: number; forward?: boolean }) {
+export function ArrowIcon({
+  size: sizeIn,
+  forward: forwardIn,
+}: {
+  size?: number
+  forward?: boolean
+}) {
+  const size = sizeIn ?? 16
+  const forward = forwardIn ?? false
   return (
     <svg
       width={size}
@@ -767,8 +744,8 @@ export function ArrowIcon({ size = 16, forward = false }: { size?: number; forwa
   )
 }
 
-/** Stop: a solid rounded square. */
-export function StopIcon({ size = 16 }: { size?: number }) {
+export function StopIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <rect x="4.4" y="4.4" width="7.2" height="7.2" rx="1.8" />
@@ -776,8 +753,8 @@ export function StopIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Power: a broken ring with a stroke through its gap. */
-export function PowerIcon({ size = 16 }: { size?: number }) {
+export function PowerIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path d="M5.1 4.3a5 5 0 1 0 5.8 0" strokeWidth="1.5" {...line} />
@@ -786,8 +763,8 @@ export function PowerIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Open elsewhere: a square with an arrow leaving its corner. */
-export function ExternalIcon({ size = 16 }: { size?: number }) {
+export function ExternalIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path
@@ -800,8 +777,8 @@ export function ExternalIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Collapse all: two chevrons pointing in at a line. */
-export function CollapseIcon({ size = 16 }: { size?: number }) {
+export function CollapseIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path d="m5.2 2.9 2.8 2.6 2.8-2.6M5.2 13.1 8 10.5l2.8 2.6" strokeWidth="1.5" {...line} />
@@ -809,8 +786,8 @@ export function CollapseIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** A file: a page with its corner folded. */
-export function FileIcon({ size = 16 }: { size?: number }) {
+export function FileIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('file')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -827,10 +804,8 @@ export function FileIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/* ---------- Files: making, renaming, moving ---------- */
-
-/** New file (a toolbar's): a page outline with a plus beside its fold. */
-export function FilePlusIcon({ size = 16 }: { size?: number }) {
+export function FilePlusIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path
@@ -843,8 +818,8 @@ export function FilePlusIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** New folder (a toolbar's): a folder outline with a plus inside. */
-export function FolderPlusIcon({ size = 16 }: { size?: number }) {
+export function FolderPlusIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path
@@ -857,8 +832,8 @@ export function FolderPlusIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** New file (a menu's): the solid page with a plus cut out. */
-export function NewFileIcon({ size = 16 }: { size?: number }) {
+export function NewFileIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('new-file')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -876,8 +851,8 @@ export function NewFileIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Duplicate: two solid pages, the front one parted from the back by a cut. */
-export function DuplicateIcon({ size = 16 }: { size?: number }) {
+export function DuplicateIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('duplicate')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -892,8 +867,8 @@ export function DuplicateIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Copy path: a solid rounded square with a slash cut through it. */
-export function PathIcon({ size = 16 }: { size?: number }) {
+export function PathIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('path')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -907,8 +882,8 @@ export function PathIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Copy relative path: the path's tile with "./" cut in, a dot before the slash. */
-export function RelativePathIcon({ size = 16 }: { size?: number }) {
+export function RelativePathIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('relpath')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -923,8 +898,8 @@ export function RelativePathIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Move to Trash: a solid bin under its lid, its slats cut out. */
-export function TrashIcon({ size = 16 }: { size?: number }) {
+export function TrashIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('trash')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -942,11 +917,8 @@ export function TrashIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/* ---------- The simulator's bar and menu ----------
-   Solid, details cut out, like the menus' icons (the user: "our style is solid"). */
-
-/** Screenshot: a solid camera, its lens a ring cut round a solid glass. */
-export function CameraIcon({ size = 16 }: { size?: number }) {
+export function CameraIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('camera')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -964,9 +936,9 @@ export function CameraIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Record the screen: a solid ring round a dot, which squares off into a stop while it
-    records (its corners and size by CSS). */
-export function RecordIcon({ size = 16, on = false }: { size?: number; on?: boolean }) {
+export function RecordIcon({ size: sizeIn, on: onIn }: { size?: number; on?: boolean }) {
+  const size = sizeIn ?? 16
+  const on = onIn ?? false
   const cut = useMaskId('record')
   return (
     <svg
@@ -988,9 +960,8 @@ export function RecordIcon({ size = 16, on = false }: { size?: number; on?: bool
   )
 }
 
-/** Light or dark: a solid sun, or a solid moon once it's dark (they turn into each other,
-    by CSS on the button's aria-pressed). */
-export function AppearanceIcon({ size = 16 }: { size?: number }) {
+export function AppearanceIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('moon')
   return (
     <svg
@@ -1024,8 +995,8 @@ export function AppearanceIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Add photos: a solid picture, a hill and the sun cut out. */ /** Add photos: a solid picture, a hill and the sun cut out. */
-export function PhotoIcon({ size = 16 }: { size?: number }) {
+export function PhotoIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('photo')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -1045,8 +1016,8 @@ export function PhotoIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Location: the arrow iOS points with. */
-export function LocationIcon({ size = 16 }: { size?: number }) {
+export function LocationIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path d="M13.3 2.1a.55.55 0 0 1 .62.62l-4.1 10.9a.6.6 0 0 1-1.13-.06L7.4 8.6 2.43 7.3a.6.6 0 0 1-.06-1.13Z" />
@@ -1054,8 +1025,8 @@ export function LocationIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Text size: a big A and a small one. */
-export function TextSizeIcon({ size = 16 }: { size?: number }) {
+export function TextSizeIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path d="m1.8 13 3.4-9.5h.6L9.2 13M3.1 9.8h4.8" strokeWidth="1.7" {...line} />
@@ -1064,8 +1035,8 @@ export function TextSizeIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** The status bar as in Apple's pictures: signal bars, full. */
-export function StatusBarIcon({ size = 16 }: { size?: number }) {
+export function StatusBarIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <rect x="1.8" y="9.6" width="2.4" height="3.6" rx="0.8" />
@@ -1076,8 +1047,8 @@ export function StatusBarIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Increase contrast: a solid disc, half of it cut back to a rim. */
-export function ContrastIcon({ size = 16 }: { size?: number }) {
+export function ContrastIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('contrast')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -1091,8 +1062,8 @@ export function ContrastIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** More: three solid dots. */
-export function MoreIcon({ size = 16 }: { size?: number }) {
+export function MoreIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <circle cx="3.5" cy="8" r="1.5" />
@@ -1102,8 +1073,8 @@ export function MoreIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Home: a solid house, its door cut in. */
-export function HomeButtonIcon({ size = 16 }: { size?: number }) {
+export function HomeButtonIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('home-button')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -1123,8 +1094,8 @@ export function HomeButtonIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** A web address (Open a URL): a solid globe, its equator and a meridian cut through. */
-export function GlobeIcon({ size = 16 }: { size?: number }) {
+export function GlobeIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('globe')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -1142,10 +1113,8 @@ export function GlobeIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/* ---------- A chat (chat/ChatView.tsx, panel/Info.tsx) ---------- */
-
-/** A step with a tool of its own kind: a solid tile with a bolt cut out. */
-export function ToolIcon({ size = 16 }: { size?: number }) {
+export function ToolIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('tool')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -1159,8 +1128,8 @@ export function ToolIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Chat info: a solid disc with an i cut out. */
-export function InfoIcon({ size = 16 }: { size?: number }) {
+export function InfoIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('info')
   return (
     <svg className="nd-hicon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -1175,8 +1144,8 @@ export function InfoIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** A task that's done: a solid disc with a check cut out. */
-export function TaskDoneIcon({ size = 12 }: { size?: number }) {
+export function TaskDoneIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 12
   const cut = useMaskId('task-done')
   return (
     <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden>
@@ -1191,8 +1160,8 @@ export function TaskDoneIcon({ size = 12 }: { size?: number }) {
   )
 }
 
-/** A task not started: a ring. */
-export function TaskOpenIcon({ size = 12 }: { size?: number }) {
+export function TaskOpenIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 12
   return (
     <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden>
       <circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
@@ -1200,8 +1169,8 @@ export function TaskOpenIcon({ size = 12 }: { size?: number }) {
   )
 }
 
-/** A pull request merged: two branches joining, solid nodes on rounded strokes (as Clone). */
-export function MergedIcon({ size = 16 }: { size?: number }) {
+export function MergedIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <circle cx="4.5" cy="3.5" r="2" />
@@ -1218,8 +1187,8 @@ export function MergedIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** A pull request closed without merging: its branch with a cross where it would join. */
-export function PrClosedIcon({ size = 16 }: { size?: number }) {
+export function PrClosedIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <circle cx="4.5" cy="3.5" r="2" />
@@ -1236,8 +1205,8 @@ export function PrClosedIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** A check passed: a disc with a check cut out. */
-export function CheckDiscIcon({ size = 12 }: { size?: number }) {
+export function CheckDiscIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 12
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 12 12" aria-hidden>
       <path
@@ -1248,8 +1217,8 @@ export function CheckDiscIcon({ size = 12 }: { size?: number }) {
   )
 }
 
-/** Connections: a plug, solid, its prongs on top and the cord's room cut at its foot. */
-export function PlugIcon({ size = 16 }: { size?: number }) {
+export function PlugIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path d="M5.25 1.5a.75.75 0 0 1 .75.75V4.5h4V2.25a.75.75 0 0 1 1.5 0V4.5h.25c.69 0 1.25.56 1.25 1.25V7a5 5 0 0 1-4.25 4.94v2.31a.75.75 0 0 1-1.5 0v-2.31A5 5 0 0 1 3 7V5.75c0-.69.56-1.25 1.25-1.25h.25V2.25a.75.75 0 0 1 .75-.75Z" />
@@ -1257,8 +1226,8 @@ export function PlugIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Agents: a terminal window's tile with a prompt and a cursor cut out. */
-export function AgentsIcon({ size = 16 }: { size?: number }) {
+export function AgentsIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path
@@ -1269,8 +1238,8 @@ export function AgentsIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Your message, in search: a speech bubble with its tail on the right (yours sit there). */
-export function YouIcon({ size = 16 }: { size?: number }) {
+export function YouIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path d="M4.5 2.5h7a3 3 0 0 1 3 3v3.25a3 3 0 0 1-2.25 2.9v1.6a.6.6 0 0 1-.98.47L9.06 11.75H4.5a3 3 0 0 1-3-3V5.5a3 3 0 0 1 3-3Z" />
@@ -1278,10 +1247,8 @@ export function YouIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** The agent asking you something (the permissions menu's Ask me questions): a speech
-    bubble, its tail on the left (the agent's side; `YouIcon` turned round), with a
-    question mark cut out. */
-export function QuestionIcon({ size = 16 }: { size?: number }) {
+export function QuestionIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   const cut = useMaskId('question')
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -1303,8 +1270,8 @@ export function QuestionIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** GitHub's mark (Primer's mark-github octicon), for GitHub's settings and sign-in. */
-export function GitHubIcon({ size = 16 }: { size?: number }) {
+export function GitHubIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z" />
@@ -1312,8 +1279,8 @@ export function GitHubIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** Review with agent: an eye, solid, its pupil cut out. */
-export function ReviewIcon({ size = 16 }: { size?: number }) {
+export function ReviewIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path
@@ -1324,8 +1291,8 @@ export function ReviewIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/** A check that was skipped or cancelled: a disc with a bar cut across it. */
-export function SkippedIcon({ size = 12 }: { size?: number }) {
+export function SkippedIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 12
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 12 12" aria-hidden>
       <path
@@ -1336,8 +1303,8 @@ export function SkippedIcon({ size = 12 }: { size?: number }) {
   )
 }
 
-/** Copy: two pages, the front one solid, the back one's edge showing behind it. */
-export function CopyIcon({ size = 16 }: { size?: number }) {
+export function CopyIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path d="M7 4.5h5A2.5 2.5 0 0 1 14.5 7v5a2.5 2.5 0 0 1-2.5 2.5H7A2.5 2.5 0 0 1 4.5 12V7A2.5 2.5 0 0 1 7 4.5Z" />

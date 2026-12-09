@@ -127,11 +127,11 @@ export function ChoiceMenu({
   value,
   search,
   create,
-  actions = [],
-  twoLine = false,
-  iconMid = CHIP_ICON_MID,
-  centred = false,
-  point = null,
+  actions: actionsIn,
+  twoLine: twoLineIn,
+  iconMid: iconMidIn,
+  centred: centredIn,
+  point: pointIn,
   onPick,
   onCreate,
   onClose,
@@ -168,6 +168,11 @@ export function ChoiceMenu({
   /** `returnFocus`: put focus back on the chip (closing from the keyboard). */
   onClose: (returnFocus: boolean) => void
 }) {
+  const actions = actionsIn ?? []
+  const twoLine = twoLineIn ?? false
+  const iconMid = iconMidIn ?? CHIP_ICON_MID
+  const centred = centredIn ?? false
+  const point = pointIn ?? null
   const id = useId()
   const [shown, setShown] = useState(open)
   const [closing, setClosing] = useState(false)
