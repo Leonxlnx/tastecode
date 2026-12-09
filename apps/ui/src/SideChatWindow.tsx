@@ -12,6 +12,7 @@ import './styles/panel.css'
 import './styles/chat.css'
 import { SideChatPane } from './panel/SideChat'
 import { WindowControls } from './WindowControls'
+import { LinkMenu } from './LinkMenu'
 
 export function SideChatWindow() {
   useEffect(() => {
@@ -21,6 +22,7 @@ export function SideChatWindow() {
     <div className="nd yl-sidewin">
       <SideChatPane active windowed />
       <WindowControls />
+      <LinkMenu />
     </div>
   )
 }

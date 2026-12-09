@@ -401,23 +401,41 @@ export class JsonLines {
 }
 
 /**
- * Opens a page in the user's browser. Only https (a sign-in page): the address comes from
- * an agent's tool, and goes to the system's opener as one argument, never through a shell.
+ * An address a browser may be handed: https anywhere, plain http only on this machine
+ * (localhost, 127.0.0.1, [::1]: a dev server a chat links to). Anything else, null.
  */
-export function openInBrowser(address: string): boolean {
+export function webAddress(address: string): string | null {
   let url: URL
   try {
     url = new URL(address)
   } catch {
-    return false
+    return null
   }
-  if (url.protocol !== 'https:') return false
+  if (url.protocol === 'https:') return url.href
+  if (url.protocol !== 'http:') return null
+  const host = url.hostname.replace(/\.$/, '')
+  const loopback =
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === '[::1]' ||
+    /^127(?:\.\d{1,3}){3}$/.test(host)
+  return loopback ? url.href : null
+}
+
+/**
+ * Opens a page in the user's browser: https, or plain http on this machine (`webAddress`). The
+ * address can come from an agent's text, and goes to the system's opener as one argument,
+ * never through a shell.
+ */
+export function openInBrowser(address: string): boolean {
+  const href = webAddress(address)
+  if (!href) return false
   const [file, args] =
     process.platform === 'darwin'
-      ? ['open', [url.href]]
+      ? ['open', [href]]
       : isWindows
-        ? ['rundll32', ['url.dll,FileProtocolHandler', url.href]]
-        : ['xdg-open', [url.href]]
+        ? ['rundll32', ['url.dll,FileProtocolHandler', href]]
+        : ['xdg-open', [href]]
   execFile(file, args, { windowsHide: true }, () => {})
   return true
 }

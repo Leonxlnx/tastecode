@@ -140,8 +140,11 @@ export type ClientMessage =
   /** Search's messages: your messages and the agents' replies in every chat that have all of
       the words, answered with `chat.found`. */
   | { type: 'chat.search'; id: string; query: string }
-  /** Opens a page (https only) in your browser: a link in a chat. */
-  | { type: 'link.open'; url: string }
+  /** Opens a page in your browser, or in the installed one named (`InstalledBrowser.id`): https
+      anywhere, plain http only on this machine. A link in a chat. */
+  | { type: 'link.open'; url: string; browser?: string }
+  /** The browsers installed here, for Settings' Links: answered with `browsers.list`. */
+  | { type: 'browsers.list' }
   /** The MCP servers Claude Code connects to in a folder (empty: none of its own), with how
       each is doing: answered with `mcp.list`. */
   | { type: 'mcp.list'; cwd: string }
@@ -325,8 +328,12 @@ export type HostMessage =
   | { type: 'project.where'; path: string }
   /** A project made or cloned: its folder, or why not. */
   | { type: 'project.made'; id: string; path?: string; error?: string }
+  | { type: 'browsers.list'; browsers: InstalledBrowser[] }
   | ShellHostMessage
   | BrowserHostMessage
+
+/** A browser installed here (`browsers.list`); `default` marks the system's own. */
+export type InstalledBrowser = { id: string; name: string; default?: boolean }
 
 /** The coding agents Yolren connects: each is a command-line tool with its own sign-in. On
     TasteCode's server it names a source: a provider (`codex`, `claude-code`), one of a

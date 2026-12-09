@@ -72,6 +72,7 @@ import { GitHubSignIn } from './GitHubSignIn'
 import { host, revealEntry } from './host'
 import {
   AgentsIcon,
+  BrowserIcon,
   FailedIcon,
   GitHubIcon,
   GlobeIcon,
@@ -93,6 +94,7 @@ import { panelTools } from './RightPanel'
 import { ChoiceMenu, type Choice } from './ChoiceMenu'
 import { ChevronIcon, FolderIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
+import { askBrowsers, setBrowser, setOpenIn, useLinks, type OpenIn } from './links'
 import { joinPath, shortPath } from './paths'
 import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
@@ -348,9 +350,28 @@ const NOTIFY: { id: NotifyLevel; label: string; detail: string }[] = [
   { id: 'off', label: 'Off', detail: 'No notifications' },
 ]
 
+const OPEN_IN: { id: OpenIn; label: string; detail: string }[] = [
+  { id: 'tab', label: 'In a browser tab', detail: 'Beside the chat, in the right panel' },
+  { id: 'app', label: 'In your browser', detail: 'The browser you pick below' },
+]
+
 function General() {
   const [level, setLevel] = useState(notifyLevel)
   const [tested, setTested] = useState<'sent' | 'blocked' | null>(null)
+  const links = useLinks()
+  useEffect(() => askBrowsers(), [])
+  const fallback = links.browsers?.find((one) => one.default)
+  const browserChoices = [
+    {
+      id: '',
+      label: 'Your default browser',
+      detail: fallback ? fallback.name : 'Whichever the system opens',
+      icon: <BrowserIcon size={16} />,
+    },
+    ...(links.browsers ?? [])
+      .filter((one) => !one.default)
+      .map((one) => ({ id: one.id, label: one.name, icon: <BrowserIcon size={16} /> })),
+  ]
   return (
     <>
       <Heading title="Notifications" />
@@ -402,6 +423,49 @@ function General() {
           Nothing came? Allow {PRODUCT_NAME}’s notifications in System Settings, Notifications.
         </p>
       )}
+
+      <Heading title="Links" />
+      <p className="yl-set__hint">
+        Where a link in a chat opens when you click it. Right-click one for the other place.
+      </p>
+      <div className="yl-set__sheet">
+        <div className="yl-set__card" role="radiogroup" aria-label="Open links">
+          {OPEN_IN.map((one) => (
+            <button
+              key={one.id}
+              className="yl-set__toggle"
+              role="radio"
+              aria-checked={links.openIn === one.id}
+              onClick={() => setOpenIn(one.id)}
+            >
+              <span className="yl-set__words">
+                <span className="yl-set__label">{one.label}</span>
+                <span className="yl-set__about">{one.detail}</span>
+              </span>
+              <span
+                className="yl-radio"
+                data-on={links.openIn === one.id || undefined}
+                aria-hidden
+              />
+            </button>
+          ))}
+        </div>
+        <div className="yl-set__pick">
+          <span className="yl-set__icon">
+            <BrowserIcon size={16} />
+          </span>
+          Browser
+          <span className="yl-set__pick-end">
+            <MenuChip
+              label="Browser"
+              value={browserChoices.some((one) => one.id === links.browser) ? links.browser : ''}
+              choices={browserChoices}
+              width={264}
+              onPick={setBrowser}
+            />
+          </span>
+        </div>
+      </div>
     </>
   )
 }

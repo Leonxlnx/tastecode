@@ -571,12 +571,7 @@ export function deleteChat(chat: string) {
   send({ type: 'chat.delete', chat })
 }
 
-/** Opens a link from a chat in your browser (https only). */
-export function openLink(url: string) {
-  if (!/^https:\/\//i.test(url)) return
-  if (host.available) send({ type: 'link.open', url })
-  else window.open(url, '_blank', 'noopener,noreferrer')
-}
+export { openLink } from '../links'
 
 /* ---------- Words shared by the chat's views ---------- */
 

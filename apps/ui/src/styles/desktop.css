@@ -3080,6 +3080,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-overflow: ellipsis;
 }
 
+.yl-cm__heading {
+  padding: 8px 10px 2px;
+}
+
 /* "Create branch “name”": the name you typed in ink, the verb quieter. */
 .yl-cm__create .yl-dd__label {
   color: var(--nd-text-2);
@@ -7209,4 +7213,19 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-zoom__reset:not(:disabled):hover {
   color: var(--nd-text);
+}
+
+.yl-set__pick {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 36px;
+  margin: 2px 4px 4px;
+  padding: 0 4px 0 10px;
+  color: var(--nd-text);
+  font: 400 14px / 16px var(--font-ui);
+}
+
+.yl-set__pick-end {
+  margin-left: auto;
 }

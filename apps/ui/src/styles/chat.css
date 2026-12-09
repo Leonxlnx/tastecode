@@ -1706,3 +1706,11 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   background-color: var(--nd-text);
   color: #fff;
 }
+
+.yl-msg__bubble .yl-md__link {
+  color: inherit;
+}
+
+.yl-md__link > code {
+  text-decoration: inherit;
+}

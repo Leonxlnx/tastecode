@@ -50,6 +50,7 @@ import { CheckIcon, ChevronIcon, CloseIcon } from '../pages/NavIcons'
 import { reducedMotion } from '../pages/motion'
 import { baseName, dirName } from '../paths'
 import { Tip } from '../Tip'
+import { linked } from './Markdown'
 import {
   answerAsk,
   arrivesQuietly,
@@ -908,7 +909,7 @@ export function UserMessage({
         <div className="yl-msg__bubble" ref={bubble}>
           {item.parts.map((part, i) =>
             'text' in part ? (
-              <span key={i}>{part.text}</span>
+              <span key={i}>{linked(part.text, `${i}.`)}</span>
             ) : 'image' in part ? (
               <span key={i} className="yl-msg__chip" title={part.image}>
                 {part.thumb && <img src={part.thumb} alt="" />}

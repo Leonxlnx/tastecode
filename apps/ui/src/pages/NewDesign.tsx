@@ -91,6 +91,7 @@ import {
 import { moved } from '../tabs'
 import { ZoomPill } from '../ZoomPill'
 import { setBrowseShell, showChats } from '../browse'
+import { LinkMenu } from '../LinkMenu'
 import { ProfileMenu } from '../ProfileMenu'
 import { watchChats } from '../signals'
 import { UpdateButton } from '../UpdateButton'
@@ -1158,6 +1159,7 @@ export function NewDesign() {
         onMove={(id, to) => setPages((was) => moveTab(was, id, to))}
       />
       <ZoomPill />
+      <LinkMenu />
       <ProfileMenu
         open={profileOpen}
         anchor={switcher}
