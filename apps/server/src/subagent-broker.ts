@@ -131,6 +131,11 @@ export interface SubagentHost {
   ): Promise<SubagentAccountFailure | undefined>
   /** How much room each account of a provider with several has; undefined with one. */
   accountRooms?(provider: ProviderId): AgentAccountRoom[] | undefined
+  /**
+   * The plan limits already held for the accounts a chat can use, as `usage_limits`
+   * answers; never starts a vendor process. Absent: the tool says none are held.
+   */
+  usageLimits?(threadId: string): unknown
   /** Starts the hidden child chat and returns its id. */
   createChild(spec: SubagentChildSpec): Promise<string>
   /** Sends the child its task as its first prompt. */
@@ -298,6 +303,11 @@ export class SubagentBroker implements AgentToolsBroker {
           }
         : {}),
     }
+  }
+
+  async usageLimits(caller: AgentToolsCaller): Promise<unknown> {
+    if (!this.#host.usageLimits) throw new AgentToolError('TasteCode holds no plan limits here.')
+    return this.#host.usageLimits(caller.threadId)
   }
 
   async start(caller: AgentToolsCaller, args: StartAgentArgs): Promise<unknown> {

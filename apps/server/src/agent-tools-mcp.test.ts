@@ -19,6 +19,7 @@ function fakeBroker(overrides: Partial<AgentToolsBroker> = {}): AgentToolsBroker
     })),
     wait: vi.fn(async () => ({ agents: [] })),
     stop: vi.fn(async () => ({ agent_id: 'a1', status: 'stopped' })),
+    usageLimits: vi.fn(async () => ({ chat: { provider: 'claude-code' }, providers: [] })),
     ...overrides,
   }
 }
@@ -88,7 +89,7 @@ describe('agent tools MCP endpoint', () => {
     expect(json.result.protocolVersion).toBe('2025-11-25')
   })
 
-  it('answers ping and lists the four tools as JSON', async () => {
+  it('answers ping and lists the five tools as JSON', async () => {
     const { rpc } = await open()
     expect((await rpc('ping')).json).toEqual({ jsonrpc: '2.0', id: 1, result: {} })
     const listed = await rpc('tools/list')
@@ -98,7 +99,17 @@ describe('agent tools MCP endpoint', () => {
       'start_agent',
       'wait_for_agents',
       'stop_agent',
+      'usage_limits',
     ])
+    const usage = listed.json.result.tools.find(
+      (tool: { name: string }) => tool.name === 'usage_limits',
+    )
+    expect(usage.annotations).toEqual({ readOnlyHint: true, openWorldHint: false })
+    expect(usage.inputSchema).toEqual({
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    })
   })
 
   it('routes tool calls to the broker with the calling chat', async () => {
@@ -126,6 +137,12 @@ describe('agent tools MCP endpoint', () => {
     expect(broker.stop).toHaveBeenCalledWith({ threadId: 'claude-code-parent' }, { agent_id: 'a1' })
     await rpc('tools/call', { name: 'list_agent_models' })
     expect(broker.listModels).toHaveBeenCalledWith({ threadId: 'claude-code-parent' })
+    const usage = await rpc('tools/call', { name: 'usage_limits', arguments: {} })
+    expect(JSON.parse(usage.json.result.content[0].text)).toEqual({
+      chat: { provider: 'claude-code' },
+      providers: [],
+    })
+    expect(broker.usageLimits).toHaveBeenCalledWith({ threadId: 'claude-code-parent' })
   })
 
   it('reports bad arguments, refusals and unknown tools as tool errors the agent can read', async () => {
