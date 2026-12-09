@@ -410,6 +410,9 @@ export type ChatSetup = {
   /** Whether the agent may stop to ask you something (AskUserQuestion). Off, its questions
       are turned away and it's told to decide for itself. None: it may. */
   questions?: boolean
+  /** The account of its agent a new chat starts on, or a chat moves to (an id in
+      `agents.state`). None: the agent's account in use. */
+  account?: string
 }
 
 /** A message as it's sent, in order: text, and each attachment where it sits in the text. */

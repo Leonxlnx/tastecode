@@ -432,6 +432,23 @@ describe('chat.send', () => {
     ])
   })
 
+  it('starts a new chat on the account picked for it', async () => {
+    const { service, asked } = engine({
+      'thread.start': () => ({ threadId: 'th-new' }),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'x' }],
+      setup: { ...setup, account: 'work' },
+      cwd: 'E:/work/app',
+    })
+    await wait()
+    expect(asked('thread.start')[0]).toMatchObject({ provider: 'codex', accountId: 'work' })
+  })
+
   it('registers a folder the server does not know', async () => {
     const { service, asked } = engine({
       'projects.add': () => ({ path: 'E:/work/other', name: 'other', pinned: false, createdAt: 9 }),
@@ -934,6 +951,38 @@ describe('what else the window asks', () => {
     expect(asked('thread.setSettings')).toEqual([
       { threadId: 'th-1', model: 'gpt-a', effort: 'high', serviceTier: 'fast' },
     ])
+  })
+
+  it('moves a chat at rest to another account of its agent', async () => {
+    const { service, asked } = engine({ 'thread.changeProvider': () => ({}) })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: { account: 'default' } })
+    await wait()
+    expect(asked('thread.changeProvider')).toEqual([])
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: { account: 'work' } })
+    await wait()
+    expect(asked('thread.changeProvider')).toEqual([
+      expect.objectContaining({ threadId: 'th-1', provider: 'codex', accountId: 'work' }),
+    ])
+  })
+
+  it('keeps a working chat on its account', async () => {
+    const { service, asked } = engine({
+      'thread.history': () => ({
+        events: [{ seq: 1, event: started() }],
+        running: true,
+        page: { olderCursor: null, snapshotSeq: 1 },
+      }),
+      'thread.changeProvider': () => ({}),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: { account: 'work' } })
+    await wait()
+    expect(asked('thread.changeProvider')).toEqual([])
   })
 
   it('renames, and deletes a chat only when no work would be lost', async () => {

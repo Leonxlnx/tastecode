@@ -39,6 +39,7 @@ import { createLocal } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
 import { atRest, summaryOf, track, type Live } from './summary'
 import {
+  ACCOUNT_LATER,
   FILE_NOT_ATTACHED,
   IMAGE_NOT_ATTACHED,
   MAYBE_NOT_SENT,
@@ -116,6 +117,8 @@ type Open = {
   settings: ThreadSettings
   /** Another source picked for it: it moves there with the next message. */
   move: SourceId | undefined
+  /** Another account of its agent picked for it: it moves there next. */
+  account: string | undefined
   /** What it's sent goes in order, one at a time. */
   chain: Promise<void>
   /** Stop was pressed before the server had the chat. */
@@ -250,6 +253,7 @@ export function createChatService(deps: {
       source: setup.agent,
       settings: {},
       move: undefined,
+      account: undefined,
       chain: Promise.resolve(),
       stop: false,
       later: undefined,
@@ -645,6 +649,7 @@ export function createChatService(deps: {
       ...(ref.connectionId ? { connectionId: ref.connectionId } : {}),
       workspacePath,
       approval: MODES[merged.mode] ?? 'ask',
+      ...(merged.account ? { accountId: merged.account } : {}),
       ...choice(merged, source),
     })
     chat.thread = threadId
@@ -658,7 +663,7 @@ export function createChatService(deps: {
     chat.mirror.patchInfo({
       setup: { ...merged, agent: source },
       can: canOf(sourceOf(source), false),
-      account: 'default',
+      account: merged.account || 'default',
     })
     // Named from its first words at once, then by the server's small model if it has one.
     const title = titleOf(parts)
@@ -681,19 +686,24 @@ export function createChatService(deps: {
     return threadId
   }
 
-  /** Moves a chat to the source picked for it, before its next message goes. */
+  /** Moves a chat to the source picked for it, or to another account of its agent, before
+      its next message goes. A move to another source starts on that source's own account. */
   async function moveIfAsked(chat: Open, threadId: string, setup: ChatSetup) {
-    const to = chat.move
-    if (!to || to === chat.source) return
+    const moving = chat.move && chat.move !== chat.source ? chat.move : undefined
+    const account = moving ? undefined : chat.account
+    chat.account = undefined
+    if (!moving && !account) return
     chat.move = undefined
+    const to = moving ?? chat.source
     const ref = parseSourceId(to)
     // The server has no way to move a chat to an API connection.
     if (!ref || ref.connectionId) return
-    if (chat.mirror.running) return note(chat, MOVE_LATER)
+    if (chat.mirror.running) return note(chat, moving ? MOVE_LATER : ACCOUNT_LATER)
     await request('thread.changeProvider', {
       threadId,
       provider: ref.provider,
       ...(ref.agent ? { agent: ref.agent } : {}),
+      ...(account ? { accountId: account } : {}),
       approval: MODES[setup.mode] ?? 'ask',
       ...choice(setup, to),
     })
@@ -701,6 +711,7 @@ export function createChatService(deps: {
     chat.mirror.patchInfo({
       setup: { ...chat.mirror.info.setup, agent: to },
       can: canOf(sourceOf(to), chat.elsewhere),
+      ...(account ? { account } : {}),
     })
     void projects.refresh()
   }
@@ -916,6 +927,15 @@ export function createChatService(deps: {
     const back = (error: unknown) => {
       chat.mirror.patchInfo({ setup: before })
       note(chat, notChanged(why(error)))
+    }
+    // Another account of its agent: the chat moves there now. The server refuses while a
+    // turn runs or messages wait.
+    if (change.account && change.account !== chat.mirror.info.account && !chat.move) {
+      if (chat.mirror.running) note(chat, ACCOUNT_LATER)
+      else {
+        chat.account = change.account
+        chat.chain = chat.chain.then(() => moveIfAsked(chat, threadId, next).catch(back))
+      }
     }
     // The permissions change at once, in the middle of a turn too.
     if (change.mode && change.mode !== before.mode && MODES[change.mode])
