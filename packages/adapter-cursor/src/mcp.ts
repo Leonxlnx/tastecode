@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { McpConfigValue, McpServerConfig } from '@harness/contracts'
 import { createHttpMcpBridgeLaunch } from '@harness/proc/mcp-stdio-bridge'
+import { PRODUCT_NAME } from '@harness/contracts'
 
 export type CursorMcpPlugin = {
   readonly dir: string
@@ -87,7 +88,7 @@ export function prepareCursorMcpPlugin(
       JSON.stringify({
         name: 'tastecode',
         version: '0.0.1',
-        description: 'TasteCode managed MCP servers',
+        description: `${PRODUCT_NAME} managed MCP servers`,
         mcpServers: './.mcp.json',
       }),
       { encoding: 'utf8', mode: 0o600 },

@@ -25,6 +25,7 @@ import {
 import { captureCli, commandOverride, spawnCli } from '@harness/proc/cli'
 import { startsWithAcpCommand } from '@harness/adapter-acp/commands'
 import { z } from 'zod'
+import { PRODUCT_NAME } from '@harness/contracts'
 import { withInstructions } from './prompt-instructions.js'
 import { grokAccountEnvironment } from './account-home.js'
 import { GROK_CAPABILITIES } from './capabilities.js'
@@ -453,7 +454,7 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
     if (options.approval === 'auto-review') {
       throw new Error('Grok does not support automatic approval review')
     }
-    if (!threadId) throw new Error('TasteCode thread id is required to resume Grok')
+    if (!threadId) throw new Error(`${PRODUCT_NAME} thread id is required to resume Grok`)
     if (!providerSessionId) throw new Error('Grok native session id is required to resume')
     this.#workspacePath = workspacePath
     this.#options = applyGrokBackgroundDefaults(options)
@@ -480,7 +481,7 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
   ): Promise<string> {
     if (this.#disposed) throw new Error('Grok session is closed')
     if (threadId !== this.#threadId) {
-      throw new Error(`Grok adapter is attached to a different TasteCode thread`)
+      throw new Error(`Grok adapter is attached to a different ${PRODUCT_NAME} thread`)
     }
     this.#options = applyGrokTurnOptions(this.#options, options)
     // A process restart resets in-memory counters. Random ids cannot collide
