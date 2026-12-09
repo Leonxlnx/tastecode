@@ -155,6 +155,26 @@ function activeWriterError<Cause>(error: Cause): Cause | Error {
   if (!(error instanceof Error) || !ACTIVE_WRITER.test(error.message)) return error
   return new Error(CODEX_ACTIVE_WRITER_MESSAGE, { cause: error })
 }
+
+/**
+ * Codex refuses to start with one "Error: <reason>" line on stderr and exit
+ * code 1, such as 0.166's `CODEX_HOME points to "…", but that path does not
+ * exist`; a bad flag gets clap's "error: <reason>". The exit alone only says
+ * "Codex exited (code 1)", so the last such line goes with it.
+ */
+const START_REFUSAL = /^error:\s*(.+)$/i
+const PROCESS_EXIT = /^Codex exited \(code /
+/** How much of what Codex wrote to stderr before answering initialize is kept for that. */
+const STARTUP_STDERR_CHARS = 8192
+
+/** A start that ended with the process gone says why Codex refused, keeping the exit as the cause. */
+function startError<Cause>(error: Cause, stderr: string): Cause | Error {
+  if (!(error instanceof Error) || !PROCESS_EXIT.test(error.message)) return error
+  let reason: string | undefined
+  for (const line of stderr.split(/\r?\n/)) reason = START_REFUSAL.exec(line.trim())?.[1] ?? reason
+  return reason ? new Error(`${error.message}: ${reason}`, { cause: error }) : error
+}
+
 /**
  * How long a new thread may wait without a single frame from Codex.
  * thread/start answers only after Codex set the session up, which includes
@@ -833,8 +853,11 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     this.#rpc = rpc
     this.#lastRpc = rpc
 
+    let initializing = true
+    let startupStderr = ''
     rpc.onStderr((text) => {
       if (this.#threadStartWaits > 0 && this.#rpc === rpc) this.#lastFrameAt = Date.now()
+      if (initializing) startupStderr = (startupStderr + text).slice(-STARTUP_STDERR_CHARS)
       this.emit('log', text.trimEnd())
     })
     rpc.onNotification((method, params) => {
@@ -865,7 +888,9 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       this.#processStop = Promise.resolve(rpc.dispose())
       await this.#settleProcessStop()
       if (this.#rpc === rpc) this.#rpc = undefined
-      throw error
+      throw startError(error, startupStderr)
+    } finally {
+      initializing = false
     }
     if (this.#rpc !== rpc) throw new Error('Codex startup was cancelled')
     rpc.notify('initialized', {})
