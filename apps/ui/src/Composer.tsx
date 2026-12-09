@@ -50,8 +50,9 @@ import {
 import type { ChatCommand, ChatInfo, ChatSummary } from '@yolren/contracts'
 import { AttachMenu } from './AttachMenu'
 import { useComposerExtras } from './features/composer'
+import { keepGoal, StatusBand } from './OverCards'
 import { matching, SlashMenu } from './SlashMenu'
-import { commandsFor, ownCommand, type CommandContext } from './chat/commands'
+import { commandsFor, midCommands, ownCommand, type CommandContext } from './chat/commands'
 import { useAgents } from './agents'
 import {
   loadChoices,
@@ -162,6 +163,7 @@ export function Composer({
   const info = infoIn ?? null
   const [parts, setParts] = useState<Part[]>([])
   const bullets = useBullets()
+  const [statusOpen, setStatusOpen] = useState(false)
   // How hard the model thinks before it answers: one of the model's own levels.
   const [effort, setEffort] = useState(() => loadChoices().effort)
   const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
@@ -290,7 +292,7 @@ export function Composer({
   const [dropping, setDropping] = useState(false)
   const cwd = chat ? chat.cwd : folder
   const listed = useCommands(cwd)
-  const [slash, setSlash] = useState<{ typed: string; active: number } | null>(null)
+  const [slash, setSlash] = useState<{ typed: string; active: number; mid?: boolean } | null>(null)
   const [slashShut, setSlashShut] = useState<string | null>(null)
   // Yolren's own commands as the chat and the agent in use allow (commands.ts).
   const context: CommandContext = {
@@ -298,8 +300,13 @@ export function Composer({
     ...(runner ? { models: (runner.models ?? []).map((one) => one.name) } : {}),
     ...(runner ? { efforts: inUse.efforts } : {}),
   }
-  const commands = slash ? matching(commandsFor(listed, !!chat, context), slash.typed) : []
-  const slashOpen = slash !== null && slashShut !== slash.typed
+  const commands = slash
+    ? matching(
+        slash.mid ? midCommands(!!chat, context) : commandsFor(listed, !!chat, context),
+        slash.typed,
+      )
+    : []
+  const slashOpen = slash !== null && slashShut !== slash.typed && commands.length > 0
   const form = useRef<HTMLFormElement>(null)
   // TasteCode's: Ctrl Enter (⌘Enter on a Mac) while the agent works hands the message to it
   // now instead of after its turn (chat/Queued.tsx).
@@ -379,15 +386,29 @@ export function Composer({
     shown.current = new Set(chips.map((chip) => Number(chip.dataset['id'])))
     setParts(partsOf(box))
     const typing = /^\/([\w:.-]*)$/.exec(box.textContent ?? '')
-    if (!typing || chips.length) return setSlash(null)
-    if (cwd !== null) askCommands(cwd)
-    setSlash((was) => (was?.typed === typing[1] ? was : { typed: typing[1]!, active: 0 }))
+    if (typing && !chips.length) {
+      if (cwd !== null) askCommands(cwd)
+      return setSlash((was) =>
+        was?.typed === typing[1] && !was?.mid ? was : { typed: typing[1]!, active: 0 },
+      )
+    }
+    const mid = /(?:^|\s)\/([\w-]*)$/.exec(lineBefore(box) ?? '')
+    if (!mid) return setSlash(null)
+    setSlash((was) =>
+      was?.typed === mid[1] && was?.mid ? was : { typed: mid[1]!, active: 0, mid: true },
+    )
   }
 
   const putCommand = (command: ChatCommand, go: boolean) => {
     const box = field.current
     if (!box) return
     box.focus({ preventScroll: true })
+    if (slash?.mid) {
+      replaceBefore(slash.typed.length + 1, command.hint ? `/${command.name} ` : '')
+      setSlash(null)
+      if (!command.hint) runOwn(`/${command.name}`)
+      return
+    }
     const all = document.createRange()
     all.selectNodeContents(box)
     caretAt(all)
@@ -403,7 +424,10 @@ export function Composer({
     if (name === 'clear' || name === 'fork') onCommand?.(name)
     else if (name === 'rename' && chat && rest) renameChat(chat.id, rest.slice(0, 120))
     else if (name === 'feedback') openFeedback('slash_command', { message: rest, chat: chat?.id })
-    else if (name === 'model') {
+    else if (name === 'status') setStatusOpen(true)
+    else if (name === 'goal') {
+      if (chat && rest.toLowerCase() === 'clear') keepGoal(chat.id, null)
+    } else if (name === 'model') {
       // One of the agent in use's models, by its id, its name or a part of its name.
       const named = runner ? findModel(runner, rest) : undefined
       const id = runner && named ? pickerModel(runner.id, named.id) : null
@@ -512,15 +536,24 @@ export function Composer({
     const words = parts.every((part) => !('attachment' in part))
       ? parts.map((part) => ('text' in part ? part.text : '')).join('')
       : ''
-    if (words.startsWith('/') && runOwn(words)) {
+    const goal = /^\/goal\s+([\s\S]+)$/.exec(words.trim())
+    const goalText = goal && goal[1]!.trim().toLowerCase() !== 'clear' ? goal[1]!.trim() : ''
+    if (!goalText && words.startsWith('/') && runOwn(words)) {
       field.current?.replaceChildren()
       setParts([])
       setSlash(null)
       return
     }
     if (!ready || !agent || folder === null) return
+    setStatusOpen(false)
     // The box clears at once; the message goes when its attachments have been read.
-    const sending = parts
+    const sending: Part[] = goalText
+      ? [
+          {
+            text: `My goal for this chat: ${goalText}. Work toward it, and tell me when it's reached.`,
+          },
+        ]
+      : parts
     const files = new Map(attachments.current)
     const from = form.current?.getBoundingClientRect()
     attachments.current.clear()
@@ -549,6 +582,7 @@ export function Composer({
           : undefined,
         steer,
       )
+      if (goalText) keepGoal(id, goalText.slice(0, 280))
       if (chat) return
       extras.started(id)
       if (from) sentFrom = { rect: from, at: performance.now() }
@@ -632,6 +666,7 @@ export function Composer({
       className="yl-chat"
       data-drop={dropping ? '' : undefined}
       data-docked={chat ? '' : undefined}
+      data-status={statusOpen || undefined}
       onSubmit={send}
       onPointerDown={(e) => {
         const target = e.target as HTMLElement
@@ -658,6 +693,14 @@ export function Composer({
         attach(e.dataTransfer.files, document.caretRangeFromPoint(e.clientX, e.clientY))
       }}
     >
+      {statusOpen && (
+        <StatusBand
+          agent={chat && info ? info.setup.agent : (runner?.id ?? '')}
+          account={info?.account ?? ''}
+          info={info ?? null}
+          onClose={() => setStatusOpen(false)}
+        />
+      )}
       {/* Why this can't be sent as it is, when it can't. */}
       {note === 'cant-run' && runner ? (
         <p className="yl-chat__note">
@@ -756,6 +799,13 @@ export function Composer({
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()
                 steering.current = /Mac/.test(navigator.userAgent) ? e.metaKey : e.ctrlKey
+                const before = lineBefore(e.currentTarget) ?? ''
+                const inline = /(?:^|\s)(\/(model|effort|rename)\s+(\S[^/]*?))\s*$/.exec(before)
+                const whole = (e.currentTarget.textContent ?? '').trim()
+                if (inline && whole !== inline[1]!.trim() && runOwn(inline[1]!.trim())) {
+                  replaceBefore(before.length - before.lastIndexOf(inline[1]!), '')
+                  return
+                }
                 e.currentTarget.closest('form')?.requestSubmit()
                 return
               }

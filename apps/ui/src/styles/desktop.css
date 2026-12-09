@@ -6636,3 +6636,120 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
     scale: 0.98;
   }
 }
+
+.yl-chat__top {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% - var(--yl-r-panel));
+  left: 0;
+  z-index: -2;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: calc(36px + var(--yl-r-panel));
+  padding: 0 8px var(--yl-r-panel) 16px;
+  border-radius: var(--yl-r-panel) var(--yl-r-panel) 0 0;
+  corner-shape: squircle;
+  background: var(--yl-chat-tray-bg);
+  box-shadow: 0 0 0 var(--yl-chat-edge-w) var(--yl-chat-edge);
+  color: var(--nd-text-2);
+  font: 450 12.5px / 1 var(--font-ui);
+  white-space: nowrap;
+  animation: yl-top-in 280ms var(--nd-glide) backwards;
+}
+
+.yl-chat[data-status] {
+  margin-top: 36px;
+}
+
+.yl-chat {
+  transition: margin-top 280ms var(--nd-glide);
+}
+
+.yl-top__item {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.yl-top__who {
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 7px;
+  color: var(--nd-text);
+}
+
+.yl-top__who .yl-logo {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.yl-top__name {
+  min-width: 24px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.yl-top__plan {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: rgb(0 0 0 / 5%);
+  color: var(--nd-text-2);
+  font-size: 11.5px;
+  line-height: 18px;
+}
+
+.yl-top__quiet {
+  color: var(--nd-text-3);
+}
+
+.yl-top__value {
+  color: var(--nd-text-2);
+}
+
+.yl-top__ring {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  rotate: -90deg;
+}
+
+.yl-top__ring circle {
+  fill: none;
+  stroke-width: 2.25;
+}
+
+.yl-top__ring circle:first-child {
+  stroke: rgb(0 0 0 / 9%);
+}
+
+.yl-top__ring circle + circle {
+  stroke: var(--nd-text-2);
+  stroke-linecap: round;
+}
+
+.yl-top__item[data-high] .yl-top__ring circle + circle {
+  stroke: #b7791f;
+}
+
+.yl-top__item[data-high] .yl-top__value {
+  color: #9a6518;
+}
+
+.yl-top__gap {
+  flex: 1;
+}
+
+.yl-chat__top .yl-over__close {
+  margin-left: 0;
+}
+
+@keyframes yl-top-in {
+  from {
+    translate: 0 28px;
+  }
+}

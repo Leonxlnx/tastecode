@@ -18,6 +18,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ChatHunk, ChatInfo, ChatItem, ChatTask } from '@yolren/contracts'
 import { Composer } from '../Composer'
+import { GoalCard, keepGoal, useGoal } from '../OverCards'
 import { host, revealEntry } from '../host'
 import {
   BranchIcon,
@@ -309,6 +310,7 @@ export function ChatView({
   const pulse = `${data.items.length}:${last?.id ?? ''}:${sizeOf(last)}:${info?.doing ?? ''}:${summary?.state ?? ''}`
   const [quietSince, setQuietSince] = useState(() => Date.now())
   useEffect(() => setQuietSince(Date.now()), [pulse])
+  const goal = useGoal(id)
   const tasks = info?.tasks ?? []
   const tasksKey = JSON.stringify(tasks)
   const [turnTasks, setTurnTasks] = useState({ working, key: tasksKey, touched: false })
@@ -619,6 +621,11 @@ export function ChatView({
                 <kbd>esc</kbd> to stop
               </button>
             </div>
+          </div>
+        </div>
+        <div className="yl-acc yl-thread__goal" data-open={goal ? '' : undefined} inert={!goal}>
+          <div className="yl-acc__inner">
+            {goal && <GoalCard goal={goal} onClear={() => keepGoal(id, null)} />}
           </div>
         </div>
         <div className="yl-acc yl-thread__plan" data-open={plan || undefined} inert={!plan}>
