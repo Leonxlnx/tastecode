@@ -185,6 +185,13 @@ describe('Cursor history', () => {
     expect(prompts).toEqual(['Fix the footer', '<system-instructions> is a tag I want explained'])
   })
 
+  it('gives a store a revision no older reader gave it, so chats imported twice are read again', async () => {
+    chat('00ac17b7-53f0-4a02-bdae-eb25c8ab52af', [context, query('Fix the footer')])
+    const [listed] = await createCursorHistorySource({ root }).list()
+    // Readers before 2026-12-09 keyed a store by `<size>:<mtime>:<wal size>:<wal mtime>`.
+    expect(listed?.revision).toMatch(/^r2:/)
+  })
+
   it('resolves a chat TasteCode ran through Cursor to its session', () => {
     expect(createCursorHistorySource({ root }).resolveSessionId?.('cursor-abc')).toBe('abc')
   })

@@ -123,6 +123,13 @@ export function createCursorHistorySource(options: { root?: string } = {}): Curs
   }
 }
 
+/**
+ * Which reading of a store a revision stands for. A new value makes the server list and
+ * read every saved chat once more, so what an older reader got wrong is replaced: 2 took
+ * TasteCode's instructions off first prompts, which left Cursor turns shown twice.
+ */
+const READER = 2
+
 /** The store's size and time, with its write-ahead log's, which Cursor writes first. */
 async function revision(directory: string): Promise<{ key: string; mtimeMs: number } | undefined> {
   const [db, wal] = await Promise.all([
@@ -131,7 +138,7 @@ async function revision(directory: string): Promise<{ key: string; mtimeMs: numb
   ])
   if (!db?.isFile()) return undefined
   return {
-    key: `${db.size}:${db.mtimeMs}:${wal?.size ?? 0}:${wal?.mtimeMs ?? 0}`,
+    key: `r${READER}:${db.size}:${db.mtimeMs}:${wal?.size ?? 0}:${wal?.mtimeMs ?? 0}`,
     mtimeMs: Math.max(db.mtimeMs, wal?.mtimeMs ?? 0),
   }
 }
