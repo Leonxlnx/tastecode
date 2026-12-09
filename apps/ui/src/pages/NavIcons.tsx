@@ -175,7 +175,7 @@ export function ScanSearchIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-const FOLDER =
+export const FOLDER =
   'M1.5 4.25a2 2 0 0 1 2-2h2.59a1.5 1.5 0 0 1 1.06.44l.91.9h4.44a2 2 0 0 1 2 2v6.16a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2Z'
 
 export function FolderIcon({ size = 16, className = '' }: { size?: number; className?: string }) {

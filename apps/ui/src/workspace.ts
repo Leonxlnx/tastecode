@@ -13,7 +13,7 @@ import {
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
-type Workspace = {
+export type Workspace = {
   opened: Project[]
   project: string
   branch: string
