@@ -257,6 +257,16 @@ Each entry names the step of the base work that made the edit:
   asks after the first. Why: it ran only where Claude Code was installed and signed in; now the
   agent in use.
 
+### `apps/ui/src`: fixes after the QA run of 2026-12-09
+
+Each entry names the bug of the QA report it fixes. A file not counted in the table above is
+said so (it is one more edited file).
+
+- `styles/chat.css` (bug 22, not counted above): `.yl-tl__title` shrinks (`flex: 0 1 auto`,
+  `min-width: 0`) with an ellipsis instead of `flex: none`, and `.yl-tl__detail` gets
+  `flex-shrink: 100` so it gives way first. Why: in a narrow chat column the whole title ran
+  under the row's "Failed" note.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
