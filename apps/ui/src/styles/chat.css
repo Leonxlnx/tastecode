@@ -918,12 +918,19 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   height: auto;
 }
 
+/* In a narrow chat (the right panel open) the title gives way too, after what it's on, and
+   ends in an ellipsis: kept whole, it ran under the row's "Failed" (the QA run's bug 22). */
 .yl-tl__title {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   color: var(--nd-text);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .yl-tl__detail {
+  flex-shrink: 100;
   min-width: 0;
   overflow: hidden;
   color: var(--nd-text-3);
