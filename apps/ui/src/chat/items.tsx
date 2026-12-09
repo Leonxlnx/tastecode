@@ -75,6 +75,10 @@ import { OwnAnswer } from '../features/answers/OwnAnswer'
 type Of<K extends ChatItem['kind']> = Extract<ChatItem, { kind: K }>
 export type Tool = Of<'tool'>
 
+export const imageNumber = (parts: readonly unknown[], at: number) =>
+  parts.slice(0, at + 1).filter((part) => part && typeof part === 'object' && 'image' in part)
+    .length
+
 /* ---------- A change ---------- */
 
 type Line = { kind: 'add' | 'del' | 'same' | 'hunk'; n?: number; text: string }

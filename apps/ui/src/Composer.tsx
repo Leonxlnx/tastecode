@@ -69,6 +69,7 @@ import {
   stopChat,
   takeDraft,
   useCommands,
+  whileWorking,
 } from './chat/store'
 import { ChoiceMenu } from './ChoiceMenu'
 import { DraftBack } from './features/answers/DraftBack'
@@ -530,6 +531,7 @@ export function Composer({
         },
         chat ? undefined : folder,
       )
+      if (chat && working && whileWorking() === 'now') stopChat(chat.id)
       if (chat) return
       if (from) sentFrom = { rect: from, at: performance.now() }
       onSent?.(id)

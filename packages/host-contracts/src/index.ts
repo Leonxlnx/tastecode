@@ -112,6 +112,8 @@ export type ClientMessage =
   | { type: 'chat.fork'; chat: string; to: string; before?: string; after?: string }
   /** Stops the turn under way. */
   | { type: 'chat.stop'; chat: string }
+  /** Sends a waiting message (`item`) now: the turn under way stops and it goes first. */
+  | { type: 'chat.queued'; chat: string; item: string }
   /** Your answer to what the agent asked (`item`: the tool call's or the question's id):
       may it use the tool (`always`: and not ask again for this kind of thing in this
       chat), or the options you picked, by question. */

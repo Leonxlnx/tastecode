@@ -29,6 +29,7 @@ import {
   TaskDoneIcon,
   TaskOpenIcon,
   WaitingIcon,
+  HistoryIcon,
 } from '../icons'
 import { ChevronIcon, FolderIcon } from '../pages/NavIcons'
 import { SwapText } from '../pages/SwapText'
@@ -38,7 +39,7 @@ import { Tip } from '../Tip'
 import { FindBar } from './FindBar'
 import { followEnd, type Follower } from './follow'
 import { Markdown } from './Markdown'
-import { Folds, Notice, Question, Steps, Turn, UserMessage, WrapBox } from './items'
+import { Folds, imageNumber, Notice, Question, Steps, Turn, UserMessage, WrapBox } from './items'
 import {
   folderOf,
   doneFind,
@@ -46,6 +47,7 @@ import {
   olderChat,
   rewindable,
   sendMessage,
+  sendQueuedNow,
   stopChat,
   took,
   useChat,
@@ -150,7 +152,10 @@ export function ChatView({
   const data = useChat(id)
   const info = data.info
   const working = summary?.state === 'running' || summary?.state === 'waiting'
-  const { rows, patches, said } = rowsOf(data.items)
+  const { rows, patches, said } = rowsOf(
+    data.items.filter((item) => !(item.kind === 'user' && item.queued)),
+  )
+  const queued = data.items.filter((item) => item.kind === 'user' && item.queued)
   const lastTurn = data.items.findLast((item) => item.kind === 'turn')?.id
   const lastUser = data.items.findLast((item) => item.kind === 'user')?.id
   const lastUserAt = data.items.findLastIndex((item) => item.kind === 'user')
@@ -528,6 +533,71 @@ export function ChatView({
         <div className="yl-acc yl-thread__plan" data-open={plan || undefined} inert={!plan}>
           <div className="yl-acc__inner">
             <Tasks tasks={tasks} />
+          </div>
+        </div>
+        <div
+          className="yl-acc yl-thread__queue"
+          data-open={queued.length > 0 || undefined}
+          inert={queued.length === 0}
+        >
+          <div className="yl-acc__inner">
+            <div className="yl-queue">
+              <div className="yl-queue__card">
+                {queued.map((item, index) =>
+                  item.kind === 'user' ? (
+                    <div key={item.id} className="yl-queue__row">
+                      <span className="yl-queue__mark">
+                        <HistoryIcon size={14} />
+                      </span>
+                      <span className="yl-queue__words">
+                        {(() => {
+                          return item.parts.map((part, i) =>
+                            'text' in part ? (
+                              <span key={i}>{part.text}</span>
+                            ) : 'image' in part ? (
+                              <span
+                                key={i}
+                                className="yl-msg__chip"
+                                title={part.image}
+                                data-peek={part.thumb}
+                              >
+                                {part.thumb && <img src={part.thumb} alt="" />}
+                                Image {imageNumber(item.parts, i)}
+                              </span>
+                            ) : (
+                              <span key={i} className="yl-msg__chip" title={part.file}>
+                                {part.file}
+                              </span>
+                            ),
+                          )
+                        })()}
+                      </span>
+                      {index > 0 && (
+                        <button
+                          className="yl-queue__one yl-hov"
+                          onClick={() => sendQueuedNow(id, item.id)}
+                        >
+                          Send now
+                        </button>
+                      )}
+                    </div>
+                  ) : null,
+                )}
+              </div>
+              <div className="yl-queue__tray">
+                <span className="yl-queue__note">
+                  {working
+                    ? `${queued.length > 1 ? `${queued.length} messages send` : 'Sends'} when the agent finishes`
+                    : `${queued.length > 1 ? `${queued.length} messages wait` : 'Waits'} until you send again`}
+                </span>
+                <button
+                  className="yl-np__btn yl-queue__now"
+                  onClick={() => queued[0] && sendQueuedNow(id, queued[0].id)}
+                >
+                  {queued.length > 1 ? 'Send next now' : 'Send now'}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
         <Composer

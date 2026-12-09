@@ -53,7 +53,15 @@ import {
   useNow,
   when,
 } from './agents'
-import { notifyLevel, setNotifyLevel, testNotification, type NotifyLevel } from './chat/store'
+import {
+  notifyLevel,
+  setWhileWorking,
+  setNotifyLevel,
+  testNotification,
+  whileWorking,
+  type NotifyLevel,
+  type WhileWorking,
+} from './chat/store'
 import { Avatar } from './Avatar'
 import {
   addServer,
@@ -342,9 +350,19 @@ const NOTIFY: { id: NotifyLevel; label: string; detail: string }[] = [
   { id: 'off', label: 'Off', detail: 'No notifications' },
 ]
 
+const WHILE: { id: WhileWorking; label: string; detail: string }[] = [
+  {
+    id: 'queue',
+    label: 'Send after it finishes',
+    detail: 'It waits over the chat box until the turn ends',
+  },
+  { id: 'now', label: 'Send now', detail: 'Stops the agent and sends it straight away' },
+]
+
 function General() {
   const [level, setLevel] = useState(notifyLevel)
   const [tested, setTested] = useState<'sent' | 'blocked' | null>(null)
+  const [busy, setBusy] = useState(whileWorking)
   return (
     <>
       <Heading title="Notifications" />
@@ -396,6 +414,34 @@ function General() {
           Nothing came? Allow {PRODUCT_NAME}’s notifications in System Settings, Notifications.
         </p>
       )}
+
+      <Heading title="While an agent works" />
+      <p className="yl-set__hint">
+        What a message you send does when the agent is still working. Either way, a queued message
+        has Send now over the chat box.
+      </p>
+      <div className="yl-set__sheet">
+        <div className="yl-set__card" role="radiogroup" aria-label="While an agent works">
+          {WHILE.map((one) => (
+            <button
+              key={one.id}
+              className="yl-set__toggle"
+              role="radio"
+              aria-checked={busy === one.id}
+              onClick={() => {
+                setBusy(one.id)
+                setWhileWorking(one.id)
+              }}
+            >
+              <span className="yl-set__words">
+                <span className="yl-set__label">{one.label}</span>
+                <span className="yl-set__about">{one.detail}</span>
+              </span>
+              <span className="yl-radio" data-on={busy === one.id || undefined} aria-hidden />
+            </button>
+          ))}
+        </div>
+      </div>
     </>
   )
 }

@@ -842,6 +842,27 @@ export function createChatService(deps: {
     })
   }
 
+  /**
+   * A waiting message goes now: the turn under way stops, and this one goes first. A Stop
+   * holds the server's queue, and a held message picked by its id is sent as a turn of its
+   * own (`thread.steerQueuedTurn`), before the rest. After the message's own delivery, so the
+   * server knows it by then.
+   */
+  function sendNow(ui: string, item: string) {
+    const chat = chats.get(ui)
+    if (!chat) return
+    chat.chain = chat.chain.then(async () => {
+      const threadId = chat.thread
+      if (!threadId || !chat.mirror.userRow(item)?.queued) return
+      try {
+        if (chat.mirror.running) await request('thread.interrupt', { threadId })
+        await request('thread.steerQueuedTurn', { threadId, queuedTurnId: item })
+      } catch (error) {
+        note(chat, notSent(why(error)))
+      }
+    })
+  }
+
   function answer(message: Extract<ChatClientMessage, { type: 'chat.answer' }>) {
     const chat = chats.get(message.chat)
     const threadId = chat?.thread
@@ -1093,6 +1114,8 @@ export function createChatService(deps: {
         })
       case 'chat.stop':
         return stop(message.chat)
+      case 'chat.queued':
+        return sendNow(message.chat, String(message.item))
       case 'chat.answer':
         return answer(message)
       case 'chat.setup':
