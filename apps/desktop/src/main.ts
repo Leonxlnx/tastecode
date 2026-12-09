@@ -570,10 +570,23 @@ function startOwnedServer(): boolean {
   // Every build bakes the same port. When another TasteCode holds it, this
   // server cannot start, and the window must not work against that app instead.
   ownServerToken = randomBytes(24).toString('base64url')
-  serverEnv = { ...serverEnv, HARNESS_INSTANCE_TOKEN: ownServerToken }
-  const serverEntry = app.isPackaged
-    ? require.resolve('@harness/server')
-    : path.join(here, '../../server/dist/main.js')
+  serverEnv = {
+    ...serverEnv,
+    HARNESS_INSTANCE_TOKEN: ownServerToken,
+    // V8's compile cache for the server's modules (its boot.js), in this app's data folder.
+    // HARNESS_COMPILE_CACHE=0 starts the server without it.
+    ...(process.env['HARNESS_COMPILE_CACHE'] === '0'
+      ? {}
+      : { HARNESS_COMPILE_CACHE_DIR: path.join(productDataPath, 'compile-cache') }),
+  }
+  const serverEntry = path.join(
+    path.dirname(
+      app.isPackaged
+        ? require.resolve('@harness/server')
+        : path.join(here, '../../server/dist/main.js'),
+    ),
+    'boot.js',
+  )
   const supervisorCallbacks = {
     onLog: (line: string) => {
       console.log('[server]', line)
