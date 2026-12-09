@@ -315,6 +315,12 @@ said so (it is one more edited file).
   until the next branch pick. Why: a signed-out box hid that reason, so a refused switch only
   sprang the chip back.
 
+- `zoom.ts` (bug 35, not counted above): `zoomBy` first takes the level from the window
+  (`window.yolren.zoom.get()`, one line), then steps from it (test: `zoom.test.ts`, ours).
+  Why: the desktop shell opens a window with nothing kept at 110 %, so a step from the 100 %
+  the module assumed changed nothing visible, and a kept level the shell had overridden
+  jumped two steps.
+
 ### `apps/ui/src`: gaps closed after the upgrade check of 2026-12-09
 
 Files already counted above; each entry names what a 0.5.1 user lost.

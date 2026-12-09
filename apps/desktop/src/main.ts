@@ -118,9 +118,9 @@ import {
 } from './window-theme.js'
 import { windowBackgroundColor, windowMaterialSupport } from './window-material.js'
 import {
-  DEFAULT_ZOOM_FACTOR,
   isZoomAction,
   nextZoomFactor,
+  startupZoomFactor,
   type ZoomAction,
 } from './zoom-shortcuts.js'
 import { nativeAttachment, PickedImagePaths, viewedImagePath } from './viewed-image-path.js'
@@ -702,9 +702,10 @@ function createWindow(): void {
   })
   mainWindow = window
   windowBackgrounds.set(window, initialBackground)
-  window.webContents.once('did-finish-load', () =>
-    window.webContents.setZoomFactor(DEFAULT_ZOOM_FACTOR),
-  )
+  window.webContents.once('did-finish-load', () => {
+    const factor = startupZoomFactor(window.webContents.getZoomFactor())
+    if (factor !== undefined) window.webContents.setZoomFactor(factor)
+  })
   window.webContents.on('render-process-gone', () => nativeMenuDispatch.reset(window.webContents))
   // A page that is gone cannot report its chats ending, so it stops holding off sleep.
   window.webContents.on('render-process-gone', () => keepAwake.pageGone())
