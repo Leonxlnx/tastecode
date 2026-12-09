@@ -997,8 +997,10 @@ export function Composer({
         open={tray?.which === 'permission'}
         fromKeys={tray?.fromKeys ?? false}
         anchor={permissionButton}
-        label="Permissions"
-        width={264}
+        label="Mode"
+        heading="Mode"
+        numbered
+        width={300}
         twoLine
         choices={modes.map((one) => ({
           id: one.id,

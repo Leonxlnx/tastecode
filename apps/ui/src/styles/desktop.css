@@ -7262,3 +7262,16 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 .yl-zoom__reset:not(:disabled):hover {
   color: var(--nd-text);
 }
+.yl-cm__heading {
+  padding: 8px 10px 2px;
+}
+
+.yl-cm__num {
+  margin-left: auto;
+  min-width: 18px;
+  text-align: center;
+}
+
+.yl-cm__num + .yl-mp__check {
+  margin-left: 6px;
+}
