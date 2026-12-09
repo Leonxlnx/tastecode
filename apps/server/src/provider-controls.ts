@@ -1571,7 +1571,14 @@ export class ProviderControls {
     const settleLaunch = (account: Account | undefined) => {
       if (launch === undefined || current.launch !== launch) return
       current.launch = undefined
-      if (account === undefined || !owned() || !accountRead(launch, account).switched) return
+      if (account === undefined) {
+        // The read failed (a CLI that refuses to start): the last launch's answer no
+        // longer holds, so clients read again and get the failure with its reason.
+        if (owned())
+          this.#options.onLogin?.(provider, { loginId: null, success: false, error: null })
+        return
+      }
+      if (!owned() || !accountRead(launch, account).switched) return
       this.#accountRead(provider, account)
       this.#options.onLogin?.(provider, { loginId: null, success: account.signedIn, error: null })
     }
