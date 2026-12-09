@@ -854,12 +854,23 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
     this.#options = { ...this.#options, approval }
   }
 
-  /** `grok models` prints a default line plus an "Available models:" list. */
-  async listModels(): Promise<Model[]> {
+  /**
+   * `grok models` prints a default line plus an "Available models:" list.
+   *
+   * Signed out, Grok lists only the models anyone may use (no Grok 4.7), not the
+   * account's. `refresh`: the caller keeps an earlier list when this read fails,
+   * so a signed-out answer fails instead of replacing that list; a sign-in the
+   * app sees drops the kept list anyway (`onAuthChanged`).
+   */
+  async listModels(read: { refresh?: boolean } = {}): Promise<Model[]> {
     // A custom harness launches its own binary, so only the built-in CLI shares a read.
     const shared =
       this.#spawn === spawnGrok ? await sharedSignInModels(this.#accountHome) : undefined
-    return parseGrokModels(shared ?? (await this.#capture(['models'])))
+    const output = shared ?? (await this.#capture(['models']))
+    if (read.refresh && !parseGrokAccount(output).signedIn) {
+      throw new Error('Grok is not signed in, so it lists only the models anyone may use.')
+    }
+    return parseGrokModels(output)
   }
 
   dispose(): Promise<void> {
