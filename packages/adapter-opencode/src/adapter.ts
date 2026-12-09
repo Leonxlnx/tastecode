@@ -169,6 +169,23 @@ export function openCodeMcpConfig(servers: McpServerConfig[], credentials: Recor
   return mcp
 }
 
+/**
+ * OpenCode runs edits and commands without asking unless its config says to
+ * ask, so under "Ask first" an OpenCode chat created a file without a request
+ * (QA, 2026-12-09). The chat's access level is applied per request in the
+ * permission handler (ask surfaces every request, auto approves edits, full
+ * approves all), and it can change during the chat while this config is fixed
+ * for the server's life, so OpenCode is always told to ask for both.
+ *
+ * Captured from opencode 1.18.13 (`GET /config`): the inline config is merged
+ * into the user's own key by key and wins. `{ '*': 'ask' }` rather than `'ask'`
+ * replaces only a user's catch-all and keeps their specific patterns.
+ */
+export const OPENCODE_ASK_PERMISSIONS = {
+  edit: { '*': 'ask' },
+  bash: { '*': 'ask' },
+} satisfies Record<string, JsonRpcValue>
+
 const OpenCodeV2SessionSchema = z.object({
   id: z.string(),
   title: z.string().optional(),
@@ -426,10 +443,12 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     this.#launchAbort = abort
     let server: Awaited<ReturnType<typeof launchOpenCodeServer>>
     try {
-      const config =
-        this.#mcpServers.length > 0
+      const config = {
+        permission: OPENCODE_ASK_PERMISSIONS,
+        ...(this.#mcpServers.length > 0
           ? { mcp: openCodeMcpConfig(this.#mcpServers, this.#mcpCredentials) }
-          : {}
+          : {}),
+      }
       server = await launchOpenCodeServer(
         config,
         this.#spawn,
