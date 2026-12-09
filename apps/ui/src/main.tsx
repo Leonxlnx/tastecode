@@ -9,6 +9,7 @@ import { StrictMode, useLayoutEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { Recover } from './Recover'
+import { warmShaders } from './warm'
 import { startZoom } from './zoom'
 
 document.documentElement.dataset['platform'] = window.yolren?.platform ?? 'web'
@@ -50,6 +51,7 @@ function StartupMarks() {
 
 // The zoom you left it at, before anything is drawn.
 startZoom()
+if (window.yolren) warmShaders()
 
 const root = document.getElementById('root')
 if (root) {

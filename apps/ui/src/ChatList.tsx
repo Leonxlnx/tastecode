@@ -577,17 +577,27 @@ export function ChatList({
       const dx = ev.clientX - startX
       const dy = ev.clientY - startY
       if (!current && Math.hypot(dx, dy) < DRAG_FROM) return
-      if (!current) frame = requestAnimationFrame(scroll)
-      current = {
-        id: chat.id,
-        from,
-        over: landing(ev.clientX, ev.clientY, from),
-        box,
-        dx,
-        dy,
-        returning: false,
+      if (!current) {
+        frame = requestAnimationFrame(scroll)
+        current = {
+          id: chat.id,
+          from,
+          over: landing(ev.clientX, ev.clientY, from),
+          box,
+          dx,
+          dy,
+          returning: false,
+        }
+        setDrag(current)
+        return
       }
-      setDrag(current)
+      current = { ...current, dx, dy }
+      const lifted = ghost.current
+      if (lifted) {
+        lifted.style.left = `${box.left + dx}px`
+        lifted.style.top = `${box.top + dy}px`
+      }
+      update()
     }
 
     const onUp = () => {

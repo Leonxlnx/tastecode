@@ -428,7 +428,7 @@ export function ChatView({
       className="yl-thread"
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || e.defaultPrevented || !working) return
-        if (document.querySelector('.yl-dd, .nd-menu')) return
+        if (document.querySelector('.yl-dd:not([data-warm]), .nd-menu')) return
         e.preventDefault()
         stopChat(id)
       }}
