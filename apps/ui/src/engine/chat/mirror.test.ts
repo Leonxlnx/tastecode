@@ -203,6 +203,60 @@ describe('events seen twice', () => {
     expect(chat.history().items).toEqual([{ id: 'm1', kind: 'text', text: 'done' }])
   })
 
+  it('keeps every turn of a log the server ordered by time, not by place', () => {
+    // A chat whose provider's own turns were found later (places 50 on) and put among the
+    // earlier ones by when they ran; the import's thread.started leads (bug 4 of the QA run).
+    const user = (id: string, turnId: string, text: string) =>
+      end({ id, turnId, type: 'message', role: 'user', text })
+    const said = (id: string, turnId: string, text: string) =>
+      end({ id, turnId, type: 'message', role: 'assistant', text })
+    const entries: Entry[] = [
+      {
+        seq: 50,
+        event: { type: 'thread.started', thread: { id: 'th' } } as unknown as DomainEvent,
+      },
+      { seq: 1, event: started('t1', 1000) },
+      { seq: 2, event: user('local:u1', 't1', 'A one-page website') },
+      { seq: 3, event: said('a1', 't1', 'first') },
+      { seq: 4, event: completed('t1') },
+      { seq: 51, event: started('import:t2', 2000) },
+      { seq: 52, event: said('import:a2', 'import:t2', 'second') },
+      { seq: 53, event: completed('import:t2') },
+      { seq: 10, event: started('t3', 3000) },
+      { seq: 11, event: said('a3', 't3', 'third') },
+      { seq: 12, event: completed('t3') },
+      { seq: 60, event: completed('t3') },
+    ]
+    const chat = mirror()
+    chat.replay(entries)
+    const texts = chat
+      .history()
+      .items.flatMap((one) =>
+        one.kind === 'text' ? [one.text] : one.kind === 'user' ? ['you'] : [],
+      )
+    expect(texts).toEqual(['you', 'first', 'second', 'third'])
+    expect(chat.cursor).toBe(60)
+    // Live events after the log still count once.
+    chat.apply(started('t4', 4000), 61)
+    chat.apply(said('a4', 't4', 'fourth'), 62)
+    chat.apply(said('a3', 't3', 'changed'), 12)
+    const after = chat.history().items.flatMap((one) => (one.kind === 'text' ? [one.text] : []))
+    expect(after).toEqual(['first', 'second', 'third', 'fourth'])
+  })
+
+  it('replays only what is after the place read before', () => {
+    const chat = mirror()
+    chat.replay(log([started(), end({ id: 'm1', type: 'message', role: 'assistant', text: 'a' })]))
+    chat.replay([
+      { seq: 2, event: end({ id: 'm1', type: 'message', role: 'assistant', text: 'old' }) },
+      { seq: 3, event: end({ id: 'm2', type: 'message', role: 'assistant', text: 'b' }) },
+    ])
+    expect(chat.history().items).toEqual([
+      { id: 'm1', kind: 'text', text: 'a' },
+      { id: 'm2', kind: 'text', text: 'b' },
+    ])
+  })
+
   it('notes an event with no place in the log', () => {
     const chat = mirror()
     chat.apply(started())
