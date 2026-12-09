@@ -639,6 +639,9 @@ export type ChatItem =
           last message): the chat can go back to there, or be forked from there. Only a
           turn that ended well has one. */
       point?: string
+      /** Cut off by the app closing mid-turn (ended as it started again): the newest such
+          turn offers to go on. */
+      cut?: boolean
     }
 
 /** What's known about a chat beside its messages. */
