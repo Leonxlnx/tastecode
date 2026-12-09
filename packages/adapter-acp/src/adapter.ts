@@ -189,9 +189,12 @@ export function probeAgentSession(agentId: string): Promise<AcpSessionProbe> {
   return running
 }
 
+/** ACP's `auth_required` error code. */
+const ACP_AUTH_REQUIRED = -32000
+
 /** ACP's `auth_required` error, or an older agent that only says so in words. */
 function isAuthRequired(cause: unknown): boolean {
-  if (cause instanceof JsonRpcError && cause.code === -32000) return true
+  if (cause instanceof JsonRpcError && cause.code === ACP_AUTH_REQUIRED) return true
   return /auth/i.test(cause instanceof Error ? cause.message : String(cause))
 }
 
@@ -348,13 +351,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
         // Agents report an expired or missing login as a bare protocol error.
         // Passing that through gives the user two words and no way forward, so
         // it becomes the one instruction that actually fixes it.
-        if (isAuthRequired(cause)) {
-          const login = [this.#spec.command, ...(this.#spec.loginArgs ?? [])].join(' ')
-          throw new Error(
-            `${this.#spec.name} is not signed in. Sign in under Settings › Providers, or run ` +
-              `\`${login}\` in a terminal — we deliberately never handle its credentials.`,
-          )
-        }
+        if (isAuthRequired(cause)) throw new Error(this.#notSignedIn())
         throw cause
       })
     if (!session.sessionId) throw new Error(`${this.#spec.name} started no session`)
@@ -494,12 +491,29 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
         this.emit('event', {
           type: 'thread.error',
           threadId,
-          message: cause instanceof Error ? cause.message : String(cause),
+          // An agent may accept the session and refuse only the prompt (Kimi
+          // checks one sign-in for session/new and its model provider's own on
+          // the turn), so the prompt's auth_required gets the same words.
+          message:
+            cause instanceof JsonRpcError && cause.code === ACP_AUTH_REQUIRED
+              ? this.#notSignedIn()
+              : cause instanceof Error
+                ? cause.message
+                : String(cause),
         })
         this.emit('event', { type: 'turn.completed', turnId, status: 'failed' })
       })
 
     return turnId
+  }
+
+  /** What the user can do when the agent says it has no login. */
+  #notSignedIn(): string {
+    const login = [this.#spec.command, ...(this.#spec.loginArgs ?? [])].join(' ')
+    return (
+      `${this.#spec.name} is not signed in. Sign in under Settings › Providers, or run ` +
+      `\`${login}\` in a terminal — we deliberately never handle its credentials.`
+    )
   }
 
   async interrupt(): Promise<void> {
