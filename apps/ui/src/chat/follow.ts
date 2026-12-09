@@ -60,7 +60,7 @@ export function followEnd(
     // Its own doing, on the way to the end: nothing to decide. Anything else is the
     // reader's (the wheel, the bar), and the glide lets go.
     if (frame) {
-      if (Math.abs(box.scrollTop - put) <= 2) return
+      if (Math.abs(box.scrollTop - put) <= 2) return onFar?.(end() - box.scrollTop)
       cancelAnimationFrame(frame)
       frame = 0
     }
