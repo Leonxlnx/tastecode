@@ -69,6 +69,7 @@ import {
   useGitHubPrefs,
 } from './connect'
 import { ArchiveSetting } from './features/sidebar/ArchiveSetting'
+import { ThemeSetting } from './features/theme/ThemeSetting'
 import { GitHubSignIn } from './GitHubSignIn'
 import { host, revealEntry } from './host'
 import {
@@ -419,6 +420,7 @@ function General() {
         </p>
       )}
       <ArchiveSetting />
+      <ThemeSetting />
     </>
   )
 }
