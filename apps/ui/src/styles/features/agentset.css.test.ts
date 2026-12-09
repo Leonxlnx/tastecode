@@ -16,4 +16,10 @@ describe('the first run sheet on a small window', () => {
     const rule = css.match(/\.nd-body:has\(>\s*\.f-agentset-welcome\)\s*\{([^}]*)\}/)
     expect(rule?.[1]).toMatch(/overflow-y:\s*auto/)
   })
+
+  it('keeps Done above the chat box note that shares its line, so a click reaches it', () => {
+    const rule = css.match(/\.f-agentset-welcome__foot\s*>\s*\.yl-set__btn\s*\{([^}]*)\}/)
+    expect(rule?.[1]).toMatch(/position:\s*relative/)
+    expect(rule?.[1]).toMatch(/z-index:\s*1/)
+  })
 })
