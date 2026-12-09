@@ -259,7 +259,7 @@ export function ProfileMenu({
             id={`${id}-settings`}
             data-row="settings"
             data-active={active === 'settings' ? '' : undefined}
-            className="yl-dd__gear"
+            className="yl-dd__gear yl-hov"
             role="menuitem"
             aria-label="Settings"
             aria-keyshortcuts={MAC ? 'Meta+Comma' : 'Control+Comma'}
