@@ -93,6 +93,7 @@ import { ProviderLogo } from './ProviderLogo'
 import { Phone, PhoneNavIcon } from './settings/Phone'
 import { McpServers } from './settings/McpServers'
 import { SkillList } from './settings/SkillList'
+import { Usage, UsageNavIcon, usageAvailable } from './settings/Usage'
 import { SHOW_IN, TRASH } from './system'
 import { Tip } from './Tip'
 import { About } from './settings/About'
@@ -311,11 +312,20 @@ export function Toggle({
 }
 
 export type SettingsSection =
-  'general' | 'agents' | 'connections' | 'github' | 'phone' | 'skills' | 'shortcuts' | 'about'
+  | 'general'
+  | 'agents'
+  | 'usage'
+  | 'connections'
+  | 'github'
+  | 'phone'
+  | 'skills'
+  | 'shortcuts'
+  | 'about'
 
 const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'general', label: 'General', icon: <SettingsIcon /> },
   { id: 'agents', label: 'Agents', icon: <AgentsIcon /> },
+  ...(usageAvailable ? [{ id: 'usage' as const, label: 'Usage', icon: <UsageNavIcon /> }] : []),
   { id: 'connections', label: 'Connections', icon: <PlugIcon /> },
   { id: 'github', label: 'GitHub', icon: <GitHubIcon /> },
   { id: 'phone', label: 'Phone', icon: <PhoneNavIcon /> },
@@ -1370,6 +1380,7 @@ export function Settings({
         <div className="yl-set__content" key={section}>
           {section === 'general' && <General />}
           {section === 'agents' && <Agents />}
+          {section === 'usage' && <Usage />}
           {section === 'connections' && <Connections />}
           {section === 'github' && <GitHub />}
           {section === 'phone' && <Phone />}

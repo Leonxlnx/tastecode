@@ -32,13 +32,15 @@ import { pickSkillFolder } from './core/dev-mcp'
 import { createMcpService, type McpClientMessage } from './mcp/service'
 import { createShellService } from './shell/service'
 import { createSkillsService, type SkillsClientMessage } from './skills/service'
+import { createFeedbackService, type FeedbackClientMessage } from './feedback/service'
+import { createUsageService, type UsageClientMessage } from './usage/service'
 import type { AgentsClientMessage, ChatClientMessage, Emit, Kept, RosterStore } from './core/types'
 import { createHelpersService } from './helpers/service'
 
 export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`,
-      `shell.`, `phone.`, `repo.` (commit, push, open a pull request), `agentMcp.` or
-      `agentSkills.`. */
+      `shell.`, `phone.`, `repo.` (commit, push, open a pull request), `agentMcp.`,
+      `agentSkills.`, `usage.` or `feedback.`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -81,6 +83,10 @@ const isSkills = (message: ClientMessage): message is SkillsClientMessage =>
   message.type.startsWith('agentSkills.')
 const isShell = (message: ClientMessage): message is ShellClientMessage =>
   message.type.startsWith('shell.')
+const isUsage = (message: ClientMessage): message is UsageClientMessage =>
+  message.type.startsWith('usage.')
+const isFeedback = (message: ClientMessage): message is FeedbackClientMessage =>
+  message.type.startsWith('feedback.')
 
 /** What's kept between runs when the page has no storage (a test): for this run only. */
 function memory(): Kept {
@@ -146,6 +152,8 @@ export function startEngine(
   // A chat's helpers: read from what the chat half tells the window, and their own messages.
   const helpers = createHelpersService({ connection, projects, roster, emit, kept })
   on(helpers.heard)
+  const usage = createUsageService({ connection, roster, emit })
+  const feedback = createFeedbackService({ connection, projects, emit })
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
   connection.connect()
@@ -168,7 +176,9 @@ export function startEngine(
       isPhone(message) ||
       isRepo(message) ||
       isMcp(message) ||
-      isSkills(message),
+      isSkills(message) ||
+      isUsage(message) ||
+      isFeedback(message),
     send(message) {
       if (helpers.handles(message)) helpers.handle(message)
       else if (isChat(message)) chat.handle(message)
@@ -178,6 +188,8 @@ export function startEngine(
       else if (isRepo(message)) repo.handle(message)
       else if (isMcp(message)) mcp.handle(message)
       else if (isSkills(message)) skills.handle(message)
+      else if (isUsage(message)) usage.handle(message)
+      else if (isFeedback(message)) feedback.handle(message)
     },
     on,
   }

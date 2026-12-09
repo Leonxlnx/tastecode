@@ -11,6 +11,8 @@ import type { RepoClientMessage, RepoHostMessage } from './git-extra'
 import type { McpExtraClientMessage, McpExtraHostMessage } from './mcp-extra'
 import type { ChatHelper, HelpersClientMessage, HelpersHostMessage } from './helpers-extra'
 import type { ChatActivity, ShellClientMessage, ShellHostMessage } from './shell-extra'
+import type { FeedbackClientMessage, FeedbackHostMessage } from './feedback-extra'
+import type { UsageClientMessage, UsageHostMessage } from './usage-extra'
 
 export * from './agents-extra'
 export * from './answers-extra'
@@ -21,6 +23,8 @@ export * from './git-extra'
 export * from './mcp-extra'
 export * from './helpers-extra'
 export * from './shell-extra'
+export * from './feedback-extra'
+export * from './usage-extra'
 
 /** Window → host. */
 export type ClientMessage =
@@ -205,6 +209,8 @@ export type ClientMessage =
   | McpExtraClientMessage
   | ShellClientMessage
   | HelpersClientMessage
+  | UsageClientMessage
+  | FeedbackClientMessage
 
 /** Host → window. */
 export type HostMessage =
@@ -343,6 +349,8 @@ export type HostMessage =
   | McpExtraHostMessage
   | ShellHostMessage
   | HelpersHostMessage
+  | UsageHostMessage
+  | FeedbackHostMessage
 
 /** The coding agents Yolren connects: each is a command-line tool with its own sign-in. On
     TasteCode's server it names a source: a provider (`codex`, `claude-code`), one of a

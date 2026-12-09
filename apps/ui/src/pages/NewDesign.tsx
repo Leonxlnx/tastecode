@@ -122,6 +122,8 @@ import {
 import { openNewProject, useNewProject } from '../projectDialog'
 import { onSettingsAsk } from '../settingsAsk'
 import { onPullRequestAsk } from '../features/commit/ask'
+import { paletteActions } from '../features/entries'
+import { FeedbackSheet } from '../Feedback'
 import type { SettingsSection } from '../Settings'
 import logo from '../assets/logo.png'
 import { PRODUCT_NAME } from '../product'
@@ -770,6 +772,7 @@ export function NewDesign() {
         icon: <SettingsIcon />,
         run: openSettings,
       },
+      ...paletteActions(),
       {
         id: 'sidebar',
         label: railOpen ? 'Close sidebar' : 'Open sidebar',
@@ -1248,6 +1251,7 @@ export function NewDesign() {
           onClose={closeSearch}
         />
       )}
+      <FeedbackSheet />
     </div>
   )
 }

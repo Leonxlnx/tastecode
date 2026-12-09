@@ -125,6 +125,7 @@ import {
   switchProject,
   useWorkspace,
 } from './workspace'
+import { openFeedback } from './features/feedback/feedback'
 
 /** The tray's menus. */
 type TrayMenu = 'project' | 'branch' | 'workspace' | 'permission'
@@ -375,6 +376,7 @@ export function Composer({
     const { name, rest } = own
     if (name === 'clear' || name === 'fork') onCommand?.(name)
     else if (name === 'rename' && chat && rest) renameChat(chat.id, rest.slice(0, 120))
+    else if (name === 'feedback') openFeedback('slash_command', { message: rest, chat: chat?.id })
     else if (name === 'model') {
       // One of the agent in use's models, by its id, its name or a part of its name.
       const named = runner ? findModel(runner, rest) : undefined
