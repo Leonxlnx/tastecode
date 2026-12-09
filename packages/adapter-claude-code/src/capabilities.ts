@@ -4,6 +4,7 @@ import type {
   McpServerConfig,
   ProviderRuntimeOption,
 } from '@harness/contracts'
+import { PRODUCT_NAME } from '@harness/contracts'
 
 /**
  * Claude reports the servers its own settings, plugins and claude.ai load.
@@ -60,7 +61,7 @@ export const CLAUDE_RUNTIMES = [
   {
     id: 'cli',
     label: 'claude -p',
-    description: 'TasteCode runs claude -p itself',
+    description: `${PRODUCT_NAME} runs claude -p itself`,
   },
 ] as const satisfies readonly ProviderRuntimeOption[]
 

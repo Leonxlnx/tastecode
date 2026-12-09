@@ -25,6 +25,7 @@ import {
   ProviderRuntimeSettingsSchema,
   SidebarSettingsSchema,
   SubagentAccountsSchema,
+  PRODUCT_NAME,
 } from '@harness/contracts'
 import type {
   AccountContextSettings,
@@ -307,8 +308,7 @@ type InterruptedThreadState = {
   reviews: Map<string, Extract<DomainEvent, { type: 'approval.review.started' }>['review']>
 }
 
-const RESTART_INTERRUPTION_MESSAGE =
-  'Turn interrupted: TasteCode restarted. Send a new message to continue.'
+const RESTART_INTERRUPTION_MESSAGE = `Turn interrupted: ${PRODUCT_NAME} restarted. Send a new message to continue.`
 
 // v2 bounds indexed tool output; the rebuild shrinks rows written before the bound.
 const SEARCH_INDEX_VERSION = 'session_search_v2'

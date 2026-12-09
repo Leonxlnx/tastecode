@@ -152,6 +152,7 @@
       ]
     },
     "nsis": {
+      "guid": "0da4cbbd-ff4f-5a10-9bf1-241640cc5fb1",
       "oneClick": false,
       "perMachine": false,
       "allowElevation": true,

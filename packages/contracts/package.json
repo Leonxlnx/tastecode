@@ -11,6 +11,10 @@
     "./ids": {
       "types": "./dist/ids.d.ts",
       "default": "./dist/ids.js"
+    },
+    "./product": {
+      "types": "./dist/product.d.ts",
+      "default": "./dist/product.js"
     }
   },
   "main": "./dist/index.js",

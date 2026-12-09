@@ -10,6 +10,7 @@ import { lstatSync, statSync } from 'node:fs'
 import { enableCompileCache } from 'node:module'
 import { homedir } from 'node:os'
 import { delimiter, join, sep } from 'node:path'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 import type { ClientMessage, HostMessage } from '@yolren/contracts'
 import {
   copyEntry,
@@ -208,7 +209,7 @@ function serve(port: MessagePortMain): void {
           rows: message.rows,
           // A folder that was moved or deleted: the terminal opens at home instead.
           cwd: message.cwd && isFolder(message.cwd) ? message.cwd : homedir(),
-          env: { ...process.env, TERM_PROGRAM: 'TasteCode' },
+          env: { ...process.env, TERM_PROGRAM: PRODUCT_NAME },
         })
         terminals.set(id, term)
         term.onData((chunk) => {

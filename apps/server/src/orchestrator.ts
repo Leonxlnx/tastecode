@@ -1,6 +1,6 @@
 import { isDesignBriefAttachment } from '@harness/design-agent/attachment'
 import { isCreatifyAttachment } from './creatify.js'
-import { DEFAULT_ACCOUNT_ID, ProviderIdSchema } from '@harness/contracts'
+import { DEFAULT_ACCOUNT_ID, ProviderIdSchema, PRODUCT_NAME } from '@harness/contracts'
 import {
   providerRuntime,
   verifyCustomHarness as verifyCustomHarnessCompatibility,
@@ -432,7 +432,7 @@ function onAccount(thread: Thread, accountId: string | undefined): Thread {
 /** A user's MCP server may not take the id TasteCode's agent tools use. */
 function assertUserMcpServerId(id: string): void {
   if (id === AGENT_TOOLS_SERVER_ID) {
-    throw new Error(`"${AGENT_TOOLS_SERVER_ID}" is reserved for TasteCode's own agent tools.`)
+    throw new Error(`"${AGENT_TOOLS_SERVER_ID}" is reserved for ${PRODUCT_NAME}'s own agent tools.`)
   }
 }
 
@@ -1689,7 +1689,7 @@ export class Orchestrator {
     enabled: boolean,
   ): Promise<boolean> {
     if (isDefaultSkillId(skillId))
-      throw new Error('Skills included with TasteCode cannot be turned off yet.')
+      throw new Error(`Skills included with ${PRODUCT_NAME} cannot be turned off yet.`)
     const control = this.#controls.forProvider(provider)
     if (!control.setSkillEnabled)
       throw new Error(`provider "${provider}" cannot configure skills yet`)
@@ -2110,7 +2110,7 @@ export class Orchestrator {
     const server: McpServerConfig = {
       id: AGENT_TOOLS_SERVER_ID,
       enabled: true,
-      displayName: 'TasteCode agents',
+      displayName: `${PRODUCT_NAME} agents`,
       transport: {
         type: 'http',
         url,
@@ -6436,7 +6436,9 @@ export class Orchestrator {
     const fresh = this.#store.threadNeedsHandover(threadId)
     const resume = runtime.resume
     if (!fresh && !resume) {
-      throw new Error(`${stored.provider} sessions cannot resume after TasteCode restarts yet`)
+      throw new Error(
+        `${stored.provider} sessions cannot resume after ${PRODUCT_NAME} restarts yet`,
+      )
     }
     const workspacePath = stored.worktreePath ?? resolveWorkspacePath(stored.projectPath)
     const approval = this.#threadApprovals.get(threadId) ?? this.#store.threadApproval(threadId)
