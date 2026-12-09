@@ -36,6 +36,7 @@ import { flushSync } from 'react-dom'
 import '../styles/new-design.css'
 import { AgentsCard } from '../AgentsCard'
 import { ConnectionLine } from '../features/sidebar/ConnectionLine'
+import { Welcome } from '../Welcome'
 import { ChatView } from '../chat/ChatView'
 import {
   folderOf,
@@ -1082,6 +1083,7 @@ export function NewDesign() {
               data-on={on || undefined}
               inert={!on}
             >
+              {tab.page === 'new-chat' && <Welcome />}
               {tab.page === 'new-chat' && <Composer onSent={(sent) => turn(`chat:${sent}`)} />}
               {id && (
                 <ChatView

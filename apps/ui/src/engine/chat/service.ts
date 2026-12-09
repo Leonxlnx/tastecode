@@ -177,6 +177,8 @@ export function createChatService(deps: {
   /** Lifecycle changes of ours under way, by chat: an answer that comes after a newer one
       is left alone. */
   const shelving = new Map<string, number>()
+  /** New chats that carry on an earlier one: the earlier one's window id, by the new one's. */
+  const continuing = new Map<string, string>()
   /** Chats asked for before the list was known. */
   const wanted = new Set<string>()
   /** Where new chats start (a private checkout), by the window's id, until they're made. */
@@ -671,7 +673,7 @@ export function createChatService(deps: {
     return roster.defaults()?.source ?? id
   }
 
-  /** The model and effort to send: a setup's own, where they're the chosen source's. */
+  /** The model, effort and tier to send: a setup's own, where they're the chosen source's. */
   function choice(setup: ChatSetup, source: SourceId) {
     const models = sourceOf(source)?.models ?? []
     const model = models.find((one) => one.id === setup.model)
@@ -679,7 +681,13 @@ export function createChatService(deps: {
     // known yet is sent as named.
     const named = models.length > 0 && !model ? '' : setup.model
     const effort = model && !model.reasoningEfforts.includes(setup.effort) ? '' : setup.effort
-    return { ...(named ? { model: named } : {}), ...(effort ? { effort } : {}) }
+    // A tier only where the model declares it.
+    const tier = model?.serviceTiers.some((one) => one.id === setup.tier) ? setup.tier : ''
+    return {
+      ...(named ? { model: named } : {}),
+      ...(effort ? { effort } : {}),
+      ...(tier ? { serviceTier: tier } : {}),
+    }
   }
 
   /** Makes the chat on the server: its folder first, then the chat itself. */
@@ -694,6 +702,9 @@ export function createChatService(deps: {
       workspacePath = (await request('projects.add', { path: chat.cwd })).path
     const merged = { ...setup, ...chat.later }
     chat.later = undefined
+    // Carrying on an earlier chat: the server gives the new one its conversation.
+    const earlier = continuing.has(chat.ui) ? threadOf(continuing.get(chat.ui)!) : undefined
+    continuing.delete(chat.ui)
     const { threadId } = await request('thread.start', {
       provider: ref.provider,
       ...(ref.agent ? { agent: ref.agent } : {}),
@@ -702,6 +713,7 @@ export function createChatService(deps: {
       approval: MODES[merged.mode] ?? 'ask',
       ...choice(merged, source),
       ...startOptions(where.get(chat.ui)),
+      ...(earlier ? { continueFrom: earlier } : {}),
     })
     where.delete(chat.ui)
     chat.thread = threadId
@@ -870,6 +882,7 @@ export function createChatService(deps: {
         const now = Date.now()
         chat = make(message.chat, undefined, message.cwd, setup)
         if (message.where && message.cwd) where.set(message.chat, message.where)
+        if (typeof message.from === 'string') continuing.set(message.chat, message.from)
         chat.mirror.patchInfo({ since: now, can: canOf(sourceOf(sourceFor(setup) ?? ''), false) })
         fresh.set(message.chat, {
           summary: {

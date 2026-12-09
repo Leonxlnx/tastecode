@@ -93,13 +93,20 @@ export const readyNow = (agent: Agent) =>
 /** The providers you can use: the agents that can run and have models to pick. Before the
     first full roster is in (`complete` false) only those already known to be ready
     (`readyNow`), so the picker fills in as they answer; then every one that can run
-    (`canRun`). None while nothing is known; with nothing signed in the picker says so. */
+    (`canRun`). Without the models you hid (Settings › Models). None while nothing is known;
+    with nothing signed in the picker says so. */
 export function usable(agents: Agent[], known: boolean, complete = true): Provider[] {
   if (!known) return []
-  return providersOf(agents.filter(complete ? canRun : readyNow)).filter(
+  return providersOf(agents.filter(complete ? canRun : readyNow).map(shownOnly)).filter(
     (provider) => provider.models.length > 0,
   )
 }
+
+/** An agent with only the models you left in the picker (Settings › Models). */
+const shownOnly = (agent: Agent): Agent =>
+  agent.models?.some((model) => model.hidden)
+    ? { ...agent, models: agent.models.filter((model) => !model.hidden) }
+    : agent
 
 /** An agent as last heard, by any of its names (`claude` is Claude Code's older one). */
 export function agentOf(id: AgentId): Agent | undefined {

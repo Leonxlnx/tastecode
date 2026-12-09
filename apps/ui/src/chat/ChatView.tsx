@@ -57,6 +57,7 @@ import {
   useSummary,
 } from './store'
 import '../styles/chat.css'
+import { ContinueRow } from './ErrorActions'
 import { rowsOf } from './rows'
 import { phaseOf, useThinkingWord } from './words'
 import { REVEAL } from '../system'
@@ -547,6 +548,7 @@ export function ChatView({
             <Tasks tasks={tasks} />
           </div>
         </div>
+        <ContinueRow chat={summary} info={info} items={data.items} onOpen={onFork} />
         <Composer
           chat={summary}
           info={info}

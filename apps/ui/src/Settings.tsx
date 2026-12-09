@@ -97,6 +97,10 @@ import { SkillList } from './settings/SkillList'
 import { Usage, UsageNavIcon, usageAvailable } from './settings/Usage'
 import { SHOW_IN, TRASH } from './system'
 import { Tip } from './Tip'
+import { AddAgentsTool } from './settings/AddAgents'
+import { AgentGroups } from './settings/AgentGroups'
+import { AgentRunRows } from './settings/InstallCard'
+import { Models, ModelsIcon } from './settings/Models'
 import { About } from './settings/About'
 
 const MAC = navigator.userAgent.includes('Mac')
@@ -271,6 +275,7 @@ function AgentSheet({ agent, now }: { agent: Agent; now: number }) {
             ))}
           </>
         )}
+        <AgentRunRows agent={agent} />
       </div>
       {agent.installed !== false && agent.can?.accounts !== false && (
         <button className="yl-set__add" onClick={() => addAccount(agent.id)}>
@@ -315,6 +320,7 @@ export function Toggle({
 export type SettingsSection =
   | 'general'
   | 'agents'
+  | 'models'
   | 'usage'
   | 'connections'
   | 'github'
@@ -326,6 +332,7 @@ export type SettingsSection =
 const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'general', label: 'General', icon: <SettingsIcon /> },
   { id: 'agents', label: 'Agents', icon: <AgentsIcon /> },
+  { id: 'models', label: 'Models', icon: <ModelsIcon /> },
   ...(usageAvailable ? [{ id: 'usage' as const, label: 'Usage', icon: <UsageNavIcon /> }] : []),
   { id: 'connections', label: 'Connections', icon: <PlugIcon /> },
   { id: 'github', label: 'GitHub', icon: <GitHubIcon /> },
@@ -433,6 +440,7 @@ function Agents() {
   return (
     <>
       <Heading title="Agents">
+        <AddAgentsTool />
         <button className="yl-tool" aria-label="Read limits again" onClick={refreshAgents}>
           <RefreshIcon />
           <Tip label="Read limits again" end />
@@ -448,6 +456,7 @@ function Agents() {
       ) : (
         <p className="yl-set__hint">Looking for your agents…</p>
       )}
+      <AgentGroups />
     </>
   )
 }
@@ -1382,6 +1391,7 @@ export function Settings({
         <div className="yl-set__content" key={section}>
           {section === 'general' && <General />}
           {section === 'agents' && <Agents />}
+          {section === 'models' && <Models />}
           {section === 'usage' && <Usage />}
           {section === 'connections' && <Connections />}
           {section === 'github' && <GitHub />}

@@ -4,6 +4,7 @@
  */
 import type { AgentExtras, AgentsStateExtras } from './agents-extra'
 import type { ChatDraftMessage, ChatQuestionExtras } from './answers-extra'
+import type { AgentsSetupClientMessage, AgentsSetupHostMessage } from './agentset-extra'
 import type { ChatCan } from './chat-extra'
 import type { ImageClientMessage, ImageHostMessage } from './image-extra'
 import type { PhoneClientMessage, PhoneHostMessage } from './phone-extra'
@@ -26,6 +27,7 @@ import type { UsageClientMessage, UsageHostMessage } from './usage-extra'
 import type { ComposerClientMessage, ComposerHostMessage } from './composer-extra'
 
 export * from './agents-extra'
+export * from './agentset-extra'
 export * from './answers-extra'
 export * from './chat-extra'
 export * from './image-extra'
@@ -140,6 +142,9 @@ export type ClientMessage =
       /** Sent while a turn runs: handed to the agent now, into that turn, where the chat
           can (`chat.queue`'s `steer`); else it waits its turn. */
       steer?: boolean
+      /** A new chat that carries on an earlier one (its id): the earlier chat's conversation
+          goes along as context, and the earlier chat stays as it was. */
+      from?: string
     }
   /** A new chat (`to`: its id, which the window names so it can show it at once) that
       starts as a copy of `chat` up to a point: just `before` one of your messages, or just
@@ -240,6 +245,7 @@ export type ClientMessage =
   | UsageClientMessage
   | FeedbackClientMessage
   | ComposerClientMessage
+  | AgentsSetupClientMessage
 
 /** Host → window. */
 export type HostMessage =
@@ -386,6 +392,7 @@ export type HostMessage =
   | UsageHostMessage
   | FeedbackHostMessage
   | ComposerHostMessage
+  | AgentsSetupHostMessage
 
 /** The coding agents Yolren connects: each is a command-line tool with its own sign-in. On
     TasteCode's server it names a source: a provider (`codex`, `claude-code`), one of a
@@ -473,6 +480,8 @@ export type ChatSetup = {
   /** Whether the agent may stop to ask you something (AskUserQuestion). Off, its questions
       are turned away and it's told to decide for itself. None: it may. */
   questions?: boolean
+  /** The tier the model is served on (one of its `AgentModel.tiers`); none: its own. */
+  tier?: string
 }
 
 /** A message as it's sent, in order: text, and each attachment where it sits in the text. */

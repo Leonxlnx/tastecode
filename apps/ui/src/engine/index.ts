@@ -19,6 +19,7 @@ import type {
 } from '@yolren/contracts'
 import { createAgentsService } from './agents/service'
 import { createPlacesService } from './chat/places'
+import { createSetupService, isSetupMessage } from './agents/setup'
 import { createChatService } from './chat/service'
 import { createConnection } from './core/connection'
 import type { Transport } from './core/dev'
@@ -168,7 +169,8 @@ export function startEngine(
     kept,
     places,
   })
-  const agents = createAgentsService({ connection, roster, emit })
+  const setup = createSetupService({ connection, roster, emit })
+  const agents = createAgentsService({ connection, roster, emit: setup.decorate(emit) })
   const phone = createPhoneService({ connection, emit })
   const repo = createRepoService({ connection, projects, kept, emit })
   const mcp = createMcpService({ connection, roster, emit })
@@ -221,6 +223,7 @@ export function startEngine(
     send(message) {
       if (helpers.handles(message)) helpers.handle(message)
       else if (isChat(message)) chat.handle(message)
+      else if (isSetupMessage(message)) setup.handle(message)
       else if (isAgents(message)) agents.handle(message)
       else if (isShell(message)) shell.handle(message)
       else if (isPhone(message)) phone.handle(message)
