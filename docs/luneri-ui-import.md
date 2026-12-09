@@ -273,6 +273,12 @@ Files already counted above; each entry names the bug of the QA report it fixes.
   chat (its agent signed out, or its model retired) showed another agent's model, and its next
   message would have moved it to that agent.
 
+- `workspace.ts` (bug 10, project menu): `Workspace.known`, the server's projects not opened
+  here (from `watchPlaces` in `features/sidebar/store.ts`, ours), listed by `allProjects` after
+  the opened folders and read by `refreshProject` when chosen; `knownOf` builds them. Why: an
+  install upgraded from 0.5.1 has its projects on the server only, and the chat box's project
+  menu offered none of them.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
