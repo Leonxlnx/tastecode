@@ -3,7 +3,7 @@ import { isInstalled, spawnCli } from '@harness/proc/cli'
 import { killTree } from '@harness/proc/kill'
 import { vendorInstallCommand } from '@harness/proc/updates'
 import { z } from 'zod'
-import { kimiCredentialFile } from './kimi-auth.js'
+import { kimiCredentialFile, kimiLoginUsable } from './kimi-auth.js'
 
 /** Set up through the agent's own CLI: install with `installCommand`, then sign in there. */
 function cliSetup(
@@ -88,6 +88,12 @@ export type AcpAgentSpec = {
    * state stays unknown.
    */
   credentialProbe?: string | ((home: string, env: NodeJS.ProcessEnv) => string)
+  /**
+   * Whether the file found by `credentialProbe` still holds a login, for a
+   * CLI that marks a dead login inside the file instead of removing it.
+   * Returns only the answer; never the content.
+   */
+  credentialUsable?: (file: string) => boolean
   /** Who makes the agent, as the vendor names itself. Shown in the library. */
   maker?: string
   /** The CLI's own sign-in command; without one, its first interactive run signs in. */
@@ -346,6 +352,7 @@ export const ACP_AGENTS: AcpAgentSpec[] = [
     // the configured endpoints (kimi-auth.ts). Captured 2026-08-07 and
     // 2026-12-09.
     credentialProbe: kimiCredentialFile,
+    credentialUsable: kimiLoginUsable,
     install: 'npm install -g @moonshot-ai/kimi-code',
     setup: {
       installUrl: 'https://moonshotai.github.io/kimi-code/en/guides/getting-started.html',

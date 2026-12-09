@@ -95,3 +95,26 @@ function tomlString(value: string): string | undefined {
     return undefined
   }
 }
+
+/**
+ * Whether Kimi would use the login in `file`. After a rejected token refresh
+ * kimi-code 0.29.1 does not delete the file: it overwrites it with a "revoked"
+ * marker whose access token is empty (its `revokedTombstone`), and its own
+ * sign-in check (`classifyToken`) treats that, or a file it cannot parse, as
+ * no login. An existence check kept saying "signed in" after the first turn
+ * had already ended "Authentication required".
+ *
+ * This is the one place the adapter opens a provider's credential file: it
+ * answers only whether the access token is empty, and the value is neither
+ * kept, returned nor logged.
+ */
+export function kimiLoginUsable(file: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'))
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return false
+    const access = Reflect.get(parsed, 'access_token')
+    return typeof access === 'string' && access.length > 0
+  } catch {
+    return false
+  }
+}
