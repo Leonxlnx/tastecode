@@ -17,6 +17,7 @@ import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 import type { SimInput } from '@yolren/contracts'
 
 const run = promisify(execFile)
@@ -174,7 +175,8 @@ export function simulatorInputs(tell: (udid: string, ok: boolean, error?: string
       return false
     }
     const dir = await developer()
-    if (!dir || !existsSync(HELPER)) return fail('Input needs Xcode and TasteCode’s input helper.')
+    if (!dir || !existsSync(HELPER))
+      return fail(`Input needs Xcode and ${PRODUCT_NAME}’s input helper.`)
     return new Promise<boolean>((done) => {
       const child = spawn(HELPER, [dir, udid])
       let said = ''
