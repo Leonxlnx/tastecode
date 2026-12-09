@@ -17,6 +17,8 @@ type Extra = {
   roster: string[] | null
   hidden: string[]
   helpers: boolean | undefined
+  /** `subagents.settings`' `accounts`; absent until set, as the server keeps it. */
+  accounts?: 'same' | 'spread'
   connections: boolean
   updates: { provider: string; updateAvailable: boolean; canUpdate: boolean }[]
   exits: number
@@ -61,10 +63,17 @@ function start(change: Partial<Extra> = {}) {
         return {}
       case 'subagents.settings':
         if (extra.helpers === undefined) throw new Error('unknown method')
-        return { otherProviders: extra.helpers }
+        return {
+          otherProviders: extra.helpers,
+          ...(extra.accounts ? { accounts: extra.accounts } : {}),
+        }
       case 'subagents.updateSettings':
         extra.helpers = p['otherProviders'] as boolean
-        return { otherProviders: extra.helpers }
+        if (p['accounts']) extra.accounts = p['accounts'] as 'same' | 'spread'
+        return {
+          otherProviders: extra.helpers,
+          ...(extra.accounts ? { accounts: extra.accounts } : {}),
+        }
       case 'providers.updates':
         return {
           updates: extra.updates.map((one) => ({
@@ -272,11 +281,33 @@ describe('agents setup', () => {
     expect(last().helpers).toBe(true)
   })
 
+  it('reads and sets whether sub-agents may run on other accounts', async () => {
+    const { setup, last, asked } = start()
+    setup.handle({ type: 'agents.setup.watch' })
+    await settle()
+    // Never set: the server's default, which its contract says is spread (on).
+    expect(last().helperAccounts).toBe(true)
+    setup.handle({ type: 'agents.helperAccounts', on: false })
+    await settle()
+    // The contract wants otherProviders with every change: the current one goes along.
+    expect(asked('subagents.updateSettings')).toEqual([{ otherProviders: false, accounts: 'same' }])
+    expect(last().helperAccounts).toBe(false)
+    expect(last().helpers).toBe(false)
+  })
+
+  it('reads an accounts setting the server keeps', async () => {
+    const { setup, last } = start({ accounts: 'same' })
+    setup.handle({ type: 'agents.setup.watch' })
+    await settle()
+    expect(last().helperAccounts).toBe(false)
+  })
+
   it('leaves the sub-agents switch out where the server has none', async () => {
     const { setup, last } = start({ helpers: undefined })
     setup.handle({ type: 'agents.setup.watch' })
     await settle()
     expect(last().helpers).toBeUndefined()
+    expect(last().helperAccounts).toBeUndefined()
   })
 
   it("marks hidden models and each model's tiers in the agents' state", async () => {

@@ -86,6 +86,7 @@ export const stopRun = (agent: AgentId, forget = false) =>
   host.send({ type: 'agents.stopRun', agent, ...(forget ? { forget } : {}) })
 export const checkUpdates = () => host.send({ type: 'agents.checkUpdates' })
 export const allowHelpers = (on: boolean) => host.send({ type: 'agents.helpers', on })
+export const allowHelperAccounts = (on: boolean) => host.send({ type: 'agents.helperAccounts', on })
 export const hideModels = (keys: string[], hidden: boolean) =>
   host.send({ type: 'agents.hide', keys, hidden })
 
