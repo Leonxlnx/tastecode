@@ -601,6 +601,15 @@ describe('Grok native history', () => {
     expect(await source.read({ ...session!, locator: root })).toEqual([])
   })
 
+  it('resolves a chat TasteCode ran over ACP to its session', () => {
+    const source = createGrokHistorySource({ root: path.join(tmpdir(), 'no-such-grok') })
+    expect(source.resolveSessionId?.('acp-grok-01a2583e-880e-7881-b9ca-961d6dfa8ae2')).toBe(
+      '01a2583e-880e-7881-b9ca-961d6dfa8ae2',
+    )
+    expect(source.resolveSessionId?.('01a2583e-880e-7881')).toBe('01a2583e-880e-7881')
+    expect(source.resolveSessionId?.('acp-kimi-abc')).toBe('acp-kimi-abc')
+  })
+
   it('keeps references but not inline images on an imported tool result', async () => {
     const { source, directory, workspace } = await fixture()
     const shot = path.join(workspace, 'shot.png')
