@@ -46,6 +46,7 @@ import {
   useChats,
   useChatsKnown,
 } from './chat/store'
+import { useDiscard } from './chat/Discard'
 import { ChoiceMenu, type Choice } from './ChoiceMenu'
 import {
   ago,
@@ -430,6 +431,8 @@ export function ChatList({
   }
 
   const menuOf = chats.find((chat) => chat.id === menuChat)
+  // TasteCode's: a chat whose private checkout holds uncommitted work asks before it goes.
+  const discard = useDiscard(menu === 'chat' && menuOf?.real ? menuOf.id : null)
   const chatChoices: Choice[] = menuOf
     ? [
         ...(menuOf.id === selected
@@ -993,15 +996,17 @@ export function ChatList({
                   id: 'delete',
                   label: 'Delete chat…',
                   icon: <TrashIcon />,
-                  confirm: {
+                  confirm: discard.confirm ?? {
                     detail: `Its messages go from ${PRODUCT_NAME}. The files it changed stay as they are.`,
                     verb: 'Delete',
                   },
                   onSelect: () => {
                     const id = menuOf.id
-                    setMenu(null)
-                    deleteChat(id)
-                    onGone(id)
+                    discard.guard(() => {
+                      setMenu(null)
+                      deleteChat(id)
+                      onGone(id)
+                    })
                   },
                 },
               ]

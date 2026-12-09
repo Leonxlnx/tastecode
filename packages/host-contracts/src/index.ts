@@ -10,6 +10,8 @@ import type { PhoneClientMessage, PhoneHostMessage } from './phone-extra'
 import type { RepoClientMessage, RepoHostMessage } from './git-extra'
 import type { McpExtraClientMessage, McpExtraHostMessage } from './mcp-extra'
 import type { ChatHelper, HelpersClientMessage, HelpersHostMessage } from './helpers-extra'
+import type { PrClientMessage, PrHostMessage } from './pr-extra'
+import type { ChatWhere, WorkspaceClientMessage, WorkspaceHostMessage } from './workspace-extra'
 import type { ChatActivity, ShellClientMessage, ShellHostMessage } from './shell-extra'
 import type { FeedbackClientMessage, FeedbackHostMessage } from './feedback-extra'
 import type { UsageClientMessage, UsageHostMessage } from './usage-extra'
@@ -23,6 +25,8 @@ export * from './phone-extra'
 export * from './git-extra'
 export * from './mcp-extra'
 export * from './helpers-extra'
+export * from './pr-extra'
+export * from './workspace-extra'
 export * from './shell-extra'
 export * from './feedback-extra'
 export * from './usage-extra'
@@ -120,6 +124,8 @@ export type ClientMessage =
       edit?: string
       /** A new chat's kind, if it isn't one of the sidebar's. */
       kind?: ChatKind
+      /** Where a new chat works: its folder, or a private checkout of it. */
+      where?: ChatWhere
     }
   /** A new chat (`to`: its id, which the window names so it can show it at once) that
       starts as a copy of `chat` up to a point: just `before` one of your messages, or just
@@ -209,6 +215,8 @@ export type ClientMessage =
   | PhoneClientMessage
   | RepoClientMessage
   | McpExtraClientMessage
+  | WorkspaceClientMessage
+  | PrClientMessage
   | ShellClientMessage
   | HelpersClientMessage
   | UsageClientMessage
@@ -350,6 +358,8 @@ export type HostMessage =
   | PhoneHostMessage
   | RepoHostMessage
   | McpExtraHostMessage
+  | WorkspaceHostMessage
+  | PrHostMessage
   | ShellHostMessage
   | HelpersHostMessage
   | UsageHostMessage

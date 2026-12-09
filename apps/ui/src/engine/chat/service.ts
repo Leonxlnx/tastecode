@@ -20,6 +20,7 @@ import type {
   ChatPart,
   ChatSetup,
   ChatSummary,
+  ChatWhere,
 } from '@yolren/contracts'
 import { CREATIFY_PATH } from '@yolren/contracts'
 import { isIndeterminate, type ApprovalMode, type ResultOf, type ThreadSettings } from '../core/dev'
@@ -36,6 +37,7 @@ import type {
   SourceId,
 } from '../core/types'
 import { readImage } from './images'
+import { startOptions } from '../git/branches'
 import type { ShownPart } from './items'
 import { createLocal } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
@@ -136,7 +138,7 @@ export function createChatService(deps: {
   roster: RosterStore
   emit: Emit
   kept: Kept
-}): { handle(message: ChatClientMessage): void } {
+}): { handle(message: ChatClientMessage): void; threadOf(ui: string): string | undefined } {
   const { connection, projects, roster, emit } = deps
   const local = createLocal(deps.kept)
   const request = connection.request
@@ -149,6 +151,8 @@ export function createChatService(deps: {
   const fresh = new Map<string, { summary: ChatSummary; thread?: string }>()
   /** Chats asked for before the list was known. */
   const wanted = new Set<string>()
+  /** Where new chats start (a private checkout), by the window's id, until they're made. */
+  const where = new Map<string, ChatWhere>()
   let watching = false
   let listOwed = false
 
@@ -654,7 +658,9 @@ export function createChatService(deps: {
       workspacePath,
       approval: MODES[merged.mode] ?? 'ask',
       ...choice(merged, source),
+      ...startOptions(where.get(chat.ui)),
     })
+    where.delete(chat.ui)
     chat.thread = threadId
     threads.set(threadId, chat)
     local.alias(chat.ui, threadId)
@@ -802,6 +808,7 @@ export function createChatService(deps: {
         if (typeof message.cwd !== 'string') return
         const now = Date.now()
         chat = make(message.chat, undefined, message.cwd, setup)
+        if (message.where && message.cwd) where.set(message.chat, message.where)
         chat.mirror.patchInfo({ since: now, can: canOf(sourceOf(sourceFor(setup) ?? ''), false) })
         fresh.set(message.chat, {
           summary: {
@@ -1125,7 +1132,7 @@ export function createChatService(deps: {
     }
   }
 
-  return { handle }
+  return { handle, threadOf }
 }
 
 /**

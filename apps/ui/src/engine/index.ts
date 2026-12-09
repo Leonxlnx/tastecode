@@ -10,7 +10,13 @@
  * against the classic client's in-memory demo server instead: no server, no agent, for trying
  * the engine itself.
  */
-import type { ClientMessage, RepoClientMessage, ShellClientMessage } from '@yolren/contracts'
+import type {
+  ClientMessage,
+  PrClientMessage,
+  RepoClientMessage,
+  ShellClientMessage,
+  WorkspaceClientMessage,
+} from '@yolren/contracts'
 import { createAgentsService } from './agents/service'
 import { createChatService } from './chat/service'
 import { createConnection } from './core/connection'
@@ -25,6 +31,8 @@ import {
 import { createEmitter } from './core/emitter'
 import { lazyTransport } from './core/lazy-transport'
 import { createProjectsStore } from './core/projects'
+import { createWorkspaceService } from './git/branches'
+import { createPrService } from './prs/service'
 import { createRosterStore } from './core/roster'
 import { createPhoneService, type PhoneClientMessage } from './phone/service'
 import { createRepoService } from './git/write'
@@ -41,8 +49,8 @@ import { createHelpersService } from './helpers/service'
 
 export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`, `phone.`,
-      `repo.` (commit, push, open a pull request), `agentMcp.`, `agentSkills.`, `shell.`,
-      `usage.`, `feedback.`, `resources.` or `voice.`. */
+      `repo.` (commit, push, open a pull request), `agentMcp.`, `agentSkills.`, `branch.`,
+      `checkout.`, `pr.`, `shell.`, `usage.`, `feedback.`, `resources.` or `voice.`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -83,6 +91,9 @@ const isMcp = (message: ClientMessage): message is McpClientMessage =>
   message.type.startsWith('agentMcp.')
 const isSkills = (message: ClientMessage): message is SkillsClientMessage =>
   message.type.startsWith('agentSkills.')
+const isWorkspace = (message: ClientMessage): message is WorkspaceClientMessage =>
+  message.type.startsWith('branch.') || message.type.startsWith('checkout.')
+const isPr = (message: ClientMessage): message is PrClientMessage => message.type.startsWith('pr.')
 const isShell = (message: ClientMessage): message is ShellClientMessage =>
   message.type.startsWith('shell.')
 const isUsage = (message: ClientMessage): message is UsageClientMessage =>
@@ -154,6 +165,8 @@ export function startEngine(
     emit,
     ...(isDesktop ? { pickFolder: pickSkillFolder } : {}),
   })
+  const workspace = createWorkspaceService({ connection, emit, threadOf: chat.threadOf })
+  const prs = createPrService({ connection, emit })
   const shell = createShellService({ connection, emit })
   // A chat's helpers: read from what the chat half tells the window, and their own messages.
   const helpers = createHelpersService({ connection, projects, roster, emit, kept })
@@ -188,7 +201,9 @@ export function startEngine(
       isUsage(message) ||
       isFeedback(message) ||
       isResources(message) ||
-      isVoice(message),
+      isVoice(message) ||
+      isWorkspace(message) ||
+      isPr(message),
     send(message) {
       if (helpers.handles(message)) helpers.handle(message)
       else if (isChat(message)) chat.handle(message)
@@ -202,6 +217,8 @@ export function startEngine(
       else if (isFeedback(message)) feedback.handle(message)
       else if (isResources(message)) resources.handle(message)
       else if (isVoice(message)) voice.handle(message)
+      else if (isWorkspace(message)) workspace.handle(message)
+      else if (isPr(message)) prs.handle(message)
     },
     on,
   }
