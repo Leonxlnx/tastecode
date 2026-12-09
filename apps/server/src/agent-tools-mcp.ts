@@ -140,8 +140,8 @@ const TOOLS = [
   {
     name: 'usage_limits',
     description: [
-      "Read the plan limits TasteCode holds for your provider's accounts and for the providers sub-agents can use: which account this chat runs on, each limit window's share used and when it resets, how old each reading is, and the account TasteCode would start new work on.",
-      'It answers from readings TasteCode already has and asks no provider, so a reading can be minutes or hours old. Use it to pace long work or to choose a provider for sub-agents.',
+      `Read the plan limits ${PRODUCT_NAME} holds for your provider's accounts and for the providers sub-agents can use: which account this chat runs on, each limit window's share used and when it resets, how old each reading is, and the account ${PRODUCT_NAME} would start new work on.`,
+      `It answers from readings ${PRODUCT_NAME} already has and asks no provider, so a reading can be minutes or hours old. Use it to pace long work or to choose a provider for sub-agents.`,
     ].join(' '),
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
@@ -466,8 +466,7 @@ export class AgentToolsEndpoint {
           protocolVersion: protocolVersion ?? PROTOCOL_VERSIONS[0],
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: 'tastecode-agents', version: '1.0.0' },
-          instructions:
-            'Start sub-agents on other providers or models, wait for their results, or stop them; read the plan limits TasteCode holds.',
+          instructions: `Start sub-agents on other providers or models, wait for their results, or stop them; read the plan limits ${PRODUCT_NAME} holds.`,
         })
       }
       case 'ping':

@@ -6,6 +6,7 @@ import type {
   ProviderLimitSource,
   ResultOf,
 } from '@harness/contracts'
+import { PRODUCT_NAME } from '@harness/contracts'
 import {
   accountRoom,
   agentAccountRoom,
@@ -88,8 +89,7 @@ export type UsageLimitsAnswer = {
   note: string
 }
 
-const NOTE =
-  'From readings TasteCode already holds; no provider was asked. A reading does not count work done after its "read" time. TasteCode chooses the account each sub-agent runs as.'
+const NOTE = `From readings ${PRODUCT_NAME} already holds; no provider was asked. A reading does not count work done after its "read" time. ${PRODUCT_NAME} chooses the account each sub-agent runs as.`
 
 /** Why a provider holds no windows although its read succeeded or ended. */
 const UNAVAILABLE_ROOM = {

@@ -12,6 +12,7 @@
  */
 import { useEffect, useRef, type RefObject } from 'react'
 import type { Device, DevicesState } from '@yolren/contracts'
+import { PRODUCT_NAME } from '../product'
 import { PowerIcon, RefreshIcon, RunningIcon, SimulatorIcon } from '../icons'
 import type { PaneProps } from '../RightPanel'
 import {
@@ -91,7 +92,7 @@ function Body({
     return (
       <Empty
         title="No simulators here"
-        detail="This TasteCode server can’t run simulators or emulators."
+        detail={`This ${PRODUCT_NAME} server can’t run simulators or emulators.`}
       />
     )
   if (!devices.on)

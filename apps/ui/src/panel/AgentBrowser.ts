@@ -25,6 +25,7 @@ import type {
 } from '@yolren/contracts'
 import { useCurrentChat } from '../chat/store'
 import { host } from '../host'
+import { PRODUCT_NAME } from '../product'
 
 // Holds the window's state: a hot update would start it over and lose the agent's command.
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
@@ -100,8 +101,8 @@ const SENSITIVE_FIELD_CHECK = `(element) => {
 }`
 
 const REFUSED_FIELD = {
-  password: 'TasteCode does not let an agent type into password or sign-in code fields.',
-  payment: 'TasteCode does not let an agent type into payment fields.',
+  password: `${PRODUCT_NAME} does not let an agent type into password or sign-in code fields.`,
+  payment: `${PRODUCT_NAME} does not let an agent type into payment fields.`,
   missing: 'No element matches that selector.',
 } as const
 

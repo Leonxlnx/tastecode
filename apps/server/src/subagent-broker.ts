@@ -291,8 +291,7 @@ export class SubagentBroker implements AgentToolsBroker {
       own_provider: parent.provider,
       ...(accounts
         ? {
-            accounts:
-              'TasteCode chooses the account each sub-agent runs as; start_agent takes none. It refuses a start when no account of that provider has room.',
+            accounts: `${PRODUCT_NAME} chooses the account each sub-agent runs as; start_agent takes none. It refuses a start when no account of that provider has room.`,
           }
         : {}),
       other_providers: this.#host.otherProvidersAllowed()
@@ -307,7 +306,8 @@ export class SubagentBroker implements AgentToolsBroker {
   }
 
   async usageLimits(caller: AgentToolsCaller): Promise<unknown> {
-    if (!this.#host.usageLimits) throw new AgentToolError('TasteCode holds no plan limits here.')
+    if (!this.#host.usageLimits)
+      throw new AgentToolError(`${PRODUCT_NAME} holds no plan limits here.`)
     return this.#host.usageLimits(caller.threadId)
   }
 
