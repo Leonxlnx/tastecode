@@ -50,6 +50,13 @@ export type ShellBridge = {
   reportChatAttention?: (report: ChatAttentionReport) => void
   /** A chat's notification was pressed. */
   onOpenChat?: (listener: (chatId: string) => void) => Off
+  /** The window's theme (features/theme/theme.ts): the shell sets the native theme and the
+      window's colour behind the page, now and at the next launch. */
+  setUiTheme?: (report: {
+    preference: 'light' | 'dark' | 'system'
+    theme: 'light' | 'dark'
+    background: string
+  }) => Promise<void>
 }
 
 /** The bridge, if this page runs in the desktop app. */
