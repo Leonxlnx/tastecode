@@ -3090,6 +3090,29 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Subagents on other accounts
+                <span
+                  class="ui ui-na"
+                  title="Server only: the Helpers row does not name the account yet and Settings has no switch for it."
+                  >server or adapter</span
+                >
+                <span class="d"
+                  >a subagent TasteCode starts runs on the chat's own account while it has room and
+                  moves to another account of the same agent when the chat's is near a limit or
+                  several subagents run at once; never on a full, nearly full or signed-out account,
+                  and one that needs a project MCP sign-in stays on the chat's account; no account
+                  with room refuses the start at once and says when one has room again; one that
+                  fails on its account before it changed a file starts again once on another;
+                  list_agent_models tells the agent each account's room; subagents.updateSettings
+                  accounts same keeps them on the chat's account; an engine's own subagents stay
+                  where the engine runs them</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Agents tab lists the chat's subagents
                 <span
                   class="ui ui-gap"
