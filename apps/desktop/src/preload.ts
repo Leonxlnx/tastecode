@@ -15,6 +15,7 @@ import {
   isOwnServerToken,
 } from './preload-validation.js'
 import type { WindowChrome } from './window-theme.js'
+import type { UiThemeReport } from './luneri-theme.js'
 import type { WindowMaterialSupport } from './window-material.js'
 
 type PickedAttachment = {
@@ -92,6 +93,9 @@ const api = {
     ipcRenderer.invoke('harness:setTheme', preference),
   setWindowChrome: (chrome: WindowChrome): Promise<void> =>
     ipcRenderer.invoke('harness:setWindowChrome', chrome),
+  /** The interface's theme, after every change: native theme and window colour follow it. */
+  setUiTheme: (report: UiThemeReport): Promise<void> =>
+    ipcRenderer.invoke('harness:setUiTheme', report),
   getWindowMaterialSupport: (): Promise<WindowMaterialSupport> =>
     ipcRenderer.invoke('harness:getWindowMaterialSupport'),
   prepareHaptics: (): void => ipcRenderer.send('harness:hapticsPrepare'),

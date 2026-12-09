@@ -130,13 +130,21 @@ import {
 } from './luneri-ipc.js'
 import { luneriRouteFor, LUNERI_ZOOM_KEYS, unroutedLuneriActions } from './luneri-menu.js'
 import {
-  LUNERI_BACKGROUND,
   LUNERI_MIN_SIZE,
   luneriInitialState,
   luneriTitleBarOptions,
   SIDE_CHAT_MIN_SIZE,
   sideChatBounds,
 } from './luneri-window.js'
+import {
+  loadUiTheme,
+  parseUiThemeReport,
+  saveUiTheme,
+  uiThemeSource,
+  uiWindowBackground,
+  withReport,
+  type KeptUiTheme,
+} from './luneri-theme.js'
 
 applyDesktopPath()
 
@@ -171,6 +179,9 @@ const productDataPath = process.env['HARNESS_DESKTOP_DATA_DIR']
   : path.join(app.getPath('appData'), 'TasteCode')
 const mainWindowStatePath = path.join(productDataPath, 'window-state.json')
 const windowChromePath = path.join(productDataPath, 'window-chrome.json')
+/** The interface's theme as its page last reported it (luneri-theme.ts); none: light. */
+const uiThemePath = path.join(productDataPath, 'ui-theme.json')
+let uiTheme: KeptUiTheme | undefined = loadUiTheme(uiThemePath)
 /** What window-chrome.json holds, so an unchanged report does not rewrite it. */
 let savedWindowChrome: string | undefined
 /** The colour each window was last given, so an unchanged report repaints nothing. */
@@ -690,7 +701,7 @@ function createWindow(): void {
     ...(restoredWindowState.fullScreen && !offscreen ? { fullscreen: true } : {}),
     minWidth: LUNERI_MIN_SIZE.width,
     minHeight: LUNERI_MIN_SIZE.height,
-    backgroundColor: LUNERI_BACKGROUND,
+    backgroundColor: luneriBackground(),
     ...luneriTitleBarOptions(process.platform),
     show: false,
     webPreferences: luneriWebPreferences(),
@@ -881,7 +892,15 @@ function configureLuneriWindow(window: BrowserWindow): void {
   contents.on('will-redirect', restrict)
   window.on('page-title-updated', (event) => event.preventDefault())
   reportLuneriFrame(window)
-  nativeTheme.themeSource = 'light'
+  nativeTheme.themeSource = uiThemeSource(uiTheme)
+}
+
+/** The colour a window of the interface opens in, behind the page until it paints: its
+    theme's frame colour (light's when nothing was chosen). Puts the native theme in place
+    first, so a window that follows the system reads the system's. */
+function luneriBackground(): string {
+  nativeTheme.themeSource = uiThemeSource(uiTheme)
+  return uiWindowBackground(uiTheme, nativeTheme.shouldUseDarkColors)
 }
 
 function isHttpsUrl(value: string): boolean {
@@ -914,7 +933,7 @@ function openSideChatWindow(from: BrowserWindow | null): void {
     icon: productIconPath,
     show: false,
     fullscreenable: false,
-    backgroundColor: LUNERI_BACKGROUND,
+    backgroundColor: luneriBackground(),
     ...luneriTitleBarOptions(process.platform, 14),
     webPreferences: luneriWebPreferences(),
   })
@@ -1320,6 +1339,25 @@ ipcMain.on('harness:workingAgents', (event, value: unknown) => {
   if (!isOwnRenderer(event.sender) || event.sender !== mainWindow?.webContents) return
   const count = parseRunningAgents(value)
   if (count !== undefined) keepAwake.update(count)
+})
+
+// The interface's page after every theme change (and at every start): the native theme, the
+// colour behind the page in each of its windows, and the same at the next launch.
+ipcMain.handle('harness:setUiTheme', (event, value: unknown) => {
+  requireOwnRenderer(event.sender)
+  const report = parseUiThemeReport(value)
+  nativeTheme.themeSource = report.preference
+  for (const window of [mainWindow, sideChatWindow]) {
+    if (window && !window.isDestroyed()) window.setBackgroundColor(report.background)
+  }
+  const next = withReport(uiTheme, report)
+  if (JSON.stringify(next) === JSON.stringify(uiTheme)) return
+  uiTheme = next
+  try {
+    saveUiTheme(uiThemePath, next)
+  } catch {
+    // Only the next launch's first frames depend on it.
+  }
 })
 
 ipcMain.handle('harness:setTheme', (event, preference: unknown) => {
