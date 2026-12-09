@@ -321,6 +321,12 @@ said so (it is one more edited file).
   the module assumed changed nothing visible, and a kept level the shell had overridden
   jumped two steps.
 
+- `panel/Files.tsx` and `styles/panel.css` (QA round 4, Go to file hint; neither counted
+  above): the Go to file button gets the class `f-files-goto`, and panel.css hides its hint
+  while the button is pressed (`.f-files-goto.yl-tool[aria-pressed='true'] > .nd-tip`), as
+  `.yl-sim__tool[data-lit] > .nd-tip` already does for the simulator's tools. Why: with the
+  pointer still on the button, its hint "Go to file Ctrl+P" was drawn over the open sheet.
+
 ### `apps/ui/src`: gaps closed after the upgrade check of 2026-12-09
 
 Files already counted above; each entry names what a 0.5.1 user lost.
