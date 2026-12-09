@@ -54,6 +54,7 @@ function zoomTo(level: number) {
 
 /** One step in (1) or out (-1). */
 export function zoomBy(dir: 1 | -1) {
+  state = { ...state, level: bridge()?.get() ?? state.level }
   const at = STEPS.findIndex((step) => step >= state.level - 0.001)
   const next = STEPS[Math.min(STEPS.length - 1, Math.max(0, (at < 0 ? 5 : at) + dir))]!
   zoomTo(next)
