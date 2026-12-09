@@ -6753,3 +6753,32 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
     translate: 0 28px;
   }
 }
+
+.yl-usage__use {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 10px;
+  color: var(--nd-text-3);
+  font: 500 12px / 16px var(--font-ui);
+}
+
+button.yl-usage__use {
+  justify-content: center;
+  width: 100%;
+  height: 28px;
+  border: 0;
+  background: #f3f4f6;
+  color: var(--nd-text);
+  cursor: pointer;
+}
+
+.yl-dd__inuse {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--nd-text);
+  vertical-align: middle;
+}

@@ -53,7 +53,7 @@ import { useComposerExtras } from './features/composer'
 import { keepGoal, StatusBand } from './OverCards'
 import { matching, SlashMenu } from './SlashMenu'
 import { commandsFor, midCommands, ownCommand, type CommandContext } from './chat/commands'
-import { useAgents } from './agents'
+import { logoFor, nameOf, tightest, useAgents } from './agents'
 import {
   loadChoices,
   outgoing,
@@ -80,7 +80,15 @@ import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
 import { useKeptDraft } from './features/drafts/kept'
 import { host } from './host'
-import { BranchIcon, NoFolderIcon, PlusIcon, QuestionIcon, SendIcon, StopIcon } from './icons'
+import {
+  BranchIcon,
+  LaptopIcon,
+  NoFolderIcon,
+  PlusIcon,
+  QuestionIcon,
+  SendIcon,
+  StopIcon,
+} from './icons'
 import {
   attachmentOf,
   caretAt,
@@ -140,7 +148,7 @@ import {
 import { openFeedback } from './features/feedback/feedback'
 
 /** The tray's menus. */
-type TrayMenu = 'project' | 'branch' | 'workspace' | 'permission'
+type TrayMenu = 'project' | 'branch' | 'workspace' | 'permission' | 'account'
 
 const QUESTIONS = 'questions'
 
@@ -198,6 +206,7 @@ export function Composer({
   const projectChip = useRef<HTMLButtonElement>(null)
   const branchChip = useRef<HTMLButtonElement>(null)
   const workspaceChip = useRef<HTMLButtonElement>(null)
+  const accountChip = useRef<HTMLButtonElement>(null)
   const here = projectOf(where)
   const branches = [...here.branches, ...(made[project] ?? [])]
   // TasteCode's (features/git): the folder's git as it is now, read again as the branch menu
@@ -236,6 +245,21 @@ export function Composer({
   const model = chosenModel ?? starting
   const inUse = chat ? ownModel(model) : modelById(model)
   const runner = agents.find((one) => one.id === inUse.provider.id)
+  // The signed-in accounts of the agent in use, where it takes several: a chat names the one
+  // it runs on, a new one the account in use or the one picked here.
+  const accounts =
+    runner && runner.can?.accounts !== false ? runner.accounts.filter((one) => one.signedIn) : []
+  const [ownAccount, setOwnAccount] = useState('')
+  const account = chat
+    ? (info?.account ?? '')
+    : accounts.some((one) => one.id === ownAccount)
+      ? ownAccount
+      : ''
+  const onAccount = accounts.find((one) => one.id === (account || runner?.active))
+  const accountName = (id: string) => {
+    const one = accounts.find((each) => each.id === id)
+    return one && runner ? nameOf(runner, one).replace(/@.*$/, '') : 'Account'
+  }
   // The modes the model's agent can run (all of them where it doesn't say), and the level
   // of effort as the model names it (its own default for one it doesn't have).
   const modes = PERMISSIONS.filter((one) => !runner?.modes || runner.modes.includes(one.id))
@@ -597,6 +621,7 @@ export function Composer({
           mode: mode.id,
           ...(questions ? {} : { questions: false }),
           ...tierFor(inUse.id),
+          ...(account ? { account } : {}),
         },
         chat ? undefined : folder,
         undefined,
@@ -1005,25 +1030,47 @@ export function Composer({
             </button>
           </span>
         </div>
-        <button
-          ref={workspaceChip}
-          type="button"
-          className="yl-chat__chip"
-          aria-label={`Runs: ${space.label}`}
-          aria-haspopup="dialog"
-          aria-expanded={tray?.which === 'workspace' || undefined}
-          disabled={!!chat}
-          onClick={openTray('workspace')}
-        >
-          <span
-            key={space.id}
-            className="yl-chat__chip-icon"
-            data-fresh={workspaceMoved || undefined}
+        <div className="yl-chat__group">
+          {accounts.length > 1 && (
+            <button
+              ref={accountChip}
+              type="button"
+              className="yl-chat__chip yl-chat__chip--account"
+              aria-label={`Account: ${onAccount ? accountName(onAccount.id) : 'in use'}`}
+              aria-haspopup="dialog"
+              aria-expanded={tray?.which === 'account' || undefined}
+              onClick={openTray('account')}
+            >
+              <span
+                className="yl-logo"
+                style={{
+                  maskImage: `url("${logoFor(runner)}")`,
+                  WebkitMaskImage: `url("${logoFor(runner)}")`,
+                }}
+              />
+              <SwapText text={account ? accountName(account) : 'Account in use'} />
+            </button>
+          )}
+          <button
+            ref={workspaceChip}
+            type="button"
+            className="yl-chat__chip"
+            aria-label={`Runs: ${space.label}`}
+            aria-haspopup="dialog"
+            aria-expanded={tray?.which === 'workspace' || undefined}
+            disabled={!!chat}
+            onClick={openTray('workspace')}
           >
-            <space.icon />
-          </span>
-          <SwapText text={space.label} />
-        </button>
+            <span
+              key={space.id}
+              className="yl-chat__chip-icon"
+              data-fresh={workspaceMoved || undefined}
+            >
+              <space.icon />
+            </span>
+            <SwapText text={space.label} />
+          </button>
+        </div>
       </div>
       <ChoiceMenu
         open={tray?.which === 'project'}
@@ -1087,6 +1134,54 @@ export function Composer({
           setBranch(name)
         }}
         onClose={(returnFocus) => closeTray(branchChip, returnFocus)}
+      />
+      <ChoiceMenu
+        open={tray?.which === 'account'}
+        fromKeys={tray?.fromKeys ?? false}
+        anchor={accountChip}
+        label={chat ? 'Account for this chat' : 'Account for the new chat'}
+        width={272}
+        twoLine
+        choices={[
+          ...(chat
+            ? []
+            : [
+                {
+                  id: '',
+                  icon: <LaptopIcon />,
+                  label: 'Account in use',
+                  detail: runner?.active
+                    ? `Follows Settings: ${accountName(runner.active)}`
+                    : 'Follows Settings',
+                },
+              ]),
+          ...accounts.map((one) => {
+            const peak = tightest(one)?.percent
+            return {
+              id: one.id,
+              icon: (
+                <span
+                  className="yl-logo"
+                  style={{
+                    maskImage: `url("${logoFor(runner)}")`,
+                    WebkitMaskImage: `url("${logoFor(runner)}")`,
+                  }}
+                />
+              ),
+              label: accountName(one.id),
+              detail:
+                [one.plan, peak !== undefined ? `${peak}% used` : ''].filter(Boolean).join(' · ') ||
+                'Signed in',
+            }
+          }),
+        ]}
+        value={account}
+        onPick={(id) => {
+          if (id === account) return
+          if (!chat) return setOwnAccount(id)
+          setChatSetup(chat.id, { account: id })
+        }}
+        onClose={(returnFocus) => closeTray(accountChip, returnFocus)}
       />
       <ChoiceMenu
         open={tray?.which === 'workspace'}

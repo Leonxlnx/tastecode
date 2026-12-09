@@ -347,6 +347,9 @@ export type ChatSetup = {
   questions?: boolean
   /** The tier the model is served on (one of its `AgentModel.tiers`); none: its own. */
   tier?: string
+  /** The account of its agent a new chat starts on, or a chat moves to (an id in
+      `agents.state`). None: the agent's account in use. */
+  account?: string
 }
 
 export type ChatPart =

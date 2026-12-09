@@ -30,12 +30,12 @@ import {
   type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { logoFor, nameOf, resets, tightest, useAgents, useNow } from './agents'
+import { chooseAccount, logoFor, nameOf, resets, tightest, useAgents, useNow } from './agents'
 import avatar from './assets/logo.png'
 import { openLink } from './chat/store'
 import { HELP_LINKS, helpLinkOf } from './help'
 import { HelpIcon, KeyboardIcon, PlusIcon, SettingsIcon } from './icons'
-import { ChevronIcon } from './pages/NavIcons'
+import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { Tip } from './Tip'
 import { light } from './menu'
 import { profilePick, profileRows } from './features/entries'
@@ -309,6 +309,10 @@ export function ProfileMenu({
                 </span>
                 <span className="yl-dd__label">
                   {name}
+                  {account.id === agent.active &&
+                    usage.filter((one) => one.agent === agent).length > 1 && (
+                      <span className="yl-dd__inuse" aria-label="In use" />
+                    )}
                   {account.plan && <span className="yl-dd__plan">{account.plan}</span>}
                 </span>
                 {peak !== undefined && (
@@ -350,6 +354,20 @@ export function ProfileMenu({
                     <div className="yl-limit__resets">
                       {account.metered ? 'Billed by use: no plan limits.' : 'Limits not read yet.'}
                     </div>
+                  )}
+                  {account.id === agent.active ? (
+                    <span className="yl-usage__use" data-on="">
+                      <CheckIcon size={12} />
+                      In use for new chats
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="yl-usage__use yl-np__btn"
+                      onClick={() => chooseAccount(agent.id, account.id)}
+                    >
+                      Use this account
+                    </button>
                   )}
                 </div>,
               ),
