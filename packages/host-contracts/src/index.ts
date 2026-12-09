@@ -8,6 +8,7 @@ import type { ChatCan } from './chat-extra'
 import type { ImageClientMessage, ImageHostMessage } from './image-extra'
 import type { PhoneClientMessage, PhoneHostMessage } from './phone-extra'
 import type { RepoClientMessage, RepoHostMessage } from './git-extra'
+import type { McpExtraClientMessage, McpExtraHostMessage } from './mcp-extra'
 import type { ChatActivity, ShellClientMessage, ShellHostMessage } from './shell-extra'
 
 export * from './agents-extra'
@@ -16,6 +17,7 @@ export * from './chat-extra'
 export * from './image-extra'
 export * from './phone-extra'
 export * from './git-extra'
+export * from './mcp-extra'
 export * from './shell-extra'
 
 /** Window → host. */
@@ -198,6 +200,7 @@ export type ClientMessage =
   | ImageClientMessage
   | PhoneClientMessage
   | RepoClientMessage
+  | McpExtraClientMessage
   | ShellClientMessage
 
 /** Host → window. */
@@ -334,6 +337,7 @@ export type HostMessage =
   | ImageHostMessage
   | PhoneHostMessage
   | RepoHostMessage
+  | McpExtraHostMessage
   | ShellHostMessage
 
 /** The coding agents Yolren connects: each is a command-line tool with its own sign-in. On

@@ -28,12 +28,16 @@ import { createProjectsStore } from './core/projects'
 import { createRosterStore } from './core/roster'
 import { createPhoneService, type PhoneClientMessage } from './phone/service'
 import { createRepoService } from './git/write'
+import { pickSkillFolder } from './core/dev-mcp'
+import { createMcpService, type McpClientMessage } from './mcp/service'
 import { createShellService } from './shell/service'
+import { createSkillsService, type SkillsClientMessage } from './skills/service'
 import type { AgentsClientMessage, ChatClientMessage, Emit, Kept, RosterStore } from './core/types'
 
 export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`,
-      `shell.`, `phone.` or `repo.` (commit, push, open a pull request). */
+      `shell.`, `phone.`, `repo.` (commit, push, open a pull request), `agentMcp.` or
+      `agentSkills.`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -70,6 +74,10 @@ const isPhone = (message: ClientMessage): message is PhoneClientMessage =>
   message.type.startsWith('phone.')
 const isRepo = (message: ClientMessage): message is RepoClientMessage =>
   message.type.startsWith('repo.')
+const isMcp = (message: ClientMessage): message is McpClientMessage =>
+  message.type.startsWith('agentMcp.')
+const isSkills = (message: ClientMessage): message is SkillsClientMessage =>
+  message.type.startsWith('agentSkills.')
 const isShell = (message: ClientMessage): message is ShellClientMessage =>
   message.type.startsWith('shell.')
 
@@ -126,6 +134,13 @@ export function startEngine(
   const agents = createAgentsService({ connection, roster, emit })
   const phone = createPhoneService({ connection, emit })
   const repo = createRepoService({ connection, projects, kept, emit })
+  const mcp = createMcpService({ connection, roster, emit })
+  const skills = createSkillsService({
+    connection,
+    roster,
+    emit,
+    ...(isDesktop ? { pickFolder: pickSkillFolder } : {}),
+  })
   const shell = createShellService({ connection, emit })
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
@@ -147,13 +162,17 @@ export function startEngine(
       isAgents(message) ||
       isShell(message) ||
       isPhone(message) ||
-      isRepo(message),
+      isRepo(message) ||
+      isMcp(message) ||
+      isSkills(message),
     send(message) {
       if (isChat(message)) chat.handle(message)
       else if (isAgents(message)) agents.handle(message)
       else if (isShell(message)) shell.handle(message)
       else if (isPhone(message)) phone.handle(message)
       else if (isRepo(message)) repo.handle(message)
+      else if (isMcp(message)) mcp.handle(message)
+      else if (isSkills(message)) skills.handle(message)
     },
     on,
   }

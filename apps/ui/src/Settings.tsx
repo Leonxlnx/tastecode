@@ -91,6 +91,8 @@ import { joinPath, shortPath } from './paths'
 import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
 import { Phone, PhoneNavIcon } from './settings/Phone'
+import { McpServers } from './settings/McpServers'
+import { SkillList } from './settings/SkillList'
 import { SHOW_IN, TRASH } from './system'
 import { Tip } from './Tip'
 import { About } from './settings/About'
@@ -441,7 +443,7 @@ function Agents() {
 /* ---------- Pieces shared by Connections and Skills ---------- */
 
 /** A segmented choice: a grey well, the one picked on a white pill that glides there. */
-function Segments<T extends string>({
+export function Segments<T extends string>({
   value,
   options,
   onChange,
@@ -488,7 +490,7 @@ function Segments<T extends string>({
 }
 
 /** A form's field: its label over it, on the soft grey. */
-function Field({
+export function Field({
   label,
   value,
   placeholder,
@@ -832,6 +834,7 @@ function Connections() {
           </div>
         </div>
       </div>
+      <McpServers cwd={cwd} project={name} />
     </>
   )
 }
@@ -1048,6 +1051,7 @@ function Skills() {
           </div>
         </div>
       </div>
+      <SkillList cwd={cwd} project={name} />
     </>
   )
 }
