@@ -76,7 +76,12 @@ import {
   type NativeMenuShortcuts,
 } from './menu-contract.js'
 import { NativeMenuDispatch } from './native-menu-dispatch.js'
-import { devServerUrl, isRendererFileUrl, rendererFileUrl } from './own-renderer.js'
+import {
+  devServerUrl,
+  isOwnRendererReload,
+  isRendererFileUrl,
+  rendererFileUrl,
+} from './own-renderer.js'
 import { configurePreviewNavigation } from './preview-navigation.js'
 import { savePastedFile } from './pasted-file.js'
 import {
@@ -874,6 +879,8 @@ function configureLuneriWindow(window: BrowserWindow): void {
   })
   const restrict = (event: ElectronEvent, url: string) => {
     if (devServer !== undefined && sameOrigin(url, devServer)) return
+    // The recovery screen's Reload (location.reload()) is a navigation the page starts.
+    if (isOwnRendererReload(url, contents.getURL(), rendererIndexPath())) return
     event.preventDefault()
     openHttps(url)
   }
