@@ -618,6 +618,10 @@ export function createChatService(deps: {
 
   /* ---------- Sending ---------- */
 
+  /** The longest picture of a message of yours kept to show it (a 560px thumbnail, which
+      opens bigger on hover and full size on a click), as the designer's host keeps it. */
+  const THUMB_MAX = 400_000
+
   const shownParts = (parts: ChatPart[]): ShownPart[] =>
     // Creatify's marker is no file: the message doesn't show it (nor does its history).
     parts
@@ -628,7 +632,8 @@ export function createChatService(deps: {
           : 'image' in part
             ? {
                 image: part.image.name,
-                ...(part.image.thumb?.startsWith('data:image/') && part.image.thumb.length < 60_000
+                ...(part.image.thumb?.startsWith('data:image/') &&
+                part.image.thumb.length < THUMB_MAX
                   ? { thumb: part.image.thumb }
                   : {}),
               }

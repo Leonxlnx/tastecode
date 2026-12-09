@@ -6567,3 +6567,72 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 .yl-cm__num + .yl-mp__check {
   margin-left: 6px;
 }
+
+.yl-inline[data-peek],
+.yl-msg__chip[data-peek] {
+  cursor: zoom-in;
+}
+
+.yl-dd.yl-peek {
+  z-index: 70;
+  padding: 4px;
+  pointer-events: none;
+}
+
+.yl-peek img {
+  display: block;
+  max-width: 280px;
+  max-height: 220px;
+  min-width: 48px;
+  min-height: 48px;
+  object-fit: contain;
+  border-radius: calc(var(--yl-r-panel) - 4px);
+  corner-shape: squircle;
+  background: #fff;
+}
+
+.yl-view {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 48px;
+  background: rgb(18 18 22 / 56%);
+  cursor: zoom-out;
+  animation: yl-scrim-in 220ms var(--nd-glide);
+  -webkit-app-region: no-drag;
+}
+
+.yl-view img {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 16px;
+  corner-shape: squircle;
+  background: #fff;
+  box-shadow: 0 24px 64px -16px rgb(0 0 0 / 40%);
+  animation: yl-view-in 280ms var(--nd-glide);
+}
+
+.yl-view[data-closing] {
+  pointer-events: none;
+  animation: yl-scrim-out 160ms ease-out both;
+}
+
+.yl-view[data-closing] img {
+  animation: yl-view-out 160ms ease-out both;
+}
+
+@keyframes yl-view-in {
+  from {
+    opacity: 0;
+    scale: 0.96;
+  }
+}
+
+@keyframes yl-view-out {
+  to {
+    opacity: 0;
+    scale: 0.98;
+  }
+}

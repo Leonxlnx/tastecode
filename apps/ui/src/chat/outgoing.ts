@@ -4,7 +4,7 @@ import type { Attachment, Part } from '../message'
 import { agentOf, canRun, carryEffort, defaultModel, modelById, modelKey } from '../models'
 
 /** The longest side of a kept preview, in pixels. */
-const THUMB = 96
+const THUMB = 560
 /** The most of a pathless file that's sent as text. */
 const TEXT_MAX = 200_000
 
@@ -28,7 +28,7 @@ async function thumbOf(file: File): Promise<string | undefined> {
     context.fillRect(0, 0, canvas.width, canvas.height)
     context.drawImage(picture, 0, 0, canvas.width, canvas.height)
     picture.close()
-    return canvas.toDataURL('image/jpeg', 0.72)
+    return canvas.toDataURL('image/jpeg', 0.8)
   } catch {
     return undefined
   }
