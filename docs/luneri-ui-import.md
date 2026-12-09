@@ -259,7 +259,8 @@ Each entry names the step of the base work that made the edit:
 
 ### `apps/ui/src`: fixes after the QA run of 2026-12-09
 
-Files already counted above; each entry names the bug of the QA report it fixes.
+Each entry names the bug of the QA report it fixes. A file not counted in the table above is
+said so (it is one more edited file).
 
 - `Composer.tsx` (bug 2, composer defaults): one `useEffect` after the block that takes up a
   chat's setup: a new chat's box takes up `onChoicesSeeded` (`features/defaults/choices.ts`,
@@ -282,6 +283,11 @@ Files already counted above; each entry names the bug of the QA report it fixes.
 - `main.tsx` (bug 3, classic settings): second import `./features/upgrade/classic-settings`
   (ours). Why: it takes over, once and read only, the classic interface's settings that mean
   the same here (code wrap, notification level), before any module reads its own.
+
+- `styles/chat.css` (bug 22, not counted above): `.yl-tl__title` shrinks (`flex: 0 1 auto`,
+  `min-width: 0`) with an ellipsis instead of `flex: none`, and `.yl-tl__detail` gets
+  `flex-shrink: 100` so it gives way first. Why: in a narrow chat column the whole title ran
+  under the row's "Failed" note.
 
 ### Removed here (13)
 
