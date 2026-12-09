@@ -133,6 +133,8 @@ export class ChatMirror {
   private resetOwed = false
   /** Replaying a log: nothing is queued for the window. */
   private quiet = false
+  /** While a log is replayed, the place in it read before (what's at or before it is in). */
+  private replayFrom: number | undefined | null = null
   private turn: Turn | undefined
   private readonly asks = new Map<string, Ask>()
   private readonly askRows = new Map<string, string>()
@@ -164,12 +166,17 @@ export class ChatMirror {
   /** Takes in a chat's log. Nothing is queued: the window gets the result whole. */
   replay(entries: readonly Entry[]): void {
     this.quiet = true
+    // A log comes in the order it's shown, which isn't always the order of its places: the
+    // server puts a provider's turns found later among the earlier ones by when they ran.
+    // Everything after the place read before counts, whatever its order.
+    this.replayFrom = this.cursor
     try {
       for (const { seq, event } of entries) this.fold(event, seq)
       this.rebuildDirty()
       this.showOpenAsks()
     } finally {
       this.quiet = false
+      this.replayFrom = null
     }
   }
 
@@ -221,6 +228,11 @@ export class ChatMirror {
   private fresh(seq: number | undefined): boolean {
     if (seq === undefined) {
       this.lost = true
+      return true
+    }
+    if (this.replayFrom !== null) {
+      if (this.replayFrom !== undefined && seq <= this.replayFrom) return false
+      if (this.cursor === undefined || seq > this.cursor) this.cursor = seq
       return true
     }
     if (this.cursor !== undefined && seq <= this.cursor) return false
