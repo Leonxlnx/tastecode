@@ -1,15 +1,3 @@
-/**
- * GitHub, through the gh CLI signed in as you (Yolren never sees its token: gh asks GitHub
- * itself, and keeps the sign-in). The pull requests page: open ones you opened and ones
- * waiting for your review, with their size, review and checks, then the ones of yours
- * merged or closed lately; each matched to an opened folder that's a checkout of its
- * repository (by its origin's address), so a chat about it can start there. A pull
- * request's page reads the rest in one go (`pullRequestDetail`). Settings' GitHub section:
- * whether gh is installed and who it's signed in as (`githubStatus`: `gh auth status
- * --json`, never with `--show-token`), signing in on GitHub's own page (`signInGitHub`:
- * `gh auth login --web`, the one-time code passed on to type there) and switching between
- * gh's accounts (`switchGitHub`).
- */
 import type { ChildProcess } from 'node:child_process'
 import type {
   GitHubAccount,
@@ -29,7 +17,6 @@ const list = (value: unknown) => {
   const nodes = fields(value)['nodes']
   return Array.isArray(nodes) ? nodes : []
 }
-/** The last line a tool printed, for saying why something didn't work. */
 const lastLine = (said: string) =>
   said
     .trim()
@@ -114,7 +101,6 @@ function prOf(raw: unknown): PullRequest | null {
   }
 }
 
-/** A remote's address as owner/name ("git@github.com:a/b.git", "https://github.com/a/b"). */
 function repoOf(remote: string) {
   const match = /github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i.exec(remote.trim())
   return match ? `${match[1]}/${match[2]}`.toLowerCase() : null
@@ -132,7 +118,6 @@ async function repoOfFolder(folder: string) {
   }
 }
 
-/** What gh says when it isn't signed in, or its sign-in no longer works. */
 const SIGNED_OUT = /auth login|not logged|401|Bad credentials/i
 
 export type PullRequests = {
@@ -149,7 +134,6 @@ export async function listPullRequests(folders: string[]): Promise<PullRequests>
   const login = who.stdout.trim()
   if (who.code !== 0 || !login) {
     const said = `${who.stderr}${who.stdout}`
-    // Not signed in, or the sign-in no longer works; anything else is the network's.
     if (SIGNED_OUT.test(said)) return { state: 'signed-out', prs: [] }
     return { state: 'failed', prs: [], error: lastLine(said) }
   }
@@ -192,7 +176,6 @@ export async function listPullRequests(folders: string[]): Promise<PullRequests>
   }
 }
 
-/** Checks a pull request's branch out in `cwd` (gh pr checkout). Why not, if it couldn't. */
 export async function checkoutPullRequest(cwd: string, repo: string, number: number) {
   const gh = await locate('gh')
   if (!gh) return 'The GitHub CLI isn’t installed.'
@@ -208,8 +191,6 @@ export async function checkoutPullRequest(cwd: string, repo: string, number: num
     ? null
     : lastLine(done.stderr || done.stdout) || 'gh couldn’t check it out.'
 }
-
-// ---------- A pull request's page ----------
 
 const DETAIL = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -233,8 +214,6 @@ const DETAIL = `query($owner: String!, $name: String!, $number: Int!) {
   }
 }`
 
-/** A description as Markdown here draws it: GitHub's HTML comments and tags taken out (their
-    text stays), line breaks kept. What's left is drawn as text, never as HTML. */
 function bodyOf(raw: string) {
   return raw
     .replace(/\r\n/g, '\n')
@@ -316,7 +295,6 @@ const FILE_KIND: Record<string, PullRequestDetail['files'][number]['kind']> = {
   RENAMED: 'renamed',
 }
 
-/** A pull request's description, checks, reviews and files. */
 export async function pullRequestDetail(
   repo: string,
   number: number,
@@ -410,15 +388,11 @@ export async function pullRequestDetail(
   }
 }
 
-// ---------- Settings' GitHub ----------
-
-/** Whether gh is installed, and who it's signed in as on github.com. */
 export async function githubStatus(): Promise<GitHubStatus> {
   const gh = await locate('gh')
   if (!gh) return { state: 'no-gh', accounts: [] }
   const [said, auth] = await Promise.all([
     runTool(gh, ['--version'], { timeout: 8000 }),
-    // Never with --show-token: this lists who, not their tokens.
     runTool(gh, ['auth', 'status', '--json', 'hosts', '--hostname', 'github.com'], {
       timeout: 15_000,
     }),
@@ -440,7 +414,6 @@ export async function githubStatus(): Promise<GitHubStatus> {
   } catch {
     const why = `${auth.stderr}${auth.stdout}`
     if (/unknown flag/i.test(why)) {
-      // An older gh, with no --json here: ask GitHub who this is instead.
       const who = await runTool(gh, ['api', 'user', '--jq', '.login'], { timeout: 15_000 })
       const login = who.stdout.trim()
       if (who.code === 0 && login) accounts = [{ login, active: true, ok: true }]
@@ -460,9 +433,7 @@ export async function githubStatus(): Promise<GitHubStatus> {
     const me = fields(JSON.parse(user.stdout))
     name = str(me['name'])
     avatar = avatarOf(me['avatar_url'])
-  } catch {
-    // Who it is is known; the name and picture are extras.
-  }
+  } catch {}
   return {
     ...base,
     state: 'ok',
@@ -474,15 +445,8 @@ export async function githubStatus(): Promise<GitHubStatus> {
 
 type SignInStep = Omit<Extract<HostMessage, { type: 'github.signin' }>, 'type'>
 
-/** The sign-in going on, if any: one at a time for the whole host. */
 let signing: { stop: () => void } | null = null
 
-/**
- * Signs gh in on GitHub's own page: `gh auth login --web`, which prints a one-time code to
- * type there and waits until you have. `tell` hears the code (with the page), then done or
- * failed. Gives a way to stop it (the window went, or Cancel). Starting another stops this.
- * What gh prints is only read for the code: it's never logged or passed on whole.
- */
 export function signInGitHub(tell: (step: SignInStep) => void): () => void {
   signing?.stop()
   let child: ChildProcess | null = null
@@ -534,7 +498,6 @@ export function signInGitHub(tell: (step: SignInStep) => void): () => void {
     started.stdout.on('data', read)
     started.stderr.on('data', read)
     started.stdin.end()
-    // GitHub's codes last 15 minutes; after that gh gives up by itself, and so does this.
     timer = setTimeout(() => {
       if (over) return
       stopTool(started)
@@ -549,7 +512,6 @@ export function signInGitHub(tell: (step: SignInStep) => void): () => void {
   return me.stop
 }
 
-/** Makes another of gh's github.com accounts the one it uses. Why not, if it couldn't. */
 export async function switchGitHub(login: string) {
   const gh = await locate('gh')
   if (!gh) return 'The GitHub CLI isn’t installed.'

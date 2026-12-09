@@ -1,20 +1,13 @@
-/**
- * Yolren's own icons, 16×16 in currentColor, sized and weighted to sit with the lab's
- * header icons (pages/NavIcons.tsx). The menu icons follow the lab's menu icons
- * (pages/MenuIcons.tsx): solid shapes, details cut out of them rather than drawn.
- */
 import { useId, type ReactNode } from 'react'
 import { drawRunning } from './running'
 import { KNOT_PATH, LOOP_PATH, type RunningKind } from './running-shape'
 
 export type { RunningKind } from './running-shape'
 
-/** A mask id that's unique per icon and safe in url(#…). */
 function useMaskId(name: string) {
   return `yl-${name}-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
 }
 
-/** Keeps everything except what's drawn inside it (in black). */
 function Cut({ id, children }: { id: string; children: ReactNode }) {
   return (
     <mask id={id} maskUnits="userSpaceOnUse" x="-4" y="-4" width="24" height="24">
@@ -545,8 +538,6 @@ export function RunningIcon({
           <path d={track} fill="none" stroke="currentColor" strokeWidth="1.5" />
         </svg>
       )}
-      {/* The dots' canvas is one of running.ts' kept ones, put in here (React never renders
-          into this): a new look only tells the worker. */}
       <span
         className="yl-run__dots"
         ref={(place) => {

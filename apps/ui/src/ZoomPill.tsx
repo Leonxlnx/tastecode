@@ -1,14 +1,7 @@
-/**
- * Zoom's pill (zoom.ts): as the window zooms, a small sheet comes in centred under the top
- * row, built as the menus are (their sheet, entrance and exit), with − the level + and
- * Reset. The level rolls the way it went (SwapText). It goes a moment after the last
- * change, unless the pointer's on it. The keys (⌘= ⌘- ⌘0) are handled here too.
- */
 import { useEffect, useRef, useState } from 'react'
 import { SwapText } from './pages/SwapText'
 import { canZoom, canZoomIn, canZoomOut, useZoom, zoomBy, zoomKey, zoomReset } from './zoom'
 
-/** How long it stays after the last change, and its exit (the menus'). */
 const STAY_MS = 1600
 const EXIT_MS = 100
 
@@ -26,7 +19,6 @@ export function ZoomPill() {
     setClosing(false)
   }
 
-  // Goes after a moment (not while the pointer's on it), fading as the menus do.
   const later = () => {
     clearTimeout(timer.current)
     timer.current = window.setTimeout(() => {

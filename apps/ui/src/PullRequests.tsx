@@ -1,34 +1,3 @@
-/**
- * Pull requests: a page on the dashboard card (the sidebar's module), yours and the ones
- * waiting for your review, from the GitHub CLI signed in as you (the host's github.ts).
- *
- * The list first, in a column down the middle of the card, and nothing beside it (a detail
- * pane that was always open, and tabs in a segmented well, were both rejected: "we don't
- * use that category style", "the right side panel thingy is always open"). It's organized
- * as the chat list is: a quiet heading that names how and is its menu's button (Status,
- * what needs you first; Repositories; All), then groups that fold, each with its count
- * rolling (Needs your review, Yours, Merged and closed, which starts folded; or a group a
- * repository). A row is one line: the state's mark, the title, a word for where it stands
- * (Draft, Approved, Changes asked in amber), then, in columns that line up down the list,
- * the repository and number, who opened it (their picture; not on yours), the checks as a
- * mark and how long ago it moved. A search over the list narrows it and opens every group.
- * ↑ ↓ from the search or the list move through the rows, Enter opens.
- *
- * Picking a pull request pushes its page in over the list (the list drifting back, as
- * Files' viewer does), a reading column: Back (Escape), where it is in the list with
- * previous and next (K and J) and Open on GitHub; then its sheet (state, title, who wants
- * what merged where, its size, and on the tray Chat about it, Review with agent and Check
- * out), its status as GitHub's merge box has it (checks, reviews, conflicts), its
- * description (Markdown, drawn as text, never HTML) and the files it changes. The detail is
- * read when it's opened and kept until the pull request moves (connect.ts). The list stays
- * as it was underneath, scrolled where you left it.
- *
- * Read when the page comes up, on Refresh, on coming back to the window after a minute, and
- * when who gh is signed in as changes (Settings); kept for the app's life. Without gh, or
- * signed out, it says how to get there, and signs in from here. Settings' GitHub section
- * can hide drafts and pull requests whose repository isn't opened here. How it's organized
- * and what's folded are kept in `yolren.prs.view`. Styles: desktop.css.
- */
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { PullRequest, PullRequestCheck, PullRequestDetail } from '@yolren/contracts'
 import { Markdown } from './chat/Markdown'
@@ -73,7 +42,6 @@ import { useWorkspace } from './workspace'
 import { PRODUCT_NAME } from './product'
 import './styles/chat.css'
 
-/** How the list is organized: by where each stands, by repository, or one list. */
 type Organize = 'status' | 'repo' | 'all'
 type View = { organize: Organize; folded: string[] }
 
@@ -94,8 +62,6 @@ const ORGANIZE: (Choice & { id: Organize })[] = [
 ]
 
 const VIEW_KEY = 'yolren.prs.view'
-/** From the organize button's edge to the middle of the menu's icon column, so its icons
-    stand under the list's (the heading's padding, its own, half an icon). */
 const HEAD_ICON = 10 + 8 - 4
 
 function loadView(): View {
@@ -103,7 +69,6 @@ function loadView(): View {
     const saved = JSON.parse(localStorage.getItem(VIEW_KEY) ?? '{}') as Partial<View>
     return {
       organize: ORGANIZE.some((one) => one.id === saved.organize) ? saved.organize! : 'status',
-      // What's merged or closed starts folded away: it's rarely what you came for.
       folded: Array.isArray(saved.folded)
         ? saved.folded.filter((key): key is string => typeof key === 'string')
         : ['closed'],
@@ -117,7 +82,6 @@ const isOpen = (pr: PullRequest) => pr.state === 'open' || pr.state === 'draft'
 
 type Group = { key: string; name?: string; prs: PullRequest[] }
 
-/** The list as it's organized: its groups in order, empty ones left out. */
 function grouped(prs: PullRequest[], organize: Organize): Group[] {
   const latest = [...prs].sort((a, b) => b.updated - a.updated)
   if (organize === 'all') return [{ key: 'all', prs: latest }]
@@ -125,7 +89,6 @@ function grouped(prs: PullRequest[], organize: Organize): Group[] {
     const repos = [...new Set(latest.map((pr) => pr.repo))]
     return repos.map((repo) => {
       const own = latest.filter((pr) => pr.repo === repo)
-      // What's still open first, then what's merged or closed.
       return {
         key: `repo:${repo}`,
         name: repo,
@@ -144,15 +107,11 @@ function grouped(prs: PullRequest[], organize: Organize): Group[] {
   ].filter((group) => group.prs.length)
 }
 
-/** Read again on coming back to the window, if it's older than this. */
 const STALE_MS = 60_000
-/** Files and checks shown before "Show all". */
 const FIRST_FILES = 8
 const FIRST_CHECKS = 6
-// Kept for the app's life: coming back to the page shows the last answer at once.
 let cache: { answer: Answer; at: number } | null = null
 
-/** How long ago, short: now, 12m, 5h, 3d, then the date. */
 function ago(at: number, now: number) {
   const minutes = Math.max(0, Math.round((now - at) / 60_000))
   if (minutes < 1) return 'now'
@@ -164,7 +123,6 @@ function ago(at: number, now: number) {
   return new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
-/** How long ago, in words, for the detail: "5 hours ago", "on Mar 4". */
 function agoWords(at: number, now: number) {
   const short = ago(at, now)
   if (short === 'now') return 'just now'
@@ -175,7 +133,6 @@ function agoWords(at: number, now: number) {
   return `${n} ${word}${n === 1 ? '' : 's'} ago`
 }
 
-/** A run's length: 45s, 3m 12s. */
 function took(ms: number) {
   const seconds = Math.round(ms / 1000)
   if (seconds < 60) return `${seconds}s`
@@ -221,7 +178,6 @@ function ChecksMark({ checks }: { checks: PullRequest['checks'] }) {
         <CheckDiscIcon />
       </span>
     )
-  // Its room all the same, so the columns line up.
   return <span className="yl-pr__check" aria-hidden />
 }
 
@@ -239,7 +195,6 @@ function Count({ n }: { n: number }) {
   )
 }
 
-/** Grey bars that stand in for lines while the detail is read. */
 function Ghost({ lines }: { lines: number[] }) {
   return (
     <div className="yl-prd__ghost" aria-hidden>
@@ -250,10 +205,6 @@ function Ghost({ lines }: { lines: number[] }) {
   )
 }
 
-/* ---------- The list's rows ---------- */
-
-/** One line: the mark, the title, where it stands, then the columns (repository, who,
-    checks, when), each a fixed room so they line up down the list. */
 function Row({
   pr,
   now,
@@ -264,7 +215,6 @@ function Row({
   pr: PullRequest
   now: number
   on: boolean
-  /** Under its repository's name already: only its number. */
   bare: boolean
   onPick: () => void
 }) {
@@ -301,8 +251,6 @@ function Row({
   )
 }
 
-/* ---------- The detail ---------- */
-
 function checkIcon(state: PullRequestCheck['state']) {
   return state === 'passing' ? (
     <CheckDiscIcon />
@@ -315,7 +263,6 @@ function checkIcon(state: PullRequestCheck['state']) {
   )
 }
 
-/** A line of the merge box: its mark, what it says, a quieter line, and what it opens to. */
 function StatusRow({
   mark,
   high,
@@ -429,7 +376,6 @@ function FileRows({ detail, url }: { detail: PullRequestDetail; url: string }) {
       {files.map((file) => {
         const slash = file.path.lastIndexOf('/')
         const total = file.added + file.removed
-        // Five blocks, as the panel's Changes: lit by how much changed, inked by the share added.
         const lit = Math.max(1, Math.round((total / most) * 5))
         const added = total ? Math.round((file.added / total) * lit) : 0
         return (
@@ -487,10 +433,8 @@ function Detail({
   pr: PullRequest
   now: number
   busy: boolean
-  /** Where it is in the list as it's shown: "2 of 7". */
   place: { at: number; of: number }
   onBack: () => void
-  /** The one before or after it in the list. */
   onStep: (by: 1 | -1) => void
   onChat: (review: boolean) => void
   onCheckout: () => void
@@ -803,15 +747,11 @@ function Reviewers({ detail }: { detail: PullRequestDetail }) {
   )
 }
 
-/* ---------- The page ---------- */
-
 export function PullRequests({
   onChat,
   onSettings,
 }: {
-  /** A chat was started from a pull request: this tab turns to it. */
   onChat: (chat: string) => void
-  /** Opens Settings' GitHub section. */
   onSettings: () => void
 }) {
   const workspace = useWorkspace()
@@ -821,7 +761,6 @@ export function PullRequests({
   const [loading, setLoading] = useState(!cache)
   const [view, setView] = useState(loadView)
   const [query, setQuery] = useState('')
-  // The row the keys are on, and the pull request whose page is (or was last) up.
   const [cursor, setCursor] = useState<string | null>(null)
   const [byKeys, setByKeys] = useState(false)
   const [picked, setPicked] = useState<string | null>(null)
@@ -859,15 +798,12 @@ export function PullRequests({
       window.removeEventListener('focus', onFocus)
       clearInterval(clock)
     }
-    // Read once as the page comes up; Refresh reads again.
   }, [])
 
-  // Signed in, out or as someone else (Settings, or the ask here): read again.
   useEffect(() => {
     if (account === firstAccount.current) return
     firstAccount.current = account
     void read()
-    // Only when the account changes.
   }, [account])
 
   useEffect(() => {
@@ -880,9 +816,7 @@ export function PullRequests({
     setView(next)
     try {
       localStorage.setItem(VIEW_KEY, JSON.stringify(next))
-    } catch {
-      // Private mode: it lasts until the window closes.
-    }
+    } catch {}
   }
   const fold = (key: string) =>
     keep({
@@ -902,11 +836,8 @@ export function PullRequests({
   }
   const searching = terms.length > 0
   const groups = grouped(prs.filter(found), view.organize)
-  // A search opens every group: what it found is never folded away.
   const unfolded = (group: Group) => searching || !group.name || !view.folded.includes(group.key)
-  // The rows the keys move through: those that show, in the order drawn.
   const reachable = groups.flatMap((group) => (unfolded(group) ? group.prs : []))
-  // The page's place among them all, folded or not, so next and previous reach every one.
   const everything = groups.flatMap((group) => group.prs)
   const current = prs.find((pr) => pr.url === picked) ?? null
   const label = ORGANIZE.find((one) => one.id === view.organize)!.label
@@ -921,7 +852,6 @@ export function PullRequests({
     pane.current?.scrollTo({ top: 0 })
   }
 
-  /** Back to the list, the row it came from under the keys again. */
   const back = () => {
     setOpened(false)
     requestAnimationFrame(() => {
@@ -932,7 +862,6 @@ export function PullRequests({
     })
   }
 
-  /** ↑ ↓ from the list or the search: the next row, kept in view. */
   const move = (by: 1 | -1) => {
     if (!reachable.length) return
     const at = reachable.findIndex((pr) => pr.url === cursor)
@@ -946,14 +875,12 @@ export function PullRequests({
     })
   }
 
-  /** The page's previous or next pull request, in the list's order. */
   const step = (by: 1 | -1) => {
     const at = everything.findIndex((pr) => pr.url === picked)
     const next = everything[at + by]
     if (at >= 0 && next) open(next)
   }
 
-  /** A new chat about it, in its checkout here if there is one. */
   const chatAbout = (pr: PullRequest, review: boolean) => {
     const text = review
       ? `Review the pull request ${pr.url} ("${pr.title}"). Read its diff with gh, look for bugs, risky changes and anything missing, and tell me what you'd change. Don't post anything on GitHub.`
@@ -992,8 +919,6 @@ export function PullRequests({
             }
           : null
 
-  // On a pull request's page: Escape goes back, J and K step (not while typing, nor with
-  // a modifier: ⌘K is search).
   const onKey = (e: KeyboardEvent) => {
     if (!opened || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
     if ((e.target as HTMLElement).closest('input, textarea, [contenteditable]')) return

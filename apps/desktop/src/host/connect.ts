@@ -1,39 +1,18 @@
-/**
- * Settings' Connections and Skills: what Claude Code connects to and knows how to do, read
- * and changed through Claude Code itself.
- *
- * - MCP servers: Claude Code started in the folder with nothing sent (as the slash commands
- *   are read, chat/index.ts), asked `mcp_status` until no server is still connecting. It
- *   reports every server it would use there and where each is set (yours, the folder's
- *   `.mcp.json`, the folder for you alone, a plugin, claude.ai, your organization). What a
- *   server runs or calls is cut to the command's name or the address's host: the rest can
- *   hold tokens, and nothing here shows one. Adding and removing go through `claude mcp add`
- *   and `claude mcp remove`, so Claude Code writes its own files.
- * - Skills: a skill is a folder with a SKILL.md, a command a .md file, each yours (in
- *   Claude Code's folder) or the folder's (`.claude/` in it). Read from their own files
- *   (the name and description at the top), never a file with a sign-in in it.
- *
- * Every start of Claude Code goes one at a time with the others on its sign-in
- * (`oneAtATime`): a start can renew it.
- */
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import type { McpScope, McpServer, Skill } from '@yolren/contracts'
 import { JsonLines, oneAtATime, runTool, within, type Tool } from './tools'
 
-/** What starts Claude Code on the sign-in in use (the agents service's seat). */
 export type Seat = { tool: Tool; dir?: string; key: string }
 
 const fields = (value: unknown) =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
 const str = (value: unknown) => (typeof value === 'string' ? value : '')
 
-/** How long Claude Code is given to connect its servers before it's asked one last time. */
 const CONNECT_MS = 9_000
 const POLL_MS = 600
 
-/** A server's address cut to its host, or its command to the program's name. */
 function detailOf(config: Record<string, unknown>) {
   const url = str(config['url'])
   if (url) {
@@ -93,7 +72,6 @@ function serverOf(raw: unknown): McpServer | null {
   }
 }
 
-/** The MCP servers Claude Code would use in `cwd`, and how each is doing. */
 export async function listServers(seat: Seat, cwd: string): Promise<McpServer[]> {
   return oneAtATime(seat.key, async () => {
     const lines = new JsonLines(
@@ -145,7 +123,6 @@ export async function listServers(seat: Seat, cwd: string): Promise<McpServer[]>
   })
 }
 
-/** A command line as its words: spaces split it, quotes keep words together. */
 function wordsOf(line: string): string[] {
   const words: string[] = []
   const pattern = /"([^"]*)"|'([^']*)'|(\S+)/g
@@ -156,7 +133,6 @@ function wordsOf(line: string): string[] {
 
 const validName = (name: string) => /^[\w.-]{1,64}$/.test(name)
 
-/** Adds a server through `claude mcp add`. Returns why not, if it couldn't. */
 export async function addServer(
   seat: Seat,
   cwd: string,
@@ -189,7 +165,6 @@ export async function addServer(
     : lastLine(done.stderr || done.stdout) || 'Claude Code couldn’t add it.'
 }
 
-/** Removes a server through `claude mcp remove`. */
 export async function removeServer(
   seat: Seat,
   cwd: string,
@@ -217,12 +192,8 @@ const lastLine = (text: string) =>
     .pop()
     ?.slice(0, 200) ?? ''
 
-/* ---------- Skills ---------- */
-
-/** Claude Code's own folder on this sign-in (an added account's, or ~/.claude). */
 const configDir = (seat: Seat | null) => seat?.dir ?? join(homedir(), '.claude')
 
-/** The name and description at the top of a skill's or command's file. */
 function frontOf(text: string): { name?: string; description?: string } {
   const top = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? ''
   const read = (key: string) => {
@@ -258,7 +229,6 @@ async function skillsIn(base: string, where: Skill['where']): Promise<Skill[]> {
       kind: 'skill',
     })
   }
-  // Commands, and one level of folders (named folder:command, as Claude Code does).
   const commands = join(base, 'commands')
   for (const entry of await entries(commands)) {
     const files = entry.isDirectory()
@@ -289,7 +259,6 @@ async function skillsIn(base: string, where: Skill['where']): Promise<Skill[]> {
   return found
 }
 
-/** Your skills and commands, then the folder's. */
 export async function listSkills(seat: Seat | null, cwd: string): Promise<Skill[]> {
   const mine = await skillsIn(configDir(seat), 'user')
   const theirs = cwd ? await skillsIn(join(cwd, '.claude'), 'project') : []
@@ -298,7 +267,6 @@ export async function listSkills(seat: Seat | null, cwd: string): Promise<Skill[
   return [...sorted(theirs), ...sorted(mine)]
 }
 
-/** Makes a skill's folder and its SKILL.md, to fill in. Its path, or why not. */
 export async function createSkill(
   seat: Seat | null,
   cwd: string,

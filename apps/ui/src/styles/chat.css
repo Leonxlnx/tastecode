@@ -1,19 +1,9 @@
-/* A chat on the dashboard card (chat/ChatView.tsx, items.tsx, Markdown.tsx) and the right
-   panel's Info on it (panel/Info.tsx). Yolren's own, like desktop.css and panel.css: ink
-   and greys, the menus' build for anything that's a card (white, resting on the tray grey),
-   the chat box's edge round them, and the same quiet motion (folds by .yl-acc). */
-
-/* ---------- The page ---------- */
-
 .nd-body[data-page='chat'] {
   display: flex;
   place-items: stretch;
   padding: 0;
 }
 
-/* The cards' edge: the chat box's. On the page itself, not the chat's column: the side chat
-   and its own window draw the same cards, and there the edge was unset, so a step that asks
-   stood with no outline at all. */
 :root {
   --yl-th-edge: #dcdde2;
 }
@@ -56,10 +46,6 @@
   text-overflow: ellipsis;
 }
 
-/* Where the chat runs, after its title: its folder and its branch, a chip each with its
-   icon (the chat box's tray chips, a size down), which gives way before the title does.
-   One that does something (the folder shows in Finder, the branch opens Changes) is a
-   button: it takes a hover card and a hint. */
 .yl-thread__where {
   display: flex;
   flex: 0 3 auto;
@@ -123,13 +109,10 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   flex: 1;
 }
 
-/* The column scrolls under the top edge's fade (desktop.css' .yl-edge) and a soft
-   foot; it's kept at its end from script, so the browser's own anchoring is off. */
 .yl-thread__scroll {
   flex: 1;
   min-height: 0;
   padding: 0 32px;
-  /* Never sideways: what's wider than the column (code, a table) scrolls in its own box. */
   overflow-x: hidden;
   overflow-y: auto;
   overflow-anchor: none;
@@ -165,7 +148,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   width: min(720px, 100%);
 }
 
-/* Back to the latest, over the chat box while you're scrolled away. */
 .yl-thread__jump {
   position: absolute;
   z-index: 2;
@@ -198,8 +180,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-thread__jump:hover {
   color: var(--nd-text);
 }
-
-/* ---------- Now: the step under way ---------- */
 
 .yl-now {
   display: flex;
@@ -263,16 +243,11 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   font: 500 11px / 1 var(--font-ui);
 }
 
-/* ---------- The agent's tasks ---------- */
-
-/* The edge is a border, not a box-shadow ring: this Chromium draws a shadow's corners round,
-   so on a squircle the ring slipped under the card at each corner and seemed to fade out. */
 .yl-plan {
   margin: 0 0 8px;
   border: 1px solid var(--yl-th-edge);
   border-radius: var(--yl-r-panel);
   corner-shape: squircle;
-  /* Cut to its shape: the heading's grey under the pointer runs to the card's corners. */
   overflow: clip;
   background: #fff;
 }
@@ -284,8 +259,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   width: 100%;
   height: 36px;
   padding: 0 12px 0 16px;
-  /* Square: the card cuts it to its corners (36px is too short for the card's own, which
-     were all shrunk to fit and no longer ran along the card's edge). */
   border-radius: 0;
   font: 500 13px / 1 var(--font-ui);
   text-align: left;
@@ -349,15 +322,12 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   color: var(--nd-text-3);
 }
 
-/* A task's mark comes in small as its state changes (keyed by it in ChatView.tsx): the
-   check as it's done, the running mark as it starts. No blur: it comes to rest. */
 .yl-plan__pop {
   display: grid;
   place-items: center;
   animation: yl-act-in 260ms var(--nd-glide) backwards;
 }
 
-/* A task added to the list opens its room and fades in, so the ones under it glide down. */
 .yl-plan__task {
   animation: yl-plan-task-in 260ms var(--nd-glide) backwards;
 }
@@ -382,10 +352,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   color: var(--nd-text-3);
 }
 
-/* ---------- Your message ---------- */
-
-/* Not the side chat's messages, which share the class with marks of their own (panel.css):
-   this rule's column made its thinking mark stand over its word instead of beside it. */
 .yl-msg:not(.yl-msg--you, .yl-msg--agent) {
   display: flex;
   flex-direction: column;
@@ -393,9 +359,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   gap: 4px;
   align-self: flex-end;
   max-width: min(86%, 600px);
-  /* Sent, it comes up from the chat box's side: a little way, growing to its size from its
-     foot (the user asked for a nicer arrival than a plain fade). Opacity and transforms
-     only, and it fills backwards, so the words are plain text again once it's there. */
   transform-origin: 100% 100%;
   animation: yl-bubble-in 420ms var(--nd-glide) backwards;
 }
@@ -412,8 +375,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   }
 }
 
-/* Its controls stand left of the bubble, level with its foot, out of its way (they take no
-   room from it); under the pointer, or the keys, they fade in. */
 .yl-msg__row {
   position: relative;
   display: flex;
@@ -424,8 +385,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-msg__acts {
   position: absolute;
   right: 100%;
-  /* Level with the bubble's last line: its 22px line stands 8px off the foot, and a 26px
-     button centred on it sits 6px up (2px up, they hung below a one-line bubble's middle). */
   bottom: 6px;
   display: flex;
   align-items: center;
@@ -444,8 +403,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-msg__bubble {
   min-width: 0;
   padding: 8px 14px;
-  /* The app's own corners (the user: a round pill didn't fit them): a squircle a step under
-     the cards', which on a one-line bubble closes into the send button's full squircle. */
   border-radius: 18px;
   background: #f3f4f6;
   color: var(--nd-text);
@@ -492,7 +449,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   object-fit: cover;
 }
 
-/* A message's control, and a turn's: a small icon button with its hint under it. */
 .yl-act {
   --yl-hover: rgb(0 0 0 / 5%);
   display: grid;
@@ -527,7 +483,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
     scale 460ms var(--yl-pop) var(--yl-tip-delay);
 }
 
-/* Copied: the check comes in small and soft where the copy icon was. */
 .yl-act__icon {
   display: grid;
   place-items: center;
@@ -545,16 +500,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   }
 }
 
-/* Putting a message in other words (EditMessage in items.tsx): a card as the others are,
-   the field on white and on the tray what sending does, Cancel and Send. It opens out of
-   the message's bubble, so it has no entrance of its own: script grows the box from the
-   bubble's size (`data-morph` while it does: the box is then a window onto contents that
-   keep the card's width, held to its right). Its holder takes the card's height at once
-   while it does, contained, so only the card is laid out again on each frame; what's below
-   glides by translate (items.tsx says why). */
-/* As wide as a bubble can be (.yl-msg's max-width), so the words break where the bubble's
-   did: a full-width card wrapped them at other places in a narrower chat, and they jumped
-   from line to line as the card opened and as it went (the user's report). */
 .yl-edit__hold {
   display: flex;
   flex-direction: column;
@@ -583,8 +528,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   width: 100%;
 }
 
-/* The bubble's padding less the card's edge, so the words stand where the bubble's did and
-   break where they did. */
 .yl-edit__field {
   display: block;
   width: 100%;
@@ -601,7 +544,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   field-sizing: content;
 }
 
-/* What sending does, as a warning: it can't be taken back. Amber for the mark only. */
 .yl-edit__note {
   display: flex;
   flex: 1 1 220px;
@@ -624,7 +566,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   font-weight: 500;
 }
 
-/* Back from editing, a message doesn't rise in again. */
 .yl-msg[data-still] {
   animation: none;
 }
@@ -636,10 +577,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   }
 }
 
-/* ---------- What the agent writes (Markdown.tsx) ---------- */
-
-/* A reply as it starts: it fades up from just under its place rather than being simply
-   there. It fills backwards, so its text is plain again at once. */
 .yl-say {
   animation: yl-th-in 260ms var(--nd-glide) backwards;
 }
@@ -708,7 +645,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   margin: 3px 0 0;
 }
 
-/* A task box in a list: a small ring, filled with a check once done. */
 .yl-md li[data-task] {
   position: relative;
   list-style: none;
@@ -833,18 +769,12 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   text-decoration-color: currentColor;
 }
 
-/* ---------- The agent's steps ---------- */
-
-/* Rows reach 8px past the column at each side, so their icons stand on the text's edge. */
 .yl-steps {
   display: flex;
   flex-direction: column;
   margin: -2px -8px;
 }
 
-/* Each step is in a fold of its own (items.tsx: StepFold), so the 1px between rows is the
-   row's own, taken away with it as it folds behind the run's line: a gap between the folds
-   stayed behind under every folded step. Below a card's own margin (:where). */
 :where(.yl-steps > .yl-acc > .yl-acc__inner) > .yl-tl {
   margin-bottom: 1px;
 }
@@ -867,9 +797,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   cursor: default;
 }
 
-/* A step as it starts: in softly, where it'll stand. Only a run's own rows, as they're
-   drawn (a step's fold is always drawn, so this plays once, as it arrives), not a helper's
-   inside a step. */
 .yl-steps > .yl-acc > .yl-acc__inner > .yl-tl {
   animation: yl-step-in 220ms ease-out backwards;
 }
@@ -881,8 +808,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   }
 }
 
-/* The word for thinking rolls letter by letter as it changes (SwapText): the line is cut
-   across only, so its letters can come up from under it. */
 .yl-now__doing {
   overflow-x: clip;
   overflow-y: visible;
@@ -901,16 +826,12 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   color: var(--nd-text);
 }
 
-/* The title and what it's on, set on one baseline (a command's mono type, centred on its
-   own, sat a pixel above the title: the user's "the command isn't aligned on run"). */
 .yl-tl__words {
   display: flex;
   flex: 0 1 auto;
   align-items: baseline;
   gap: 8px;
   min-width: 0;
-  /* An even height, so centred in the row it starts on a whole pixel (19px, from the two
-     types' lines, put the words half a pixel off). */
   height: 20px;
 }
 
@@ -954,7 +875,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   color: var(--nd-text-2);
 }
 
-/* A row that opens says so with a chevron at its end, under the pointer or once open. */
 .yl-tl__chev {
   flex: none;
   margin-left: auto;
@@ -979,7 +899,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   opacity: 1;
 }
 
-/* A folded run's line: its chevron is its icon. */
 .yl-steps__sum .yl-tl__chev {
   margin: 0;
   opacity: 1;
@@ -994,7 +913,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   color: var(--nd-text-2);
 }
 
-/* What a step opens to: its change, what it printed, a helper's own steps. */
 .yl-thread .yl-th__diff {
   margin: 2px 8px 8px 32px;
 }
@@ -1026,10 +944,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   margin: 0 0 4px 24px;
 }
 
-/* ---------- Cards: white, resting on the tray grey ----------
-   A step that asks, a question, a turn's files and the end-of-turn box are built as the
-   menus are: the white card on top, and under it the tray with what you can do. No float
-   shadow; the chat box's edge round the whole. */
 .yl-tl[data-card],
 .yl-q:not([data-done]),
 .yl-files,
@@ -1038,14 +952,10 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   border: 1px solid var(--yl-th-edge);
   border-radius: var(--yl-r-panel);
   corner-shape: squircle;
-  /* Cut to its shape, as the menus' sheets are: a white card too short for its corners (a
-     one-line ask) has them shrunk, and its top ones then poked past the edge. */
   overflow: clip;
   background: var(--yl-menu-tray);
 }
 
-/* They rise in. Not the edit card, which opens out of its message's bubble, nor a step that
-   asks, which opens out of its own row (items.tsx: morphAsk). */
 .yl-q:not([data-done]),
 .yl-files,
 .yl-wrap {
@@ -1062,14 +972,11 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-wrap__card,
 .yl-edit__card {
   position: relative;
-  /* Inside the edge, so its corners run parallel to the tray's. */
   border-radius: calc(var(--yl-r-panel) - 1px);
   corner-shape: squircle;
   background: #fff;
 }
 
-/* With a tray under it, the card casts the menus' fine seam onto it: a border, as the
-   menus' cards have, so it follows the squircle's corners. */
 .yl-q__card,
 .yl-files__card:not(:last-child),
 .yl-wrap__card:not(:last-child),
@@ -1079,8 +986,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   box-shadow: 0 2px 4px -2px rgb(0 0 0 / 5%);
 }
 
-/* A step that asks keeps a shadow for its seam: it turns from a row into the card and back
-   (morphAsk), and a border coming and going would move it a pixel at each end. */
 .yl-tl[data-card] > .yl-tl__paper {
   box-shadow:
     0 0.5px 0 rgb(0 0 0 / 6%),
@@ -1120,7 +1025,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   font-weight: 400;
 }
 
-/* Their buttons: a size up from Settings', and the quiet ones white on the grey. */
 :is(.yl-tl__ask, .yl-q__tray, .yl-files__tray, .yl-wrap__tray, .yl-edit__tray, .yl-turn)
   .yl-set__btn {
   display: inline-flex;
@@ -1143,9 +1047,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   cursor: default;
 }
 
-/* Under the pointer a white button's grey fades in over all of it. Growing in from smaller,
-   as the hover cards do, it showed as a grey patch swelling inside the button's edge (the
-   user: the hover on these is a bit weird). A disabled one takes none. */
 :is(.yl-tl__ask, .yl-q__tray, .yl-files__tray, .yl-wrap__tray, .yl-edit__tray, .yl-turn)
   .yl-set__btn:not([data-ink])::before {
   scale: 1;
@@ -1156,15 +1057,12 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   display: none;
 }
 
-/* The ink one turns a step lighter. Nothing gives under the press (the user asked for no
-   press effects anywhere). */
 :is(.yl-tl__ask, .yl-q__tray, .yl-files__tray, .yl-wrap__tray, .yl-edit__tray) .yl-set__btn {
   transition:
     background-color 140ms ease,
     color 140ms ease;
 }
 
-/* A step that asks: the row says in full what it wants to do. */
 .yl-tl[data-card] > .yl-tl__paper {
   padding: 4px;
 }
@@ -1189,8 +1087,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-tl[data-card] .yl-tl__out {
   margin: 0 6px 6px;
 }
-
-/* ---------- A question ---------- */
 
 .yl-q__card {
   padding: 6px;
@@ -1256,7 +1152,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   text-wrap: pretty;
 }
 
-/* Answered: a quiet line. */
 .yl-q[data-done] {
   display: flex;
   flex-direction: column;
@@ -1270,7 +1165,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   font-weight: 500;
 }
 
-/* It fades in as the card closes onto it (items.tsx: Question). */
 .yl-q__line {
   animation: yl-q-line-in 260ms ease-out 60ms backwards;
 }
@@ -1280,8 +1174,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
     opacity: 0;
   }
 }
-
-/* ---------- A turn's end: its files, and how it went ---------- */
 
 .yl-files__card {
   display: flex;
@@ -1370,8 +1262,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   user-select: none;
 }
 
-/* Copy and Fork from here, after how the turn went: under the pointer anywhere on the line
-   (or the keys), they fade in. They don't make the line taller. */
 .yl-turn__acts {
   display: inline-flex;
   gap: 2px;
@@ -1392,8 +1282,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   user-select: text;
 }
 
-/* ---------- The end-of-turn box ---------- */
-
 .yl-wrap__card {
   padding: 13px 44px 14px 16px;
 }
@@ -1405,7 +1293,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   text-wrap: pretty;
 }
 
-/* Its cross, in the card's corner, its corners running parallel to the card's. */
 .yl-wrap__close {
   position: absolute;
   top: 7px;
@@ -1424,8 +1311,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   color: var(--nd-text);
 }
 
-/* ---------- A notice from Yolren ---------- */
-
 .yl-note {
   margin: 0;
   color: var(--nd-text-3);
@@ -1442,8 +1327,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   outline: 2px solid var(--nd-accent);
   outline-offset: -2px;
 }
-
-/* ---------- The right panel's Info (panel/Info.tsx) ---------- */
 
 .yl-info {
   display: flex;
@@ -1514,7 +1397,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   text-overflow: ellipsis;
 }
 
-/* How full the context is: the usage bars' build, ink, amber from 80%. */
 .yl-info__bar {
   height: 4px;
   margin: 2px 0 6px;
@@ -1583,13 +1465,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   }
 }
 
-/* ---------- Find in the chat (FindBar.tsx) ---------- */
-
-/* A field in the header, the model picker's search field's soft grey with no edge, before
-   Chat info. It opens out of the search button (FindBar.tsx): this box is only the room it
-   takes, the button's 28px growing leftwards and pushing the chips aside; the field in it
-   is whole from the start, held to the box's right end, and a clip opens over it. Its
-   icon is the button's own, at the same size, colour and place, riding the clip's edge. */
 .yl-find {
   position: relative;
   display: flex;
@@ -1642,7 +1517,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   color: var(--nd-text-3);
 }
 
-/* "3/12": the number you're on rolls up or down as you step. */
 .yl-find__count {
   display: flex;
   flex: none;

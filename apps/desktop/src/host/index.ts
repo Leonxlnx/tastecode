@@ -53,11 +53,6 @@ enableCompileCache()
 const isWindows = process.platform === 'win32'
 const isMac = process.platform === 'darwin'
 
-/**
- * The terminal's shell. macOS and Linux: yours ($SHELL). Windows has no such setting: it's
- * PowerShell 7 (pwsh) where that's installed, as Windows Terminal picks, else the Windows
- * PowerShell every Windows has. pwsh from the Store is an alias that only `lstat` sees.
- */
 function terminalShell(): string {
   if (!isWindows) return process.env['SHELL'] ?? '/bin/bash'
   const has = (dir: string) => {
@@ -74,34 +69,23 @@ function terminalShell(): string {
 }
 
 const shell = terminalShell()
-// A login shell loads the user's PATH even when the app was opened from Finder or a launcher.
-// PowerShell's banner goes, so a new terminal opens on its prompt alone, as zsh's does.
 const shellArgs = isWindows ? ['-NoLogo'] : ['-l']
 
-/** Terminal output collects this long, then crosses to the window as one message, not hundreds. */
 const FLUSH_MS = 4
 
-/** How long a git command may take before it counts as no answer. */
 const GIT_TIMEOUT_MS = 4000
 
-/** A path for people: the home folder as ~. */
 function display(path: string) {
   const home = homedir()
   return path === home || path.startsWith(home + sep) ? `~${path.slice(home.length)}` : path
 }
 
-/**
- * A folder's git state: its current branch (null when detached, not a repository, or
- * without git) and its local branches, the current one among them.
- */
 async function readGit(path: string) {
   const git = async (...args: string[]) =>
     (await runGit(args, { cwd: path, timeout: GIT_TIMEOUT_MS })).stdout.trim()
   try {
     const listed = await git('branch', '--format=%(refname:short)')
     const branches = listed ? listed.split('\n').filter(Boolean) : []
-    // symbolic-ref also names a branch with no commits yet (a fresh repo), and fails on a
-    // detached HEAD, which has no branch.
     const branch = await git('symbolic-ref', '--short', '-q', 'HEAD').catch(() => '')
     if (branch && !branches.includes(branch)) branches.unshift(branch)
     return { branch: branch || null, branches }
@@ -170,15 +154,11 @@ function serve(port: MessagePortMain): void {
   const terminals = new Map<string, IPty>()
   const pending = new Map<string, string>()
   let timer: NodeJS.Timeout | null = null
-  // The simulator whose screen is being streamed to this window, if any.
   let unwatch: (() => void) | null = null
-  // Screen recordings this window started: stopped (and their files finished) if it goes.
   const recording = new Set<string>()
-  // A GitHub sign-in this window started: stopped if it goes.
   let stopSignIn: (() => void) | null = null
 
   const send = (message: HostMessage) => port.postMessage(message)
-  // Touches and keys for simulators, each through a helper that goes with the window.
   const inputs = simulatorInputs((udid, ok, error) =>
     send({ type: 'sim.inputs', udid, ok, ...(error ? { error } : {}) }),
   )

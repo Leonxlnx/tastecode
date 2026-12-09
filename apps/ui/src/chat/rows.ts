@@ -1,21 +1,13 @@
-/**
- * A chat's items as they're drawn, top to bottom: an item, or a run of the agent's steps
- * gathered into one block. Shared by the chat on the card (ChatView.tsx) and the side chat.
- */
 import type { ChatHunk, ChatItem } from '@yolren/contracts'
 import type { Tool } from './items'
 
 type Step = Tool | Extract<ChatItem, { kind: 'thinking' }>
 type Other = Exclude<ChatItem, Step>
 
-/** What's drawn, top to bottom: an item, or a run of the agent's steps. `turn` counts the
-    turns that ended before it. */
 export type Row =
   | { kind: 'steps'; id: string; items: Step[]; turn: number }
   | { kind: 'item'; item: Other; turn: number }
 
-/** The items as rows, with each finished turn's changes by file (for its files card) and
-    what the agent wrote in it (for its Copy). */
 export function rowsOf(items: ChatItem[]) {
   const rows: Row[] = []
   const patches = new Map<string, Map<string, ChatHunk[]>>()

@@ -1,33 +1,3 @@
-/**
- * Settings, on the dashboard card in a tab of its own (⌘, or the profile menu's gear;
- * Escape or Done goes back). Its sections down the left, picked at once (no switching
- * animation): General, Agents, Connections, Skills and Keyboard shortcuts (⌘/ opens it
- * there).
- *
- * - General: which chats send a system notification when they stop while you're
- *   elsewhere (every one, only those that need you, none), with a test.
- * - Agents: Claude Code and Codex, each a sheet built like the menus (a white card on a
- *   grey tray). The card lists the agent's accounts: the one in use marked with a dot, its
- *   plan, and how close its tightest limit is. A row opens downwards to every limit (a
- *   bar, when it starts over) and, for an account you added, Sign out and Remove. The
- *   tray adds another account, which opens the agent's own sign-in in your browser.
- *   (Work stays on the account in use when it runs out: switching accounts at a limit,
- *   once two switches here, breaks the agents' rules and was removed at the user's ask.)
- * - Connections: Claude Code's MCP servers for the project you're on (its own answer,
- *   each with its state and tools), added and removed through Claude Code's own `mcp`
- *   command, yours everywhere, the project's shared `.mcp.json`, or just you here.
- * - GitHub: the GitHub CLI, which the pull requests page reads through: installed or not,
- *   its accounts on github.com (the one in use, Use for another: `gh auth switch`),
- *   signing in on GitHub's own page (`GitHubSignIn`: the one-time code, copied and the page
- *   opened), and what the pull requests page shows (drafts, only repositories opened here).
- *   Signing out stays gh's own, in a terminal: the sign-in is shared with it.
- * - Skills: Claude Code's skills and commands, the project's and yours; a new one is a
- *   folder with a SKILL.md to fill in; one can be shown in Finder or put in the Trash.
- * - Keyboard shortcuts: every key the app answers, by where it works.
- *
- * Yolren never sees a password or a token: signing in happens on the agent's own page, and
- * the agent's tool keeps the sign-in. The state comes from agents.ts. Styles: desktop.css.
- */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type {
   Agent,
@@ -96,10 +66,8 @@ import { About } from './settings/About'
 
 const MAC = navigator.userAgent.includes('Mac')
 
-/** At or above this share of a limit, it shows in the warning colour (as in the menu). */
 const HIGH = 80
 
-/** What an account's row says at its end. */
 function standingText(account: AgentAccount, now: number): { text: string; high?: boolean } {
   if (account.signingIn)
     return { text: account.signingIn === 'browser' ? 'Waiting for your browser' : 'Starting' }
@@ -279,7 +247,6 @@ function AgentSheet({ agent, now }: { agent: Agent; now: number }) {
   )
 }
 
-/** A setting that's on or off: its name, what it does under it, a switch at the end. */
 function Toggle({
   label,
   detail,
@@ -320,7 +287,6 @@ const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'about', label: 'About', icon: <InfoIcon /> },
 ]
 
-/** A heading over a group, with tools at its end. */
 export function Heading({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="yl-set__heading">
@@ -329,8 +295,6 @@ export function Heading({ title, children }: { title: string; children?: ReactNo
     </div>
   )
 }
-
-/* ---------- General ---------- */
 
 const NOTIFY: { id: NotifyLevel; label: string; detail: string }[] = [
   { id: 'all', label: 'Every chat', detail: 'When one finishes, needs you or stops on an error' },
@@ -400,7 +364,6 @@ function General() {
   )
 }
 
-/** A bell, solid, for Send a test. */
 function SendTestIcon() {
   return (
     <svg className="nd-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden>
@@ -408,8 +371,6 @@ function SendTestIcon() {
     </svg>
   )
 }
-
-/* ---------- Agents ---------- */
 
 function Agents() {
   const { known, agents } = useAgents()
@@ -524,15 +485,12 @@ function Field({
   )
 }
 
-/** The folder Connections and Skills are for: the project you're on, if it's a real one. */
 function useFolder() {
   const workspace = useWorkspace()
   const project = projectOf(workspace)
   const real = project.opened ? project : null
   return { cwd: real?.id ?? '', name: real?.name ?? null }
 }
-
-/* ---------- Connections ---------- */
 
 const SCOPE_NAME: Record<McpServer['scope'], string> = {
   user: 'Yours',
@@ -834,8 +792,6 @@ function Connections() {
   )
 }
 
-/* ---------- Skills ---------- */
-
 function SkillRow({ skill, onGone }: { skill: Skill; onGone: () => void }) {
   const [open, setOpen] = useState(false)
   const [trashing, setTrashing] = useState(false)
@@ -1050,8 +1006,6 @@ function Skills() {
   )
 }
 
-/* ---------- GitHub ---------- */
-
 function GitHub() {
   const prefs = useGitHubPrefs()
   const account = useGitHubAccount()
@@ -1066,10 +1020,8 @@ function GitHub() {
     setReading(false)
   }
 
-  // Read as the section comes up, and again whenever who's signed in changes.
   useEffect(() => {
     void read()
-    // Only on coming up and when the account changes.
   }, [account])
 
   const use = async (login: string) => {
@@ -1205,8 +1157,6 @@ function GitHub() {
   )
 }
 
-/* ---------- Keyboard shortcuts ---------- */
-
 const mod = (key: string) => (MAC ? `⌘${key}` : `Ctrl ${key}`)
 const alt = (key: string) => (MAC ? `⌥⌘${key}` : `Ctrl Alt ${key}`)
 
@@ -1294,15 +1244,12 @@ function Shortcuts() {
   )
 }
 
-/* ---------- The page ---------- */
-
 export function Settings({
   onClose,
   section: asked = 'general',
   run = 0,
 }: {
   onClose: () => void
-  /** The section to show (⌘/ asks for Keyboard shortcuts); `run` changes with each ask. */
   section?: SettingsSection
   run?: number
 }) {
@@ -1314,10 +1261,8 @@ export function Settings({
   }
   const page = useRef<HTMLDivElement>(null)
 
-  // Focus comes here, so the keys work and nothing behind keeps it.
   useEffect(() => page.current?.focus({ preventScroll: true }), [])
 
-  // A section starts at its top.
   useLayoutEffect(() => {
     page.current?.closest('.nd-body')?.scrollTo({ top: 0 })
   }, [section])

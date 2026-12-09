@@ -1,13 +1,3 @@
-/**
- * A stand-in for the host's agents service, for a plain browser (where there's no host):
- * the same messages in, the same state out, with example accounts and made-up limits, so
- * the sidebar's card, Settings and the profile menu can be seen and tried. Nothing here
- * runs in the desktop app.
- *
- * It starts with nobody signed in. Signing in takes a moment and then succeeds. Adding a
- * second account to an agent plays a limit: a few seconds on, the first runs out of its
- * 5-hour limit (work stays on it: nothing moves to another account by itself).
- */
 import type { Agent, AgentAccount, AgentModel, ClientMessage } from '@yolren/contracts'
 
 const HOUR = 3_600_000
@@ -96,7 +86,6 @@ export function startDemo(tell: (agents: Agent[]) => void) {
       ],
     } satisfies Partial<AgentAccount>)
     say()
-    // A second account: soon the first runs out (and work stays on it).
     if (nth === 1) window.setTimeout(() => runOut(agent), 4000)
   }
 
@@ -124,7 +113,6 @@ export function startDemo(tell: (agents: Agent[]) => void) {
     timers.set(account, step)
   }
 
-  /** Work goes elsewhere once `gone` can't take it. */
   function leave(agent: Agent, gone: AgentAccount) {
     const next = agent.accounts.find((each) => each !== gone && each.signedIn) ?? agent.accounts[0]!
     if (agent.active === gone.id) agent.active = next.id

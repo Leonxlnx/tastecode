@@ -22,7 +22,6 @@ export function Tip({
   keys?: string
   end?: boolean
   above?: boolean
-  /** Says more than a name: wraps to a few lines. */
   wide?: boolean
 }) {
   return (

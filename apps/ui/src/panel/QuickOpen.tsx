@@ -1,27 +1,16 @@
-/**
- * Go to file (⌘P in Files): a search over every file in the project, the menus' sheet hung
- * at the top of the pane. Letters match in order anywhere in the path (the file's own name
- * counts most, then the start of a word); the files you opened lately come first while
- * nothing's typed. ↑ ↓ move, Enter opens, Escape clears then closes.
- */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { listAllFiles } from '../host'
 import { FileIcon, SearchIcon } from '../icons'
 import { light } from '../menu'
 import { glideHeight } from '../glide'
 
-/** Results drawn at most. */
 const SHOWN = 50
-/** Recently opened files kept per project. */
 const RECENT_KEPT = 8
 const RECENT_KEY = 'yolren.files.recent'
-/** The list's height gliding as a search changes it (the model picker's). */
 const RESIZE = { duration: 200, easing: 'cubic-bezier(0.25, 1, 0.5, 1)' }
 
-/** Every project's files as last read, so Go to file opens with them (read again then). */
 const lastRead = new Map<string, { files: string[]; truncated: boolean }>()
 
-/** Reads a project's files ahead of Go to file (Files does it as it comes up). */
 export function preloadFiles(root: string) {
   if (lastRead.has(root)) return
   void listAllFiles(root).then((found) => lastRead.set(root, found))
@@ -41,9 +30,7 @@ export function noteOpened(root: string, relative: string) {
   let all: Record<string, string[]> = {}
   try {
     all = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '{}') as Record<string, string[]>
-  } catch {
-    // Start over.
-  }
+  } catch {}
   const list = [relative, ...(all[root] ?? []).filter((one) => one !== relative)]
   all[root] = list.slice(0, RECENT_KEPT)
   localStorage.setItem(RECENT_KEY, JSON.stringify(all))
@@ -61,15 +48,12 @@ const isStart = (text: string, i: number) => {
   )
 }
 
-/** The query's letters in order in `text` from `from`, as early as they come, preferring
-    the start of a word when one is near. Their places, or null. */
 function subsequence(text: string, lower: string, query: string, from: number) {
   const marks: number[] = []
   let at = from
   for (const letter of query) {
     let found = lower.indexOf(letter, at)
     if (found < 0) return null
-    // A word's start a little further on reads better than a letter mid-word.
     for (let ahead = found + 1; ahead < Math.min(lower.length, found + 12); ahead++) {
       if (lower[ahead] === letter && isStart(text, ahead) && !isStart(text, found)) {
         found = ahead
@@ -85,7 +69,6 @@ function subsequence(text: string, lower: string, query: string, from: number) {
 function score(path: string, query: string): Found | null {
   const lower = path.toLowerCase()
   const nameAt = path.lastIndexOf('/') + 1
-  // In the file's own name first, else anywhere in the path.
   let marks = subsequence(path, lower, query, nameAt)
   let inName = !!marks
   if (!marks) marks = subsequence(path, lower, query, 0)
@@ -101,7 +84,6 @@ function score(path: string, query: string): Found | null {
   return { path, score: points - path.length * 0.5 - (marks.at(-1)! - marks[0]!), marks }
 }
 
-/** A path's part with its matched letters in ink. */
 function Marked({ text, from, marks }: { text: string; from: number; marks: number[] }) {
   const out = []
   let plain = ''
@@ -128,7 +110,6 @@ export function QuickOpen({
 }: {
   root: string
   closing: boolean
-  /** A path in the project. */
   onPick: (relative: string) => void
   onClose: () => void
 }) {
@@ -161,7 +142,6 @@ export function QuickOpen({
   }, [])
 
   const q = query.trim().toLowerCase().replace(/\s+/g, '')
-  // Recently opened files that are still there, else the shallowest files.
   const known = new Set(files ?? [])
   const recentHere = files ? recent.filter((one) => known.has(one)) : recent
   const browse = recentHere.length
@@ -179,7 +159,6 @@ export function QuickOpen({
   const heading = !q && recentHere.length ? 'Recently opened' : null
   const current = Math.min(lit, Math.max(0, results.length - 1))
 
-  // The list's height as it's drawn.
   useEffect(() => {
     const box = view.current
     if (!box) return
@@ -190,8 +169,6 @@ export function QuickOpen({
     return () => watch.disconnect()
   }, [])
 
-  // A search (or the files coming in) changed the list: its height glides there from what
-  // it was, exactly, so it ends where it rests.
   const shownKey = results.map((one) => one.path).join('\n')
   useLayoutEffect(() => {
     const box = view.current
@@ -217,7 +194,6 @@ export function QuickOpen({
       role="dialog"
       aria-label="Go to file"
       onBlur={(e) => {
-        // Pressing somewhere else closes it; leaving the window doesn't.
         if (!document.hasFocus()) return
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onClose()
       }}

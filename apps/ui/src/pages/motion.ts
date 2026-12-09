@@ -1,12 +1,3 @@
-/**
- * Script-driven motion for the new design. Used where an animation moves
- * text: it's stepped by whole pixels from here, because the browser draws
- * text on whole pixels while boxes land on fractions, and anything moved by
- * fractions (or by a transform on its own layer) shudders or blurs until it
- * stops.
- */
-
-/** A CSS cubic-bezier() as a function of progress (0–1). */
 export function bezier(x1: number, y1: number, x2: number, y2: number) {
   const at = (a: number, b: number, t: number) =>
     3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3
@@ -23,11 +14,6 @@ export function bezier(x1: number, y1: number, x2: number, y2: number) {
   }
 }
 
-/**
- * Runs a number from `from` to `to` over `duration` ms, calling onFrame
- * every frame (round there if it drives pixels) and onDone at the end.
- * Returns a cancel function that stops it where it is, without onDone.
- */
 export function tween(
   from: number,
   to: number,

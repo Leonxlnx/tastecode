@@ -43,16 +43,11 @@ import { PRODUCT_NAME } from './product'
 const HELP = HELP_LINKS.map((link) => link.label)
 
 const MAC = navigator.userAgent.includes('Mac')
-/** How long the fade-out takes before it's removed (desktop.css matches). */
 const EXIT_MS = 100
-/** At or above this share of a limit, it shows in the warning colour. */
 const HIGH = 80
-/** The sheet's width. */
 const WIDTH = 216
-/** From the sheet's left edge to the middle of its icons: its padding, 10px, half an icon. */
 const ICON_MID = 4 + 10 + 8
 
-/** A provider's logo: only its shape, painted in the icons' tone. */
 function Logo({ src }: { src: string }) {
   const image = `url("${src}")`
   return <span className="yl-logo" style={{ maskImage: image, WebkitMaskImage: image }} />
@@ -65,19 +60,13 @@ export function ProfileMenu({
   onSettings,
 }: {
   open: boolean
-  /** The account switcher: the menu hangs under it and ignores clicks on it. */
   anchor: RefObject<HTMLElement | null>
-  /** `returnFocus`: put focus back on the switcher (closing from the keyboard). */
   onClose: (returnFocus: boolean) => void
-  /** Opens Settings (the gear, and Connect your agents). */
-  /** Settings, at a section (Keyboard shortcuts) if one is named. */
   onSettings: (section?: string) => void
 }) {
   const id = useId()
   const { agents } = useAgents()
   const now = useNow()
-  // Every signed-in account, the one each agent is using first. An agent with several
-  // names each by its address; one with a single account goes by the agent's name.
   const usage = agents.flatMap((agent) => {
     const signedIn = agent.accounts.filter((account) => account.signedIn)
     return signedIn
@@ -99,7 +88,6 @@ export function ProfileMenu({
   const cardLight = useRef<HTMLSpanElement>(null)
   const trayLight = useRef<HTMLSpanElement>(null)
 
-  // Mounted while open; on close it fades out, then goes. Each opening starts collapsed.
   useEffect(() => {
     if (open) {
       setShown(true)
@@ -116,8 +104,6 @@ export function ProfileMenu({
     return () => window.clearTimeout(fade)
   }, [open])
 
-  // Hangs under the switcher, its icons in a column under the switcher's avatar, inside
-  // the app's shell (so its tokens apply), before paint.
   useLayoutEffect(() => {
     if (!shown) return
     const switcher = anchor.current
@@ -129,12 +115,10 @@ export function ProfileMenu({
     setPlace({ left: Math.max(4, Math.round(left)), top: Math.round(box.bottom + 4), width: WIDTH })
   }, [shown, anchor])
 
-  // Focus goes to the sheet once it's there, so the keys work straight away.
   useEffect(() => {
     if (open && shown && host) sheet.current?.focus({ preventScroll: true })
   }, [open, shown, host])
 
-  // A click elsewhere, or the window losing focus or resizing, closes it.
   useEffect(() => {
     if (!open) return
     const onPointerDown = (e: PointerEvent) => {
@@ -156,8 +140,6 @@ export function ProfileMenu({
   const rowEl = (key: string | null) =>
     key === null ? null : (sheet.current?.querySelector<HTMLElement>(`[data-row="${key}"]`) ?? null)
 
-  // Each part (the card, the tray) has its own highlight; only the one holding the row
-  // you're on shows.
   useLayoutEffect(() => {
     const row = rowEl(active)
     const lit = row?.classList.contains('yl-dd__item') ? row : null
@@ -165,7 +147,6 @@ export function ProfileMenu({
     light(trayLight.current, lit?.closest('.yl-dd__tray') ? lit : null)
   })
 
-  /** The rows you can reach now: not those inside a closed row. */
   const reachable = () =>
     [...(sheet.current?.querySelectorAll<HTMLElement>('[data-row]') ?? [])]
       .filter((row) => !row.closest('.yl-acc:not([data-open])'))
@@ -209,7 +190,6 @@ export function ProfileMenu({
 
   if (!shown || !host) return null
 
-  /** A row: lit when you're on it; a row that opens shows a chevron and toggles. */
   const row = (
     key: string,
     content: ReactNode,
@@ -238,7 +218,6 @@ export function ProfileMenu({
     </div>
   )
 
-  /** What a row opens: slides open under it, out of reach while closed. */
   const below = (key: string, children: ReactNode) => (
     <div
       key={`${key}:below`}

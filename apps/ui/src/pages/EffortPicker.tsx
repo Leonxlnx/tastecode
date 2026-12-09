@@ -1,42 +1,3 @@
-/**
- * Effort, in the chat box's row (NewChat.tsx): the level as plain text with
- * a chevron, next to the model. Click it and the slider takes their place:
- * no card, just the slider, laid over the model and the level on the row's
- * own line, its right end where the level's was. It is measured one to one
- * from the reasoning-effort slider reference and worn in the accent orange.
- *
- * It grows out of the level: a pill the level's size that fades in and
- * runs out to the left to its full length, uncovering the fill and the
- * thumb as it goes, while the model and the level fade under it. Closing,
- * it draws back the same way, at the same speed, and they fade back in as
- * it clears them. While it's over the row, the row keeps the level it
- * opened on, so nothing moves about out of sight; a new level swaps in as
- * the slider starts to draw back, the model gliding over to make room in
- * plain view, and the slider draws back into where that level is going.
- *
- * The slider is a pill track with a tick at each level, each taller than
- * the last, and a fill that wraps a white thumb in a ring. The ticks show
- * through all three: grey on the track, darker in the fill, dark on the
- * thumb; the chosen level's tick takes the accent.
- *
- * Press the thumb (or anywhere on the track) and it stretches into a pill
- * while a tab pops up out of the track's top edge, one shape with it: the
- * model's version in bold and the level quieter, un-blurring in. Drag and
- * both follow; passing a tick, the level rolls over to the new one, up or
- * down with it, while the version glides to its new place and the tab
- * resizes round them. The label is cut to the tab's own outline, so
- * whatever is still moving, rolling or resizing, none of it shows outside
- * the tab. Near the track's ends the tab stops short and its
- * side tightens, so its foot stays on the track. Let go and the thumb
- * springs to the nearest level and back into a circle, and the tab sinks
- * back in. Click a level instead and the thumb travels there with the tab
- * riding along, sinking a beat after it arrives. Arrow keys, Home and End
- * do the same.
- *
- * The slider closes on a click elsewhere, Escape, or the window losing
- * focus or resizing. All its motion is springs in one frame loop that stops
- * when they settle. Styles: effort.css.
- */
 import {
   useEffect,
   useLayoutEffect,
@@ -51,50 +12,29 @@ import { bezier, reducedMotion } from './motion'
 import { ChevronIcon } from './NavIcons'
 import { SwapText } from './SwapText'
 
-/* Geometry, in CSS pixels, in the reference's proportions. */
-/** The track, and its padding round the thumb. The first and last levels
-    sit half its height in from the ends; the rest are spread between. */
 const W = 220
 const H = 32
 const INSET = 3
-/** The thumb: a circle at rest, a pill while held. */
 const THUMB = 26
 const THUMB_HELD = 33
-/** The ticks: this tall at the first level, growing to this at the last. */
 const TICK_MIN = 4.5
 const TICK_MAX = 9.5
-/** The tab's height above the track. */
 const TAB_H = 20
-/** How far a side of the tab runs out, top corner to foot; and at its tightest. */
 const SIDE = 25
 const SIDE_MIN = 15.5
-/** How near the track's ends the tab's flat top, and its foot, may come. */
 const TAB_EDGE = 24
 const FOOT_EDGE = 8.5
-/** The flat top is this much narrower than the label under it. */
 const LABEL_TRIM = 5
-/** The box over the track that the label is cut out of: taller than the tab,
-    for when it springs a little past its height. */
 const CLIP_H = 26
-/** How long the tab stays up after a key press. */
 const LINGER = 700
-/** Growing out of the level: it eases off from rest, so it never jumps, runs,
-    and lands long and soft. (Drawing back has its own curve: RETREAT.) */
 const GLIDE_CURVE = [0.3, 0, 0, 1] as const
 const GLIDE = { duration: 520, easing: `cubic-bezier(${GLIDE_CURVE.join(', ')})` }
 const glide = bezier(...GLIDE_CURVE)
-/** How long the slider takes to fade in as it starts to grow. */
 const FADE_IN = 220
-/** Drawing back into the level: it moves from the first frame (a close shouldn't hang)
-    and lands soft, a little quicker than it grew. */
 const RETREAT = { duration: 420, easing: 'cubic-bezier(0.2, 0, 0, 1)' }
-/** How quickly the slider's insides (fill, thumb, ticks, tab) go as it starts to close. */
 const INSIDES_OUT = 120
-/** Into the close, where the track starts to dissolve and the level to come back. */
 const DISSOLVE_AT = 0.5
-/** The shortest fade for a row item the slider sweeps over. */
 const SWEEP_FADE_MIN = 60
-/** The row's own hover transitions, kept alongside an opacity timing. */
 const ROW_HOVER = 'background-color var(--dur-hover) ease, color var(--dur-hover) ease'
 
 type Spring = {
@@ -113,7 +53,6 @@ const spring = (value: number, stiffness: number, damping: number): Spring => ({
   damping,
 })
 
-/** Steps a spring on, in slices short enough to keep the stiff ones steady. */
 function advance(s: Spring, dt: number) {
   for (let left = dt; left > 0; left -= 0.004) {
     const h = Math.min(left, 0.004)
@@ -126,7 +65,6 @@ const settled = (s: Spring) => Math.abs(s.target - s.value) < 0.005 && Math.abs(
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 const n = (v: number) => Math.round(v * 100) / 100
 
-/** How far into the glide (ms) the slider has grown through this share of its run. */
 function glideTime(share: number) {
   if (share <= 0) return 0
   if (share >= 1) return GLIDE.duration
@@ -144,19 +82,10 @@ function glideTime(share: number) {
 const rowItems = (trigger: HTMLElement) =>
   [...(trigger.closest('.nd-model')?.children ?? [])] as HTMLElement[]
 
-/**
- * Times the row's fade to the slider growing over it, just before it opens.
- * Each item goes while the slider's growing end sweeps across it, from where
- * it reaches the item's right edge to where it passes its left, so nothing
- * vanishes before it's covered. The level, under the slider from the start,
- * stays while the slider fades in over it, then goes. (Closing is the other
- * way round: see close.)
- */
 function sweepOut(trigger: HTMLElement) {
   if (reducedMotion()) return
   const level = trigger.getBoundingClientRect()
   const right = level.right
-  // The slider starts as a pill the level's width (at least its height).
   const from = clamp(level.width, H, W)
   const at = (reach: number) => glideTime((reach - from) / (W - from))
   for (const item of rowItems(trigger)) {
@@ -164,7 +93,6 @@ function sweepOut(trigger: HTMLElement) {
     const near = right - box.right
     const far = right - box.left
     const [delay, duration] =
-      // Within a pixel: the slider lands on whole pixels, the row on fractions.
       far <= from + 1 ? [FADE_IN, 1] : [at(near), Math.max(SWEEP_FADE_MIN, at(far) - at(near))]
     item.style.transition = `opacity ${duration}ms linear ${delay}ms, ${ROW_HOVER}`
   }
@@ -193,19 +121,6 @@ function rim(x: number) {
   return { y: r - c, ux: c / r, uy: d / r }
 }
 
-/**
- * The tab's outline, from its left foot up and over to its right foot. The
- * track's top edge is y = 0; up is negative. `xl` and `xr` are the ends of
- * its flat top, `rl` and `rr` how far each side runs out, `h` its height.
- * A side is one S: a concave sweep off the track, a lean, then a rounded
- * shoulder. Near an end a foot lands on the track's rounded end, so it
- * sets down on that curve and runs off along it, rather than stopping in
- * a flat ledge over the track's edge. Three uses: 'fill' closes it a
- * little way into the track, over the track's own edge; 'line' leaves it
- * open, for the hairline along it; 'clip' closes it along the track's edge
- * and sets it in the label's box (CLIP_H tall, its foot on the track), to
- * cut the label to the tab.
- */
 function tabOutline(
   xl: number,
   xr: number,
@@ -233,7 +148,6 @@ function tabOutline(
   return use === 'clip' ? `${edge}Z` : `${edge}V${n(b.y + 1.5)}L${n(x0)} ${n(a.y + 1.5)}Z`
 }
 
-/** Text that rolls when it changes: up when the level rises, down when it falls. */
 function Roll({ text, index }: { text: string; index: number }) {
   const [items, setItems] = useState([{ text, key: 0, dir: 0, out: false }])
   const last = useRef({ text, index, key: 0 })
@@ -270,7 +184,6 @@ type EffortProps = {
   levels: string[]
   value: number
   onChange: (index: number) => void
-  /** The model's version, in bold in the tab. */
   version: string
 }
 
@@ -278,7 +191,6 @@ export function EffortPicker(props: EffortProps) {
   const { levels, value } = props
   const trigger = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
-  // Whether the slider is over the row: from opening until it starts to leave.
   const [covered, setCovered] = useState(false)
   const host = trigger.current?.closest('.nd') as HTMLElement | null | undefined
   // The level the row shows: while the slider is over it, the one it opened
@@ -333,7 +245,6 @@ export function EffortPicker(props: EffortProps) {
 function EffortPopup(
   props: EffortProps & {
     anchor: HTMLElement
-    /** It has started to leave: the row can come back from under it. */
     onLeaving: () => void
     onClose: (focusBack: boolean) => void
   },
@@ -355,17 +266,13 @@ function EffortPopup(
   const label = useRef<HTMLSpanElement>(null)
   const labelClip = useRef<HTMLSpanElement>(null)
   const measure = useRef<HTMLSpanElement>(null)
-  /** Each level's label, measured. */
   const widths = useRef<number[]>(levels.map(() => 0))
   const closing = useRef(false)
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null)
   const [dragging, setDragging] = useState(false)
-  /** Whether the tab is up (or on its way). */
   const [shown, setShown] = useState(false)
 
-  /** Half the tab's flat top, for a label this wide. */
   const halfTop = (labelWidth: number) => Math.max(0, labelWidth - LABEL_TRIM) / 2
-  /** Where the tab's centre may go: its flat top clear of the track's ends. */
   const tabCentre = (x: number, labelWidth: number) => {
     const half = halfTop(labelWidth)
     return TAB_EDGE + half > W - TAB_EDGE - half
@@ -373,8 +280,6 @@ function EffortPopup(
       : clamp(x, TAB_EDGE + half, W - TAB_EDGE - half)
   }
 
-  // x and w: the thumb's centre and width; up: how far the tab is out (0–1);
-  // cx and tw: the tab's centre and its label's width.
   const springs = useRef({
     x: spring(stopAt(value), 420, 30),
     w: spring(THUMB, 1400, 75),
@@ -403,7 +308,6 @@ function EffortPopup(
       thumb.current.style.width = `${n(w)}px`
       thumb.current.style.transform = `translateX(${n(left)}px)`
     }
-    // The thumb's ticks stay where the track's are while it slides over them.
     if (thumbTicks.current) thumbTicks.current.style.transform = `translateX(${n(-left)}px)`
     if (fill.current) fill.current.style.width = `${n(x + w / 2 + INSET)}px`
 
@@ -412,19 +316,14 @@ function EffortPopup(
     const c = tabCentre(s.cx.value, s.tw.value)
     const xl = c - half
     const xr = c + half
-    // Near an end, the side on that end tightens so its foot stays on the track.
     const rl = clamp(xl - FOOT_EDGE, SIDE_MIN, SIDE)
     const rr = clamp(W - FOOT_EDGE - xr, SIDE_MIN, SIDE)
     if (tab.current) tab.current.style.visibility = up < 0.02 ? 'hidden' : 'visible'
     tabFill.current?.setAttribute('d', tabOutline(xl, xr, rl, rr, up * TAB_H, 'fill'))
     tabLine.current?.setAttribute('d', tabOutline(xl, xr, rl, rr, up * TAB_H, 'line'))
-    // The label only shows through the tab's own shape, as it is right now.
     if (labelClip.current) {
       labelClip.current.style.clipPath = `path("${tabOutline(xl, xr, rl, rr, up * TAB_H, 'clip')}")`
     }
-    // The label rides the tab, leaning off a tightened side. It's set from
-    // its left end, at the width the tab is springing through, so the
-    // version glides to its new place while the level rolls beside it.
     if (label.current) {
       const lx = c + (rr - rl) * 0.22 - s.tw.value / 2
       label.current.style.transform = `translate(${n(lx)}px, ${n((1 - Math.min(up, 1)) * 9)}px)`
@@ -466,7 +365,6 @@ function EffortPopup(
     frame.current = requestAnimationFrame(tick)
   }
 
-  /** Sinks the tab back into the track, slower than it came. */
   const lower = () => {
     window.clearTimeout(linger.current)
     const up = springs.current.up
@@ -477,7 +375,6 @@ function EffortPopup(
     kick()
   }
 
-  /** Pops the tab up; unless it's held, it sinks back after a beat. */
   const raise = (hold: boolean) => {
     window.clearTimeout(linger.current)
     const up = springs.current.up
@@ -499,13 +396,6 @@ function EffortPopup(
     `inset(-1px -1px -1px ${n(clamp(W - width, 0, W - H) - 1)}px round ${H / 2 + 1}px)`
   const whole = `inset(-1px round ${H / 2 + 1}px)`
 
-  /**
-   * Closes back into the level. Its insides (the fill, the thumb, the ticks, the tab) go
-   * first, so what draws back is the bare track, light as the level's own hover card.
-   * The model and the hairline come back at once under it and it uncovers them as it
-   * goes; then the track dissolves while the level fades back in under it, so the last
-   * of it turns into the level's text. Unmounts when it's gone.
-   */
   const close = (focusBack: boolean) => {
     if (closing.current) return
     closing.current = true
@@ -518,8 +408,6 @@ function EffortPopup(
           ? `opacity ${settle}ms ease ${wait}ms, ${ROW_HOVER}`
           : `opacity 0s, ${ROW_HOVER}`
     }
-    // A level chosen meanwhile swaps in now, so the model glides over in view
-    // rather than having moved unseen.
     flushSync(props.onLeaving)
     const done = () => {
       for (const item of row) item.style.transition = ''
@@ -536,7 +424,6 @@ function EffortPopup(
         fill: 'forwards',
       })
     }
-    // Draw back into where the level is going, not where it is this frame.
     box.animate([{ clipPath: whole }, { clipPath: pill(restingWidth(anchor)) }], {
       ...RETREAT,
       fill: 'forwards',
@@ -553,8 +440,6 @@ function EffortPopup(
   const closeRef = useRef(close)
   closeRef.current = close
 
-  // Measure the labels and lay it over its trigger: right ends lined up, on
-  // the row's centre line.
   useLayoutEffect(() => {
     const spans = [...(measure.current?.children ?? [])] as HTMLElement[]
     widths.current = spans.map((s) => s.offsetWidth)
@@ -570,7 +455,6 @@ function EffortPopup(
     track.current?.focus({ preventScroll: true })
   }, [])
 
-  // Grow out of the level: the pill fades in, then runs out to full length.
   useLayoutEffect(() => {
     const box = panel.current
     if (!place || !box || reducedMotion()) return
@@ -578,7 +462,6 @@ function EffortPopup(
     box.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_IN, easing: 'ease-out' })
   }, [place])
 
-  // A new level: the tab resizes to its label; the thumb springs to it unless held.
   useEffect(() => {
     const s = springs.current
     s.tw.target = widths.current[value] ?? 0
@@ -634,12 +517,9 @@ function EffortPopup(
     if (e.button !== 0) return
     e.preventDefault()
     e.currentTarget.focus({ preventScroll: true })
-    // A pointer that's already gone can't be captured; the drag still starts.
     try {
       e.currentTarget.setPointerCapture(e.pointerId)
-    } catch {
-      /* not capturable */
-    }
+    } catch {}
     held.current = true
     const s = springs.current
     s.w.target = THUMB_HELD
@@ -663,14 +543,11 @@ function EffortPopup(
     held.current = false
     setDragging(false)
     const s = springs.current
-    // Where the pointer is, not where the thumb has got to: a quick click on
-    // a level lands on that level.
     const i = nearest(s.x.target)
     const far = Math.abs(s.x.value - stopAt(i)) > 2
     s.x.target = stopAt(i)
     s.w.target = THUMB
     choose(i)
-    // Still on its way there: the tab rides along, and sinks a beat after.
     if (far) raise(false)
     else lower()
   }
@@ -695,7 +572,6 @@ function EffortPopup(
     raise(false)
   }
 
-  /** A tick at each level; `on` is the level whose tick takes the accent. */
   const ticks = (on?: number) =>
     levels.map((_, i) => (
       <span
@@ -730,17 +606,13 @@ function EffortPopup(
         data-dragging={dragging || undefined}
         data-tab={shown || undefined}
       >
-        {/* The track's surface. */}
         <span className="nd-effort__bed" aria-hidden />
-        {/* The tab: drawn over the track's top edge, under everything on it. */}
         <svg ref={tab} className="nd-effort__tab" width={W} height={H} aria-hidden>
           <path ref={tabFill} className="nd-effort__tab-fill" />
           <path ref={tabLine} className="nd-effort__tab-line" />
         </svg>
-        {/* The label, cut to the tab's outline so it never shows outside it. */}
         <span ref={labelClip} className="nd-effort__label-clip" aria-hidden>
           <span ref={label} className="nd-effort__label">
-            {/* The version stays; the level rolls over to the new one. */}
             <b>{props.version}</b> <Roll text={levels[value]!} index={value} />
           </span>
         </span>
@@ -762,8 +634,6 @@ function EffortPopup(
           onKeyDown={onKeyDown}
         >
           {ticks(value)}
-          {/* The fill and the thumb carry their own ticks, so a tick changes
-              colour exactly where their edges cross it. */}
           <span ref={fill} className="nd-effort__fill" aria-hidden>
             {ticks()}
           </span>

@@ -1,20 +1,3 @@
-/**
- * A chat, on the dashboard card: its title over a column of what was said and done (your
- * messages, the agent's steps and answers, the files a turn changed, the end-of-turn box:
- * items.tsx), and at the foot what's going on now (the step under way and how long it's
- * been, the agent's task list) over the chat box, which replies.
- *
- * The column follows what's new while you're at its end; scrolled away it keeps still, and
- * a button brings the latest back. Escape stops the agent. The state is the chat store's
- * (store.ts), which the host keeps current. Styles: chat.css.
- *
- * What's opened in it (a step, a folded run, a changed file) is kept here (`Folds`), and
- * once a few are open the header offers Collapse all, the Files tool's button.
- *
- * After the title, where it runs: its folder and its branch, a chip each with its icon
- * (pressed, the folder shows in Finder and the branch opens the panel's Changes), or
- * No folder.
- */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ChatItem, ChatTask } from '@yolren/contracts'
 import { Composer } from '../Composer'
@@ -58,7 +41,6 @@ import { rowsOf } from './rows'
 import { phaseOf, useThinkingWord } from './words'
 import { REVEAL } from '../system'
 
-/** How long it's been, counting. */
 function Clock({ since }: { since: number }) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -70,15 +52,12 @@ function Clock({ since }: { since: number }) {
 
 const TASKS_KEY = 'yolren.chat.tasks'
 const MAC = navigator.userAgent.includes('Mac')
-/** Info's and Changes' shortcuts (RightPanel.tsx), as the keyboard shows them. */
 const INFO_KEYS = MAC ? '⌘I' : 'Ctrl I'
 const CHANGES_KEYS = MAC ? '⇧⌘D' : 'Ctrl Shift D'
 const FIND_KEYS = MAC ? '⌘F' : 'Ctrl F'
 /** How near a long chat's top (in px) its earlier turns are asked for. */
 const OLDER_NEAR = 600
 
-/** The agent's task list, over the chat box while it works: how far along it is, and each
-    task with its mark. It folds to its heading, which then names the task under way. */
 function Tasks({ tasks }: { tasks: ChatTask[] }) {
   const [open, setOpen] = useState(() => localStorage.getItem(TASKS_KEY) !== 'folded')
   const done = tasks.filter((task) => task.state === 'done').length
@@ -136,13 +115,9 @@ export function ChatView({
   onFork,
 }: {
   id: string
-  /** Opens the right panel's Info on this chat. */
   onInfo: () => void
-  /** Opens the right panel's Changes. */
   onChanges: () => void
-  /** Goes to New chat (from a chat that isn't there). */
   onNew: () => void
-  /** A fork of this chat was made: shows it (in a tab of its own). */
   onFork: (fork: string) => void
 }) {
   const known = useChatsKnown()
@@ -156,12 +131,6 @@ export function ChatView({
   const lastUserAt = data.items.findLastIndex((item) => item.kind === 'user')
   const look = runningLook(id)
   const tasks = info?.tasks ?? []
-  // The task list over the box is this turn's: a list left from the turn before doesn't
-  // come back as the next one starts (the user saw the old list every time they sent). As
-  // the turn ends it stays a moment, so its last check is seen, then folds away. "This
-  // turn's" is whether the agent changed the list since the turn began, and stays so: told
-  // by comparing with the list as the turn began, the card went away whenever the agent's
-  // list passed through that same state again (a plan taken up again after a stop).
   const tasksKey = JSON.stringify(tasks)
   const [turnTasks, setTurnTasks] = useState({ working, key: tasksKey, touched: false })
   if (turnTasks.working !== working || turnTasks.key !== tasksKey)
@@ -187,12 +156,8 @@ export function ChatView({
     return () => clearTimeout(timer)
   }, [lingering])
   const plan = (working && fresh) || lingering
-  // With nothing more exact to say about what it's doing, a word for it, the next one each
-  // time the agent moves on.
   const word = useThinkingWord(id, phaseOf(data.items))
 
-  // What's opened in the column (items.tsx: Folds). Cut back (a message sent again in other
-  // words), it starts over: what was open may be gone.
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set())
   const [length, setLength] = useState(data.items.length)
   if (length !== data.items.length) {
@@ -211,12 +176,9 @@ export function ChatView({
       }),
   }
 
-  // The column keeps to its end while you're there (`stuck`), and lets go when you scroll
-  // away; `away` shows the way back.
   const scroller = useRef<HTMLDivElement>(null)
   const column = useRef<HTMLDivElement>(null)
   const [away, setAway] = useState(false)
-  // It follows its end as things arrive, gliding after them (follow.ts).
   const follower = useRef<Follower | null>(null)
   useEffect(() => {
     const box = scroller.current
@@ -229,7 +191,6 @@ export function ChatView({
       follower.current = null
     }
   }, [id, data.loaded])
-  // Your own message always brings the end back.
   useLayoutEffect(() => {
     if (lastUser) follower.current?.toEnd(true)
   }, [lastUser])
@@ -259,17 +220,13 @@ export function ChatView({
       box.scrollTop += box.scrollHeight - was.height
     top.current = { chat: id, first, height: box.scrollHeight }
   })
-  // Find in the chat (FindBar.tsx): ⌘F while this chat is the page that's up and nothing
-  // else (the right panel, an editor) has the keys.
   const [finding, setFinding] = useState(false)
-  // Opened from search's messages: the find bar comes up on its words, at that message.
   const findAsk = useFindAsk(id)
   const [askSeen, setAskSeen] = useState(0)
   if (findAsk && findAsk.run !== askSeen) {
     setAskSeen(findAsk.run)
     setFinding(true)
   }
-  // Taken once the find bar has it, so coming back to the chat later doesn't open it again.
   useEffect(() => {
     if (findAsk) doneFind(findAsk.run)
   }, [findAsk])
@@ -287,7 +244,6 @@ export function ChatView({
       if (focus && focus !== document.body && !focus.closest('.nd-main')) return
       e.preventDefault()
       setFinding(true)
-      // Already open: its field again, its words selected.
       box.closest('.yl-thread')?.querySelector<HTMLInputElement>('.yl-find__field')?.select()
     }
     document.addEventListener('keydown', onKey)
@@ -326,8 +282,6 @@ export function ChatView({
     if (made) onFork(made)
   }
   const placeOf = (item: ChatItem) => data.items.indexOf(item)
-  /** A turn can be forked from where the agent can go back to its end (it ended well and
-      says where), or, for the newest with nothing under way, as the chat stands. */
   const forkable = (turn: Extract<ChatItem, { kind: 'turn' }>) =>
     (turn.state === 'done' && Boolean(turn.point)) ||
     (turn.id === lastTurn &&
@@ -337,8 +291,6 @@ export function ChatView({
         .slice(placeOf(turn) + 1)
         .every((one) => one.kind === 'notice' || one.kind === 'wrap'))
   const waiting = summary.state === 'waiting'
-  // The run of steps the agent is in now: the last thing it did, with nothing written
-  // after it (your own queued message or a notice under it doesn't end it).
   const lastWork = rows.findLast(
     (row) => row.kind === 'steps' || row.item.kind === 'text' || row.item.kind === 'turn',
   )
@@ -347,7 +299,6 @@ export function ChatView({
     <div
       className="yl-thread"
       onKeyDown={(e) => {
-        // Escape stops the agent, unless something open (a menu, a field) took it.
         if (e.key !== 'Escape' || e.defaultPrevented || !working) return
         if (document.querySelector('.yl-dd, .nd-menu')) return
         e.preventDefault()
@@ -356,7 +307,6 @@ export function ChatView({
     >
       <header className="yl-thread__head">
         <h1 className="yl-thread__title">{summary.title}</h1>
-        {/* Where it runs: its folder, and the branch that folder is on. */}
         <div className="yl-thread__where">
           {!summary.cwd ? (
             <span className="yl-thread__chip">
@@ -392,7 +342,6 @@ export function ChatView({
           )}
         </div>
         <span className="yl-thread__gap" />
-        {/* A few things open: one button folds them all away (the Files tool's). */}
         <ToolFold shown={opened.size > 1}>
           <HeadTool label="Collapse all" onClick={() => setOpened(new Set())}>
             <CollapseIcon />
@@ -440,8 +389,6 @@ export function ChatView({
               const item = row.item
               switch (item.kind) {
                 case 'user': {
-                  // Where the agent can go back to before it: sent again in other words (not
-                  // while it works), or forked from.
                   const back = !item.queued && rewindable(data.items, placeOf(item))
                   return (
                     <UserMessage
@@ -487,7 +434,6 @@ export function ChatView({
                     />
                   )
                 case 'wrap':
-                  // The newest one only, until it's put away or you've said something since.
                   return item.closed || working || data.items.indexOf(item) < lastUserAt ? null : (
                     <WrapBox key={item.id} chat={id} item={item} onSay={say} />
                   )
@@ -507,7 +453,6 @@ export function ChatView({
           <ChevronIcon size={14} />
           Latest
         </button>
-        {/* What's going on now: the step under way and how long the turn has run. */}
         <div className="yl-acc yl-thread__now" data-open={working || undefined} inert={!working}>
           <div className="yl-acc__inner">
             <div className="yl-now" role="status">
@@ -535,7 +480,6 @@ export function ChatView({
           info={info}
           onCommand={(name) => {
             if (name === 'clear') return onNew()
-            // Fork: from the end of the newest turn, where that can be done.
             const turn = data.items.findLast((item) => item.kind === 'turn')
             if (turn?.kind === 'turn' && forkable(turn)) fork({ after: turn.id })
           }}

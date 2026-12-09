@@ -1,41 +1,3 @@
-/**
- * The chat box, on the New chat page: a white card resting on a grey tray.
- *
- * The card holds the message field and, under it, a row: attach (+) and the permissions
- * (Full access to start; its menu has the four modes) on the left; on the right, as in the lab, the model and its effort as two
- * controls with a hairline between them. The model opens its picker (ModelPicker), and a
- * new one's name swaps in letter by letter (SwapText), the effort's tab following its
- * version. The effort is the lab's picker (EffortPicker): press it and its slider grows
- * out of the level over the two of them. The tray shows below the card as a band saying
- * where the chat runs: the project and its branch on the left, Local on the right.
- *
- * Attachments go into the text, where you put them: a chip each, set in at the caret
- * ("make the header like this [Image 1], but darker"). They come from the + menu
- * (AttachMenu: add files or photos, at the last place you were typing), from pasting into
- * the field, or from dropping on the box (at the drop point; the box's edge darkens while
- * files are over it). The field is a plain-text editable element so it can hold them; the
- * chips and reading the message back in order are in message.ts. Backspace, or the cross
- * a chip shows under the pointer, takes one out; undo brings it back. A chip opens from
- * nothing as it's set in and folds away as it's taken out, so the text beside it glides
- * rather than jumps (message.ts, growIn and foldOut).
- *
- * The + menu's other row starts a slash command: a slash at the caret, as if typed.
- *
- * Send sits in a pocket at the bottom right: the card reaches down into the tray there as
- * a tab, joined to the card's bottom edge by an inward curve, with send inside it at an
- * even gap all round. Send is a full squircle, a quiet grey until there's something to
- * send (text or an attachment), then ink.
- *
- * Sending is real (chat/store.ts): on New chat it starts a chat in the project's folder and
- * `onSent` says which, so the page can show it; under a chat (`chat`, `info`) it's that
- * chat's box: it shows how the chat runs (its model, effort and permissions, changed there
- * at once), its folder and branch in place of the project menus, and while the agent works
- * send is Stop until you type (a message sent meanwhile waits its turn). A model no agent
- * here can run, or an example project with no folder, says so above the box instead of
- * sending. The workspace (Local or Worktree) is still a placeholder. Enter sends,
- * Shift+Enter starts a new line. The field grows with its text up to a cap, then scrolls.
- * Styles: desktop.css (.yl-chat, .yl-inline).
- */
 import {
   useEffect,
   useLayoutEffect,
@@ -129,13 +91,10 @@ import {
 /** The tray's menus. */
 type TrayMenu = 'project' | 'branch' | 'workspace' | 'permission'
 
-/** The permissions menu's switch for the agent's questions (not a mode). */
 const QUESTIONS = 'questions'
 
-/** Whether a drag carries files (not text or a link from the page). */
 const carriesFiles = (types: readonly string[]) => types.includes('Files')
 
-/** Where New chat's box was when it sent, for the chat's own box to glide in from. */
 let sentFrom: { rect: DOMRect; at: number } | null = null
 
 export function Composer({
@@ -144,35 +103,21 @@ export function Composer({
   onSent,
   onCommand,
 }: {
-  /** The chat this is the box of; none on New chat. */
   chat?: ChatSummary | null
-  /** What's known of that chat: how it runs. */
   info?: ChatInfo | null
-  /** New chat sent its first message: the chat it started. */
   onSent?: (id: string) => void
-  /** One of Yolren's own slash commands that the page does: `clear` (a new chat), `fork`. */
   onCommand?: (name: 'clear' | 'fork') => void
 }) {
   const [parts, setParts] = useState<Part[]>([])
   // How hard the model thinks before it answers: one of the model's own levels.
   const [effort, setEffort] = useState(() => loadChoices().effort)
   const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
-  // Where the chat runs (places.ts): the project and its branch, shared with the right
-  // panel (workspace.ts), the branches made here, and the workspace; each chip in the tray
-  // opens its menu (ChoiceMenu). Folders you've opened come first, then the placeholders.
   const where = useWorkspace()
   const { project, branch } = where
   const projects = allProjects(where.opened)
   const [made, setMade] = useState<Record<string, string[]>>({})
-  // The name on the branch's chip stays as it was while another project's name takes its
-  // width, then swaps: the project's name pushes the chip along, and letters that swap while
-  // they're being pushed step a pixel at a time and land off their places (SwapText). Noted
-  // as the project changes (wherever it was changed from), before anything is drawn.
   const [seen, setSeen] = useState({ project, branch })
   const [held, setHeld] = useState<{ branch: string; run: number } | null>(null)
-  // No folder has no branch, so the branch's chip folds away; coming back from it the chip
-  // opens on the new project's branch as it is (`opened` makes its name anew, with no
-  // swap), and the folder's icon has changed kind, so it comes in as a new one does.
   const [opened, setOpened] = useState(0)
   const [iconMoved, setIconMoved] = useState(false)
   if (seen.project !== project || seen.branch !== branch) {
@@ -191,7 +136,6 @@ export function Composer({
     return () => clearTimeout(timer)
   }, [held])
   const [workspace, setWorkspace] = useState<WorkspaceId>('local')
-  // Once it's been changed, a new workspace's icon comes in with a small motion.
   const [workspaceMoved, setWorkspaceMoved] = useState(false)
   const [tray, setTray] = useState<{ which: TrayMenu; fromKeys: boolean } | null>(null)
   const projectChip = useRef<HTMLButtonElement>(null)
@@ -200,12 +144,9 @@ export function Composer({
   const here = projectOf(where)
   const branches = [...here.branches, ...(made[project] ?? [])]
   const space = WORKSPACES.find((one) => one.id === workspace)!
-  // What the agent may do without asking: as you last left it (Ask first to begin with).
   const [permission, setPermission] = useState<PermissionId>(() => loadChoices().mode)
   const [permissionMoved, setPermissionMoved] = useState(false)
   const permissionButton = useRef<HTMLButtonElement>(null)
-  // Whether the agent may stop to ask you things (the user's ask: a switch for it, by the
-  // permissions): as you last left it, a chat's own under a chat.
   const [questions, setQuestions] = useState(() => loadChoices().questions)
   // The model: one picked in its picker (ModelPicker) or the chat's own; until then the one
   // a new box starts on (models.ts, startModel: none before the first full roster), read
@@ -225,8 +166,6 @@ export function Composer({
   const modes = PERMISSIONS.filter((one) => !runner?.modes || runner.modes.includes(one.id))
   const mode = modes.find((one) => one.id === permission) ?? modes[0] ?? PERMISSIONS[0]!
   const level = inUse.efforts.includes(effort) ? effort : carryEffort(effort, undefined, inUse)
-  // A chat's box shows how that chat runs: taken up as the chat, or what the host knows of
-  // it, changes (choosing here tells the host at once, so this doesn't undo a choice).
   const setup = info?.setup
   // The picker's key for the chat's model, once its agent has listed it.
   const theirs = setup ? pickerModel(setup.agent, setup.model) : null
@@ -245,23 +184,15 @@ export function Composer({
     }
     setQuestions(setup.questions !== false)
   }
-  // No folder: a chat with no project (the host gives it a folder of its own), so there's
-  // no branch to show either.
   const none = chat ? chat.cwd === '' : here === NO_FOLDER
   const place = chat ? folderOf(chat.cwd) : here.name
-  // The icon the project wears (New project's), a chat's by its folder.
   const glyph = chat ? projects.find((one) => one.id === chat.cwd)?.icon : here.icon
   const hue = chat ? projects.find((one) => one.id === chat.cwd)?.color : here.color
   const branched = chat ? !!chat.branch : !none
-  // What sending needs: an agent that runs the model, and a real folder to work in or none
-  // at all (in a plain browser the stand-in agent needs neither).
   const agent = runs(model)
   const folder = chat ? chat.cwd : here.opened || none || !host.available ? here.id : null
   const working = chat?.state === 'running' || chat?.state === 'waiting'
   const [dropping, setDropping] = useState(false)
-  // Slash commands: the menu over the box while a command's name is being typed at its
-  // start (SlashMenu.tsx). `typed`: the name so far; `active`: the row lit; `shut`: Escape
-  // closed it for this text.
   const cwd = chat ? chat.cwd : folder
   const listed = useCommands(cwd)
   const [slash, setSlash] = useState<{ typed: string; active: number } | null>(null)
@@ -278,20 +209,13 @@ export function Composer({
   const field = useRef<HTMLDivElement>(null)
   const plus = useRef<HTMLButtonElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
-  // Everything attached since the last send. A chip taken out stays here until then, since
-  // undo can put it back; what's in the message is what's in the field.
   const attachments = useRef(new Map<number, Attachment>())
-  // Where you were last typing, for what the + menu adds after the field has lost focus.
   const caret = useRef<Range | null>(null)
-  // The chips the field holds, as of the last read: one that turns up unannounced (undo
-  // brought it back) opens as if set in.
   const shown = useRef(new Set<number>())
   const empty = parts.length === 0
   const written = parts.some((part) => 'attachment' in part || part.text.trim() !== '')
   const ready = written && agent !== null && folder !== null
 
-  // A chat's box, just after New chat sent: it glides down from where that box was, and
-  // you're in it, to go on typing.
   useLayoutEffect(() => {
     const from = sentFrom
     sentFrom = null
@@ -308,7 +232,6 @@ export function Composer({
     })
   }, [])
 
-  // A fork from a message of yours opens with that message in the box, the caret at its end.
   useLayoutEffect(() => {
     const box = field.current
     const draft = chat && box ? takeDraft(chat.id) : undefined
@@ -319,7 +242,6 @@ export function Composer({
     caretAt(endOf(box))
   }, [])
 
-  // Keeps the last place you were in the field.
   useEffect(() => {
     const track = () => {
       const at = field.current && selectionIn(field.current)
@@ -329,7 +251,6 @@ export function Composer({
     return () => document.removeEventListener('selectionchange', track)
   }, [])
 
-  // Previews are released when the box goes.
   useEffect(() => {
     const all = attachments.current
     return () => {
@@ -337,8 +258,6 @@ export function Composer({
     }
   }, [])
 
-  /** Reads the field back after any change. Emptied, it's cleared of what the browser
-      leaves behind (a stray line break), so the placeholder shows again. */
   const sync = () => {
     const box = field.current
     if (!box) return
@@ -347,15 +266,12 @@ export function Composer({
     for (const chip of chips) if (!shown.current.has(Number(chip.dataset['id']))) growIn(chip)
     shown.current = new Set(chips.map((chip) => Number(chip.dataset['id'])))
     setParts(partsOf(box))
-    // A command's name being typed at the box's start (no space yet): the menu, narrowed.
     const typing = /^\/([\w:.-]*)$/.exec(box.textContent ?? '')
     if (!typing || chips.length) return setSlash(null)
     if (cwd !== null) askCommands(cwd)
     setSlash((was) => (was?.typed === typing[1] ? was : { typed: typing[1]!, active: 0 }))
   }
 
-  /** Puts a command in the box in place of what's typed (as typing would, so undo takes it
-      back), with a space after it for its arguments. `go`: sent at once (it takes none). */
   const putCommand = (command: ChatCommand, go: boolean) => {
     const box = field.current
     if (!box) return
@@ -368,7 +284,6 @@ export function Composer({
     if (go) form.current?.requestSubmit()
   }
 
-  /** Yolren's own commands, done here instead of being sent. Says whether it was one. */
   const runOwn = (text: string) => {
     const own = ownCommand(text, !!chat, context)
     if (!own) return false
@@ -394,8 +309,6 @@ export function Composer({
     return true
   }
 
-  /** Where to put something: the given place if it's in the field, else where you were
-      last typing, else the end. */
   const placeFor = (at?: Range | null) => {
     const box = field.current!
     const inside = [at, caret.current].find(
@@ -404,8 +317,6 @@ export function Composer({
     return inside ? inside.cloneRange() : endOf(box)
   }
 
-  /** Sets files into the text as chips, each followed by a space to type on from, and
-      leaves the caret after them. */
   const attach = (files: Iterable<File>, at?: Range | null) => {
     const box = field.current
     if (!box) return
@@ -414,9 +325,6 @@ export function Composer({
     const range = placeFor(at)
     range.deleteContents()
     const run = document.createDocumentFragment()
-    // Kept apart from the words either side by one space: added before only after a word,
-    // and after only where the text doesn't go on with a space (at the end, it's the space
-    // you type on from).
     const { before, after } = textAround(range)
     const lead = /\S$/.test(before) ? document.createTextNode(' ') : null
     if (lead) run.append(lead)
@@ -431,7 +339,6 @@ export function Composer({
     })
     const last = run.lastChild!
     range.insertNode(run)
-    // Each opens from nothing, the spaces that came with it folded in, a beat apart.
     set.forEach(({ chip, gap }, i) => {
       const beside = { before: i === 0 && lead ? widthOf(lead) : 0, after: gap ? widthOf(gap) : 0 }
       growIn(chip, beside, i * 60)
@@ -444,12 +351,6 @@ export function Composer({
     sync()
   }
 
-  /**
-   * Takes a chip out (its cross, or Backspace or Delete beside it) with one space beside it,
-   * the one after it or else the one before, so the words either side keep one between
-   * them. It folds away first, the text closing up behind it, then goes as an edit, so undo
-   * brings it back.
-   */
   const takeOut = async (chip: HTMLElement) => {
     const box = field.current
     if (!box || chip.dataset['leaving'] !== undefined) return
@@ -470,14 +371,11 @@ export function Composer({
     box.focus({ preventScroll: true })
     caretAt(gone)
     document.execCommand('delete')
-    // Out of the text now: back to its size and state, for if undo brings it back.
     motion?.cancel()
     delete chip.dataset['leaving']
     delete chip.dataset['moving']
   }
 
-  /** Starts a slash command: a slash where you were typing, as if typed there (so undo
-      takes it back). */
   const startSlash = () => {
     const box = field.current
     if (!box) return
@@ -486,7 +384,6 @@ export function Composer({
     document.execCommand('insertText', false, '/')
   }
 
-  /** Back into the field where you were (or at the end). */
   const focusField = () => {
     const box = field.current
     if (!box) return
@@ -496,7 +393,6 @@ export function Composer({
 
   const send = (e: FormEvent) => {
     e.preventDefault()
-    // One of Yolren's own commands: done here, and the box cleared.
     const words = parts.every((part) => !('attachment' in part))
       ? parts.map((part) => ('text' in part ? part.text : '')).join('')
       : ''
@@ -536,7 +432,6 @@ export function Composer({
     })
   }
 
-  /** The effort and permissions you chose, kept for the next chat, and told to this one. */
   const choose = (change: {
     effort?: string
     mode?: PermissionId
@@ -575,7 +470,6 @@ export function Composer({
     })
   }
 
-  /** A tray chip opens its menu, or closes it if it's the one open. */
   const openTray = (which: TrayMenu) => (e: MouseEvent<HTMLButtonElement>) => {
     const fromKeys = e.detail === 0
     setTray((open) => (open?.which === which ? null : { which, fromKeys }))
@@ -587,10 +481,8 @@ export function Composer({
     if (returnFocus) chip.current?.focus({ preventScroll: true })
   }
 
-  /** The file picker's choice: into the text where you were. */
   const picked = (input: HTMLInputElement) => {
     if (input.files) attach(input.files)
-    // Cleared, so picking the same file again still counts.
     input.value = ''
   }
 
@@ -601,7 +493,6 @@ export function Composer({
       data-drop={dropping ? '' : undefined}
       data-docked={chat ? '' : undefined}
       onSubmit={send}
-      // A press on the card's empty space puts you in the field.
       onPointerDown={(e) => {
         const target = e.target as HTMLElement
         if (target.matches('.yl-chat__card, .yl-chat__row, .yl-chat__group')) {
@@ -624,7 +515,6 @@ export function Composer({
         if (!carriesFiles(e.dataTransfer.types)) return
         e.preventDefault()
         setDropping(false)
-        // Into the text at the drop point, if that's in the field.
         attach(e.dataTransfer.files, document.caretRangeFromPoint(e.clientX, e.clientY))
       }}
     >
@@ -646,11 +536,7 @@ export function Composer({
       ) : null}
       <DraftBack chat={chat?.id ?? null} field={field} attach={attach} />
       <div className="yl-chat__card">
-        {/* The card's surface, tab and all (desktop.css draws its outline). */}
         <span className="yl-chat__paper" aria-hidden />
-        {/* The field: plain text, with attachments set into it as chips. Its placeholder is
-            drawn over it while it's empty: a question about the project, and on the right
-            a reminder that / starts a command. */}
         <div className="yl-chat__input">
           <div
             ref={field}
@@ -667,13 +553,11 @@ export function Composer({
             spellCheck
             onInput={sync}
             onFocus={() => {
-              // Read ahead, so the list is there when / is typed.
               if (cwd !== null) askCommands(cwd)
             }}
             onBlur={() => setSlash(null)}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return
-              // The command menu takes the keys while it's open.
               if (slashOpen && slash) {
                 const count = commands.length
                 const move = (by: number) =>
@@ -687,7 +571,6 @@ export function Composer({
                 if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
                   if (picked) {
                     e.preventDefault()
-                    // Enter on one that takes nothing runs it; else it waits for its words.
                     putCommand(picked, e.key === 'Enter' && !picked.hint)
                     return
                   }
@@ -705,8 +588,6 @@ export function Composer({
                 e.currentTarget.closest('form')?.requestSubmit()
                 return
               }
-              // ↑ in an empty box: your last message back, to send again or change (undo
-              // takes it out).
               if (e.key === 'ArrowUp' && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
                 const box = e.currentTarget
                 const last =
@@ -717,7 +598,6 @@ export function Composer({
                   return
                 }
               }
-              // A chip right beside the caret folds away rather than vanishing.
               const plain = !e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey
               if (plain && (e.key === 'Backspace' || e.key === 'Delete')) {
                 const chip = chipBeside(e.currentTarget, e.key === 'Backspace' ? 'before' : 'after')
@@ -727,8 +607,6 @@ export function Composer({
               }
             }}
             onPaste={(e) => {
-              // Pasted files (a screenshot, files copied in the Finder) go in at the caret;
-              // text pastes as plain text.
               if (e.clipboardData.files.length === 0) return
               e.preventDefault()
               attach(e.clipboardData.files, selectionIn(e.currentTarget))
@@ -739,8 +617,6 @@ export function Composer({
               if (chip) void takeOut(chip)
             }}
           />
-          {/* Always there, so the reminder at the line's end can go and come back with a
-              fade (the user's ask); the question itself goes at once, as a placeholder does. */}
           <div className="yl-chat__placeholder" data-typed={!empty || undefined} aria-hidden>
             <span className="yl-chat__ask">
               {chat
@@ -771,7 +647,6 @@ export function Composer({
             >
               <PlusIcon />
             </button>
-            {/* What the agent may do without asking: opens its menu. */}
             <button
               ref={permissionButton}
               type="button"
@@ -791,8 +666,6 @@ export function Composer({
               <SwapText text={mode.label} />
             </button>
           </div>
-          {/* The model, a hairline, then its effort (.nd-model: the slider fades all three
-              in step as it grows over them). */}
           <div className="nd-model yl-chat__model">
             <button
               ref={modelButton}
@@ -806,7 +679,6 @@ export function Composer({
                 setPicker((open) => (open ? null : { fromKeys }))
               }}
             >
-              {/* A new model's name swaps in letter by letter, the button easing to its width. */}
               <SwapText text={inUse.name} />
               <ChevronIcon size={14} />
             </button>
@@ -830,7 +702,6 @@ export function Composer({
             )}
           </div>
         </div>
-        {/* While the agent works and nothing's typed, send is Stop. */}
         {chat && working && !written ? (
           <button
             type="button"
@@ -847,7 +718,6 @@ export function Composer({
           </button>
         )}
       </div>
-      {/* Where the chat runs: each chip opens its menu, and a new choice's name swaps in. */}
       <div className="yl-chat__tray">
         <div className="yl-chat__group">
           <button
@@ -857,7 +727,6 @@ export function Composer({
             aria-label={`Project: ${place}`}
             aria-haspopup="dialog"
             aria-expanded={tray?.which === 'project' || undefined}
-            // A chat stays in the folder it began in.
             disabled={!!chat}
             title={chat?.cwd || undefined}
             onClick={openTray('project')}
@@ -871,8 +740,6 @@ export function Composer({
             </span>
             <SwapText text={place} />
           </button>
-          {/* The branch: its room folds away where there's none (no folder, or a chat
-              whose folder isn't a repository). */}
           <span className="yl-chat__fold" data-shown={branched || undefined} inert={!branched}>
             <button
               ref={branchChip}
@@ -883,7 +750,6 @@ export function Composer({
               aria-expanded={tray?.which === 'branch' || undefined}
               disabled={!!chat}
               onClick={(e) => {
-                // An opened folder's branches are read again as its menu opens.
                 if (tray?.which !== 'branch') void refreshProject(here.id, false)
                 openTray('branch')(e)
               }}
@@ -947,8 +813,6 @@ export function Composer({
         ]}
         onPick={(id) => {
           if (id === project) return
-          // Another project starts on its own main branch (an opened folder's, read again).
-          // No folder has no branch: the one shown stays as it was under its folded chip.
           const next = projects.find((one) => one.id === id) ?? NO_FOLDER
           switchProject(next.id, next === NO_FOLDER ? branch : next.main)
           if (next.opened) void refreshProject(id, true)
@@ -1033,7 +897,6 @@ export function Composer({
         }}
         onClose={closeTray(permissionButton)}
       />
-      {/* The system's file picker, opened from the menu. */}
       <input ref={fileInput} type="file" multiple hidden onChange={(e) => picked(e.target)} />
       <AttachMenu
         open={menu !== null}

@@ -1,10 +1,3 @@
-/**
- * A terminal: xterm in the page, a shell in the host (node-pty), joined by the host's port.
- * Drawn in the design's ink on the card's white, in Geist Mono, with a palette picked to
- * read on white (xterm's own yellow and cyan vanish there). It fits its box, refitting at
- * most once a frame while the panel is resized, and takes the keys when it's `active`.
- * Loaded lazily: xterm stays out of the first chunk.
- */
 import '@xterm/xterm/css/xterm.css'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebglAddon } from '@xterm/addon-webgl'
@@ -15,7 +8,6 @@ import { PRODUCT_NAME } from './product'
 
 const FONT = '"Geist Mono Variable", ui-monospace, Menlo, Consolas, monospace'
 
-/** Ink on white, the ANSI colours deep enough to read on it. */
 const THEME: ITheme = {
   background: '#ffffff',
   foreground: '#1f1f22',
@@ -63,7 +55,6 @@ export function Terminal({
     let disposed = false
     let unmount = () => {}
 
-    // xterm measures the font once when it opens, so wait for Geist Mono to load first.
     void document.fonts.load(`12px ${FONT}`).finally(() => {
       if (disposed) return
       const made = mount(container, cwd, (code) => exit.current?.(code))
@@ -77,7 +68,6 @@ export function Terminal({
       term.current = null
       unmount()
     }
-    // A terminal keeps the folder it started in.
   }, [])
 
   useEffect(() => {
@@ -104,18 +94,13 @@ function mount(container: HTMLElement, cwd: string | undefined, onExit: (code: n
   term.loadAddon(fit)
   term.open(container)
 
-  // GPU rendering: far cheaper than the DOM renderer when output streams fast.
   try {
     const webgl = new WebglAddon()
     webgl.onContextLoss(() => webgl.dispose())
     term.loadAddon(webgl)
-  } catch {
-    // No WebGL: xterm keeps its DOM renderer.
-  }
+  } catch {}
   fit.fit()
 
-  // Refit at most once per frame while the panel or window is being resized. Hidden (a
-  // tool not on view), it has no size to fit.
   let frame = 0
   const resizeObserver = new ResizeObserver(() => {
     cancelAnimationFrame(frame)

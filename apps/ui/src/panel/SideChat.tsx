@@ -83,10 +83,7 @@ const STARTERS: { text: string; icon: ReactNode }[] = [
   { text: 'Write a commit message for my changes', icon: <PencilIcon /> },
 ]
 
-/** A side chat moving between the panel and its own window: which one (null for a fresh one)
-    and what was typed in its box, stamped so handing over the same one again is still heard. */
 type Handoff = { thread: string | null; draft: string; at: number }
-/** To the side chat's window, and back to the panel. */
 const OUT = 'yolren.sidechat.out'
 export const SIDE_BACK = 'yolren.sidechat.back'
 const PINNED = 'yolren.sidechat.pinned'
@@ -103,17 +100,12 @@ function readHandoff(raw: string | null): Handoff | null {
 function handOff(key: string, thread: string | null, draft: string) {
   try {
     localStorage.setItem(key, JSON.stringify({ thread, draft, at: Date.now() }))
-  } catch {
-    // Not passed on.
-  }
+  } catch {}
 }
 
-/** Handed back from the window, for the panel's side chat that's up or comes up next. */
 const returned: { handoff: Handoff | null } = { handoff: null }
 const returns = new EventTarget()
 
-/** The main window heard the side chat's window hand its chat back (NewDesign.tsx, which
-    then brings the side chat up). */
 export function sideChatReturned(raw: string | null) {
   returned.handoff = readHandoff(raw)
   if (returned.handoff) returns.dispatchEvent(new Event('return'))
@@ -125,7 +117,6 @@ function loadModel() {
   return localStorage.getItem(MODEL_KEY) || defaultModel()
 }
 
-/** A side chat's day, for History's groups. */
 function dayOf(at: number, now: number) {
   const today = new Date(now).setHours(0, 0, 0, 0)
   if (at >= today) return 'Today'
@@ -141,26 +132,20 @@ export function SideChatPane({
   close,
   windowed = false,
 }: PaneProps & {
-  /** In its own window (SideChatWindow.tsx): Pin and Back to the panel, no Pop out. */
   windowed?: boolean
 }) {
   const threads = useSideChats()
-  // The window starts on the side chat it was handed; the panel on a fresh one.
   const [handed] = useState(() => (windowed ? readHandoff(localStorage.getItem(OUT)) : null))
   const [current, setCurrent] = useState<string | null>(handed?.thread ?? null)
-  // A side chat opened from History: its rows up to here rise in one after another.
   const [opened, setOpened] = useState<{ id: string; count: number } | null>(null)
   const [history, setHistory] = useState(false)
-  // Each time History comes in, its rows rise in afresh.
   const [historyRun, setHistoryRun] = useState(0)
   const [query, setQuery] = useState('')
-  // The greeting rises in when New brings it back (not the first time the tool comes up).
   const [greet, setGreet] = useState(0)
   const [text, setText] = useState(handed?.draft ?? '')
   const [model, setModel] = useState(loadModel)
   const [picker, setPicker] = useState<{ fromKeys: boolean } | null>(null)
   const [pinned, setPinned] = useState(() => windowed && localStorage.getItem(PINNED) === '1')
-  // Bumped when the window hands a side chat back, so the one that's up takes it.
   const [returnRun, setReturnRun] = useState(0)
   const field = useRef<HTMLTextAreaElement>(null)
   const thread = useRef<HTMLDivElement>(null)
@@ -180,8 +165,6 @@ export function SideChatPane({
   useAgents()
   const entry = modelById(model)
 
-  // A side chat that was deleted (here, or in the other window) is let go, once the host
-  // has said which chats there are.
   useEffect(() => {
     if (known && current && !summary) setCurrent(null)
   }, [known, current, summary])
@@ -190,7 +173,6 @@ export function SideChatPane({
     if (current) openChat(current)
   }, [current])
 
-  /** Shows a side chat handed over from the other window, as it was left there. */
   const adopt = (handoff: Handoff) => {
     setCurrent(handoff.thread)
     setOpened(null)
@@ -199,7 +181,6 @@ export function SideChatPane({
     setText(handoff.draft)
   }
 
-  // (In the window) a side chat popped out while it's open.
   useEffect(() => {
     if (!windowed) return
     const hear = (e: StorageEvent) => {
@@ -211,7 +192,6 @@ export function SideChatPane({
     return () => window.removeEventListener('storage', hear)
   })
 
-  // Handed back from the window: the side chat that's up takes it.
   useEffect(() => {
     if (windowed) return
     const hear = () => setReturnRun((n) => n + 1)
@@ -225,7 +205,6 @@ export function SideChatPane({
     adopt(handoff)
   }, [active, windowed, returnRun])
 
-  // The window's pin, kept for next time.
   useEffect(() => {
     if (!windowed) return
     window.yolren?.setPinned?.(pinned)
@@ -253,20 +232,16 @@ export function SideChatPane({
     window.close()
   }
 
-  // Coming up, the box takes the keys (or History's search, when it's in).
   useEffect(() => {
     if (!active) return
     if (history) search.current?.focus({ preventScroll: true })
     else field.current?.focus({ preventScroll: true })
   }, [active, history])
 
-  // New rows, or more words: the thread keeps to its end, gliding after them as the chat's
-  // column does (chat/follow.ts). Your own message brings the end back.
   const last = data.items.at(-1)
   const follower = useRef<Follower | null>(null)
   useEffect(() => {
     const box = thread.current
-    // What the thread holds (past its top edge, which takes no room).
     const inner = box?.querySelector(':scope > :not(.yl-edge)')
     if (!box || !(inner instanceof HTMLElement)) return
     const following = followEnd(box, inner)
@@ -280,11 +255,8 @@ export function SideChatPane({
   useLayoutEffect(() => {
     if (lastUser) follower.current?.toEnd(true)
   }, [lastUser])
-  // With nothing more exact to say about what it's doing, a word for it, the next one each
-  // time the agent moves on.
   const word = useThinkingWord(current ?? 'side', phaseOf(data.items))
 
-  // History's rows close up when one goes.
   useLayoutEffect(() => {
     const el = list.current
     const from = flipFrom.current
@@ -334,12 +306,10 @@ export function SideChatPane({
     if (id === current) setCurrent(null)
   }
 
-  // History: matching the search, by day.
   const now = Date.now()
   const words = query.trim().toLowerCase()
   const found = words ? threads.filter((one) => one.title.toLowerCase().includes(words)) : threads
   const sorted = [...found].sort((a, b) => b.updated - a.updated)
-  // Each heading and row numbered in order, for the stagger as History comes in.
   const days: { day: string; at: number; threads: { one: ChatSummary; at: number }[] }[] = []
   sorted.forEach((one, i) => {
     const day = dayOf(one.updated, now)
@@ -349,7 +319,6 @@ export function SideChatPane({
     else days.push({ day, at: at - 1, threads: [{ one, at }] })
   })
 
-  // Thinking: working, with no words coming in yet at the thread's end.
   const writing = last?.kind === 'text' && last.live
   const doing = data.info?.doing
 
@@ -442,7 +411,6 @@ export function SideChatPane({
             ) : (
               <div className="yl-side__rows">
                 {rows.map((row, i) => {
-                  // Opened from History: each a little after the last. Otherwise at once.
                   const style = {
                     '--i': opened?.id === chat.id && i < opened.count ? Math.min(i, 8) : 0,
                   } as CSSProperties
@@ -534,7 +502,6 @@ export function SideChatPane({
               }}
             />
             <div className="yl-side__tools">
-              {/* What it runs on: a quicker model than the main chat's. */}
               <button
                 ref={modelButton}
                 type="button"
@@ -578,9 +545,7 @@ export function SideChatPane({
               setModel(id)
               try {
                 localStorage.setItem(MODEL_KEY, id)
-              } catch {
-                // Not kept.
-              }
+              } catch {}
             }}
             onClose={(returnFocus) => {
               setPicker(null)
