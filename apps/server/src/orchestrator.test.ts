@@ -9841,4 +9841,73 @@ describe('a send right after a launch', () => {
       await orchestrator.disposeAll()
     }
   })
+
+  it('refuses a send in an existing chat when the read says the sign-in ended', async () => {
+    let answer!: (account: { signedIn: boolean }) => void
+    const account = vi
+      .fn()
+      .mockReturnValueOnce(new Promise<{ signedIn: boolean }>((resolve) => (answer = resolve)))
+      .mockResolvedValue({ signedIn: false })
+    const { orchestrator, sessions, store } = harness(
+      undefined,
+      lastLaunchSignedIn(),
+      undefined,
+      undefined,
+      { 'claude-code': { account } },
+    )
+    try {
+      store.addProject('/repo')
+      // A chat from before: nothing read the account yet, so nothing waits.
+      const thread = await orchestrator.startThread('claude-code', '/repo')
+      expect(sessions).toHaveLength(1)
+      // The window's first read is answered from the last launch.
+      await expect(orchestrator.account('claude-code')).resolves.toMatchObject({ signedIn: true })
+      const send = orchestrator.submitTurn(thread.id, 'hello')
+      const refused = expect(send).rejects.toThrow("You're not signed in to Claude Code.")
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(sessions[0]!.sent).toEqual([])
+      answer({ signedIn: false })
+      await refused
+      expect(sessions[0]!.sent).toEqual([])
+      // The launch answer is done with: the window reads the account for itself again.
+      await expect(orchestrator.account('claude-code')).resolves.toMatchObject({ signedIn: false })
+      expect(account).toHaveBeenCalledTimes(2)
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
+  it('sends in an existing chat when the account was switched, and says who is signed in', async () => {
+    let answer!: (account: { signedIn: boolean; email: string }) => void
+    const account = vi
+      .fn()
+      .mockReturnValueOnce(
+        new Promise<{ signedIn: boolean; email: string }>((resolve) => (answer = resolve)),
+      )
+      .mockResolvedValue({ signedIn: true, email: 'other@example.test' })
+    const { orchestrator, sessions, store } = harness(
+      undefined,
+      lastLaunchSignedIn(),
+      undefined,
+      undefined,
+      { 'claude-code': { account } },
+    )
+    try {
+      store.addProject('/repo')
+      const thread = await orchestrator.startThread('claude-code', '/repo')
+      await expect(orchestrator.account('claude-code')).resolves.toMatchObject({
+        email: 'person@example.test',
+      })
+      const send = orchestrator.submitTurn(thread.id, 'hello')
+      answer({ signedIn: true, email: 'other@example.test' })
+      await expect(send).resolves.toMatchObject({ queued: false })
+      expect(sessions[0]!.sent).toEqual(['hello'])
+      await expect(orchestrator.account('claude-code')).resolves.toMatchObject({
+        signedIn: true,
+        email: 'other@example.test',
+      })
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
 })
