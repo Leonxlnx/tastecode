@@ -165,6 +165,26 @@ describe('Cursor history', () => {
     expect(Buffer.from(only!.bytes!).toString('hex')).toBe(hash.toString('hex'))
   })
 
+  it('reads a first prompt TasteCode sent with its instructions as the words the user typed', async () => {
+    chat('00ac17b7-53f0-4a02-bdae-eb25c8ab52af', [
+      context,
+      query(
+        '<system-instructions>\nWrite like a clear, capable teammate.\n</system-instructions>\n\nFix the footer',
+      ),
+      reply('Fixed.'),
+      query('<system-instructions> is a tag I want explained'),
+      reply('It is…'),
+    ])
+    const source = createCursorHistorySource({ root })
+    const [listed] = await source.list()
+    expect(listed?.title).toBe('Fix the footer')
+    const prompts = (await source.read(listed!)).flatMap((event) =>
+      event.type === 'item.completed' && event.item.role === 'user' ? [event.item.text] : [],
+    )
+    // The server drops a saved turn as TasteCode's own only when its words match the stored ones.
+    expect(prompts).toEqual(['Fix the footer', '<system-instructions> is a tag I want explained'])
+  })
+
   it('resolves a chat TasteCode ran through Cursor to its session', () => {
     expect(createCursorHistorySource({ root }).resolveSessionId?.('cursor-abc')).toBe('abc')
   })

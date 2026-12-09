@@ -255,7 +255,22 @@ export function protobufFields(data: Uint8Array): Field[] {
 function query(message: Message): string {
   const words = contentText(message.content)
   const match = /<user_query>\s*([\s\S]*?)\s*<\/user_query>/.exec(words)
-  return match?.[1]?.trim() ?? ''
+  return withoutInstructions(match?.[1]?.trim() ?? '')
+}
+
+const INSTRUCTIONS_OPEN = '<system-instructions>\n'
+const INSTRUCTIONS_CLOSE = '\n</system-instructions>\n\n'
+
+/**
+ * The prompt without the instructions block the adapter puts in front of a chat's first
+ * prompt (adapter.ts): Cursor saves it inside the user's query. Left on, the saved turn
+ * matched no turn TasteCode stored, so the chat showed it a second time with the
+ * instructions in it, and a listed chat was titled after them.
+ */
+function withoutInstructions(words: string): string {
+  if (!words.startsWith(INSTRUCTIONS_OPEN)) return words
+  const end = words.indexOf(INSTRUCTIONS_CLOSE, INSTRUCTIONS_OPEN.length)
+  return end === -1 ? words : words.slice(end + INSTRUCTIONS_CLOSE.length).trim()
 }
 
 /** The folder Cursor tells the model it works in, in the context it sends first. */
