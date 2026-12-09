@@ -910,7 +910,7 @@ export function UserMessage({
             'text' in part ? (
               <span key={i}>{part.text}</span>
             ) : 'image' in part ? (
-              <span key={i} className="yl-msg__chip" title={part.image}>
+              <span key={i} className="yl-msg__chip" title={part.image} data-peek={part.thumb}>
                 {part.thumb && <img src={part.thumb} alt="" />}
                 Image {++images}
               </span>

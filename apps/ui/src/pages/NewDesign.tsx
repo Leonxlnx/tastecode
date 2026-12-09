@@ -90,6 +90,7 @@ import {
 } from '../PageTabs'
 import { moved } from '../tabs'
 import { ZoomPill } from '../ZoomPill'
+import { ImagePeek } from '../ImagePeek'
 import { ProfileMenu } from '../ProfileMenu'
 import { watchChats } from '../signals'
 import { UpdateButton } from '../UpdateButton'
@@ -1124,6 +1125,7 @@ export function NewDesign() {
         onMove={(id, to) => setPages((was) => moveTab(was, id, to))}
       />
       <ZoomPill />
+      <ImagePeek />
       <ProfileMenu
         open={profileOpen}
         anchor={switcher}

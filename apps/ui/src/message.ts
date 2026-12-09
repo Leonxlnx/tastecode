@@ -68,6 +68,7 @@ export function chipFor(item: Attachment) {
   chip.dataset['id'] = String(item.id)
   chip.dataset['kind'] = item.kind
   chip.title = `${item.name} · ${item.size}`
+  if (item.preview) chip.dataset['peek'] = item.preview
 
   const lead = document.createElement('span')
   lead.className = 'yl-inline__lead'
