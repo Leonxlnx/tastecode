@@ -45,7 +45,7 @@ export function followEnd(
   }
   const onScroll = () => {
     if (frame) {
-      if (Math.abs(box.scrollTop - put) <= 2) return
+      if (Math.abs(box.scrollTop - put) <= 2) return onFar?.(end() - box.scrollTop)
       cancelAnimationFrame(frame)
       frame = 0
     }
