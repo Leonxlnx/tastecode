@@ -138,6 +138,8 @@ const carriesFiles = (types: readonly string[]) => types.includes('Files')
 /** Where New chat's box was when it sent, for the chat's own box to glide in from. */
 let sentFrom: { rect: DOMRect; at: number } | null = null
 
+const kept = new Map<string, { nodes: Node[]; files: Map<number, Attachment> }>()
+
 export function Composer({
   chat = null,
   info = null,
@@ -311,12 +313,28 @@ export function Composer({
   // A fork from a message of yours opens with that message in the box, the caret at its end.
   useLayoutEffect(() => {
     const box = field.current
-    const draft = chat && box ? takeDraft(chat.id) : undefined
-    if (!draft || !box) return
-    box.textContent = draft
+    if (!box) return
+    const draft = chat ? takeDraft(chat.id) : undefined
+    if (draft) {
+      kept.delete(chat!.id)
+      box.textContent = draft
+      setParts(partsOf(box))
+      box.focus({ preventScroll: true })
+      caretAt(endOf(box))
+      return
+    }
+    const key = chat?.id ?? ''
+    const was = kept.get(key)
+    if (!was) return
+    kept.delete(key)
+    box.replaceChildren(...was.nodes)
+    for (const [id, item] of was.files) attachments.current.set(id, item)
+    shown.current = new Set(
+      [...box.querySelectorAll<HTMLElement>('.yl-inline')].map((chip) =>
+        Number(chip.dataset['id']),
+      ),
+    )
     setParts(partsOf(box))
-    box.focus({ preventScroll: true })
-    caretAt(endOf(box))
   }, [])
 
   // Keeps the last place you were in the field.
@@ -332,7 +350,13 @@ export function Composer({
   // Previews are released when the box goes.
   useEffect(() => {
     const all = attachments.current
+    const box = field.current
+    const key = chat?.id ?? ''
     return () => {
+      if (box && partsOf(box).length) {
+        kept.set(key, { nodes: [...box.childNodes], files: new Map(all) })
+        return
+      }
       for (const item of all.values()) if (item.preview) URL.revokeObjectURL(item.preview)
     }
   }, [])
