@@ -257,6 +257,17 @@ Each entry names the step of the base work that made the edit:
   asks after the first. Why: it ran only where Claude Code was installed and signed in; now the
   agent in use.
 
+### `apps/ui/src`: fixes after the QA run of 2026-12-09
+
+Each entry names the bug of the QA report it fixes. A file not counted in the table above is
+said so (it is one more edited file).
+
+- `panel/Files.tsx` and `styles/panel.css` (QA round 4, Go to file hint; neither counted
+  above): the Go to file button gets the class `f-files-goto`, and panel.css hides its hint
+  while the button is pressed (`.f-files-goto.yl-tool[aria-pressed='true'] > .nd-tip`), as
+  `.yl-sim__tool[data-lit] > .nd-tip` already does for the simulator's tools. Why: with the
+  pointer still on the button, its hint "Go to file Ctrl+P" was drawn over the open sheet.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
