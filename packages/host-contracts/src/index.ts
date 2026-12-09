@@ -522,6 +522,9 @@ export type ChatItem =
       files: ChatFile[]
       error?: string
       point?: string
+      /** Cut off by the app closing mid-turn (ended as it started again): the newest such
+          turn offers to go on. */
+      cut?: boolean
     }
 
 export type ChatInfo = {

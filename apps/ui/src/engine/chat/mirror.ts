@@ -107,6 +107,13 @@ export function blankInfo(setup: ChatSetup): ChatInfo {
 
 const copy = <T extends object>(value: T): T => ({ ...value })
 
+/**
+ * What the server says, as it starts again, of a turn its last run left open (its
+ * `RESTART_INTERRUPTION_MESSAGE`, right after it ends that turn as stopped). Nothing else
+ * marks such a turn; should the words change, the turn just reads as stopped again.
+ */
+const RESTART_NOTICE = 'Turn interrupted: TasteCode restarted. Send a new message to continue.'
+
 export class ChatMirror {
   /** The chat's rows, in order. Private to the mirror: take `history()` for a copy. */
   readonly items: ChatItem[] = []
@@ -147,6 +154,9 @@ export class ChatMirror {
   /** The server's item behind a tool's row. */
   private readonly steps = new Map<string, string>()
   private errors = 0
+  /** The row of a turn that ended on a stop just now: the server's restart notice, if it
+      comes next, marks it cut off. */
+  private endedOnStop: string | undefined
 
   constructor(options: {
     cwd: string
@@ -244,6 +254,8 @@ export class ChatMirror {
     if (event.type === 'item.delta')
       return this.delta(event.itemId, event.turnId, event.textDelta, seq)
     if (!this.fresh(seq)) return
+    const ended = this.endedOnStop
+    this.endedOnStop = undefined
     switch (event.type) {
       case 'turn.started': {
         const startedAt = event.turn.createdAt
@@ -254,6 +266,7 @@ export class ChatMirror {
       }
       case 'turn.completed':
         this.endTurn(event.turnId, event.status, event.completedAt)
+        if (event.status === 'interrupted') this.endedOnStop = `turn:${event.turnId}`
         break
       case 'item.started':
         this.heard(event.item, false)
@@ -262,7 +275,8 @@ export class ChatMirror {
         this.heard(event.item, true)
         break
       case 'thread.error':
-        this.failed(event.message)
+        if (ended && event.message === RESTART_NOTICE) this.cutOff(ended)
+        else this.failed(event.message)
         break
       case 'plan.updated':
         this.tell({ tasks: event.steps.map((step) => ({ text: step.text, state: step.status })) })
@@ -538,6 +552,13 @@ export class ChatMirror {
 
   private shownFiles(files: ChatFile[]): ChatFile[] {
     return files.map((file) => ({ ...file, path: shown(file.path, this.cwd) }))
+  }
+
+  /** A turn the app's closing cut off: marked so (its card offers to go on), in place of the
+      server's notice, which says the same. */
+  private cutOff(rowId: string): void {
+    const row = this.rowAt(rowId)
+    if (row?.kind === 'turn') this.put({ ...row, cut: true })
   }
 
   /** The chat failed: it says so, what was open is closed, and the turn ends on it. */

@@ -29,10 +29,12 @@ import {
 import { CheckIcon, ChevronIcon, CloseIcon } from '../pages/NavIcons'
 import { reducedMotion } from '../pages/motion'
 import { baseName, dirName } from '../paths'
+import { PRODUCT_NAME } from '../product'
 import { Tip } from '../Tip'
 import { PictureChip } from './Lightbox'
 import { refill } from './refill'
 import { HelperMeta } from '../features/subagents/parts'
+import { CutCard } from './Cards'
 import {
   answerAsk,
   arrivesQuietly,
@@ -1003,6 +1005,7 @@ export function Turn({
   undo?: ReactNode
 }) {
   const { near, on } = useNear()
+  const card = last && !busy && !!item.cut
   const added = item.files.reduce((sum, file) => sum + file.added, 0)
   const removed = item.files.reduce((sum, file) => sum + file.removed, 0)
   return (
@@ -1053,8 +1056,15 @@ export function Turn({
           )}
         </section>
       )}
-      <p className="yl-turn" data-state={item.state} {...on}>
-        {item.state === 'failed' ? (
+      {card && item.cut && <CutCard ms={item.ms} busy={busy} onSay={onSay} />}
+      <p className="yl-turn" data-state={item.state} hidden={card || undefined} {...on}>
+        {item.cut ? (
+          item.ms >= 1000 ? (
+            `Cut off after ${took(item.ms)} when ${PRODUCT_NAME} closed`
+          ) : (
+            `Cut off when ${PRODUCT_NAME} closed`
+          )
+        ) : item.state === 'failed' ? (
           <>
             <FailedIcon />
             <span className="yl-turn__error">{item.error ?? 'The turn ended on an error.'}</span>

@@ -3667,3 +3667,26 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
     scale: 0.4;
   }
 }
+
+.yl-resume__card {
+  padding: 13px 16px 14px;
+}
+
+.yl-resume__title {
+  margin: 0;
+  color: var(--nd-text);
+  font: 500 14px / 20px var(--font-ui);
+  text-wrap: pretty;
+}
+
+.yl-resume__line {
+  margin: 2px 0 0;
+  color: var(--nd-text-2);
+  font: 400 13.5px / 20px var(--font-ui);
+  text-wrap: pretty;
+}
+
+.yl-resume__ask {
+  color: var(--nd-text-2);
+  font-weight: 400;
+}
