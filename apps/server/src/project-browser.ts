@@ -3,6 +3,7 @@ import { readdir, realpath, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { ProjectBrowseResult } from '@harness/contracts'
+import { PRODUCT_NAME } from '@harness/contracts'
 
 const MAX_FOLDERS = 500
 
@@ -37,7 +38,7 @@ export async function browseFolders(
   if (!root) throw new Error('Projects can be chosen from your home folder or another drive')
 
   const children = await readdir(current, { withFileTypes: true }).catch(() => {
-    throw new Error('TasteCode cannot read that folder')
+    throw new Error(`${PRODUCT_NAME} cannot read that folder`)
   })
   const visible = children
     .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))

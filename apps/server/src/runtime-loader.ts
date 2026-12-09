@@ -6,6 +6,7 @@ import type {
   StartOptions,
   TurnOptions,
 } from './adapters.js'
+import { PRODUCT_NAME } from '@harness/contracts'
 import { retryableLazy } from './retryable-lazy.js'
 import { PROVIDER_CAPABILITIES } from './provider-capabilities.js'
 import { assertProviderOffered } from './provider-edition.js'
@@ -63,7 +64,7 @@ export function providerRuntime(
 ): ProviderRuntime {
   if (provider === 'api') {
     throw new Error(
-      'API key connections were removed from TasteCode. This chat stays readable; to use your own key, sign in to OpenCode with it.',
+      `API key connections were removed from ${PRODUCT_NAME}. This chat stays readable; to use your own key, sign in to OpenCode with it.`,
     )
   }
   assertProviderOffered(provider)

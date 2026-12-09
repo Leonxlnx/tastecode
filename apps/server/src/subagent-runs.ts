@@ -1,4 +1,4 @@
-import { ProviderIdSchema, SubagentSchema } from '@harness/contracts'
+import { ProviderIdSchema, SubagentSchema, PRODUCT_NAME } from '@harness/contracts'
 import type { Item, ProviderId, Subagent } from '@harness/contracts'
 import { sliceCodeUnits } from './slice-code-units.js'
 import type { DatabaseSync, StatementSync } from './sqlite.js'
@@ -6,7 +6,7 @@ import type { DatabaseSync, StatementSync } from './sqlite.js'
 /** The task as the row's tool call shows it, sent with every update. */
 const ROW_TASK_CHARACTERS = 2_000
 /** Why a run that was unfinished when the app closed ended. */
-export const RESTART_SUMMARY = 'TasteCode closed while this subagent ran.'
+export const RESTART_SUMMARY = `${PRODUCT_NAME} closed while this subagent ran.`
 
 /**
  * Where one sub-agent run stands, as its parent agent sees it. A run waits for
@@ -309,7 +309,7 @@ export function subagentRunItem(run: StoredSubagentRun): Item {
 /** Keeps the start and the end, where a report puts its summary and its conclusion. */
 export function shorten(text: string, limit: number): string {
   if (text.length <= limit) return text
-  const marker = '\n\n[… shortened by TasteCode …]\n\n'
+  const marker = `\n\n[… shortened by ${PRODUCT_NAME} …]\n\n`
   const keep = limit - marker.length
   const head = sliceCodeUnits(text, Math.ceil(keep / 2))
   let tail = text.slice(text.length - (keep - head.length))

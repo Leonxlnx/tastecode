@@ -2,12 +2,12 @@ import { createHash } from 'node:crypto'
 import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { SimulatorDevice } from '@harness/contracts'
+import { PRODUCT_NAME } from '@harness/contracts'
 import { resolveNodeExecutable, simulatorStateDir } from './toolchain.js'
 
 const TARGETS_SUBDIR = 'targets'
 const HOSTS_SUBDIR = 'hosts'
-const STALE_RUNTIME =
-  'This agent-device command is out of date because TasteCode moved or updated its runtime. Call device_open again for a fresh one.'
+const STALE_RUNTIME = `This agent-device command is out of date because ${PRODUCT_NAME} moved or updated its runtime. Call device_open again for a fresh one.`
 
 const quoteShell = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'"
 
@@ -205,11 +205,11 @@ for (let index = 0; index < args.length; index++) {
 }
 const informational = args.length === 0 || ["help", "--help", "-h", "--version", "version"].includes(args[0]) || options.includes("--help") || options.includes("-h");
 if (!informational && managed.includes(name)) {
-  console.error("TasteCode manages this command's connection to the simulator, so \`" + name + "\` is not available through it.");
+  console.error("${PRODUCT_NAME} manages this command's connection to the simulator, so \`" + name + "\` is not available through it.");
   process.exit(1);
 }
 if (!informational && name === "device") {
-  console.error("\`device status\` is managed by TasteCode and is not available through this command.");
+  console.error("\`device status\` is managed by ${PRODUCT_NAME} and is not available through this command.");
   process.exit(1);
 }
 const skip = refused.get(name) ?? [];
@@ -256,11 +256,11 @@ if (local) {
     socket.once("error", error => resolve(error.code ?? "ERROR"));
   });
   if (failure === "EPERM" || failure === "EACCES") {
-    console.error("This shell cannot reach TasteCode's simulator connection at " + local.host + " (connect " + failure + "): a network sandbox is blocking localhost. Run this command again with network access, outside the sandbox.");
+    console.error("This shell cannot reach ${PRODUCT_NAME}'s simulator connection at " + local.host + " (connect " + failure + "): a network sandbox is blocking localhost. Run this command again with network access, outside the sandbox.");
     process.exit(1);
   }
   if (failure) {
-    console.error("TasteCode's simulator connection at " + local.host + " is not reachable from this shell (connect " + failure + "). Call device_open again to reconnect; if that succeeds and this repeats, this shell runs in a network sandbox.");
+    console.error("${PRODUCT_NAME}'s simulator connection at " + local.host + " is not reachable from this shell (connect " + failure + "). Call device_open again to reconnect; if that succeeds and this repeats, this shell runs in a network sandbox.");
     process.exit(1);
   }
 }
@@ -356,7 +356,7 @@ export function agentDeviceQuickStart(device: SimulatorDevice, command: string):
     `Prefer snapshot refs over coordinates. Run ${executable} help <command> for flags and ${executable} help workflow for guides.`,
     'Do not use simctl, idb, or adb for those UI actions. They stay fine for builds, installs, Metro, port forwards, logs, test runners and what this command cannot do; come back to it for every UI action and screenshot so the user can watch.',
     'Each device_open returns its own command; opening another device does not retarget this one.',
-    'The command is removed when the device closes or TasteCode restarts. If it is missing, call device_open again.',
+    `The command is removed when the device closes or ${PRODUCT_NAME} restarts. If it is missing, call device_open again.`,
     platformNote,
   ].join('\n')
 }

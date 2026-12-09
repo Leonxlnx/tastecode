@@ -14,6 +14,7 @@ import {
   type ProviderId,
   type ProviderStatus,
   type ThreadSettings,
+  PRODUCT_NAME,
 } from '@harness/contracts'
 import { applyDesktopPath } from '@harness/proc/desktop-path'
 import { cliProbe, invalidateCliProbes } from './cli-probe.js'
@@ -301,7 +302,7 @@ export function startServer(
   wss.on('error', (error: NodeJS.ErrnoException) => {
     if (error.code === 'EADDRINUSE') {
       console.error(
-        `[server] port ${port} is already in use — another TasteCode server is ` +
+        `[server] port ${port} is already in use — another ${PRODUCT_NAME} server is ` +
           `probably still running. Stop it, or set HARNESS_PORT to a free port.`,
       )
       process.exit(1)
@@ -836,7 +837,7 @@ export function startServer(
     }
     // Another TasteCode's window, whose own server could not take the port.
     if (ownWindow && socket.protocol !== ownWindow) {
-      socket.close(1008, 'Another TasteCode window')
+      socket.close(1008, `Another ${PRODUCT_NAME} window`)
       return
     }
     acceptConnection(socket, (message, closed) => {
