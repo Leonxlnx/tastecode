@@ -20,4 +20,13 @@ describe('composerNote', () => {
   it("shows git's reason for a refused branch switch when the box can send", () => {
     expect(composerNote({ ...ready, switchFailed: true })).toBe('switch-failed')
   })
+
+  // QA round 3, bug 34: signed out, a refused branch switch showed no reason at all.
+  it("shows git's reason for a refused branch switch over the other notes", () => {
+    expect(composerNote({ ...ready, agent: false, switchFailed: true })).toBe('switch-failed')
+    expect(composerNote({ ...ready, agent: false, runner: false, switchFailed: true })).toBe(
+      'switch-failed',
+    )
+    expect(composerNote({ ...ready, example: true, switchFailed: true })).toBe('switch-failed')
+  })
 })

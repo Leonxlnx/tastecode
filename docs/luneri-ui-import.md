@@ -289,6 +289,13 @@ said so (it is one more edited file).
   `flex-shrink: 100` so it gives way first. Why: in a narrow chat column the whole title ran
   under the row's "Failed" note.
 
+- `Composer.tsx` (QA round 3, bug 34): the note above the chat box's card is the one
+  `composerNote(...)` picks (`chat/composerNote.ts`, ours: one import, one call, the nested
+  ternary over the three notes now tests its result; the notes themselves are unchanged). Git's
+  reason for a refused branch switch comes before the "can't run" and example-project notes
+  until the next branch pick. Why: a signed-out box hid that reason, so a refused switch only
+  sprang the chip back.
+
 ### `apps/ui/src`: gaps closed after the upgrade check of 2026-12-09
 
 Files already counted above; each entry names what a 0.5.1 user lost.
