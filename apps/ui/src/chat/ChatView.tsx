@@ -18,6 +18,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ChatItem, ChatTask } from '@yolren/contracts'
 import { Composer } from '../Composer'
+import { GoalCard, keepGoal, useGoal } from '../OverCards'
 import { host, revealEntry } from '../host'
 import {
   BranchIcon,
@@ -155,6 +156,7 @@ export function ChatView({
   const lastUser = data.items.findLast((item) => item.kind === 'user')?.id
   const lastUserAt = data.items.findLastIndex((item) => item.kind === 'user')
   const look = runningLook(id)
+  const goal = useGoal(id)
   const tasks = info?.tasks ?? []
   // The task list over the box is this turn's: a list left from the turn before doesn't
   // come back as the next one starts (the user saw the old list every time they sent). As
@@ -523,6 +525,11 @@ export function ChatView({
                 <kbd>esc</kbd> to stop
               </button>
             </div>
+          </div>
+        </div>
+        <div className="yl-acc yl-thread__goal" data-open={goal ? '' : undefined} inert={!goal}>
+          <div className="yl-acc__inner">
+            {goal && <GoalCard goal={goal} onClear={() => keepGoal(id, null)} />}
           </div>
         </div>
         <div className="yl-acc yl-thread__plan" data-open={plan || undefined} inert={!plan}>

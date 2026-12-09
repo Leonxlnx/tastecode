@@ -1,0 +1,146 @@
+import { useSyncExternalStore } from 'react'
+import type { AgentId, ChatInfo } from '@yolren/contracts'
+import { accountOf, logoFor, nameOf, resets, useAgents, useNow } from './agents'
+import { sameSource } from './engine/core/sources'
+import { CloseIcon } from './pages/NavIcons'
+
+if (import.meta.hot) import.meta.hot.accept(() => location.reload())
+
+const HIGH = 80
+const GOALS_KEY = 'yolren.chat.goals'
+
+type Goal = { text: string; at: number }
+
+function readGoals(): Record<string, Goal> {
+  try {
+    return JSON.parse(localStorage.getItem(GOALS_KEY) ?? '{}') as Record<string, Goal>
+  } catch {
+    return {}
+  }
+}
+
+let goals = readGoals()
+const listeners = new Set<() => void>()
+const subscribe = (listener: () => void) => {
+  listeners.add(listener)
+  return () => void listeners.delete(listener)
+}
+
+export const useGoal = (chat: string | null) =>
+  useSyncExternalStore(subscribe, () => (chat ? (goals[chat] ?? null) : null))
+
+export function keepGoal(chat: string, text: string | null) {
+  goals = { ...goals }
+  if (text) goals[chat] = { text, at: Date.now() }
+  else delete goals[chat]
+  try {
+    localStorage.setItem(GOALS_KEY, JSON.stringify(goals))
+  } catch {}
+  for (const listener of listeners) listener()
+}
+
+function Close({ onClose, label }: { onClose: () => void; label: string }) {
+  return (
+    <button type="button" className="yl-over__close yl-hov" aria-label={label} onClick={onClose}>
+      <CloseIcon size={12} />
+    </button>
+  )
+}
+
+const short = (label: string) =>
+  label
+    .replace(/(\d+)\s*-?\s*hours?(\s+limit)?/i, '$1h')
+    .replace(/weekly/i, 'Week')
+    .replace(/\s*limit$/i, '')
+    .replace(/\s*·\s*/g, ' ')
+
+export function StatusBand({
+  agent: agentId,
+  account,
+  info,
+  onClose,
+}: {
+  agent: AgentId
+  account: string
+  info: ChatInfo | null
+  onClose: () => void
+}) {
+  const now = useNow()
+  const agent = useAgents().agents.find((one) => one.id === agentId || sameSource(one.id, agentId))
+  const on = agent && accountOf(agent, account || agent.active)
+  const context = info?.context
+  const full = context && context.max ? Math.round((context.used / context.max) * 100) : null
+  const logo = `url("${logoFor(agent)}")`
+  return (
+    <div className="yl-chat__top" role="status" aria-label="Status">
+      <span
+        className="yl-top__item yl-top__who"
+        title={on && agent && on.id !== agent.active ? 'This chat only' : 'Account in use'}
+      >
+        <span className="yl-logo" style={{ maskImage: logo, WebkitMaskImage: logo }} />
+        <span className="yl-top__name">
+          {on && agent ? nameOf(agent, on).replace(/@.*$/, '') : 'No account'}
+        </span>
+        {on?.plan && <span className="yl-top__plan">{on.plan}</span>}
+      </span>
+      {on?.limits.map((limit) => (
+        <span
+          key={limit.id}
+          className="yl-top__item"
+          data-high={limit.percent >= HIGH || undefined}
+          title={`${limit.label}: ${limit.percent}% used. ${resets(limit.resetsAt, now)}`}
+        >
+          <svg className="yl-top__ring" viewBox="0 0 16 16" aria-hidden>
+            <circle cx="8" cy="8" r="6" pathLength={100} />
+            <circle
+              cx="8"
+              cy="8"
+              r="6"
+              pathLength={100}
+              style={{ strokeDasharray: `${Math.max(2, limit.percent)} 100` }}
+            />
+          </svg>
+          <span className="yl-top__quiet">{short(limit.label)}</span>
+          <span className="yl-top__value">{limit.percent}%</span>
+        </span>
+      ))}
+      {on && on.limits.length === 0 && (
+        <span className="yl-top__item yl-top__quiet">
+          {on.metered ? 'Billed by use' : 'Limits not read yet'}
+        </span>
+      )}
+      <span className="yl-top__gap" />
+      {full !== null && (
+        <span className="yl-top__item" data-high={full >= HIGH || undefined}>
+          <span className="yl-top__quiet">Context</span>
+          <span className="yl-top__value">{full}%</span>
+        </span>
+      )}
+      <Close onClose={onClose} label="Close status" />
+    </div>
+  )
+}
+
+export function GoalCard({ goal, onClear }: { goal: Goal; onClear: () => void }) {
+  const now = useNow()
+  const mins = Math.round((now - goal.at) / 60_000)
+  return (
+    <div className="yl-over" role="note" aria-label="Goal">
+      <div className="yl-over__card">
+        <div className="yl-over__head">
+          <span className="yl-over__target" aria-hidden />
+          <span className="yl-over__label">Goal</span>
+          <Close onClose={onClear} label="Clear the goal" />
+        </div>
+        <p className="yl-over__goal">{goal.text}</p>
+      </div>
+      <div className="yl-over__tray">
+        <span>
+          Set{' '}
+          {mins < 1 ? 'just now' : mins < 60 ? `${mins} min ago` : `${Math.floor(mins / 60)}h ago`}
+        </span>
+        <span>The agent was told once</span>
+      </div>
+    </div>
+  )
+}

@@ -13,6 +13,17 @@ export const OWN: (ChatCommand & { chat?: boolean })[] = [
   { name: 'rename', description: 'Rename this chat', hint: '<name>', own: true, chat: true },
   { name: 'model', description: 'Switch the model', hint: '<model>', own: true },
   { name: 'effort', description: 'Set how hard it thinks', hint: '<level>', own: true },
+  {
+    name: 'status',
+    description: 'Show the account this chat runs on, its limits and the setup',
+    own: true,
+  },
+  {
+    name: 'goal',
+    description: 'Pin a goal over the chat and tell the agent once',
+    hint: '<goal> | clear',
+    own: true,
+  },
 ]
 
 /** What the chat box knows about where it runs, for the commands it offers: whether its chat
@@ -55,6 +66,8 @@ const ALIASES: Record<string, string> = { new: 'clear', reset: 'clear' }
 /** Claude Code's that are its terminal's own screens, or Yolren's own above. */
 const HIDDEN = new Set([
   'clear',
+  'status',
+  'goal',
   'rename',
   'model',
   'effort',
@@ -71,7 +84,38 @@ const HIDDEN = new Set([
   'workflow-launch-exec',
   'reload-plugins',
   'reload-skills',
+  'login',
+  'logout',
+  'permissions',
+  'hooks',
+  'resume',
+  'ide',
+  'terminal-setup',
+  'vim',
+  'theme',
+  'exit',
+  'quit',
+  'statusline',
+  'plugin',
+  'plugins',
+  'install-github-app',
+  'install-slack-app',
+  'privacy-settings',
+  'upgrade',
+  'doctor',
+  'add-dir',
+  'export',
+  'rewind',
+  'tasks',
+  'bashes',
+  'todos',
 ])
+
+/** Yolren's own that also work mid-message, after other words. */
+const MID = new Set(['status', 'model', 'effort', 'rename'])
+
+export const midCommands = (inChat: boolean, context?: CommandContext) =>
+  ownFor(inChat, context).filter((command) => MID.has(command.name))
 
 /** Every command the box offers: Yolren's, then the folder's and yours, then Claude
     Code's built-in ones and skills. */
