@@ -4,6 +4,7 @@ import {
   type McpServer,
   type Model,
   type ProviderCommand,
+  type ProviderId,
   type ProviderLimit,
   type Skill,
 } from '@harness/contracts'
@@ -1122,6 +1123,129 @@ describe('cached account reads', () => {
     account.mockRejectedValue(new Error('fixture-account-failed'))
     // Neither the old sign-in nor the stale read survives as a fallback.
     await expect(grok.account()).rejects.toThrow('fixture-account-failed')
+  })
+
+  describe('the first read after a launch', () => {
+    /** What the last launch's reads left: who was signed in, per provider. */
+    const lastLaunch = (
+      identities: Array<[ProviderId, typeof signedIn | { signedIn: false }]>,
+    ) => ({
+      read: () => serializeLimitSnapshot(new Map(), new Map(), new Map(identities)),
+      write: vi.fn<(value: string) => void>(),
+    })
+
+    it('answers at once with the last launch’s sign-in and reads behind it', async () => {
+      const answer = deferred<typeof signedIn>()
+      const account = vi.fn(() => answer.promise)
+      const { registry, hooks } = setup({
+        limitSnapshot: lastLaunch([['grok', signedIn]]),
+        services: { grok: { account } },
+      })
+      const grok = registry.forProvider('grok')
+      await expect(grok.account()).resolves.toEqual(signedIn)
+      // Every caller gets that answer until the read behind it ends.
+      await expect(grok.account()).resolves.toEqual(signedIn)
+      expect(account).toHaveBeenCalledOnce()
+      answer.resolve(signedIn)
+      await flush()
+      expect(hooks.onLogin).not.toHaveBeenCalled()
+      await expect(grok.account()).resolves.toEqual(signedIn)
+      expect(account).toHaveBeenCalledOnce()
+    })
+
+    it('reports a sign-in that ended since, and a send waits for that read', async () => {
+      const answer = deferred<{ signedIn: boolean }>()
+      const account = vi
+        .fn()
+        .mockReturnValueOnce(answer.promise)
+        .mockResolvedValue({ signedIn: false })
+      const { registry, hooks } = setup({
+        limitSnapshot: lastLaunch([['claude-code', signedIn]]),
+        services: { 'claude-code': { account } },
+      })
+      const claude = registry.forProvider('claude-code')
+      await expect(claude.account()).resolves.toEqual(signedIn)
+      const confirmed = registry.launchSignIn('claude-code')
+      answer.resolve({ signedIn: false })
+      await expect(confirmed).resolves.toBe(false)
+      expect(hooks.onLogin).toHaveBeenCalledWith('claude-code', {
+        loginId: null,
+        success: false,
+        error: null,
+      })
+      // Read again on request, as any signed-out answer is.
+      await expect(claude.account()).resolves.toEqual({ signedIn: false })
+      expect(account).toHaveBeenCalledTimes(2)
+      // Nothing is left to wait for.
+      expect(registry.launchSignIn('claude-code')).toBeUndefined()
+    })
+
+    it('reports a sign-in made since the last launch', async () => {
+      const account = vi.fn(async () => signedIn)
+      const { registry, hooks } = setup({
+        limitSnapshot: lastLaunch([['cursor', { signedIn: false }]]),
+        services: { cursor: { account } },
+      })
+      await expect(registry.forProvider('cursor').account()).resolves.toEqual({ signedIn: false })
+      await flush()
+      expect(hooks.onLogin).toHaveBeenCalledWith('cursor', {
+        loginId: null,
+        success: true,
+        error: null,
+      })
+      await expect(registry.forProvider('cursor').account()).resolves.toEqual(signedIn)
+      expect(account).toHaveBeenCalledOnce()
+    })
+
+    it('lets a send through when the read behind it fails, without reporting a change', async () => {
+      const account = vi.fn(async (): Promise<typeof signedIn> => {
+        throw new Error('fixture-account-failed')
+      })
+      const { registry, hooks } = setup({
+        limitSnapshot: lastLaunch([['grok', signedIn]]),
+        services: { grok: { account } },
+      })
+      await expect(registry.forProvider('grok').account()).resolves.toEqual(signedIn)
+      // A send is let through: no answer says signed out.
+      expect(await registry.launchSignIn('grok')).toBeUndefined()
+      expect(hooks.onLogin).not.toHaveBeenCalled()
+      // Only the first read of a launch answers from the last one.
+      await expect(registry.forProvider('grok').account()).rejects.toThrow('fixture-account-failed')
+    })
+
+    it('reads as before without a saved sign-in, or after a sign-out in this launch', async () => {
+      const answer = deferred<{ signedIn: boolean }>()
+      const account = vi
+        .fn()
+        .mockReturnValueOnce(answer.promise)
+        .mockResolvedValue({ signedIn: false })
+      const signOut = vi.fn(async () => {})
+      const { registry } = setup({
+        limitSnapshot: lastLaunch([['grok', signedIn]]),
+        services: { grok: { account, signOut }, cursor: { account } },
+      })
+      // Cursor has nothing saved: its read is waited for.
+      const cursor = registry.forProvider('cursor').account()
+      expect(registry.launchSignIn('cursor')).toBeUndefined()
+      answer.resolve({ signedIn: false })
+      await expect(cursor).resolves.toEqual({ signedIn: false })
+      // Grok was signed out before its first read: the saved sign-in no longer applies.
+      await registry.forProvider('grok').signOut()
+      await expect(registry.forProvider('grok').account()).resolves.toEqual({ signedIn: false })
+    })
+
+    it('never answers an agent’s read from the provider’s saved sign-in', async () => {
+      const answer = deferred<{ signedIn: boolean }>()
+      const account = vi.fn(() => answer.promise)
+      const { registry } = setup({
+        limitSnapshot: lastLaunch([['acp', signedIn]]),
+        services: { acp: { account } },
+      })
+      const reading = registry.forProvider('acp').account('kimi')
+      await flush()
+      answer.resolve({ signedIn: false })
+      await expect(reading).resolves.toEqual({ signedIn: false })
+    })
   })
 
   it('forgets the account after a sign-in completes and after a reset', async () => {
@@ -2753,7 +2877,10 @@ describe('a failed limit read from the last session', () => {
       )
       // Until the CLI says who is signed in, the saved values are the best guess.
       expect(after.claude.heldLimitSource('visible')).toMatchObject({ stale: true })
-      await after.claude.account()
+      // The launch's first read answers with the last launch's sign-in at once; the read
+      // behind it is what names the new account.
+      await expect(after.claude.account()).resolves.toEqual(first)
+      await flush()
       expect(after.claude.heldLimitSource('visible')).toBeUndefined()
       const saved = snapshot.read()
       expect(parseLimitFailures(saved).has('claude-code')).toBe(false)

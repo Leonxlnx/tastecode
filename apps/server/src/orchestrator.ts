@@ -230,6 +230,12 @@ const MAX_CONTINUED_CHATS = 8
  */
 const MODEL_WINDOW_WAIT_MS = 2_000
 /**
+ * How long a send right after launch waits for the provider's own sign-in
+ * read when what was shown so far is the last launch's. A read that takes
+ * longer lets the send through, as a failed read does.
+ */
+const LAUNCH_SIGN_IN_WAIT_MS = 20_000
+/**
  * A turn diff built from a checkpoint is kept in the chat's log like an
  * agent's own. One that grew past this (generated files, a vendored folder)
  * is left out rather than stored with every replay of the chat.
@@ -2096,6 +2102,44 @@ export class Orchestrator {
     this.#agentToolGrants.delete(threadId)
   }
 
+  /**
+   * Right after a launch a provider's sign-in reads as the last launch left it
+   * until this launch's own read answers (ProviderControls). A chat's start or
+   * send waits for that read and is refused when it says signed out, so a
+   * sign-in that ended since never starts a turn; what was written stays with
+   * the client. Undefined, so nothing waits at all, once that read has
+   * answered or when the account's sign-in was never answered that way.
+   */
+  #launchSignInWait(
+    provider: ProviderId,
+    agent: string | undefined,
+    accountId: AccountId | undefined,
+  ): Promise<void> | undefined {
+    if (agent !== undefined) return undefined
+    // Only scopes that exist can have answered a sign-in; none is made here.
+    const scope =
+      accountId === undefined || accountId === DEFAULT_ACCOUNT_ID
+        ? this.#defaultScope
+        : this.#accountScopes.get(accountScopeKey(provider, accountId))
+    const pending = scope?.controls.launchSignIn(provider)
+    if (!pending) return undefined
+    return (async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const signedIn = await Promise.race([
+        pending,
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), LAUNCH_SIGN_IN_WAIT_MS)
+          timer.unref?.()
+        }),
+      ]).finally(() => clearTimeout(timer))
+      if (signedIn === false) {
+        throw new Error(
+          `You're not signed in to ${PROVIDER_NAMES[provider]}. Sign in, then send it again.`,
+        )
+      }
+    })()
+  }
+
   async account(provider: ProviderId, agent?: string, accountId?: AccountId): Promise<Account> {
     const scope = this.#scope(provider, sourceAccount(agent, accountId))
     const account = await scope.controls.forProvider(provider).account(agent)
@@ -2704,6 +2748,11 @@ export class Orchestrator {
       options.agent,
       requestedAccount ?? this.#recommendedAccount(provider, options.agent),
     )
+    const signIn = this.#launchSignInWait(provider, options.agent, accountId)
+    if (signIn) {
+      await signIn
+      if (cancelled()) throw new Error('task start cancelled by shutdown or panic stop')
+    }
     const accountHome = existingAccountHome(this.#accounts, provider, accountId)
     if (continueFrom !== undefined) this.#assertContinuable(continueFrom, provider)
     // The id has to exist before the worktree, and the worktree before the
@@ -3366,12 +3415,16 @@ export class Orchestrator {
   ): Promise<{ queued: false; turnId: string } | { queued: true; queuedTurn: QueuedTurn }> {
     // The user prompted a sub-agent's chat from the Agents tab: its run may reopen.
     // Read from the store, since a released child is not attached until it resumes.
-    if (this.#store.thread(threadId)?.ownerThreadId !== undefined) {
+    const thread = this.#store.thread(threadId)
+    if (thread?.ownerThreadId !== undefined) {
       this.#subagents.userPrompted(threadId, text)
     }
-    return this.trackSubmission(threadId, () =>
-      this.#submitTurn(threadId, text, attachments, options, clientSubmissionId),
-    )
+    const submit = () => this.#submitTurn(threadId, text, attachments, options, clientSubmissionId)
+    return this.trackSubmission(threadId, () => {
+      const signIn =
+        thread && this.#launchSignInWait(thread.provider, thread.agent, thread.accountId)
+      return signIn ? signIn.then(submit) : submit()
+    })
   }
 
   /**

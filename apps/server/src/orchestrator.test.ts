@@ -53,6 +53,7 @@ import { encodeHistoryCursor, readHistoryPage } from './history-page.js'
 import { compactHistoryReplay } from './history-replay.js'
 import { CREATIFY_ATTACHMENT, CREATIFY_NOTE_CLOSE, CREATIFY_NOTE_OPEN } from './creatify.js'
 import { writeDefaultSkillsFixture } from './default-skills.test-support.js'
+import { serializeLimitSnapshot } from './limit-snapshot.js'
 import { McpConfigStore } from './mcp-config.js'
 import { Orchestrator } from './orchestrator.js'
 import { PROVIDER_CAPABILITIES } from './provider-capabilities.js'
@@ -9766,5 +9767,78 @@ describe('panic versus an in-flight queue drain', () => {
     // The panicked drain must not leave turn B running or re-queued.
     expect(orchestrator.inboxStatus(thread.id)).not.toBe('working')
     expect(orchestrator.queue(thread.id).items).toEqual([])
+  })
+})
+
+describe('a send right after a launch', () => {
+  /** A store whose last launch saw Claude Code signed in. */
+  const lastLaunchSignedIn = () => {
+    const store = new Store(':memory:')
+    store.setLimitSnapshot(
+      serializeLimitSnapshot(
+        new Map(),
+        new Map(),
+        new Map([['claude-code', { signedIn: true, email: 'person@example.test' }]]),
+      ),
+    )
+    return store
+  }
+
+  it('waits for the sign-in read and is refused when it says signed out', async () => {
+    let answer!: (account: { signedIn: boolean }) => void
+    const account = vi.fn(() => new Promise<{ signedIn: boolean }>((resolve) => (answer = resolve)))
+    const { orchestrator, sessions, store } = harness(
+      undefined,
+      lastLaunchSignedIn(),
+      undefined,
+      undefined,
+      { 'claude-code': { account } },
+    )
+    try {
+      store.addProject('/repo')
+      // Shown at once as the last launch left it.
+      await expect(orchestrator.account('claude-code')).resolves.toMatchObject({ signedIn: true })
+      const start = orchestrator.startThread('claude-code', '/repo')
+      const refused = expect(start).rejects.toThrow("You're not signed in to Claude Code.")
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(sessions).toHaveLength(0)
+      answer({ signedIn: false })
+      await refused
+      expect(sessions).toHaveLength(0)
+      expect(store.threads()).toHaveLength(0)
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
+  it('starts once the read confirms the sign-in, and later sends do not wait', async () => {
+    let answer!: (account: { signedIn: boolean }) => void
+    const account = vi
+      .fn()
+      .mockReturnValueOnce(new Promise<{ signedIn: boolean }>((resolve) => (answer = resolve)))
+      .mockResolvedValue({ signedIn: true })
+    const { orchestrator, sessions, store } = harness(
+      undefined,
+      lastLaunchSignedIn(),
+      undefined,
+      undefined,
+      { 'claude-code': { account } },
+    )
+    try {
+      store.addProject('/repo')
+      await orchestrator.account('claude-code')
+      const start = orchestrator.startThread('claude-code', '/repo')
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(sessions).toHaveLength(0)
+      answer({ signedIn: true })
+      const thread = await start
+      expect(sessions).toHaveLength(1)
+      await expect(orchestrator.submitTurn(thread.id, 'hello')).resolves.toMatchObject({
+        queued: false,
+      })
+      expect(account).toHaveBeenCalledOnce()
+    } finally {
+      await orchestrator.disposeAll()
+    }
   })
 })
