@@ -95,6 +95,7 @@ import {
 } from './message'
 import { ModelPicker } from './ModelPicker'
 import { tierFor } from './features/agentset/fast'
+import { onChoicesSeeded } from './features/defaults/choices'
 import {
   canRun,
   carryEffort,
@@ -267,6 +268,17 @@ export function Composer({
     }
     setQuestions(setup.questions !== false)
   }
+  // A new chat's box takes up the server's composer defaults when the window had chosen
+  // nothing yet (features/defaults/choices.ts: an upgrade from 0.5.1).
+  const newBox = !chat
+  useEffect(() => {
+    if (!newBox) return
+    return onChoicesSeeded((seeded) => {
+      if (seeded.effort) setEffort(seeded.effort)
+      setPermission(seeded.mode)
+      if (runs(seeded.model)) setModel(seeded.model)
+    })
+  }, [newBox])
   // No folder: a chat with no project (the host gives it a folder of its own), so there's
   // no branch to show either.
   const none = chat ? chat.cwd === '' : here === NO_FOLDER

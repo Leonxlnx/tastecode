@@ -257,6 +257,16 @@ Each entry names the step of the base work that made the edit:
   asks after the first. Why: it ran only where Claude Code was installed and signed in; now the
   agent in use.
 
+### `apps/ui/src`: fixes after the QA run of 2026-12-09
+
+Files already counted above; each entry names the bug of the QA report it fixes.
+
+- `Composer.tsx` (bug 2, composer defaults): one `useEffect` after the block that takes up a
+  chat's setup: a new chat's box takes up `onChoicesSeeded` (`features/defaults/choices.ts`,
+  ours), its effort, its permissions and, where its agent runs it, its model. Why: on the first
+  launch after an upgrade from 0.5.1 a new chat starts on the server's composer defaults, as
+  it did in 0.5.1.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
