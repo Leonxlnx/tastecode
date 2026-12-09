@@ -132,6 +132,7 @@ export function ChoiceMenu({
   iconMid = CHIP_ICON_MID,
   centred = false,
   point = null,
+  heading,
   onPick,
   onCreate,
   onClose,
@@ -163,6 +164,8 @@ export function ChoiceMenu({
   centred?: boolean
   /** Opens at this point instead (a right-click), still below it if there's room. */
   point?: { x: number; y: number } | null
+  /** A quiet title over the rows (a right-clicked link's address). */
+  heading?: string
   onPick: (id: string) => void
   onCreate?: (name: string) => void
   /** `returnFocus`: put focus back on the chip (closing from the keyboard). */
@@ -480,6 +483,11 @@ export function ChoiceMenu({
               onKeyDown={onKeyDown}
             />
           </label>
+        )}
+        {heading && (
+          <div className="yl-dd__heading yl-cm__heading" role="presentation">
+            {heading}
+          </div>
         )}
         <div ref={view} className="yl-mp__view" style={{ maxHeight: place?.cap }}>
           <div id={`${id}-list`} className="yl-mp__list" role="listbox" aria-label={label}>

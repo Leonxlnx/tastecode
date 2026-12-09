@@ -1706,3 +1706,177 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   background-color: var(--nd-text);
   color: #fff;
 }
+
+.yl-site {
+  margin: 4px 0 14px;
+  border: 1px solid var(--yl-th-edge);
+  border-radius: var(--yl-r-panel);
+  corner-shape: squircle;
+  overflow: clip;
+  background: var(--yl-menu-tray);
+  animation: yl-th-in 280ms var(--nd-glide) backwards;
+}
+
+.yl-site__card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 44px 10px 10px;
+  border-radius: calc(var(--yl-r-panel) - 1px);
+  corner-shape: squircle;
+  background: #fff;
+  background-clip: padding-box;
+  border-bottom: 0.5px solid rgb(0 0 0 / 6%);
+  box-shadow: 0 2px 4px -2px rgb(0 0 0 / 5%);
+}
+
+.yl-site__shot {
+  position: relative;
+  flex: none;
+  width: 144px;
+  height: 90px;
+  overflow: clip;
+  border: 0.5px solid rgb(0 0 0 / 10%);
+  border-radius: calc(var(--yl-r-panel) - 11px);
+  corner-shape: squircle;
+  background: var(--yl-menu-tray);
+  background-clip: padding-box;
+  cursor: pointer;
+}
+
+.yl-site__shot img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+  animation: yl-fade 260ms ease backwards;
+}
+
+.yl-site__ghost {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 70%) 50%, transparent 70%);
+  background-size: 250% 100%;
+}
+
+.yl-site__shot[data-state='waiting'] .yl-site__ghost,
+.yl-site__shot[data-state='loading'] .yl-site__ghost {
+  animation: yl-site-sheen 1.4s ease-in-out infinite;
+}
+
+@keyframes yl-site-sheen {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -20% 0;
+  }
+}
+
+.yl-site__words {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.yl-site__title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--nd-text);
+  font: 500 14px / 20px var(--font-ui);
+}
+
+.yl-site__title > svg,
+.yl-site__favicon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--nd-text-3);
+}
+
+.yl-site__favicon {
+  object-fit: contain;
+}
+
+.yl-site__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yl-site__url {
+  overflow: hidden;
+  color: var(--nd-text-2);
+  font: 400 12.5px / 18px var(--font-mono);
+  text-decoration: underline;
+  text-decoration-color: rgb(0 0 0 / 18%);
+  text-underline-offset: 2.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition:
+    color var(--dur-hover) ease,
+    text-decoration-color var(--dur-hover) ease;
+}
+
+.yl-site__url:hover {
+  color: var(--nd-text);
+  text-decoration-color: currentColor;
+}
+
+.yl-site__state {
+  color: var(--nd-text-3);
+  font: 400 12.5px / 18px var(--font-ui);
+}
+
+.yl-site__state[data-state='down'] {
+  color: #9a6518;
+}
+
+.yl-site__again {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: calc(var(--yl-r-panel) - 8px);
+  corner-shape: squircle;
+  color: var(--nd-text-3);
+  transition: color var(--dur-hover) ease;
+}
+
+.yl-site__again:hover {
+  color: var(--nd-text);
+}
+
+.yl-site__tray {
+  min-height: 44px;
+}
+
+.yl-site__probe {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  display: flex;
+  width: 1280px;
+  height: 800px;
+  border: 0;
+  opacity: 0.01;
+  pointer-events: none;
+  contain: strict;
+}
+
+.yl-msg__bubble .yl-md__link {
+  color: inherit;
+}
+
+.yl-md__link > code {
+  text-decoration: inherit;
+}

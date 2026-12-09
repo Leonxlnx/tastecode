@@ -38,6 +38,7 @@ import { Tip } from '../Tip'
 import { FindBar } from './FindBar'
 import { followEnd, type Follower } from './follow'
 import { Markdown } from './Markdown'
+import { localLinks, SitePreview } from './SitePreview'
 import { Folds, Notice, Question, Steps, Turn, UserMessage, WrapBox } from './items'
 import {
   folderOf,
@@ -155,6 +156,19 @@ export function ChatView({
   const lastUser = data.items.findLast((item) => item.kind === 'user')?.id
   const lastUserAt = data.items.findLastIndex((item) => item.kind === 'user')
   const look = runningLook(id)
+  const previews = new Map<string, string[]>()
+  for (const item of data.items) {
+    if (item.kind !== 'text' || item.live) continue
+    for (const url of localLinks(item)) {
+      for (const [at, urls] of previews)
+        if (urls.includes(url))
+          previews.set(
+            at,
+            urls.filter((one) => one !== url),
+          )
+      previews.set(item.id, [...(previews.get(item.id) ?? []), url])
+    }
+  }
   const tasks = info?.tasks ?? []
   // The task list over the box is this turn's: a list left from the turn before doesn't
   // come back as the next one starts (the user saw the old list every time they sent). As
@@ -465,6 +479,9 @@ export function ChatView({
                       data-live={item.live || undefined}
                     >
                       <Markdown text={item.text} />
+                      {previews.get(item.id)?.map((url) => (
+                        <SitePreview key={url} url={url} />
+                      ))}
                     </div>
                   )
                 case 'question':

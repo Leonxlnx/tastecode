@@ -32,6 +32,7 @@ import {
   watchSimulator,
   writeText,
 } from './panel'
+import { listBrowsers, openLink } from './browsers'
 import { simulatorInputs } from './sim-input'
 import { addServer, createSkill, listServers, listSkills, removeServer } from './connect'
 import {
@@ -334,7 +335,13 @@ function serve(port: MessagePortMain): void {
       // Chats and agent accounts are the TasteCode server's; the interface reaches them
       // through its engine, never through this host.
       case 'link.open':
-        openInBrowser(message.url)
+        if (typeof message.url !== 'string') break
+        if (typeof message.browser === 'string' && message.browser)
+          void openLink(message.url, message.browser)
+        else openInBrowser(message.url)
+        break
+      case 'browsers.list':
+        void listBrowsers().then((browsers) => send({ type: 'browsers.list', browsers }))
         break
       case 'mcp.list': {
         const { cwd } = message

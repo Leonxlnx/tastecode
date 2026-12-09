@@ -52,7 +52,7 @@ export function GitHubSignIn({
       () => setCopied(true),
       () => {},
     )
-    openLink(step.url)
+    openLink(step.url, 'app')
   }
 
   const busy = step?.step === 'starting'

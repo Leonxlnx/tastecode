@@ -4554,3 +4554,37 @@ button.yl-ask__key:hover {
     transition: none;
   }
 }
+
+.yl-browser__agent {
+  position: absolute;
+  z-index: 2;
+  bottom: 14px;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 13px 0 10px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: var(--nd-text);
+  color: #fff;
+  font: 500 12.5px / 1 var(--font-ui);
+  white-space: nowrap;
+  box-shadow: 0 6px 16px -6px rgb(0 0 0 / 30%);
+  opacity: 0;
+  translate: round(-50%, 1px) 6px;
+  pointer-events: none;
+  transition:
+    opacity 160ms ease,
+    translate 280ms var(--nd-glide);
+}
+
+.yl-browser[data-driven] > .yl-browser__agent {
+  opacity: 1;
+  translate: round(-50%, 1px) 0;
+}
+
+.yl-browser__agent .yl-run {
+  color: #fff;
+}
