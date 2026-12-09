@@ -38,9 +38,11 @@ import type {
 } from '../core/types'
 import { readImage } from './images'
 import { startOptions } from '../git/branches'
+import { createCheckpoints } from './checkpoints'
 import type { ShownPart } from './items'
 import { createLocal } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
+import { createQueue } from './queue'
 import { atRest, summaryOf, track, type Live } from './summary'
 import {
   FILE_NOT_ATTACHED,
@@ -307,6 +309,20 @@ export function createChatService(deps: {
     schedule(chat)
   }
 
+  /* ---------- Waiting messages, and going back (queue.ts, checkpoints.ts) ---------- */
+
+  const chatOf = (ui: string) => chats.get(ui)
+  const waitList = createQueue({ request, emit, chatOf, flush, note, why })
+  const points = createCheckpoints({
+    request,
+    emit,
+    on: connection.on,
+    chatOf,
+    byThread: (thread) => threads.get(thread),
+    reload: load,
+    why,
+  })
+
   /* ---------- Events ---------- */
 
   connection.on('thread.event', ({ threadId, event, seq }) => {
@@ -337,9 +353,10 @@ export function createChatService(deps: {
     }
   })
 
-  connection.on('thread.queue', ({ threadId, items }) => {
+  connection.on('thread.queue', ({ threadId, items, canSteer }) => {
     const chat = threads.get(threadId)
     if (chat && !chat.loading) queued(chat, items)
+    if (chat) waitList.tell(chat, items, canSteer)
   })
 
   connection.on('thread.settings', ({ threadId, settings }) => {
@@ -469,6 +486,7 @@ export function createChatService(deps: {
       confirm(chat, queue?.items.map((item) => item.id) ?? [])
       chat.loading = false
       sendHistory(chat)
+      if (queue) waitList.tell(chat, queue.items, queue.canSteer)
     } catch (error) {
       chat.loading = false
       chat.buffer = []
@@ -513,6 +531,7 @@ export function createChatService(deps: {
       if (queue) queued(chat, queue.items)
       confirm(chat, queue?.items.map((item) => item.id) ?? [])
       flush(chat)
+      if (queue) waitList.tell(chat, queue.items, queue.canSteer)
     } catch {
       // Still no connection: the next one tries again.
       chat.loading = false
@@ -719,7 +738,13 @@ export function createChatService(deps: {
     void projects.refresh()
   }
 
-  async function deliver(chat: Open, id: string, parts: ChatPart[], setup: ChatSetup) {
+  async function deliver(
+    chat: Open,
+    id: string,
+    parts: ChatPart[],
+    setup: ChatSetup,
+    steer = false,
+  ) {
     try {
       const threadId = chat.thread ?? (await start(chat, setup, parts))
       // The interface's own two agents (before its pickers knew the server's): its setup
@@ -736,6 +761,10 @@ export function createChatService(deps: {
         ...(says ? choice(setup, chat.source) : {}),
       })
       chat.mirror.setQueued(id, result.queued)
+      // Sent to steer: it waits only until the agent is handed it (where it can be; else it
+      // waits its turn, as the classic client's).
+      if (steer && result.queued && waitList.canSteer(chat))
+        await waitList.steer(chat, result.queuedTurn.id)
       if (chat.stop) {
         chat.stop = false
         await request('thread.interrupt', { threadId }).catch(() => undefined)
@@ -838,7 +867,8 @@ export function createChatService(deps: {
     const waits = target.mirror.running || lives.get(target.thread ?? '')?.running === true
     target.mirror.addUser(id, shownParts(parts), Date.now(), waits)
     schedule(target)
-    target.chain = target.chain.then(() => deliver(target, id, parts, setup))
+    const steer = message.steer === true
+    target.chain = target.chain.then(() => deliver(target, id, parts, setup, steer))
   }
 
   /* ---------- What else the window asks ---------- */
@@ -1129,6 +1159,16 @@ export function createChatService(deps: {
         return void search(String(message.id), message.query)
       case 'chat.image':
         return void readImage(request, threadOf(message.chat), message).then(emit)
+      case 'chat.unqueue':
+      case 'chat.moveQueued':
+      case 'chat.steer':
+        return waitList.handle(message)
+      case 'chat.checkpoints':
+      case 'chat.changedSince':
+      case 'chat.restore':
+      case 'chat.undoRestore':
+      case 'chat.undoTurn':
+        return points.handle(message)
     }
   }
 

@@ -39,6 +39,9 @@ import { FindBar } from './FindBar'
 import { followEnd, type Follower } from './follow'
 import { Markdown } from './Markdown'
 import { Folds, Notice, Question, Steps, Turn, UserMessage, WrapBox } from './items'
+import { chatflow } from './chatflow'
+import { queuedLast, useQueue } from './Queued'
+import { Restored, useCheckpoints } from './Restore'
 import {
   folderOf,
   doneFind,
@@ -150,7 +153,12 @@ export function ChatView({
   const data = useChat(id)
   const info = data.info
   const working = summary?.state === 'running' || summary?.state === 'waiting'
-  const { rows, patches, said } = rowsOf(data.items)
+  const { rows: drawn, patches, said } = rowsOf(data.items)
+  // TasteCode's: waiting messages last, in the order they go (Queued.tsx); where the chat
+  // can go back to (Restore.tsx).
+  const queue = useQueue(id)
+  const rows = queuedLast(drawn, queue)
+  const points = useCheckpoints(id, working, data.items[0]?.id)
   const lastTurn = data.items.findLast((item) => item.kind === 'turn')?.id
   const lastUser = data.items.findLast((item) => item.kind === 'user')?.id
   const lastUserAt = data.items.findLastIndex((item) => item.kind === 'user')
@@ -342,6 +350,7 @@ export function ChatView({
   const lastWork = rows.findLast(
     (row) => row.kind === 'steps' || row.item.kind === 'text' || row.item.kind === 'turn',
   )
+  const flow = chatflow({ chat: id, working, queue, points })
 
   return (
     <div
@@ -443,7 +452,7 @@ export function ChatView({
                   // Where the agent can go back to before it: sent again in other words (not
                   // while it works), or forked from.
                   const back = !item.queued && rewindable(data.items, placeOf(item))
-                  return (
+                  return [
                     <UserMessage
                       key={item.id}
                       chat={id}
@@ -454,8 +463,11 @@ export function ChatView({
                         if (info) sendMessage(id, [{ text }], info.setup, undefined, item.id)
                       }}
                       onFork={() => fork({ before: item.id })}
-                    />
-                  )
+                      more={flow.more(item.id, 'message')}
+                      waits={flow.waits(item)}
+                    />,
+                    flow.card(item.id),
+                  ]
                 }
                 case 'text':
                   return (
@@ -473,7 +485,7 @@ export function ChatView({
                 case 'notice':
                   return <Notice key={item.id} item={item} />
                 case 'turn':
-                  return (
+                  return [
                     <Turn
                       key={item.id}
                       item={item}
@@ -485,8 +497,11 @@ export function ChatView({
                       onFork={forkable(item) ? () => fork({ after: item.id }) : null}
                       onChanges={onChanges}
                       onSay={say}
-                    />
-                  )
+                      more={flow.more(item.id, 'turn')}
+                      undo={flow.undo(item.id)}
+                    />,
+                    flow.card(item.id),
+                  ]
                 case 'wrap':
                   // The newest one only, until it's put away or you've said something since.
                   return item.closed || working || data.items.indexOf(item) < lastUserAt ? null : (
@@ -494,6 +509,7 @@ export function ChatView({
                   )
               }
             })}
+            <Restored chat={id} working={working} lastUser={lastUser} />
           </Folds>
         </div>
       </div>
