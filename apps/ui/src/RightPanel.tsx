@@ -68,7 +68,7 @@ type Tool = {
   many?: boolean
 }
 
-export const PANES = [
+const PANES = [
   {
     id: 'info',
     label: 'Chat info',

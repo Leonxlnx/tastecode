@@ -13,8 +13,7 @@ import {
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
-export type Workspace = {
-  /** Folders you've opened, newest first (kept on this machine). */
+type Workspace = {
   opened: Project[]
   project: string
   branch: string

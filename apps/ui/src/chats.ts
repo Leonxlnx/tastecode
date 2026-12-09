@@ -222,11 +222,7 @@ export function saveView(view: View) {
   write(VIEW_KEY, view)
 }
 
-/* ---------- Organizing ---------- */
-
-/** One part of the list under its heading: a project (a folder that folds), a group of
-    chats under a quiet label (activity, date), or the one flat list. */
-export type Section =
+type Section =
   | { kind: 'project'; key: string; project: Project; chats: Chat[] }
   | { kind: 'group'; key: string; label: string; chats: Chat[] }
   | { kind: 'flat'; key: string; chats: Chat[] }

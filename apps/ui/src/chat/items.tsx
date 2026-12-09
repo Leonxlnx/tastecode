@@ -207,7 +207,7 @@ function morphAsk(el: HTMLElement, back: boolean): Animation[] {
   ]
 }
 
-export function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] }) {
+function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] }) {
   const [opened, setOpened] = useOpen(item.id)
   const asking = item.state === 'asking'
   const [card, setCard] = useState(asking)
