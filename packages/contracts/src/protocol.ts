@@ -25,6 +25,7 @@ import {
   ProviderSetupSchema,
   ProviderStatusSchema,
   ProviderUpdateSchema,
+  SubagentAccountsSchema,
   SubagentSchema,
   SubagentSettingsSchema,
   UsageSchema,
@@ -2576,8 +2577,15 @@ export const methods = {
     params: z.object({}),
     result: SubagentSettingsSchema,
   },
+  /**
+   * Send the current `otherProviders` with a change of `accounts`; an absent
+   * `accounts` leaves it as it was.
+   */
   'subagents.updateSettings': {
-    params: z.object({ otherProviders: z.boolean() }),
+    params: z.object({
+      otherProviders: z.boolean(),
+      accounts: SubagentAccountsSchema.optional(),
+    }),
     result: SubagentSettingsSchema,
   },
   /** Current local simulator hub status, platform availability, devices and open sessions. */
