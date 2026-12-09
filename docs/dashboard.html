@@ -293,8 +293,9 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-08 dev 3317d2ad6, the luneri-ui landing (PR #2712, base 26f261e61) · nightly
-          8a60342f · main dd8f4264</span
+          >2026-12-09 dev with PR #2754 (integrate/night-fixes 49a5fa469; merge SHA to follow), on
+          dev 3317d2ad6, the luneri-ui landing (PR #2712, base 26f261e61) · nightly 8a60342f · main
+          dd8f4264</span
         >
       </div>
     </div>
@@ -328,6 +329,36 @@
           13 of 13 in the unpackaged desktop app against a scripted server with stand-in agents. Not
           verified: a packaged macOS or Linux build, and a signed-in turn on a real provider (one
           real OpenCode turn ran by accident, see open problems).
+        </p>
+        <p class="sub">
+          December 9: PR <a href="https://github.com/Leonxlnx/tastecode/pull/2754">#2754</a> (<code
+            >integrate/night-fixes</code
+          >
+          49a5fa469) brings in one merge #2730 (dev, #2726 and the twelve redesign packages) and 19
+          of the night's fixes. Per its PR: hosted CI run 48239640414 green on Windows and macOS;
+          locally lint, typecheck, every test and build exit 0; a packaged Windows
+          <code>--dir</code> build passed 78 of 78 flow checks, off screen, isolated, signed out and
+          without a provider turn. QA then ran packaged builds on copies of Leon's data with a few
+          short real turns. On 49a5fa469: the welcome sheet's Done and the chat box are reachable at
+          the default and the smallest window (#2749); unsent text stays per chat and over a
+          relaunch, and 0.5.1's saved drafts are taken over once (#2752); New chat's project menu
+          lists the server's 30 projects (#2745); code wrap and the notification level are taken
+          over once (#2746); a reloaded message shows its picture first (#2747); a tool row's title
+          no longer runs under its note (#2748); a warm start shows the chat box after 1.0 to 1.7 s
+          (#2744); a chat stopped with waiting messages is at rest and sends them on request
+          (#2751); old doubled Cursor chats show each turn once, and new Cursor turns show once,
+          also after a relaunch (#2743); old Grok and Cursor chats keep their agent (#2736); a
+          chat's imported turns all show (#2740); Settings › Models keeps hidden models hidden
+          (#2731); quitting at rest and during a turn leaves no process. On a local merge of the fix
+          branches onto #2730 (75c30adac, with #2738, which #2754 leaves out): Cursor got
+          TasteCode's agent tools, used the browser and its tool calls showed (#2734, #2739);
+          OpenCode under Ask first showed the approval card before writing a file, Deny wrote
+          nothing and Allow wrote it (#2735); three new Grok chats were listed once each, also after
+          a relaunch (#2742); the agent browser's first open worked 3 of 3 times with Grok (#2741);
+          Kimi CLI read as signed out (#2737 with #2738). Not verified: a Claude Code or Codex turn
+          (both signed out in the copies, so #2731's picker and #2733's model chip were not seen), a
+          signed-in Kimi, the agent browser with Claude Code or Codex, and packaged macOS or Linux
+          builds.
         </p>
         <div class="lanes">
           <div class="lane l-done">
@@ -435,167 +466,195 @@
             </ul>
           </div>
 
-          <div class="lane l-active">
-            <header>Redesign packages, draft PRs <span class="count">12</span></header>
+          <div class="lane l-done">
+            <header>Redesign packages and fixes, with #2754 <span class="count">14</span></header>
             <ul>
               <li>
-                <i class="tick">●</i>
-                <span
-                  >Phone pairing (B) <span class="d">gap row 1; branch feat/luneri-ui-phone</span>
-                </span>
+                <i class="tick">✓</i>
+                <span>Phone pairing (B) <span class="d">gap row 1; #2717</span> </span>
               </li>
               <li>
-                <i class="tick">●</i>
+                <i class="tick">✓</i>
                 <span
                   >Queue, steer, restore and undo (C, E)
-                  <span class="d">gap rows 8, 9, 23, 24; branch feat/luneri-ui-chatflow</span>
+                  <span class="d">gap rows 8, 9, 23, 24; #2722</span>
                 </span>
               </li>
               <li>
-                <i class="tick">●</i>
+                <i class="tick">✓</i>
                 <span
                   >Code blocks and pictures (F)
-                  <span class="d">gap rows 25, 27, 28; branch feat/luneri-ui-code</span>
+                  <span class="d">gap rows 25, 27, 28; #2713</span>
                 </span>
               </li>
               <li>
-                <i class="tick">●</i>
+                <i class="tick">✓</i>
                 <span
                   >Branches, private checkouts, pull request actions (G, S)
-                  <span class="d">gap rows 13, 14, 15, 39; branch feat/luneri-ui-git</span>
+                  <span class="d">gap rows 13, 14, 15, 39; #2718</span>
                 </span>
               </li>
               <li>
-                <i class="tick">●</i>
+                <i class="tick">✓</i>
                 <span
                   >Chat and project management in the sidebar (H)
-                  <span class="d">gap rows 43, 44, 45, 51; branch feat/luneri-ui-sidebar</span>
+                  <span class="d">gap rows 43, 44, 45, 51; #2719</span>
                 </span>
               </li>
               <li>
-                <i class="tick">●</i>
+                <i class="tick">✓</i>
                 <span
                   >Commit, push, open a pull request (I)
-                  <span class="d">gap rows 36, 37, 38; branch feat/luneri-ui-commit</span>
+                  <span class="d">gap rows 36, 37, 38; #2720</span>
                 </span>
               </li>
               <li>
-                <i class="tick">●</i>
+                <i class="tick">✓</i>
                 <span
                   >Agents, models and first run, API connections and accounts (J, K, L)
-                  <span class="d"
-                    >gap rows 11, 12, 54 to 59, 78; branch feat/luneri-ui-agentset</span
-                  >
+                  <span class="d">gap rows 11, 12, 54 to 59, 78; #2723</span>
                 </span>
               </li>
               <li>
-                <i class="tick">●</i>
+                <i class="tick">✓</i>
                 <span
                   >Usage page and feedback sheet (M, N)
-                  <span class="d">gap rows 60, 61; branch feat/luneri-ui-usage</span>
+                  <span class="d">gap rows 60, 61; #2716</span>
                 </span>
               </li>
               <li>
-                <i class="tick">●</i>
+                <i class="tick">✓</i>
                 <span
                   >Subagents (O)
-                  <span class="d">gap rows 29, 30; branch feat/luneri-ui-subagents</span>
+                  <span class="d">gap rows 29, 30; #2714</span>
                 </span>
               </li>
               <li>
-                <i class="tick">●</i>
+                <i class="tick">✓</i>
                 <span
                   >Skill and MCP pickers, Creatify, voice dictation (P)
-                  <span class="d">gap rows 16, 17, 18; branch feat/luneri-ui-composer</span>
+                  <span class="d">gap rows 16, 17, 18; #2715</span>
                 </span>
               </li>
               <li>
-                <i class="tick">●</i>
+                <i class="tick">✓</i>
                 <span
                   >The agent's browser and devices (Q)
-                  <span class="d">gap rows 79 in part, 80, 81; branch feat/luneri-ui-browser</span>
+                  <span class="d">gap rows 79 in part, 80, 81; #2725</span>
                 </span>
               </li>
               <li>
-                <i class="tick">●</i>
+                <i class="tick">✓</i>
                 <span
                   >MCP servers and skills for every agent (R)
-                  <span class="d">gap rows 68, 69, 70; branch feat/luneri-ui-mcp</span>
+                  <span class="d">gap rows 68, 69, 70; #2721</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Settled chats and refused deletes stay in the sidebar
+                  <span class="d">#2726, in #2719's form</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >The night's fixes, 19 pull requests
+                  <span class="d"
+                    >hidden models stay hidden (#2731), new chats on the server's composer defaults
+                    after an upgrade (#2733), Cursor gets its MCP values (#2734), OpenCode asks
+                    first (#2735), an old chat keeps its agent (#2736), Kimi's login file (#2737),
+                    Cursor tool calls (#2739), turns imported later all show (#2740), the agent
+                    browser's first page (#2741), one Grok chat per session (#2742), Cursor turns
+                    shown once (#2743), a faster warm start (#2744), the server's projects in New
+                    chat's project menu (#2745), classic settings taken over (#2746), pictures
+                    before words (#2747), tool row titles (#2748), a welcome sheet that scrolls
+                    (#2749), waiting messages read as at rest (#2751), unsent text kept per chat
+                    (#2752)</span
+                  >
                 </span>
               </li>
             </ul>
           </div>
 
           <div class="lane l-todo">
-            <header>Open P1 gaps <span class="count">12</span></header>
+            <header>Still open after #2754 <span class="count">9</span></header>
             <ul>
-              <li>
-                <i class="tick"></i>
-                <span>Phone pairing in Settings <span class="d">row 1; draft phone</span></span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span
-                  >Queued prompts: edit, remove, reorder
-                  <span class="d">row 8; draft chatflow</span>
-                </span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span>Steer a running turn <span class="d">row 9; draft chatflow</span></span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span
-                  >Real branch switch from the composer <span class="d">row 13; draft git</span>
-                </span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span
-                  >Isolated chat in a private worktree <span class="d">row 14; draft git</span>
-                </span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span
-                  >Checkpoint restore per turn, undo the restore
-                  <span class="d">row 23; draft chatflow</span>
-                </span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span
-                  >One-click undo of a turn's edited files
-                  <span class="d">row 24; draft chatflow</span>
-                </span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span
-                  >Syntax highlighting in code blocks <span class="d">row 25; draft code</span>
-                </span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span>Commit from the app <span class="d">row 36; draft commit</span></span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span>Push or publish the branch <span class="d">row 37; draft commit</span></span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span
-                  >Create a pull request from the review <span class="d">row 38; draft commit</span>
-                </span>
-              </li>
               <li>
                 <i class="tick"></i>
                 <span
                   >Dark theme
                   <span class="d"
-                    >row 71; no package: needs a dark token set from the designer or Leon</span
+                    >row 71; theme plumbing #2755 and a palette proposal for Luneri #2758, both
+                    drafts; the colours are his</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >The rename
+                  <span class="d"
+                    >#2728 (product name constants) and #2732 (one source for the product name);
+                    waiting for the new name</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Sub-agents on other accounts
+                  <span class="d">#2727 and #2729 (server), #2757 (interface, draft)</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Carry a failed chat on as another account of its agent
+                  <span class="d">#2756, draft</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Kimi's revoked login reads as signed out
+                  <span class="d">#2738, draft on top of #2737</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >The agent reads the plan limits TasteCode holds
+                  <span class="d">#2750, draft</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Copy a chat as Markdown from its sidebar menu
+                  <span class="d">#2753, draft on top of #2730</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Smaller remainders of closed gap rows
+                  <span class="d"
+                    >no countdown on a question that answers itself (row 22), no snooze or keep
+                    active (row 44), no account rename on screen (row 59), no edit for an MCP server
+                    (row 68)</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Bugs QA found on 49a5fa469, no PR yet
+                  <span class="d"
+                    >Go to file misses a file by its name; a Codex CLI never signed in shows "Codex
+                    exited (code 1)"; a turn cut off by quitting shows the wrong time; the window
+                    grows a few pixels per launch</span
                   >
                 </span>
               </li>
@@ -605,14 +664,16 @@
         <p class="sub">
           "Row" is a row of the coordination GAP-LIST (86 classic features missing or partial in the
           new interface, kept outside the repository). Its P1 rows 2, 3, 4, 10 and 22 are done in
-          the base; the other P1 rows are the twelve above. Fourteen redesign packages are planned
-          as separate draft PRs, none of them in this landing; the twelve listed are the
-          <code>feat/luneri-ui-*</code> package branches on GitHub on December 8, and each PR states
-          its own verification. Open problems from the integration: right after start the chat box
-          can send before the agents' sign-ins are read (one real OpenCode turn ran that way in an
-          isolated profile); while agents load the box's model changes once or twice; deleting a
-          project's last chat removes the project from the sidebar. The menu items Archive chat,
-          Rollback, Fast mode, Creatify and Isolated chat are left out until their features return.
+          the base; rows 1, 8, 9, 13, 14, 23, 24, 25, 36, 37 and 38 come with #2754 (read from the
+          code, line by line in <a href="./feature-inventory.html">feature-inventory.html</a>); row
+          71, the dark theme, is open. Each package PR states its own verification. Open problems
+          from the base integration, rechecked: #2754's packaged flows check that the chat box
+          cannot send until the agents are known; the sidebar keeps a project with no chats since
+          #2719 (read from the code); whether the box's model changes while agents load was not
+          rechecked. The desktop menu still leaves out Archive chat, Rollback, Fast mode, Creatify
+          and Isolated chat, although #2754 brings those features: it does not change
+          <code>apps/desktop</code>. Older open PRs (#2709 to #2711, #2468 and earlier) are outside
+          this board.
         </p>
       </section>
 
@@ -2657,8 +2718,8 @@
           providers below; a release build offers only Claude Code, Codex, Grok, Cursor and
           Antigravity. Cursor and Antigravity left this list with v0.5 (#2007). Phone access is
           separate: it needs HARNESS_PHONE_ACCESS=1, which pnpm dev sets. On dev the designer's
-          interface lists every provider the server offers; pairing a phone from Settings › Phone is
-          not in it yet (draft feat/luneri-ui-phone).
+          interface lists every provider the server offers; pairing a phone from Settings › Phone
+          comes with #2754 (#2717) and shows only when the server has phone access.
         </p>
         <div class="parked">
           <span>OpenCode adapter, also for a user's own API key</span>
