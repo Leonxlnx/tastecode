@@ -836,8 +836,6 @@
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: rgb(0 0 0 / 14%) transparent;
   mask-image: linear-gradient(
     to bottom,
     transparent,
@@ -1066,15 +1064,18 @@
   background: var(--nd-main-bg);
   color: var(--nd-text);
   font: 500 13px / 1 var(--font-ui);
-  box-shadow: var(--yl-card-edge);
+  background-clip: padding-box;
+  border: 0.5px solid var(--yl-card-line);
+  box-shadow: var(--yl-card-float);
   transition:
+    border-color 140ms ease,
     box-shadow 140ms ease,
     background-color 140ms ease;
 }
 
 .yl-button:hover {
+  border-color: rgb(0 0 0 / 16%);
   box-shadow:
-    0 0 0 0.5px rgb(0 0 0 / 16%),
     0 1px 2px rgb(0 0 0 / 6%),
     0 4px 10px -4px rgb(0 0 0 / 10%);
 }
@@ -1240,12 +1241,12 @@
    own gutter), a line number and a sign beside each line, added and removed lines tinted. */
 .yl-diff {
   margin: 3px 0 8px 10px;
-  padding: 6px 0;
+  padding: 5px 0;
   overflow: hidden;
+  border: 1px solid var(--yl-menu-line);
   border-radius: 12px;
   corner-shape: squircle;
   background: var(--yl-code-bg);
-  box-shadow: inset 0 0 0 1px var(--yl-menu-line);
   font: 400 11.5px / 18px var(--font-mono);
 }
 
@@ -1366,8 +1367,6 @@
 .yl-files__tree {
   --yl-fade-top: 0px;
   overflow: auto;
-  scrollbar-width: thin;
-  scrollbar-color: rgb(0 0 0 / 14%) transparent;
   mask-image: linear-gradient(to bottom, transparent, #000 var(--yl-fade-top));
   animation: yl-chats-top linear both;
   animation-timeline: scroll(self);
@@ -1532,8 +1531,6 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  scrollbar-width: thin;
-  scrollbar-color: rgb(0 0 0 / 14%) transparent;
 }
 
 /* A file's text: numbers in a column that stays put as the lines scroll sideways. */
@@ -1595,7 +1592,6 @@
   gap: 2px;
   padding: 0 10px 6px 12px;
   overflow-x: auto;
-  scrollbar-width: none;
 }
 
 .yl-term-tab {
@@ -1679,8 +1675,6 @@
 
 .yl-term .xterm-viewport {
   background: transparent !important;
-  scrollbar-width: thin;
-  scrollbar-color: rgb(0 0 0 / 14%) transparent;
 }
 
 /* ---------- Browser ----------
@@ -2002,8 +1996,6 @@
   min-height: 0;
   padding: 0 12px 14px;
   overflow: auto;
-  scrollbar-width: thin;
-  scrollbar-color: rgb(0 0 0 / 14%) transparent;
   mask-image: linear-gradient(
     to bottom,
     transparent,
@@ -2168,9 +2160,6 @@
   min-height: 0;
   padding: 6px 18px 16px;
   overflow: auto;
-  scrollbar-width: thin;
-  scrollbar-color: rgb(0 0 0 / 14%) transparent;
-  /* Its top is the edge's (desktop.css' .yl-edge); its foot fades as it nears the box. */
   mask-image: linear-gradient(to bottom, #000 calc(100% - var(--yl-fade-end)), transparent);
   animation: yl-chats-end linear both;
   animation-timeline: scroll(self);
@@ -2576,8 +2565,9 @@
 .yl-task__out {
   max-height: 200px;
   margin: 2px 8px 8px 36px;
-  padding: 8px 11px;
+  padding: 7px 10px;
   overflow: auto;
+  border: 1px solid var(--yl-menu-line);
   border-radius: 12px;
   corner-shape: squircle;
   background: var(--yl-code-bg);
@@ -2585,9 +2575,6 @@
   font: 400 11.5px / 17px var(--font-mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  box-shadow: inset 0 0 0 1px var(--yl-menu-line);
-  scrollbar-width: thin;
-  scrollbar-color: rgb(0 0 0 / 14%) transparent;
 }
 
 .yl-task__line {
@@ -3361,7 +3348,7 @@
   object-fit: cover;
   object-position: top;
   background: #000;
-  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 14%);
+  border: 0.5px solid rgb(0 0 0 / 14%);
 }
 
 /* A notice or the sheet takes the place over the bar: the hint of the button just pressed
@@ -3534,8 +3521,8 @@
 }
 
 .yl-tree__row:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 1.5px var(--nd-text-3);
+  outline: 1.5px solid var(--nd-text-3);
+  outline-offset: -1.5px;
 }
 
 /* The name field, as the chat list renames (desktop.css, .yl-crow__field): the row's grey
@@ -3582,12 +3569,12 @@
   border-radius: calc(var(--yl-r-control) - 3px);
   corner-shape: squircle;
   background: var(--nd-main-bg);
-  box-shadow: 0 0 0 1px #dcdde2;
+  border: 1px solid #dcdde2;
   pointer-events: none;
 }
 
 .yl-tree__row[data-error] > .yl-tree__card {
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--yl-del) 55%, transparent);
+  border-color: color-mix(in srgb, var(--yl-del) 55%, transparent);
 }
 
 /* Ending, it runs back: the row is in the field's place again, its grey coming back, and
@@ -4118,11 +4105,11 @@
   border-radius: 8px;
   corner-shape: squircle;
   background: var(--nd-main-bg);
+  background-clip: padding-box;
+  border: 0.5px solid rgb(0 0 0 / 14%);
   color: var(--nd-text);
   font: 500 12px / 1 var(--font-ui);
-  box-shadow:
-    0 0 0 0.5px rgb(0 0 0 / 14%),
-    0 2px 6px -2px rgb(0 0 0 / 14%);
+  box-shadow: 0 2px 6px -2px rgb(0 0 0 / 14%);
   cursor: default;
   /* It comes in as a button's hint does: growing out of the side it hangs from, once
      CodeMirror has placed it (`data-placed`, CodeEditor.tsx). */
@@ -4218,9 +4205,9 @@
   border-radius: 16px;
   corner-shape: squircle;
   background: var(--yl-menu-tray);
-  box-shadow:
-    0 0 0 1px #e2e3e7,
-    0 3px 10px -4px rgb(0 0 0 / 10%);
+  background-clip: padding-box;
+  border: 1px solid #e2e3e7;
+  box-shadow: 0 3px 10px -4px rgb(0 0 0 / 10%);
   transform-origin: 24px top;
   animation: yl-ask-in 300ms var(--nd-glide) 40ms backwards;
 }

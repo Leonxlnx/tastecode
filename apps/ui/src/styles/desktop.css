@@ -368,8 +368,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 .nd {
   --yl-card-edge:
     0 0 0 0.5px rgb(0 0 0 / 10%), 0 1px 1.5px rgb(0 0 0 / 4%), 0 2px 6px -2px rgb(0 0 0 / 6%);
-  /* Things popping in: quick out of the gate, settling without overshoot (the user asked
-     for nothing to bounce back). */
+  --yl-card-line: rgb(0 0 0 / 10%);
+  --yl-card-float: 0 1px 1.5px rgb(0 0 0 / 4%), 0 2px 6px -2px rgb(0 0 0 / 6%);
   --yl-pop: cubic-bezier(0.22, 1, 0.36, 1);
   /* Leaving: easing in, no swell first. */
   --yl-unpop: cubic-bezier(0.5, 0, 0.75, 0.4);
@@ -403,7 +403,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   left: anchor(center);
   /* The popover's own box, cleared: it's drawn below. */
   margin: 0;
-  border: 0;
+  border: 0.5px solid var(--yl-card-line);
   overflow: visible;
   /* Not drawn at all until it's wanted (below). */
   display: none;
@@ -414,11 +414,12 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
   background: var(--nd-main-bg);
+  background-clip: padding-box;
   color: var(--nd-text);
   font: 500 12px / 1 var(--font-ui);
   white-space: nowrap;
   box-shadow:
-    var(--yl-card-edge),
+    var(--yl-card-float),
     0 8px 20px -8px rgb(0 0 0 / 14%);
   pointer-events: none;
   opacity: 0;
@@ -742,17 +743,18 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   corner-shape: squircle;
   color: var(--nd-text-2);
   cursor: default;
-  transition:
-    background-color 120ms ease,
-    color 120ms ease;
+  transition: color 120ms ease;
 }
 
 .yl-dd__gear[data-active] {
-  background: var(--yl-menu-hover);
   color: var(--nd-text);
 }
 
-/* Its hint: Yolren's own, directly below it. */
+.nd .yl-dd__gear[data-active]::before {
+  opacity: 1;
+  scale: 1;
+}
+
 .yl-dd__gear[data-active] > .nd-tip {
   opacity: 1;
   translate: round(-50%, 1px) 0;
@@ -1470,7 +1472,13 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   width: 28px;
   height: 28px;
   border-radius: 8px;
-  transition: background-color var(--dur-fast) ease;
+  background-color: rgb(0 0 0 / 6%);
+  opacity: 0;
+  scale: 0.9;
+  transition:
+    opacity 160ms ease,
+    scale 280ms var(--nd-glide),
+    background-color var(--dur-fast) ease;
 }
 
 @supports (corner-shape: squircle) {
@@ -1490,7 +1498,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-wc__btn:hover::before {
-  background-color: rgb(0 0 0 / 6%);
+  opacity: 1;
+  scale: 1;
 }
 
 .yl-wc__btn:active::before {
@@ -1502,7 +1511,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: #fff;
 }
 
-.yl-wc__btn--close:hover::before {
+.yl-wc__btn--close::before {
   background-color: #e5484d;
 }
 
@@ -1517,7 +1526,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-wc__btn[data-quiet]::before {
-  background-color: transparent;
+  opacity: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1666,7 +1675,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   overflow-y: auto;
-  scrollbar-width: thin;
   counter-reset: yl-image;
   cursor: text;
   user-select: text;
@@ -2858,7 +2866,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 @keyframes yl-mpi-mark-in {
   from {
     opacity: 0;
-    filter: blur(2px);
     scale: 0.6;
   }
 }
@@ -2866,7 +2873,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 @keyframes yl-mpi-mark-out {
   to {
     opacity: 0;
-    filter: blur(2px);
     scale: 0.6;
   }
 }
@@ -3160,10 +3166,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: rgb(0 0 0 / 14%) transparent;
-  /* Soft edges where the list runs on past what's shown, driven by the scroll position
-     (and none when it doesn't scroll). */
   mask-image: linear-gradient(
     to bottom,
     transparent,
@@ -3560,7 +3562,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-radius: calc(var(--yl-r-control) - 3px);
   corner-shape: squircle;
   background: var(--nd-main-bg);
-  box-shadow: 0 0 0 1px #dcdde2;
+  border: 1px solid #dcdde2;
   opacity: 0;
   pointer-events: none;
   transform-origin: calc(100% * 30 / 38) 50%;
@@ -3931,9 +3933,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-radius: calc(var(--yl-r-control) - 3px);
   corner-shape: squircle;
   background: var(--nd-main-bg);
-  box-shadow:
-    0 0 0 0.5px rgb(0 0 0 / 10%),
-    0 1px 1px rgb(0 0 0 / 4%);
+  background-clip: padding-box;
+  border: 0.5px solid var(--yl-card-line);
+  box-shadow: 0 1px 1px rgb(0 0 0 / 4%);
   color: var(--nd-text-2);
   font: 400 12px / 16px var(--font-ui);
   transition: color var(--dur-hover) ease;
@@ -3972,9 +3974,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-radius: calc(var(--yl-r-control) - 5px);
   corner-shape: squircle;
   color: var(--nd-text-3);
-  transition:
-    background-color var(--dur-hover) ease,
-    color var(--dur-hover) ease;
+  transition: color var(--dur-hover) ease;
 }
 
 .yl-cm__step-btn svg {
@@ -3985,7 +3985,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-cm__step-btn:hover:not(:disabled) {
-  background: var(--yl-menu-hover);
   color: var(--nd-text);
 }
 
@@ -4020,9 +4019,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-radius: calc(var(--yl-r-control) - 2px);
   corner-shape: squircle;
   background: var(--nd-main-bg);
-  box-shadow:
-    0 0 0 0.5px rgb(0 0 0 / 10%),
-    0 1px 1px rgb(0 0 0 / 4%);
+  background-clip: padding-box;
+  border: 0.5px solid var(--yl-card-line);
+  box-shadow: 0 1px 1px rgb(0 0 0 / 4%);
   color: var(--nd-text);
   font: 500 13px / 1 var(--font-ui);
   white-space: nowrap;
@@ -4089,7 +4088,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-radius: var(--yl-r-panel);
   corner-shape: squircle;
   background: #fff;
-  box-shadow: var(--yl-card-edge);
+  background-clip: padding-box;
+  border: 0.5px solid var(--yl-card-line);
+  box-shadow: var(--yl-card-float);
   color: var(--nd-text);
 }
 
@@ -4158,8 +4159,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   display: block;
   padding: 0;
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: rgb(0 0 0 / 14%) transparent;
 }
 
 .yl-set {
@@ -4214,7 +4213,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-radius: var(--yl-r-panel);
   corner-shape: squircle;
   background: var(--yl-menu-tray);
-  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 10%);
+  background-clip: padding-box;
+  border: 0.5px solid var(--yl-card-line);
 }
 
 .yl-set__sheet + .yl-set__sheet {
@@ -4517,7 +4517,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   padding: 4px 4px 6px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: none;
   mask-image: linear-gradient(
     to bottom,
     transparent,
@@ -5539,17 +5538,17 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   align-items: center;
   gap: 9px;
   height: 34px;
-  padding: 0 10px;
+  padding: 0 9px;
+  border: 1px solid transparent;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
   background: var(--yl-menu-hover);
   color: var(--nd-text-3);
-  box-shadow: inset 0 0 0 1px transparent;
-  transition: box-shadow 160ms ease;
+  transition: border-color 160ms ease;
 }
 
 .yl-prs__search:focus-within {
-  box-shadow: inset 0 0 0 1px var(--yl-pr-edge);
+  border-color: var(--yl-pr-edge);
 }
 
 .yl-prs__search input {
@@ -5928,7 +5927,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: #fff;
   font: 500 12.5px / 16px var(--font-ui);
   animation:
-    yl-prs-note-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both,
+    yl-prs-note-in 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards,
     yl-prs-note-out 200ms ease-in 3400ms forwards;
 }
 
@@ -6158,7 +6157,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-prd__tray .yl-prd__btn {
   background: #fff;
-  box-shadow: var(--yl-card-edge);
+  background-clip: padding-box;
+  border: 0.5px solid var(--yl-card-line);
+  box-shadow: var(--yl-card-float);
   --yl-hover: rgb(0 0 0 / 4%);
 }
 
@@ -7051,7 +7052,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-radius: 9px;
   corner-shape: squircle;
   background: #fff;
-  box-shadow: var(--yl-card-edge);
+  background-clip: padding-box;
+  border: 0.5px solid var(--yl-card-line);
+  box-shadow: var(--yl-card-float);
   color: var(--nd-text);
   font: 600 18px / 1 var(--font-mono, ui-monospace, monospace);
   user-select: text;
@@ -7094,7 +7097,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-ghsign__quiet {
   background: #fff;
-  box-shadow: var(--yl-card-edge);
+  background-clip: padding-box;
+  border: 0.5px solid var(--yl-card-line);
+  box-shadow: var(--yl-card-float);
   --yl-hover: rgb(0 0 0 / 4%);
 }
 

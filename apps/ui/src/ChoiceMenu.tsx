@@ -623,7 +623,7 @@ export function ChoiceMenu({
                   <span className="yl-dd__label">{action.label}</span>
                   <span className="yl-cm__pill yl-cm__step">
                     <button
-                      className="yl-cm__step-btn"
+                      className="yl-cm__step-btn yl-hov"
                       aria-label="Smaller"
                       disabled={at <= 0}
                       onClick={(e) => {
@@ -637,7 +637,7 @@ export function ChoiceMenu({
                     </button>
                     <SwapText text={current?.label ?? ''} dir={stepped} />
                     <button
-                      className="yl-cm__step-btn"
+                      className="yl-cm__step-btn yl-hov"
                       aria-label="Larger"
                       disabled={at >= action.options.length - 1}
                       onClick={(e) => {
