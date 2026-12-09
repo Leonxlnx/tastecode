@@ -65,6 +65,7 @@ Each entry names the step of the base work that made the edit:
 - **clean**: the classic client (`apps/web`) removed; its modules the engine needs moved to
   `apps/ui/src/engine/lib`.
 - **base**: fixes made while integrating the steps.
+- **perf**: speed with long chats; nothing drawn differently.
 
 ### Workspace and config (6)
 
@@ -248,8 +249,20 @@ Each entry names the step of the base work that made the edit:
 - `workspace.ts` (panels): the example projects (start project and project list) only when
   `host.demo`. Why: examples only in the demo.
 
-### `apps/ui/src`: fixes (2)
+### `apps/ui/src`: fixes (4)
 
+- `chat/ChatView.tsx` (perf, file counted above): the body of the column's `rows.map` moved
+  unchanged into `ChatRow`, a `memo` component in the same file, which makes `flow` itself
+  (`chatflow`); the map hands it the row, the chat's values that stay the same while nothing
+  about them changes (id, `working`, `info`, `queue`, `points`, `say`, `fork`, `onChanges`) and
+  what a row needs worked out from the whole chat (`live`, `back`, `last`, `forkable`,
+  `patches`, `said`, `early`). Keys, Restore's card and the markup are as before. Why: every
+  streamed batch drew every row of the chat again; now only the row it went into.
+- `chat/rows.ts` (perf, not counted above): `rowsOf` hands back the same row object for a run of steps whose steps
+  are the same objects as last time (and for an item row whose item is), and the same changes map
+  for a turn whose changed steps are the same, remembered in `WeakMap`s keyed by item. What it
+  returns is otherwise unchanged. Why: every streamed batch (24 ms) rebuilt every row and map, so
+  each step block and files card of a long chat was worked out again for each piece of text.
 - `pages/SwapText.tsx` (base): `text = ''` as the default. Why: a missing word (a level the
   picker doesn't list) threw "text is not iterable" and blanked the page.
 - `panel/CodeEditor.tsx` (base): `EDIT_SETUP` (Claude Code's `sonnet`) is gone; the Files
