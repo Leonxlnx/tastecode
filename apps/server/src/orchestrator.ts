@@ -159,6 +159,11 @@ import {
   type AgentAccountRoom,
   type HelperAccount,
 } from './subagent-account.js'
+import {
+  usageLimitsAnswer,
+  type UsageLimitsAnswer,
+  type UsageLimitsProvider,
+} from './usage-limits.js'
 import { IDLE_THREAD_RUNTIME_MS, idleThreadRuntimeLimit } from './runtime-retention.js'
 import {
   cleanGeneratedCommitMessage,
@@ -841,6 +846,7 @@ export class Orchestrator {
       placeChild: (request) => this.#placeSubagent(request),
       accountFailure: (provider, accountId) => this.#subagentAccountFailure(provider, accountId),
       accountRooms: (provider) => this.#subagentAccountRooms(provider),
+      usageLimits: (threadId) => this.#usageLimits(threadId),
       createChild: (spec) => this.#startSubagentThread(spec),
       // The task goes past submitTurn: it is the broker's prompt, not the user's.
       sendToChild: async (threadId, task, options) => {
@@ -3222,6 +3228,54 @@ export class Orchestrator {
     } catch {
       return undefined
     }
+  }
+
+  /**
+   * What `usage_limits` tells the calling chat: the chat's provider and every
+   * provider sub-agents can use, each account with the limits held for it. Only
+   * held readings: no limit read, sign-in check or model list starts here.
+   */
+  #usageLimits(threadId: string): UsageLimitsAnswer {
+    const stored = this.#store.thread(threadId)
+    if (!stored || stored.closedAt !== undefined) throw new AgentToolError('This chat is closed.')
+    const order = [
+      stored.provider,
+      ...this.#agentModelChoices()
+        .map((choice) => choice.provider)
+        .filter((provider) => provider !== stored.provider),
+    ]
+    const providers = order.flatMap((provider): UsageLimitsProvider[] => {
+      let pool: ResultOf<'accounts.pool'>
+      try {
+        pool = this.accountPool(provider)
+      } catch (error) {
+        this.#onLog(`[agent-tools] no ${provider} account pool: ${errorMessage(error)}`)
+        return []
+      }
+      const held = new Map(
+        pool.accounts.map((entry) => {
+          let source: ProviderLimitSource | undefined
+          try {
+            source = this.heldLimitSource(provider, 'background', entry.accountId)
+          } catch {
+            source = undefined
+          }
+          // A provider that declares no plan limits will never hold a reading.
+          if (!source && !PROVIDER_CAPABILITIES[provider].usageLimits)
+            source = { provider, status: 'unavailable', reason: 'unsupported' }
+          return [
+            entry.accountId,
+            { source, signedIn: this.#heldSignIn(provider, entry.accountId) },
+          ]
+        }),
+      )
+      return [{ provider, name: PROVIDER_NAMES[provider], pool, held }]
+    })
+    return usageLimitsAnswer({
+      chat: { provider: stored.provider, accountId: stored.accountId ?? DEFAULT_ACCOUNT_ID },
+      providers,
+      now: Date.now(),
+    })
   }
 
   /** Each account's room, for `list_agent_models`; undefined for a provider with one. */

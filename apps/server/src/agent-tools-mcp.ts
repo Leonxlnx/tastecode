@@ -49,6 +49,8 @@ export interface AgentToolsBroker {
   start(caller: AgentToolsCaller, args: StartAgentArgs): Promise<unknown>
   wait(caller: AgentToolsCaller, args: WaitForAgentsArgs, signal: AbortSignal): Promise<unknown>
   stop(caller: AgentToolsCaller, args: StopAgentArgs): Promise<unknown>
+  /** The plan limits already held for the accounts the chat can use; never asks a vendor. */
+  usageLimits(caller: AgentToolsCaller): Promise<unknown>
 }
 
 /** A refusal the calling agent should read and can act on, such as a limit. */
@@ -133,6 +135,15 @@ const TOOLS = [
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+  },
+  {
+    name: 'usage_limits',
+    description: [
+      "Read the plan limits TasteCode holds for your provider's accounts and for the providers sub-agents can use: which account this chat runs on, each limit window's share used and when it resets, how old each reading is, and the account TasteCode would start new work on.",
+      'It answers from readings TasteCode already has and asks no provider, so a reading can be minutes or hours old. Use it to pace long work or to choose a provider for sub-agents.',
+    ].join(' '),
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, openWorldHint: false },
   },
 ] as const
 
@@ -456,7 +467,7 @@ export class AgentToolsEndpoint {
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: 'tastecode-agents', version: '1.0.0' },
           instructions:
-            'Start sub-agents on other providers or models, wait for their results, or stop them.',
+            'Start sub-agents on other providers or models, wait for their results, or stop them; read the plan limits TasteCode holds.',
         })
       }
       case 'ping':
@@ -509,6 +520,8 @@ export class AgentToolsEndpoint {
         return this.#broker.wait(caller, WaitForAgentsArgsSchema.parse(input), signal)
       case 'stop_agent':
         return this.#broker.stop(caller, StopAgentArgsSchema.parse(input))
+      case 'usage_limits':
+        return this.#broker.usageLimits(caller)
     }
   }
 

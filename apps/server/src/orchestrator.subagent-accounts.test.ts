@@ -14,6 +14,8 @@ import { Store } from './store.js'
 const claude = vi.hoisted(() => ({
   limits: {} as Record<string, unknown[]>,
   signedIn: {} as Record<string, boolean>,
+  /** Account and limit reads asked of Claude, across accounts. */
+  reads: 0,
 }))
 
 vi.mock('@harness/adapter-claude-code', async (importOriginal) => {
@@ -22,13 +24,14 @@ vi.mock('@harness/adapter-claude-code', async (importOriginal) => {
     options?.accountHome ? 'work' : 'default'
   return {
     ...original,
-    claudeAccount: async (options?: { accountHome?: string }) => ({
-      signedIn: claude.signedIn[account(options)] ?? true,
-    }),
-    claudeLimitSource: async (options?: { accountHome?: string }) => ({
-      status: 'ready',
-      limits: claude.limits[account(options)] ?? [],
-    }),
+    claudeAccount: async (options?: { accountHome?: string }) => {
+      claude.reads += 1
+      return { signedIn: claude.signedIn[account(options)] ?? true }
+    },
+    claudeLimitSource: async (options?: { accountHome?: string }) => {
+      claude.reads += 1
+      return { status: 'ready', limits: claude.limits[account(options)] ?? [] }
+    },
   }
 })
 
@@ -347,5 +350,49 @@ describe('sub-agents on other accounts', { timeout: 30_000 }, () => {
         resets_in: expect.stringMatching(/^(1 h 5\d min|2 h)$/),
       },
     ])
+  })
+  it('tells the agent the plan limits the server holds, without asking the provider', async () => {
+    const h = harness()
+    claude.limits = { default: [session(42)], work: [session(10), weekly(20)] }
+    await readLimits(h)
+    const { options } = await parentInTurn(h)
+    const reads = claude.reads
+    const answer = await callTool(options, 'usage_limits', {})
+
+    expect(claude.reads).toBe(reads)
+    expect(answer).toMatchObject({
+      chat: {
+        provider: 'claude-code',
+        agent: 'Claude Code',
+        account: 'Default',
+        another_account_recommended: 'Work',
+      },
+      providers: [
+        {
+          provider: 'claude-code',
+          accounts: [
+            {
+              name: 'Default',
+              this_chat: true,
+              room: 'has room',
+              windows: [{ name: 'Session', used_percent: 42, window: '5 h' }],
+              read: 'under a minute ago',
+            },
+            {
+              name: 'Work',
+              room: 'has room',
+              windows: [
+                { name: 'Session', used_percent: 10 },
+                { name: 'Weekly', used_percent: 20 },
+              ],
+            },
+          ],
+          recommended: 'Work',
+        },
+      ],
+    })
+    const text = JSON.stringify(answer)
+    expect(text).not.toContain('claude-work')
+    expect(text).not.toContain('"work"')
   })
 })
