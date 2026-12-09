@@ -40,6 +40,11 @@ type MainWindowStateTarget = {
 }
 
 const SAVE_DELAY_MS = 200
+/** The most a window may read larger or smaller than asked at creation to count as drift. */
+const MAX_CREATION_DRIFT = 16
+
+const creationDrift = (difference: number): number =>
+  Math.abs(difference) <= MAX_CREATION_DRIFT ? difference : 0
 
 export function parseMainWindowState(value: unknown): MainWindowState | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
@@ -125,9 +130,28 @@ export function persistMainWindowState(
   save: (state: MainWindowState) => void,
   onError: (error: unknown) => void = () => undefined,
 ): MainWindowStatePersistence {
+  // On Windows at 125 % Electron reports a window created with titleBarStyle 'hidden' a few
+  // pixels larger than the size it was created with (1100x760 reads 1106x766). Saving what it
+  // reports grew the window on every launch, so what it added at creation comes off every
+  // size saved. Only a small difference counts: a larger one is a real change, such as the
+  // minimum size taking over.
+  const asked = initialState.bounds
+  const opened = window.getNormalBounds()
+  const grownBy = {
+    width: creationDrift(opened.width - asked.width),
+    height: creationDrift(opened.height - asked.height),
+  }
+  const normalBounds = (): Rectangle => {
+    const bounds = window.getNormalBounds()
+    return {
+      ...bounds,
+      width: bounds.width - grownBy.width,
+      height: bounds.height - grownBy.height,
+    }
+  }
   let state: MainWindowState = {
     version: 1,
-    bounds: window.getNormalBounds(),
+    bounds: normalBounds(),
     fullScreen: initialState.fullScreen,
     maximized: initialState.maximized,
   }
@@ -147,7 +171,7 @@ export function persistMainWindowState(
     saveTimer = setTimeout(saveNow, SAVE_DELAY_MS)
   }
   const updateBounds = (): void => {
-    state = { ...state, bounds: window.getNormalBounds() }
+    state = { ...state, bounds: normalBounds() }
   }
   const onMoveOrResize = (): void => {
     updateBounds()
