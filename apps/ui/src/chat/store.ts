@@ -30,8 +30,7 @@ import { PRODUCT_NAME } from '../product'
 // vanished until a reload. A change here reloads the page instead (the host keeps it all).
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
-/** A chat that's been opened. `loaded`: the host has said what's in it. */
-export type ChatData = {
+type ChatData = {
   items: ChatItem[]
   info: ChatInfo | null
   loaded: boolean
@@ -315,8 +314,7 @@ export async function searchMessages(query: string): Promise<ChatHit[]> {
   return hits
 }
 
-/** A chat to open with its find bar on these words, at this message (search's messages). */
-export type FindAsk = { chat: string; query: string; item: string; run: number }
+type FindAsk = { chat: string; query: string; item: string; run: number }
 let findAsk: FindAsk | null = null
 let findRuns = 0
 const findListeners = new Set<() => void>()
@@ -357,10 +355,6 @@ export function askCommands(cwd: string) {
   send({ type: 'chat.commands', cwd })
 }
 
-/** Whether an id is one of the host's chats (not an example in the sidebar). */
-export const isChat = (id: string) => state.chats.some((chat) => chat.id === id)
-
-/** Asks the host for a chat's items, the first time it's shown. */
 export function openChat(id: string) {
   if (state.open[id]) return
   set({ open: { ...state.open, [id]: BLANK } })

@@ -67,7 +67,7 @@ import {
   type Icon,
 } from '@tabler/icons-react'
 
-export type ProjectIconEntry = { id: string; label: string; Icon: Icon }
+type ProjectIconEntry = { id: string; label: string; Icon: Icon }
 
 export const PROJECT_ICONS: readonly ProjectIconEntry[] = [
   // Files and data
@@ -141,6 +141,3 @@ export const PROJECT_ICONS: readonly ProjectIconEntry[] = [
 /** Drawn with the sidebar's own folder (FolderIcon), so a project that keeps
     the default looks the same everywhere. */
 export const DEFAULT_PROJECT_ICON = 'folder'
-
-/** A project in the sidebar. `icon` is a PROJECT_ICONS id (absent: the folder). */
-export type ProjectInfo = { name: string; icon?: string; path?: string }

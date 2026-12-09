@@ -27,8 +27,7 @@ export function preloadFiles(root: string) {
   void listAllFiles(root).then((found) => lastRead.set(root, found))
 }
 
-/** Recently opened files (paths in the project), newest first. */
-export function recentFiles(root: string): string[] {
+function recentFiles(root: string): string[] {
   try {
     const all = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '{}') as Record<string, string[]>
     return Array.isArray(all[root]) ? all[root] : []

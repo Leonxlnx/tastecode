@@ -228,10 +228,7 @@ export function ScanSearchIcon({ size = 16 }: { size?: number }) {
   )
 }
 
-/* ---------- Chat list ---------- */
-
-/** The sidebar's folder (MoveIcon, in MenuIcons, cuts an arrow out of it). */
-export const FOLDER =
+const FOLDER =
   'M1.5 4.25a2 2 0 0 1 2-2h2.59a1.5 1.5 0 0 1 1.06.44l.91.9h4.44a2 2 0 0 1 2 2v6.16a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2Z'
 
 /** A solid folder, the New project icon without its plus. */
@@ -333,38 +330,6 @@ export function CheckIcon({ size = 14 }: { size?: number }) {
   )
 }
 
-/** Working: a faint ring with a short arc running round it. */
-export function SpinnerIcon({ size = 12 }: { size?: number }) {
-  return (
-    <svg className="nd-spinner" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
-      <circle
-        className="nd-spinner__track"
-        cx="8"
-        cy="8"
-        r="5.5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-      />
-      <circle
-        cx="8"
-        cy="8"
-        r="5.5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeDasharray="9 40"
-      />
-    </svg>
-  )
-}
-
-/**
- * Close sidebar: a solid rounded square with its bar cut out.
- * Hover: the bar slides to the left edge and a cut-out chevron slides into
- * the space it leaves, pointing left. Reverses on leave.
- */
 export function CloseSidebarIcon({ size = 16 }: { size?: number }) {
   const mask = useMaskId('close-sidebar')
   return (

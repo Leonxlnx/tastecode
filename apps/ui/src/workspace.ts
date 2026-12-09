@@ -20,8 +20,7 @@ import {
 // vanished until a reload. A change here reloads the page instead (the host keeps it all).
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
-export type Workspace = {
-  /** Folders you've opened, newest first (kept on this machine). */
+type Workspace = {
   opened: Project[]
   /** The project you're on: an opened folder's path, a placeholder's name, or empty for
       No folder. */

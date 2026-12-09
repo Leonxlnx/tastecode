@@ -536,8 +536,7 @@ export async function switchGitHub(login: string): Promise<Done> {
   return error ? { ok, error } : { ok }
 }
 
-/** What the pull requests page shows (Settings' GitHub section): kept in localStorage. */
-export type GitHubPrefs = { drafts: boolean; onlyOpened: boolean }
+type GitHubPrefs = { drafts: boolean; onlyOpened: boolean }
 
 const PREFS_KEY = 'yolren.github'
 const DEFAULT_PREFS: GitHubPrefs = { drafts: true, onlyOpened: false }
