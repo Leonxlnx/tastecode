@@ -252,12 +252,12 @@ Each entry names the step of the base work that made the edit:
 ### `apps/ui/src`: fixes (4)
 
 - `chat/ChatView.tsx` (perf, file counted above): the body of the column's `rows.map` moved
-  unchanged into `ChatRow`, a `memo` component in the same file; the map hands it the row, one
-  `of` object (chat id, `working`, `info`, `flow`, `say`, `fork`, `onChanges`, kept the same by
-  the React Compiler while none of them changes) and what a row needs worked out from the whole
-  chat (`live`, `back`, `last`, `forkable`, `patches`, `said`, `early`). Keys, Restore's card
-  and the markup are as before. Why: every streamed batch drew every row of the chat again; now
-  only the row it went into.
+  unchanged into `ChatRow`, a `memo` component in the same file, which makes `flow` itself
+  (`chatflow`); the map hands it the row, the chat's values that stay the same while nothing
+  about them changes (id, `working`, `info`, `queue`, `points`, `say`, `fork`, `onChanges`) and
+  what a row needs worked out from the whole chat (`live`, `back`, `last`, `forkable`,
+  `patches`, `said`, `early`). Keys, Restore's card and the markup are as before. Why: every
+  streamed batch drew every row of the chat again; now only the row it went into.
 - `chat/rows.ts` (perf, not counted above): `rowsOf` hands back the same row object for a run of steps whose steps
   are the same objects as last time (and for an item row whose item is), and the same changes map
   for a turn whose changed steps are the same, remembered in `WeakMap`s keyed by item. What it

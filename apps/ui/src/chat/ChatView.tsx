@@ -40,8 +40,8 @@ import { followEnd, type Follower } from './follow'
 import { Markdown } from './Markdown'
 import { Folds, Notice, Question, Steps, Turn, UserMessage, WrapBox } from './items'
 import { chatflow } from './chatflow'
-import { queuedLast, useQueue } from './Queued'
-import { Restored, useCheckpoints } from './Restore'
+import { queuedLast, useQueue, type Queue } from './Queued'
+import { Restored, useCheckpoints, type Points } from './Restore'
 import {
   folderOf,
   doneFind,
@@ -132,28 +132,24 @@ function Tasks({ tasks }: { tasks: ChatTask[] }) {
   )
 }
 
-/** What every row of the column is drawn with: one object, which the React Compiler keeps
-    the same while none of it changes. */
-type Shared = {
-  id: string
-  working: boolean
-  info: ChatInfo | null
-  flow: ReturnType<typeof chatflow>
-  say: (text: string) => void
-  fork: (at: { before: string } | { after: string }) => void
-  onChanges: () => void
-}
-
 /**
  * One row of the column, drawn again only when what it shows changed: while an answer
  * streams, a batch redraws the row it went into, not every row of a long chat (a 430-turn
- * chat drawn whole spent most of a stream redrawing rows that hadn't changed). What a row
- * needs from the rest of the chat comes worked out (`back`, `last`, …), so it changes only
- * for the rows it's about.
+ * chat drawn whole spent most of a stream redrawing rows that hadn't changed). It gets only
+ * what stays the same while nothing about it changes: the chat's own values (Restore's and
+ * the queue's state, not the flow made from them, which would be new each time) and, worked
+ * out from the whole chat, what it needs for itself (`back`, `last`, …).
  */
 const ChatRow = memo(function ChatRow({
   row,
-  of: { id, working, info, flow, say, fork, onChanges },
+  id,
+  working,
+  info,
+  queue,
+  points,
+  say,
+  fork,
+  onChanges,
   live,
   back,
   last,
@@ -163,7 +159,14 @@ const ChatRow = memo(function ChatRow({
   early,
 }: {
   row: Row
-  of: Shared
+  id: string
+  working: boolean
+  info: ChatInfo | null
+  queue: Queue
+  points: Points
+  say: (text: string) => void
+  fork: (at: { before: string } | { after: string }) => void
+  onChanges: () => void
   /** A run of steps: the one the agent is in now. */
   live: boolean
   /** A message of yours: one the agent can go back to before. */
@@ -179,6 +182,7 @@ const ChatRow = memo(function ChatRow({
   /** A wrap-up box: you've said something since. */
   early: boolean
 }) {
+  const flow = chatflow({ chat: id, working, queue, points })
   if (row.kind === 'steps') return <Steps chat={id} items={row.items} live={live} />
   const item = row.item
   switch (item.kind) {
@@ -449,7 +453,6 @@ export function ChatView({
     (row) => row.kind === 'steps' || row.item.kind === 'text' || row.item.kind === 'turn',
   )
   const flow = chatflow({ chat: id, working, queue, points })
-  const of: Shared = { id, working, info, flow, say, fork, onChanges }
 
   return (
     <div
@@ -541,7 +544,14 @@ export function ChatView({
                 <ChatRow
                   key={row.kind === 'steps' ? row.id : row.item.id}
                   row={row}
-                  of={of}
+                  id={id}
+                  working={working}
+                  info={info}
+                  queue={queue}
+                  points={points}
+                  say={say}
+                  fork={fork}
+                  onChanges={onChanges}
                   live={row.kind === 'steps' && working && row === lastWork}
                   // Where the agent can go back to before it: sent again in other words (not
                   // while it works), or forked from.
