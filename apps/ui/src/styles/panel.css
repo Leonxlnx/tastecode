@@ -585,7 +585,9 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  width: min(100%, 304px);
+  width: max-content;
+  min-width: min(100%, 304px);
+  max-width: 100%;
 }
 
 .yl-launch__row {
@@ -612,10 +614,15 @@
 }
 
 .yl-launch__label {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 18px;
 }
 
 .yl-launch__keys {
+  flex: none;
   margin-left: auto;
   padding-left: 12px;
   color: var(--nd-text-3);
