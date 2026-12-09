@@ -36,6 +36,7 @@ import type {
 } from '../core/dev'
 import { filesOf, mergeFiles } from './diff'
 import { withPaths } from './images'
+import { endedWithTurn } from './helpers'
 import {
   clip,
   oneLine,
@@ -464,7 +465,10 @@ export class ChatMirror {
         const { live: _live, ...rest } = item
         this.put(rest)
       } else if (item.kind === 'tool' && item.state === 'running') {
-        this.put({ ...item, state: 'failed' })
+        // A helper whose call was still open doesn't run on either.
+        const how = state === 'stopped' ? 'stopped' : 'failed'
+        const helper = item.helper ? { helper: endedWithTurn(item.helper, how) } : {}
+        this.put({ ...item, state: 'failed', ...helper })
       }
     }
     this.open.clear()

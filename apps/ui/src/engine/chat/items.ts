@@ -10,6 +10,7 @@
 import type { ChatItem, ChatToolKind } from '@yolren/contracts'
 import { parseToolCall, toolArgumentSnippet, type Item, type Subagent } from '../core/dev'
 import { capped, parseDiff } from './diff'
+import { helperOf } from './helpers'
 import { TOOL } from './words'
 
 export type UserRow = Extract<ChatItem, { kind: 'user' }>
@@ -139,6 +140,7 @@ function helper(id: string, item: Item, agent: Subagent): ToolRow {
           ? 'done'
           : 'failed',
     ...output,
+    helper: helperOf(item, agent),
   }
 }
 

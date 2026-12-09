@@ -33,6 +33,7 @@ import { createMcpService, type McpClientMessage } from './mcp/service'
 import { createShellService } from './shell/service'
 import { createSkillsService, type SkillsClientMessage } from './skills/service'
 import type { AgentsClientMessage, ChatClientMessage, Emit, Kept, RosterStore } from './core/types'
+import { createHelpersService } from './helpers/service'
 
 export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`,
@@ -142,6 +143,9 @@ export function startEngine(
     ...(isDesktop ? { pickFolder: pickSkillFolder } : {}),
   })
   const shell = createShellService({ connection, emit })
+  // A chat's helpers: read from what the chat half tells the window, and their own messages.
+  const helpers = createHelpersService({ connection, projects, roster, emit, kept })
+  on(helpers.heard)
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
   connection.connect()
@@ -166,7 +170,8 @@ export function startEngine(
       isMcp(message) ||
       isSkills(message),
     send(message) {
-      if (isChat(message)) chat.handle(message)
+      if (helpers.handles(message)) helpers.handle(message)
+      else if (isChat(message)) chat.handle(message)
       else if (isAgents(message)) agents.handle(message)
       else if (isShell(message)) shell.handle(message)
       else if (isPhone(message)) phone.handle(message)

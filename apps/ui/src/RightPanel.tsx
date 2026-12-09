@@ -31,6 +31,7 @@ import {
   type Ref,
 } from 'react'
 import { ChoiceMenu } from './ChoiceMenu'
+import { HelpersIcon } from './features/subagents/icons'
 import { readChanges } from './host'
 import {
   BrowserIcon,
@@ -66,6 +67,7 @@ const SimulatorPane = lazy(() =>
   import('./panel/Simulator').then((m) => ({ default: m.SimulatorPane })),
 )
 const TasksPane = lazy(() => import('./panel/Tasks').then((m) => ({ default: m.TasksPane })))
+const HelpersPane = lazy(() => import('./panel/Agents').then((m) => ({ default: m.HelpersPane })))
 
 const MAC = navigator.userAgent.includes('Mac')
 
@@ -154,6 +156,13 @@ export const PANES = [
     icon: TasksIcon,
     pane: TasksPane,
     keys: { key: 't', shift: true },
+  },
+  {
+    id: 'helpers',
+    label: 'Helpers',
+    icon: HelpersIcon,
+    pane: HelpersPane,
+    keys: { key: 'h', shift: true },
   },
 ] as const satisfies readonly Tool[]
 

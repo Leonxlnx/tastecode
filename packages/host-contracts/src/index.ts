@@ -9,6 +9,7 @@ import type { ImageClientMessage, ImageHostMessage } from './image-extra'
 import type { PhoneClientMessage, PhoneHostMessage } from './phone-extra'
 import type { RepoClientMessage, RepoHostMessage } from './git-extra'
 import type { McpExtraClientMessage, McpExtraHostMessage } from './mcp-extra'
+import type { ChatHelper, HelpersClientMessage, HelpersHostMessage } from './helpers-extra'
 import type { ChatActivity, ShellClientMessage, ShellHostMessage } from './shell-extra'
 
 export * from './agents-extra'
@@ -18,6 +19,7 @@ export * from './image-extra'
 export * from './phone-extra'
 export * from './git-extra'
 export * from './mcp-extra'
+export * from './helpers-extra'
 export * from './shell-extra'
 
 /** Window → host. */
@@ -202,6 +204,7 @@ export type ClientMessage =
   | RepoClientMessage
   | McpExtraClientMessage
   | ShellClientMessage
+  | HelpersClientMessage
 
 /** Host → window. */
 export type HostMessage =
@@ -339,6 +342,7 @@ export type HostMessage =
   | RepoHostMessage
   | McpExtraHostMessage
   | ShellHostMessage
+  | HelpersHostMessage
 
 /** The coding agents Yolren connects: each is a command-line tool with its own sign-in. On
     TasteCode's server it names a source: a provider (`codex`, `claude-code`), one of a
@@ -633,6 +637,8 @@ export type ChatItem =
       hunks?: ChatHunk[]
       /** A helper agent's call: the call that started the helper. */
       parent?: string
+      /** A helper agent's call: the helper, as it stands. */
+      helper?: ChatHelper
     }
   | {
       id: string
