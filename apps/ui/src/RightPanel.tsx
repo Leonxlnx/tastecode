@@ -30,6 +30,7 @@ import {
   type KeyboardEvent,
   type Ref,
 } from 'react'
+import { useWanted } from './browse'
 import { ChoiceMenu } from './ChoiceMenu'
 import { readChanges } from './host'
 import {
@@ -69,10 +70,13 @@ const TasksPane = lazy(() => import('./panel/Tasks').then((m) => ({ default: m.T
 
 const MAC = navigator.userAgent.includes('Mac')
 
-/** What every tool is given: whether it's the one up in an open panel, a way to close its
-    own tab (the side chat's pop out), and one to open another tool by its id (Info's
-    Review changes). */
-export type PaneProps = { active: boolean; close?: () => void; open?: (tool: string) => void }
+export type PaneProps = {
+  active: boolean
+  close?: () => void
+  open?: (tool: string) => void
+  owner?: string
+  tab?: TabId
+}
 
 /** A tool's shortcut, with ⌘ (Ctrl elsewhere): a letter, or a key by its place (`code`). */
 type Keys = { key: string; shift?: boolean } | { code: string; fallback: string }
@@ -416,7 +420,9 @@ export function RightPanel({
   const keyOf = (who: string, id: TabId) => `${who} ${id}`
   const live = new Set(held.flatMap((one) => one.tabs.map((id) => keyOf(one.owner, id))))
   const [visited, setVisited] = useState<string[]>(() => (open && pane ? [keyOf(owner, pane)] : []))
+  const wanted = useWanted()
   const kept = visited.filter((key) => live.has(key))
+  for (const key of wanted) if (live.has(key) && !kept.includes(key)) kept.push(key)
   if (shown && pane && !kept.includes(keyOf(owner, pane))) kept.push(keyOf(owner, pane))
   if (kept.length !== visited.length || kept.some((key, i) => key !== visited[i])) setVisited(kept)
 
@@ -626,6 +632,8 @@ export function RightPanel({
                   <Suspense fallback={null}>
                     <Pane
                       active={open && on}
+                      owner={who}
+                      tab={tab}
                       close={() => onClose(tab)}
                       open={(tool) => {
                         if (isTool(tool)) onOpen(tool)
