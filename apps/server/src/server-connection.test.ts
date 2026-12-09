@@ -323,6 +323,8 @@ vi.mock('./providers.js', () => ({
     state.prewarmed += 1
   },
   launchCommandFor: async (provider: string) => `${provider} login`,
+  // The launch scan's saved reads are covered in providers.test.ts.
+  keepScanIn: () => undefined,
 }))
 // The registry's own rules are covered in provider-accounts.test.ts; this is its wiring.
 vi.mock('./provider-accounts.js', () => ({
