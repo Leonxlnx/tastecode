@@ -8,4 +8,10 @@ import '../lib/zod-jitless.js'
 
 export { Transport as WebSocketTransport } from '../lib/transport.js'
 export { serverBaseUrl } from '../lib/server-url.js'
-export { isDesktop, ownServerListening, ownServerToken } from '../lib/server-bridge.js'
+export {
+  isDesktop,
+  isStartupBenchmark,
+  ownServerListening,
+  ownServerToken,
+  reportStartupMilestone,
+} from '../lib/server-bridge.js'

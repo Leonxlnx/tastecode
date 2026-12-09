@@ -17,8 +17,10 @@ import { createConnection } from './core/connection'
 import type { Transport } from './core/dev'
 import {
   isDesktop,
+  isStartupBenchmark,
   ownServerListening,
   ownServerToken,
+  reportStartupMilestone,
   serverBaseUrl,
   WebSocketTransport,
 } from './core/dev-runtime'
@@ -27,7 +29,14 @@ import { lazyTransport } from './core/lazy-transport'
 import { createProjectsStore } from './core/projects'
 import { createRosterStore } from './core/roster'
 import { createShellService } from './shell/service'
-import type { AgentsClientMessage, ChatClientMessage, Emit, Kept, RosterStore } from './core/types'
+import type {
+  AgentsClientMessage,
+  ChatClientMessage,
+  Emit,
+  Kept,
+  ProjectsStore,
+  RosterStore,
+} from './core/types'
 
 export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.` or `shell.`. */
@@ -100,6 +109,34 @@ function pageStorage(): Kept {
   }
 }
 
+/**
+ * The desktop's startup benchmark (apps/desktop/scripts/benchmark-startup.js) ends a launch
+ * once the page says its chats and its providers are in: `projects-ready` when the server
+ * first listed the projects, `catalog-ready` when it first listed the providers. Only a
+ * benchmark launch asks for these marks.
+ */
+export function reportWhenKnown(
+  projects: Pick<ProjectsStore, 'known' | 'subscribe'>,
+  roster: Pick<RosterStore, 'known' | 'subscribe'>,
+  report: (name: 'projects-ready' | 'catalog-ready') => void = reportStartupMilestone,
+): void {
+  const once = (store: typeof projects, name: 'projects-ready' | 'catalog-ready') => {
+    let done = false
+    let stop: (() => void) | undefined
+    const check = () => {
+      if (done || !store.known) return
+      done = true
+      stop?.()
+      report(name)
+    }
+    stop = store.subscribe(check)
+    if (done) stop()
+    else check()
+  }
+  once(projects, 'projects-ready')
+  once(roster, 'catalog-ready')
+}
+
 export function startEngine(
   options: { transport?: Transport; roster?: RosterStore; kept?: Kept } = {},
 ): Engine {
@@ -117,6 +154,7 @@ export function startEngine(
   })
   const agents = createAgentsService({ connection, roster, emit })
   const shell = createShellService({ connection, emit })
+  if (isStartupBenchmark) reportWhenKnown(projects, roster)
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
   connection.connect()
