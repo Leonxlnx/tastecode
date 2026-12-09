@@ -1,14 +1,3 @@
-/**
- * Chat info: what's known about the chat on the card beside its messages. Where it stands
- * (working, waiting for you, done), what runs it (the agent, the account and that
- * account's tightest limit, the model, effort and permissions), where (the folder and
- * branch), how full its context is, what it has used (turns, time worked, tokens, what the
- * agent says it cost), its task list, and every file it changed, with what to do about
- * them: look them over, commit, open a pull request (which ask the agent to).
- *
- * It reads the chat store (chat/store.ts), which the host keeps current, and follows the
- * chat you're on. Styles: chat.css.
- */
 import type { ReactNode } from 'react'
 import type { ChatSummary } from '@yolren/contracts'
 import { accountOf, nameOf, resets, tightest, useAgents, useNow } from '../agents'
@@ -49,7 +38,6 @@ const EFFORTS: Record<string, string> = {
   max: 'Max',
 }
 
-/** The home folder as ~, as paths are shown elsewhere. */
 const short = shortPath
 
 function Row({ name, children }: { name: string; children: ReactNode }) {

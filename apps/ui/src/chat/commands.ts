@@ -1,12 +1,5 @@
-/**
- * Slash commands: Claude Code's, as it lists them for a folder (store.ts: useCommands), and
- * a few of Yolren's own, which do what Claude Code's would do in its terminal but here: a
- * new chat, a fork, the chat's name, model and effort. Claude Code's that only make sense in
- * its own terminal (pickers, colours, its settings screen) aren't offered.
- */
 import type { ChatCommand } from '@yolren/contracts'
 
-/** Yolren's own, done in the window instead of being sent. `chat`: only in a chat. */
 export const OWN: (ChatCommand & { chat?: boolean })[] = [
   { name: 'clear', description: 'Start a new chat in this tab', own: true },
   { name: 'fork', description: 'Fork this chat into a new tab', own: true, chat: true },
@@ -50,10 +43,8 @@ function ownFor(inChat: boolean, context: CommandContext = {}) {
   })
 }
 
-/** Other names for Yolren's own, as Claude Code and other apps call them. */
 const ALIASES: Record<string, string> = { new: 'clear', reset: 'clear' }
 
-/** Claude Code's that are its terminal's own screens, or Yolren's own above. */
 const HIDDEN = new Set([
   'clear',
   'rename',
@@ -92,7 +83,6 @@ export function commandsFor(
   ]
 }
 
-/** A message that is one of Yolren's own commands: its name and what follows. */
 export function ownCommand(text: string, inChat: boolean, context?: CommandContext) {
   const found = /^\/([\w-]+)(?:\s+([\s\S]*))?$/.exec(text.trim())
   if (!found) return null

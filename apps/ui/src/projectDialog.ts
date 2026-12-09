@@ -1,13 +1,5 @@
-/**
- * Whether the New project dialog is up, and which kind it opens on: a small store outside
- * React, so the sidebar's module, the project menu's Clone a repository… and search can
- * all open it. The dialog itself (NewProject.tsx) loads the first time it's opened.
- */
 import { useSyncExternalStore } from 'react'
 
-// Holds the window's state (and its line to the host): swapped in place by the dev
-// server's hot update it would start over empty, so the chats and what's open in them
-// vanished until a reload. A change here reloads the page instead (the host keeps it all).
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
 export type ProjectKind = 'empty' | 'clone' | 'folder'
@@ -30,7 +22,6 @@ export const useNewProject = () =>
     () => state,
   )
 
-/** Opens the dialog (each opening fresh: `run`). */
 export const openNewProject = (kind: ProjectKind = 'empty') =>
   set({ open: true, kind, run: state.run + 1 })
 

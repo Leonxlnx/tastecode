@@ -39,7 +39,6 @@ const cells = (line: string) =>
     .split(/(?<!\\)\|/)
     .map((cell) => cell.trim().replaceAll('\\|', '|'))
 
-/** Text into blocks. */
 function parse(source: string): Block[] {
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
   const blocks: Block[] = []
@@ -52,7 +51,6 @@ function parse(source: string): Block[] {
     }
     const fence = FENCE.exec(line)
     if (fence) {
-      // Up to its closing fence, or (still being written) to the end.
       const [, indent = '', mark = '', lang = ''] = fence
       const body: string[] = []
       at++
@@ -101,7 +99,6 @@ function parse(source: string): Block[] {
       while (at < lines.length) {
         const first = BULLET.exec(lines[at]!)
         if (!first || first[1]!.length !== indent || /\d/.test(first[2]!) !== ordered) break
-        // The item: its line, and what's set in under it (blank lines between included).
         const inset = indent + first[2]!.length + 1
         let words = first[3]!
         const task = TASK.exec(words)
@@ -124,7 +121,6 @@ function parse(source: string): Block[] {
       blocks.push({ kind: 'list', ordered, start: parseInt(bullet[2]!, 10) || 1, items })
       continue
     }
-    // A paragraph: up to a blank line or something that starts another block.
     const body = [line]
     at++
     while (at < lines.length) {
@@ -139,8 +135,6 @@ function parse(source: string): Block[] {
   return blocks
 }
 
-/** A line's marks, in the order they're looked for: code, a link, a bare address, bold,
-    strikethrough, italic, an escaped character. */
 const INLINE =
   /(`+)([\s\S]+?)\1|\[([^\]\n]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(https?:\/\/[^\s<>]+)|\*\*(\S[\s\S]*?)\*\*|__(\S[\s\S]*?)__|~~(\S[\s\S]*?)~~|\*([^\s*][\s\S]*?)\*|(?<!\w)_([^\s_][\s\S]*?)_(?!\w)|\\([\\`*_{}[\]()#+\-.!~|>])/g
 
@@ -262,16 +256,10 @@ function Blocks({ blocks }: { blocks: Block[] }) {
   return blocks.map((block, i) => <BlockView key={i} block={block} />)
 }
 
-/** One block of the text, by its source: drawn again only when its own text changes. */
 function Chunk({ source }: { source: string }) {
   return <Blocks blocks={parse(source)} />
 }
 
-/**
- * The text split where one top-level block ends and the next begins (a blank line outside
- * a code fence), so each piece can be read on its own. Lists and quotes with blank lines
- * inside stay whole: a piece that starts set in, or as a list item, joins the one before.
- */
 function chunks(text: string): string[] {
   const out: string[] = []
   let piece: string[] = []

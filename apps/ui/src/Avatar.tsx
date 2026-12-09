@@ -1,8 +1,3 @@
-/**
- * Someone's picture from GitHub (the pull requests page, Settings' GitHub section), with
- * their first letter on grey under it: shown while it loads, and if it never does. Only
- * GitHub's avatar addresses reach here (the host's github.ts). Styles: desktop.css.
- */
 import { useState } from 'react'
 
 export function Avatar({

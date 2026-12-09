@@ -1,10 +1,3 @@
-/**
- * Changes: what's changed in the project since its last commit, staged or not, read by the
- * host (git.status). A row per file: its name, its folder quieter, lines added and removed
- * and a small bar of the two; press it and its diff opens under it (the accordion's glide),
- * read when first opened. Read again while it's up (every few seconds, and when the window
- * comes back to the front); rows that come, go or move glide (flip.ts).
- */
 import type { Change } from '@yolren/contracts'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { play, snapshot, type Snapshot } from '../flip'
@@ -15,13 +8,9 @@ import type { PaneProps } from '../RightPanel'
 import { CommitBox } from './Commit'
 import { Empty, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './parts'
 
-/** How often the changes are read again while they're up. */
 const POLL_MS = 4000
-/** The accordion's fold (desktop.css: .yl-acc), and a frame to spare. */
 const FOLD_MS = 240
-/** Rows drawn before "Show N more". */
 const FIRST_ROWS = 400
-/** Diff lines drawn before "Show all". */
 const FIRST_LINES = 1200
 
 const LETTER: Record<Change['status'], string> = {
@@ -40,13 +29,11 @@ const WORD: Record<Change['status'], string> = {
   untracked: 'New, untracked',
 }
 
-/** Splits a path into its folder and name. */
 function split(path: string) {
   const at = path.lastIndexOf('/')
   return { dir: at < 0 ? '' : path.slice(0, at), name: path.slice(at + 1) }
 }
 
-/** A change's place in the patch cache: a new count means a new diff. */
 const keyOf = (change: Change) =>
   `${change.file}:${change.status}:${change.added}:${change.removed}`
 
@@ -58,13 +45,11 @@ export function ChangesPane({ active }: PaneProps) {
   const [openFiles, setOpenFiles] = useState<string[]>([])
   const [patches, setPatches] = useState<Record<string, Patch>>({})
   const [more, setMore] = useState(false)
-  // Refresh pressed: how many times (the icon turns once each, and it reads at once).
   const [spins, setSpins] = useState(0)
   const list = useRef<HTMLDivElement>(null)
   const flipFrom = useRef<Snapshot | null>(null)
   const last = useRef('')
 
-  // Another project: start over.
   useEffect(() => {
     setData(null)
     setOpenFiles([])
@@ -72,8 +57,6 @@ export function ChangesPane({ active }: PaneProps) {
     last.current = ''
   }, [folder.path])
 
-  // While it's up: now, every few seconds, and when the window comes back. Only a
-  // different answer redraws (and glides).
   useEffect(() => {
     const path = folder.path
     if (!active || !path) return
@@ -101,7 +84,6 @@ export function ChangesPane({ active }: PaneProps) {
     flipFrom.current = null
   })
 
-  // Diffs for open files, read as they open (and again when their counts change).
   useEffect(() => {
     if (!data) return
     for (const change of data.files) {
@@ -194,7 +176,6 @@ export function ChangesPane({ active }: PaneProps) {
   )
 }
 
-/** Five blocks: the share of lines added, then removed, the rest quiet. */
 function Bar({ added, removed }: { added: number; removed: number }) {
   const total = added + removed
   const plus = total ? Math.round((added / total) * 5) : 0
@@ -220,7 +201,6 @@ function ChangeRow({
   onToggle: () => void
 }) {
   const { dir, name } = split(change.file)
-  // The diff stays drawn while it folds away, so the fold has something to close over.
   const [drawn, setDrawn] = useState(open)
   if (open && !drawn) setDrawn(true)
   useEffect(() => {
@@ -267,7 +247,6 @@ function ChangeRow({
 
 type Line = { kind: 'hunk' | 'add' | 'del' | 'ctx' | 'note'; text: string; n?: number }
 
-/** A unified diff's lines, each with the line number it has in its file. */
 function parse(patch: string): Line[] {
   const lines: Line[] = []
   let old = 0

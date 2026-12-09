@@ -1,14 +1,3 @@
-/**
- * Signing the GitHub CLI in, from Settings' GitHub section or the pull requests page: gh's
- * own browser sign-in (the host's `signInGitHub`, `gh auth login --web`). Pressed, it asks
- * gh for a one-time code and shows it, a cell a character, with Copy and open GitHub (the
- * code goes on the clipboard and GitHub's device page opens in your browser), then waits,
- * with a running mark, while you type it there. Done, `onDone` reads who's signed in again.
- * Yolren never sees the token: gh keeps it.
- *
- * `look`: `row` is a sheet's tray row (Settings), `button` an ink button (a page's ask).
- * Either way the code unfolds in place under it. Styles: desktop.css (`.yl-ghsign`).
- */
 import { useEffect, useRef, useState } from 'react'
 import { openLink } from './chat/store'
 import { signInGitHub, type SignInStep } from './connect'
@@ -27,7 +16,6 @@ export function GitHubSignIn({
   const [copied, setCopied] = useState(false)
   const stop = useRef<(() => void) | null>(null)
 
-  // Leaving the page cancels a sign-in that's still waiting.
   useEffect(() => () => stop.current?.(), [])
 
   const start = () => {

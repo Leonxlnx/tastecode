@@ -1,9 +1,3 @@
-/**
- * Where the work happens, shared by the chat box (its project and branch chips) and the
- * right panel (Files, Changes and Terminal follow the project): the folders you've opened,
- * the project you're on and its branch. A small store outside React, read with
- * useWorkspace(), so both see one project however they come and go.
- */
 import { useSyncExternalStore } from 'react'
 import type { Place } from '@yolren/contracts'
 import { addPlace, watchPlaces } from './features/sidebar/store'
@@ -17,16 +11,11 @@ import {
   type Project,
 } from './places'
 
-// Holds the window's state (and its line to the host): swapped in place by the dev
-// server's hot update it would start over empty, so the chats and what's open in them
-// vanished until a reload. A change here reloads the page instead (the host keeps it all).
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
 export type Workspace = {
   /** Folders you've opened, newest first (kept on this machine). */
   opened: Project[]
-  /** The project you're on: an opened folder's path, a placeholder's name, or empty for
-      No folder. */
   project: string
   branch: string
   /** TasteCode's server's projects that weren't opened here (kept by the server, not on
@@ -85,14 +74,12 @@ export function knownOf(places: Place[], was: Project[]): Project[] {
 // Kept up to date with the server's list (the sidebar's store asks for it once).
 watchPlaces((places) => set({ known: places ? knownOf(places, state.known) : [] }))
 
-/** The project you're on (No folder is one too, though it isn't in the list). */
 export const projectOf = (workspace: Workspace) => {
   if (workspace.project === NO_FOLDER.id) return NO_FOLDER
   const all = allProjects(workspace.opened)
   return all.find((one) => one.id === workspace.project) ?? all[0] ?? NO_FOLDER
 }
 
-/** Another project, on the branch it starts on. */
 export function switchProject(id: string, main: string) {
   set({ project: id, branch: main })
 }
@@ -101,7 +88,6 @@ export function setBranch(branch: string) {
   set({ branch })
 }
 
-/** Keeps the opened folders, here and on this machine. */
 function keepOpened(change: (all: Project[]) => Project[]) {
   const opened = change(state.opened)
   saveOpened(opened)
@@ -134,10 +120,6 @@ export async function refreshProject(id: string, follow: boolean) {
   if (follow && git.branch && state.project === id) setBranch(git.branch)
 }
 
-/**
- * A folder becomes a project (first in the list, on the branch it's on) and the one you're
- * on; already there, it's just chosen (and wears `icon` and `color`, if they're given).
- */
 export async function addFolder(path: string, icon?: string, color?: string) {
   const git = await readGit(path)
   const main = git.branch ?? 'main'
@@ -158,11 +140,6 @@ export async function addFolder(path: string, icon?: string, color?: string) {
   switchProject(path, main)
 }
 
-/**
- * The chat list's + on a project: that project becomes the one you're on, on the branch
- * it's on (No folder and the placeholders too), without moving it in the list; a folder
- * only the chats know (none opened it here) joins as an opened one would.
- */
 export async function chooseProject(id: string) {
   const known =
     id === NO_FOLDER.id ? NO_FOLDER : allProjects(state.opened).find((one) => one.id === id)
@@ -171,7 +148,6 @@ export async function chooseProject(id: string) {
   if (known.opened) await refreshProject(known.id, true)
 }
 
-/** Open folder: the system's folder picker, then the folder joins as a project. */
 export async function openFolder() {
   const path = await pickFolder()
   if (path) await addFolder(path)

@@ -1,13 +1,3 @@
-/**
- * The chats as the window knows them: the list (the sidebar's), and for each chat that's
- * been opened its items and details, kept current as the host says what happens. A small
- * store outside React, so the chat on the card, the chat box, the sidebar and the right
- * panel's Info all read one state.
- *
- * The host does the work (its chat service runs the agents); this sends it what you do and
- * applies what it reports. In a plain browser there's no host: a stand-in (demo.ts, loaded
- * only there) plays a scripted agent, so the chat can be seen and tried.
- */
 import { useSyncExternalStore } from 'react'
 import type {
   ChatCommand,
@@ -26,9 +16,6 @@ import type {
 import { host, request } from '../host'
 import { PRODUCT_NAME } from '../product'
 
-// Holds the window's state (and its line to the host): swapped in place by the dev
-// server's hot update it would start over empty, so the chats and what's open in them
-// vanished until a reload. A change here reloads the page instead (the host keeps it all).
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
 /** A chat that's been opened. `loaded`: the host has said what's in it. */
@@ -36,23 +23,16 @@ export type ChatData = {
   items: ChatItem[]
   info: ChatInfo | null
   loaded: boolean
-  /** The host has no such chat (an example, or one that's gone). */
   missing?: boolean
 }
 
 type State = {
-  /** False until the host has said which chats there are. */
   known: boolean
-  /** Every chat, side chats and the editor's included. */
   chats: ChatSummary[]
-  /** The chats the sidebar, the tabs and search show: those of no kind of their own. */
   main: ChatSummary[]
-  /** The side chats, for the side chat's History. */
   side: ChatSummary[]
   open: Record<string, ChatData>
-  /** The chat on the card, if one is. */
   current: string | null
-  /** The slash commands Claude Code offers in each folder ('' : a chat with no folder). */
   commands: Record<string, ChatCommand[]>
 }
 
@@ -67,8 +47,6 @@ let state: State = {
 }
 const listeners = new Set<() => void>()
 
-/** Told just before the list of chats changes, while the page still shows the old one: the
-    sidebar notes where its rows are, to glide them to where they go (ChatList.tsx). */
 const before = new Set<() => void>()
 export function beforeChatsChange(listener: () => void) {
   before.add(listener)
@@ -80,7 +58,6 @@ export function beforeChatsChange(listener: () => void) {
 function set(change: Partial<State>) {
   if (change.chats) {
     const chats = change.chats
-    // Only the sidebar's list glides; a side chat changing doesn't move its rows.
     const main = chats.filter((chat) => !chat.kind)
     const same =
       main.length === state.main.length && main.every((chat, i) => chat === state.main[i])
@@ -102,7 +79,6 @@ const subscribe = (listener: () => void) => {
 
 const BLANK: ChatData = { items: [], info: null, loaded: false }
 
-/** What happened, applied: an item sent again replaces the one with its id. */
 function apply(data: ChatData, events: ChatEvent[]): ChatData {
   let items = data.items
   let info = data.info
@@ -123,29 +99,12 @@ function apply(data: ChatData, events: ChatEvent[]): ChatData {
   return { ...data, items, info }
 }
 
-/** Chats made here that the host hasn't listed yet: a list of its that was already on its
-    way mustn't take them out again (the tabs close a chat's tab when the chat is gone). */
 const pending = new Set<string>()
 
-/**
- * A message sent in place of an earlier one (an edit), shown where that one stood until the
- * host's copy comes. The host sends the chat cut back first and the message a moment later
- * under an id of its own, so without it the place stood empty for a moment, and the message
- * then rose in again after the edit card had closed onto it (the user's "jump").
- */
 const standIns = new Map<string, { item: Said; replaces: string }>()
-/** Messages that are simply there, not rising in: an edit's, which the card closed onto. */
 const stillOnes = new Set<string>()
 export const arrivesQuietly = (id: string) => stillOnes.has(id)
 
-/**
- * A chat that stopped working while the window wasn't looked at (it finished, needs you, or
- * failed): a system notification, which opens it when pressed (`onNotified`). Only once
- * the window has the host's list. In the desktop app they're main's (the app's own, no
- * permission to ask for); in a plain browser the page's, if the browser allows them.
- * Settings' General says which: every one, only when a chat needs you, or none
- * (`yolren.notify`).
- */
 export type NotifyLevel = 'all' | 'needs-you' | 'off'
 const NOTIFY_KEY = 'yolren.notify'
 export function notifyLevel(): NotifyLevel {
@@ -163,12 +122,10 @@ export function onNotified(listener: (chat: string) => void) {
 }
 const pressed = (tag: string) => {
   window.focus()
-  // Settings' test has no chat to open.
   if (tag) for (const listener of notified) listener(tag)
 }
 window.yolren?.onNotificationClick?.((tag) => pressed(tag))
 
-/** Shows one (`tag`: the chat it opens). False if it couldn't be shown. */
 export function showNotification(title: string, body: string, tag: string) {
   if (window.yolren?.notify) {
     window.yolren.notify({ title, body, tag })
@@ -180,7 +137,6 @@ export function showNotification(title: string, body: string, tag: string) {
   return true
 }
 
-/** For Settings' Send a test: asks a plain browser for permission first. */
 export async function testNotification() {
   if (
     !window.yolren &&
@@ -200,7 +156,6 @@ function notify(was: ChatSummary[], now: ChatSummary[]) {
   const level = notifyLevel()
   if (level === 'off') return
   for (const chat of now) {
-    // A side chat or the editor's agent is watched where it was asked.
     if (chat.kind) continue
     const before = was.find((one) => one.id === chat.id)
     if (before?.state !== 'running' || chat.state === 'running') continue
@@ -224,11 +179,8 @@ function hear(message: HostMessage) {
     set({ known: true, chats: mine.length ? [...mine, ...message.chats] : message.chats })
     seen()
   } else if (message.type === 'chat.history') {
-    // The host didn't make it after all (its folder is gone, say).
     if (message.missing && pending.delete(message.chat))
       set({ chats: state.chats.filter((chat) => chat.id !== message.chat) })
-    // An edit's stand-in stays at the end of the chat cut back for it; the chat as it was
-    // (the host couldn't go back) has no room for it.
     const standIn = standIns.get(message.chat)
     if (standIn && message.items.some((item) => item.id === standIn.replaces))
       standIns.delete(message.chat)
@@ -248,7 +200,6 @@ function hear(message: HostMessage) {
     set({ commands: { ...state.commands, [message.cwd]: message.commands } })
   } else if (message.type === 'chat.events') {
     let data = state.open[message.chat]
-    // The host's copy of an edit's message takes its stand-in's place, simply there.
     const standIn = standIns.get(message.chat)
     const theirs = message.events.find(
       (event) => 'item' in event && event.item.kind === 'user' && !event.item.queued,
@@ -276,25 +227,17 @@ if (host.available || host.engine) {
   })
 }
 
-/** The chat on the card counts as read while the window is the one you're in. */
 function seen() {
   const chat = state.chats.find((one) => one.id === state.current)
   if (chat?.unread && document.hasFocus()) send({ type: 'chat.read', chat: chat.id, unread: false })
 }
 window.addEventListener('focus', seen)
 
-/** The chats the sidebar, the tabs and search show (not side chats or the editor's). */
 export const useChats = () => useSyncExternalStore(subscribe, () => state.main)
-/** The side chats, newest first. */
 export const useSideChats = () => useSyncExternalStore(subscribe, () => state.side)
 export const useChatsKnown = () => useSyncExternalStore(subscribe, () => state.known)
 export const useCurrentChat = () => useSyncExternalStore(subscribe, () => state.current)
 
-/**
- * Search's messages (⌘K): your messages and the agents' replies in every chat that have
- * all the words, as the host finds them (it reads chats that aren't open from disk). In a
- * plain browser, the chats opened here.
- */
 export async function searchMessages(query: string): Promise<ChatHit[]> {
   if (!host.available && !host.engine) {
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
@@ -325,7 +268,6 @@ export function askFind(chat: string, query: string, item: string) {
   findAsk = { chat, query, item, run: ++findRuns }
   for (const listener of findListeners) listener()
 }
-/** The chat's find bar has it. */
 export function doneFind(run: number) {
   if (findAsk?.run !== run) return
   findAsk = null
@@ -345,13 +287,11 @@ export const useSummary = (id: string | null) =>
   useSyncExternalStore(subscribe, () => state.chats.find((chat) => chat.id === id) ?? null)
 
 const NO_COMMANDS: ChatCommand[] = []
-/** The slash commands for a folder, as last read (askCommands reads them). */
 export const useCommands = (cwd: string | null) =>
   useSyncExternalStore(subscribe, () =>
     cwd === null ? NO_COMMANDS : (state.commands[cwd] ?? NO_COMMANDS),
   )
 const askedAt = new Map<string, number>()
-/** Asks the host for a folder's slash commands, at most once a minute. */
 export function askCommands(cwd: string) {
   if (Date.now() - (askedAt.get(cwd) ?? -Infinity) < 60_000) return
   askedAt.set(cwd, Date.now())
@@ -368,7 +308,6 @@ export function openChat(id: string) {
   send({ type: 'chat.open', chat: id })
 }
 
-/** The chat on the card (none: another page is). */
 export function setCurrentChat(id: string | null) {
   if (state.current === id) return
   set({ current: id })
@@ -376,18 +315,12 @@ export function setCurrentChat(id: string | null) {
   seen()
 }
 
-/**
- * Sends a message: to `chat`, or (none) to a new chat in `cwd` (empty: a chat with no
- * folder), whose id comes back so it can be shown at once. With `edit` (an earlier message
- * of yours in that chat) it takes that message's place: the chat goes back to before it.
- */
 export function sendMessage(
   chat: string | null,
   parts: ChatPart[],
   setup: ChatSetup,
   cwd?: string,
   edit?: string,
-  /** A new chat's kind: a side chat, or the editor's agent. */
   kind?: ChatKind,
   /** Where a new chat works: its folder, or a private checkout of it (features/git). */
   where?: ChatWhere,
@@ -401,8 +334,6 @@ export function sendMessage(
   if (!quiet && parts.every((part) => 'text' in part))
     lastSent = parts.map((part) => ('text' in part ? part.text : '')).join('')
   if (chat && edit) {
-    // Shown at once as it was before that message, with the new words in its place (a
-    // stand-in, until the host's copy comes); the host then sends the chat whole.
     const data = state.open[chat]
     const at = data?.items.findIndex((item) => item.id === edit) ?? -1
     if (data && at >= 0) {
@@ -420,7 +351,6 @@ export function sendMessage(
     }
   }
   if (!chat) {
-    // Listed at once, where the host will have it in a moment.
     pending.add(id)
     const now = Date.now()
     const words = parts.map((part) => ('text' in part ? part.text : '')).join(' ')
@@ -463,7 +393,6 @@ export function sendMessage(
 
 type Said = Extract<ChatItem, { kind: 'user' }>
 
-/** A message of yours as text: its words, each attachment by its label. */
 export function wordsOf(item: Said) {
   let images = 0
   return item.parts
@@ -473,13 +402,6 @@ export function wordsOf(item: Said) {
     .join('')
 }
 
-/**
- * Whether the chat can go back to just before the item at `at` (a message of yours), to
- * send it in other words or fork from there: at the chat's start, or right after a turn
- * the agent can go back to (one that ended well, and says where: its `point`). Not a
- * message sent while a turn was under way. The host decides the same way (its
- * `pointBefore`).
- */
 export function rewindable(items: ChatItem[], at: number) {
   for (let i = at - 1; i >= 0; i--) {
     const item = items[i]!
@@ -489,11 +411,8 @@ export function rewindable(items: ChatItem[], at: number) {
   return true
 }
 
-/** The last message sent from this window, for a new chat's ↑. */
 let lastSent = ''
 
-/** Your last message, as text only (attachments aren't brought back): in `chat`, else the
-    last one sent from this window. ↑ in an empty box puts it back. */
 export function lastSaid(chat: string | null) {
   if (!chat) return lastSent
   const items = state.open[chat]?.items ?? []
@@ -504,8 +423,6 @@ export function lastSaid(chat: string | null) {
   return ''
 }
 
-/** What a chat's box starts with, once: a fork from a message of yours opens with that
-    message in the box, to send it in other words. */
 const drafts = new Map<string, string>()
 export function takeDraft(chat: string) {
   const draft = drafts.get(chat)
@@ -513,11 +430,6 @@ export function takeDraft(chat: string) {
   return draft
 }
 
-/**
- * Forks a chat: a new one that starts as a copy of it up to just `before` a message of
- * yours (which goes into the new chat's box), or just `after` a turn's end. Its id comes
- * back, and it's listed at once.
- */
 export function forkChat(chat: string, at: { before: string } | { after: string }) {
   const from = state.chats.find((one) => one.id === chat)
   if (!from) return null
@@ -564,7 +476,6 @@ export const setChatSetup = (chat: string, setup: Partial<ChatSetup>) =>
   send({ type: 'chat.setup', chat, setup })
 export const dismissWrap = (chat: string, item: string) =>
   send({ type: 'chat.dismiss', chat, item })
-/** Shown at once; the host says the same a moment later. */
 const change = (id: string, to: Partial<ChatSummary>) =>
   set({ chats: state.chats.map((one) => (one.id === id ? { ...one, ...to } : one)) })
 export function renameChat(chat: string, title: string) {
@@ -590,12 +501,10 @@ export function openLink(url: string) {
 
 /* ---------- Words shared by the chat's views ---------- */
 
-/** What Commit and Create PR ask of the agent (the files card's, and Info's). */
 export const COMMIT = 'Commit these changes with a clear message. Don’t push.'
 export const PULL_REQUEST =
   'Open a pull request for this work: commit what isn’t committed yet (on a new branch if this is the default branch), push it, and open the pull request with gh. Give me its URL.'
 
-/** How long something took: "8s", "1m 12s", "1h 4m". */
 export function took(ms: number) {
   const seconds = Math.max(1, Math.round(ms / 1000))
   if (seconds < 60) return `${seconds}s`
@@ -604,13 +513,11 @@ export function took(ms: number) {
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
 }
 
-/** A count for people: 812, 23.4k, 1.2M. */
 export function count(n: number) {
   if (n < 1000) return String(n)
   if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0).replace(/\.0$/, '')}k`
   return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
 }
 
-/** A chat's folder by name; one with no folder says so. */
 export const folderOf = (path: string) =>
   path ? (path.split(/[\\/]/).filter(Boolean).pop() ?? path) : 'No folder'

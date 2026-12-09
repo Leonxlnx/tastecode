@@ -1,23 +1,3 @@
-/**
- * What a chat is made of, drawn (ChatView.tsx puts them in order): your messages, the
- * agent's steps (each tool call a row that opens to what it printed or, for an edit, the
- * change), a question it asks, a notice from Yolren, the turn's end (the files it changed,
- * how long it worked) and the end-of-turn box.
- *
- * A step that needs your say (`asking`) is drawn as a card of its own, opened: what it
- * wants to do (the command, the change) on white, and on the tray under it Deny, "don't ask
- * again" when that can be offered, and Allow. The files card and the end-of-turn box are
- * built the same way (a white card resting on the tray grey), as the menus are.
- *
- * A message of yours has its own controls, beside it under the pointer: Copy, Edit (it
- * turns into a field; sending takes the chat back to there) and Fork from here. A turn's
- * closing line has Copy (what the agent wrote) and Fork from here.
- *
- * What opens in place (a step, a folded run of steps, a changed file) says so to the chat
- * (`Folds`), so one button in its header can close them all.
- *
- * Styles: chat.css.
- */
 import {
   createContext,
   useContext,
@@ -78,12 +58,8 @@ import { OwnAnswer } from '../features/answers/OwnAnswer'
 type Of<K extends ChatItem['kind']> = Extract<ChatItem, { kind: K }>
 export type Tool = Of<'tool'>
 
-/* ---------- A change ---------- */
-
 type Line = { kind: 'add' | 'del' | 'same' | 'hunk'; n?: number; text: string }
 
-/** A change's lines with their numbers, where those are known (a change still being asked
-    about has none yet). */
 function linesOf(hunks: ChatHunk[]): Line[] {
   const lines: Line[] = []
   hunks.forEach((hunk, at) => {
@@ -106,7 +82,6 @@ function linesOf(hunks: ChatHunk[]): Line[] {
   return lines
 }
 
-/** How many lines of a change show before "Show all". */
 const FIRST_LINES = 60
 
 export function Patch({ hunks }: { hunks: ChatHunk[] }) {
@@ -146,11 +121,6 @@ function Counts({ file }: { file: Pick<ChatFile, 'added' | 'removed'> }) {
   )
 }
 
-/**
- * What's open in a chat, by id: a step, a folded run of steps, a changed file. The chat
- * holds it (ChatView.tsx), so its header can offer Collapse all once a few are open (the
- * user's ask: the Files tool's button). Without one (the side chat) each keeps its own.
- */
 export const Folds = createContext<{
   opened: ReadonlySet<string>
   set: (id: string, open: boolean) => void
@@ -162,11 +132,8 @@ function useOpen(id: string): [boolean, (open: boolean) => void] {
   return shared ? [shared.opened.has(id), (open) => shared.set(id, open)] : [own, setOwn]
 }
 
-/** The glides' curve: quick off the mark, a long soft landing. */
 const GLIDE = 'cubic-bezier(0.22, 1, 0.36, 1)'
 
-/** Something that opens downwards in place; what's inside is drawn from the first time
-    it's opened, and stays, so it can fold away. */
 function Fold({ open, children }: { open: boolean; children: ReactNode }) {
   const [seen, setSeen] = useState(open)
   if (open && !seen) setSeen(true)
@@ -176,8 +143,6 @@ function Fold({ open, children }: { open: boolean; children: ReactNode }) {
     </div>
   )
 }
-
-/* ---------- Steps ---------- */
 
 const ICONS: Record<ChatToolKind, ComponentType<{ size?: number }>> = {
   read: FileIcon,
@@ -189,7 +154,6 @@ const ICONS: Record<ChatToolKind, ComponentType<{ size?: number }>> = {
   other: ToolIcon,
 }
 
-/** What's being asked, by the kind of step. */
 const ASKS: Record<ChatToolKind, string> = {
   read: 'Allow it to read this?',
   edit: 'Allow this change?',
@@ -200,20 +164,9 @@ const ASKS: Record<ChatToolKind, string> = {
   other: 'Allow it to use this tool?',
 }
 
-/** How long a step takes to turn into the card that asks, and back, on the folds' own
-    curve (.yl-acc: 220ms, --nd-glide): a card opening as the step before it folds behind
-    the run's line keeps step with it, so what's below moves one way. On a curve of its own
-    (280ms) what's below dipped 22px up first, then went down. */
 const ASK_MS = 220
 const FOLD_EASE = 'cubic-bezier(0.25, 1, 0.5, 1)'
 
-/**
- * A step turning into the card that asks (`back`: the card turning back into a row), the
- * user's ask: it used to be simply there, and simply gone. The row's own box grows the
- * card's edge, grey and margins round it, the white comes up under the row, and the tray
- * with its question opens out below; back, the same undone, ending exactly on the row's
- * own place so nothing hops as the card's look is dropped.
- */
 function morphAsk(el: HTMLElement, back: boolean): Animation[] {
   const paper = el.querySelector<HTMLElement>(':scope > .yl-tl__paper')
   const row = paper?.querySelector<HTMLElement>(':scope > .yl-tl__row')
@@ -226,10 +179,8 @@ function morphAsk(el: HTMLElement, back: boolean): Animation[] {
     fill: back ? 'forwards' : 'none',
   }
   const height = tray.getBoundingClientRect().height
-  // A run's own row stands 1px clear of the next (chat.css); a helper's has no gap.
   const gap = el.matches('.yl-steps > .yl-acc > .yl-acc__inner > .yl-tl') ? 1 : 0
   return [
-    // The row's own place: the 1px edge is there but clear, and taken back by the margin.
     el.animate(
       ends(
         {
@@ -259,7 +210,6 @@ function morphAsk(el: HTMLElement, back: boolean): Animation[] {
 export function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] }) {
   const [opened, setOpened] = useOpen(item.id)
   const asking = item.state === 'asking'
-  // The card it wears while it asks, kept until it has folded back into a row.
   const [card, setCard] = useState(asking)
   if (asking && !card) setCard(true)
   const root = useRef<HTMLDivElement>(null)
@@ -269,7 +219,6 @@ export function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: 
     const el = root.current
     const was = wasAsking.current
     wasAsking.current = asking
-    // Drawn already asking (a chat opened on a step that waits): it's simply there.
     if (!el || was === asking) return
     morphs.current.forEach((animation) => animation.cancel())
     morphs.current = morphAsk(el, !asking)
@@ -278,7 +227,6 @@ export function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: 
     if (!last) return setCard(false)
     last.onfinish = () => setCard(false)
   }, [asking])
-  // The card's look dropped: the row is on its own place, so what held it there lets go.
   useLayoutEffect(() => {
     if (card) return
     morphs.current.forEach((animation) => animation.cancel())
@@ -300,7 +248,6 @@ export function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: 
           <span className="yl-tl__icon">
             {item.state === 'running' ? <RunningIcon kind="chase" /> : <Icon size={14} />}
           </span>
-          {/* One baseline for both: the command's mono type sat a pixel off the title's. */}
           <span className="yl-tl__words">
             <span className="yl-tl__title">{item.title}</span>
             {item.detail && (
@@ -332,7 +279,6 @@ export function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: 
         </Fold>
       </div>
       {card && (
-        // Answered, it stays as it folds away, out of reach.
         <div className="yl-tl__ask" inert={!asking}>
           <span className="yl-tl__q">{ASKS[item.tool]}</span>
           <button className="yl-set__btn" onClick={() => answerAsk(chat, item.id, false)}>
@@ -361,7 +307,6 @@ export function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: 
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
-/** A run of steps in a few words: "Read 3 files, ran 2 commands, edited 1 file". */
 function summary(tools: Tool[]) {
   const n = (kind: ChatToolKind) => tools.filter((tool) => tool.tool === kind).length
   const parts = [
@@ -377,19 +322,8 @@ function summary(tools: Tool[]) {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
-/** How many steps of a run show without folding them into one line. */
 const LOOSE = 3
 
-/**
- * A run of the agent's steps, one under another. More than a few fold into one line saying
- * what they were, which opens them. The run the agent is in now (`live`) folds too (the
- * user's ask: a long turn was a wall of commands): its line counts the steps behind it and
- * the one under way stays in sight under it, each new step taking that place. A helper's
- * steps sit inside the step that started it. Thinking isn't drawn here: the line over the
- * chat box says what the agent is doing (ChatView's dock; the side chat's own line). Drawn
- * here too, it was a second word, and it came and went between every two commands (the
- * user: "the thinking text sometimes just disappears").
- */
 export function Steps({
   chat,
   items,
@@ -404,9 +338,6 @@ export function Steps({
   const ids = new Set(tools.map((tool) => tool.id))
   const tops = tools.filter((tool) => !tool.parent || !ids.has(tool.parent))
   const kidsOf = (id: string) => tools.filter((tool) => tool.parent === id)
-  // What goes behind the line: in a live run, the steps before the first one still under
-  // way (commands run side by side, and a step that asks, stay in sight together), the
-  // newest always in sight; a run that's over, all of it, unless a step in it still asks.
   const asking = tools.some((tool) => tool.state === 'asking')
   const unfinished = tops.findIndex((tool) => tool.state === 'running' || tool.state === 'asking')
   const count = live
@@ -417,10 +348,6 @@ export function Steps({
   const folds = tops.length > LOOSE && count > 0
   const behind = folds ? tops.slice(0, count) : []
   if (tops.length === 0) return null
-  // Every step in one list, in order, each in a fold of its own that closes as it goes
-  // behind the line (and opens with it). A step never moves to another parent: moved into
-  // the line's fold, React remounted it, so a card that asked vanished mid-fold and the
-  // run collapsed in one jolt (the user's report). Each part glides by itself.
   return (
     <div className="yl-steps">
       <StepFold open={folds}>
@@ -445,9 +372,6 @@ export function Steps({
   )
 }
 
-/** A step's fold in a run (Steps). Always drawn, unlike `Fold`: a step that arrives is
-    mounted then, in sight, and rises in once; mounted only as its fold first opened, a
-    step went behind the line unseen and rose in again when the line was opened. */
 function StepFold({ open, children }: { open: boolean; children: ReactNode }) {
   return (
     <div className="yl-acc" data-open={open || undefined} inert={!open}>
@@ -481,7 +405,6 @@ export function Act({
   )
 }
 
-/** Copies text, and says so for a moment: its icon turns into a check. */
 function CopyAct({ text, hints }: { text: () => string; hints: boolean }) {
   const [done, setDone] = useState(false)
   useEffect(() => {
@@ -507,7 +430,6 @@ function CopyAct({ text, hints }: { text: () => string; hints: boolean }) {
   )
 }
 
-/** Whether the pointer or the keys are on something, for what's only worth having then. */
 function useNear() {
   const [near, setNear] = useState(false)
   return {
@@ -520,20 +442,14 @@ function useNear() {
   }
 }
 
-/** A message's bubble as Edit was pressed (the card opens out of it), and the room the
-    message took (`space`: from its top to the next item's, else its height), from which
-    what's below glides on and back. */
 type Bubble = { width: number; height: number; space: number }
 
 const EDIT_OPEN_MS = 340
 const EDIT_SHUT_MS = 240
 const EDIT_EASE = 'cubic-bezier(0.3, 0, 0, 1)'
 
-/** Where an edit card stood as it closed onto the new words' bubble, for the message that
-    takes its place (UserMessage): the chat may have shrunk under it as it was sent. */
 let landing: { top: number; at: number } | null = null
 
-/** The items after this one in the chat's column. */
 const below = (el: Element) => {
   const all: HTMLElement[] = []
   for (let at = el.nextElementSibling; at; at = at.nextElementSibling)
@@ -541,26 +457,9 @@ const below = (el: Element) => {
   return all
 }
 
-/** How far up or down something is moved by its `translate` now (mid-glide, between two). */
 const shiftOf = (el: Element) =>
   Number.parseFloat(getComputedStyle(el).translate.split(' ')[1] ?? '') || 0
 
-/**
- * A message of yours being put in other words. The bubble itself opens out into the card:
- * its left end glides out to the card's width and its foot down over the tray, turning from
- * the bubble's grey to white with the cards' edge, while the words ride from where they
- * stood to the card's start (a bubble as wide as the card already: they don't move at all,
- * the field keeps the bubble's padding and so its lines). The tray comes in a beat behind:
- * an amber warning that sending removes what came after, Cancel and Send. Cancelling runs it
- * back onto the bubble. Enter sends, Shift+Enter is a new line, Escape cancels.
- *
- * Only the card is laid out again as it grows (the user found it laggy and jumpy: every
- * frame laid out the whole chat and drew again all the text below it, which moved). Its
- * holder (`.yl-edit__hold`) takes the card's full height at once, contained, and what's
- * below glides down from where it stood by `translate` (drawn once, moved by the
- * compositor). Closing, it glides back up, and stays there until the bubble is back in the
- * holder's place (`moved`: UserMessage lets it go in the same frame).
- */
 function EditMessage({
   text,
   from,
@@ -579,14 +478,9 @@ function EditMessage({
   const [leaving, setLeaving] = useState(false)
   const hold = useRef<HTMLDivElement>(null)
   const root = useRef<HTMLDivElement>(null)
-  // How far what's below moves: how much taller the card is than the message was.
   const lift = useRef(0)
   const ready = value.trim() !== ''
 
-  /** The bubble opening into the card, or (`back`) the card closing onto the bubble: the
-      one it came from, or (`onto`, sending) the new words' own. The card's contents keep
-      the card's width throughout, held to its right, so nothing in them wraps anew as the
-      box around them grows: the box is a window onto them. */
   const morph = (back: boolean, onto?: { width: number; height: number }) => {
     const holder = hold.current
     const el = root.current
@@ -600,7 +494,6 @@ function EditMessage({
     const rest = below(holder)
     const scroller = holder.closest<HTMLElement>('.yl-thread__scroll')
     const column = holder.parentElement
-    // Closing as it still opens: from where it's drawn now, not from the open card.
     const opening = el.getAnimations().some((animation) => animation.playState === 'running')
     const drawn = el.getBoundingClientRect()
     const shift = rest[0] ? shiftOf(rest[0]) : 0
@@ -614,13 +507,10 @@ function EditMessage({
       easing: EDIT_EASE,
       fill: back ? 'forwards' : 'none',
     }
-    // The holder is the card's height from the first frame, and nothing in it reaches out.
     holder.style.height = `${to.height}px`
     holder.dataset['morph'] = ''
     inner.style.width = `${inner.getBoundingClientRect().width}px`
     el.dataset['morph'] = ''
-    // How much more room the card takes than the message did, as it is now (lines typed in
-    // it count), whatever has scrolled since.
     if (from) {
       const top = holder.getBoundingClientRect().top
       const next = rest[0]?.getBoundingClientRect().top
@@ -632,7 +522,6 @@ function EditMessage({
           width: `${Math.min(bubble.width, to.width)}px`,
           height: `${bubble.height}px`,
           borderColor: 'transparent',
-          // The bubble's own corners (chat.css: .yl-msg__bubble).
           ...(CSS.supports('corner-shape', 'squircle')
             ? { borderRadius: '22px', cornerShape: 'squircle' }
             : { borderRadius: '18px' }),
@@ -672,9 +561,6 @@ function EditMessage({
         onto ? { duration: 180, easing: 'ease', fill: 'forwards' } : timing,
       ),
     )
-    // Cancelling where the chat had scrolled into the card's room: once the card is gone the
-    // scroller can't stay there and everything would drop at once (the user's "gap jump"),
-    // so the column glides down by as much on the way, let go as the scroller gets there.
     if (back && !onto && scroller && column) {
       const most = Math.max(0, scroller.scrollHeight - lift.current - scroller.clientHeight)
       const over = Math.min(scroller.scrollTop - most, Math.max(0, lift.current))
@@ -685,7 +571,6 @@ function EditMessage({
     }
     if (!back)
       box.onfinish = () => {
-        // Open: it's laid out as any card is again (it grows as you type).
         inner.style.width = ''
         delete el.dataset['morph']
         holder.style.height = ''
@@ -695,10 +580,8 @@ function EditMessage({
     return box
   }
 
-  // Before the first paint, so the card is never seen whole and then small.
   useLayoutEffect(() => {
     morph(false)
-    // Only as it comes up.
   }, [])
 
   const cancel = () => {
@@ -710,8 +593,6 @@ function EditMessage({
     closing.oncancel = onCancel
   }
 
-  /** The new words' bubble as the chat will draw it: as wide as they need, up to a bubble's
-      widest, which is the card's. */
   const shapeOf = (words: string) => {
     const holder = hold.current
     if (!holder) return undefined
@@ -725,10 +606,6 @@ function EditMessage({
     return { width, height }
   }
 
-  /** Sending closes the card onto the new words' bubble as what came after fades (it's
-      taken away), and the message is sent once it's there: the chat then draws the same
-      bubble in its place (the store's stand-in), simply there (the user saw the card
-      vanish and the message rise in afresh). */
   const send = () => {
     const words = value.trim()
     if (!words || leaving) return
@@ -768,7 +645,6 @@ function EditMessage({
               onChange={(e) => setValue(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
-                  // Its own: not the chat's Escape, which stops the agent.
                   e.preventDefault()
                   e.stopPropagation()
                   cancel()
@@ -822,7 +698,6 @@ export function UserMessage({
   item: Of<'user'>
   canEdit: boolean
   canFork: boolean
-  /** Sends `text` in this message's place. */
   onEdit: (text: string) => void
   onFork: () => void
   /** More controls after Fork (TasteCode's: chat/Restore.tsx), given whether hints show. */
@@ -831,13 +706,8 @@ export function UserMessage({
   waits?: { acts: (hints: boolean) => ReactNode; note: string }
 }) {
   const [editing, setEditing] = useState(false)
-  // Back from editing, the bubble is simply there again: it doesn't rise in a second time;
-  // nor does an edit's message, which the card closed onto.
   const [still, setStill] = useState(() => arrivesQuietly(item.id))
   const bubble = useRef<HTMLDivElement>(null)
-  // An edit's message where its card closed: if the chat shrank under it as it was sent
-  // (what came after went, and the scroller couldn't stay where it was), the column
-  // glides from where the card stood rather than jumping.
   useLayoutEffect(() => {
     if (!arrivesQuietly(item.id) || !landing) return
     const { top, at } = landing
@@ -851,11 +721,8 @@ export function UserMessage({
         duration: EDIT_OPEN_MS,
         easing: EDIT_EASE,
       })
-    // Only as it comes.
   }, [])
   const [from, setFrom] = useState<Bubble | null>(null)
-  // What's below while the edit card opens or closes (EditMessage): once the bubble is back
-  // in its place, what's below is where it stood, so it's let go in that same frame.
   const moved = useRef<Animation[]>([])
   const shown = editing && canEdit
   useLayoutEffect(() => {
@@ -947,12 +814,6 @@ export function UserMessage({
   )
 }
 
-/**
- * A question from the agent: a card while it's open, its options as rows; answered, a quiet
- * line. Answering closes the card onto that line (the user's ask: it used to be gone at
- * once, and what came next hopped up): its box glides down to the line's height as its edge
- * and grey clear, the line fading in where it will stand.
- */
 export function Question({ chat, item }: { chat: string; item: Of<'question'> }) {
   const [picked, setPicked] = useState<Record<string, string[]>>({})
   const [own, setOwn] = useState<Own>({})
@@ -994,9 +855,6 @@ export function Question({ chat, item }: { chat: string; item: Of<'question'> })
         { duration: 300, easing: GLIDE },
       )
     }
-    // How tall it stands, for next time. (Not "while nothing animates": its entrance was
-    // still running at the only commit before the answer, so this stayed 0 and the card
-    // was gone at once.)
     if (closing.current?.playState !== 'running') height.current = el.getBoundingClientRect().height
   })
   if (done) {
@@ -1017,7 +875,6 @@ export function Question({ chat, item }: { chat: string; item: Of<'question'> })
   const answers = (from: Record<string, string[]>) => answersOf(item.questions, from, own)
   const send = (from: Record<string, string[]>) =>
     answerAsk(chat, item.id, true, { answers: answers(from) })
-  // One question with one answer goes as soon as it's picked.
   const quick = item.questions.length === 1 && !item.questions[0]!.multi
   const complete = answeredAll(item.questions, picked, own)
   const pick = (question: string, label: string, multi: boolean) => {
@@ -1087,9 +944,6 @@ export function Question({ chat, item }: { chat: string; item: Of<'question'> })
   )
 }
 
-/* ---------- The turn's end ---------- */
-
-// A changed file's path is from the chat's folder (with /), or a full one (with \ on Windows).
 const nameOf = baseName
 const dirOf = dirName
 
@@ -1117,11 +971,6 @@ function FileRow({ id, file, hunks }: { id: string; file: ChatFile; hunks: ChatH
   )
 }
 
-/**
- * A turn's end: the files it changed (each opens to its change; on the last turn, what to
- * do with them: look them over, commit, open a pull request, which ask the agent to), then
- * a quiet line saying how it went.
- */
 export function Turn({
   item,
   patches,
@@ -1136,16 +985,11 @@ export function Turn({
   undo,
 }: {
   item: Of<'turn'>
-  /** The turn's changes, by file. */
   patches: Map<string, ChatHunk[]>
-  /** The chat's newest turn: its files can be acted on. */
   last: boolean
-  /** The agent is working: nothing more can be asked of it from here. */
   busy: boolean
   pr: { url: string; number: number } | undefined
-  /** What the agent wrote this turn, for Copy (nothing: no Copy). */
   said: string
-  /** Forks the chat from the end of this turn; none where that can't be done. */
   onFork: (() => void) | null
   onChanges: () => void
   onSay: (text: string) => void
@@ -1241,14 +1085,8 @@ export function Turn({
   )
 }
 
-/** A reply that asks for nothing more. */
 const DECLINES = /^(not now|no|no,? thanks?|later|skip|leave it)\b/i
 
-/**
- * The end-of-turn box: where things stand, on a white card, and, when the next move is
- * yours, one question on the tray under it with the replies as buttons (a reply is sent as
- * your message). The cross puts it away.
- */
 export function WrapBox({
   chat,
   item,
@@ -1260,8 +1098,6 @@ export function WrapBox({
 }) {
   const box = useRef<HTMLElement>(null)
   const [leaving, setLeaving] = useState(false)
-  // Put away: it sinks back and fades, then its room folds up (the column's 14px gap with
-  // it), so nothing under or over it jumps; only then is it gone.
   const away = () => {
     const el = box.current
     if (leaving) return
@@ -1275,8 +1111,6 @@ export function WrapBox({
       ],
       { duration: 180, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' },
     )
-    // Its edge folds with it: a box can't be shorter than its borders, so with them left it
-    // ended two pixels tall and everything under it hopped up as it was taken out.
     const fold = el.animate(
       [
         {
@@ -1312,7 +1146,6 @@ export function WrapBox({
               key={reply}
               className="yl-set__btn"
               data-ink={i === 0 ? '' : undefined}
-              // A reply is sent as your message; one that only declines puts the box away.
               onClick={() => (DECLINES.test(reply) ? away() : onSay(reply))}
             >
               {reply}

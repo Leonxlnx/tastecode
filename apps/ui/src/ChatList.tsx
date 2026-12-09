@@ -1,32 +1,3 @@
-/**
- * The sidebar's chats, under the modules: Pinned first (in your order), then the rest,
- * organized the way you pick from the heading's menu: Projects (each a folder that folds,
- * its first four chats and the rest folded under "Show N more"), Activity (Needs you, Running, Ready, Earlier),
- * Timeline (Today, Yesterday, Previous 7 days, Earlier) or All chats (one list); newest
- * first by last activity or by when they were made. The heading names the organizing and
- * is its menu's button; the name swaps letter by letter. The sort is a small dropdown in that
- * menu's tray.
- *
- * A row is built like a module row: the chat's state in the icon column (a spinner while
- * it runs, a ringed dot when it needs you, a dot when it's finished and new, a cut-out
- * disc when it failed, nothing when it's quiet), its title, and at the end how long ago.
- * Under the pointer the end gives way to a pin and a ⋯ menu (Pin, Rename, Mark as read or
- * unread), hung from the ⋯ with its icons under it, opening to the right over the card
- * (right-click opens it at the pointer), the title's faded edge drawing back to make room.
- *
- * Everything moves smoothly: changing the organizing or the sort, pinning, a chat's state
- * changing, rows glide from where they were to where they now are, new ones fade in one
- * after another, gone ones fade where they were (flip.ts). Projects and "Show more" open
- * and fold in place. A chat drags (a lifted copy follows the pointer) into Pinned, where
- * the pins part to make room, or out of it to unpin; with nothing pinned a dashed field
- * opens at the top to drop on. Pins reorder by dragging or ⌥↑ / ⌥↓, F2 renames.
- *
- * Opening a finished chat reads it, but it stays where it's listed (Ready, under
- * Activity) until you move on, so it doesn't leave from under the pointer.
- *
- * The chats are placeholders (chats.ts) until the host runs agent sessions. Styles:
- * desktop.css (.yl-chats, .yl-crow, .yl-cproj).
- */
 import {
   useEffect,
   useLayoutEffect,
@@ -118,7 +89,6 @@ const ORGANIZE: (Choice & { id: Organize })[] = [
   { id: 'list', label: 'All chats', detail: 'One list, newest first', icon: <ListIcon /> },
 ]
 
-/** What a state is called, for screen readers (the marks have no text). */
 const SAID: Record<ChatStatus, string> = {
   idle: '',
   running: 'Running',
@@ -131,40 +101,24 @@ const SAID: Record<ChatStatus, string> = {
     never next to real ones. */
 const EXAMPLES = host.demo
 
-/** One row's step: its 28px and the 2px gap above it. */
 const STEP = 30
-/** How far the pointer moves before a press becomes a drag. */
 const DRAG_FROM = 4
-/** How far outside Pinned (or the drop field) a drop still lands there. */
 const SLACK = 12
-/** How close to the list's top or bottom a drag scrolls it. */
 const EDGE = 28
-/** From the organize button's left edge to the middle of the rows' icon column (a row's
-    padding and half a 16px icon, less the 4px the button starts before the row): the
-    organize menu's icons line up under it. */
 const HEAD_ICON = 10 + 8 - 4
-/** The middle of a row's 22px ⋯ button: a chat's menu hangs with its icons under it,
-    opening to the right, over the card. */
 const MORE_ICON = 11
 const RETURN = { duration: 200, easing: 'cubic-bezier(0.25, 1, 0.5, 1)' }
 
-/** A drag in progress. */
 type Drag = {
   id: string
-  /** Its place in Pinned, if it's pinned. */
   from: number | null
-  /** Where it would land in Pinned, or null: outside it. */
   over: number | null
-  /** The row's place when it was picked up, and how far the pointer has taken it. */
   box: DOMRect
   dx: number
   dy: number
-  /** Let go elsewhere: sliding back to its row. */
   returning: boolean
 }
 
-/** A chat's state, drawn small in the icon column. `id`: whose it is (a chat, or a folded
-    project), which picks its running mark. */
 function Mark({ status, id }: { status: ChatStatus | null; id: string }) {
   if (status === 'running') return <RunningIcon {...runningLook(id)} />
   if (status === 'failed') return <FailedIcon />
@@ -173,7 +127,6 @@ function Mark({ status, id }: { status: ChatStatus | null; id: string }) {
   return null
 }
 
-/** What a folded project shows at its end: the state that most wants you, if any. */
 function loudest(chats: Chat[]): ChatStatus | null {
   const has = (...states: ChatStatus[]) => chats.some((chat) => states.includes(chat.status))
   if (has('waiting', 'failed')) return 'waiting'
@@ -182,7 +135,6 @@ function loudest(chats: Chat[]): ChatStatus | null {
   return null
 }
 
-/** A group's count: it rolls up as it grows and down as it shrinks. */
 function Count({ n }: { n: number }) {
   const [last, setLast] = useState(n)
   const [dir, setDir] = useState<1 | -1>(1)
@@ -203,27 +155,17 @@ export function ChatList({
   onNewChat,
   onGone,
 }: {
-  /** The chat you're on, if you're on one. */
   selected: string | null
-  /** Opens a chat: in the tab you're on, or (`another`) in a tab of its own. */
   onSelect: (id: string, another?: boolean) => void
-  /** A project's +: New chat on that project (by its folder; No folder's is empty), in the
-      tab you're on or (`another`) a tab of its own. */
   onNewChat: (project: string, another?: boolean) => void
-  /** A chat was deleted. */
   onGone: (id: string) => void
 }) {
-  // The host's chats (chat/store.ts), and in a plain browser the examples after them; the
-  // pins are kept here, and one whose chat is gone is dropped once the host has said
-  // which chats there are.
   const [{ chats: examples, pinned: kept }, setData] = useState(() => loadChats(EXAMPLES))
   const real = useChats()
   const known = useChatsKnown()
-  // The icon and colour a project wears (New project's, or changed here), by its folder.
   const { opened } = useWorkspace()
   const glyphOf = (id: string) => opened.find((one) => one.id === id)?.icon
   const hueOf = (id: string) => opened.find((one) => one.id === id)?.color
-  // A project's icon and colour being changed (right-click on its row), and its icon.
   const [lookFor, setLookFor] = useState<string | null>(null)
   const lookAnchor = useRef<HTMLElement | null>(null)
   // TasteCode's server keeps the pins, what's archived and the projects (features/sidebar);
@@ -271,8 +213,6 @@ export function ChatList({
   const label = ORGANIZE.find((one) => one.id === view.organize)!.label
   const dragged = drag ? chats.find((chat) => chat.id === drag.id) : undefined
 
-  /* ---------- Changing things ---------- */
-
   const setChats = (change: (data: { chats: Chat[]; pinned: string[] }) => typeof data) =>
     setData((data) => {
       const next = change(data)
@@ -285,13 +225,10 @@ export function ChatList({
     saveView(next)
   }
 
-  /** Notes where everything is, for the glide once the next change has moved it. `place`:
-      where a dragged chat was let go, to fly from there. */
   const moving = (place?: Snapshot) => {
     if (list.current) flipFrom.current = snapshot(list.current, place)
   }
 
-  /** What you've read: the host keeps it for its chats, this for the examples. */
   const setStatus = (id: string, status: ChatStatus) => {
     if (real.some((chat) => chat.id === id)) return markChat(id, status === 'ready')
     setChats(({ chats, pinned }) => ({
@@ -300,13 +237,10 @@ export function ChatList({
     }))
   }
 
-  // A pinned chat that's gone leaves the pins.
   useEffect(() => {
     if (known && pinned.length !== kept.length) setChats(({ chats }) => ({ chats, pinned }))
   }, [known, pinned.length, kept.length])
 
-  // The host changed the list (a chat started, finished, was renamed): the rows glide to
-  // where that puts them, from where they are as it says so.
   useEffect(
     () =>
       beforeChatsChange(() => {
@@ -364,9 +298,6 @@ export function ChatList({
         : [...view[which], key],
     })
 
-  /** Opens a chat (`another`: in a tab of its own, as a ⌘ click, a middle click and the
-      menu's "Open in new tab" do). A new one is read but held where it's listed until you
-      move on. */
   const open = (chat: Chat, another = false) => {
     if (menu) setMenu(null)
     if (chat.id === selected) return
@@ -376,26 +307,21 @@ export function ChatList({
     onSelect(chat.id, another)
   }
 
-  // You moved on (to a module, say): a chat held in place goes where its state puts it.
   useEffect(() => {
     if (!hold || hold.id === selected) return
     moving()
     setHold(null)
   }, [selected])
 
-  // The times at the rows' ends keep up.
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000)
     return () => window.clearInterval(timer)
   }, [])
 
-  // The lifted copy of a dragged chat is drawn over everything, in the app's shell.
   useLayoutEffect(() => {
     setHost(list.current?.closest<HTMLElement>('.nd') ?? null)
   }, [])
 
-  // After a change: the glide from where things were. And focus back where it was, on a
-  // pin that moved or a chat whose rename ended.
   useLayoutEffect(() => {
     const from = flipFrom.current
     flipFrom.current = null
@@ -407,8 +333,6 @@ export function ChatList({
         ?.querySelector<HTMLElement>(`[data-flip="chat:${id}"] .yl-crow__main`)
         ?.focus({ preventScroll: true })
     }
-    // A rename that ended with its text scrolled along: the title glides back to its
-    // start from there.
     const slide = slideBack.current
     slideBack.current = null
     if (slide && !reducedMotion()) {
@@ -421,8 +345,6 @@ export function ChatList({
     }
   })
 
-  /* ---------- Menus ---------- */
-
   const openOrganize = (fromKeys: boolean) => {
     if (menu === 'organize') return setMenu(null)
     menuReturn.current = organizeButton.current
@@ -430,9 +352,6 @@ export function ChatList({
     setMenu('organize')
   }
 
-  /** A chat's ⋯ menu: hung from its ⋯ button, its icons under the button's, or at the
-      pointer for a right-click (`point`; `anchor` is then its row, whose clicks it lets
-      through). */
   const openChatMenu = (
     chat: Chat,
     anchor: HTMLElement,
@@ -573,8 +492,6 @@ export function ChatList({
     setRenaming(id)
   }
 
-  /** `scrolled`: how far the field's text had scrolled, so the title can glide back from
-      there instead of jumping to its start. */
   const endRename = (value: string | null, scrolled = 0) => {
     const id = editing.current
     if (!id) return
@@ -592,23 +509,17 @@ export function ChatList({
     refocus.current = id
   }
 
-  /* ---------- Dragging ---------- */
-
-  /** Where a dragged chat would land in Pinned, or null: outside it. */
   const landing = (x: number, y: number, from: number | null): number | null => {
     const area = scroller.current?.getBoundingClientRect()
     if (!area || x < area.left - SLACK || x > area.right + SLACK) return null
     const box = pinsBox.current
     if (!box) {
-      // Its accordion's height, not the field's: the field is full height even while the
-      // accordion is still opening round it.
       const field = dropField.current?.closest('.yl-acc')?.getBoundingClientRect()
       return field && field.height > 8 && y >= field.top - SLACK && y <= field.bottom + SLACK
         ? 0
         : null
     }
     const rect = box.getBoundingClientRect()
-    // From the Pinned heading above the pins to just past the last.
     if (y < rect.top - 28 - SLACK || y > rect.bottom + SLACK) return null
     const others = pinned.length - (from === null ? 0 : 1)
     let at = 0
@@ -616,7 +527,6 @@ export function ChatList({
     return at
   }
 
-  /** Where a pin stands while a drag is on: the others part to open its landing place. */
   const shiftOf = (index: number) => {
     if (!drag || drag.over === null) return 0
     const { from, over } = drag
@@ -647,7 +557,6 @@ export function ChatList({
       }
     }
 
-    // Near the list's top or bottom, it scrolls, faster the closer.
     const scroll = () => {
       const area = scroller.current
       const rect = area?.getBoundingClientRect()
@@ -687,7 +596,6 @@ export function ChatList({
       window.removeEventListener('pointercancel', onUp)
       cancelAnimationFrame(frame)
       if (!current) return
-      // The click that ends a drag doesn't open the chat.
       suppressClick.current = true
       window.setTimeout(() => (suppressClick.current = false), 0)
       drop(current)
@@ -698,16 +606,12 @@ export function ChatList({
     window.addEventListener('pointercancel', onUp)
   }
 
-  /** Let go: into Pinned (pinned there, or moved there), out of it (unpinned), or
-      elsewhere (it slides back). Into or out of Pinned it flies from where it was let go. */
   const drop = (done: Drag) => {
     const copy = ghost.current
     const place: Snapshot = copy
       ? new Map([[`chat:${done.id}`, { box: copy.getBoundingClientRect(), copy: stillCopy(copy) }]])
       : new Map()
     if (done.over !== null || done.from !== null) {
-      // The room made for it (the drop field, the parted pins) goes at once: the chat
-      // takes its place, so nothing below jumps.
       const box = list.current
       if (box) {
         box.dataset['instant'] = ''
@@ -731,8 +635,6 @@ export function ChatList({
       .finished.then(end, end)
   }
 
-  /* ---------- Rows ---------- */
-
   const onRowKey = (e: KeyboardEvent<HTMLButtonElement>, chat: Chat, pinAt?: number) => {
     if (e.key === 'F2') {
       e.preventDefault()
@@ -747,7 +649,6 @@ export function ChatList({
     pin(chat.id, to)
   }
 
-  /** Right-click opens the menu at the pointer; the keyboard's menu key, from the ⋯. */
   const onContextMenu = (e: MouseEvent<HTMLButtonElement>, chat: Chat) => {
     e.preventDefault()
     const row = e.currentTarget.closest<HTMLElement>('.yl-crow')
@@ -763,8 +664,6 @@ export function ChatList({
   const row = (chat: Chat, pinAt?: number): ReactNode => {
     const isPinned = pinAt !== undefined
     const current = chat.id === selected
-    // At the end, how long ago (by the sort's time). The project would crowd the title
-    // out of a 240px sidebar.
     const meta = ago(timeOf(chat, view.sort), now)
     const menuOpen = menu === 'chat' && menuChat === chat.id
     const isRenaming = renaming === chat.id
@@ -780,7 +679,6 @@ export function ChatList({
         data-dragged={drag?.id === chat.id && !drag.returning ? '' : undefined}
         style={isPinned && drag ? { translate: `0 ${shiftOf(pinAt)}px` } : undefined}
       >
-        {/* Renaming: the field's card, drawn in from the row's edges (desktop.css). */}
         <span className="yl-crow__field" aria-hidden />
         <button
           className="yl-crow__main"
@@ -792,7 +690,6 @@ export function ChatList({
             if (!suppressClick.current) open(chat, e.metaKey || e.ctrlKey)
           }}
           onMouseDown={(e) => {
-            // A middle click opens it in a new tab (and mustn't start scrolling).
             if (e.button === 1) e.preventDefault()
           }}
           onAuxClick={(e) => {
@@ -861,8 +758,6 @@ export function ChatList({
     )
   }
 
-  /** A group's chats: its first few, then the rest behind "Show more" (the chat you're on
-      is always shown). */
   const rowsOf = (key: string, all: Chat[], first: number) => {
     const shown = all.filter((chat, index) => index < first || chat.id === selected)
     const rest = all.filter((chat) => !shown.includes(chat))
@@ -896,7 +791,6 @@ export function ChatList({
   return (
     <nav ref={scroller} className="yl-chats" aria-label="Chats">
       <div ref={list} className="yl-chats__list" data-dragging={drag ? '' : undefined}>
-        {/* Nothing pinned yet: while a chat is dragged, a field to drop it on. */}
         <div
           className="yl-acc yl-chats__dropwrap"
           data-open={drag && !drag.returning && pins.length === 0 ? '' : undefined}
@@ -952,8 +846,6 @@ export function ChatList({
               const quiet = unfolded ? null : loudest(section.chats)
               return (
                 <div key={section.key} className="yl-chats__group yl-chats__group--project">
-                  {/* The row, and over its end under the pointer a + that starts a new chat
-                      in the project (the user's ask), as a chat row's pin and ⋯ sit. */}
                   <div className="yl-cproj__row" data-flip={section.key}>
                     <button
                       className="yl-cproj"
@@ -1022,7 +914,6 @@ export function ChatList({
                       aria-label={`New chat in ${section.project.name}`}
                       onClick={(e) => onNewChat(section.project.id, e.metaKey || e.ctrlKey)}
                       onMouseDown={(e) => {
-                        // A middle click opens it in a new tab (and mustn't start scrolling).
                         if (e.button === 1) e.preventDefault()
                       }}
                       onAuxClick={(e) => {

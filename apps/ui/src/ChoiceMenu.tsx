@@ -1,24 +1,3 @@
-/**
- * The chat box's tray menus (the project, its branch, where the chat runs, the permissions)
- * and the chat list's (organize, a chat's ⋯). Built like Yolren's other menus (the profile
- * menu's sheet: a white card on a grey tray, 28px rows, the highlight placed on the row
- * you're on at once with corners fitted at the card's ends), hung from its chip (or row,
- * or heading) with its icons in a column under the chip's: below it when there's room,
- * else above, the list cut down to fit if need be.
- *
- * A menu can have a search at the top (the project's and the branch's, where there can be
- * many), a soft field like the model picker's, where focus starts: typing narrows the list
- * (names that start with it first), the first row lit so Enter picks it; Escape clears it,
- * then closes. It can offer to make what you typed when nothing has that name ("Create
- * branch “name”", lit first). Its rows can carry a quieter second line (a project's path,
- * what a workspace does). The one in use carries a check. Its tray holds actions (Open
- * folder, Clone a repository). The list scrolls past a cap; its height glides as a search
- * narrows or widens it.
- *
- * Keys: ↑ ↓ move, Enter picks, Escape clears or closes, Tab closes; without a search they
- * work from the sheet. A click elsewhere, or the window losing focus or resizing, closes
- * it too. Styles: desktop.css (.yl-dd; .yl-mp for the search and the list; .yl-cm).
- */
 import {
   Fragment,
   useEffect,
@@ -42,30 +21,17 @@ export type Choice = {
   label: string
   detail?: string
   icon: ReactNode
-  /** Quiet news after the name (the panel's tools: "+12 −3", "1 running"). */
   note?: ReactNode
-  /** Quiet text at the row's end: a shortcut. */
   end?: ReactNode
-  /** A setting, on or off: a switch at the row's end, and choosing it flips it with the
-      menu left open (the user's ask: closing on each flip was poor). */
   on?: boolean
 }
-/** A tray row: one that does something (`end`: quiet text at its end; `confirm`: it asks
-    first, in place), or a small dropdown (`options`): its value in a white pill at its
-    end, which opens its options below it in place, the one in use checked; or, for a
-    long ordered list (`step`), stepped through with − and + in the pill instead, so the
-    menu never grows. */
 export type Action =
   | {
       id: string
       label: string
       icon: ReactNode
       end?: string
-      /** A setting, on or off: a switch at the row's end, flipped (`onSelect`) with the
-          menu left open. */
       on?: boolean
-      /** Asks before it does it: the row opens to a line saying what will happen, and
-          Cancel and `verb`. `busy` (its doing, "Erasing…") keeps it open meanwhile. */
       confirm?: { detail: string; verb: string; busy?: string | undefined }
       onSelect: () => void
     }
@@ -80,15 +46,11 @@ export type Action =
     }
 type Select = Extract<Action, { options: unknown }>
 
-/** How long the fade-out takes before it's removed (desktop.css matches). */
 const EXIT_MS = 100
-/** From the sheet's left edge to the middle of its icons (its padding, the row's, half an
-    icon), and from a chip's edge to the middle of its icon: so the icons line up. */
 const ICON_MID = 4 + 10 + 8
 const CHIP_ICON_MID = 8 + 8
 const GAP = 6
 const EDGE = 8
-/** The least height its list is cut down to, to fit beside the chip: about five rows. */
 const LIST_MIN = 140
 const RESIZE = { duration: 220, easing: 'cubic-bezier(0.25, 1, 0.5, 1)' }
 
@@ -99,8 +61,6 @@ type Row =
   | { key: string; kind: 'action'; action: Action }
   | { key: string; kind: 'option'; action: Select; option: { id: string; label: string } }
 
-/** The choices a search keeps: names that start with it first, then names (or second
-    lines) that hold it. */
 function narrow(choices: Choice[], query: string) {
   const q = query.trim().toLowerCase()
   if (!q) return choices
@@ -137,35 +97,21 @@ export function ChoiceMenu({
   onClose,
 }: {
   open: boolean
-  /** Opened from the keyboard: the one in use starts lit. */
   fromKeys: boolean
-  /** The chip it hangs from (and whose clicks it ignores). */
   anchor: RefObject<HTMLElement | null>
   label: string
   width: number
   choices: Choice[]
-  /** The one in use. */
   value: string
-  /** A search at the top, with this placeholder. */
   search?: string
-  /** Offers to make what was typed when nothing has that name: "Create branch". The name
-      is turned into one by `name`; Enter on it calls onCreate. */
   create?: { verb: string; name: (text: string) => string }
-  /** The tray's rows. */
   actions?: Action[]
-  /** Rows show their detail as a second line (else it's not shown). */
   twoLine?: boolean
-  /** From the anchor's left edge to the middle of its icon, or of the column its icons
-      stand in, for the menu's icons to line up under it. */
   iconMid?: number
-  /** Hangs centred under the anchor instead (a chip standing alone in the middle of
-      something, where a menu off to its right looks lopsided). */
   centred?: boolean
-  /** Opens at this point instead (a right-click), still below it if there's room. */
   point?: { x: number; y: number } | null
   onPick: (id: string) => void
   onCreate?: (name: string) => void
-  /** `returnFocus`: put focus back on the chip (closing from the keyboard). */
   onClose: (returnFocus: boolean) => void
 }) {
   const id = useId()
@@ -175,9 +121,7 @@ export function ChoiceMenu({
   const [place, setPlace] = useState<Place | null>(null)
   const [query, setQuery] = useState('')
   const [active, setActive] = useState<string | null>(null)
-  /** The tray dropdown that's open (or the action asking first), if one is. */
   const [unfolded, setUnfolded] = useState<string | null>(null)
-  /** The way a stepper last went, for its value to roll that way. */
   const [stepped, setStepped] = useState<1 | -1>(1)
   const sheet = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
@@ -188,7 +132,6 @@ export function ChoiceMenu({
   const byKeys = useRef(false)
 
   const kept = narrow(choices, query)
-  /** A check column only where one of them is the one in use (not in a menu of actions). */
   const checks = choices.some((choice) => choice.id === value)
   const typed = create ? create.name(query) : ''
   const canCreate = !!create && typed !== '' && !choices.some((choice) => choice.label === typed)
@@ -209,7 +152,6 @@ export function ChoiceMenu({
       ]
     }),
   ]
-  /** The first row worth lighting as you type: making it, else the best match. */
   const firstFor = (text: string) => {
     if (!text.trim()) return null
     const name = create ? create.name(text) : ''
@@ -218,7 +160,6 @@ export function ChoiceMenu({
     return best ? `choice:${best.id}` : null
   }
 
-  // Mounted while open; on close it fades out, then goes. Each opening starts afresh.
   useEffect(() => {
     if (open) {
       setShown(true)
@@ -237,15 +178,10 @@ export function ChoiceMenu({
     return () => window.clearTimeout(fade)
   }, [open, fromKeys])
 
-  // Inside the app's shell, so its tokens apply.
   useLayoutEffect(() => {
     if (shown) setHost(anchor.current?.closest<HTMLElement>('.nd') ?? null)
   }, [shown, anchor])
 
-  // Once it's drawn (unseen), measure it and hang it from the chip, before paint: below if
-  // it fits; else below with its list cut to the room there, if that leaves a fair list;
-  // the same above (held by its bottom edge, so it grows upwards); else below, slid up to
-  // stay in the window.
   useLayoutEffect(() => {
     if (!shown || !host || place) return
     const at = point ? new DOMRect(point.x, point.y, 0, 0) : anchor.current?.getBoundingClientRect()
@@ -276,8 +212,6 @@ export function ChoiceMenu({
     }
   })
 
-  // Placed: focus goes to the search (or the sheet, without one), and the one in use is
-  // brought into view.
   useEffect(() => {
     if (!open || !place) return
     ;(input.current ?? sheet.current)?.focus({ preventScroll: true })
@@ -286,7 +220,6 @@ export function ChoiceMenu({
       ?.scrollIntoView({ block: 'nearest' })
   }, [open, place])
 
-  // A click elsewhere, or the window losing focus or resizing, closes it.
   useEffect(() => {
     if (!open) return
     const onPointerDown = (e: PointerEvent) => {
@@ -305,7 +238,6 @@ export function ChoiceMenu({
     }
   }, [open, anchor, onClose])
 
-  // The list's height as it's drawn, exactly (not rounded, so its glide ends clean).
   useEffect(() => {
     const box = view.current
     if (!box) return
@@ -316,16 +248,12 @@ export function ChoiceMenu({
     return () => watch.disconnect()
   }, [shown, host])
 
-  // A search changed the list: its height glides from where it's drawn to where it rests
-  // now (glide.ts).
   useLayoutEffect(() => {
     const box = view.current
     if (!box) return
     viewHeight.current = glideHeight(box, viewHeight.current, RESIZE)
   }, [query])
 
-  // The highlight on the row you're on: the list's or the tray's. Moved by the keys, its
-  // row is brought into view.
   useLayoutEffect(() => {
     const row = active && sheet.current?.querySelector<HTMLElement>(`[data-row="${active}"]`)
     light(listLight.current, row && row.closest('.yl-mp__list') ? row : null)
@@ -334,7 +262,6 @@ export function ChoiceMenu({
     byKeys.current = false
   })
 
-  /** A stepper's next value, a step down (−1) or up. */
   const step = (action: Select, by: 1 | -1) => {
     const at = action.options.findIndex((option) => option.id === action.value)
     const next = action.options[at + by]
@@ -347,8 +274,6 @@ export function ChoiceMenu({
     if (row.kind === 'action' && 'options' in row.action && row.action.step) {
       setActive(row.key)
     } else if (row.kind === 'action' && 'confirm' in row.action && row.action.confirm) {
-      // Asking: a press opens the question in place (pressed again, it folds); from the
-      // keys, Enter then answers it.
       if (row.action.confirm.busy) return
       if (unfolded !== row.action.id) setUnfolded(row.action.id)
       else if (returnFocus) row.action.onSelect()
@@ -370,7 +295,6 @@ export function ChoiceMenu({
       row.action.onChange(row.option.id)
       onClose(returnFocus)
     } else if ('options' in row.action) {
-      // A dropdown opens (or shuts) in place; its row stays lit.
       const opening = unfolded !== row.action.id
       setUnfolded(opening ? row.action.id : null)
       setActive(row.key)
@@ -409,7 +333,6 @@ export function ChoiceMenu({
       setActive(`action:${unfolded}`)
       setUnfolded(null)
     } else if (e.key === 'Escape' && unfolded && !query) {
-      // An open dropdown or question folds first.
       setActive(`action:${unfolded}`)
       setUnfolded(null)
     } else if (e.key === 'Escape') {
@@ -448,7 +371,6 @@ export function ChoiceMenu({
           ? { left: place.left, top: place.top, bottom: place.bottom, width }
           : { left: 0, top: 0, width, visibility: 'hidden' }
       }
-      // Pressing a row doesn't take focus from the search, so the keys keep working.
       onMouseDown={(e) => {
         if (e.target !== input.current) e.preventDefault()
       }}
@@ -595,8 +517,6 @@ export function ChoiceMenu({
                             data-busy={confirm.busy ? '' : undefined}
                             onClick={() => action.onSelect()}
                           >
-                            {/* Busy, its running mark takes the verb's place, the button
-                                keeping its width. */}
                             <span className="yl-cm__btn-text">{confirm.verb}</span>
                             {confirm.busy && <RunningIcon kind="chase" />}
                           </button>

@@ -7,9 +7,6 @@
 import { useSyncExternalStore } from 'react'
 import { host } from './host'
 
-// Holds the window's state (and its line to the host): swapped in place by the dev
-// server's hot update it would start over empty, so the chats and what's open in them
-// vanished until a reload. A change here reloads the page instead (the host keeps it all).
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
 export type Status = 'running' | 'done' | 'failed' | 'stopped'
@@ -17,21 +14,18 @@ export type Status = 'running' | 'done' | 'failed' | 'stopped'
 export type Task = {
   id: string
   command: string
-  /** The chat that started it. */
   from: string
   started: number
   ended?: number
   status: Status
   code?: number
   output: string[]
-  /** Lines it keeps printing, round and round (examples only). */
   feed?: string[]
 }
 
 const S = 1000
 const M = 60 * S
 const LOADED = Date.now()
-/** Lines of output kept per task. */
 const KEEP_LINES = 200
 
 const clock = () =>
@@ -118,7 +112,6 @@ function set(next: Task[]) {
   for (const listener of listeners) listener()
 }
 
-/** The examples that keep printing, each at its own pace. */
 function startFeeds() {
   if (!host.demo) return
   feeds = EXAMPLES.filter((example) => example.feed).map((example, n) => {
@@ -163,7 +156,6 @@ export function stopTask(id: string) {
   )
 }
 
-/** Takes away everything that's no longer running. */
 export function clearFinished() {
   set(tasks.filter((task) => task.status === 'running'))
 }
