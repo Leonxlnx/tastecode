@@ -669,10 +669,12 @@ function grokRuntime(
       )
       return { thread, session: printSessionFor(adapter) }
     },
-    async listModels(agent) {
+    async listModels(agent, read) {
       const harness = harnessFor('grok', agent, resolveHarness)
       const { GrokAdapter } = await loadGrokAdapter()
-      return new GrokAdapter(grokAdapterOptions(harness)).listModels()
+      return new GrokAdapter(grokAdapterOptions(harness)).listModels({
+        refresh: read?.refresh === true,
+      })
     },
   }
 }
