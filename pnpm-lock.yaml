@@ -454,6 +454,10 @@ importers:
   packages/default-skills: {}
 
   packages/design-agent:
+    dependencies:
+      '@harness/contracts':
+        specifier: workspace:*
+        version: link:../contracts
     devDependencies:
       '@harness/proc':
         specifier: workspace:*
