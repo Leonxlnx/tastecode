@@ -96,6 +96,15 @@
   padding: 0 4px;
 }
 
+/* While the sheet is up, New chat's page scrolls when the sheet and the chat box are taller
+   than the window (the card around it clips): Done and the chat box can always be reached.
+   Where they fit, nothing changes. The scrollbar is Settings' page's. */
+.nd-body:has(> .f-agentset-welcome) {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(0 0 0 / 14%) transparent;
+}
+
 /* An agent to list: its logo, its name over its state, then what to do and its switch. */
 .f-agentset-pick {
   display: flex;
