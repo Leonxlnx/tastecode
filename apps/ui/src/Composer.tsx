@@ -148,6 +148,8 @@ const carriesFiles = (types: readonly string[]) => types.includes('Files')
 
 let sentFrom: { rect: DOMRect; at: number } | null = null
 
+const kept = new Map<string, { nodes: Node[]; files: Map<number, Attachment> }>()
+
 export function Composer({
   chat: chatIn,
   info: infoIn,
@@ -349,12 +351,28 @@ export function Composer({
 
   useLayoutEffect(() => {
     const box = field.current
-    const draft = chat && box ? takeDraft(chat.id) : undefined
-    if (!draft || !box) return
-    box.textContent = draft
+    if (!box) return
+    const draft = chat ? takeDraft(chat.id) : undefined
+    if (draft) {
+      kept.delete(chat!.id)
+      box.textContent = draft
+      setParts(partsOf(box))
+      box.focus({ preventScroll: true })
+      caretAt(endOf(box))
+      return
+    }
+    const key = chat?.id ?? ''
+    const was = kept.get(key)
+    if (!was) return
+    kept.delete(key)
+    box.replaceChildren(...was.nodes)
+    for (const [id, item] of was.files) attachments.current.set(id, item)
+    shown.current = new Set(
+      [...box.querySelectorAll<HTMLElement>('.yl-inline')].map((chip) =>
+        Number(chip.dataset['id']),
+      ),
+    )
     setParts(partsOf(box))
-    box.focus({ preventScroll: true })
-    caretAt(endOf(box))
   }, [])
 
   // What you typed and didn't send stays with the chat (TasteCode's, features/drafts).
@@ -372,7 +390,13 @@ export function Composer({
 
   useEffect(() => {
     const all = attachments.current
+    const box = field.current
+    const key = chat?.id ?? ''
     return () => {
+      if (box && partsOf(box).length) {
+        kept.set(key, { nodes: [...box.childNodes], files: new Map(all) })
+        return
+      }
       for (const item of all.values()) if (item.preview) URL.revokeObjectURL(item.preview)
     }
   }, [])
