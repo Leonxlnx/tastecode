@@ -259,6 +259,8 @@ const ChatRow = memo(function ChatRow({
     case 'turn':
       return (
         <Turn
+          agent={info?.setup.agent}
+          account={info?.account}
           item={item}
           patches={patches ?? new Map()}
           last={last}

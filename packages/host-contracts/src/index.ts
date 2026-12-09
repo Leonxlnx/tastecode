@@ -525,6 +525,9 @@ export type ChatItem =
       /** Cut off by the app closing mid-turn (ended as it started again): the newest such
           turn offers to go on. */
       cut?: boolean
+      /** Stopped by the account reaching a usage limit: the newest such turn says so, and when
+          it's back. */
+      limit?: boolean
     }
 
 export type ChatInfo = {

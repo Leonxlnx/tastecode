@@ -7,6 +7,7 @@ import devinLogo from './assets/providers/devin.png'
 import grokLogo from './assets/providers/grok.png'
 import openaiLogo from './assets/providers/openai.png'
 import opencodeLogo from './assets/providers/opencode.png'
+import { notifyLevel, showNotification } from './chat/store'
 import { markUrl, warmMarks } from './engine/agents/logos'
 import { host } from './host'
 
@@ -28,7 +29,34 @@ let state: Agents = {
 }
 const listeners = new Set<() => void>()
 
+const out = (account: AgentAccount | undefined) =>
+  account?.signedIn === true && (account.standing === 'held' || account.standing === 'spent')
+
+/**
+ * An account that was ready and now isn't (a window every model shares is full): a system
+ * notification, whatever the focus, in the main window only and unless notifications are off.
+ * One whose limits weren't read yet (`unknown`, as the roster fills in) says nothing.
+ */
+function tellLimits(was: Agent[], now: Agent[]) {
+  if (location.hash.startsWith('#side-chat') || notifyLevel() === 'off') return
+  for (const agent of now)
+    for (const account of agent.accounts) {
+      const before = was
+        .find((one) => one.id === agent.id)
+        ?.accounts.find((one) => one.id === account.id)
+      if (!out(account) || before?.standing !== 'ready') continue
+      const full = tightest(account)
+      const back = account.until ?? full?.resetsAt
+      showNotification(
+        `${agent.name} reached its limit`,
+        `${nameOf(agent, account)} used up its ${full?.label.toLowerCase() ?? 'limit'}.${back ? ` Back ${when(back)}.` : ''} Chats on it stop until then.`,
+        '',
+      )
+    }
+}
+
 function set(agents: Agent[], complete = true) {
+  if (state.known) tellLimits(state.agents, agents)
   state = { known: true, complete: state.complete || complete, agents }
   for (const listener of listeners) listener()
 }
