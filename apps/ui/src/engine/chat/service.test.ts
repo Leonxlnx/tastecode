@@ -224,6 +224,38 @@ describe('chat.watch', () => {
     await wait()
     expect(state()).toMatchObject({ unread: false })
   })
+
+  it('reads a chat whose messages only wait (held after a Stop) as at rest, not running', async () => {
+    // After a Stop the server holds what was queued until the user sends again, and its list
+    // then says `queued` for the chat: no turn runs, so there is nothing to stop.
+    let listed = PROJECTS
+    const { service, of, transport } = engine({ 'projects.list': () => ({ projects: listed }) })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    const state = () =>
+      of('chat.list')
+        .at(-1)
+        ?.chats.find((chat) => chat.id === 'th-1')
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    await wait()
+    expect(state()).toMatchObject({ state: 'running' })
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'interrupted' },
+      seq: 2,
+    })
+    await wait()
+    expect(state()).toMatchObject({ state: 'idle' })
+    listed = PROJECTS.map((project) => ({
+      ...project,
+      sessions: project.sessions.map((one) =>
+        one.id === 'th-1' ? { ...one, status: 'queued' as const } : one,
+      ),
+    }))
+    transport.emit('projects.changed', {})
+    await wait(1000)
+    expect(state()).toMatchObject({ state: 'idle', activity: 'queued' })
+  })
 })
 
 describe('chat.open', () => {

@@ -93,13 +93,15 @@ export function stateOf(session: ServerSession, live: Live | undefined): ChatSta
   switch (session.status) {
     case 'starting':
     case 'working':
-    case 'queued':
       return 'running'
     case 'approval':
     case 'input':
       return 'waiting'
     case 'failed':
       return 'failed'
+    // Messages wait, but no turn runs: after a Stop the server holds them until the user
+    // sends again (the classic client showed such a chat with no Stop, its queue held).
+    case 'queued':
     case 'ready':
     case 'idle':
       return 'idle'
