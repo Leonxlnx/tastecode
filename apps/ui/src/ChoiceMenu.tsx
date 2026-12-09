@@ -92,6 +92,8 @@ export function ChoiceMenu({
   iconMid: iconMidIn,
   centred: centredIn,
   point: pointIn,
+  heading,
+  numbered: numberedIn,
   onPick,
   onCreate,
   onClose,
@@ -110,6 +112,8 @@ export function ChoiceMenu({
   iconMid?: number
   centred?: boolean
   point?: { x: number; y: number } | null
+  heading?: string
+  numbered?: boolean
   onPick: (id: string) => void
   onCreate?: (name: string) => void
   onClose: (returnFocus: boolean) => void
@@ -119,6 +123,7 @@ export function ChoiceMenu({
   const iconMid = iconMidIn ?? CHIP_ICON_MID
   const centred = centredIn ?? false
   const point = pointIn ?? null
+  const numbered = numberedIn ?? false
   const id = useId()
   const [shown, setShown] = useState(open)
   const [closing, setClosing] = useState(false)
@@ -317,7 +322,11 @@ export function ChoiceMenu({
       setActive(keys[(index + keys.length) % keys.length] ?? null)
     }
     let handled = true
-    if (e.key === 'ArrowDown') go(at < 0 ? 0 : at + 1)
+    const digit = numbered && !e.metaKey && !e.ctrlKey && !e.altKey ? Number(e.key) : NaN
+    const numberedChoice = digit >= 1 ? kept[digit - 1] : undefined
+    if (numberedChoice && !query)
+      pick({ key: `choice:${numberedChoice.id}`, kind: 'choice', choice: numberedChoice }, true)
+    else if (e.key === 'ArrowDown') go(at < 0 ? 0 : at + 1)
     else if (e.key === 'ArrowUp') go(at < 0 ? keys.length - 1 : at - 1)
     else if ((e.key === 'Enter' || (!search && e.key === ' ')) && at >= 0) pick(rows[at]!, true)
     else if (
@@ -408,6 +417,11 @@ export function ChoiceMenu({
             />
           </label>
         )}
+        {heading && (
+          <div className="yl-dd__heading yl-cm__heading" role="presentation">
+            {heading}
+          </div>
+        )}
         <div ref={view} className="yl-mp__view" style={{ maxHeight: place?.cap }}>
           <div id={`${id}-list`} className="yl-mp__list" role="listbox" aria-label={label}>
             <span ref={listLight} className="yl-dd__hl" aria-hidden />
@@ -427,7 +441,7 @@ export function ChoiceMenu({
                 </span>
               </div>
             )}
-            {kept.map((choice) => {
+            {kept.map((choice, index) => {
               const key = `choice:${choice.id}`
               return (
                 <div
@@ -454,6 +468,9 @@ export function ChoiceMenu({
                     </span>
                   )}
                   {choice.end != null && <span className="yl-dd__end">{choice.end}</span>}
+                  {numbered && choice.end == null && index < 9 && (
+                    <kbd className="yl-dd__key yl-cm__num">{index + 1}</kbd>
+                  )}
                   {choice.on !== undefined && (
                     <span className="yl-switch" data-on={choice.on || undefined} aria-hidden />
                   )}

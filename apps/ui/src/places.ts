@@ -122,20 +122,20 @@ export const PERMISSIONS: {
   {
     id: 'ask',
     label: 'Ask first',
-    detail: 'Asks before edits and runs',
+    detail: 'Asks before edits and most commands',
     icon: ShieldAskIcon,
   },
   {
     id: 'auto',
     label: 'Auto-approve',
-    detail: 'Edits without asking, asks before runs',
+    detail: 'Edits project files without asking, asks before runs',
     icon: ShieldCheckIcon,
   },
   {
     id: 'review',
     label: 'Auto-review',
-    detail: 'A reviewer checks risky steps',
+    detail: 'Runs what it judges lower-risk, a reviewer checks the rest',
     icon: ShieldReviewIcon,
   },
-  { id: 'full', label: 'Full access', detail: 'No sandbox, never asks', icon: KeyIcon },
+  { id: 'full', label: 'Full access', detail: 'Runs anything, never asks', icon: KeyIcon },
 ]
