@@ -111,6 +111,9 @@
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: rgb(0 0 0 / 14%) transparent;
+  /* As Settings' page: a gutter on both sides, so the centred sheet doesn't move over
+     when the scrollbar comes. */
+  scrollbar-gutter: stable both-edges;
 }
 
 /* An agent to list: its logo, its name over its state, then what to do and its switch. */
