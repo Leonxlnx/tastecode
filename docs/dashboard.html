@@ -294,8 +294,9 @@
         </nav>
         <span class="meta"
           >2026-12-09 dev with PR #2754 (integrate/night-fixes 49a5fa469; merge SHA to follow), on
-          dev 3317d2ad6, the luneri-ui landing (PR #2712, base 26f261e61) · nightly 8a60342f · main
-          dd8f4264</span
+          dev 3317d2ad6, the luneri-ui landing (PR #2712, base 26f261e61) · second batch: PR #2768
+          (integrate/night-fixes-2 7d3713bda), last test build integrate/night-fixes-5 69c0f0faa ·
+          nightly 8a60342f · main dd8f4264</span
         >
       </div>
     </div>
@@ -359,6 +360,36 @@
           (both signed out in the copies, so #2731's picker and #2733's model chip were not seen), a
           signed-in Kimi, the agent browser with Claude Code or Codex, and packaged macOS or Linux
           builds.
+        </p>
+        <p class="sub">
+          December 9, second batch: draft PR
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2768">#2768</a> (<code
+            >integrate/night-fixes-2</code
+          >
+          7d3713bda, on top of #2754) merges eight more fixes (#2759, #2761 to #2767). Hosted CI run
+          48276796395 green on Windows and macOS; a packaged Windows <code>--dir</code> build passed
+          75 of 78 flow checks and 78 of 78 on the rerun (the three misses, a timing warning and a
+          git process of the Codex CLI still alive after quit, did not repeat); 651 desktop tests
+          passed. Three fixes follow on test-build branches without a pull request of their own:
+          <code>integrate/night-fixes-3</code> adds #2769, <code>-4</code> adds #2770 and
+          <code>integrate/night-fixes-5</code> (69c0f0faa) adds #2771, the last packaged build: 78
+          of 78 flow checks, 651 desktop tests passed, hosted CI run 48316855239 green on Windows
+          and macOS. QA on packaged builds, copies of Leon's data: on 7d3713bda the recovery
+          screen's Reload reloads the window and a foreign page stays blocked (#2766); the window
+          opens at the zoom it had and steps from there (#2767; a reset to 100 % is not kept, the
+          next start opens at 110 %); the window no longer grows a few pixels per launch (#2765);
+          git's reason for a refused branch switch shows (#2764); Go to file finds notes.txt by
+          "note" (#2759); chat rows, their hover actions and step groups work with #2762, whose
+          streaming gain was not measured in the packaged app. On a7d5598e7
+          (<code>integrate/night-fixes-3</code>): a Codex that cannot start shows its reason on the
+          Settings › Agents row within about 6 s (#2763 with #2769; #2763 alone still read "Signed
+          out"); a turn cut off by quitting 12.6 s after sending reopens as "Stopped after 14s"
+          (#2761); a signed-in Grok chat sends 1 s after typing on a warm start (#2744). On
+          e4bf76a0d (<code>integrate/night-fixes-4</code>): the Go to file hint no longer covers the
+          open field (#2770). Not verified: #2771, which keeps Grok's signed-in model list when a
+          refresh reads it signed out (CI and its tests green, the packaged retest still running); a
+          Claude Code or Codex turn; packaged macOS or Linux builds. #2744 should not merge without
+          #2769.
         </p>
         <div class="lanes">
           <div class="lane l-done">
@@ -578,8 +609,95 @@
             </ul>
           </div>
 
+          <div class="lane l-active">
+            <header>Second batch, draft PRs on top of #2754 <span class="count">10</span></header>
+            <ul>
+              <li>
+                <i class="tick">●</i>
+                <span
+                  >Go to file finds a file by a plain part of its name
+                  <span class="d">#2759, in #2768; QA saw it fixed</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">●</i>
+                <span
+                  >A turn cut off by quitting ends at the time it stopped
+                  <span class="d">#2761, in #2768; QA saw it fixed</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">●</i>
+                <span
+                  >Only the chat row a streamed batch changed is drawn again
+                  <span class="d"
+                    >#2762, in #2768; rows checked, the gain not measured packaged</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">●</i>
+                <span
+                  >Codex says why it refused to start, also in Settings › Agents
+                  <span class="d"
+                    >#2763 in #2768, #2769 on integrate/night-fixes-3; QA saw it fixed with
+                    both</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">●</i>
+                <span
+                  >Git's reason for a refused branch switch shows over other notes
+                  <span class="d">#2764, in #2768; QA saw it fixed</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">●</i>
+                <span
+                  >The window stops growing a few pixels per launch
+                  <span class="d">#2765, in #2768; QA saw it fixed</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">●</i>
+                <span
+                  >The recovery screen's Reload reloads the window
+                  <span class="d"
+                    >#2766, in #2768; QA saw it fixed; it changes the navigation guard, so it waits
+                    for Leon's security review</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">●</i>
+                <span
+                  >The window opens at the zoom it had
+                  <span class="d">#2767, in #2768; QA saw it fixed</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">●</i>
+                <span
+                  >The Go to file hint stays off the open field
+                  <span class="d">#2770, on integrate/night-fixes-4; QA saw it fixed</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">●</i>
+                <span
+                  >Grok keeps its signed-in model list when a refresh reads it signed out
+                  <span class="d"
+                    >#2771, on integrate/night-fixes-5; CI and tests green, not yet seen in the
+                    packaged app</span
+                  >
+                </span>
+              </li>
+            </ul>
+          </div>
+
           <div class="lane l-todo">
-            <header>Still open after #2754 <span class="count">9</span></header>
+            <header>Still open after #2754 <span class="count">10</span></header>
             <ul>
               <li>
                 <i class="tick"></i>
@@ -650,11 +768,29 @@
               <li>
                 <i class="tick"></i>
                 <span
-                  >Bugs QA found on 49a5fa469, no PR yet
+                  >Bugs QA found, no fix yet
                   <span class="d"
-                    >Go to file misses a file by its name; a Codex CLI never signed in shows "Codex
-                    exited (code 1)"; a turn cut off by quitting shows the wrong time; the window
-                    grows a few pixels per launch</span
+                    >a Ctrl K "Messages" hit that comes from a tool call's text (needs a decision);
+                    a project-shared MCP server labelled "Claude Code's own" (needs a contracts
+                    change); a long agent error breaks its Settings › Agents row; the model name
+                    drawn over Creatify in a narrow chat box; two chat box notes drawn over each
+                    other, and the sign-in note over the last line; a removed project stays the
+                    context of Settings › Connections and Skills; Mac key signs on the Windows
+                    shortcuts page; chat box controls overlapping with the right panel open; old
+                    account labels not shown; a read chat marked new after a relaunch; an OpenCode
+                    request error shown twice; classic settings other than code wrap and
+                    notifications not taken over; long Cursor chats and prompts with files can still
+                    show a turn twice</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >On Windows, a process an agent CLI starts can outlive the app's quit
+                  <span class="d"
+                    >rare: when its parent already exited or it starts while the stop runs; 0.5.1
+                    has the same code; options for Leon, no PR</span
                   >
                 </span>
               </li>
