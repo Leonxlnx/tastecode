@@ -289,6 +289,16 @@ said so (it is one more edited file).
   `flex-shrink: 100` so it gives way first. Why: in a narrow chat column the whole title ran
   under the row's "Failed" note.
 
+### `apps/ui/src`: gaps closed after the upgrade check of 2026-12-09
+
+Files already counted above; each entry names what a 0.5.1 user lost.
+
+- `Composer.tsx` (unsent drafts): one import and one call, `useKeptDraft(field, chat?.id ??
+null, parts, setParts)`, after the block that puts a fork's message in the box
+  (`features/drafts/kept.ts`, ours). Why: 0.5.1 kept what you typed and didn't send per chat,
+  across opening another chat and a restart; the box lost it when its tab turned to another
+  chat. No visual change.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

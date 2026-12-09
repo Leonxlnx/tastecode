@@ -75,6 +75,7 @@ import {
 import { ChoiceMenu } from './ChoiceMenu'
 import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
+import { useKeptDraft } from './features/drafts/kept'
 import { host } from './host'
 import { BranchIcon, NoFolderIcon, PlusIcon, QuestionIcon, SendIcon, StopIcon } from './icons'
 import {
@@ -368,6 +369,9 @@ export function Composer({
     box.focus({ preventScroll: true })
     caretAt(endOf(box))
   }, [])
+
+  // What you typed and didn't send stays with the chat (TasteCode's, features/drafts).
+  useKeptDraft(field, chat?.id ?? null, parts, setParts)
 
   // Keeps the last place you were in the field.
   useEffect(() => {
