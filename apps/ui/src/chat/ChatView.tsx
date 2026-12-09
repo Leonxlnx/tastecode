@@ -278,6 +278,16 @@ export function ChatView({
     if (finding && more) olderChat(id, true)
   }, [finding, more, id])
   useEffect(() => {
+    const box = scroller.current
+    if (!box || !info) return
+    const take = (e: Event) => {
+      const text = (e as CustomEvent<string>).detail
+      if (text) sendMessage(id, [{ text }], info.setup)
+    }
+    box.addEventListener('yl-visual-reply', take)
+    return () => box.removeEventListener('yl-visual-reply', take)
+  })
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.altKey || e.shiftKey) return
       if (!(MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey) || e.key.toLowerCase() !== 'f') return

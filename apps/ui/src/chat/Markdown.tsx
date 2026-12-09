@@ -11,13 +11,14 @@
  */
 import { useState, type ReactNode } from 'react'
 import { openLink } from './store'
+import { parseVisual, Visual } from './Visual'
 
 type Item = { blocks: Block[]; task: boolean | null }
 
 type Block =
   | { kind: 'p'; text: string }
   | { kind: 'h'; level: number; text: string }
-  | { kind: 'code'; lang: string; text: string }
+  | { kind: 'code'; lang: string; text: string; open?: boolean }
   | { kind: 'quote'; blocks: Block[] }
   | { kind: 'list'; ordered: boolean; start: number; items: Item[] }
   | { kind: 'table'; head: string[]; rows: string[][] }
@@ -59,8 +60,9 @@ function parse(source: string): Block[] {
         !new RegExp(`^\\s*${mark[0]}{${mark.length},}\\s*$`).test(lines[at]!)
       )
         body.push(lines[at++]!.replace(new RegExp(`^\\s{0,${indent.length}}`), ''))
+      const open = at >= lines.length
       at++
-      blocks.push({ kind: 'code', lang, text: body.join('\n') })
+      blocks.push({ kind: 'code', lang, text: body.join('\n'), ...(open ? { open } : {}) })
       continue
     }
     const heading = HEADING.exec(line)
@@ -225,6 +227,8 @@ function BlockView({ block }: { block: Block }): ReactNode {
       return <Tag data-level={block.level}>{inline(block.text)}</Tag>
     }
     case 'code':
+      if (block.lang === 'visual' && (block.open || parseVisual(block.text)))
+        return <Visual source={block.text} open={!!block.open} />
       return <Code lang={block.lang} text={block.text} />
     case 'quote':
       return (
