@@ -1,8 +1,9 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { z } from 'zod'
 import type { BrowserAnswer, BrowserRequest } from './browser-commands.js'
 import { BrowserCommandError } from './browser-commands.js'
+import { createServer } from './node-http.js'
 import { SUBAGENT_LIMITS } from './subagent-limits.js'
 
 /**
