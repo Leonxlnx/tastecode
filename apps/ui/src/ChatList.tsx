@@ -43,9 +43,14 @@ import {
   deleteChat,
   markChat,
   renameChat,
+  useChat,
   useChats,
   useChatsKnown,
+  wholeChat,
 } from './chat/store'
+import { chatMarkdown } from './chat/copy-markdown'
+import { useAgents } from './agents'
+import { sameSource } from './engine/core/sources'
 import { useDiscard } from './chat/Discard'
 import { ChoiceMenu, type Choice } from './ChoiceMenu'
 import {
@@ -74,6 +79,7 @@ import { onMenuCommand } from './desktopMenu'
 import { IconMenu } from './IconMenu'
 import {
   ActivityIcon,
+  CopyIcon,
   FailedIcon,
   ListIcon,
   NewTabIcon,
@@ -457,6 +463,9 @@ export function ChatList({
   const menuOf = chats.find((chat) => chat.id === menuChat)
   // TasteCode's: a chat whose private checkout holds uncommitted work asks before it goes.
   const discard = useDiscard(menu === 'chat' && menuOf?.real ? menuOf.id : null)
+  // TasteCode's: Copy as Markdown, for a chat whose messages are open here.
+  const menuData = useChat(menu === 'chat' && menuOf?.real ? menuOf.id : null)
+  const { agents } = useAgents()
   const chatChoices: Choice[] = menuOf
     ? [
         ...(menuOf.id === selected
@@ -476,6 +485,9 @@ export function ChatList({
                 icon: <UnreadIcon />,
               },
             ]
+          : []),
+        ...(menuData.loaded && !menuData.missing
+          ? [{ id: 'markdown', label: 'Copy as Markdown', icon: <CopyIcon /> }]
           : []),
         // Archive: where the server keeps it, and not a chat that's pinned, working or
         // waiting for you (the classic client's rule; the server turns those down).
@@ -509,6 +521,24 @@ export function ChatList({
       moving()
       if (hold?.id === menuOf.id) setHold(null)
       archiveChat(menuOf.id, !menuOf.archived)
+    } else if (choice === 'markdown') {
+      const { id, title, project } = menuOf
+      void wholeChat(id).then((data) => {
+        if (!data) return
+        const agent = data.info
+          ? agents.find((one) => sameSource(one.id, data.info!.setup.agent))?.name
+          : undefined
+        const text = chatMarkdown(
+          {
+            title,
+            cwd: project,
+            ...(agent ? { agent } : {}),
+            ...(data.info?.model ? { model: data.info.model } : {}),
+          },
+          data.items,
+        )
+        return navigator.clipboard?.writeText(text)
+      })
     }
   }
 
