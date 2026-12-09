@@ -57,6 +57,7 @@ import {
   useSummary,
 } from './store'
 import '../styles/chat.css'
+import '../styles/features/perf.css'
 import { ContinueRow } from './ErrorActions'
 import { rowsOf, type Row } from './rows'
 import { phaseOf, useThinkingWord } from './words'

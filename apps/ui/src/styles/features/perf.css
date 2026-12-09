@@ -1,0 +1,9 @@
+/*
+ * perf (experiment): in a long chat the rows out of view skip style, layout and paint
+ * (`content-visibility: auto`) and keep the height they had when last drawn. The newest rows,
+ * where an answer streams and the column follows, are always drawn.
+ */
+.yl-thread__col > :not(:nth-last-child(-n + 6)) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 160px;
+}
