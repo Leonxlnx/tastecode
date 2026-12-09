@@ -957,6 +957,36 @@ describe('what else the window asks', () => {
     expect(asked('thread.discardWorktree')).toEqual([])
   })
 
+  it('forgets a project on the server, or shows its chats again when it refuses', async () => {
+    let listed = PROJECTS
+    const { service, asked, of } = engine({
+      'projects.list': () => ({ projects: listed }),
+      'projects.remove': () => {
+        listed = PROJECTS.slice(1)
+        return {}
+      },
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    service.handle({ type: 'chat.removeProject', cwd: 'E:/work/app' })
+    await wait()
+    expect(asked('projects.remove')).toEqual([{ path: 'E:/work/app' }])
+    const left = of('chat.list').at(-1)?.chats ?? []
+    expect(left.map((chat) => chat.id)).toEqual(['th-3'])
+
+    const refused = engine({
+      'projects.remove': () => {
+        throw new Error('1 isolated session in this project still own a private checkout.')
+      },
+    })
+    refused.service.handle({ type: 'chat.watch' })
+    await wait()
+    refused.service.handle({ type: 'chat.removeProject', cwd: 'E:/work/app' })
+    await wait()
+    const back = refused.of('chat.list').at(-1)?.chats ?? []
+    expect(back.map((chat) => chat.id).sort()).toEqual(['th-1', 'th-2', 'th-3'])
+  })
+
   it('searches every chat, three hits a chat', async () => {
     const hit = (threadId: string, words: string) => ({
       projectPath: 'E:/work/app',

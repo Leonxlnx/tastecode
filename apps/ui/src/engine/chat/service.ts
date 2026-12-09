@@ -976,6 +976,30 @@ export function createChatService(deps: {
       request('thread.history', { threadId, afterSeq: Number.MAX_SAFE_INTEGER }).catch(() => {})
   }
 
+  /**
+   * A project forgotten: the server stops its chats and hides them with it, keeping their
+   * history for when the folder is added again. It refuses while a chat still owns a checkout
+   * of its own; then they're shown again.
+   */
+  async function removeProject(cwd: string) {
+    const project = projects.projects().find((one) => one.path === cwd)
+    if (!cwd || !project) return
+    const ids = project.sessions.map((session) => session.id)
+    for (const threadId of ids) projects.remove(threadId)
+    for (const [ui, row] of fresh) if (row.summary.cwd === cwd) fresh.delete(ui)
+    try {
+      await request('projects.remove', { path: cwd })
+      for (const threadId of ids) {
+        const chat = threads.get(threadId)
+        if (chat) forget(chat)
+        lives.delete(threadId)
+      }
+    } catch {
+      for (const threadId of ids) projects.restore(threadId)
+    }
+    void projects.refresh()
+  }
+
   async function remove(ui: string) {
     const chat = chats.get(ui)
     const threadId = chat?.thread ?? threadOf(ui)
@@ -1106,6 +1130,8 @@ export function createChatService(deps: {
         return read(message.chat, message.unread === true)
       case 'chat.delete':
         return void remove(message.chat)
+      case 'chat.removeProject':
+        return void removeProject(String(message.cwd))
       case 'chat.commands':
         return void commands(String(message.cwd))
       case 'chat.search':

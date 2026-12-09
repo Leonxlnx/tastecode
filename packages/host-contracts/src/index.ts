@@ -132,6 +132,9 @@ export type ClientMessage =
   | { type: 'chat.read'; chat: string; unread: boolean }
   /** Forgets a chat: its agent is stopped and what Yolren kept of it goes. */
   | { type: 'chat.delete'; chat: string }
+  /** Forgets a project: its chats leave the list (their agents stopped) and come back if its
+      folder is added again; the folder and its files stay. Refused, the list stays as it is. */
+  | { type: 'chat.removeProject'; cwd: string }
   /** The slash commands Claude Code offers in a folder (empty: a chat with no folder):
       answered with `chat.commands`. */
   | { type: 'chat.commands'; cwd: string }

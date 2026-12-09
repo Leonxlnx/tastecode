@@ -7262,3 +7262,50 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 .yl-zoom__reset:not(:disabled):hover {
   color: var(--nd-text);
 }
+
+.yl-dd[data-morph]:not([data-closing]) {
+  animation: yl-dd-from-right 300ms var(--nd-glide) 40ms backwards;
+}
+
+.yl-dd[data-enter='back']:not([data-closing]) {
+  animation: yl-dd-from-left 300ms var(--nd-glide) 40ms backwards;
+}
+
+@keyframes yl-dd-from-right {
+  from {
+    opacity: 0;
+    translate: 24px 0;
+  }
+}
+
+@keyframes yl-dd-from-left {
+  from {
+    opacity: 0;
+    translate: -24px 0;
+  }
+}
+
+.yl-icm__back {
+  --yl-hover: rgb(0 0 0 / 6%);
+  position: relative;
+  width: 24px;
+  height: 24px;
+  margin: -4px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: none;
+  color: var(--nd-text-2);
+  cursor: pointer;
+}
+
+.yl-icm__back:hover {
+  color: var(--nd-text);
+}
+
+.yl-icm__chevron {
+  rotate: 90deg;
+}

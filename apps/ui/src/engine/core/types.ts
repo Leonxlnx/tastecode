@@ -63,6 +63,8 @@ export interface ProjectsStore {
   patch(threadId: string, change: Partial<ServerSession>): void
   /** A chat of ours that's gone: left out even if a list on its way still has it. */
   remove(threadId: string): void
+  /** A chat left out by `remove` that didn't go after all: shown again. */
+  restore(threadId: string): void
   subscribe(listener: () => void): () => void
 }
 

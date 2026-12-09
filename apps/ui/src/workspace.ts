@@ -139,6 +139,13 @@ export async function openFolder() {
   if (path) await addFolder(path)
 }
 
+export function forgetFolder(id: string) {
+  keepOpened((all) => all.filter((one) => one.id !== id))
+  if (state.project !== id) return
+  const next = state.opened[0] ?? NO_FOLDER
+  switchProject(next.id, next.main)
+}
+
 /** A project's icon (one of `PROJECT_ICONS`' ids; `folder` or none is the folder) or its
     colour (one of `PROJECT_COLORS`' ids; empty is none). A folder the chats know but none
     opened here joins the list to keep it. */
