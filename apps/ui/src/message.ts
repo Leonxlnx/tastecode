@@ -240,3 +240,34 @@ export async function foldOut(chip: HTMLElement, beside: Beside) {
   await motion.finished.catch(() => undefined)
   return motion
 }
+
+export function lineBefore(field: HTMLElement) {
+  const selection = getSelection()
+  if (!selection?.rangeCount || !selection.isCollapsed) return null
+  const caret = selection.getRangeAt(0)
+  if (!field.contains(caret.startContainer)) return null
+  const before = document.createRange()
+  before.selectNodeContents(field)
+  before.setEnd(caret.startContainer, caret.startOffset)
+  let text = ''
+  const walk = (node: Node) => {
+    for (const child of node.childNodes) {
+      if (child.nodeType === Node.TEXT_NODE) text += child.textContent ?? ''
+      else if (child instanceof HTMLElement) {
+        if (child.classList.contains('yl-inline')) text += '￼'
+        else if (child.tagName === 'BR') text += '\n'
+        else walk(child)
+      }
+    }
+  }
+  walk(before.cloneContents())
+  return text.slice(text.lastIndexOf('\n') + 1)
+}
+
+export function replaceBefore(count: number, text: string) {
+  const selection = getSelection()
+  if (!selection) return
+  for (let i = 0; i < count; i++) selection.modify('extend', 'backward', 'character')
+  if (text) document.execCommand('insertText', false, text)
+  else document.execCommand('delete')
+}

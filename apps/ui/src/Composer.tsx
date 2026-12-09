@@ -70,6 +70,7 @@ import {
   setChatSetup,
   stopChat,
   takeDraft,
+  useBullets,
   useCommands,
 } from './chat/store'
 import { ChoiceMenu } from './ChoiceMenu'
@@ -87,7 +88,9 @@ import {
   endOf,
   foldOut,
   growIn,
+  lineBefore,
   partsOf,
+  replaceBefore,
   selectionIn,
   textAround,
   widthOf,
@@ -158,6 +161,7 @@ export function Composer({
   const chat = chatIn ?? null
   const info = infoIn ?? null
   const [parts, setParts] = useState<Part[]>([])
+  const bullets = useBullets()
   // How hard the model thinks before it answers: one of the model's own levels.
   const [effort, setEffort] = useState(() => loadChoices().effort)
   const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
@@ -690,7 +694,17 @@ export function Composer({
                   : `What’s next for ${here.name}?`
             }
             spellCheck
-            onInput={sync}
+            onInput={(e) => {
+              const typed = e.nativeEvent as InputEvent
+              if (
+                bullets &&
+                typed.inputType === 'insertText' &&
+                typed.data === ' ' &&
+                lineBefore(e.currentTarget) === '- '
+              )
+                replaceBefore(2, '• ')
+              sync()
+            }}
             onFocus={() => {
               if (cwd !== null) askCommands(cwd)
             }}
@@ -719,6 +733,23 @@ export function Composer({
                   e.preventDefault()
                   e.stopPropagation()
                   setSlashShut(slash.typed)
+                  return
+                }
+              }
+              const onBullet =
+                bullets &&
+                ((e.key === 'Enter' && e.shiftKey) ||
+                  (e.key === 'Backspace' && !e.metaKey && !e.altKey && !e.ctrlKey)) &&
+                lineBefore(e.currentTarget)
+              if (onBullet && onBullet.startsWith('• ')) {
+                if (onBullet === '• ') {
+                  e.preventDefault()
+                  replaceBefore(2, '')
+                  return
+                }
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  document.execCommand('insertText', false, '\n• ')
                   return
                 }
               }

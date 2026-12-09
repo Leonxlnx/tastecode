@@ -42,6 +42,7 @@ import {
   openLink,
   PULL_REQUEST,
   took,
+  useBullets,
   wordsOf,
 } from './store'
 import {
@@ -61,6 +62,8 @@ export type Tool = Of<'tool'>
 export const imageNumber = (parts: readonly unknown[], at: number) =>
   parts.slice(0, at + 1).filter((part) => part && typeof part === 'object' && 'image' in part)
     .length
+
+const BULLET = /(^|\n)- /g
 
 type Line = { kind: 'add' | 'del' | 'same' | 'hunk'; n?: number; text: string }
 
@@ -733,6 +736,7 @@ export function UserMessage({
   }, [shown])
   const { near, on } = useNear()
   const plain = item.parts.every((part) => 'text' in part)
+  const bullets = useBullets()
   if (shown)
     return (
       <EditMessage
@@ -795,7 +799,7 @@ export function UserMessage({
         <div className="yl-msg__bubble" ref={bubble}>
           {item.parts.map((part, i) =>
             'text' in part ? (
-              <span key={i}>{part.text}</span>
+              <span key={i}>{bullets ? part.text.replace(BULLET, '$1• ') : part.text}</span>
             ) : 'image' in part ? (
               <PictureChip key={i} chat={chat} picture={part} n={imageNumber(item.parts, i)} />
             ) : (
