@@ -91,6 +91,7 @@ import {
   type Part,
 } from './message'
 import { ModelPicker } from './ModelPicker'
+import { ownModel, ownModelKey, ownRuns } from './chat/ownModel'
 import {
   canRun,
   carryEffort,
@@ -218,7 +219,7 @@ export function Composer({
   const { agents } = roster
   const starting = useMemo(() => startModel(roster), [roster])
   const model = chosenModel ?? starting
-  const inUse = modelById(model)
+  const inUse = chat ? ownModel(model) : modelById(model)
   const runner = agents.find((one) => one.id === inUse.provider.id)
   // The modes the model's agent can run (all of them where it doesn't say), and the level
   // of effort as the model names it (its own default for one it doesn't have).
@@ -238,6 +239,8 @@ export function Composer({
   if (setup && stamp !== taken) {
     setTaken(stamp)
     if (theirs) setModel(theirs)
+    // One its agent doesn't list now stays the chat's own (chat/ownModel.ts).
+    else if (chosenModel === null) setModel(ownModelKey(setup.agent, setup.model))
     setEffort(setup.effort)
     if (setup.mode !== permission) {
       setPermission(setup.mode)
@@ -255,7 +258,7 @@ export function Composer({
   const branched = chat ? !!chat.branch : !none
   // What sending needs: an agent that runs the model, and a real folder to work in or none
   // at all (in a plain browser the stand-in agent needs neither).
-  const agent = runs(model)
+  const agent = chat ? ownRuns(model) : runs(model)
   const folder = chat ? chat.cwd : here.opened || none || !host.available ? here.id : null
   const working = chat?.state === 'running' || chat?.state === 'waiting'
   const [dropping, setDropping] = useState(false)
