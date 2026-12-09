@@ -1,5 +1,5 @@
 import { ProviderIdSchema, SubagentSchema } from '@harness/contracts'
-import type { Item, ProviderId, Subagent } from '@harness/contracts'
+import type { AccountId, Item, ProviderId, Subagent } from '@harness/contracts'
 import { sliceCodeUnits } from './slice-code-units.js'
 import type { DatabaseSync, StatementSync } from './sqlite.js'
 
@@ -40,6 +40,11 @@ export type StoredSubagentRun = {
   /** The sub-agent's own chat, once it started. */
   threadId?: string
   provider: ProviderId
+  /**
+   * The account it runs as, when the broker placed it. Kept in the snapshot (which
+   * leaves out the default account), so a stored run reads it back from there.
+   */
+  accountId?: AccountId
   agent?: string
   model?: string
   name?: string
@@ -59,6 +64,10 @@ export type StoredSubagentRun = {
 type SessionReportDetails = {
   error?: string
   changedPaths?: string[]
+  /** The name of the account it ran as, when its provider has several. */
+  account?: string
+  /** Why it started again on another account. */
+  moved?: string
   /** A stopped start acquired its child id after the final row was published. */
   threadId?: string
 }
@@ -336,6 +345,7 @@ function toRun(row: RunRow): StoredSubagentRun | undefined {
     turnId: row.turn_id,
     ...(row.thread_id === null ? {} : { threadId: row.thread_id }),
     provider: provider.data,
+    ...(snapshot.accountId === undefined ? {} : { accountId: snapshot.accountId }),
     ...(row.agent === null ? {} : { agent: row.agent }),
     ...(row.model === null ? {} : { model: row.model }),
     ...(row.name === null ? {} : { name: row.name }),

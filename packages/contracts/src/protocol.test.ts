@@ -1758,6 +1758,17 @@ describe('backward history page contract', () => {
       params.parse({ threadId: 'fixture', page: { before: 'opaque-cursor', turnLimit: 50 } }),
     ).toMatchObject({ page: { before: 'opaque-cursor', turnLimit: 50 } })
   })
+  it('asks to read without marking the chat read only when the client says so', () => {
+    expect(params.parse({ threadId: 'fixture' })).not.toHaveProperty('peek')
+    expect(params.parse({ threadId: 'fixture', peek: true })).toEqual({
+      threadId: 'fixture',
+      peek: true,
+    })
+    expect(
+      params.parse({ threadId: 'fixture', peek: true, page: { turnLimit: 20 } }),
+    ).toMatchObject({ peek: true, page: { turnLimit: 20 } })
+    expect(params.safeParse({ threadId: 'fixture', peek: 'yes' }).success).toBe(false)
+  })
   it.each([
     { page: { turnLimit: 0 } },
     { page: { turnLimit: 101 } },
@@ -2271,12 +2282,31 @@ describe('subagent contracts', () => {
       ).toBe(attention)
   })
 
+  it('carries the account a TasteCode sub-agent runs as, and still reads snapshots without it', () => {
+    const onAccount = { ...subagent, threadId: 'claude-child-1', provider: 'claude-code' }
+    expect(
+      ItemSchema.parse({ ...call, subagent: { ...onAccount, accountId: 'work-2' } }).subagent,
+    ).toEqual({ ...onAccount, accountId: 'work-2' })
+    expect(ItemSchema.parse({ ...call, subagent: onAccount }).subagent).not.toHaveProperty(
+      'accountId',
+    )
+    expect(
+      methods['thread.subagents'].result.parse({
+        subagents: [
+          { itemId: 'subagent-1', createdAt: 1, subagent: { id: 'a1', state: 'running' } },
+        ],
+      }).subagents[0]!.subagent,
+    ).not.toHaveProperty('accountId')
+  })
+
   it.each([
     ['empty thread id', { threadId: '' }],
     ['unknown provider', { provider: 'gemini-web' }],
     ['empty model', { model: '' }],
     ['empty agent', { agent: '' }],
     ['unknown attention', { attention: 'review' }],
+    ['empty account', { accountId: '' }],
+    ['account id that is not one', { accountId: 'Work Account' }],
   ])('rejects a TasteCode sub-agent with %s', (_name, change) => {
     expect(ItemSchema.safeParse({ ...call, subagent: { ...subagent, ...change } }).success).toBe(
       false,
@@ -2733,6 +2763,24 @@ describe('subagents.settings', () => {
     expect(update.params.parse({ otherProviders: false })).toEqual({ otherProviders: false })
     expect(update.params.safeParse({}).success).toBe(false)
     expect(update.params.safeParse({ otherProviders: 'yes' }).success).toBe(false)
+  })
+
+  it('leaves the account choice absent, which counts as spread, until the user sets it', () => {
+    const settings = methods['subagents.settings'].result
+    expect(settings.parse({ otherProviders: false })).not.toHaveProperty('accounts')
+    for (const accounts of ['same', 'spread'] as const)
+      expect(settings.parse({ accounts })).toEqual({ accounts })
+    expect(settings.safeParse({ accounts: 'any' }).success).toBe(false)
+
+    const update = methods['subagents.updateSettings']
+    // An older client changes only other providers and leaves the account choice alone.
+    expect(update.params.parse({ otherProviders: true })).not.toHaveProperty('accounts')
+    expect(update.params.parse({ otherProviders: true, accounts: 'same' })).toEqual({
+      otherProviders: true,
+      accounts: 'same',
+    })
+    expect(update.params.safeParse({ accounts: 'same' }).success).toBe(false)
+    expect(update.params.safeParse({ otherProviders: true, accounts: 'other' }).success).toBe(false)
   })
 })
 
