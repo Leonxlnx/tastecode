@@ -289,6 +289,12 @@ said so (it is one more edited file).
   `flex-shrink: 100` so it gives way first. Why: in a narrow chat column the whole title ran
   under the row's "Failed" note.
 
+- `panel/QuickOpen.tsx` (bug 32, Go to file; not counted above): `subsequence` takes a
+  word's start further on only when the rest of the query still follows it (`fits`); `score`
+  is exported for its test (`panel/QuickOpen.test.ts`, ours). Why: "note" found nothing for
+  notes.txt and "readme" nothing for README.md, because the jump to "txt" / ".md" left no room
+  for the last letters.
+
 ### `apps/ui/src`: gaps closed after the upgrade check of 2026-12-09
 
 Files already counted above; each entry names what a 0.5.1 user lost.
