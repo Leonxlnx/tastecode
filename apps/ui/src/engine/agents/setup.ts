@@ -59,6 +59,32 @@ type ServerConnection = ResultOf<'connections.list'>['connections'][number]
 export const modelKey = (agent: string, model: string) =>
   `${agent}:${encodeURIComponent(model || 'automatic')}`
 
+const LONG_CONTEXT_SUFFIX = /\[1m\]$/
+const SNAPSHOT_DATE_SUFFIX = /-\d{8}$/
+
+/**
+ * A hidden model's key with the model named as the classic client's `visibilityId` names it:
+ * lower case, without a context (`[1m]`) or snapshot-date (`-20251001`) suffix. An agent can
+ * list one model by either name from one launch to the next (a live answer's alias row, the
+ * catalog's row when discovery is slow), so a model hidden under one name stays hidden under
+ * the other. Null for a key that names no model.
+ */
+function sameModelKey(key: string): string | null {
+  const at = key.lastIndexOf(':')
+  if (at <= 0) return null
+  let model: string
+  try {
+    model = decodeURIComponent(key.slice(at + 1))
+  } catch {
+    return null
+  }
+  const plain = model
+    .toLowerCase()
+    .replace(LONG_CONTEXT_SUFFIX, '')
+    .replace(SNAPSHOT_DATE_SUFFIX, '')
+  return modelKey(key.slice(0, at), plain)
+}
+
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /** A provider the server runs on its own (the roster names it by its id). */
@@ -151,6 +177,9 @@ export function createSetupService(deps: {
   let updates: readonly ProviderUpdate[] = []
   let helpers: boolean | undefined
   let hidden = new Set<string>()
+  /** The hidden keys by `sameModelKey`, so a model listed under another of its names is
+      marked too. */
+  let hiddenSame = new Set<string>()
   /** null: the server keeps no API connections. */
   let connections: readonly ServerConnection[] | null = null
   let found: readonly DetectedAccountHome[] = []
@@ -285,6 +314,7 @@ export function createSetupService(deps: {
     const next = new Set(keys)
     if (next.size === hidden.size && [...next].every((key) => hidden.has(key))) return
     hidden = next
+    hiddenSame = new Set([...next].flatMap((key) => sameModelKey(key) ?? []))
     if (tell && lastState) tell({ ...lastState, agents: dress(lastState.agents) })
   }
 
@@ -386,8 +416,14 @@ export function createSetupService(deps: {
   async function hide(keys: readonly string[], on: boolean) {
     const next = new Set(hidden)
     for (const key of keys) {
-      if (on) next.add(key)
-      else next.delete(key)
+      if (on) {
+        next.add(key)
+        continue
+      }
+      // Shown again under every name it was hidden by.
+      const same = sameModelKey(key)
+      for (const one of next)
+        if (one === key || (same && sameModelKey(one) === same)) next.delete(one)
     }
     const before = [...hidden]
     setHidden([...next])
@@ -513,7 +549,9 @@ export function createSetupService(deps: {
             name: tier.name,
             ...(tier.description ? { description: tier.description } : {}),
           }))
-          const off = hidden.has(modelKey(agent.id, model.id))
+          const key = modelKey(agent.id, model.id)
+          const same = sameModelKey(key)
+          const off = hidden.has(key) || (same !== null && hiddenSame.has(same))
           return {
             ...model,
             ...(off ? { hidden: true } : {}),

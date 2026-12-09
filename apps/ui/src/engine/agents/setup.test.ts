@@ -20,6 +20,8 @@ type Extra = {
   connections: boolean
   updates: { provider: string; updateAvailable: boolean; canUpdate: boolean }[]
   exits: number
+  /** Claude Code's model ids, in place of the test server's. */
+  claude?: string[]
 }
 
 /** B's test server, with what setting the agents up asks of it. */
@@ -42,6 +44,7 @@ function start(change: Partial<Extra> = {}) {
     ...change,
   }
   base.state.roster = extra.roster
+  if (extra.claude) base.state.models['claude-code'] = extra.claude.map((id) => model(id))
   let terminals = 0
   const transport: TestTransport = new TestTransport((method: MethodName, params: unknown) => {
     const p = params as Record<string, unknown>
@@ -302,6 +305,41 @@ describe('agents setup', () => {
     setup.handle({ type: 'agents.hide', keys: ['codex:gpt-b'], hidden: false })
     await settle()
     expect(agent('codex')!.models?.map((one) => one.hidden ?? false)).toEqual([true, false])
+  })
+
+  it('marks a model hidden under another of its names, and shows it again under all of them', async () => {
+    // 0.5.1 saved what its picker hid under the names a live answer used; a later launch can
+    // list the same models by the catalog's names, and the other way round.
+    const { setup, agents, agent, extra } = start({
+      claude: ['claude-opus', 'claude-fable-5-1[1m]', 'claude-haiku-4-5', 'claude-sonnet-5'],
+      hidden: [
+        'claude-code:claude-fable-5-1',
+        'claude-code:claude-haiku-4-5-20251001',
+        'claude-code@work-1:claude-sonnet-5',
+      ],
+    })
+    agents.handle({ type: 'agents.watch' })
+    await settle()
+    const listed = (ids: string[]) =>
+      agent('claude-code')!
+        .models?.filter((one) => ids.includes(one.id))
+        .map((one) => [one.id, one.hidden ?? false])
+    expect(
+      listed(['claude-fable-5-1[1m]', 'claude-haiku-4-5', 'claude-sonnet-5', 'claude-opus']),
+    ).toEqual([
+      ['claude-opus', false],
+      ['claude-fable-5-1[1m]', true],
+      ['claude-haiku-4-5', true],
+      // Another account's key is not the agent's own.
+      ['claude-sonnet-5', false],
+    ])
+    setup.handle({ type: 'agents.hide', keys: ['claude-code:claude-haiku-4-5'], hidden: false })
+    await settle()
+    expect(listed(['claude-haiku-4-5'])).toEqual([['claude-haiku-4-5', false]])
+    expect(extra.hidden).toEqual([
+      'claude-code:claude-fable-5-1',
+      'claude-code@work-1:claude-sonnet-5',
+    ])
   })
 
   it('makes an API connection with its key, and says why a key was refused', async () => {
