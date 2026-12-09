@@ -11,6 +11,8 @@ export type {
   ApprovalMode,
   ApprovalRequest,
   ApprovalReview,
+  BrowserCommand,
+  BrowserResult,
   Capabilities,
   ChannelName,
   DataOf,
@@ -35,6 +37,9 @@ export type {
   UserInputRequest,
 } from '@harness/contracts'
 export type { ConnectionState, MissingServer, Transport } from '../lib/transport.js'
+// The address bar's rule (https anywhere, plain http on this machine only), which the desktop
+// shell enforces too (apps/desktop/src/embedded-browser.ts).
+export { browserAddress } from '../lib/browser-url.js'
 export { parseToolCall, toolArgumentSnippet } from '../lib/tool-call-text.js'
 
 /** The server may have taken a request whose answer was lost (the transport's

@@ -134,7 +134,13 @@ export function createChatService(deps: {
   roster: RosterStore
   emit: Emit
   kept: Kept
-}): { handle(message: ChatClientMessage): void } {
+}): {
+  handle(message: ChatClientMessage): void
+  /** The server's id for a chat the window names, once the server has it. */
+  threadOf(ui: string): string | undefined
+  /** Told when a chat the window started gets the server's id. */
+  onThread(listener: (ui: string, thread: string) => void): () => void
+} {
   const { connection, projects, roster, emit } = deps
   const local = createLocal(deps.kept)
   const request = connection.request
@@ -145,6 +151,8 @@ export function createChatService(deps: {
   const lives = new Map<string, Live>()
   /** Chats the window made that the server's list doesn't have yet, by the window's id. */
   const fresh = new Map<string, { summary: ChatSummary; thread?: string }>()
+  /** Who is told when a chat the window started gets the server's id. */
+  const started = new Set<(ui: string, thread: string) => void>()
   /** Chats asked for before the list was known. */
   const wanted = new Set<string>()
   let watching = false
@@ -650,6 +658,7 @@ export function createChatService(deps: {
     chat.thread = threadId
     threads.set(threadId, chat)
     local.alias(chat.ui, threadId)
+    for (const listener of started) listener(chat.ui, threadId)
     const row = fresh.get(chat.ui)
     if (row) {
       row.thread = threadId
@@ -1113,7 +1122,14 @@ export function createChatService(deps: {
     }
   }
 
-  return { handle }
+  return {
+    handle,
+    threadOf,
+    onThread(listener) {
+      started.add(listener)
+      return () => void started.delete(listener)
+    },
+  }
 }
 
 /**

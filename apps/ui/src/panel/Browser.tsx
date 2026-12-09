@@ -10,8 +10,9 @@
  * serves one, so a local app is one press away.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { register, type ConsoleLine, type Loaded, type Webview } from '../browse'
 import { host, listPorts } from '../host'
-import { ArrowIcon, BrowserIcon, RefreshIcon, StopIcon } from '../icons'
+import { ArrowIcon, BrowserIcon, RefreshIcon, RunningIcon, StopIcon } from '../icons'
 import { CloseIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
 import { Empty, Tool } from './parts'
@@ -20,17 +21,8 @@ import { Empty, Tool } from './parts'
 const PORTS_MS = 3000
 /** The progress line's finish: filling to the end, then fading. */
 const DONE_MS = 420
-
-/** The part of Electron's <webview> used here. */
-type Webview = HTMLElement & {
-  loadURL(url: string): Promise<void>
-  goBack(): void
-  goForward(): void
-  reload(): void
-  stop(): void
-  canGoBack(): boolean
-  canGoForward(): boolean
-}
+const DRIVEN_MS = 1400
+const LINES_KEPT = 200
 
 type NavEvent = Event & { url: string; isMainFrame?: boolean }
 type FailEvent = Event & {
@@ -38,6 +30,24 @@ type FailEvent = Event & {
   errorDescription: string
   validatedURL: string
   isMainFrame: boolean
+}
+type ConsoleEvent = Event & {
+  level: number | string
+  message: string
+  line?: number
+  sourceId?: string
+}
+
+const LEVELS: ConsoleLine['level'][] = ['debug', 'info', 'warning', 'error']
+
+function levelOf(level: number | string): ConsoleLine['level'] {
+  if (typeof level === 'number') return LEVELS[level] ?? 'info'
+  return LEVELS.includes(level as ConsoleLine['level']) ? (level as ConsoleLine['level']) : 'info'
+}
+
+function sourceOf(e: ConsoleEvent) {
+  const file = (e.sourceId ?? '').split(/[?#]/)[0]?.split('/').pop() ?? ''
+  return file ? `${file}${e.line ? `:${e.line}` : ''}` : ''
 }
 
 /** What was typed, as a URL: a port or localhost over http, a domain over https, else a search. */
@@ -56,7 +66,7 @@ function toUrl(text: string) {
 /** A URL as the field shows it at rest: no scheme, no trailing slash. */
 const shown = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
 
-export function BrowserPane({ active }: PaneProps) {
+export function BrowserPane({ active, owner, tab }: PaneProps) {
   // The page first asked for (it mounts the view; later ones load into it), and where it is.
   const [first, setFirst] = useState<string | null>(null)
   const [url, setUrl] = useState('')
@@ -76,6 +86,10 @@ export function BrowserPane({ active }: PaneProps) {
   const ready = useRef(false)
   const field = useRef<HTMLInputElement>(null)
   const real = host.available
+  const waiters = useRef<((loaded: Loaded) => void)[]>([])
+  const lines = useRef<ConsoleLine[]>([])
+  const [driven, setDriven] = useState(false)
+  const drivenTimer = useRef(0)
 
   const go = (target: string) => {
     // A new address mid-load starts the progress line again.
@@ -88,6 +102,48 @@ export function BrowserPane({ active }: PaneProps) {
       void view.current.loadURL(target).catch(() => {})
     else if (frame.current) frame.current.src = target
   }
+  const goNow = useRef(go)
+  useLayoutEffect(() => {
+    goNow.current = go
+  })
+
+  const landed = (loaded: Loaded) => {
+    const waiting = waiters.current
+    waiters.current = []
+    for (const done of waiting) done(loaded)
+  }
+
+  useEffect(() => {
+    if (!owner || !tab || !real) return
+    const loadedNow = (): Loaded => {
+      const el = view.current
+      return el && ready.current
+        ? { url: el.getURL(), title: el.getTitle() }
+        : { url: '', title: '' }
+    }
+    const next = () =>
+      new Promise<Loaded>((resolve) => {
+        waiters.current.push(resolve)
+      })
+    return register(`${owner} ${tab}`, {
+      go: (target) => {
+        const loaded = next()
+        goNow.current(target)
+        return loaded
+      },
+      settle: () => {
+        const el = view.current
+        return el && ready.current && !el.isLoading() ? Promise.resolve(loadedNow()) : next()
+      },
+      view: () => (ready.current ? view.current : null),
+      lines: () => lines.current,
+      driving: (on) => {
+        clearTimeout(drivenTimer.current)
+        if (on) setDriven(true)
+        else drivenTimer.current = window.setTimeout(() => setDriven(false), DRIVEN_MS)
+      },
+    })
+  }, [owner, tab, real])
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -122,10 +178,12 @@ export function BrowserPane({ active }: PaneProps) {
     const onStop = () => {
       setLoading(false)
       sync()
+      landed({ url: el.getURL(), title: el.getTitle() })
     }
     const onNavigate = (e: Event) => {
       const { url: to, isMainFrame } = e as NavEvent
       if (isMainFrame === false) return
+      if (e.type === 'did-navigate') lines.current = []
       setUrl(to)
       setAddress(shown(to))
       sync()
@@ -135,6 +193,20 @@ export function BrowserPane({ active }: PaneProps) {
       // -3 is a load given up for another (a new address typed mid-load).
       if (!fail.isMainFrame || fail.errorCode === -3) return
       setFailed({ url: fail.validatedURL, reason: fail.errorDescription })
+      landed({ url: fail.validatedURL, title: '', error: fail.errorDescription })
+    }
+    const onConsole = (e: Event) => {
+      const said = e as ConsoleEvent
+      if (String(said.message).includes('Electron Security Warning')) return
+      lines.current = [
+        ...lines.current.slice(-(LINES_KEPT - 1)),
+        {
+          level: levelOf(said.level),
+          text: String(said.message).slice(0, 2000),
+          at: sourceOf(said),
+          time: Date.now(),
+        },
+      ]
     }
     const events: [string, (e: Event) => void][] = [
       ['dom-ready', onReady],
@@ -143,6 +215,7 @@ export function BrowserPane({ active }: PaneProps) {
       ['did-navigate', onNavigate],
       ['did-navigate-in-page', onNavigate],
       ['did-fail-load', onFail],
+      ['console-message', onConsole],
     ]
     for (const [name, handler] of events) el.addEventListener(name, handler)
     return () => {
@@ -262,7 +335,7 @@ export function BrowserPane({ active }: PaneProps) {
           </Tool>
         </span>
       </header>
-      <div className="yl-pane__body yl-browser">
+      <div className="yl-pane__body yl-browser" data-driven={driven || undefined}>
         {first &&
           (real ? (
             <webview
@@ -292,6 +365,10 @@ export function BrowserPane({ active }: PaneProps) {
           </div>
         )}
         {!first && <StartPage ports={ports} onOpen={go} />}
+        <div className="yl-browser__agent" aria-live="polite" inert>
+          <RunningIcon kind="chase" />
+          Your agent is using this page
+        </div>
       </div>
     </>
   )

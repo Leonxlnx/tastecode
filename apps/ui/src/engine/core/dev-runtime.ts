@@ -9,3 +9,6 @@ import '../lib/zod-jitless.js'
 export { Transport as WebSocketTransport } from '../lib/transport.js'
 export { serverBaseUrl } from '../lib/server-url.js'
 export { isDesktop, ownServerListening, ownServerToken } from '../lib/server-bridge.js'
+// The chats whose agent may use this window's browser, kept where the transport reads them when
+// it announces what this window can do (`client.capabilities`, again on every reconnect).
+export { answerBrowserCommands, showBrowserThread } from '../lib/browser-capability.js'

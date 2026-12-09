@@ -90,6 +90,7 @@ import {
 } from '../PageTabs'
 import { moved } from '../tabs'
 import { ZoomPill } from '../ZoomPill'
+import { setBrowseShell, showChats } from '../browse'
 import { ProfileMenu } from '../ProfileMenu'
 import { watchChats } from '../signals'
 import { UpdateButton } from '../UpdateButton'
@@ -210,6 +211,10 @@ export function NewDesign() {
   // (`chat:<id>`) or `settings`. `active` is the page on the tab that's up.
   const [pages, setPages] = useState(loadPages)
   useEffect(() => savePages(pages), [pages])
+  const pagesNow = useRef(pages)
+  useLayoutEffect(() => {
+    pagesNow.current = pages
+  })
   // A chat that's gone (deleted here, or in another window) takes its tabs with it. A plain
   // browser's examples aren't the store's chats, so nothing is closed for it there.
   const chats = useChats()
@@ -658,6 +663,35 @@ export function NewDesign() {
     if (panel.open && panel.pane && toolOfTab(panel.pane) === tool) setPanelOpen(false)
     else openTool(tool)
   }
+
+  const browserFor = (chat: string | null, show: boolean) => {
+    const all = pagesNow.current
+    const tab =
+      (chat ? all.tabs.find((one) => one.page === `chat:${chat}`) : undefined) ??
+      all.tabs.find((one) => one.id === all.on)
+    if (!tab) return null
+    const state = tab.panel ?? SHUT
+    const browser =
+      state.tabs.find((one) => toolOfTab(one) === 'browser') ??
+      tabForTool(state.tabs, 'browser', false)
+    const tabs = state.tabs.includes(browser) ? state.tabs : [...state.tabs, browser]
+    if (tab.id !== all.on)
+      setPages((was) =>
+        withPanel(was, tab.id, show ? { open: true, tabs, pane: browser } : { tabs }),
+      )
+    else if (show && !(state.open && state.pane === browser)) {
+      if (state.open) keepPanel({ tabs, pane: browser })
+      else setPanelOpen(true, { tabs, pane: browser })
+    } else if (tabs !== state.tabs) keepPanel({ tabs })
+    return `${tab.id} ${browser}`
+  }
+  const browseNow = useRef(browserFor)
+  useLayoutEffect(() => {
+    browseNow.current = browserFor
+  })
+  useEffect(() => setBrowseShell({ browserFor: (chat, show) => browseNow.current(chat, show) }), [])
+  // The chats open in a tab, each with a Browser of its own their agents may drive.
+  useEffect(() => showChats(pages.tabs.flatMap((one) => chatOf(one.page) ?? [])), [pages.tabs])
 
   /**
    * Dragging the gap between the cards resizes the panel: its width follows the pointer
