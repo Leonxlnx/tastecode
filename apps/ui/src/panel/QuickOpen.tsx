@@ -164,11 +164,13 @@ export function QuickOpen({
   // Recently opened files that are still there, else the shallowest files.
   const known = new Set(files ?? [])
   const recentHere = files ? recent.filter((one) => known.has(one)) : recent
-  const browse = recentHere.length
-    ? recentHere
-    : (files ?? [])
-        .toSorted((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b))
-        .slice(0, SHOWN)
+  const browse = q
+    ? []
+    : recentHere.length
+      ? recentHere
+      : (files ?? [])
+          .toSorted((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b))
+          .slice(0, SHOWN)
   const results: Found[] = q
     ? (files ?? [])
         .map((path) => score(path, q))

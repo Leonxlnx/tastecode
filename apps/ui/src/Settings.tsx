@@ -1326,7 +1326,7 @@ export function Settings({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return
       // A menu or a field of its own takes Escape first.
-      if (document.querySelector('.yl-dd')) return
+      if (document.querySelector('.yl-dd:not([data-warm])')) return
       if ((e.target as HTMLElement | null)?.closest?.('input')) {
         ;(e.target as HTMLElement).blur()
         return

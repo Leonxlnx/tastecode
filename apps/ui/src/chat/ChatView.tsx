@@ -349,7 +349,7 @@ export function ChatView({
       onKeyDown={(e) => {
         // Escape stops the agent, unless something open (a menu, a field) took it.
         if (e.key !== 'Escape' || e.defaultPrevented || !working) return
-        if (document.querySelector('.yl-dd, .nd-menu')) return
+        if (document.querySelector('.yl-dd:not([data-warm]), .nd-menu')) return
         e.preventDefault()
         stopChat(id)
       }}

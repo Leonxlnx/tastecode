@@ -366,6 +366,7 @@ const ENTER_STEP = 28
 const ENTER_MS = 420
 const ENTER_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)'
 const LEAVE_MS = 140
+const SHUT_MS = 300
 /** `shown`: open, or still sliding shut (the tools stay drawn until it's gone). */
 export function RightPanel({
   ref,
@@ -469,13 +470,19 @@ export function RightPanel({
         ),
       ]
     } else {
-      entrance.current = all.map((el) =>
+      const leaving = all.map((el) =>
         el.animate([{ opacity: 1 }, { opacity: 0, translate: '0 4px' }], {
           duration: LEAVE_MS,
           easing: 'ease-in',
           fill: 'forwards',
         }),
       )
+      entrance.current = leaving
+      window.setTimeout(() => {
+        if (entrance.current !== leaving) return
+        for (const one of leaving) one.cancel()
+        entrance.current = []
+      }, SHUT_MS + 60)
     }
   }, [open])
 

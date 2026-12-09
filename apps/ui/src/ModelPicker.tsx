@@ -401,9 +401,9 @@ export function ModelPicker({
     const left = Math.round(
       Math.min(Math.max(at.left + ANCHOR_TEXT_IN - LABEL_IN, EDGE), innerWidth - WIDTH - EDGE),
     )
-    const height = box.offsetHeight
+    const height = box.getBoundingClientRect().height
     // Everything but the list: the search, the tray.
-    const frame = height - list.offsetHeight
+    const frame = height - list.getBoundingClientRect().height
     const below = Math.round(at.bottom + GAP)
     const roomBelow = innerHeight - EDGE - below
     const roomAbove = at.top - GAP - EDGE
@@ -610,7 +610,10 @@ export function ModelPicker({
     // it's going, not where it is this frame, or the card would settle short of it.
     const sliding = getComputedStyle(row).translate.split(' ')[1]
     const rests = row.getBoundingClientRect().top - (sliding ? parseFloat(sliding) : 0)
-    const top = Math.min(Math.max(rests - 12, EDGE), innerHeight - EDGE - box.offsetHeight)
+    const top = Math.min(
+      Math.max(rests - 12, EDGE),
+      innerHeight - EDGE - box.getBoundingClientRect().height,
+    )
     box.style.left = `${Math.round(left)}px`
     box.dataset['side'] = right ? 'right' : 'left'
     const y = `translateY(${Math.round(top)}px)`

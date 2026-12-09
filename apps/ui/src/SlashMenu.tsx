@@ -143,7 +143,8 @@ export function SlashMenu({
     const aboutRest =
       was && was.name === litName ? was.about : glideHeight(about, was?.about ?? 0, ALONG)
     // The card's height as it will rest, whatever its white card is drawn at just now.
-    const height = el.offsetHeight - about.getBoundingClientRect().height + aboutRest
+    const height =
+      el.getBoundingClientRect().height - about.getBoundingClientRect().height + aboutRest
     // Level with its row, but never hanging below the sheet (with a row or two left, the
     // card is the taller one and stood over the chat box's edge).
     const level = Math.min(row.getBoundingClientRect().top - 4, box.bottom - height)
