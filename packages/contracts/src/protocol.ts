@@ -2152,6 +2152,11 @@ export const methods = {
       .object({
         threadId: z.string(),
         afterSeq: z.number().optional(),
+        /**
+         * Read without marking the chat read, as a prefetch before the user opens
+         * it does. A server that does not know it marks the chat read as before.
+         */
+        peek: z.boolean().optional(),
         /** Opt in to complete-turn pages. Omit before for the newest page. */
         page: z
           .object({

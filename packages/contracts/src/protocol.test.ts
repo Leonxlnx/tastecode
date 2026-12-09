@@ -1758,6 +1758,17 @@ describe('backward history page contract', () => {
       params.parse({ threadId: 'fixture', page: { before: 'opaque-cursor', turnLimit: 50 } }),
     ).toMatchObject({ page: { before: 'opaque-cursor', turnLimit: 50 } })
   })
+  it('asks to read without marking the chat read only when the client says so', () => {
+    expect(params.parse({ threadId: 'fixture' })).not.toHaveProperty('peek')
+    expect(params.parse({ threadId: 'fixture', peek: true })).toEqual({
+      threadId: 'fixture',
+      peek: true,
+    })
+    expect(
+      params.parse({ threadId: 'fixture', peek: true, page: { turnLimit: 20 } }),
+    ).toMatchObject({ peek: true, page: { turnLimit: 20 } })
+    expect(params.safeParse({ threadId: 'fixture', peek: 'yes' }).success).toBe(false)
+  })
   it.each([
     { page: { turnLimit: 0 } },
     { page: { turnLimit: 101 } },
