@@ -72,21 +72,29 @@ import { GitHubSignIn } from './GitHubSignIn'
 import { host, revealEntry } from './host'
 import {
   AgentsIcon,
+  BrowserIcon,
   FailedIcon,
   GitHubIcon,
+  GlobeIcon,
   InfoIcon,
   KeyboardIcon,
+  KeyIcon,
+  LaptopIcon,
   PlugIcon,
   PlusIcon,
   RefreshIcon,
   RunningIcon,
   SettingsIcon,
   SlashIcon,
+  TerminalIcon,
   ToolIcon,
 } from './icons'
 import { projectOf, useWorkspace } from './workspace'
 import { panelTools } from './RightPanel'
-import { ChevronIcon } from './pages/NavIcons'
+import { ChoiceMenu, type Choice } from './ChoiceMenu'
+import { ChevronIcon, FolderIcon } from './pages/NavIcons'
+import { SwapText } from './pages/SwapText'
+import { askBrowsers, setBrowser, setOpenIn, useLinks, type OpenIn } from './links'
 import { joinPath, shortPath } from './paths'
 import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
@@ -342,9 +350,28 @@ const NOTIFY: { id: NotifyLevel; label: string; detail: string }[] = [
   { id: 'off', label: 'Off', detail: 'No notifications' },
 ]
 
+const OPEN_IN: { id: OpenIn; label: string; detail: string }[] = [
+  { id: 'tab', label: 'In a browser tab', detail: 'Beside the chat, in the right panel' },
+  { id: 'app', label: 'In your browser', detail: 'The browser you pick below' },
+]
+
 function General() {
   const [level, setLevel] = useState(notifyLevel)
   const [tested, setTested] = useState<'sent' | 'blocked' | null>(null)
+  const links = useLinks()
+  useEffect(() => askBrowsers(), [])
+  const fallback = links.browsers?.find((one) => one.default)
+  const browserChoices = [
+    {
+      id: '',
+      label: 'Your default browser',
+      detail: fallback ? fallback.name : 'Whichever the system opens',
+      icon: <BrowserIcon size={16} />,
+    },
+    ...(links.browsers ?? [])
+      .filter((one) => !one.default)
+      .map((one) => ({ id: one.id, label: one.name, icon: <BrowserIcon size={16} /> })),
+  ]
   return (
     <>
       <Heading title="Notifications" />
@@ -396,6 +423,49 @@ function General() {
           Nothing came? Allow {PRODUCT_NAME}’s notifications in System Settings, Notifications.
         </p>
       )}
+
+      <Heading title="Links" />
+      <p className="yl-set__hint">
+        Where a link in a chat opens when you click it. Right-click one for the other place.
+      </p>
+      <div className="yl-set__sheet">
+        <div className="yl-set__card" role="radiogroup" aria-label="Open links">
+          {OPEN_IN.map((one) => (
+            <button
+              key={one.id}
+              className="yl-set__toggle"
+              role="radio"
+              aria-checked={links.openIn === one.id}
+              onClick={() => setOpenIn(one.id)}
+            >
+              <span className="yl-set__words">
+                <span className="yl-set__label">{one.label}</span>
+                <span className="yl-set__about">{one.detail}</span>
+              </span>
+              <span
+                className="yl-radio"
+                data-on={links.openIn === one.id || undefined}
+                aria-hidden
+              />
+            </button>
+          ))}
+        </div>
+        <div className="yl-set__pick">
+          <span className="yl-set__icon">
+            <BrowserIcon size={16} />
+          </span>
+          Browser
+          <span className="yl-set__pick-end">
+            <MenuChip
+              label="Browser"
+              value={browserChoices.some((one) => one.id === links.browser) ? links.browser : ''}
+              choices={browserChoices}
+              width={264}
+              onPick={setBrowser}
+            />
+          </span>
+        </div>
+      </div>
     </>
   )
 }
@@ -436,91 +506,134 @@ function Agents() {
   )
 }
 
-/* ---------- Pieces shared by Connections and Skills ---------- */
-
-/** A segmented choice: a grey well, the one picked on a white pill that glides there. */
-function Segments<T extends string>({
-  value,
-  options,
-  onChange,
+function MenuChip<T extends string>({
   label,
+  value,
+  choices,
+  width,
+  disabled,
+  onPick,
 }: {
-  value: T
-  options: { id: T; label: string }[]
-  onChange: (value: T) => void
   label: string
+  value: T
+  choices: (Choice & { id: T })[]
+  width: number
+  disabled?: boolean
+  onPick: (id: T) => void
 }) {
-  const row = useRef<HTMLDivElement>(null)
-  const pill = useRef<HTMLSpanElement>(null)
-  const placed = useRef(false)
-  useLayoutEffect(() => {
-    const on = row.current?.querySelector<HTMLElement>(`[data-id='${value}']`)
-    if (!on || !pill.current) return
-    pill.current.style.translate = `${on.offsetLeft}px 0`
-    pill.current.style.width = `${on.getBoundingClientRect().width}px`
-    if (!placed.current) {
-      placed.current = true
-      pill.current.dataset['instant'] = ''
-      void pill.current.offsetWidth
-      delete pill.current.dataset['instant']
-    }
-  })
+  const chip = useRef<HTMLButtonElement>(null)
+  const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
+  const [changed, setChanged] = useState(false)
+  const on = choices.find((one) => one.id === value) ?? choices[0]!
   return (
-    <div className="yl-seg yl-seg--small" ref={row} role="radiogroup" aria-label={label}>
-      <span className="yl-seg__pill" ref={pill} aria-hidden />
-      {options.map((one) => (
-        <button
-          key={one.id}
-          type="button"
-          className="yl-seg__tab"
-          data-id={one.id}
-          role="radio"
-          aria-checked={value === one.id}
-          onClick={() => onChange(one.id)}
-        >
-          {one.label}
-        </button>
-      ))}
+    <>
+      <button
+        ref={chip}
+        type="button"
+        className="yl-chat__chip yl-set__chip"
+        aria-label={`${label}: ${on.label}`}
+        aria-haspopup="dialog"
+        aria-expanded={!!menu}
+        disabled={disabled}
+        onClick={(e) => setMenu((open) => (open ? null : { fromKeys: e.detail === 0 }))}
+      >
+        <span key={on.id} className="yl-chat__chip-icon" data-fresh={changed || undefined}>
+          {on.icon}
+        </span>
+        <SwapText text={on.label} />
+        <ChevronIcon size={12} className="yl-np__kind-chevron" />
+      </button>
+      <ChoiceMenu
+        open={!!menu}
+        fromKeys={menu?.fromKeys ?? false}
+        anchor={chip}
+        label={label}
+        width={width}
+        twoLine
+        choices={choices}
+        value={value}
+        onPick={(id) => {
+          if (id !== value) setChanged(true)
+          onPick(id as T)
+        }}
+        onClose={(returnFocus) => {
+          setMenu(null)
+          if (returnFocus) chip.current?.focus({ preventScroll: true })
+        }}
+      />
+    </>
+  )
+}
+
+function NewCard({
+  icon,
+  name,
+  namePlaceholder,
+  detail,
+  detailPlaceholder,
+  mono,
+  focus,
+  onName,
+  onDetail,
+}: {
+  icon: ReactNode
+  name: string
+  namePlaceholder: string
+  detail: string
+  detailPlaceholder: string
+  mono?: boolean
+  focus: boolean
+  onName: (value: string) => void
+  onDetail: (value: string) => void
+}) {
+  const field = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (!focus) return
+    const timer = setTimeout(() => field.current?.focus({ preventScroll: true }), 60)
+    return () => clearTimeout(timer)
+  }, [focus])
+  return (
+    <div className="yl-set__new">
+      <span className="yl-np__glyph yl-set__glyph" aria-hidden>
+        {icon}
+      </span>
+      <div className="yl-set__new-words">
+        <input
+          ref={field}
+          className="yl-np__title yl-set__new-name"
+          value={name}
+          placeholder={namePlaceholder}
+          aria-label="Name"
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(e) => onName(e.target.value)}
+        />
+        <input
+          className="yl-set__new-detail"
+          data-mono={mono || undefined}
+          value={detail}
+          placeholder={detailPlaceholder}
+          aria-label={detailPlaceholder}
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(e) => onDetail(e.target.value)}
+        />
+      </div>
     </div>
   )
 }
 
-/** A form's field: its label over it, on the soft grey. */
-function Field({
-  label,
-  value,
-  placeholder,
-  onChange,
-  mono,
-  focus,
-}: {
-  label: string
-  value: string
-  placeholder: string
-  onChange: (value: string) => void
-  mono?: boolean
-  focus?: boolean
-}) {
-  const input = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    if (!focus) return
-    const timer = setTimeout(() => input.current?.focus({ preventScroll: true }), 60)
-    return () => clearTimeout(timer)
-  }, [focus])
+function Note({ text }: { text: string }) {
+  const [shown, setShown] = useState(text)
+  if (text && text !== shown) setShown(text)
   return (
-    <label className="yl-np__field">
-      <span className="yl-np__label">{label}</span>
-      <input
-        ref={input}
-        className="yl-np__input"
-        data-mono={mono || undefined}
-        value={value}
-        placeholder={placeholder}
-        spellCheck={false}
-        autoComplete="off"
-        onChange={(e) => onChange(e.target.value)}
-      />
-    </label>
+    <div className="yl-acc" data-open={text ? '' : undefined}>
+      <div className="yl-acc__inner">
+        <p className="yl-np__error yl-set__new-note" role="alert">
+          {shown}
+        </p>
+      </div>
+    </div>
   )
 }
 
@@ -697,6 +810,8 @@ function Connections() {
   }, [cwd, run])
 
   const nameOk = /^[\w.-]{1,64}$/.test(form.name)
+  const nameNote =
+    form.name && !nameOk ? 'A name is letters, numbers, dots, dashes and underscores.' : ''
   const targetOk =
     form.transport === 'http' ? /^https?:\/\/\S+$/.test(form.target.trim()) : !!form.target.trim()
   const add = async () => {
@@ -765,67 +880,104 @@ function Connections() {
         <div className="yl-acc" data-open={adding || undefined} inert={!adding}>
           <div className="yl-acc__inner">
             <form
-              className="yl-set__form"
+              className="yl-set__new-form"
               onSubmit={(e) => {
                 e.preventDefault()
                 void add()
               }}
             >
-              <div className="yl-set__form-row">
-                <Field
-                  label="Name"
-                  value={form.name}
-                  placeholder="github"
-                  focus={adding}
-                  onChange={(value) => setForm({ ...form, name: value })}
-                />
-                <Segments
-                  label="Kind"
-                  value={form.transport}
-                  options={[
-                    { id: 'http', label: 'URL' },
-                    { id: 'stdio', label: 'Command' },
-                  ]}
-                  onChange={(transport) => setForm({ ...form, transport })}
-                />
-              </div>
-              <Field
-                label={form.transport === 'http' ? 'URL' : 'Command'}
-                value={form.target}
-                mono
-                placeholder={
+              <NewCard
+                icon={
+                  <span key={form.transport} className="yl-np__glyph-in" data-fresh="">
+                    {form.transport === 'http' ? <GlobeIcon /> : <TerminalIcon />}
+                  </span>
+                }
+                name={form.name}
+                namePlaceholder="Name, like github"
+                detail={form.target}
+                detailPlaceholder={
                   form.transport === 'http'
                     ? 'https://mcp.example.com/mcp'
                     : 'npx -y @modelcontextprotocol/server-filesystem ~/Documents'
                 }
-                onChange={(value) => setForm({ ...form, target: value })}
+                mono
+                focus={adding}
+                onName={(value) => {
+                  setForm({ ...form, name: value })
+                  setFormError('')
+                }}
+                onDetail={(value) => {
+                  setForm({ ...form, target: value })
+                  setFormError('')
+                }}
               />
-              <div className="yl-set__form-row yl-set__form-row--foot">
-                <Segments
-                  label="Where"
-                  value={form.scope}
-                  options={[
-                    { id: 'user', label: 'Every project' },
-                    ...(cwd
-                      ? [
-                          { id: 'project' as const, label: 'Shared here' },
-                          { id: 'local' as const, label: 'Just me here' },
-                        ]
-                      : []),
-                  ]}
-                  onChange={(scope) => setForm({ ...form, scope })}
-                />
+              <Note text={formError || nameNote} />
+              <div className="yl-np__foot yl-set__new-foot">
+                <div className="yl-set__chips">
+                  <MenuChip
+                    label="Kind"
+                    value={form.transport}
+                    width={256}
+                    disabled={busy}
+                    choices={[
+                      {
+                        id: 'http',
+                        label: 'URL',
+                        detail: 'A server reached over the web',
+                        icon: <GlobeIcon />,
+                      },
+                      {
+                        id: 'stdio',
+                        label: 'Command',
+                        detail: 'A program Claude Code starts',
+                        icon: <TerminalIcon />,
+                      },
+                    ]}
+                    onPick={(transport) => setForm({ ...form, transport })}
+                  />
+                  <MenuChip
+                    label="Where"
+                    value={form.scope}
+                    width={280}
+                    disabled={busy}
+                    choices={[
+                      {
+                        id: 'user',
+                        label: 'Every project',
+                        detail: 'Yours, wherever you work',
+                        icon: <LaptopIcon />,
+                      },
+                      ...(cwd
+                        ? [
+                            {
+                              id: 'project' as const,
+                              label: 'Shared here',
+                              detail: `In ${name}’s .mcp.json, for everyone`,
+                              icon: <FolderIcon />,
+                            },
+                            {
+                              id: 'local' as const,
+                              label: 'Just me here',
+                              detail: `Only you, only in ${name}`,
+                              icon: <KeyIcon />,
+                            },
+                          ]
+                        : []),
+                    ]}
+                    onPick={(scope) => setForm({ ...form, scope })}
+                  />
+                </div>
                 <button
-                  className="yl-set__btn yl-set__submit"
-                  data-ink=""
                   type="submit"
-                  disabled={!nameOk || !targetOk || busy}
+                  className="yl-np__go"
+                  data-ready={(nameOk && targetOk) || busy || undefined}
+                  aria-disabled={!nameOk || !targetOk}
+                  aria-busy={busy || undefined}
                 >
                   {busy && <RunningIcon kind="chase" />}
-                  Add
+                  <SwapText text={busy ? 'Adding…' : 'Add'} />
                 </button>
               </div>
-              {formError && <p className="yl-set__note yl-set__note--error">{formError}</p>}
             </form>
           </div>
         </div>
@@ -1002,46 +1154,62 @@ function Skills() {
         <div className="yl-acc" data-open={adding || undefined} inert={!adding}>
           <div className="yl-acc__inner">
             <form
-              className="yl-set__form"
+              className="yl-set__new-form"
               onSubmit={(e) => {
                 e.preventDefault()
                 void create()
               }}
             >
-              <Field
-                label="Name"
-                value={form.name}
-                placeholder="release-notes"
+              <NewCard
+                icon={<ToolIcon />}
+                name={form.name}
+                namePlaceholder="Name, like release-notes"
+                detail={form.description}
+                detailPlaceholder="What it does, and when to use it"
                 focus={adding}
-                onChange={(value) => setForm({ ...form, name: value })}
+                onName={(value) => setForm({ ...form, name: value })}
+                onDetail={(value) => setForm({ ...form, description: value })}
               />
-              <Field
-                label="What it does, and when to use it"
-                value={form.description}
-                placeholder="Writes release notes from the commits since the last tag"
-                onChange={(value) => setForm({ ...form, description: value })}
-              />
-              <div className="yl-set__form-row yl-set__form-row--foot">
-                <Segments
-                  label="Where"
-                  value={form.where}
-                  options={[
-                    { id: 'user', label: 'Yours' },
-                    ...(cwd ? [{ id: 'project' as const, label: `In ${name}` }] : []),
-                  ]}
-                  onChange={(where) => setForm({ ...form, where })}
-                />
+              <Note text={made?.error ?? ''} />
+              <div className="yl-np__foot yl-set__new-foot">
+                <div className="yl-set__chips">
+                  <MenuChip
+                    label="Where"
+                    value={form.where}
+                    width={264}
+                    disabled={busy}
+                    choices={[
+                      {
+                        id: 'user',
+                        label: 'Yours',
+                        detail: 'In every project you open',
+                        icon: <LaptopIcon />,
+                      },
+                      ...(cwd
+                        ? [
+                            {
+                              id: 'project' as const,
+                              label: `In ${name}`,
+                              detail: 'In its .claude folder, for everyone',
+                              icon: <FolderIcon />,
+                            },
+                          ]
+                        : []),
+                    ]}
+                    onPick={(where) => setForm({ ...form, where })}
+                  />
+                </div>
                 <button
-                  className="yl-set__btn yl-set__submit"
-                  data-ink=""
                   type="submit"
-                  disabled={!ok || busy}
+                  className="yl-np__go"
+                  data-ready={ok || busy || undefined}
+                  aria-disabled={!ok}
+                  aria-busy={busy || undefined}
                 >
                   {busy && <RunningIcon kind="chase" />}
-                  Create
+                  <SwapText text={busy ? 'Creating…' : 'Create'} />
                 </button>
               </div>
-              {made?.error && <p className="yl-set__note yl-set__note--error">{made.error}</p>}
             </form>
           </div>
         </div>

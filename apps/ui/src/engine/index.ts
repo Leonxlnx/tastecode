@@ -10,16 +10,19 @@
  * against the classic client's in-memory demo server instead: no server, no agent, for trying
  * the engine itself.
  */
-import type { ClientMessage, ShellClientMessage } from '@yolren/contracts'
+import type { BrowserClientMessage, ClientMessage, ShellClientMessage } from '@yolren/contracts'
 import { createAgentsService } from './agents/service'
+import { createBrowserService } from './browser/service'
 import { createChatService } from './chat/service'
 import { createConnection } from './core/connection'
 import type { Transport } from './core/dev'
 import {
+  answerBrowserCommands,
   isDesktop,
   ownServerListening,
   ownServerToken,
   serverBaseUrl,
+  showBrowserThread,
   WebSocketTransport,
 } from './core/dev-runtime'
 import { createEmitter } from './core/emitter'
@@ -30,7 +33,8 @@ import { createShellService } from './shell/service'
 import type { AgentsClientMessage, ChatClientMessage, Emit, Kept, RosterStore } from './core/types'
 
 export interface Engine {
-  /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.` or `shell.`. */
+  /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`,
+      `shell.` or `browser.`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -65,6 +69,8 @@ const isAgents = (message: ClientMessage): message is AgentsClientMessage =>
   message.type.startsWith('agents.')
 const isShell = (message: ClientMessage): message is ShellClientMessage =>
   message.type.startsWith('shell.')
+const isBrowser = (message: ClientMessage): message is BrowserClientMessage =>
+  message.type.startsWith('browser.')
 
 /** What's kept between runs when the page has no storage (a test): for this run only. */
 function memory(): Kept {
@@ -117,6 +123,22 @@ export function startEngine(
   })
   const agents = createAgentsService({ connection, roster, emit })
   const shell = createShellService({ connection, emit })
+  const browser = createBrowserService({
+    connection,
+    emit,
+    threadOf: chat.threadOf,
+    onThread: chat.onThread,
+    onChats: (listener) => projects.subscribe(listener),
+    // A window that says which chats it has open runs their agents' browser commands: from
+    // then on its announcement offers browser tools (lib/browser-capability.ts).
+    announce: (thread) => {
+      answerBrowserCommands()
+      return showBrowserThread(
+        (capabilities) => transport.request('client.capabilities', capabilities),
+        thread,
+      )
+    },
+  })
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
   connection.connect()
@@ -132,11 +154,13 @@ export function startEngine(
   }
 
   return {
-    handles: (message) => isChat(message) || isAgents(message) || isShell(message),
+    handles: (message) =>
+      isChat(message) || isAgents(message) || isShell(message) || isBrowser(message),
     send(message) {
       if (isChat(message)) chat.handle(message)
       else if (isAgents(message)) agents.handle(message)
       else if (isShell(message)) shell.handle(message)
+      else if (isBrowser(message)) browser.handle(message)
     },
     on,
   }

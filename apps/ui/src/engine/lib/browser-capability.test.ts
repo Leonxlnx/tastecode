@@ -7,6 +7,7 @@ vi.mock('./server-bridge.js', async (importOriginal) => ({
 }))
 
 const {
+  answerBrowserCommands,
   clearAgentBrowserEvents,
   clientCapabilities,
   deliverAgentBrowserEvent,
@@ -17,15 +18,36 @@ const {
 const ID = '00000000-0000-4000-8000-000000000001'
 
 describe('agent browser capability', () => {
-  // Nothing in the interface answers browser commands yet, so none are announced, not even in
-  // the desktop app (mocked above) and not for a chat a panel shows.
-  it('announces no browser tools, in the desktop app too', async () => {
+  // Until the window's Browser answers browser commands, none are announced, not even in the
+  // desktop app (mocked above) and not for a chat a panel shows.
+  it('announces no browser tools before the Browser answers them', async () => {
     const sent: unknown[] = []
     const send = async (capabilities: unknown) => sent.push(capabilities)
     const hide = showBrowserThread(send, 'chat-1')
     hide()
     expect(sent).toEqual([{ previewCapture: false }, { previewCapture: false }])
     expect(clientCapabilities()).toEqual({ previewCapture: false })
+  })
+
+  // Once the window's Browser runs commands, the chats it shows are announced with them.
+  it('announces browser tools and the shown chats once the Browser answers', async () => {
+    const sent: unknown[] = []
+    const send = async (capabilities: unknown) => sent.push(capabilities)
+    answerBrowserCommands()
+    const hideA = showBrowserThread(send, 'chat-a')
+    const hideB = showBrowserThread(send, 'chat-b')
+    hideA()
+    expect(sent).toEqual([
+      { previewCapture: false, browserTools: true, browserThreads: ['chat-a'] },
+      { previewCapture: false, browserTools: true, browserThreads: ['chat-a', 'chat-b'] },
+      { previewCapture: false, browserTools: true, browserThreads: ['chat-b'] },
+    ])
+    hideB()
+    expect(clientCapabilities()).toEqual({
+      previewCapture: false,
+      browserTools: true,
+      browserThreads: [],
+    })
   })
 
   // The workspace panel loads on first use; a command that came first must still reach it.

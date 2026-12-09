@@ -10,6 +10,7 @@
  * in your browser (https only); it never takes the window anywhere. Styles: chat.css.
  */
 import { useState, type ReactNode } from 'react'
+import { isWebLink } from '../links'
 import { openLink } from './store'
 
 type Item = { blocks: Block[]; task: boolean | null }
@@ -141,13 +142,17 @@ function parse(source: string): Block[] {
 const INLINE =
   /(`+)([\s\S]+?)\1|\[([^\]\n]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(https?:\/\/[^\s<>]+)|\*\*(\S[\s\S]*?)\*\*|__(\S[\s\S]*?)__|~~(\S[\s\S]*?)~~|\*([^\s*][\s\S]*?)\*|(?<!\w)_([^\s_][\s\S]*?)_(?!\w)|\\([\\`*_{}[\]()#+\-.!~|>])/g
 
+const BARE = /https?:\/\/[^\s<>]+/g
+const TRAILING = /[.,;:!?)\]}'"`]+$/
+
 function Link({ url, children }: { url: string; children: ReactNode }) {
-  if (!/^https:\/\//i.test(url)) return <>{children}</>
+  if (!isWebLink(url)) return <>{children}</>
   return (
     <a
       className="yl-md__link"
       href={url}
       title={url}
+      data-link={url}
       onClick={(e) => {
         e.preventDefault()
         openLink(url)
@@ -158,6 +163,24 @@ function Link({ url, children }: { url: string; children: ReactNode }) {
   )
 }
 
+export function linked(text: string, key = ''): ReactNode[] {
+  const out: ReactNode[] = []
+  let last = 0
+  for (const match of text.matchAll(BARE)) {
+    const at = match.index
+    const address = match[0].replace(TRAILING, '')
+    if (at > last) out.push(text.slice(last, at))
+    out.push(
+      <Link key={`${key}${at}`} url={address}>
+        {address}
+      </Link>,
+    )
+    last = at + address.length
+  }
+  if (last < text.length) out.push(text.slice(last))
+  return out
+}
+
 function inline(text: string, key = ''): ReactNode[] {
   const out: ReactNode[] = []
   let last = 0
@@ -166,16 +189,25 @@ function inline(text: string, key = ''): ReactNode[] {
     if (at > last) out.push(text.slice(last, at))
     const [whole, , code, label, url, bare, bold, bold2, strike, em, em2, escaped] = match
     const k = `${key}${at}`
-    if (code !== undefined) out.push(<code key={k}>{code.trim() || code}</code>)
-    else if (label !== undefined && url !== undefined)
+    if (code !== undefined) {
+      const words = code.trim() || code
+      out.push(
+        isWebLink(words) ? (
+          <Link key={k} url={words}>
+            <code>{words}</code>
+          </Link>
+        ) : (
+          <code key={k}>{words}</code>
+        ),
+      )
+    } else if (label !== undefined && url !== undefined)
       out.push(
         <Link key={k} url={url}>
           {inline(label, `${k}.`)}
         </Link>,
       )
     else if (bare !== undefined) {
-      // An address ends before the punctuation that follows it.
-      const address = bare.replace(/[.,;:!?)\]}'"]+$/, '')
+      const address = bare.replace(TRAILING, '')
       out.push(
         <Link key={k} url={address}>
           {address}
