@@ -6,6 +6,8 @@
  *
  * Two rows: Add files or photos, which opens the system's file picker, and Slash
  * commands (its keycap: /), which puts a slash in the message field, where commands start.
+ * Where the box lists them (ResourceMenu.tsx), two more start the same way: Skills ($) and
+ * MCP servers (@).
  *
  * Focus stays on the sheet; ↑ ↓ Home End move, Enter or Space picks, / picks Slash
  * commands, Escape or Tab closes. A click elsewhere, or the window losing focus or
@@ -22,14 +24,16 @@ import {
   type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { PaperclipIcon, SlashIcon } from './icons'
+import { PaperclipIcon, PlugIcon, SlashIcon, ToolIcon } from './icons'
 import { light } from './menu'
 
-type Action = 'files' | 'slash'
+type Action = 'files' | 'slash' | 'skills' | 'servers'
 
 const ACTIONS: { id: Action; label: string; key?: string; icon: ComponentType }[] = [
   { id: 'files', label: 'Add files or photos', icon: PaperclipIcon },
   { id: 'slash', label: 'Slash commands', key: '/', icon: SlashIcon },
+  { id: 'skills', label: 'Skills', key: '$', icon: ToolIcon },
+  { id: 'servers', label: 'MCP servers', key: '@', icon: PlugIcon },
 ]
 
 /** How long the fade-out takes before it's removed (desktop.css matches). */
@@ -50,6 +54,7 @@ export function AttachMenu({
   anchor,
   onFiles,
   onSlash,
+  onResource,
   onClose,
 }: {
   open: boolean
@@ -61,6 +66,9 @@ export function AttachMenu({
   onFiles: () => void
   /** Start a slash command in the message field. */
   onSlash: () => void
+  /** Start picking a skill (`$`) or an MCP server (`@`) in the message field; without it,
+      those two rows aren't there. */
+  onResource?: (marker: '$' | '@') => void
   /** `returnFocus`: put focus back on the + (closing from the keyboard). */
   onClose: (returnFocus: boolean) => void
 }) {
@@ -72,6 +80,7 @@ export function AttachMenu({
   const [active, setActive] = useState<Action | null>(null)
   const sheet = useRef<HTMLDivElement>(null)
   const highlight = useRef<HTMLSpanElement>(null)
+  const actions = onResource ? ACTIONS : ACTIONS.slice(0, 2)
 
   // Mounted while open; on close it fades out, then goes. Each opening starts afresh.
   useEffect(() => {
@@ -153,18 +162,19 @@ export function AttachMenu({
     // Closed first: the file picker opens in the same press, so the browser lets it.
     onClose(false)
     if (action === 'files') onFiles()
-    else onSlash()
+    else if (action === 'slash') onSlash()
+    else onResource?.(action === 'skills' ? '$' : '@')
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const at = active === null ? -1 : ACTIONS.findIndex((action) => action.id === active)
-    const go = (index: number) => setActive(ACTIONS[(index + ACTIONS.length) % ACTIONS.length]!.id)
-    const keyed = ACTIONS.find((action) => action.key === e.key)
+    const at = active === null ? -1 : actions.findIndex((action) => action.id === active)
+    const go = (index: number) => setActive(actions[(index + actions.length) % actions.length]!.id)
+    const keyed = actions.find((action) => action.key === e.key)
     let handled = true
     if (e.key === 'ArrowDown') go(at < 0 ? 0 : at + 1)
-    else if (e.key === 'ArrowUp') go(at < 0 ? ACTIONS.length - 1 : at - 1)
+    else if (e.key === 'ArrowUp') go(at < 0 ? actions.length - 1 : at - 1)
     else if (e.key === 'Home') go(0)
-    else if (e.key === 'End') go(ACTIONS.length - 1)
+    else if (e.key === 'End') go(actions.length - 1)
     else if ((e.key === 'Enter' || e.key === ' ') && active !== null) pick(active)
     else if (keyed && !e.metaKey && !e.ctrlKey && !e.altKey) pick(keyed.id)
     else if (e.key === 'Escape' || e.key === 'Tab') onClose(true)
@@ -197,7 +207,7 @@ export function AttachMenu({
     >
       <div className="yl-dd__card">
         <span ref={highlight} className="yl-dd__hl" aria-hidden />
-        {ACTIONS.map((action) => (
+        {actions.map((action) => (
           <div
             key={action.id}
             id={`${id}-${action.id}`}

@@ -152,7 +152,7 @@ export function RightPanelIcon({ size = 16 }: { size?: number }) {
 
 /* ---------- The chat box (Composer.tsx) ---------- */
 
-const line = {
+export const line = {
   fill: 'none',
   stroke: 'currentColor',
   strokeLinecap: 'round',

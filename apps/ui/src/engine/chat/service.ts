@@ -21,6 +21,7 @@ import type {
   ChatSetup,
   ChatSummary,
 } from '@yolren/contracts'
+import { CREATIFY_PATH } from '@yolren/contracts'
 import { isIndeterminate, type ApprovalMode, type ResultOf, type ThreadSettings } from '../core/dev'
 import { isLegacySource, parseSourceId, sourceId } from '../core/sources'
 import type {
@@ -561,18 +562,21 @@ export function createChatService(deps: {
   /* ---------- Sending ---------- */
 
   const shownParts = (parts: ChatPart[]): ShownPart[] =>
-    parts.map((part) =>
-      'text' in part
-        ? { text: part.text }
-        : 'image' in part
-          ? {
-              image: part.image.name,
-              ...(part.image.thumb?.startsWith('data:image/') && part.image.thumb.length < 60_000
-                ? { thumb: part.image.thumb }
-                : {}),
-            }
-          : { file: part.file.name },
-    )
+    // Creatify's marker is no file: the message doesn't show it (nor does its history).
+    parts
+      .filter((part) => !('file' in part && part.file.path === CREATIFY_PATH))
+      .map((part) =>
+        'text' in part
+          ? { text: part.text }
+          : 'image' in part
+            ? {
+                image: part.image.name,
+                ...(part.image.thumb?.startsWith('data:image/') && part.image.thumb.length < 60_000
+                  ? { thumb: part.image.thumb }
+                  : {}),
+              }
+            : { file: part.file.name },
+      )
 
   const titleOf = (parts: ChatPart[]) =>
     parts

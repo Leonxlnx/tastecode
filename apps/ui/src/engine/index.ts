@@ -34,13 +34,15 @@ import { createShellService } from './shell/service'
 import { createSkillsService, type SkillsClientMessage } from './skills/service'
 import { createFeedbackService, type FeedbackClientMessage } from './feedback/service'
 import { createUsageService, type UsageClientMessage } from './usage/service'
+import { createResourcesService, type ResourcesClientMessage } from './resources/service'
+import { createVoiceService, type VoiceClientMessage } from './voice/service'
 import type { AgentsClientMessage, ChatClientMessage, Emit, Kept, RosterStore } from './core/types'
 import { createHelpersService } from './helpers/service'
 
 export interface Engine {
-  /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`,
-      `shell.`, `phone.`, `repo.` (commit, push, open a pull request), `agentMcp.`,
-      `agentSkills.`, `usage.` or `feedback.`. */
+  /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`, `phone.`,
+      `repo.` (commit, push, open a pull request), `agentMcp.`, `agentSkills.`, `shell.`,
+      `usage.`, `feedback.`, `resources.` or `voice.`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -87,6 +89,10 @@ const isUsage = (message: ClientMessage): message is UsageClientMessage =>
   message.type.startsWith('usage.')
 const isFeedback = (message: ClientMessage): message is FeedbackClientMessage =>
   message.type.startsWith('feedback.')
+const isResources = (message: ClientMessage): message is ResourcesClientMessage =>
+  message.type.startsWith('resources.')
+const isVoice = (message: ClientMessage): message is VoiceClientMessage =>
+  message.type.startsWith('voice.')
 
 /** What's kept between runs when the page has no storage (a test): for this run only. */
 function memory(): Kept {
@@ -154,6 +160,8 @@ export function startEngine(
   on(helpers.heard)
   const usage = createUsageService({ connection, roster, emit })
   const feedback = createFeedbackService({ connection, projects, emit })
+  const resources = createResourcesService({ connection, projects, roster, emit })
+  const voice = createVoiceService({ connection, emit })
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
   connection.connect()
@@ -178,7 +186,9 @@ export function startEngine(
       isMcp(message) ||
       isSkills(message) ||
       isUsage(message) ||
-      isFeedback(message),
+      isFeedback(message) ||
+      isResources(message) ||
+      isVoice(message),
     send(message) {
       if (helpers.handles(message)) helpers.handle(message)
       else if (isChat(message)) chat.handle(message)
@@ -190,6 +200,8 @@ export function startEngine(
       else if (isSkills(message)) skills.handle(message)
       else if (isUsage(message)) usage.handle(message)
       else if (isFeedback(message)) feedback.handle(message)
+      else if (isResources(message)) resources.handle(message)
+      else if (isVoice(message)) voice.handle(message)
     },
     on,
   }

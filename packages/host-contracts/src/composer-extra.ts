@@ -1,0 +1,71 @@
+/**
+ * The chat box's extras, answered by the engine from TasteCode's server (the desktop host has
+ * no part): the skills and MCP servers an agent has for a folder, which `$` and `@` list in
+ * the box; dictation, which turns what you say into text in the box (Codex's transcription,
+ * the one place a provider is named on purpose, AGENTS.md); and Creatify, a marker sent with
+ * a message that points the agent at the creative skills TasteCode ships.
+ */
+
+/** What `$` lists (an agent's skills) or `@` lists (its MCP servers). */
+export type ResourceKind = 'skills' | 'servers'
+
+/** A skill or an MCP server, as the box lists it. */
+export type ResourceItem = {
+  /** The agent's own id for it. */
+  id: string
+  /** What the list shows, without its `$` or `@`. */
+  name: string
+  /** What goes in the message: `$name` for a skill, `@id` for a server. */
+  token: string
+  description: string
+  /** Where it comes from: "Project", "Personal", "System", "Admin". */
+  scope: string
+  /** Why it can't be used now ("Disabled", "Sign in required", why it failed to start);
+      absent: it can. */
+  off?: string
+}
+
+/** A list as it stands. `loading`: the agent is still collecting it, more may come.
+    `failed`: it couldn't be read (the list is the last one read, if any). */
+export type ResourceList = {
+  cwd: string
+  /** The agent asked about, as the window named it. */
+  agent: string
+  kind: ResourceKind
+  items: ResourceItem[]
+  loading?: boolean
+  failed?: boolean
+}
+
+/** Whether dictation can be used with an agent, and if not why (the server's reason). */
+export type VoiceStatus = {
+  agent: string
+  available: boolean
+  reason?: 'provider_unsupported' | 'sign_in_required' | 'unsupported_auth' | 'codex_too_old'
+}
+
+/** Window → engine. */
+export type ComposerClientMessage =
+  /** Read an agent's skills or MCP servers for a folder: answered by `resources.list`, and
+      again unasked when the agent says they changed. `agent` absent: the agent the folder's
+      newest chat runs on, else a new chat's. */
+  | { type: 'resources.read'; cwd: string; kind: ResourceKind; agent?: string }
+  /** Whether dictation can be used with an agent: answered by `voice.status`. */
+  | { type: 'voice.check'; agent: string }
+  /** A recording to turn into text: a mono 16-bit WAV at 24 kHz, base64, at most two
+      minutes. Answered by `voice.text` with the same id. */
+  | { type: 'voice.transcribe'; id: string; audio: string; durationMs: number }
+  /** Drops a transcription under way: its `voice.text` never comes. */
+  | { type: 'voice.cancel'; id: string }
+
+/** Engine → window. */
+export type ComposerHostMessage =
+  | ({ type: 'resources.list' } & ResourceList)
+  | ({ type: 'voice.status' } & VoiceStatus)
+  /** What was said, or why it couldn't be turned into text (the server's words). */
+  | { type: 'voice.text'; id: string; text?: string; error?: string }
+
+/** Creatify's marker: a file part with this path is no file. The server takes it off and
+    puts a note behind the message's words naming the creative skills TasteCode ships, so the
+    agent uses the one that fits (apps/server `creatify.ts` knows the same path). */
+export const CREATIFY_PATH = 'tastecode://creatify-v1'
