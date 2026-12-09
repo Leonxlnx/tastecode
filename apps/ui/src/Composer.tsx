@@ -75,6 +75,7 @@ import {
 import { ChoiceMenu } from './ChoiceMenu'
 import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
+import { useKeptDraft } from './features/drafts/kept'
 import { host } from './host'
 import { BranchIcon, NoFolderIcon, PlusIcon, QuestionIcon, SendIcon, StopIcon } from './icons'
 import {
@@ -95,6 +96,8 @@ import {
 } from './message'
 import { ModelPicker } from './ModelPicker'
 import { tierFor } from './features/agentset/fast'
+import { onChoicesSeeded } from './features/defaults/choices'
+import { ownModel, ownModelKey, ownRuns } from './chat/ownModel'
 import {
   canRun,
   carryEffort,
@@ -240,7 +243,7 @@ export function Composer({
   const { agents } = roster
   const starting = useMemo(() => startModel(roster), [roster])
   const model = chosenModel ?? starting
-  const inUse = modelById(model)
+  const inUse = chat ? ownModel(model) : modelById(model)
   const runner = agents.find((one) => one.id === inUse.provider.id)
   // The modes the model's agent can run (all of them where it doesn't say), and the level
   // of effort as the model names it (its own default for one it doesn't have).
@@ -260,6 +263,8 @@ export function Composer({
   if (setup && stamp !== taken) {
     setTaken(stamp)
     if (theirs) setModel(theirs)
+    // One its agent doesn't list now stays the chat's own (chat/ownModel.ts).
+    else if (chosenModel === null) setModel(ownModelKey(setup.agent, setup.model))
     setEffort(setup.effort)
     if (setup.mode !== permission) {
       setPermission(setup.mode)
@@ -267,6 +272,17 @@ export function Composer({
     }
     setQuestions(setup.questions !== false)
   }
+  // A new chat's box takes up the server's composer defaults when the window had chosen
+  // nothing yet (features/defaults/choices.ts: an upgrade from 0.5.1).
+  const newBox = !chat
+  useEffect(() => {
+    if (!newBox) return
+    return onChoicesSeeded((seeded) => {
+      if (seeded.effort) setEffort(seeded.effort)
+      setPermission(seeded.mode)
+      if (runs(seeded.model)) setModel(seeded.model)
+    })
+  }, [newBox])
   // No folder: a chat with no project (the host gives it a folder of its own), so there's
   // no branch to show either.
   const none = chat ? chat.cwd === '' : here === NO_FOLDER
@@ -277,7 +293,7 @@ export function Composer({
   const branched = chat ? !!chat.branch : !none
   // What sending needs: an agent that runs the model, and a real folder to work in or none
   // at all (in a plain browser the stand-in agent needs neither).
-  const agent = runs(model)
+  const agent = chat ? ownRuns(model) : runs(model)
   const folder = chat ? chat.cwd : here.opened || none || !host.available ? here.id : null
   const working = chat?.state === 'running' || chat?.state === 'waiting'
   const [dropping, setDropping] = useState(false)
@@ -353,6 +369,9 @@ export function Composer({
     box.focus({ preventScroll: true })
     caretAt(endOf(box))
   }, [])
+
+  // What you typed and didn't send stays with the chat (TasteCode's, features/drafts).
+  useKeptDraft(field, chat?.id ?? null, parts, setParts)
 
   // Keeps the last place you were in the field.
   useEffect(() => {

@@ -53,6 +53,7 @@ import { encodeHistoryCursor, readHistoryPage } from './history-page.js'
 import { compactHistoryReplay } from './history-replay.js'
 import { CREATIFY_ATTACHMENT, CREATIFY_NOTE_CLOSE, CREATIFY_NOTE_OPEN } from './creatify.js'
 import { writeDefaultSkillsFixture } from './default-skills.test-support.js'
+import { serializeLimitSnapshot } from './limit-snapshot.js'
 import { McpConfigStore } from './mcp-config.js'
 import { Orchestrator } from './orchestrator.js'
 import { PROVIDER_CAPABILITIES } from './provider-capabilities.js'
@@ -9766,5 +9767,148 @@ describe('panic versus an in-flight queue drain', () => {
     // The panicked drain must not leave turn B running or re-queued.
     expect(orchestrator.inboxStatus(thread.id)).not.toBe('working')
     expect(orchestrator.queue(thread.id).items).toEqual([])
+  })
+})
+
+describe('a send right after a launch', () => {
+  /** A store whose last launch saw Claude Code signed in. */
+  const lastLaunchSignedIn = () => {
+    const store = new Store(':memory:')
+    store.setLimitSnapshot(
+      serializeLimitSnapshot(
+        new Map(),
+        new Map(),
+        new Map([['claude-code', { signedIn: true, email: 'person@example.test' }]]),
+      ),
+    )
+    return store
+  }
+
+  it('waits for the sign-in read and is refused when it says signed out', async () => {
+    let answer!: (account: { signedIn: boolean }) => void
+    const pending = new Promise<{ signedIn: boolean }>((resolve) => (answer = resolve))
+    const account = vi.fn(() => pending)
+    const { orchestrator, sessions, store } = harness(
+      undefined,
+      lastLaunchSignedIn(),
+      undefined,
+      undefined,
+      { 'claude-code': { account } },
+    )
+    try {
+      store.addProject('/repo')
+      // Shown at once as the last launch left it.
+      await expect(orchestrator.account('claude-code')).resolves.toMatchObject({ signedIn: true })
+      const start = orchestrator.startThread('claude-code', '/repo')
+      const refused = expect(start).rejects.toThrow("You're not signed in to Claude Code.")
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(sessions).toHaveLength(0)
+      answer({ signedIn: false })
+      await refused
+      expect(sessions).toHaveLength(0)
+      expect(store.threads()).toHaveLength(0)
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
+  it('starts once the read confirms the sign-in, and later sends do not wait', async () => {
+    let answer!: (account: { signedIn: boolean }) => void
+    const account = vi
+      .fn()
+      .mockReturnValueOnce(new Promise<{ signedIn: boolean }>((resolve) => (answer = resolve)))
+      .mockResolvedValue({ signedIn: true })
+    const { orchestrator, sessions, store } = harness(
+      undefined,
+      lastLaunchSignedIn(),
+      undefined,
+      undefined,
+      { 'claude-code': { account } },
+    )
+    try {
+      store.addProject('/repo')
+      await orchestrator.account('claude-code')
+      const start = orchestrator.startThread('claude-code', '/repo')
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(sessions).toHaveLength(0)
+      answer({ signedIn: true })
+      const thread = await start
+      expect(sessions).toHaveLength(1)
+      await expect(orchestrator.submitTurn(thread.id, 'hello')).resolves.toMatchObject({
+        queued: false,
+      })
+      expect(account).toHaveBeenCalledOnce()
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
+  it('refuses a send in an existing chat when the read says the sign-in ended', async () => {
+    let answer!: (account: { signedIn: boolean }) => void
+    const account = vi
+      .fn()
+      .mockReturnValueOnce(new Promise<{ signedIn: boolean }>((resolve) => (answer = resolve)))
+      .mockResolvedValue({ signedIn: false })
+    const { orchestrator, sessions, store } = harness(
+      undefined,
+      lastLaunchSignedIn(),
+      undefined,
+      undefined,
+      { 'claude-code': { account } },
+    )
+    try {
+      store.addProject('/repo')
+      // A chat from before: nothing read the account yet, so nothing waits.
+      const thread = await orchestrator.startThread('claude-code', '/repo')
+      expect(sessions).toHaveLength(1)
+      // The window's first read is answered from the last launch.
+      await expect(orchestrator.account('claude-code')).resolves.toMatchObject({ signedIn: true })
+      const send = orchestrator.submitTurn(thread.id, 'hello')
+      const refused = expect(send).rejects.toThrow("You're not signed in to Claude Code.")
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(sessions[0]!.sent).toEqual([])
+      answer({ signedIn: false })
+      await refused
+      expect(sessions[0]!.sent).toEqual([])
+      // The launch answer is done with: the window reads the account for itself again.
+      await expect(orchestrator.account('claude-code')).resolves.toMatchObject({ signedIn: false })
+      expect(account).toHaveBeenCalledTimes(2)
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
+  it('sends in an existing chat when the account was switched, and says who is signed in', async () => {
+    let answer!: (account: { signedIn: boolean; email: string }) => void
+    const account = vi
+      .fn()
+      .mockReturnValueOnce(
+        new Promise<{ signedIn: boolean; email: string }>((resolve) => (answer = resolve)),
+      )
+      .mockResolvedValue({ signedIn: true, email: 'other@example.test' })
+    const { orchestrator, sessions, store } = harness(
+      undefined,
+      lastLaunchSignedIn(),
+      undefined,
+      undefined,
+      { 'claude-code': { account } },
+    )
+    try {
+      store.addProject('/repo')
+      const thread = await orchestrator.startThread('claude-code', '/repo')
+      await expect(orchestrator.account('claude-code')).resolves.toMatchObject({
+        email: 'person@example.test',
+      })
+      const send = orchestrator.submitTurn(thread.id, 'hello')
+      answer({ signedIn: true, email: 'other@example.test' })
+      await expect(send).resolves.toMatchObject({ queued: false })
+      expect(sessions[0]!.sent).toEqual(['hello'])
+      await expect(orchestrator.account('claude-code')).resolves.toMatchObject({
+        signedIn: true,
+        email: 'other@example.test',
+      })
+    } finally {
+      await orchestrator.disposeAll()
+    }
   })
 })

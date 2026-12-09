@@ -5,7 +5,8 @@
  * useWorkspace(), so both see one project however they come and go.
  */
 import { useSyncExternalStore } from 'react'
-import { addPlace } from './features/sidebar/store'
+import type { Place } from '@yolren/contracts'
+import { addPlace, watchPlaces } from './features/sidebar/store'
 import { host, pickFolder, readGit } from './host'
 import {
   EXAMPLE_PROJECTS,
@@ -28,13 +29,16 @@ export type Workspace = {
       No folder. */
   project: string
   branch: string
+  /** TasteCode's server's projects that weren't opened here (kept by the server, not on
+      this machine): an upgraded install's projects, and those another window added. */
+  known: Project[]
 }
 
 const firstOpened = loadOpened()
 // With no folder opened yet, the app starts on No folder (a chat can be sent at once);
 // the designer's demo (a plain browser with no server) starts on an example.
 const start = firstOpened[0] ?? (host.demo ? EXAMPLE_PROJECTS[0]! : NO_FOLDER)
-let state: Workspace = { opened: firstOpened, project: start.id, branch: start.main }
+let state: Workspace = { opened: firstOpened, project: start.id, branch: start.main, known: [] }
 const listeners = new Set<() => void>()
 
 function set(change: Partial<Workspace>) {
@@ -49,9 +53,37 @@ const subscribe = (listener: () => void) => {
 
 export const useWorkspace = () => useSyncExternalStore(subscribe, () => state)
 
-/** Every project: the folders you've opened (and in the designer's demo, the examples). */
+/**
+ * Every project: the folders you've opened, then the server's other projects (and in the
+ * designer's demo, the examples).
+ */
 export const allProjects = (opened: Project[]) =>
-  host.demo ? [...opened, ...EXAMPLE_PROJECTS] : opened
+  host.demo
+    ? [...opened, ...EXAMPLE_PROJECTS]
+    : [...opened, ...state.known.filter((one) => !opened.some((mine) => mine.id === one.id))]
+
+/**
+ * The server's projects as the project menu lists them, in the server's order. Its git
+ * state is read when one is chosen (refreshProject); until then it's on `main`, as a folder
+ * git can't read is when it's opened (addFolder). One read before keeps what it read.
+ */
+export function knownOf(places: Place[], was: Project[]): Project[] {
+  return places.map((place) => {
+    const before = was.find((one) => one.id === place.path)
+    if (before) return { ...before, name: place.name }
+    return {
+      id: place.path,
+      name: place.name,
+      path: place.path,
+      main: 'main',
+      branches: ['main'],
+      opened: true,
+    }
+  })
+}
+
+// Kept up to date with the server's list (the sidebar's store asks for it once).
+watchPlaces((places) => set({ known: places ? knownOf(places, state.known) : [] }))
 
 /** The project you're on (No folder is one too, though it isn't in the list). */
 export const projectOf = (workspace: Workspace) => {
@@ -81,10 +113,12 @@ function keepOpened(change: (all: Project[]) => Project[]) {
  * with `follow` moves to the branch it's on now.
  */
 export async function refreshProject(id: string, follow: boolean) {
-  if (!state.opened.some((one) => one.id === id)) return
+  const mine = state.opened.some((one) => one.id === id)
+  // One of the server's projects is read the same way, and kept only while it's listed.
+  if (!mine && !state.known.some((one) => one.id === id)) return
   const git = await readGit(id)
   if (!git.branch && git.branches.length === 0) return
-  keepOpened((all) =>
+  const read = (all: Project[]) =>
     all.map((one) =>
       one.id === id
         ? {
@@ -94,8 +128,9 @@ export async function refreshProject(id: string, follow: boolean) {
             branches: git.branches.length ? git.branches : one.branches,
           }
         : one,
-    ),
-  )
+    )
+  if (mine) keepOpened(read)
+  else set({ known: read(state.known) })
   if (follow && git.branch && state.project === id) setBranch(git.branch)
 }
 

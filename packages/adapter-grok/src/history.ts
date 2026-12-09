@@ -7,6 +7,9 @@ import { liveGrokSessions, type GrokLiveCache } from './live-sessions.js'
 
 export type GrokHistoryOptions = { root?: string }
 
+/** How the ACP adapter names a Grok chat's thread (adapter-acp: `acp-<agent>-<session>`). */
+const ACP_THREAD = 'acp-grok-'
+
 /** Read Grok's local session store without launching the CLI or modifying its files. */
 export function createGrokHistorySource(options: GrokHistoryOptions = {}): ProviderHistorySource {
   const root = path.resolve(options.root ?? process.env.GROK_HOME ?? path.join(homedir(), '.grok'))
@@ -18,6 +21,11 @@ export function createGrokHistorySource(options: GrokHistoryOptions = {}): Provi
   let known: ProviderHistorySession[] = []
   const liveCache: GrokLiveCache = new Map()
   return {
+    // A chat TasteCode runs over ACP (Grok with MCP servers) is named after its session:
+    // `acp-grok-<id>`, with no session reported apart from it. Without this its saved
+    // session was imported again as a second chat.
+    resolveSessionId: (threadId) =>
+      threadId.startsWith(ACP_THREAD) ? threadId.slice(ACP_THREAD.length) : threadId,
     async list() {
       const sessions: ProviderHistorySession[] = []
       const listed = new Set<string>()

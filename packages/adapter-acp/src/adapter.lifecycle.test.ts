@@ -5,7 +5,7 @@ import type {
   ParsedJsonRpcRequestOptions,
   ServerRequestHandler,
 } from '@harness/proc'
-import { spawnCli } from '@harness/proc'
+import { JsonRpcError, spawnCli } from '@harness/proc'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -191,6 +191,33 @@ describe('ACP approval lifecycle', () => {
     expect(events).toContainEqual({ type: 'approval.resolved', id: 'tc-1' })
     expect(events).toContainEqual({ type: 'turn.completed', turnId, status: 'failed' })
     await expect(adapter.sendTurn('acp-grok-sess-1', 'retry')).resolves.toBeTypeOf('string')
+    await adapter.dispose()
+  })
+
+  it('says the agent is not signed in when only the prompt is refused for a login', async () => {
+    // kimi-code 0.29.1 accepts session/new on one sign-in check and refuses
+    // the prompt with auth_required when its model provider has no login.
+    const { adapter, events, turnId } = await startedAdapter('ask')
+    activeRpc().rejectPrompt(new JsonRpcError(-32000, 'Authentication required'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(events).toContainEqual({
+      type: 'thread.error',
+      threadId: 'acp-grok-sess-1',
+      message: expect.stringMatching(/^Grok is not signed in\. .*`grok`/),
+    })
+    expect(events).toContainEqual({ type: 'turn.completed', turnId, status: 'failed' })
+    await adapter.dispose()
+  })
+
+  it('keeps the words of other refused prompts, including other agent errors', async () => {
+    const { adapter, events } = await startedAdapter('ask')
+    activeRpc().rejectPrompt(new JsonRpcError(-32603, 'Internal error: OAuth server unreachable'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(events).toContainEqual({
+      type: 'thread.error',
+      threadId: 'acp-grok-sess-1',
+      message: 'Internal error: OAuth server unreachable',
+    })
     await adapter.dispose()
   })
 

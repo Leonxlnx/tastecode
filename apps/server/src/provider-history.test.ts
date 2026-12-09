@@ -1376,6 +1376,35 @@ describe('provider history integration', () => {
     expect(messages('legacy-native')).toHaveLength(2)
   })
 
+  it("removes the copy of a Grok chat run over ACP once the chat's own thread is stored", async () => {
+    // Grok with MCP servers runs over ACP: its chat is `acp-grok-<session>` and reports no
+    // session apart from it. session/new writes the session before the chat is stored, so
+    // a scan in between imports it as `external:grok:<session>` (bug 11 of the QA run).
+    const id = '01a2583e-880e-7881-b9ca-961d6dfa8ae2'
+    const source: ProviderHistorySource = {
+      list: vi.fn(async () => [metadata(id)]),
+      read: vi.fn(async (session) => transcript(session.id)),
+      resolveSessionId: createGrokHistorySource({ root: path.join(tmpdir(), 'no-such-grok') })
+        .resolveSessionId!,
+      dispose: vi.fn(),
+    }
+    const hooks = { isBusy: vi.fn(() => false), changed: vi.fn(), log: vi.fn() }
+    const history = new ProviderHistory(store, [{ provider: 'grok', history: source }], hooks)
+    histories.push(history)
+    await history.refresh()
+    expect(store.threads().map((thread) => thread.id)).toEqual([`external:grok:${id}`])
+    store.addThread({
+      id: `acp-grok-${id}`,
+      provider: 'grok',
+      projectPath: process.cwd(),
+      title: 'Identify two colours',
+    })
+    vi.mocked(source.list).mockResolvedValue([{ ...metadata(id), revision: '2' }])
+    await history.refresh()
+    await history.load(`acp-grok-${id}`)
+    expect(store.threads().map((thread) => thread.id)).toEqual([`acp-grok-${id}`])
+  })
+
   it('keeps a removed project hidden when new provider chats arrive', async () => {
     const sessions = [metadata()]
     const { history } = setup(sessions)

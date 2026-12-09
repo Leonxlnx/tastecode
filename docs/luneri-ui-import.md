@@ -257,6 +257,48 @@ Each entry names the step of the base work that made the edit:
   asks after the first. Why: it ran only where Claude Code was installed and signed in; now the
   agent in use.
 
+### `apps/ui/src`: fixes after the QA run of 2026-12-09
+
+Each entry names the bug of the QA report it fixes. A file not counted in the table above is
+said so (it is one more edited file).
+
+- `Composer.tsx` (bug 2, composer defaults): one `useEffect` after the block that takes up a
+  chat's setup: a new chat's box takes up `onChoicesSeeded` (`features/defaults/choices.ts`,
+  ours), its effort, its permissions and, where its agent runs it, its model. Why: on the first
+  launch after an upgrade from 0.5.1 a new chat starts on the server's composer defaults, as
+  it did in 0.5.1.
+
+- `Composer.tsx` (bug 6): in a chat's box the model is `ownModel(model)` and the agent that
+  sends is `ownRuns(model)` (`chat/ownModel.ts`, ours), and a chat whose agent doesn't list its
+  model takes `ownModelKey(...)` when nothing is chosen in the box (three lines). Why: such a
+  chat (its agent signed out, or its model retired) showed another agent's model, and its next
+  message would have moved it to that agent.
+
+- `workspace.ts` (bug 10, project menu): `Workspace.known`, the server's projects not opened
+  here (from `watchPlaces` in `features/sidebar/store.ts`, ours), listed by `allProjects` after
+  the opened folders and read by `refreshProject` when chosen; `knownOf` builds them. Why: an
+  install upgraded from 0.5.1 has its projects on the server only, and the chat box's project
+  menu offered none of them.
+
+- `main.tsx` (bug 3, classic settings): second import `./features/upgrade/classic-settings`
+  (ours). Why: it takes over, once and read only, the classic interface's settings that mean
+  the same here (code wrap, notification level), before any module reads its own.
+
+- `styles/chat.css` (bug 22, not counted above): `.yl-tl__title` shrinks (`flex: 0 1 auto`,
+  `min-width: 0`) with an ellipsis instead of `flex: none`, and `.yl-tl__detail` gets
+  `flex-shrink: 100` so it gives way first. Why: in a narrow chat column the whole title ran
+  under the row's "Failed" note.
+
+### `apps/ui/src`: gaps closed after the upgrade check of 2026-12-09
+
+Files already counted above; each entry names what a 0.5.1 user lost.
+
+- `Composer.tsx` (unsent drafts): one import and one call, `useKeptDraft(field, chat?.id ??
+null, parts, setParts)`, after the block that puts a fork's message in the box
+  (`features/drafts/kept.ts`, ours). Why: 0.5.1 kept what you typed and didn't send per chat,
+  across opening another chat and a restart; the box lost it when its tab turned to another
+  chat. No visual change.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
