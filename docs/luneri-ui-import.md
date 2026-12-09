@@ -279,6 +279,10 @@ Files already counted above; each entry names the bug of the QA report it fixes.
   install upgraded from 0.5.1 has its projects on the server only, and the chat box's project
   menu offered none of them.
 
+- `main.tsx` (bug 3, classic settings): second import `./features/upgrade/classic-settings`
+  (ours). Why: it takes over, once and read only, the classic interface's settings that mean
+  the same here (code wrap, notification level), before any module reads its own.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
