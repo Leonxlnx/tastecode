@@ -59,6 +59,7 @@ import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type
 import { createPortal } from 'react-dom'
 import type { ChatItem, ChatSetup } from '@yolren/contracts'
 import { editSetup } from '../chat/editSetup'
+import { themedEditor } from '../features/theme/surfaces'
 import { answerAsk, openChat, sendMessage, stopChat, useChat, useSummary } from '../chat/store'
 import { RunningIcon, SendIcon, SideChatIcon } from '../icons'
 import { bezier, reducedMotion } from '../pages/motion'
@@ -767,6 +768,7 @@ export default function CodeEditor({
     const parent = box.current
     if (!parent) return
     const language = new Compartment()
+    const theme = themedEditor([syntaxHighlighting(colours), look])
     const editor = new EditorView({
       parent,
       state: EditorState.create({
@@ -791,8 +793,7 @@ export default function CodeEditor({
           flash,
           EditorState.readOnly.of(readOnly),
           EditorView.editable.of(!readOnly),
-          syntaxHighlighting(colours),
-          look,
+          theme.extension,
           language.of([]),
           asked,
           askDecorations(askEl),
@@ -875,6 +876,7 @@ export default function CodeEditor({
       }),
     })
     view.current = editor
+    const unfollow = theme.follow(editor)
     saved.current = editor.state.doc
     if (autoFocus) editor.focus()
     // Its language, once loaded.
@@ -904,6 +906,7 @@ export default function CodeEditor({
     if (gutters) watch.observe(gutters)
     return () => {
       alive = false
+      unfollow()
       clearTimeout(flashTimer.current)
       gliding.current?.()
       watch.disconnect()

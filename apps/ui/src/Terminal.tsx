@@ -10,6 +10,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal as XTerm, type ITheme } from '@xterm/xterm'
 import { useEffect, useRef } from 'react'
+import { followTerminal, terminalTheme } from './features/theme/surfaces'
 import { host } from './host'
 import { PRODUCT_NAME } from './product'
 
@@ -98,7 +99,7 @@ function mount(container: HTMLElement, cwd: string | undefined, onExit: (code: n
     cursorWidth: 2,
     scrollback: 5000,
     allowProposedApi: false,
-    theme: THEME,
+    theme: terminalTheme(THEME),
   })
   const fit = new FitAddon()
   term.loadAddon(fit)
@@ -125,7 +126,9 @@ function mount(container: HTMLElement, cwd: string | undefined, onExit: (code: n
   })
   resizeObserver.observe(container)
 
+  const unfollow = followTerminal(term, THEME)
   const teardown = () => {
+    unfollow()
     cancelAnimationFrame(frame)
     resizeObserver.disconnect()
     term.dispose()
