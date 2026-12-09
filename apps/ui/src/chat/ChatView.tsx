@@ -15,8 +15,8 @@
  * (pressed, the folder shows in Finder and the branch opens the panel's Changes), or
  * No folder.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { ChatItem, ChatTask } from '@yolren/contracts'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { ChatHunk, ChatInfo, ChatItem, ChatTask } from '@yolren/contracts'
 import { Composer } from '../Composer'
 import { host, revealEntry } from '../host'
 import {
@@ -58,7 +58,7 @@ import {
 } from './store'
 import '../styles/chat.css'
 import { ContinueRow } from './ErrorActions'
-import { rowsOf } from './rows'
+import { rowsOf, type Row } from './rows'
 import { phaseOf, useThinkingWord } from './words'
 import { REVEAL } from '../system'
 
@@ -131,6 +131,103 @@ function Tasks({ tasks }: { tasks: ChatTask[] }) {
     </section>
   )
 }
+
+/** What every row of the column is drawn with: one object, which the React Compiler keeps
+    the same while none of it changes. */
+type Shared = {
+  id: string
+  working: boolean
+  info: ChatInfo | null
+  flow: ReturnType<typeof chatflow>
+  say: (text: string) => void
+  fork: (at: { before: string } | { after: string }) => void
+  onChanges: () => void
+}
+
+/**
+ * One row of the column, drawn again only when what it shows changed: while an answer
+ * streams, a batch redraws the row it went into, not every row of a long chat (a 430-turn
+ * chat drawn whole spent most of a stream redrawing rows that hadn't changed). What a row
+ * needs from the rest of the chat comes worked out (`back`, `last`, …), so it changes only
+ * for the rows it's about.
+ */
+const ChatRow = memo(function ChatRow({
+  row,
+  of: { id, working, info, flow, say, fork, onChanges },
+  live,
+  back,
+  last,
+  forkable,
+  patches,
+  said,
+  early,
+}: {
+  row: Row
+  of: Shared
+  /** A run of steps: the one the agent is in now. */
+  live: boolean
+  /** A message of yours: one the agent can go back to before. */
+  back: boolean
+  /** A turn: the chat's newest. */
+  last: boolean
+  /** A turn: the chat can be forked from its end. */
+  forkable: boolean
+  /** A turn: its changes, by file. */
+  patches: Map<string, ChatHunk[]> | undefined
+  /** A turn: what the agent wrote in it. */
+  said: string | undefined
+  /** A wrap-up box: you've said something since. */
+  early: boolean
+}) {
+  if (row.kind === 'steps') return <Steps chat={id} items={row.items} live={live} />
+  const item = row.item
+  switch (item.kind) {
+    case 'user':
+      return (
+        <UserMessage
+          chat={id}
+          item={item}
+          canEdit={back && !working && Boolean(info) && info?.can?.edit !== false}
+          canFork={back && info?.can?.fork !== false}
+          onEdit={(text) => {
+            if (info) sendMessage(id, [{ text }], info.setup, undefined, item.id)
+          }}
+          onFork={() => fork({ before: item.id })}
+          more={flow.more(item.id, 'message')}
+          waits={flow.waits(item)}
+        />
+      )
+    case 'text':
+      return (
+        <div className="yl-say" data-item={item.id} data-live={item.live || undefined}>
+          <Markdown text={item.text} chat={id} />
+        </div>
+      )
+    case 'question':
+      return <Question chat={id} item={item} />
+    case 'notice':
+      return <Notice item={item} />
+    case 'turn':
+      return (
+        <Turn
+          item={item}
+          patches={patches ?? new Map()}
+          last={last}
+          busy={working}
+          pr={info?.pr}
+          said={said ?? ''}
+          onFork={forkable ? () => fork({ after: item.id }) : null}
+          onChanges={onChanges}
+          onSay={say}
+          more={flow.more(item.id, 'turn')}
+          undo={flow.undo(item.id)}
+        />
+      )
+    case 'wrap':
+      // The newest one only, until it's put away or you've said something since.
+      return item.closed || working || early ? null : <WrapBox chat={id} item={item} onSay={say} />
+  }
+})
 
 export function ChatView({
   id,
@@ -352,6 +449,7 @@ export function ChatView({
     (row) => row.kind === 'steps' || row.item.kind === 'text' || row.item.kind === 'turn',
   )
   const flow = chatflow({ chat: id, working, queue, points })
+  const of: Shared = { id, working, info, flow, say, fork, onChanges }
 
   return (
     <div
@@ -438,77 +536,29 @@ export function ChatView({
         <div className="yl-thread__col" ref={column}>
           <Folds value={folds}>
             {rows.map((row) => {
-              if (row.kind === 'steps')
-                return (
-                  <Steps
-                    key={row.id}
-                    chat={id}
-                    items={row.items}
-                    live={working && row === lastWork}
-                  />
-                )
-              const item = row.item
-              switch (item.kind) {
-                case 'user': {
+              const item = row.kind === 'item' ? row.item : undefined
+              const drawn = (
+                <ChatRow
+                  key={row.kind === 'steps' ? row.id : row.item.id}
+                  row={row}
+                  of={of}
+                  live={row.kind === 'steps' && working && row === lastWork}
                   // Where the agent can go back to before it: sent again in other words (not
                   // while it works), or forked from.
-                  const back = !item.queued && rewindable(data.items, placeOf(item))
-                  return [
-                    <UserMessage
-                      key={item.id}
-                      chat={id}
-                      item={item}
-                      canEdit={back && !working && Boolean(info) && info?.can?.edit !== false}
-                      canFork={back && info?.can?.fork !== false}
-                      onEdit={(text) => {
-                        if (info) sendMessage(id, [{ text }], info.setup, undefined, item.id)
-                      }}
-                      onFork={() => fork({ before: item.id })}
-                      more={flow.more(item.id, 'message')}
-                      waits={flow.waits(item)}
-                    />,
-                    flow.card(item.id),
-                  ]
-                }
-                case 'text':
-                  return (
-                    <div
-                      key={item.id}
-                      className="yl-say"
-                      data-item={item.id}
-                      data-live={item.live || undefined}
-                    >
-                      <Markdown text={item.text} chat={id} />
-                    </div>
-                  )
-                case 'question':
-                  return <Question key={item.id} chat={id} item={item} />
-                case 'notice':
-                  return <Notice key={item.id} item={item} />
-                case 'turn':
-                  return [
-                    <Turn
-                      key={item.id}
-                      item={item}
-                      patches={patches.get(item.id) ?? new Map()}
-                      last={item.id === lastTurn}
-                      busy={working}
-                      pr={info?.pr}
-                      said={said.get(item.id) ?? ''}
-                      onFork={forkable(item) ? () => fork({ after: item.id }) : null}
-                      onChanges={onChanges}
-                      onSay={say}
-                      more={flow.more(item.id, 'turn')}
-                      undo={flow.undo(item.id)}
-                    />,
-                    flow.card(item.id),
-                  ]
-                case 'wrap':
-                  // The newest one only, until it's put away or you've said something since.
-                  return item.closed || working || data.items.indexOf(item) < lastUserAt ? null : (
-                    <WrapBox key={item.id} chat={id} item={item} onSay={say} />
-                  )
-              }
+                  back={
+                    item?.kind === 'user' && !item.queued && rewindable(data.items, placeOf(item))
+                  }
+                  last={item?.kind === 'turn' && item.id === lastTurn}
+                  forkable={item?.kind === 'turn' && forkable(item)}
+                  patches={item?.kind === 'turn' ? patches.get(item.id) : undefined}
+                  said={item?.kind === 'turn' ? said.get(item.id) : undefined}
+                  early={item?.kind === 'wrap' && data.items.indexOf(item) < lastUserAt}
+                />
+              )
+              // Restore's card goes under a message of yours or a turn's line.
+              return item?.kind === 'user' || item?.kind === 'turn'
+                ? [drawn, flow.card(item.id)]
+                : drawn
             })}
             <Restored chat={id} working={working} lastUser={lastUser} />
           </Folds>

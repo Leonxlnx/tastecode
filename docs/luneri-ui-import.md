@@ -249,9 +249,16 @@ Each entry names the step of the base work that made the edit:
 - `workspace.ts` (panels): the example projects (start project and project list) only when
   `host.demo`. Why: examples only in the demo.
 
-### `apps/ui/src`: fixes (3)
+### `apps/ui/src`: fixes (4)
 
-- `chat/rows.ts` (perf): `rowsOf` hands back the same row object for a run of steps whose steps
+- `chat/ChatView.tsx` (perf, file counted above): the body of the column's `rows.map` moved
+  unchanged into `ChatRow`, a `memo` component in the same file; the map hands it the row, one
+  `of` object (chat id, `working`, `info`, `flow`, `say`, `fork`, `onChanges`, kept the same by
+  the React Compiler while none of them changes) and what a row needs worked out from the whole
+  chat (`live`, `back`, `last`, `forkable`, `patches`, `said`, `early`). Keys, Restore's card
+  and the markup are as before. Why: every streamed batch drew every row of the chat again; now
+  only the row it went into.
+- `chat/rows.ts` (perf, not counted above): `rowsOf` hands back the same row object for a run of steps whose steps
   are the same objects as last time (and for an item row whose item is), and the same changes map
   for a turn whose changed steps are the same, remembered in `WeakMap`s keyed by item. What it
   returns is otherwise unchanged. Why: every streamed batch (24 ms) rebuilt every row and map, so
