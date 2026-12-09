@@ -259,13 +259,14 @@ Each entry names the step of the base work that made the edit:
 
 ### `apps/ui/src`: fixes after the QA run of 2026-12-09
 
-Each entry names the bug of the QA report it fixes. A file edited only here is not in the counts
-above.
+Each entry names the bug of the QA report it fixes. A file not counted in the table above is
+said so (it is one more edited file).
 
-- `panel/QuickOpen.tsx` (bug 32, Go to file): `subsequence` takes a word's start further on only
-  when the rest of the query still follows it (`fits`); `score` is exported for its test
-  (`panel/QuickOpen.test.ts`, ours). Why: "note" found nothing for notes.txt and "readme" nothing
-  for README.md, because the jump to "txt" / ".md" left no room for the last letters.
+- `panel/QuickOpen.tsx` (bug 32, Go to file; not counted above): `subsequence` takes a
+  word's start further on only when the rest of the query still follows it (`fits`); `score`
+  is exported for its test (`panel/QuickOpen.test.ts`, ours). Why: "note" found nothing for
+  notes.txt and "readme" nothing for README.md, because the jump to "txt" / ".md" left no room
+  for the last letters.
 
 ### Removed here (13)
 
