@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
+import { HighlightStyle } from '@codemirror/language'
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
+import { tags as t } from '@lezer/highlight'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { dark, editorLook, followTerminal, terminalTheme, themedEditor } from './surfaces'
 import { resetThemeForTests, setThemePreference, startTheme } from './theme'
@@ -20,7 +22,8 @@ beforeEach(() => {
 })
 afterEach(() => {
   delete dark.terminal
-  delete dark.editor
+  delete dark.colours
+  delete dark.look
   vi.unstubAllGlobals()
 })
 
@@ -46,36 +49,49 @@ describe('terminal', () => {
 })
 
 describe('editor', () => {
-  const lightLook = EditorView.theme({ '&': { color: 'rgb(1, 2, 3)' } })
-  const darkLook = EditorView.theme({ '&': { color: 'rgb(4, 5, 6)' } })
+  const colours = HighlightStyle.define([{ tag: t.keyword, color: 'rgb(1, 2, 3)' }])
+  const darkColours = HighlightStyle.define([{ tag: t.keyword, color: 'rgb(4, 5, 6)' }])
+  const look = EditorView.theme({ '&': { fontSize: '12px' } })
+  const darkLook = EditorView.theme({ '&': { color: 'rgb(7, 8, 9)' } }, { dark: true })
+  const parts = (ext: unknown) => ext as unknown[]
 
-  it('gets exactly the light look in light', () => {
-    expect(editorLook(lightLook)).toBe(lightLook)
-    dark.editor = darkLook
-    expect(editorLook(lightLook)).toBe(lightLook)
+  it('gets the component’s own colours and look in light, and in dark while no dark set exists', () => {
+    expect(parts(editorLook(colours, look))).toHaveLength(2)
+    expect(parts(editorLook(colours, look))[1]).toBe(look)
     setThemePreference('dark')
-    expect(editorLook(lightLook)).toBe(darkLook)
+    expect(parts(editorLook(colours, look))).toHaveLength(2)
   })
 
-  it('swaps a live editor’s look with the theme', () => {
-    dark.editor = darkLook
+  it('in dark swaps the syntax colours and adds the dark look after the component’s', () => {
+    dark.colours = darkColours
+    dark.look = darkLook
+    expect(parts(editorLook(colours, look))).toHaveLength(2)
+    setThemePreference('dark')
+    const shown = parts(editorLook(colours, look))
+    expect(shown[1]).toBe(look)
+    expect(shown[2]).toBe(darkLook)
+  })
+
+  it('swaps a live editor’s look when the theme changes, and only then', () => {
+    dark.colours = darkColours
     const parent = document.createElement('div')
     document.body.append(parent)
-    const theme = themedEditor(lightLook)
+    const theme = themedEditor(colours, look)
     const view = new EditorView({
       parent,
       state: EditorState.create({ doc: 'x', extensions: [theme.extension] }),
     })
     const stop = theme.follow(view)
-    const color = () => getComputedStyle(view.dom).color
-    const before = color()
     const dispatch = vi.spyOn(view, 'dispatch')
     setThemePreference('dark')
     expect(dispatch).toHaveBeenCalledTimes(1)
+    setThemePreference('system')
+    expect(dispatch).toHaveBeenCalledTimes(2)
     setThemePreference('light')
     expect(dispatch).toHaveBeenCalledTimes(2)
-    expect(color()).toBe(before)
     stop()
+    setThemePreference('dark')
+    expect(dispatch).toHaveBeenCalledTimes(2)
     view.destroy()
   })
 })

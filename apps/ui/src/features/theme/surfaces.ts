@@ -7,13 +7,16 @@
  * The dark counterparts are the designer's to choose; until then (this plumbing alone) dark
  * gives the light ones too.
  */
+import { syntaxHighlighting, type HighlightStyle } from '@codemirror/language'
 import { Compartment, type Extension } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import type { ITheme } from '@xterm/xterm'
 import { currentTheme, onThemeChange, type Theme } from './theme'
 
-/** What dark draws instead of the light look. Unset: the light look. */
-export const dark: { terminal?: ITheme; editor?: Extension } = {}
+/** What dark draws instead of the light look. Unset: the light look. For the editor, `colours`
+    replaces the syntax colours and `look` is added after the component's own look (colours
+    only), so its layout stays the component's. */
+export const dark: { terminal?: ITheme; colours?: HighlightStyle; look?: Extension } = {}
 
 /** The terminal's colours for a theme. */
 export function terminalTheme(light: ITheme, theme: Theme = currentTheme()): ITheme {
@@ -28,24 +31,30 @@ export function followTerminal(term: { options: { theme?: ITheme } }, light: ITh
   })
 }
 
-/** The editor's look and colours for a theme. */
-export function editorLook(light: Extension, theme: Theme = currentTheme()): Extension {
-  return theme === 'dark' && dark.editor ? dark.editor : light
+/** The editor's syntax colours and look for a theme. */
+export function editorLook(
+  colours: HighlightStyle,
+  look: Extension,
+  theme: Theme = currentTheme(),
+): Extension {
+  if (theme !== 'dark' || (!dark.colours && !dark.look)) return [syntaxHighlighting(colours), look]
+  return [syntaxHighlighting(dark.colours ?? colours), look, dark.look ?? []]
 }
 
-/** An editor's look as one swappable extension: `extension` goes where the look went, and
-    `follow(view)` keeps it with the theme (returns how to stop). */
-export function themedEditor(light: Extension) {
+/** An editor's syntax colours and look as one swappable extension: `extension` goes where
+    the two went, and `follow(view)` keeps it with the theme (returns how to stop). */
+export function themedEditor(colours: HighlightStyle, look: Extension) {
   const slot = new Compartment()
-  let shown = editorLook(light)
+  let theme = currentTheme()
+  let shown = editorLook(colours, look, theme)
   return {
     extension: slot.of(shown),
     follow(view: EditorView) {
       return onThemeChange(() => {
-        const next = editorLook(light)
-        if (next === shown) return
-        shown = next
-        view.dispatch({ effects: slot.reconfigure(next) })
+        if (currentTheme() === theme) return
+        theme = currentTheme()
+        shown = editorLook(colours, look, theme)
+        view.dispatch({ effects: slot.reconfigure(shown) })
       })
     },
   }

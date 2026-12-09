@@ -21,7 +21,6 @@ import {
   indentOnInput,
   indentUnit,
   LanguageDescription,
-  syntaxHighlighting,
 } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
 import {
@@ -768,7 +767,7 @@ export default function CodeEditor({
     const parent = box.current
     if (!parent) return
     const language = new Compartment()
-    const theme = themedEditor([syntaxHighlighting(colours), look])
+    const theme = themedEditor(colours, look)
     const editor = new EditorView({
       parent,
       state: EditorState.create({
