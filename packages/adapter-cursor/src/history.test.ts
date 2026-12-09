@@ -165,6 +165,49 @@ describe('Cursor history', () => {
     expect(Buffer.from(only!.bytes!).toString('hex')).toBe(hash.toString('hex'))
   })
 
+  it('reads a first prompt TasteCode sent with its instructions as the words the user typed', async () => {
+    chat('00ac17b7-53f0-4a02-bdae-eb25c8ab52af', [
+      context,
+      query(
+        '<system-instructions>\nWrite like a clear, capable teammate.\n</system-instructions>\n\nFix the footer',
+      ),
+      reply('Fixed.'),
+      query('<system-instructions> is a tag I want explained'),
+      reply('It is…'),
+    ])
+    const source = createCursorHistorySource({ root })
+    const [listed] = await source.list()
+    expect(listed?.title).toBe('Fix the footer')
+    const prompts = (await source.read(listed!)).flatMap((event) =>
+      event.type === 'item.completed' && event.item.role === 'user' ? [event.item.text] : [],
+    )
+    // The server drops a saved turn as TasteCode's own only when its words match the stored ones.
+    expect(prompts).toEqual(['Fix the footer', '<system-instructions> is a tag I want explained'])
+  })
+
+  it('dates the first prompt at the chat start, even in a store written to for weeks', async () => {
+    chat('00ac17b7-53f0-4a02-bdae-eb25c8ab52af', [
+      { role: 'system', content: 'You are…' },
+      context,
+      query('Fix the footer'),
+      reply('Fixed.'),
+    ])
+    const source = createCursorHistorySource({ root })
+    const [listed] = await source.list()
+    // The store was written to last now; the chat's meta says it began at 1000.
+    const user = (await source.read(listed!)).find(
+      (event) => event.type === 'item.completed' && event.item.role === 'user',
+    )
+    expect(user?.type === 'item.completed' && user.item.createdAt).toBe(1000)
+  })
+
+  it('gives a store a revision no older reader gave it, so chats imported twice are read again', async () => {
+    chat('00ac17b7-53f0-4a02-bdae-eb25c8ab52af', [context, query('Fix the footer')])
+    const [listed] = await createCursorHistorySource({ root }).list()
+    // Readers before 2026-12-09 keyed a store by `<size>:<mtime>:<wal size>:<wal mtime>`.
+    expect(listed?.revision).toMatch(/^r2:/)
+  })
+
   it('resolves a chat TasteCode ran through Cursor to its session', () => {
     expect(createCursorHistorySource({ root }).resolveSessionId?.('cursor-abc')).toBe('abc')
   })

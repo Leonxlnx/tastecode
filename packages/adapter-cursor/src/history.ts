@@ -123,6 +123,14 @@ export function createCursorHistorySource(options: { root?: string } = {}): Curs
   }
 }
 
+/**
+ * Which reading of a store a revision stands for. A new value makes the server list and
+ * read every saved chat once more, so what an older reader got wrong is replaced: 2 took
+ * TasteCode's instructions off first prompts and dated them at the chat's start, without
+ * which Cursor turns showed twice.
+ */
+const READER = 2
+
 /** The store's size and time, with its write-ahead log's, which Cursor writes first. */
 async function revision(directory: string): Promise<{ key: string; mtimeMs: number } | undefined> {
   const [db, wal] = await Promise.all([
@@ -131,7 +139,7 @@ async function revision(directory: string): Promise<{ key: string; mtimeMs: numb
   ])
   if (!db?.isFile()) return undefined
   return {
-    key: `${db.size}:${db.mtimeMs}:${wal?.size ?? 0}:${wal?.mtimeMs ?? 0}`,
+    key: `r${READER}:${db.size}:${db.mtimeMs}:${wal?.size ?? 0}:${wal?.mtimeMs ?? 0}`,
     mtimeMs: Math.max(db.mtimeMs, wal?.mtimeMs ?? 0),
   }
 }
@@ -255,7 +263,22 @@ export function protobufFields(data: Uint8Array): Field[] {
 function query(message: Message): string {
   const words = contentText(message.content)
   const match = /<user_query>\s*([\s\S]*?)\s*<\/user_query>/.exec(words)
-  return match?.[1]?.trim() ?? ''
+  return withoutInstructions(match?.[1]?.trim() ?? '')
+}
+
+const INSTRUCTIONS_OPEN = '<system-instructions>\n'
+const INSTRUCTIONS_CLOSE = '\n</system-instructions>\n\n'
+
+/**
+ * The prompt without the instructions block the adapter puts in front of a chat's first
+ * prompt (adapter.ts): Cursor saves it inside the user's query. Left on, the saved turn
+ * matched no turn TasteCode stored, so the chat showed it a second time with the
+ * instructions in it, and a listed chat was titled after them.
+ */
+function withoutInstructions(words: string): string {
+  if (!words.startsWith(INSTRUCTIONS_OPEN)) return words
+  const end = words.indexOf(INSTRUCTIONS_CLOSE, INSTRUCTIONS_OPEN.length)
+  return end === -1 ? words : words.slice(end + INSTRUCTIONS_CLOSE.length).trim()
 }
 
 /** The folder Cursor tells the model it works in, in the context it sends first. */
@@ -283,13 +306,16 @@ export function cursorHistoryEvents(
   chat: Message[],
 ): DomainEvent[] {
   const turns: Turn[] = []
-  // The store keeps no times; the turns are spread over the chat's life in order.
+  // The store keeps no times; the turns are spread over the chat's life in order. The
+  // first prompt is the one the chat was made for, so it takes the chat's own time: the
+  // server matches a saved prompt to the one TasteCode sent within a minute, and spread
+  // over a store written to for weeks, even the first one landed days later.
   const at = (index: number) =>
     session.createdAt +
     Math.round(((session.updatedAt - session.createdAt) * index) / Math.max(chat.length, 1))
   chat.forEach((message, index) => {
     const id = `${session.id}:${index}`
-    const time = at(index)
+    const time = message.role === 'user' && turns.length === 0 ? session.createdAt : at(index)
     if (message.role === 'user') {
       const words = query(message)
       if (!words) return
