@@ -1448,35 +1448,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-overflow: ellipsis;
 }
 
-.yl-chat__tip {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  color: var(--nd-text-3);
-  font: 400 12.5px / 1 var(--font-ui);
-  transition:
-    opacity 200ms ease,
-    translate 320ms var(--nd-glide);
-}
-
-/* Something typed: the question goes at once (the words are where it was), and the
-   reminder at the line's end fades away to the right; emptied, it comes back the same
-   way. */
 .yl-chat__placeholder[data-typed] .yl-chat__ask {
   visibility: hidden;
 }
 
-.yl-chat__placeholder[data-typed] .yl-chat__tip {
-  opacity: 0;
-  translate: 6px 0;
-  transition:
-    opacity 110ms ease,
-    translate 180ms ease-in;
-}
-
-/* Attach, the permissions and Design on the left; the model on the right, stopping short
-   of send, whose top reaches up beside it. */
 .yl-chat__row {
   display: flex;
   align-items: center;
