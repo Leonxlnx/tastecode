@@ -13,6 +13,29 @@ import {
   parseKimiModels,
 } from './agents.js'
 
+/** Shaped like kimi-code's token file; the values are placeholders, not credentials. */
+const KIMI_LOGIN = JSON.stringify({
+  access_token: 'placeholder-access',
+  refresh_token: 'placeholder-refresh',
+  expires_at: 1,
+  scope: 'kimi-code',
+  token_type: 'Bearer',
+  expires_in: 900,
+})
+/** What kimi-code writes over the file after a rejected refresh (revokedTombstone). */
+const KIMI_REVOKED = `${JSON.stringify(
+  {
+    access_token: '',
+    refresh_token: '',
+    expires_at: 0,
+    scope: 'kimi-code',
+    token_type: 'Bearer',
+    expires_in: 0,
+  },
+  null,
+  2,
+)}\n`
+
 describe('ACP persisted sessions', () => {
   it('keeps provider-native session ids intact', () => {
     expect(parseAcpThreadId('acp-kimi-session_abc-123', 'kimi')).toBe('session_abc-123')
@@ -40,7 +63,7 @@ describe('ACP persisted sessions', () => {
     try {
       expect(await acpAccount('kimi', home, {})).toEqual({ signedIn: false })
       mkdirSync(join(home, '.kimi-code', 'credentials'), { recursive: true })
-      writeFileSync(join(home, '.kimi-code', 'credentials', 'kimi-code.json'), '{}')
+      writeFileSync(join(home, '.kimi-code', 'credentials', 'kimi-code.json'), KIMI_LOGIN)
       expect(await acpAccount('kimi', home)).toEqual({ signedIn: true })
       // No check declared for Qwen: state is unknown, reported signed-out so
       // the sign-in flow stays reachable.
@@ -74,7 +97,7 @@ describe('ACP persisted sessions', () => {
     const kimi = (...parts: string[]) => join(home, '.kimi-code', ...parts)
     const login = (name: string, root = kimi()) => {
       mkdirSync(join(root, 'credentials'), { recursive: true })
-      writeFileSync(join(root, 'credentials', name), '{}')
+      writeFileSync(join(root, 'credentials', name), KIMI_LOGIN)
     }
     beforeEach(() => {
       home = mkdtempSync(join(tmpdir(), 'acp-kimi-'))
@@ -116,6 +139,21 @@ describe('ACP persisted sessions', () => {
         '[providers."managed:kimi-code"]\nbase_url = "https://api.kimi.com/coding/v1"\n',
       )
       expect(await acpAccount('kimi', home, {})).toEqual({ signedIn: true })
+    })
+
+    it('is signed out once Kimi marked the login revoked or the file is unreadable', async () => {
+      mkdirSync(kimi(), { recursive: true })
+      writeFileSync(kimi('config.toml'), INTERNATIONAL)
+      login(SCOPED)
+      expect(await acpAccount('kimi', home, {})).toEqual({ signedIn: true })
+      // 136 bytes, the size of both files on the laptop where QA's turn failed.
+      expect(Buffer.byteLength(KIMI_REVOKED)).toBe(136)
+      writeFileSync(kimi('credentials', SCOPED), KIMI_REVOKED)
+      expect(await acpAccount('kimi', home, {})).toEqual({ signedIn: false })
+      writeFileSync(kimi('credentials', SCOPED), 'not json')
+      expect(await acpAccount('kimi', home, {})).toEqual({ signedIn: false })
+      writeFileSync(kimi('credentials', SCOPED), '{}')
+      expect(await acpAccount('kimi', home, {})).toEqual({ signedIn: false })
     })
 
     it('follows KIMI_CODE_HOME and the endpoint variables the CLI reads', async () => {

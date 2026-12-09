@@ -12,7 +12,9 @@ const STATUS_TIMEOUT_MS = 10_000
  * Sign-in state as far as the agent lets us observe it, cheapest check
  * first: the CLI's own status output (`authStatus`), the file a completed
  * login leaves behind (`credentialProbe`, existence only — reading it would
- * cross the credential boundary in rules/security.md), or a session the agent
+ * cross the credential boundary in rules/security.md — except where the CLI
+ * marks a dead login inside the file and `credentialUsable` answers only
+ * whether it still holds one), or a session the agent
  * either opens or refuses for want of a login (`sessionModels`). Without any
  * of them the state is unknown and reported as signed-out, which keeps the
  * sign-in flow reachable.
@@ -30,7 +32,10 @@ export async function acpAccount(
     })
     return { signedIn: spec.authStatus.signedIn.test(output) }
   }
-  if (spec.credentialProbe) return { signedIn: existsSync(credentialFile(spec, home, env)) }
+  if (spec.credentialProbe) {
+    const file = credentialFile(spec, home, env)
+    return { signedIn: existsSync(file) && (spec.credentialUsable?.(file) ?? true) }
+  }
   if (spec.sessionModels) return { signedIn: (await probeAgentSession(agentId)).signedIn }
   return { signedIn: false }
 }
