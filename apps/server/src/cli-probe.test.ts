@@ -194,3 +194,93 @@ describe('CLI probe', () => {
     expect(system.version).not.toHaveBeenCalled()
   })
 })
+
+describe('versions kept for the next launch', () => {
+  /** What one launch wrote, for the next to read. */
+  function shelf(initial?: string) {
+    const state = { saved: initial }
+    return {
+      state,
+      snapshot: {
+        read: () => state.saved,
+        write: vi.fn((value: string) => {
+          state.saved = value
+        }),
+      },
+    }
+  }
+
+  it('answers the next launch from the last one while the binary is the same', async () => {
+    vi.useFakeTimers()
+    const { state: kept, snapshot } = shelf()
+    const first = machine()
+    first.probe.keepVersionsIn(snapshot)
+    const read = first.probe.version('codex', { waitMs: 250 })
+    await vi.advanceTimersByTimeAsync(0)
+    await first.answer('codex-cli 1.4.0')
+    await read
+    expect(JSON.parse(kept.saved!).entries).toEqual([
+      expect.objectContaining({ command: 'codex', stamp: 'v1', version: 'codex-cli 1.4.0' }),
+    ])
+
+    await vi.advanceTimersByTimeAsync(24 * 60 * 60_000)
+    const next = machine()
+    next.probe.keepVersionsIn(snapshot)
+    // At once, without starting the CLI, through the launch's own work.
+    await expect(next.probe.version('codex', { waitMs: 250 })).resolves.toBe('codex-cli 1.4.0')
+    await expect(next.probe.binary('codex')).resolves.toBe('/bin/codex\u0000codex-cli 1.4.0')
+    await vi.advanceTimersByTimeAsync(19_000)
+    await next.probe.version('codex')
+    expect(next.system.version).not.toHaveBeenCalled()
+    // After it, a request reads it again behind the kept answer.
+    await vi.advanceTimersByTimeAsync(1_000)
+    await expect(next.probe.version('codex')).resolves.toBe('codex-cli 1.4.0')
+    expect(next.system.version).toHaveBeenCalledOnce()
+    await next.answer('codex-cli 1.5.0')
+    await expect(next.probe.version('codex')).resolves.toBe('codex-cli 1.5.0')
+  })
+
+  it('reads a replaced binary at once, and keeps no version a CLI would not say', async () => {
+    vi.useFakeTimers()
+    const { state: kept, snapshot } = shelf(
+      JSON.stringify({
+        version: 1,
+        entries: [{ command: 'grok', stamp: 'v1', version: 'grok 1.0.60', readAt: 0 }],
+      }),
+    )
+    const { state, system, answer, probe } = machine()
+    probe.keepVersionsIn(snapshot)
+    state.stamp = 'v2'
+    const read = probe.version('grok')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(system.version).toHaveBeenCalledOnce()
+    await answer('grok 1.0.61')
+    await expect(read).resolves.toBe('grok 1.0.61')
+
+    const silent = probe.version('opencode')
+    await vi.advanceTimersByTimeAsync(0)
+    await answer(undefined)
+    await silent
+    expect(
+      JSON.parse(kept.saved!).entries.map((entry: { command: string }) => entry.command),
+    ).toEqual(['grok'])
+  })
+
+  it('ignores a snapshot it cannot read', async () => {
+    vi.useFakeTimers()
+    for (const saved of [
+      '{',
+      JSON.stringify({ version: 2, entries: [] }),
+      JSON.stringify({
+        version: 1,
+        entries: [{ command: 'grok', stamp: 'v1', version: 7, readAt: 0 }],
+      }),
+    ]) {
+      const { system, probe } = machine()
+      probe.keepVersionsIn(shelf(saved).snapshot)
+      void probe.version('grok', { waitMs: 0 })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(system.version).toHaveBeenCalledOnce()
+    }
+  })
+})
