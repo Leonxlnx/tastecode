@@ -126,7 +126,8 @@ export function createCursorHistorySource(options: { root?: string } = {}): Curs
 /**
  * Which reading of a store a revision stands for. A new value makes the server list and
  * read every saved chat once more, so what an older reader got wrong is replaced: 2 took
- * TasteCode's instructions off first prompts, which left Cursor turns shown twice.
+ * TasteCode's instructions off first prompts and dated them at the chat's start, without
+ * which Cursor turns showed twice.
  */
 const READER = 2
 
@@ -305,13 +306,16 @@ export function cursorHistoryEvents(
   chat: Message[],
 ): DomainEvent[] {
   const turns: Turn[] = []
-  // The store keeps no times; the turns are spread over the chat's life in order.
+  // The store keeps no times; the turns are spread over the chat's life in order. The
+  // first prompt is the one the chat was made for, so it takes the chat's own time: the
+  // server matches a saved prompt to the one TasteCode sent within a minute, and spread
+  // over a store written to for weeks, even the first one landed days later.
   const at = (index: number) =>
     session.createdAt +
     Math.round(((session.updatedAt - session.createdAt) * index) / Math.max(chat.length, 1))
   chat.forEach((message, index) => {
     const id = `${session.id}:${index}`
-    const time = at(index)
+    const time = message.role === 'user' && turns.length === 0 ? session.createdAt : at(index)
     if (message.role === 'user') {
       const words = query(message)
       if (!words) return

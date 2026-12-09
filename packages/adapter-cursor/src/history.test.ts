@@ -185,6 +185,22 @@ describe('Cursor history', () => {
     expect(prompts).toEqual(['Fix the footer', '<system-instructions> is a tag I want explained'])
   })
 
+  it('dates the first prompt at the chat start, even in a store written to for weeks', async () => {
+    chat('00ac17b7-53f0-4a02-bdae-eb25c8ab52af', [
+      { role: 'system', content: 'You are…' },
+      context,
+      query('Fix the footer'),
+      reply('Fixed.'),
+    ])
+    const source = createCursorHistorySource({ root })
+    const [listed] = await source.list()
+    // The store was written to last now; the chat's meta says it began at 1000.
+    const user = (await source.read(listed!)).find(
+      (event) => event.type === 'item.completed' && event.item.role === 'user',
+    )
+    expect(user?.type === 'item.completed' && user.item.createdAt).toBe(1000)
+  })
+
   it('gives a store a revision no older reader gave it, so chats imported twice are read again', async () => {
     chat('00ac17b7-53f0-4a02-bdae-eb25c8ab52af', [context, query('Fix the footer')])
     const [listed] = await createCursorHistorySource({ root }).list()
