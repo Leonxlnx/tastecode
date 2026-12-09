@@ -147,11 +147,11 @@ export function pickHelperAccount(request: HelperAccountRequest): HelperAccountC
 /** The room of an account a sub-agent may be placed on. */
 type UsableRoom = Exclude<AccountRoom, 'full' | 'nearly_full'>
 
-const TIER: Record<UsableRoom, number> = {
+const TIER = {
   free: 0,
   unknown: 1,
   near: 2,
-}
+} satisfies Record<UsableRoom, number>
 
 /** The windows that still apply: one whose reset passed holds an old reading. */
 function current(windows: readonly PoolWindow[], now: number): PoolWindow[] {
@@ -213,13 +213,13 @@ export type AgentAccountRoom = {
   resets_in?: string
 }
 
-const ROOM_TEXT: Record<AccountRoom, AgentAccountRoom['room']> = {
+const ROOM_TEXT = {
   free: 'has room',
   near: 'near its limit',
   nearly_full: 'nearly full',
   full: 'at its limit',
   unknown: 'not read yet',
-}
+} satisfies Record<AccountRoom, AgentAccountRoom['room']>
 
 export function agentAccountRoom(
   account: PoolAccount,

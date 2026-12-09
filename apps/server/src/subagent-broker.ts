@@ -1144,11 +1144,12 @@ export class SubagentBroker implements AgentToolsBroker {
 }
 
 /** What the run's report says about the account that failed it. */
-const ACCOUNT_FAILURE_TEXT: Record<SubagentAccountFailure, (label: string) => string> = {
-  limit: (label) => `The account ${label} reached its plan limit.`,
-  signed_out: (label) => `The account ${label} is signed out; sign in to it in Settings > Agents.`,
-  missing: (label) => `The folder of the account ${label} is missing.`,
-}
+const ACCOUNT_FAILURE_TEXT = {
+  limit: (label: string) => `The account ${label} reached its plan limit.`,
+  signed_out: (label: string) =>
+    `The account ${label} is signed out; sign in to it in Settings > Agents.`,
+  missing: (label: string) => `The folder of the account ${label} is missing.`,
+} satisfies Record<SubagentAccountFailure, (label: string) => string>
 
 /** The contract's snapshot states are fewer; the run keeps the exact one. */
 function subagentState(state: SubagentRunState): SubagentState {
