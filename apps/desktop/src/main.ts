@@ -1341,6 +1341,11 @@ ipcMain.on('harness:workingAgents', (event, value: unknown) => {
   if (count !== undefined) keepAwake.update(count)
 })
 
+ipcMain.handle('harness:setTheme', (event, preference: unknown) => {
+  requireOwnRenderer(event.sender)
+  nativeTheme.themeSource = windowThemeSource(preference)
+})
+
 // The interface's page after every theme change (and at every start): the native theme, the
 // colour behind the page in each of its windows, and the same at the next launch.
 ipcMain.handle('harness:setUiTheme', (event, value: unknown) => {
@@ -1358,11 +1363,6 @@ ipcMain.handle('harness:setUiTheme', (event, value: unknown) => {
   } catch {
     // Only the next launch's first frames depend on it.
   }
-})
-
-ipcMain.handle('harness:setTheme', (event, preference: unknown) => {
-  requireOwnRenderer(event.sender)
-  nativeTheme.themeSource = windowThemeSource(preference)
 })
 
 // The renderer reports the colours it actually paints where the native chrome
