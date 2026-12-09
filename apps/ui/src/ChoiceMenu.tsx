@@ -132,6 +132,7 @@ export function ChoiceMenu({
   iconMid = CHIP_ICON_MID,
   centred = false,
   point = null,
+  enter,
   onPick,
   onCreate,
   onClose,
@@ -163,6 +164,7 @@ export function ChoiceMenu({
   centred?: boolean
   /** Opens at this point instead (a right-click), still below it if there's room. */
   point?: { x: number; y: number } | null
+  enter?: 'back' | undefined
   onPick: (id: string) => void
   onCreate?: (name: string) => void
   /** `returnFocus`: put focus back on the chip (closing from the keyboard). */
@@ -443,6 +445,7 @@ export function ChoiceMenu({
       aria-activedescendant={!search && active ? `${id}-${active}` : undefined}
       data-closing={closing ? '' : undefined}
       data-side={place?.side}
+      data-enter={enter}
       style={
         place
           ? { left: place.left, top: place.top, bottom: place.bottom, width }

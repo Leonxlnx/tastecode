@@ -571,6 +571,17 @@ export function deleteChat(chat: string) {
   send({ type: 'chat.delete', chat })
 }
 
+/** A project forgotten: its chats leave the list at once. The server keeps them for when its
+    folder is added again; with no server (the designer's demo), they're deleted. */
+export function removeProject(cwd: string) {
+  if (!host.engine) {
+    for (const chat of state.chats) if (chat.cwd === cwd) deleteChat(chat.id)
+    return
+  }
+  set({ chats: state.chats.filter((chat) => chat.cwd !== cwd) })
+  send({ type: 'chat.removeProject', cwd })
+}
+
 /** Opens a link from a chat in your browser (https only). */
 export function openLink(url: string) {
   if (!/^https:\/\//i.test(url)) return

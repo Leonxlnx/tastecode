@@ -20,8 +20,9 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { SearchIcon } from './icons'
-import { ProjectIcon } from './pages/NavIcons'
+import { ChevronIcon, ProjectIcon } from './pages/NavIcons'
 import { PROJECT_ICONS } from './pages/project-icons'
+import { reducedMotion } from './pages/motion'
 import { colorValue, PROJECT_COLORS } from './projectLook'
 
 /** As every menu: it fades out in 100ms, then it's taken away. */
@@ -33,6 +34,44 @@ const COLUMNS = 10
 /** What the keys or the pointer are on: an icon by its id, or a colour (`c:` and its id). */
 const COLOR = 'c:'
 
+const SLIDE = 24
+
+const LEAVE_MS = 160
+
+export function handOff(sheet: Element | null, way: 1 | -1 = 1) {
+  if (!(sheet instanceof HTMLElement)) return null
+  const rect = sheet.getBoundingClientRect()
+  if (reducedMotion()) return rect
+  const ghost = sheet.cloneNode(true) as HTMLElement
+  ghost.removeAttribute('data-closing')
+  ghost.removeAttribute('data-enter')
+  ghost.removeAttribute('data-morph')
+  ghost.inert = true
+  Object.assign(ghost.style, {
+    left: `${rect.left}px`,
+    top: `${rect.top}px`,
+    bottom: 'auto',
+    animation: 'none',
+    zIndex: '61',
+    pointerEvents: 'none',
+  })
+  sheet.style.visibility = 'hidden'
+  sheet.parentElement?.append(ghost)
+  ghost
+    .animate(
+      [
+        { opacity: 1, translate: '0 0' },
+        { opacity: 0, translate: `${-SLIDE * way}px 0` },
+      ],
+      { duration: LEAVE_MS, easing: 'cubic-bezier(0.4, 0, 0.6, 1)', fill: 'forwards' },
+    )
+    .finished.then(
+      () => ghost.remove(),
+      () => ghost.remove(),
+    )
+  return rect
+}
+
 export function IconMenu({
   open,
   anchor,
@@ -41,7 +80,11 @@ export function IconMenu({
   onIcon,
   onColor,
   onClose,
+  onBack,
+  from: fromIn,
 }: {
+  from?: DOMRect | null
+  onBack?: () => void
   open: boolean
   anchor: RefObject<HTMLElement | null>
   /** The icon in use (`folder` for none). */
@@ -52,6 +95,7 @@ export function IconMenu({
   onColor: (id: string) => void
   onClose: (returnFocus: boolean) => void
 }) {
+  const from = fromIn ?? null
   const [shown, setShown] = useState(open)
   const [closing, setClosing] = useState(false)
   const [query, setQuery] = useState('')
@@ -59,11 +103,13 @@ export function IconMenu({
   const [place, setPlace] = useState<{ left: number; top?: number; bottom?: number } | null>(null)
   const sheet = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
+  const [morph, setMorph] = useState<DOMRect | null>(null)
 
   // Mounted while open; on close it fades out, then goes. Each opening starts afresh.
   useEffect(() => {
     if (open) {
       setShown(true)
+      setMorph(from)
       setClosing(false)
       setQuery('')
       setLit(null)
@@ -81,9 +127,17 @@ export function IconMenu({
   // Hung under what opened it, its first icon under that one's, else over it.
   useLayoutEffect(() => {
     if (!shown || place || !sheet.current) return
+    const box = sheet.current.getBoundingClientRect()
+    const was = morph
+    if (was) {
+      setPlace({
+        left: Math.round(Math.min(Math.max(was.left, 8), innerWidth - box.width - 8)),
+        top: Math.round(Math.min(Math.max(was.top, 8), innerHeight - box.height - 8)),
+      })
+      return
+    }
     const at = anchor.current?.getBoundingClientRect()
     if (!at) return
-    const box = sheet.current.getBoundingClientRect()
     const left = Math.round(Math.min(Math.max(at.left - 4, 8), innerWidth - box.width - 8))
     const below = at.bottom + 6
     setPlace(
@@ -181,6 +235,9 @@ export function IconMenu({
     } else if (e.key === 'Tab') {
       e.preventDefault()
       onClose(true)
+    } else if (e.key === 'Backspace' && !query && onBack) {
+      e.preventDefault()
+      onBack()
     }
   }
 
@@ -192,6 +249,7 @@ export function IconMenu({
       aria-label="Icon and colour"
       data-side={place?.bottom !== undefined ? 'above' : undefined}
       data-closing={closing || undefined}
+      data-morph={morph ? '' : undefined}
       style={
         {
           ...(place
@@ -204,9 +262,25 @@ export function IconMenu({
     >
       <div className="yl-dd__card">
         <label className="yl-mp__search">
-          <span className="yl-dd__icon">
-            <SearchIcon />
-          </span>
+          {onBack ? (
+            <button
+              type="button"
+              className="yl-dd__icon yl-icm__back yl-hov"
+              aria-label="Back"
+              tabIndex={-1}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.preventDefault()
+                onBack()
+              }}
+            >
+              <ChevronIcon size={14} className="yl-icm__chevron" />
+            </button>
+          ) : (
+            <span className="yl-dd__icon">
+              <SearchIcon />
+            </span>
+          )}
           <input
             ref={input}
             className="yl-mp__input"

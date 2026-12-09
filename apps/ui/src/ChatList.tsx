@@ -42,6 +42,7 @@ import {
   beforeChatsChange,
   deleteChat,
   markChat,
+  removeProject,
   renameChat,
   useChats,
   useChatsKnown,
@@ -69,7 +70,7 @@ import {
 import { play, snapshot, stillCopy, type Snapshot } from './flip'
 import { host } from './host'
 import { onMenuCommand } from './desktopMenu'
-import { IconMenu } from './IconMenu'
+import { handOff, IconMenu } from './IconMenu'
 import {
   ActivityIcon,
   FailedIcon,
@@ -86,7 +87,7 @@ import {
   WaitingIcon,
 } from './icons'
 import { reducedMotion } from './pages/motion'
-import { setProjectLook, useWorkspace } from './workspace'
+import { forgetFolder, setProjectLook, useWorkspace } from './workspace'
 import { ChevronIcon, DotsIcon, FolderIcon, ProjectIcon, SortIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { NO_FOLDER } from './places'
@@ -212,13 +213,16 @@ export function ChatList({
   const hueOf = (id: string) => opened.find((one) => one.id === id)?.color
   // A project's icon and colour being changed (right-click on its row), and its icon.
   const [lookFor, setLookFor] = useState<string | null>(null)
+  const [lookFrom, setLookFrom] = useState<DOMRect | null>(null)
+  const [cameBack, setCameBack] = useState(false)
   const lookAnchor = useRef<HTMLElement | null>(null)
   const chats = [...real.map(listed), ...examples]
   const pinned = kept.filter((id) => chats.some((chat) => chat.id === id))
   const [view, setViewState] = useState(loadView)
   const [now, setNow] = useState(() => Date.now())
   const [hold, setHold] = useState<Hold | null>(null)
-  const [menu, setMenu] = useState<'organize' | 'chat' | null>(null)
+  const [menu, setMenu] = useState<'organize' | 'chat' | 'project' | null>(null)
+  const [menuProject, setMenuProject] = useState<string | null>(null)
   const [menuChat, setMenuChat] = useState<string | null>(null)
   const [menuPoint, setMenuPoint] = useState<{ x: number; y: number } | null>(null)
   const [menuKeys, setMenuKeys] = useState(false)
@@ -863,12 +867,16 @@ export function ChatList({
                       aria-expanded={unfolded}
                       onClick={() => toggle('collapsed', section.key)}
                       onContextMenu={(e) => {
-                        // A folder's icon and colour (the user's ask); not No folder's, nor
-                        // an example's.
-                        if (!section.project.opened) return
+                        if (!section.project.opened || section.project === NO_FOLDER) return
                         e.preventDefault()
                         lookAnchor.current = e.currentTarget.querySelector('.yl-cproj__icon')
-                        setLookFor(section.project.id)
+                        menuAnchor.current = e.currentTarget
+                        menuReturn.current = e.currentTarget
+                        setMenuPoint({ x: e.clientX, y: e.clientY })
+                        setMenuProject(section.project.id)
+                        setMenuKeys(e.button !== 2)
+                        setCameBack(false)
+                        setMenu('project')
                       }}
                     >
                       <span className="yl-cproj__icon">
@@ -1010,8 +1018,66 @@ export function ChatList({
         onPick={pickForChat}
         onClose={closeMenu}
       />
+      <ChoiceMenu
+        open={menu === 'project'}
+        fromKeys={menuKeys}
+        anchor={menuAnchor}
+        label="Project"
+        width={216}
+        iconMid={MORE_ICON}
+        point={menuPoint}
+        enter={cameBack ? 'back' : undefined}
+        choices={[
+          { id: 'new', label: 'New chat', icon: <PlusIcon size={14} /> },
+          { id: 'look', label: 'Change icon…', icon: <PencilIcon /> },
+        ]}
+        value=""
+        actions={
+          menuProject
+            ? [
+                {
+                  id: 'remove',
+                  label: 'Remove project…',
+                  icon: <TrashIcon />,
+                  confirm: {
+                    detail: `Its chats leave ${PRODUCT_NAME} until you add the folder again. The folder and its files stay as they are.`,
+                    verb: 'Remove',
+                  },
+                  onSelect: () => {
+                    const id = menuProject
+                    setMenu(null)
+                    for (const chat of real) if (chat.cwd === id) onGone(chat.id)
+                    removeProject(id)
+                    forgetFolder(id)
+                  },
+                },
+              ]
+            : []
+        }
+        onPick={(choice) => {
+          if (!menuProject) return
+          if (choice === 'new') onNewChat(menuProject)
+          else if (choice === 'look') {
+            keepFocus.current = true
+            setCameBack(false)
+            setLookFrom(handOff(document.querySelector('.yl-dd.yl-cm[aria-label="Project"]')))
+            setLookFor(menuProject)
+          }
+        }}
+        onClose={closeMenu}
+      />
       <IconMenu
         open={!!lookFor}
+        from={lookFrom}
+        onBack={() => {
+          handOff(document.querySelector('.yl-dd.yl-np__icons'), -1)
+          keepFocus.current = false
+          setLookFor(null)
+          setLookFrom(null)
+          setCameBack(true)
+          setMenuKeys(true)
+          setMenu('project')
+        }}
         anchor={lookAnchor}
         icon={(lookFor && glyphOf(lookFor)) || 'folder'}
         color={(lookFor && hueOf(lookFor)) || ''}
@@ -1019,6 +1085,7 @@ export function ChatList({
         onColor={(color) => lookFor && void setProjectLook(lookFor, { color })}
         onClose={(returnFocus) => {
           setLookFor(null)
+          setLookFrom(null)
           if (returnFocus) lookAnchor.current?.closest('button')?.focus({ preventScroll: true })
         }}
       />
