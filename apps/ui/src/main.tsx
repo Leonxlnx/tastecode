@@ -8,6 +8,7 @@ import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { Recover } from './Recover'
 import { startZoom } from './zoom'
+import { startTheme } from './features/theme/theme'
 
 document.documentElement.dataset['platform'] = window.yolren?.platform ?? 'web'
 // Which native material shows through the sidebar; 'none' means the page paints it solid.
@@ -51,6 +52,8 @@ EventTarget.prototype.addEventListener = function (
 
 // The zoom you left it at, before anything is drawn.
 startZoom()
+// The theme you chose, too.
+startTheme()
 
 const root = document.getElementById('root')
 if (root) {

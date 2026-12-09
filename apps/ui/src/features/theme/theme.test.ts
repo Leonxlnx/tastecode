@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   applyTheme,
@@ -166,5 +168,56 @@ describe('hexOfRgb', () => {
     expect(hexOfRgb('rgba(0, 0, 0, 1)')).toBe('#000000')
     expect(hexOfRgb('rgba(0, 0, 0, 0)')).toBeUndefined()
     expect(hexOfRgb('transparent')).toBeUndefined()
+  })
+})
+
+describe('public/theme-boot.js', () => {
+  const boot = readFileSync(path.join(__dirname, '../../../public/theme-boot.js'), 'utf8')
+  const run = () => new Function(boot)()
+
+  it('changes nothing when no theme is kept or it is light', () => {
+    run()
+    expect(root().dataset['theme']).toBe('light')
+    expect(root().style.colorScheme).toBe('')
+    localStorage.setItem(THEME_KEY, 'light')
+    run()
+    expect(root().dataset['theme']).toBe('light')
+  })
+
+  it('puts a kept dark theme, or system on a dark system, on the page', () => {
+    fakeSystem(true)
+    localStorage.setItem(THEME_KEY, 'system')
+    run()
+    expect(root().dataset['theme']).toBe('dark')
+    root().dataset['theme'] = 'light'
+    fakeSystem(false)
+    run()
+    expect(root().dataset['theme']).toBe('light')
+    localStorage.setItem(THEME_KEY, 'dark')
+    run()
+    expect(root().dataset['theme']).toBe('dark')
+    expect(root().style.colorScheme).toBe('dark')
+  })
+
+  it('reads the key the store keeps', () => {
+    expect(boot).toContain(`'${THEME_KEY}'`)
+  })
+})
+
+describe('wiring', () => {
+  const ui = path.join(__dirname, '../../..')
+  it('index.html runs the boot script blocking, in the head, before the app', () => {
+    const html = readFileSync(path.join(ui, 'index.html'), 'utf8')
+    const boot = html.indexOf('<script src="/theme-boot.js"></script>')
+    expect(boot).toBeGreaterThan(-1)
+    expect(boot).toBeLessThan(html.indexOf('</head>'))
+    expect(boot).toBeLessThan(html.indexOf('type="module"'))
+    expect(html).toContain('data-theme="light"')
+  })
+  it('main.tsx starts the theme before the first render', () => {
+    const main = readFileSync(path.join(ui, 'src/main.tsx'), 'utf8')
+    const start = main.indexOf('startTheme()')
+    expect(start).toBeGreaterThan(-1)
+    expect(start).toBeLessThan(main.indexOf('createRoot('))
   })
 })
