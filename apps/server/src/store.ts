@@ -24,6 +24,7 @@ import {
   ProviderIdSchema,
   ProviderRuntimeSettingsSchema,
   SidebarSettingsSchema,
+  SubagentAccountsSchema,
 } from '@harness/contracts'
 import type {
   AccountContextSettings,
@@ -42,6 +43,7 @@ import type {
   ProviderRuntimeSettings,
   SidebarSettings,
   SessionSearchResult,
+  SubagentAccounts,
   SubagentSettings,
   ThreadLifecycle,
   ThreadSettings,
@@ -84,6 +86,7 @@ const HIDDEN_MODELS_SETTING = 'hidden-models'
 const PROVIDER_ROSTER_SETTING = 'provider-roster'
 const COMPOSER_DEFAULTS_SETTING = 'composer-defaults'
 const SUBAGENT_OTHER_PROVIDERS_SETTING = 'subagent-other-providers'
+const SUBAGENT_ACCOUNTS_SETTING = 'subagent-accounts'
 const LIMIT_SNAPSHOT_SETTING = 'limit-snapshot'
 const AUTOMATIC_BACKGROUND_MODEL_PREFERENCE: BackgroundModelPreference = Object.freeze({
   mode: 'automatic',
@@ -2931,18 +2934,32 @@ export class Store {
     this.#writeAppSetting.run(HIDDEN_MODELS_SETTING, JSON.stringify(keys))
   }
 
-  /** Whether sub-agents may use other providers; absent until the user answered. */
+  /**
+   * Whether sub-agents may use other providers, absent until the user answered,
+   * and which accounts they run as, absent until the user chose.
+   */
   subagentSettings(): SubagentSettings {
-    const value = sqliteRow<StringValueRow>(
+    const other = sqliteRow<StringValueRow>(
       this.#readAppSetting,
       SUBAGENT_OTHER_PROVIDERS_SETTING,
     )?.value
-    return value === 'true' || value === 'false' ? { otherProviders: value === 'true' } : {}
+    const accounts = SubagentAccountsSchema.safeParse(
+      sqliteRow<StringValueRow>(this.#readAppSetting, SUBAGENT_ACCOUNTS_SETTING)?.value,
+    )
+    return {
+      ...(other === 'true' || other === 'false' ? { otherProviders: other === 'true' } : {}),
+      ...(accounts.success ? { accounts: accounts.data } : {}),
+    }
   }
 
   setSubagentOtherProviders(allowed: boolean): SubagentSettings {
     this.#writeAppSetting.run(SUBAGENT_OTHER_PROVIDERS_SETTING, String(allowed))
-    return { otherProviders: allowed }
+    return this.subagentSettings()
+  }
+
+  setSubagentAccounts(accounts: SubagentAccounts): SubagentSettings {
+    this.#writeAppSetting.run(SUBAGENT_ACCOUNTS_SETTING, accounts)
+    return this.subagentSettings()
   }
 
   /** The desktop's provider roster; null until a desktop saved one. */

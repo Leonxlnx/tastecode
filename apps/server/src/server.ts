@@ -2152,8 +2152,13 @@ export function startServer(
       case 'subagents.settings':
         return store.subagentSettings()
 
-      case 'subagents.updateSettings':
-        return store.setSubagentOtherProviders(parseParams(method, params).otherProviders)
+      case 'subagents.updateSettings': {
+        const p = parseParams(method, params)
+        store.setSubagentOtherProviders(p.otherProviders)
+        return p.accounts === undefined
+          ? store.subagentSettings()
+          : store.setSubagentAccounts(p.accounts)
+      }
 
       case 'phone.status':
         return phoneAccess.status()
