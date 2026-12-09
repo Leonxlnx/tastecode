@@ -475,6 +475,8 @@ export function ChatView({
                   return (
                     <Turn
                       key={item.id}
+                      agent={info?.setup.agent}
+                      account={info?.account}
                       item={item}
                       patches={patches.get(item.id) ?? new Map()}
                       last={item.id === lastTurn}

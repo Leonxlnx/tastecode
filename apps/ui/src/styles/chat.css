@@ -1707,7 +1707,8 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   color: #fff;
 }
 
-.yl-resume__card {
+.yl-resume__card,
+.yl-limitc__card {
   padding: 13px 16px 14px;
 }
 
@@ -1728,4 +1729,31 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-resume__ask {
   color: var(--nd-text-2);
   font-weight: 400;
+}
+
+.yl-limitc__card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.yl-limitc__mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-top: 2px;
+  border-radius: 10px;
+  corner-shape: squircle;
+  background: rgb(183 121 31 / 12%);
+  color: #b7791f;
+}
+
+.yl-limitc__words {
+  min-width: 0;
+}
+
+.yl-limitc .yl-wrap__tray {
+  justify-content: flex-start;
 }

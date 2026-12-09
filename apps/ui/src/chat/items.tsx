@@ -51,7 +51,7 @@ import { reducedMotion } from '../pages/motion'
 import { baseName, dirName } from '../paths'
 import { PRODUCT_NAME } from '../product'
 import { Tip } from '../Tip'
-import { CutCard } from './Cards'
+import { CutCard, LimitCard } from './Cards'
 import {
   answerAsk,
   arrivesQuietly,
@@ -1106,6 +1106,8 @@ function FileRow({ id, file, hunks }: { id: string; file: ChatFile; hunks: ChatH
  * a quiet line saying how it went.
  */
 export function Turn({
+  agent,
+  account,
   item,
   patches,
   last,
@@ -1130,9 +1132,12 @@ export function Turn({
   onFork: (() => void) | null
   onChanges: () => void
   onSay: (text: string) => void
+  /** The chat's agent and the account it runs on, for a turn stopped at a limit. */
+  agent?: string | undefined
+  account?: string | undefined
 }) {
   const { near, on } = useNear()
-  const card = last && !busy && !!item.cut
+  const card = last && !busy && (!!item.cut || !!item.limit)
   const added = item.files.reduce((sum, file) => sum + file.added, 0)
   const removed = item.files.reduce((sum, file) => sum + file.removed, 0)
   return (
@@ -1183,6 +1188,9 @@ export function Turn({
         </section>
       )}
       {card && item.cut && <CutCard ms={item.ms} busy={busy} onSay={onSay} />}
+      {card && item.limit && (
+        <LimitCard agent={agent} account={account} busy={busy} onSay={onSay} />
+      )}
       <p className="yl-turn" data-state={item.state} hidden={card || undefined} {...on}>
         {item.cut ? (
           item.ms >= 1000 ? (
@@ -1190,6 +1198,8 @@ export function Turn({
           ) : (
             `Cut off when ${PRODUCT_NAME} closed`
           )
+        ) : item.limit ? (
+          `Stopped at the limit after ${took(item.ms)}`
         ) : item.state === 'failed' ? (
           <>
             <FailedIcon />
