@@ -716,6 +716,7 @@ describe('recovering interrupted turns', () => {
         type: 'turn.completed',
         turnId: 'turn-1',
         status: 'interrupted',
+        completedAt: expect.any(Number),
       })
       expect(
         recovered.filter(
@@ -728,6 +729,7 @@ describe('recovering interrupted turns', () => {
         type: 'turn.completed',
         turnId: 'design-turn',
         status: 'interrupted',
+        completedAt: expect.any(Number),
       })
       expect(designEvents).toContainEqual({ type: 'user_input.resolved', id: 'design-input' })
       expect(designEvents.some((event) => event.type === 'thread.error')).toBe(true)
@@ -738,6 +740,47 @@ describe('recovering interrupted turns', () => {
       expect(restarted.history('thread-1')).toHaveLength(recoveredLength)
     } finally {
       restarted.close()
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('ends an interrupted turn when its chat was last written to, not at the restart', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-interrupted-time-'))
+    const file = path.join(dir, 'harness.db')
+    try {
+      vi.setSystemTime(10_000)
+      const seeded = new Store(file)
+      seeded.addProject('/repo')
+      seedThread(seeded, 'thread-1', 'turn-1')
+      vi.setSystemTime(11_000)
+      seeded.append('thread-1', lifecycleItem('answer', 'turn-1', 'message'))
+      // The answer streamed until the app quit, 9 s into the turn.
+      vi.setSystemTime(19_000)
+      seeded.append('thread-1', {
+        type: 'item.delta',
+        turnId: 'turn-1',
+        itemId: 'answer',
+        textDelta: 'still writing',
+      })
+      seeded.close()
+
+      // The next launch comes 12 s later.
+      vi.setSystemTime(31_000)
+      const restarted = new Store(file)
+      try {
+        expect(restarted.recoverInterruptedThreads()).toEqual(['thread-1'])
+        expect(restarted.history('thread-1').map(({ event }) => event)).toContainEqual({
+          type: 'turn.completed',
+          turnId: 'turn-1',
+          status: 'interrupted',
+          completedAt: 19_000,
+        })
+      } finally {
+        restarted.close()
+      }
+    } finally {
+      vi.useRealTimers()
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   })
