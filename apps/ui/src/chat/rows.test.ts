@@ -15,12 +15,9 @@ describe('rowsOf', () => {
 
   it('draws the same rows as before', () => {
     const { rows, patches, said, turns } = rowsOf(chat)
-    expect(rows.map((row) => (row.kind === 'steps' ? `steps:${row.items.length}` : row.item.id))).toEqual([
-      'u1',
-      'steps:2',
-      'x1',
-      'turn1',
-    ])
+    expect(
+      rows.map((row) => (row.kind === 'steps' ? `steps:${row.items.length}` : row.item.id)),
+    ).toEqual(['u1', 'steps:2', 'x1', 'turn1'])
     expect([...patches.get('turn1')!.keys()]).toEqual(['a.ts'])
     expect(said.get('turn1')).toBe('done')
     expect(turns).toBe(1)
