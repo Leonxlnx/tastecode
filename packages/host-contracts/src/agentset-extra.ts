@@ -86,6 +86,9 @@ export type AgentsSetup = {
   /** Whether an agent may start sub-agents on other agents without being asked to; absent:
       the backend can't say. */
   helpers?: boolean
+  /** Whether a helper may run as another of its agent's accounts than its chat's (the backend
+      picks one with room); absent: the backend can't say. */
+  helperAccounts?: boolean
   /** null: the backend keeps no API connections, so none can be made. */
   connections: ApiConnection[] | null
   found: FoundAccount[]
@@ -120,6 +123,8 @@ export type AgentsSetupClientMessage =
   | { type: 'agents.checkUpdates' }
   /** Whether agents may start sub-agents on other agents without being asked to. */
   | { type: 'agents.helpers'; on: boolean }
+  /** Whether a helper may run as another of its agent's accounts than its chat's. */
+  | { type: 'agents.helperAccounts'; on: boolean }
   /** Leaves models out of the model picker, or puts them back (`ChatSetup` keys:
       `<agent>:<URI-encoded model id>`). */
   | { type: 'agents.hide'; keys: string[]; hidden: boolean }

@@ -153,6 +153,7 @@ const SETUP_TYPES = new Set<string>([
   'agents.stopRun',
   'agents.checkUpdates',
   'agents.helpers',
+  'agents.helperAccounts',
   'agents.hide',
   'agents.connection',
   'agents.dropConnection',
@@ -176,6 +177,8 @@ export function createSetupService(deps: {
   let rosterKeys: readonly string[] | null = null
   let updates: readonly ProviderUpdate[] = []
   let helpers: boolean | undefined
+  /** Absent on the server until set, which counts as `spread` (its contract): on. */
+  let helperAccounts: boolean | undefined
   let hidden = new Set<string>()
   /** The hidden keys by `sameModelKey`, so a model listed under another of its names is
       marked too. */
@@ -241,6 +244,7 @@ export function createSetupService(deps: {
       runs: listed,
       updates: updates.filter((update) => update.updateAvailable).map(updateOf),
       ...(helpers !== undefined ? { helpers } : {}),
+      ...(helperAccounts !== undefined ? { helperAccounts } : {}),
       connections: connections === null ? null : connections.map(connectionOf),
       found: found.map(foundOf),
     }
@@ -295,9 +299,12 @@ export function createSetupService(deps: {
 
   async function readHelpers() {
     try {
-      helpers = (await connection.request('subagents.settings', {})).otherProviders === true
+      const settings = await connection.request('subagents.settings', {})
+      helpers = settings.otherProviders === true
+      helperAccounts = settings.accounts !== 'same'
     } catch {
       helpers = undefined
+      helperAccounts = undefined
     }
     say()
   }
@@ -480,6 +487,26 @@ export function createSetupService(deps: {
           })
           .catch(() => {
             helpers = before
+          })
+          .finally(say)
+        return
+      }
+      case 'agents.helperAccounts': {
+        const before = helperAccounts
+        helperAccounts = incoming.on
+        say()
+        void connection
+          .request('subagents.updateSettings', {
+            // The contract wants it with every change: the current one goes along.
+            otherProviders: helpers === true,
+            accounts: incoming.on ? 'spread' : 'same',
+          })
+          .then((result) => {
+            helpers = result.otherProviders === true
+            helperAccounts = result.accounts !== 'same'
+          })
+          .catch(() => {
+            helperAccounts = before
           })
           .finally(say)
         return
