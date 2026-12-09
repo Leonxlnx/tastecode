@@ -29,6 +29,7 @@ import {
   TaskDoneIcon,
   TaskOpenIcon,
   WaitingIcon,
+  WarningIcon,
 } from '../icons'
 import { ChevronIcon, FolderIcon } from '../pages/NavIcons'
 import { SwapText } from '../pages/SwapText'
@@ -66,6 +67,53 @@ function Clock({ since }: { since: number }) {
     return () => clearInterval(timer)
   }, [])
   return <span className="yl-now__time">{took(Math.max(0, now - since))}</span>
+}
+
+const STUCK_MS = 60_000
+
+const sizeOf = (item: ChatItem | undefined) => {
+  if (!item) return 0
+  switch (item.kind) {
+    case 'text':
+      return item.text.length
+    case 'tool':
+      return (item.output?.length ?? 0) + (item.detail?.length ?? 0) + item.state.length
+    case 'thinking':
+      return item.ms ?? 0
+    case 'question':
+      return item.state.length
+    case 'turn':
+      return item.ms
+    default:
+      return 0
+  }
+}
+
+function Stuck({ since }: { since: number }) {
+  const [now, setNow] = useState(() => Date.now())
+  const late = now - since >= STUCK_MS
+  useEffect(() => {
+    if (late) {
+      const timer = window.setInterval(() => setNow(Date.now()), 5000)
+      return () => clearInterval(timer)
+    }
+    const timer = window.setTimeout(
+      () => setNow(Date.now()),
+      Math.max(0, STUCK_MS - (Date.now() - since)) + 20,
+    )
+    return () => clearTimeout(timer)
+  }, [late, since])
+  const quiet = now - since
+  if (!late) return null
+  return (
+    <span
+      className="yl-now__stuck"
+      title="Nothing has come from the agent for a while. It may be stuck."
+    >
+      <WarningIcon size={14} />
+      Quiet for {took(quiet)}
+    </span>
+  )
 }
 
 const TASKS_KEY = 'yolren.chat.tasks'
@@ -155,6 +203,10 @@ export function ChatView({
   const lastUser = data.items.findLast((item) => item.kind === 'user')?.id
   const lastUserAt = data.items.findLastIndex((item) => item.kind === 'user')
   const look = runningLook(id)
+  const last = data.items[data.items.length - 1]
+  const pulse = `${data.items.length}:${last?.id ?? ''}:${sizeOf(last)}:${info?.doing ?? ''}:${summary?.state ?? ''}`
+  const [quietSince, setQuietSince] = useState(() => Date.now())
+  useEffect(() => setQuietSince(Date.now()), [pulse])
   const tasks = info?.tasks ?? []
   // The task list over the box is this turn's: a list left from the turn before doesn't
   // come back as the next one starts (the user saw the old list every time they sent). As
@@ -518,6 +570,7 @@ export function ChatView({
                 {waiting ? 'Waiting for you' : info?.doing ? info.doing : <SwapText text={word} />}
               </span>
               {info?.since ? <Clock since={info.since} /> : null}
+              {!waiting && <Stuck key={quietSince} since={quietSince} />}
               <span className="yl-thread__gap" />
               <button className="yl-now__stop yl-hov" onClick={() => stopChat(id)}>
                 <kbd>esc</kbd> to stop

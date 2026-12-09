@@ -1706,3 +1706,18 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   background-color: var(--nd-text);
   color: #fff;
 }
+.yl-now__stuck {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 8px;
+  padding: 0 8px;
+  height: 22px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: rgb(183 121 31 / 10%);
+  color: #9a6518;
+  font: 500 12px / 22px var(--font-ui);
+  white-space: nowrap;
+  animation: yl-q-line-in 300ms ease backwards;
+}
