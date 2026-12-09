@@ -849,6 +849,60 @@ describe('Cursor adapter', () => {
     expect(events.at(-1)).toEqual({ type: 'turn.completed', turnId, status: 'interrupted' })
   })
 
+  it('shows the tool calls of cursor-agent 2026.10.22, which carry more beside the tool', async () => {
+    // Shaped as 2026.10.22 writes them: `JSON.stringify` of its protobuf
+    // `ToolCall` with default values (hookAdditionalContexts, toolCallId and
+    // the int64 times as strings), read from its bundle; the keys and types
+    // are the ones QA's 2026-12-09 turn logged as rejected. Not a raw capture:
+    // that would need a model turn.
+    const child = new FakeChild()
+    const adapter = new CursorAdapter({ spawn: () => child })
+    const events: DomainEvent[] = []
+    const logs: string[] = []
+    adapter.on('event', (event) => events.push(event))
+    adapter.on('log', (line) => logs.push(line))
+    const thread = await adapter.startThread('C:\\repo')
+    const turnId = await adapter.sendTurn(thread.id, 'go')
+    const frame = (subtype: string, completedAtMs: string, result?: object) =>
+      JSON.stringify({
+        type: 'tool_call',
+        subtype,
+        call_id: 'toolu_01',
+        tool_call: {
+          shellToolCall: {
+            args: { command: 'node --version', workingDirectory: '', timeout: 0 },
+            ...(result ? { result } : {}),
+          },
+          hookAdditionalContexts: [],
+          toolCallId: 'toolu_01',
+          startedAtMs: '1796779815000',
+          completedAtMs,
+        },
+        model_call_id: 'model-1',
+        session_id: 'session-1',
+        timestamp_ms: 1796779815000,
+      })
+    child.stdout.write(
+      `${frame('started', '0')}\n${frame('completed', '1796779816000', { success: { exitCode: 0 } })}\n`,
+    )
+    await new Promise((resolve) => setImmediate(resolve))
+
+    expect(logs.filter((line) => line.includes('Cursor event handling failed'))).toEqual([])
+    expect(events).toContainEqual({
+      type: 'item.started',
+      item: expect.objectContaining({
+        id: `${turnId}-toolu_01`,
+        type: 'command',
+        command: 'node --version',
+      }),
+    })
+    expect(events).toContainEqual({
+      type: 'item.completed',
+      item: expect.objectContaining({ id: `${turnId}-toolu_01`, status: 'completed' }),
+    })
+    adapter.dispose()
+  })
+
   it('fails an open text segment after a tool call when interrupted', async () => {
     const child = new FakeChild()
     const adapter = new CursorAdapter({ spawn: () => child })
