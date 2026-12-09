@@ -1,0 +1,192 @@
+/**
+ * The skills and MCP servers an agent has for a folder, which the chat box lists under `$`
+ * and `@` (`resources.read`, answered by `resources.list`), read from TasteCode's server
+ * (`skills.list`, `mcp.list`) and read again unasked when the agent says they changed
+ * (`skills.changed`, `mcp.changed`) or after a lost connection.
+ *
+ * As the classic client's composer listed them (apps/web `ComposerResourcePicker.tsx`,
+ * `composer-inventory.ts`): a skill goes into a message as `$name` and a server as `@id`; one
+ * that's switched off, needs a sign-in or failed to start is listed with why, and can't be
+ * picked; a failed read keeps the last list. The window's message may name no agent (the
+ * folder's newest chat's, else a new chat's), as `chat.commands` does. An ACP agent, a
+ * custom harness or an API connection has neither list on the server: theirs are empty.
+ */
+import type { ClientMessage, ResourceItem, ResourceKind, ResourceList } from '@yolren/contracts'
+import type { ProviderId, ResultOf } from '../core/dev'
+import { parseSourceId, sourceId } from '../core/sources'
+import type {
+  Connection,
+  Emit,
+  ProjectsStore,
+  RosterStore,
+  SessionEntry,
+  SourceId,
+} from '../core/types'
+
+export type ResourcesClientMessage = Extract<ClientMessage, { type: 'resources.read' }>
+
+type Skill = ResultOf<'skills.list'>['skills'][number]
+type Server = ResultOf<'mcp.list'>['servers'][number]
+
+/* ---------- Words ---------- */
+
+const OFF = 'Turned off'
+const SIGN_IN = 'Needs sign-in'
+const SCOPES: Record<Skill['scope'], string> = {
+  project: 'Project',
+  user: 'Personal',
+  system: 'System',
+  admin: 'Admin',
+}
+const tools = (count: number) =>
+  count === 0 ? 'No tools listed' : count === 1 ? '1 tool' : `${count} tools`
+
+/* ---------- Mapping ---------- */
+
+export function skillItem(skill: Skill): ResourceItem {
+  const off = !skill.enabled ? OFF : skill.dependencyErrors[0]?.message
+  return {
+    id: skill.id,
+    name: skill.displayName ?? skill.name,
+    token: skill.name.startsWith('$') ? skill.name : `$${skill.name}`,
+    description: skill.description.trim(),
+    scope: SCOPES[skill.scope],
+    ...(off ? { off } : {}),
+  }
+}
+
+export function serverItem(server: Server): ResourceItem {
+  const off = !server.enabled
+    ? OFF
+    : server.auth?.status === 'sign_in_required'
+      ? SIGN_IN
+      : server.startup?.state === 'failed'
+        ? server.startup.message
+        : undefined
+  return {
+    id: server.id,
+    name: server.displayName ?? server.id,
+    token: server.id.startsWith('@') ? server.id : `@${server.id}`,
+    description: server.description?.trim() || tools(server.tools.length),
+    scope: server.scope === 'project' ? 'Project' : 'Personal',
+    ...(off ? { off } : {}),
+  }
+}
+
+/* ---------- The service ---------- */
+
+/** A list asked for, and what it was last read as. */
+type Asked = {
+  cwd: string
+  agent: string
+  kind: ResourceKind
+  /** The provider it was read from; none for an agent the server has no lists for. */
+  provider?: ProviderId
+  items: ResourceItem[]
+  /** Reads under way, so only the newest one's answer counts. */
+  read: number
+}
+
+const keyOf = (kind: ResourceKind, agent: string, cwd: string) =>
+  `${kind}\u0000${agent}\u0000${cwd}`
+
+export function createResourcesService(deps: {
+  connection: Connection
+  projects: ProjectsStore
+  roster: RosterStore
+  emit: Emit
+}): { handle(message: ResourcesClientMessage): void } {
+  const { connection, projects, roster, emit } = deps
+  const asked = new Map<string, Asked>()
+
+  /** The agent a folder's lists are read for when the window names none. */
+  function sourceFor(cwd: string): SourceId | undefined {
+    const newest = projects
+      .projects()
+      .find((project) => project.path === cwd)
+      ?.sessions.reduce<SessionEntry['session'] | undefined>(
+        (best, one) => (!best || (one.lastActiveAt ?? 0) > (best.lastActiveAt ?? 0) ? one : best),
+        undefined,
+      )
+    return newest ? sourceId(newest) : roster.defaults()?.source
+  }
+
+  const tell = (entry: Asked, extra: { loading?: boolean; failed?: boolean } = {}) => {
+    const list: ResourceList = {
+      cwd: entry.cwd,
+      agent: entry.agent,
+      kind: entry.kind,
+      items: entry.items,
+      ...(extra.loading ? { loading: true } : {}),
+      ...(extra.failed ? { failed: true } : {}),
+    }
+    emit({ type: 'resources.list', ...list })
+  }
+
+  async function read(entry: Asked) {
+    if (!entry.cwd || !entry.provider) {
+      entry.items = []
+      return tell(entry)
+    }
+    const at = ++entry.read
+    const params = { provider: entry.provider, projectPath: entry.cwd }
+    try {
+      if (entry.kind === 'skills') {
+        const answer = await connection.request('skills.list', params)
+        if (at !== entry.read) return
+        entry.items = answer.skills.map(skillItem)
+        tell(entry)
+      } else {
+        const answer = await connection.request('mcp.list', params)
+        if (at !== entry.read) return
+        entry.items = answer.servers.map(serverItem)
+        // Still collecting: an `mcp.changed` follows when it settles.
+        tell(entry, { loading: answer.loading === true })
+      }
+    } catch {
+      if (at === entry.read) tell(entry, { failed: true })
+    }
+  }
+
+  function ask(message: ResourcesClientMessage) {
+    const cwd = String(message.cwd)
+    const kind: ResourceKind = message.kind === 'servers' ? 'servers' : 'skills'
+    const agent = typeof message.agent === 'string' ? message.agent : ''
+    const key = keyOf(kind, agent, cwd)
+    let entry = asked.get(key)
+    // The provider the lists come from: only a provider's own, not one of its agents' or a
+    // connection's.
+    const source = cwd ? (agent ? agent : sourceFor(cwd)) : undefined
+    const ref = source ? parseSourceId(source) : undefined
+    const provider = ref && !ref.agent && !ref.connectionId ? ref.provider : undefined
+    if (!entry) {
+      entry = { cwd, agent, kind, items: [], read: 0 }
+      asked.set(key, entry)
+    } else if (entry.provider !== provider) entry.items = []
+    if (provider) entry.provider = provider
+    else delete entry.provider
+    // The last list at once, then the one read now.
+    if (entry.items.length > 0) tell(entry, { loading: true })
+    void read(entry)
+  }
+
+  const changed =
+    (kind: ResourceKind) =>
+    ({ provider, projectPath }: { provider: string; projectPath: string }) => {
+      for (const entry of asked.values())
+        if (entry.kind === kind && entry.cwd === projectPath && entry.provider === provider)
+          void read(entry)
+    }
+  connection.on('skills.changed', changed('skills'))
+  connection.on('mcp.changed', changed('servers'))
+  // The server replays no pushes: what changed while the line was down is read again.
+  connection.onResync(() => {
+    for (const entry of asked.values()) void read(entry)
+  })
+
+  return {
+    handle(message) {
+      if (message.type === 'resources.read') ask(message)
+    },
+  }
+}

@@ -1,0 +1,113 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CodeBlock } from './CodeBlock'
+import { counted, keptPaint, paint, STREAM_MS } from './highlight'
+import { Markdown } from './Markdown'
+
+vi.mock('./store', () => ({ openLink: () => {} }))
+vi.mock('../icons', () => ({ PlusIcon: () => null, RunningIcon: () => null }))
+vi.mock('../Tip', () => ({ Tip: () => null }))
+
+let page: HTMLDivElement
+let root: Root
+
+beforeAll(async () => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  // Every block counts as in view (the observer is the browser's).
+  vi.stubGlobal('IntersectionObserver', undefined)
+  // The grammar is loaded before the clock is held.
+  await paint('ts', 'let warm = 1', false)
+})
+
+beforeEach(() => {
+  page = document.createElement('div')
+  document.body.append(page)
+  root = createRoot(page)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  page.remove()
+  vi.useRealTimers()
+})
+
+const draw = (node: React.ReactNode) => act(async () => root.render(node))
+
+describe('CodeBlock', () => {
+  it('paints a streaming block a few times in all, not once per piece of text', async () => {
+    vi.useFakeTimers()
+    const before = counted.paints
+    let text = ''
+    // 120 pieces of text over 600 ms, as a reply streams.
+    for (let i = 0; i < 120; i++) {
+      text += i % 6 === 5 ? `const v${i} = ${i}\n` : `x${i} `
+      await draw(<CodeBlock lang="ts" text={text} closed={false} />)
+      await act(() => vi.advanceTimersByTimeAsync(5))
+    }
+    const streamed = counted.paints - before
+    expect(streamed).toBeLessThanOrEqual(Math.ceil(600 / STREAM_MS) + 1)
+    // Painted while it streamed: what's painted shows, the rest is plain after it.
+    expect(page.querySelector('.f-code-k')).not.toBeNull()
+    expect(page.querySelector('code')!.textContent).toBe(text)
+
+    await draw(<CodeBlock lang="ts" text={text} closed />)
+    await act(() => vi.advanceTimersByTimeAsync(STREAM_MS))
+    // Closed, it's painted as it ends (if the last painting didn't already have all of it).
+    expect(counted.paints - before).toBeLessThanOrEqual(streamed + 1)
+    expect(page.querySelector('code')!.textContent).toBe(text)
+    expect(keptPaint('ts', text)).toBeDefined()
+  })
+
+  it('keeps his block and Copy, and adds the language, Wrap and Download beside it', async () => {
+    const written: string[] = []
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text: string) => void written.push(text) },
+    })
+    await draw(<CodeBlock lang="py" text={'print("hi")'} closed />)
+    expect(page.querySelector('.yl-md__code > pre > code')).not.toBeNull()
+    expect(page.querySelector('.f-code-lang')!.textContent).toBe('Python')
+    const buttons = [...page.querySelectorAll('button')].map((button) => button.textContent)
+    expect(buttons).toEqual(['Wrap', 'Download', 'Copy'])
+    expect(page.querySelectorAll('button')[2]!.getAttribute('aria-label')).toBe('Copy py code')
+    await act(async () => page.querySelectorAll('button')[2]!.click())
+    expect(written).toEqual(['print("hi")'])
+    expect(page.querySelectorAll('button')[2]!.textContent).toBe('Copied')
+  })
+
+  it('wraps every block at once, and keeps the choice', async () => {
+    await draw(
+      <>
+        <CodeBlock lang="ts" text="const a = 1" closed />
+        <CodeBlock lang="" text="plain" closed />
+      </>,
+    )
+    const blocks = () => [...page.querySelectorAll('.yl-md__code')]
+    expect(blocks().every((block) => !block.hasAttribute('data-wrap'))).toBe(true)
+    await act(async () => page.querySelector<HTMLButtonElement>('.f-code-pill')!.click())
+    expect(blocks().every((block) => block.hasAttribute('data-wrap'))).toBe(true)
+    expect(page.querySelector('.f-code-pill')!.getAttribute('aria-pressed')).toBe('true')
+    expect(page.querySelector('pre')!.style.whiteSpace).toBe('pre-wrap')
+    expect(localStorage.getItem('yolren.chat.codeWrap')).toBe('on')
+    await act(async () => page.querySelector<HTMLButtonElement>('.f-code-pill')!.click())
+    expect(localStorage.getItem('yolren.chat.codeWrap')).toBe('off')
+  })
+})
+
+describe('Markdown fences', () => {
+  it('draws a fence as a code block, closed or still arriving', async () => {
+    vi.useFakeTimers()
+    const before = counted.paints
+    await draw(<Markdown text={'Before\n\n```ts\nconst open = 1'} />)
+    // Still arriving: not painted at once.
+    expect(counted.paints).toBe(before)
+    expect(page.querySelector('.f-code-lang')!.textContent).toBe('TypeScript')
+    await draw(<Markdown text={'Before\n\n```ts\nconst open = 1\n```\n\nAfter'} />)
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    expect(counted.paints).toBe(before + 1)
+    expect(page.querySelector('.f-code-k')?.textContent).toBe('const')
+    expect(page.textContent).toContain('After')
+  })
+})

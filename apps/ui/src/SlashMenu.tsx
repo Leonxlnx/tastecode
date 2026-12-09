@@ -64,6 +64,28 @@ export function matching(commands: ChatCommand[], typed: string): ChatCommand[] 
 const whose = (command: ChatCommand) =>
   OWN.some((own) => own === command) ? PRODUCT_NAME : command.own ? 'Yours' : 'Claude Code'
 
+/** What the sheet lists, when it isn't the slash commands: the skills under `$` and the MCP
+    servers under `@` (ResourceMenu.tsx), each row named with its marker. */
+export type MenuKind = {
+  marker: string
+  label: string
+  /** What it says with nothing to show. */
+  none: string
+  /** The card's foot: what Enter does with one, and whose it is. */
+  does: (command: ChatCommand) => string
+  whose: (command: ChatCommand) => string
+  /** One that can't be picked now (shown quieter). */
+  off?: (command: ChatCommand) => boolean
+}
+
+const SLASH: MenuKind = {
+  marker: '/',
+  label: 'Commands',
+  none: 'No command by that name',
+  does: (command) => (command.hint ? 'Puts it in the box' : 'Runs it'),
+  whose,
+}
+
 export function SlashMenu({
   open,
   anchor,
@@ -71,6 +93,7 @@ export function SlashMenu({
   active,
   onActive,
   onPick,
+  kind = SLASH,
 }: {
   /** Whether it's up. Closed, it fades away with what it last showed before it goes. */
   open: boolean
@@ -81,6 +104,7 @@ export function SlashMenu({
   active: number
   onActive: (at: number) => void
   onPick: (command: ChatCommand) => void
+  kind?: MenuKind
 }) {
   const sheet = useRef<HTMLDivElement>(null)
   const scroll = useRef<HTMLDivElement>(null)
@@ -183,7 +207,7 @@ export function SlashMenu({
         ref={sheet}
         className="yl-dd yl-slash nd-menu"
         role="listbox"
-        aria-label="Commands"
+        aria-label={kind.label}
         data-closing={!open || undefined}
         // The box keeps focus; a press here mustn't take it.
         onMouseDown={(e) => e.preventDefault()}
@@ -192,13 +216,13 @@ export function SlashMenu({
           <div ref={scroll} className="yl-slash__list">
             <span ref={highlight} className="yl-dd__hl" aria-hidden />
             {shown.commands.length === 0 ? (
-              <p className="yl-slash__none">No command by that name</p>
+              <p className="yl-slash__none">{kind.none}</p>
             ) : (
               shown.commands.map((command, at) => (
                 <div
                   key={command.name}
                   data-at={at}
-                  className="yl-dd__item yl-slash__item"
+                  className={`yl-dd__item yl-slash__item${kind.off?.(command) ? ' f-composer-off' : ''}`}
                   role="option"
                   aria-selected={at === shown.active}
                   onPointerMove={() => {
@@ -206,7 +230,10 @@ export function SlashMenu({
                   }}
                   onClick={() => open && onPick(command)}
                 >
-                  <span className="yl-slash__name">/{command.name}</span>
+                  <span className="yl-slash__name">
+                    {kind.marker}
+                    {command.name}
+                  </span>
                   {command.hint && <span className="yl-slash__hint">{command.hint}</span>}
                 </div>
               ))
@@ -242,7 +269,8 @@ export function SlashMenu({
               {/* A fresh one for each command, so its words fade in. */}
               <div key={lit.name} className="yl-slash__words">
                 <p className="yl-slash__about-name">
-                  /{lit.name}
+                  {kind.marker}
+                  {lit.name}
                   {lit.hint && <span className="yl-slash__about-hint">{lit.hint}</span>}
                 </p>
                 {lit.description && <p className="yl-slash__desc">{lit.description}</p>}
@@ -252,14 +280,14 @@ export function SlashMenu({
               <kbd className="yl-dd__key">↵</kbd>
               {/* Keyed by their words, not the command: they fade in only when they change
                   (the user: "Runs it" staying put needs no animation). */}
-              <span
-                key={`does:${lit.hint ? 'box' : 'runs'}`}
-                className="yl-slash__about-does yl-slash__words"
-              >
-                {lit.hint ? 'Puts it in the box' : 'Runs it'}
+              <span key={`does:${kind.does(lit)}`} className="yl-slash__about-does yl-slash__words">
+                {kind.does(lit)}
               </span>
-              <span key={`whose:${whose(lit)}`} className="yl-slash__about-whose yl-slash__words">
-                {whose(lit)}
+              <span
+                key={`whose:${kind.whose(lit)}`}
+                className="yl-slash__about-whose yl-slash__words"
+              >
+                {kind.whose(lit)}
               </span>
             </div>
           </div>

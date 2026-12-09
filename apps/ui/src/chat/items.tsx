@@ -50,6 +50,9 @@ import { CheckIcon, ChevronIcon, CloseIcon } from '../pages/NavIcons'
 import { reducedMotion } from '../pages/motion'
 import { baseName, dirName } from '../paths'
 import { Tip } from '../Tip'
+import { PictureChip } from './Lightbox'
+import { refill } from './refill'
+import { HelperMeta } from '../features/subagents/parts'
 import {
   answerAsk,
   arrivesQuietly,
@@ -306,6 +309,7 @@ export function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: 
               </span>
             )}
           </span>
+          {item.helper && <HelperMeta helper={item.helper} />}
           {item.file && <Counts file={item.file} />}
           {note && <span className="yl-tl__note">{note}</span>}
           {body && !asking && <ChevronIcon className="yl-tl__chev" size={14} />}
@@ -458,7 +462,7 @@ function StepFold({ open, children }: { open: boolean; children: ReactNode }) {
 
 /** A small icon button with a hint. `hints`: the hints are there (only while the pointer
     is near: a hint is a popover, and a long chat would hold hundreds of them). */
-function Act({
+export function Act({
   label,
   hints,
   onClick,
@@ -800,21 +804,31 @@ function EditMessage({
  * A message of yours: a grey bubble on the right, its attachments as chips. Beside it,
  * under the pointer (or the keys), its controls: Copy; Edit, where the chat can go back
  * to before it (`canEdit`), for a message that's only text (an attachment itself isn't
- * kept, so it couldn't be sent again); Fork from here (`canFork`).
+ * kept, so it couldn't be sent again); Fork from here (`canFork`). Where the chat can't go
+ * back, Edit puts the message in the chat box as a new one instead (refill.ts).
  */
 export function UserMessage({
+  chat,
   item,
   canEdit,
   canFork,
   onEdit,
   onFork,
+  more,
+  waits,
 }: {
+  /** The chat it's in: its pictures are read from there (Lightbox.tsx). */
+  chat?: string
   item: Of<'user'>
   canEdit: boolean
   canFork: boolean
   /** Sends `text` in this message's place. */
   onEdit: (text: string) => void
   onFork: () => void
+  /** More controls after Fork (TasteCode's: chat/Restore.tsx), given whether hints show. */
+  more?: (hints: boolean) => ReactNode
+  /** A message that waits: its controls and what its note says (TasteCode's: chat/Queued.tsx). */
+  waits?: { acts: (hints: boolean) => ReactNode; note: string }
 }) {
   const [editing, setEditing] = useState(false)
   // Back from editing, the bubble is simply there again: it doesn't rise in a second time;
@@ -893,8 +907,12 @@ export function UserMessage({
         {!item.queued && (
           <div className="yl-msg__acts">
             <CopyAct text={() => wordsOf(item)} hints={near} />
-            {canEdit && plain && (
-              <Act label="Edit" hints={near} onClick={edit}>
+            {plain && (
+              <Act
+                label={canEdit ? 'Edit' : 'Edit as new message'}
+                hints={near}
+                onClick={canEdit ? edit : () => refill(bubble.current, wordsOf(item))}
+              >
                 <PencilIcon size={14} />
               </Act>
             )}
@@ -903,17 +921,16 @@ export function UserMessage({
                 <ForkIcon size={14} />
               </Act>
             )}
+            {more?.(near)}
           </div>
         )}
+        {item.queued && waits?.acts(near)}
         <div className="yl-msg__bubble" ref={bubble}>
           {item.parts.map((part, i) =>
             'text' in part ? (
               <span key={i}>{part.text}</span>
             ) : 'image' in part ? (
-              <span key={i} className="yl-msg__chip" title={part.image}>
-                {part.thumb && <img src={part.thumb} alt="" />}
-                Image {++images}
-              </span>
+              <PictureChip key={i} chat={chat} picture={part} n={++images} />
             ) : (
               <span key={i} className="yl-msg__chip" title={part.file}>
                 <FileIcon size={13} />
@@ -923,7 +940,9 @@ export function UserMessage({
           )}
         </div>
       </div>
-      {item.queued && <span className="yl-msg__note">Goes when this turn ends</span>}
+      {item.queued && (
+        <span className="yl-msg__note">{waits?.note ?? 'Goes when this turn ends'}</span>
+      )}
     </div>
   )
 }
@@ -1113,6 +1132,8 @@ export function Turn({
   onFork,
   onChanges,
   onSay,
+  more,
+  undo,
 }: {
   item: Of<'turn'>
   /** The turn's changes, by file. */
@@ -1128,6 +1149,10 @@ export function Turn({
   onFork: (() => void) | null
   onChanges: () => void
   onSay: (text: string) => void
+  /** More controls after Fork (TasteCode's: chat/Restore.tsx), given whether hints show. */
+  more?: (hints: boolean) => ReactNode
+  /** Undo for its files, after Review changes (TasteCode's: chat/Restore.tsx). */
+  undo?: ReactNode
 }) {
   const { near, on } = useNear()
   const added = item.files.reduce((sum, file) => sum + file.added, 0)
@@ -1156,6 +1181,7 @@ export function Turn({
               <button className="yl-set__btn" onClick={onChanges}>
                 Review changes
               </button>
+              {undo}
               <span className="yl-files__gap" />
               <button className="yl-set__btn" disabled={busy} onClick={() => onSay(COMMIT)}>
                 Commit
@@ -1199,7 +1225,7 @@ export function Turn({
         ) : (
           `Worked for ${took(item.ms)}${item.tokens ? ` · ${count(item.tokens)} tokens` : ''}`
         )}
-        {(said || onFork) && (
+        {(said || onFork || more) && (
           <span className="yl-turn__acts">
             {said && <CopyAct text={() => said} hints={near} />}
             {onFork && (
@@ -1207,6 +1233,7 @@ export function Turn({
                 <ForkIcon size={14} />
               </Act>
             )}
+            {more?.(near)}
           </span>
         )}
       </p>

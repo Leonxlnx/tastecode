@@ -19,6 +19,7 @@ import type {
   ChatPart,
   ChatSetup,
   ChatSummary,
+  ChatWhere,
   ClientMessage,
   HostMessage,
 } from '@yolren/contracts'
@@ -388,6 +389,12 @@ export function sendMessage(
   edit?: string,
   /** A new chat's kind: a side chat, or the editor's agent. */
   kind?: ChatKind,
+  /** Where a new chat works: its folder, or a private checkout of it (features/git). */
+  where?: ChatWhere,
+  /** Sent while a turn runs: to the agent now (TasteCode's, chat/Queued.tsx). */
+  steer?: boolean,
+  /** A new chat that carries on this earlier one (its conversation goes along). */
+  from?: string,
 ): string {
   const id = chat ?? crypto.randomUUID()
   const quiet = kind ?? state.chats.find((one) => one.id === chat)?.kind
@@ -443,6 +450,9 @@ export function sendMessage(
     ...(cwd === undefined ? {} : { cwd }),
     ...(chat && edit ? { edit } : {}),
     ...(!chat && kind ? { kind } : {}),
+    ...(!chat && where ? { where } : {}),
+    ...(chat && steer ? { steer: true } : {}),
+    ...(!chat && from ? { from } : {}),
   })
   if (!state.open[id]?.loaded) {
     set({ open: { ...state.open, [id]: BLANK } })

@@ -32,7 +32,8 @@
  * at once), its folder and branch in place of the project menus, and while the agent works
  * send is Stop until you type (a message sent meanwhile waits its turn). A model no agent
  * here can run, or an example project with no folder, says so above the box instead of
- * sending. The workspace (Local or Worktree) is still a placeholder. Enter sends,
+ * sending. The branch and the workspace are TasteCode's (features/git): picking a branch
+ * switches the folder to it, and Worktree starts the chat in a private checkout. Enter sends,
  * Shift+Enter starts a new line. The field grows with its text up to a cap, then scrolls.
  * Styles: desktop.css (.yl-chat, .yl-inline).
  */
@@ -48,6 +49,7 @@ import {
 } from 'react'
 import type { ChatCommand, ChatInfo, ChatSummary } from '@yolren/contracts'
 import { AttachMenu } from './AttachMenu'
+import { useComposerExtras } from './features/composer'
 import { matching, SlashMenu } from './SlashMenu'
 import { commandsFor, ownCommand, type CommandContext } from './chat/commands'
 import { useAgents } from './agents'
@@ -71,6 +73,7 @@ import {
   useCommands,
 } from './chat/store'
 import { ChoiceMenu } from './ChoiceMenu'
+import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
 import { host } from './host'
 import { BranchIcon, NoFolderIcon, PlusIcon, QuestionIcon, SendIcon, StopIcon } from './icons'
@@ -91,6 +94,7 @@ import {
   type Part,
 } from './message'
 import { ModelPicker } from './ModelPicker'
+import { tierFor } from './features/agentset/fast'
 import {
   canRun,
   carryEffort,
@@ -125,6 +129,7 @@ import {
   switchProject,
   useWorkspace,
 } from './workspace'
+import { openFeedback } from './features/feedback/feedback'
 
 /** The tray's menus. */
 type TrayMenu = 'project' | 'branch' | 'workspace' | 'permission'
@@ -199,7 +204,24 @@ export function Composer({
   const workspaceChip = useRef<HTMLButtonElement>(null)
   const here = projectOf(where)
   const branches = [...here.branches, ...(made[project] ?? [])]
-  const space = WORKSPACES.find((one) => one.id === workspace)!
+  // TasteCode's (features/git): the folder's git as it is now, read again as the branch menu
+  // opens and after a switch, and a switch that didn't go through. A private checkout needs a
+  // repository; a chat's own box shows how that chat runs.
+  const [readAt, setReadAt] = useState(0)
+  const [switchError, setSwitchError] = useState<{ cwd: string; text: string } | null>(null)
+  const repo = useRepo(!chat && here.opened ? here.id : null, readAt)
+  const isolates = !real() || repo?.repo === true
+  const runsIn: WorkspaceId = chat
+    ? real()
+      ? chat.branch
+        ? 'worktree'
+        : 'local'
+      : workspace
+    : isolates
+      ? workspace
+      : 'local'
+  const space = WORKSPACES.find((one) => one.id === runsIn)!
+  const changed = repo ? changedNote(repo.changed) : undefined
   // What the agent may do without asking: as you last left it (Ask first to begin with).
   const [permission, setPermission] = useState<PermissionId>(() => loadChoices().mode)
   const [permissionMoved, setPermissionMoved] = useState(false)
@@ -275,6 +297,9 @@ export function Composer({
   const commands = slash ? matching(commandsFor(listed, !!chat, context), slash.typed) : []
   const slashOpen = slash !== null && slashShut !== slash.typed
   const form = useRef<HTMLFormElement>(null)
+  // TasteCode's: Ctrl Enter (⌘Enter on a Mac) while the agent works hands the message to it
+  // now instead of after its turn (chat/Queued.tsx).
+  const steering = useRef(false)
   const field = useRef<HTMLDivElement>(null)
   const plus = useRef<HTMLButtonElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -289,6 +314,16 @@ export function Composer({
   const empty = parts.length === 0
   const written = parts.some((part) => 'attachment' in part || part.text.trim() !== '')
   const ready = written && agent !== null && folder !== null
+  // Skills and MCP servers from $ and @, Creatify, dictation (features/composer).
+  const extras = useComposerExtras({
+    field,
+    form,
+    chat: chat?.id ?? null,
+    cwd,
+    agent: info?.setup?.agent ?? agent?.agent ?? null,
+    busy: working,
+    place: () => placeFor(),
+  })
 
   // A chat's box, just after New chat sent: it glides down from where that box was, and
   // you're in it, to go on typing.
@@ -375,6 +410,7 @@ export function Composer({
     const { name, rest } = own
     if (name === 'clear' || name === 'fork') onCommand?.(name)
     else if (name === 'rename' && chat && rest) renameChat(chat.id, rest.slice(0, 120))
+    else if (name === 'feedback') openFeedback('slash_command', { message: rest, chat: chat?.id })
     else if (name === 'model') {
       // One of the agent in use's models, by its id, its name or a part of its name.
       const named = runner ? findModel(runner, rest) : undefined
@@ -496,6 +532,8 @@ export function Composer({
 
   const send = (e: FormEvent) => {
     e.preventDefault()
+    const steer = steering.current && working
+    steering.current = false
     // One of Yolren's own commands: done here, and the box cleared.
     const words = parts.every((part) => !('attachment' in part))
       ? parts.map((part) => ('text' in part ? part.text : '')).join('')
@@ -521,18 +559,42 @@ export function Composer({
       for (const item of files.values()) if (item.preview) URL.revokeObjectURL(item.preview)
       const id = sendMessage(
         chat?.id ?? null,
-        message,
+        extras.outgoing(message),
         {
           ...agent,
           effort: level,
           mode: mode.id,
           ...(questions ? {} : { questions: false }),
+          ...tierFor(inUse.id),
         },
         chat ? undefined : folder,
+        undefined,
+        undefined,
+        !chat && runsIn === 'worktree' && real()
+          ? { isolate: true, ...(branch !== repo?.branch ? { base: branch } : {}) }
+          : undefined,
+        steer,
       )
       if (chat) return
+      extras.started(id)
       if (from) sentFrom = { rect: from, at: performance.now() }
       onSent?.(id)
+    })
+  }
+
+  /** A branch picked (TasteCode's, features/git): a chat in the folder itself works on the
+      branch the folder is on, so the folder switches to it at once (git's reason under the
+      box if it can't, and the chip back on the branch it's on); for a private checkout it's
+      only where that checkout starts. */
+  const pickBranch = (name: string) => {
+    setSwitchError(null)
+    setBranch(name)
+    if (!real() || runsIn === 'worktree' || name === repo?.branch) return
+    const cwd = here.id
+    void switchBranch(cwd, name).then((done) => {
+      if (!done.ok) setSwitchError({ cwd, text: done.error ?? '' })
+      void refreshProject(cwd, true)
+      setReadAt((at) => at + 1)
     })
   }
 
@@ -643,6 +705,10 @@ export function Composer({
             Open folder…
           </button>
         </p>
+      ) : !chat && switchError?.cwd === here.id && switchError.text ? (
+        <p className="yl-chat__note f-git-error" role="alert">
+          {switchError.text}
+        </p>
       ) : null}
       <DraftBack chat={chat?.id ?? null} field={field} attach={attach} />
       <div className="yl-chat__card">
@@ -702,6 +768,7 @@ export function Composer({
               }
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()
+                steering.current = /Mac/.test(navigator.userAgent) ? e.metaKey : e.ctrlKey
                 e.currentTarget.closest('form')?.requestSubmit()
                 return
               }
@@ -790,7 +857,9 @@ export function Composer({
               </span>
               <SwapText text={mode.label} />
             </button>
+            {extras.creatify}
           </div>
+          {extras.voice}
           {/* The model, a hairline, then its effort (.nd-model: the slider fades all three
               in step as it grows over them). */}
           <div className="nd-model yl-chat__model">
@@ -885,6 +954,7 @@ export function Composer({
               onClick={(e) => {
                 // An opened folder's branches are read again as its menu opens.
                 if (tray?.which !== 'branch') void refreshProject(here.id, false)
+                if (tray?.which !== 'branch') setReadAt((at) => at + 1)
                 openTray('branch')(e)
               }}
             >
@@ -961,11 +1031,17 @@ export function Composer({
         anchor={branchChip}
         label="Branch"
         width={256}
-        search="Find or create a branch"
-        create={{ verb: 'Create branch', name: branchName }}
-        choices={branches.map((name) => ({ id: name, label: name, icon: <BranchIcon /> }))}
+        // TasteCode's server switches to a branch the folder has; it makes none.
+        search={real() ? 'Find a branch' : 'Find or create a branch'}
+        {...(real() ? {} : { create: { verb: 'Create branch', name: branchName } })}
+        choices={branches.map((name) => ({
+          id: name,
+          label: name,
+          icon: <BranchIcon />,
+          ...(changed && name === repo?.branch ? { note: changed } : {}),
+        }))}
         value={branch}
-        onPick={setBranch}
+        onPick={pickBranch}
         onCreate={(name) => {
           setMade((all) => ({ ...all, [project]: [...(all[project] ?? []), name] }))
           setBranch(name)
@@ -979,17 +1055,19 @@ export function Composer({
         label="Where it runs"
         width={256}
         twoLine
-        choices={WORKSPACES.map((one) => ({
+        choices={WORKSPACES.filter((one) => one.id === 'local' || isolates).map((one) => ({
           id: one.id,
           label: one.label,
           detail: one.detail,
           icon: <one.icon />,
         }))}
-        value={workspace}
+        value={runsIn}
         onPick={(id) => {
-          if (id === workspace) return
+          if (id === runsIn) return
           setWorkspace(id as WorkspaceId)
           setWorkspaceMoved(true)
+          // Back in the folder itself: the branch is the one it's on again.
+          if (id === 'local' && real() && here.opened) void refreshProject(here.id, true)
         }}
         onClose={closeTray(workspaceChip)}
       />
@@ -1041,6 +1119,7 @@ export function Composer({
         anchor={plus}
         onFiles={() => fileInput.current?.click()}
         onSlash={startSlash}
+        onResource={extras.start}
         onClose={(returnFocus) => {
           setMenu(null)
           if (returnFocus) plus.current?.focus({ preventScroll: true })
@@ -1054,6 +1133,7 @@ export function Composer({
         onActive={(at) => slash && setSlash({ ...slash, active: at })}
         onPick={(command) => putCommand(command, !command.hint)}
       />
+      {extras.menu}
       <ModelPicker
         open={picker !== null}
         fromKeys={picker?.fromKeys ?? false}

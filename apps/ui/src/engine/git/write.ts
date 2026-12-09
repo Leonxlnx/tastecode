@@ -1,0 +1,251 @@
+/**
+ * The `repo.*` messages: commit, push and open a pull request from the right panel's
+ * Changes, answered by TasteCode's server (`workspace.commit`, `workspace.push`,
+ * `backgroundModel.generateCommitMessage`, `pullRequests.forCheckout`,
+ * `pullRequests.create`), which owns the git and gh command lines. The desktop host only
+ * reads git; it writes nothing.
+ *
+ * What it does is the classic client's Review tool's (apps/web ui/workspace/review-git.ts and
+ * WorkspaceReview.tsx): commit every change shown, new files included; push the branch, or
+ * publish one never pushed; offer a pull request only from a branch pushed to origin under
+ * its own name and up to date.
+ */
+import type {
+  RepoClientMessage,
+  RepoHostMessage,
+  RepoPullRequest,
+  RepoState,
+} from '@yolren/contracts'
+import { PRODUCT_NAME } from '../../product'
+import { createLocal } from '../chat/local'
+import type { CheckoutPullRequest, CheckoutPullRequestResult } from '../core/dev-git'
+import type { Connection, Emit, Kept, ProjectsStore } from '../core/types'
+
+/** The words this half says itself; the server's own (git's, gh's) pass through. */
+export const REPO_WORDS = {
+  /** A server from before these methods. */
+  unsupported: `${PRODUCT_NAME}’s server can’t do this yet.`,
+  draft: 'The message couldn’t be drafted.',
+  commit: 'It couldn’t be committed.',
+  push: 'It couldn’t be pushed.',
+  pr: 'The pull request couldn’t be opened.',
+  read: 'The branch couldn’t be read.',
+} as const
+
+/** Where the server's lookup couldn't reach a branch at all: nothing to push or open. */
+const NO_BRANCH = new Set(['not_git', 'no_branch', 'detached'])
+/** Where gh couldn't answer: a push still works, a pull request doesn't. */
+const NO_GITHUB = new Set(['gh_missing', 'signed_out'])
+
+const GITHUB: Partial<Record<string, RepoState['github']>> = {
+  gh_missing: 'no-gh',
+  signed_out: 'signed-out',
+  no_remote: 'no-github',
+  failed: 'failed',
+}
+
+function pullRequestOf(pr: CheckoutPullRequest): RepoPullRequest {
+  const state =
+    pr.state === 'MERGED'
+      ? 'merged'
+      : pr.state === 'CLOSED'
+        ? 'closed'
+        : pr.isDraft
+          ? 'draft'
+          : 'open'
+  // A merged or closed one's checks no longer decide anything.
+  const checks = state === 'open' || state === 'draft' ? pr.checks : undefined
+  return {
+    repo: pr.repository,
+    number: pr.number,
+    title: pr.title,
+    url: pr.url,
+    state,
+    checks: checks && checks !== 'none' ? checks : '',
+    branch: pr.headRefName,
+    ...(pr.baseRefName ? { base: pr.baseRefName } : {}),
+  }
+}
+
+/** What the server's lookup offers for the folder's branch (the classic `reviewGitState`). */
+export function stateOf(checkout: CheckoutPullRequestResult | undefined): RepoState {
+  if (!checkout) return {}
+  const github = checkout.reason ? GITHUB[checkout.reason] : undefined
+  if (!checkout.branch || (checkout.reason && NO_BRANCH.has(checkout.reason)))
+    return github ? { github } : {}
+  const { branch, upstream, ahead = 0, repository, defaultBranch } = checkout
+  const pr = checkout.available && checkout.pullRequest ? checkout.pullRequest : undefined
+  // A branch never pushed is published to origin, which only a GitHub checkout is known to
+  // have; another host needs its first push from a terminal.
+  const push = upstream
+    ? ahead > 0
+      ? { ahead, upstream }
+      : undefined
+    : repository
+      ? { ahead: 0 }
+      : undefined
+  // gh finds the head by name on origin, so only a branch pushed there under its own name
+  // and fully up to date can open one.
+  const canCreate =
+    repository !== undefined &&
+    branch !== defaultBranch &&
+    upstream === `origin/${branch}` &&
+    ahead === 0 &&
+    pr?.state !== 'OPEN' &&
+    !(checkout.reason && NO_GITHUB.has(checkout.reason))
+  return {
+    branch,
+    ...(push ? { push } : {}),
+    ...(canCreate ? { create: { branch, ...(defaultBranch ? { base: defaultBranch } : {}) } } : {}),
+    ...(pr ? { pr: pullRequestOf(pr) } : {}),
+    ...(github ? { github } : {}),
+  }
+}
+
+/** The server's reason in words to show; its own sentences pass through. */
+export function said(error: unknown, fallback: string): string {
+  const text = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
+  if (/^unknown method\b/i.test(text)) return REPO_WORDS.unsupported
+  return text.trim() || fallback
+}
+
+/** A path as compared: one kind of slash, no slash at the end, and a Windows drive's case. */
+const keyOf = (path: string) => {
+  const flat = path.replace(/\\/g, '/').replace(/\/+$/, '')
+  return /^[a-z]:\//i.test(flat) ? flat.toLowerCase() : flat
+}
+const same = (one: string, other: string) => keyOf(one) === keyOf(other)
+
+export function createRepoService(deps: {
+  connection: Connection
+  projects: ProjectsStore
+  kept: Kept
+  emit: Emit
+}): { handle(message: RepoClientMessage): void } {
+  const { connection, projects, emit } = deps
+  const local = createLocal(deps.kept)
+
+  /** The server's id for the window's chat: its own, or the one the chat half kept. */
+  function threadOf(chat: string): string | undefined {
+    // The chat half may have named a new chat since this read the aliases.
+    local.reload()
+    return local.aliased(chat) ?? (projects.session(chat) ? chat : undefined)
+  }
+
+  /**
+   * The server's place for a folder: a project it knows (told about it now if it doesn't),
+   * and the chat only when the chat works in that folder itself. A chat in a checkout of its
+   * own would be committed there, and Changes lists the folder.
+   */
+  async function placeOf(
+    path: string,
+    chat: string | undefined,
+  ): Promise<{ projectPath: string; threadId?: string }> {
+    if (!projects.known) await projects.refresh()
+    const known = projects.projects().find((project) => same(project.path, path))
+    const projectPath = known
+      ? known.path
+      : (await connection.request('projects.add', { path })).path
+    const thread = chat ? threadOf(chat) : undefined
+    const entry = thread ? projects.session(thread) : undefined
+    const inFolder =
+      entry !== undefined && same(entry.project.path, projectPath) && !entry.session.worktreeBranch
+    return { projectPath, ...(inFolder && thread ? { threadId: thread } : {}) }
+  }
+
+  const answer = (message: RepoHostMessage) => emit(message)
+
+  async function read(message: Extract<RepoClientMessage, { type: 'repo.read' }>) {
+    try {
+      const place = await placeOf(message.path, message.inChat)
+      const checkout = await connection.request('pullRequests.forCheckout', {
+        ...place,
+        ...(message.fresh ? { refresh: true } : {}),
+      })
+      answer({ type: 'repo.state', id: message.id, state: stateOf(checkout) })
+    } catch (error) {
+      // A server without the lookup still commits; it just offers no push.
+      answer({ type: 'repo.state', id: message.id, state: {}, error: said(error, REPO_WORDS.read) })
+    }
+  }
+
+  async function draft(message: Extract<RepoClientMessage, { type: 'repo.draft' }>) {
+    try {
+      const place = await placeOf(message.path, message.inChat)
+      const { message: text } = await connection.request(
+        'backgroundModel.generateCommitMessage',
+        place,
+      )
+      answer({ type: 'repo.drafted', id: message.id, message: text })
+    } catch (error) {
+      answer({ type: 'repo.drafted', id: message.id, error: said(error, REPO_WORDS.draft) })
+    }
+  }
+
+  async function commit(message: Extract<RepoClientMessage, { type: 'repo.commit' }>) {
+    try {
+      const place = await placeOf(message.path, message.inChat)
+      // Changes lists new files, so committing what it shows takes them too.
+      const done = await connection.request('workspace.commit', {
+        ...place,
+        message: message.message,
+        includeUntracked: true,
+      })
+      answer({
+        type: 'repo.committed',
+        id: message.id,
+        commit: done.commit,
+        ...(done.branch ? { branch: done.branch } : {}),
+      })
+    } catch (error) {
+      answer({ type: 'repo.committed', id: message.id, error: said(error, REPO_WORDS.commit) })
+    }
+  }
+
+  async function push(message: Extract<RepoClientMessage, { type: 'repo.push' }>) {
+    try {
+      const place = await placeOf(message.path, message.inChat)
+      const done = await connection.request('workspace.push', place)
+      answer({ type: 'repo.pushed', id: message.id, branch: done.branch, remote: done.remote })
+    } catch (error) {
+      answer({ type: 'repo.pushed', id: message.id, error: said(error, REPO_WORDS.push) })
+    }
+  }
+
+  async function open(message: Extract<RepoClientMessage, { type: 'repo.pr' }>) {
+    try {
+      const place = await placeOf(message.path, message.inChat)
+      const made = await connection.request('pullRequests.create', {
+        ...place,
+        title: message.title,
+        body: message.body,
+        draft: message.draft,
+        ...(message.base ? { base: message.base } : {}),
+      })
+      answer({
+        type: 'repo.opened',
+        id: message.id,
+        pr: { repo: made.repository, number: made.number, url: made.url },
+      })
+    } catch (error) {
+      answer({ type: 'repo.opened', id: message.id, error: said(error, REPO_WORDS.pr) })
+    }
+  }
+
+  return {
+    handle(message) {
+      switch (message.type) {
+        case 'repo.read':
+          return void read(message)
+        case 'repo.draft':
+          return void draft(message)
+        case 'repo.commit':
+          return void commit(message)
+        case 'repo.push':
+          return void push(message)
+        case 'repo.pr':
+          return void open(message)
+      }
+    },
+  }
+}

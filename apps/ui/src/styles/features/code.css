@@ -1,0 +1,266 @@
+/* ---------- Code blocks and pictures in a chat (chat/CodeBlock.tsx, chat/Lightbox.tsx) ----------
+   TasteCode's additions to the chat, drawn from his parts: no new colour, size or radius.
+
+   A code block stays the block his Markdown drew (chat.css `.yl-md__code`: the code card,
+   his Copy pill in the corner under the pointer); what's added sits beside his Copy and
+   comes and goes with it, and the code's words get their inks.
+
+   Colours in code: his inks only. Emphasis is ink, as everywhere: keywords stand out by
+   weight, strings and punctuation step back to the second ink, comments to the third. Hues
+   appear only where they mean something: a diff's added and removed lines, a broken word. */
+
+/* Beside his Copy pill, in his block's corner, under the pointer or the keys as it is: the
+   language (quiet words on the code's grey), Wrap and Download, each his pill (white, his
+   card edge, 22px), Copy in his place at the end. Wrap, while it's on, takes the ink. */
+.f-code-bar {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  user-select: none;
+  transition: opacity 120ms ease;
+}
+
+.yl-md__code:hover .f-code-bar,
+.f-code-bar:focus-within {
+  opacity: 1;
+}
+
+.f-code-lang {
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 7px;
+  background: var(--yl-code-bg);
+  color: var(--nd-text-3);
+  font: 400 11.5px / 22px var(--font-ui);
+  white-space: nowrap;
+}
+
+.f-code-pill {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: #fff;
+  color: var(--nd-text-2);
+  font: 500 11.5px / 1 var(--font-ui);
+  white-space: nowrap;
+  box-shadow: var(--yl-card-edge);
+  transition: color var(--dur-hover) ease;
+}
+
+.f-code-pill:hover,
+.f-code-pill[aria-pressed='true'] {
+  color: var(--nd-text);
+}
+
+.f-code-pill:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 1px;
+}
+
+/* The kinds of word (highlight.ts). */
+.f-code-k,
+.f-code-h,
+.f-code-b {
+  font-weight: 500;
+}
+
+.f-code-s,
+.f-code-r,
+.f-code-a,
+.f-code-p {
+  color: var(--nd-text-2);
+}
+
+.f-code-c {
+  color: var(--nd-text-3);
+}
+
+.f-code-i {
+  font-style: italic;
+}
+
+.f-code-u {
+  text-decoration: underline;
+  text-decoration-color: var(--nd-text-3);
+}
+
+.f-code-x {
+  text-decoration: line-through;
+}
+
+.f-code-add {
+  color: var(--yl-add);
+}
+
+.f-code-del,
+.f-code-bad {
+  color: var(--yl-del);
+}
+
+/* ---------- A picture in a message ----------
+   His chip (Image 1, with its small preview), pressed to see the picture large. */
+.f-code-chip {
+  cursor: default;
+  transition: background-color var(--dur-hover) ease;
+}
+
+.f-code-chip:hover {
+  background: rgb(0 0 0 / 10%);
+}
+
+.f-code-chip:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 1px;
+}
+
+/* ---------- The picture, large (Lightbox.tsx) ----------
+   His modal: the window dimmed under his scrim, and a sheet (the menus' tray and edge, the
+   modal's shadow) with the picture on its white card, on the checks his Files tool shows a
+   picture on, so a transparent one reads as such. The tray under it: the picture's name,
+   its size in steps, Download. No title bar and no cross: the scrim or Escape closes it. */
+.yl-dd.f-code-lb {
+  z-index: 80;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  min-width: 360px;
+  max-width: calc(100vw - 96px);
+  box-shadow:
+    var(--yl-menu-shadow),
+    0 24px 56px -20px rgb(0 0 0 / 20%);
+  user-select: auto;
+}
+
+/* His entrance and exit, from the middle of the window where the sheet stands. */
+.yl-dd.f-code-lb {
+  animation-name: f-code-lb-in;
+}
+
+.yl-dd.f-code-lb[data-closing] {
+  animation-name: f-code-lb-out;
+}
+
+@keyframes f-code-lb-in {
+  from {
+    opacity: 0;
+    translate: -50% calc(-50% - 4px);
+  }
+}
+
+@keyframes f-code-lb-out {
+  to {
+    opacity: 0;
+    translate: -50% calc(-50% - 4px);
+  }
+}
+
+.f-code-lb__card {
+  padding: 4px;
+}
+
+.f-code-lb__view {
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  border-radius: calc(var(--yl-r-panel) - 4px);
+  corner-shape: squircle;
+  background: repeating-conic-gradient(var(--yl-menu-hover) 0 25%, #fff 0 50%) 0 0 / 16px 16px;
+  scrollbar-width: thin;
+}
+
+.f-code-lb__view img {
+  display: block;
+  max-width: none;
+  animation: yl-pop-soft 420ms var(--nd-glide) backwards;
+}
+
+/* While the picture comes, or if it doesn't. */
+.f-code-lb__wait {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 40px 48px;
+  color: var(--nd-text-2);
+  font: 400 13px / 18px var(--font-ui);
+}
+
+.f-code-lb__foot {
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 4px 4px 14px;
+}
+
+.f-code-lb__name {
+  overflow: hidden;
+  margin-right: auto;
+  color: var(--nd-text-2);
+  font: 400 13px / 16px var(--font-ui);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.f-code-lb__zoom {
+  min-width: 40px;
+  color: var(--nd-text-2);
+  font: 500 12px / 1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.f-code-lb__step {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  padding: 0;
+}
+
+.f-code-lb__step:disabled {
+  opacity: 0.35;
+}
+
+/* ---------- A picture in a reply (ReplyPicture.tsx) ----------
+   A screenshot an agent shows, in the reply's column: up to 320px high, on a hairline like
+   a sheet resting in a page, its corners the chat cards' squircle. Pressed, it opens large.
+   Before it's read, or if it can't be, its name in a quiet chip in its place. */
+.f-code-shots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+.f-code-shot {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: var(--yl-code-bg);
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 10%);
+  cursor: default;
+}
+
+.f-code-shot img {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  animation: yl-pop-soft 420ms var(--nd-glide) backwards;
+}
+
+.f-code-shot:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 1px;
+}
+
+.f-code-shot[data-state] {
+  height: 28px;
+  padding: 0 10px;
+  color: var(--nd-text-3);
+  font: 400 12px / 28px var(--font-ui);
+}

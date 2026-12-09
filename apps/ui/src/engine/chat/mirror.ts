@@ -35,6 +35,8 @@ import type {
   UserInputRequest,
 } from '../core/dev'
 import { filesOf, mergeFiles } from './diff'
+import { withPaths } from './images'
+import { endedWithTurn } from './helpers'
 import {
   clip,
   oneLine,
@@ -113,6 +115,8 @@ export class ChatMirror {
   cursor: number | undefined
   /** An event came with no place in the log: a later read can't ask for "what's after". */
   lost = false
+  /** The newest change a turn reported (a patch; empty once undone), for its Undo. */
+  lastDiff: { turnId: string; diff: string } | undefined
 
   private readonly cwd: string
   private readonly now: () => number
@@ -255,7 +259,10 @@ export class ChatMirror {
         this.used(event.usage)
         break
       case 'diff.updated':
-        this.turnFor(event.turnId).diff = event.diff
+        this.lastDiff = { turnId: event.turnId, diff: event.diff }
+        // A turn that has ended (its changes undone since) isn't under way again.
+        if (this.turn?.id === event.turnId || !this.at.has(`turn:${event.turnId}`))
+          this.turnFor(event.turnId).diff = event.diff
         break
       case 'approval.requested':
         this.asked(event.request)
@@ -356,6 +363,8 @@ export class ChatMirror {
 
   /** A message of yours: in place of the one shown when it was sent, if it was sent here. */
   private said(item: Item): void {
+    // One that waited goes where the server says it: after what the agent did meanwhile.
+    if (this.waiting.has(item.id)) this.toEnd(item.id)
     const shown = this.rowAt(item.id)
     this.devs.set(item.id, { row: item.id, item, seen: this.now() })
     this.waiting.delete(item.id)
@@ -365,7 +374,7 @@ export class ChatMirror {
       at: item.createdAt,
       // What was shown as it was sent keeps its order and its previews; the server's copy
       // has the words first and the attachments by their paths.
-      parts: shown?.kind === 'user' ? shown.parts : userParts(item),
+      parts: shown?.kind === 'user' ? withPaths(shown.parts, item) : userParts(item),
     })
   }
 
@@ -463,7 +472,10 @@ export class ChatMirror {
         const { live: _live, ...rest } = item
         this.put(rest)
       } else if (item.kind === 'tool' && item.state === 'running') {
-        this.put({ ...item, state: 'failed' })
+        // A helper whose call was still open doesn't run on either.
+        const how = state === 'stopped' ? 'stopped' : 'failed'
+        const helper = item.helper ? { helper: endedWithTurn(item.helper, how) } : {}
+        this.put({ ...item, state: 'failed', ...helper })
       }
     }
     this.open.clear()
@@ -822,6 +834,15 @@ export class ChatMirror {
     this.given.delete(id)
     this.waiting.delete(id)
     this.open.delete(id)
+    this.reindex()
+    this.resetOwed = true
+  }
+
+  /** Moves a row to the chat's end. Events can't say that: the window gets the chat whole. */
+  private toEnd(id: string): void {
+    const index = this.at.get(id)
+    if (index === undefined || index === this.items.length - 1) return
+    this.items.push(...this.items.splice(index, 1))
     this.reindex()
     this.resetOwed = true
   }

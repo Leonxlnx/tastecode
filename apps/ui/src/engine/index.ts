@@ -10,8 +10,17 @@
  * against the classic client's in-memory demo server instead: no server, no agent, for trying
  * the engine itself.
  */
-import type { ClientMessage, ShellClientMessage } from '@yolren/contracts'
+import type {
+  ClientMessage,
+  PrClientMessage,
+  RepoClientMessage,
+  ShellClientMessage,
+  WorkspaceClientMessage,
+} from '@yolren/contracts'
 import { createAgentsService } from './agents/service'
+import { createPlacesService } from './chat/places'
+import { createSetupService, isSetupMessage } from './agents/setup'
+import { createBrowserService, type BrowserClientMessage } from './browser/service'
 import { createChatService } from './chat/service'
 import { createConnection } from './core/connection'
 import type { Transport } from './core/dev'
@@ -19,18 +28,43 @@ import {
   isDesktop,
   ownServerListening,
   ownServerToken,
+  answerBrowserCommands,
   serverBaseUrl,
+  showBrowserThread,
   WebSocketTransport,
 } from './core/dev-runtime'
 import { createEmitter } from './core/emitter'
 import { lazyTransport } from './core/lazy-transport'
 import { createProjectsStore } from './core/projects'
+import { createWorkspaceService } from './git/branches'
+import { createPrService } from './prs/service'
 import { createRosterStore } from './core/roster'
+import { createPhoneService, type PhoneClientMessage } from './phone/service'
+import { createRepoService } from './git/write'
+import { pickSkillFolder } from './core/dev-mcp'
+import { createMcpService, type McpClientMessage } from './mcp/service'
+import { createDevicesService, type DevicesClientMessage } from './devices/service'
 import { createShellService } from './shell/service'
-import type { AgentsClientMessage, ChatClientMessage, Emit, Kept, RosterStore } from './core/types'
+import { createSkillsService, type SkillsClientMessage } from './skills/service'
+import { createFeedbackService, type FeedbackClientMessage } from './feedback/service'
+import { createUsageService, type UsageClientMessage } from './usage/service'
+import { createResourcesService, type ResourcesClientMessage } from './resources/service'
+import { createVoiceService, type VoiceClientMessage } from './voice/service'
+import type {
+  AgentsClientMessage,
+  ChatClientMessage,
+  Emit,
+  Kept,
+  PlacesClientMessage,
+  RosterStore,
+} from './core/types'
+import { createHelpersService } from './helpers/service'
 
 export interface Engine {
-  /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.` or `shell.`. */
+  /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`, `phone.`,
+      `repo.` (commit, push, open a pull request), `agentMcp.`, `agentSkills.`, `branch.`,
+      `checkout.`, `pr.`, `shell.`, `usage.`, `feedback.`, `resources.`, `voice.`, `places.`,
+      `engine.`, `browser.` or `devices.`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -63,8 +97,33 @@ const isChat = (message: ClientMessage): message is ChatClientMessage =>
   message.type.startsWith('chat.')
 const isAgents = (message: ClientMessage): message is AgentsClientMessage =>
   message.type.startsWith('agents.')
+const isPhone = (message: ClientMessage): message is PhoneClientMessage =>
+  message.type.startsWith('phone.')
+const isRepo = (message: ClientMessage): message is RepoClientMessage =>
+  message.type.startsWith('repo.')
+const isMcp = (message: ClientMessage): message is McpClientMessage =>
+  message.type.startsWith('agentMcp.')
+const isSkills = (message: ClientMessage): message is SkillsClientMessage =>
+  message.type.startsWith('agentSkills.')
+const isWorkspace = (message: ClientMessage): message is WorkspaceClientMessage =>
+  message.type.startsWith('branch.') || message.type.startsWith('checkout.')
+const isPr = (message: ClientMessage): message is PrClientMessage => message.type.startsWith('pr.')
 const isShell = (message: ClientMessage): message is ShellClientMessage =>
   message.type.startsWith('shell.')
+const isUsage = (message: ClientMessage): message is UsageClientMessage =>
+  message.type.startsWith('usage.')
+const isFeedback = (message: ClientMessage): message is FeedbackClientMessage =>
+  message.type.startsWith('feedback.')
+const isResources = (message: ClientMessage): message is ResourcesClientMessage =>
+  message.type.startsWith('resources.')
+const isVoice = (message: ClientMessage): message is VoiceClientMessage =>
+  message.type.startsWith('voice.')
+const isPlaces = (message: ClientMessage): message is PlacesClientMessage =>
+  message.type.startsWith('places.') || message.type.startsWith('engine.')
+const isBrowser = (message: ClientMessage): message is BrowserClientMessage =>
+  message.type.startsWith('browser.')
+const isDevices = (message: ClientMessage): message is DevicesClientMessage =>
+  message.type.startsWith('devices.')
 
 /** What's kept between runs when the page has no storage (a test): for this run only. */
 function memory(): Kept {
@@ -108,15 +167,54 @@ export function startEngine(
   const { emit, on } = createEmitter()
   const projects = createProjectsStore(connection)
   const roster = options.roster ?? createRosterStore(connection)
+  const kept = options.kept ?? pageStorage()
+  const places = createPlacesService({ connection, projects, emit })
   const chat = createChatService({
     connection,
     projects,
     roster,
     emit,
-    kept: options.kept ?? pageStorage(),
+    kept,
+    places,
   })
-  const agents = createAgentsService({ connection, roster, emit })
+  const setup = createSetupService({ connection, roster, emit })
+  const agents = createAgentsService({ connection, roster, emit: setup.decorate(emit) })
+  const phone = createPhoneService({ connection, emit })
+  const repo = createRepoService({ connection, projects, kept, emit })
+  const mcp = createMcpService({ connection, roster, emit })
+  const skills = createSkillsService({
+    connection,
+    roster,
+    emit,
+    ...(isDesktop ? { pickFolder: pickSkillFolder } : {}),
+  })
+  const workspace = createWorkspaceService({ connection, emit, threadOf: chat.threadOf })
+  const prs = createPrService({ connection, emit })
   const shell = createShellService({ connection, emit })
+  // A chat's helpers: read from what the chat half tells the window, and their own messages.
+  const helpers = createHelpersService({ connection, projects, roster, emit, kept })
+  on(helpers.heard)
+  const usage = createUsageService({ connection, roster, emit })
+  const feedback = createFeedbackService({ connection, projects, emit })
+  const resources = createResourcesService({ connection, projects, roster, emit })
+  const voice = createVoiceService({ connection, emit })
+  const browser = createBrowserService({
+    connection,
+    emit,
+    threadOf: chat.threadOf,
+    onThread: chat.onThread,
+    onChats: (listener) => projects.subscribe(listener),
+    // A window that says which chat is on screen runs the agent's browser commands: from then
+    // on its announcement offers browser tools (lib/browser-capability.ts).
+    announce: (thread) => {
+      answerBrowserCommands()
+      return showBrowserThread(
+        (capabilities) => transport.request('client.capabilities', capabilities),
+        thread,
+      )
+    },
+  })
+  const devices = createDevicesService({ connection, emit, shown: browser.shown })
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
   connection.connect()
@@ -132,11 +230,42 @@ export function startEngine(
   }
 
   return {
-    handles: (message) => isChat(message) || isAgents(message) || isShell(message),
+    handles: (message) =>
+      isChat(message) ||
+      isAgents(message) ||
+      isShell(message) ||
+      isPhone(message) ||
+      isRepo(message) ||
+      isMcp(message) ||
+      isSkills(message) ||
+      isUsage(message) ||
+      isFeedback(message) ||
+      isResources(message) ||
+      isVoice(message) ||
+      isWorkspace(message) ||
+      isPr(message) ||
+      isPlaces(message) ||
+      isBrowser(message) ||
+      isDevices(message),
     send(message) {
-      if (isChat(message)) chat.handle(message)
+      if (helpers.handles(message)) helpers.handle(message)
+      else if (isChat(message)) chat.handle(message)
+      else if (isSetupMessage(message)) setup.handle(message)
       else if (isAgents(message)) agents.handle(message)
       else if (isShell(message)) shell.handle(message)
+      else if (isPhone(message)) phone.handle(message)
+      else if (isRepo(message)) repo.handle(message)
+      else if (isMcp(message)) mcp.handle(message)
+      else if (isSkills(message)) skills.handle(message)
+      else if (isUsage(message)) usage.handle(message)
+      else if (isFeedback(message)) feedback.handle(message)
+      else if (isResources(message)) resources.handle(message)
+      else if (isVoice(message)) voice.handle(message)
+      else if (isWorkspace(message)) workspace.handle(message)
+      else if (isPr(message)) prs.handle(message)
+      else if (isPlaces(message)) places.handle(message)
+      else if (isBrowser(message)) browser.handle(message)
+      else if (isDevices(message)) devices.handle(message)
     },
     on,
   }

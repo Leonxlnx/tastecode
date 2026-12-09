@@ -1,0 +1,128 @@
+/* ---------- Phone (settings/Phone.tsx) ----------
+   Settings › Phone, built from Settings' own sheets, rows and tray (desktop.css). What's new
+   here: the row saying where phones reach this computer, the pairing code unfolded in the
+   tray (the QR code on its white square beside what to do, as GitHub's sign-in code sits in
+   its tray), and the line saying why something didn't happen. TasteCode's, not Luneri's:
+   every class is f-phone-*, every value one of his (his tokens, his sizes, his curves). */
+
+/* Phone is in some builds only: its row in Settings' sections stays out until the server
+   says this one has it (the row's icon says so). */
+.yl-set__nav > :has(> .yl-set__icon > .f-phone-icon[data-hidden]) {
+  display: none;
+}
+
+/* Where phones reach this computer: laid out like a setting's row (its name, a second line),
+   the addresses at its end where a switch would be. Nothing to press: no hover card. */
+.f-phone-reach {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 9px 12px 10px 14px;
+}
+
+.f-phone-hosts {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 0;
+  padding-top: 1px;
+}
+
+/* An address: what kind it is, quiet, then the address itself. */
+.f-phone-host {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+}
+
+.f-phone-host code {
+  color: var(--nd-text);
+  font: 400 12px / 16px var(--font-mono);
+  user-select: text;
+}
+
+/* Why something didn't happen: a line in the error colour under what failed. In a card it
+   lines up with a setting's name; under the tray's row with the row's words. */
+.f-phone-issue {
+  margin: 0;
+  padding: 0 12px 10px 14px;
+  color: #c4372b;
+  font: 400 12px / 16px var(--font-ui);
+  text-wrap: pretty;
+  user-select: text;
+}
+
+.f-phone-issue[data-tray] {
+  padding: 0 14px 12px 39px;
+}
+
+.f-phone-issue[data-alone] {
+  padding: 0;
+}
+
+.yl-set__card > .f-phone-issue[data-alone] {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 12px;
+}
+
+/* The pairing code, unfolded in the tray where "Pair a phone" stood: the code on its own
+   white square (ink on white whatever the theme: a camera reads dark on light best), what to
+   do beside it. The square sits 12px inside the sheet's corner, so its corners are the
+   sheet's less that. */
+.f-phone-code {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 12px;
+}
+
+.f-phone-qr {
+  display: block;
+  flex: none;
+  border-radius: calc(var(--yl-r-panel) - 12px);
+  corner-shape: squircle;
+  box-shadow: var(--yl-card-edge);
+  animation: yl-np-row 300ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.f-phone-qr__ink {
+  fill: var(--nd-text);
+}
+
+.f-phone-words {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  padding-top: 4px;
+}
+
+.f-phone-about {
+  max-width: 46ch;
+  margin: 0;
+  color: var(--nd-text-2);
+  font: 400 12px / 16px var(--font-ui);
+  text-wrap: pretty;
+}
+
+.f-phone-about b {
+  color: var(--nd-text);
+  font-weight: 500;
+}
+
+.f-phone-left {
+  font-variant-numeric: tabular-nums;
+}
+
+/* A narrow window: the words go under the code. */
+@media (width < 860px) {
+  .f-phone-code {
+    flex-direction: column;
+  }
+}

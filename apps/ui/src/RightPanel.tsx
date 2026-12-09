@@ -31,6 +31,7 @@ import {
   type Ref,
 } from 'react'
 import { ChoiceMenu } from './ChoiceMenu'
+import { HelpersIcon } from './features/subagents/icons'
 import { readChanges } from './host'
 import {
   BrowserIcon,
@@ -43,6 +44,8 @@ import {
   TasksIcon,
   TerminalIcon,
 } from './icons'
+import { useAgentBrowserPanel } from './panel/AgentBrowser'
+import { serverDevices, useDevicesPanel } from './panel/server-devices'
 import { reducedMotion } from './pages/motion'
 import { CloseIcon } from './pages/NavIcons'
 import { useFolder } from './panel/parts'
@@ -65,7 +68,9 @@ const InfoPane = lazy(() => import('./panel/Info').then((m) => ({ default: m.Inf
 const SimulatorPane = lazy(() =>
   import('./panel/Simulator').then((m) => ({ default: m.SimulatorPane })),
 )
+const DevicesPane = lazy(() => import('./panel/Devices').then((m) => ({ default: m.DevicesPane })))
 const TasksPane = lazy(() => import('./panel/Tasks').then((m) => ({ default: m.TasksPane })))
+const HelpersPane = lazy(() => import('./panel/Agents').then((m) => ({ default: m.HelpersPane })))
 
 const MAC = navigator.userAgent.includes('Mac')
 
@@ -100,10 +105,10 @@ export const PANES = [
   },
   {
     id: 'simulator',
-    label: 'iOS Simulator',
+    label: serverDevices ? 'Simulator' : 'iOS Simulator',
     tab: 'Simulator',
     icon: SimulatorIcon,
-    pane: SimulatorPane,
+    pane: serverDevices ? DevicesPane : SimulatorPane,
     keys: { key: 'm', shift: true },
     many: true,
   },
@@ -155,12 +160,21 @@ export const PANES = [
     pane: TasksPane,
     keys: { key: 't', shift: true },
   },
+  {
+    id: 'helpers',
+    label: 'Helpers',
+    icon: HelpersIcon,
+    pane: HelpersPane,
+    keys: { key: 'h', shift: true },
+  },
 ] as const satisfies readonly Tool[]
 
 export type PaneId = (typeof PANES)[number]['id']
 
-/** The tools on this machine: the iOS Simulator only on a Mac. */
-const TOOLS: readonly Tool[] = PANES.filter((tool) => MAC || tool.id !== 'simulator')
+/** The tools on this machine: the iOS Simulator only on a Mac; elsewhere the server's devices. */
+const TOOLS: readonly Tool[] = PANES.filter(
+  (tool) => MAC || serverDevices || tool.id !== 'simulator',
+)
 const toolOf = (id: PaneId) => TOOLS.find((tool) => tool.id === id)!
 const isTool = (id: unknown): id is PaneId => TOOLS.some((tool) => tool.id === id)
 
@@ -399,6 +413,8 @@ export function RightPanel({
   onMove: (tab: TabId, to: number) => void
 }) {
   useKeyboardLabels()
+  useAgentBrowserPanel(onOpen)
+  useDevicesPanel(onOpen)
   const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
   const plus = useRef<HTMLButtonElement>(null)
   // The strip: its refs, and the tabs as drawn (those just closed still folding away).

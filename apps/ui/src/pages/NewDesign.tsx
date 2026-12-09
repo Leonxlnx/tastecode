@@ -35,6 +35,8 @@ import {
 import { flushSync } from 'react-dom'
 import '../styles/new-design.css'
 import { AgentsCard } from '../AgentsCard'
+import { ConnectionLine } from '../features/sidebar/ConnectionLine'
+import { Welcome } from '../Welcome'
 import { ChatView } from '../chat/ChatView'
 import {
   folderOf,
@@ -121,6 +123,9 @@ import {
 } from './NavIcons'
 import { openNewProject, useNewProject } from '../projectDialog'
 import { onSettingsAsk } from '../settingsAsk'
+import { onPullRequestAsk } from '../features/commit/ask'
+import { paletteActions } from '../features/entries'
+import { FeedbackSheet } from '../Feedback'
 import type { SettingsSection } from '../Settings'
 import logo from '../assets/logo.png'
 import { PRODUCT_NAME } from '../product'
@@ -529,6 +534,7 @@ export function NewDesign() {
   }
   // Asked for from deeper in (the model picker's Connect a provider).
   useEffect(() => onSettingsAsk((section) => openSettings(section)))
+  useEffect(() => onPullRequestAsk(() => inTab('pull-requests')))
   const closeSettings = () => {
     const tab = pages.tabs.find((one) => one.page === 'settings')
     if (tab) closePage(tab.id)
@@ -768,6 +774,7 @@ export function NewDesign() {
         icon: <SettingsIcon />,
         run: openSettings,
       },
+      ...paletteActions(),
       {
         id: 'sidebar',
         label: railOpen ? 'Close sidebar' : 'Open sidebar',
@@ -1045,6 +1052,8 @@ export function NewDesign() {
             }}
             onGone={(id) => setPages((was) => withoutChats(was, (one) => one === id))}
           />
+          {/* How the line to the server is doing (features/sidebar). */}
+          <ConnectionLine />
           {/* The agents: connect them, and news of a limit (AgentsCard.tsx). */}
           <AgentsCard onOpen={openSettings} />
         </div>
@@ -1074,6 +1083,7 @@ export function NewDesign() {
               data-on={on || undefined}
               inert={!on}
             >
+              {tab.page === 'new-chat' && <Welcome />}
               {tab.page === 'new-chat' && <Composer onSent={(sent) => turn(`chat:${sent}`)} />}
               {id && (
                 <ChatView
@@ -1246,6 +1256,7 @@ export function NewDesign() {
           onClose={closeSearch}
         />
       )}
+      <FeedbackSheet />
     </div>
   )
 }

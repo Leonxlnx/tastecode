@@ -68,6 +68,7 @@ import {
   useGitHubAccount,
   useGitHubPrefs,
 } from './connect'
+import { ArchiveSetting } from './features/sidebar/ArchiveSetting'
 import { GitHubSignIn } from './GitHubSignIn'
 import { host, revealEntry } from './host'
 import {
@@ -90,8 +91,16 @@ import { ChevronIcon } from './pages/NavIcons'
 import { joinPath, shortPath } from './paths'
 import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
+import { Phone, PhoneNavIcon } from './settings/Phone'
+import { McpServers } from './settings/McpServers'
+import { SkillList } from './settings/SkillList'
+import { Usage, UsageNavIcon, usageAvailable } from './settings/Usage'
 import { SHOW_IN, TRASH } from './system'
 import { Tip } from './Tip'
+import { AddAgentsTool } from './settings/AddAgents'
+import { AgentGroups } from './settings/AgentGroups'
+import { AgentRunRows } from './settings/InstallCard'
+import { Models, ModelsIcon } from './settings/Models'
 import { About } from './settings/About'
 
 const MAC = navigator.userAgent.includes('Mac')
@@ -266,6 +275,7 @@ function AgentSheet({ agent, now }: { agent: Agent; now: number }) {
             ))}
           </>
         )}
+        <AgentRunRows agent={agent} />
       </div>
       {agent.installed !== false && agent.can?.accounts !== false && (
         <button className="yl-set__add" onClick={() => addAccount(agent.id)}>
@@ -280,7 +290,7 @@ function AgentSheet({ agent, now }: { agent: Agent; now: number }) {
 }
 
 /** A setting that's on or off: its name, what it does under it, a switch at the end. */
-function Toggle({
+export function Toggle({
   label,
   detail,
   on,
@@ -308,13 +318,25 @@ function Toggle({
 }
 
 export type SettingsSection =
-  'general' | 'agents' | 'connections' | 'github' | 'skills' | 'shortcuts' | 'about'
+  | 'general'
+  | 'agents'
+  | 'models'
+  | 'usage'
+  | 'connections'
+  | 'github'
+  | 'phone'
+  | 'skills'
+  | 'shortcuts'
+  | 'about'
 
 const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'general', label: 'General', icon: <SettingsIcon /> },
   { id: 'agents', label: 'Agents', icon: <AgentsIcon /> },
+  { id: 'models', label: 'Models', icon: <ModelsIcon /> },
+  ...(usageAvailable ? [{ id: 'usage' as const, label: 'Usage', icon: <UsageNavIcon /> }] : []),
   { id: 'connections', label: 'Connections', icon: <PlugIcon /> },
   { id: 'github', label: 'GitHub', icon: <GitHubIcon /> },
+  { id: 'phone', label: 'Phone', icon: <PhoneNavIcon /> },
   { id: 'skills', label: 'Skills', icon: <ToolIcon /> },
   { id: 'shortcuts', label: 'Keyboard shortcuts', icon: <KeyboardIcon /> },
   { id: 'about', label: 'About', icon: <InfoIcon /> },
@@ -396,6 +418,7 @@ function General() {
           Nothing came? Allow {PRODUCT_NAME}’s notifications in System Settings, Notifications.
         </p>
       )}
+      <ArchiveSetting />
     </>
   )
 }
@@ -417,6 +440,7 @@ function Agents() {
   return (
     <>
       <Heading title="Agents">
+        <AddAgentsTool />
         <button className="yl-tool" aria-label="Read limits again" onClick={refreshAgents}>
           <RefreshIcon />
           <Tip label="Read limits again" end />
@@ -432,6 +456,7 @@ function Agents() {
       ) : (
         <p className="yl-set__hint">Looking for your agents…</p>
       )}
+      <AgentGroups />
     </>
   )
 }
@@ -439,7 +464,7 @@ function Agents() {
 /* ---------- Pieces shared by Connections and Skills ---------- */
 
 /** A segmented choice: a grey well, the one picked on a white pill that glides there. */
-function Segments<T extends string>({
+export function Segments<T extends string>({
   value,
   options,
   onChange,
@@ -486,7 +511,7 @@ function Segments<T extends string>({
 }
 
 /** A form's field: its label over it, on the soft grey. */
-function Field({
+export function Field({
   label,
   value,
   placeholder,
@@ -830,6 +855,7 @@ function Connections() {
           </div>
         </div>
       </div>
+      <McpServers cwd={cwd} project={name} />
     </>
   )
 }
@@ -1046,6 +1072,7 @@ function Skills() {
           </div>
         </div>
       </div>
+      <SkillList cwd={cwd} project={name} />
     </>
   )
 }
@@ -1364,8 +1391,11 @@ export function Settings({
         <div className="yl-set__content" key={section}>
           {section === 'general' && <General />}
           {section === 'agents' && <Agents />}
+          {section === 'models' && <Models />}
+          {section === 'usage' && <Usage />}
           {section === 'connections' && <Connections />}
           {section === 'github' && <GitHub />}
+          {section === 'phone' && <Phone />}
           {section === 'skills' && <Skills />}
           {section === 'shortcuts' && <Shortcuts />}
           {section === 'about' && <About />}

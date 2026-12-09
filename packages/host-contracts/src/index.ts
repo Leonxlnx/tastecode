@@ -4,13 +4,50 @@
  */
 import type { AgentExtras, AgentsStateExtras } from './agents-extra'
 import type { ChatDraftMessage, ChatQuestionExtras } from './answers-extra'
+import type { AgentsSetupClientMessage, AgentsSetupHostMessage } from './agentset-extra'
 import type { ChatCan } from './chat-extra'
+import type { ImageClientMessage, ImageHostMessage } from './image-extra'
+import type { PhoneClientMessage, PhoneHostMessage } from './phone-extra'
+import type { RepoClientMessage, RepoHostMessage } from './git-extra'
+import type { McpExtraClientMessage, McpExtraHostMessage } from './mcp-extra'
+import type { ChatHelper, HelpersClientMessage, HelpersHostMessage } from './helpers-extra'
+import type { PrClientMessage, PrHostMessage } from './pr-extra'
+import type { ChatWhere, WorkspaceClientMessage, WorkspaceHostMessage } from './workspace-extra'
+import type { QueueClientMessage, QueueHostMessage } from './queue-extra'
+import type { RestoreClientMessage, RestoreHostMessage } from './restore-extra'
+import type {
+  ChatPlacesClientMessage,
+  ChatSummaryPlaces,
+  PlacesClientMessage,
+  PlacesHostMessage,
+} from './places-extra'
+import type { AgentBrowserClientMessage, AgentBrowserHostMessage } from './browser-extra'
+import type { DevicesClientMessage, DevicesHostMessage } from './devices-extra'
 import type { ChatActivity, ShellClientMessage, ShellHostMessage } from './shell-extra'
+import type { FeedbackClientMessage, FeedbackHostMessage } from './feedback-extra'
+import type { UsageClientMessage, UsageHostMessage } from './usage-extra'
+import type { ComposerClientMessage, ComposerHostMessage } from './composer-extra'
 
 export * from './agents-extra'
+export * from './agentset-extra'
 export * from './answers-extra'
+export * from './browser-extra'
 export * from './chat-extra'
+export * from './image-extra'
+export * from './phone-extra'
+export * from './git-extra'
+export * from './mcp-extra'
+export * from './helpers-extra'
+export * from './pr-extra'
+export * from './workspace-extra'
+export * from './queue-extra'
+export * from './restore-extra'
+export * from './places-extra'
+export * from './devices-extra'
 export * from './shell-extra'
+export * from './feedback-extra'
+export * from './usage-extra'
+export * from './composer-extra'
 
 /** Window → host. */
 export type ClientMessage =
@@ -104,6 +141,14 @@ export type ClientMessage =
       edit?: string
       /** A new chat's kind, if it isn't one of the sidebar's. */
       kind?: ChatKind
+      /** Where a new chat works: its folder, or a private checkout of it. */
+      where?: ChatWhere
+      /** Sent while a turn runs: handed to the agent now, into that turn, where the chat
+          can (`chat.queue`'s `steer`); else it waits its turn. */
+      steer?: boolean
+      /** A new chat that carries on an earlier one (its id): the earlier chat's conversation
+          goes along as context, and the earlier chat stays as it was. */
+      from?: string
     }
   /** A new chat (`to`: its id, which the window names so it can show it at once) that
       starts as a copy of `chat` up to a point: just `before` one of your messages, or just
@@ -189,7 +234,24 @@ export type ClientMessage =
   | { type: 'project.create'; id: string; parent: string; name: string; git: boolean }
   /** A project cloned from a repository into `parent` (`name`: its folder, else the repo's). */
   | { type: 'project.clone'; id: string; parent: string; url: string; name?: string }
+  | ImageClientMessage
+  | PhoneClientMessage
+  | RepoClientMessage
+  | McpExtraClientMessage
+  | WorkspaceClientMessage
+  | PrClientMessage
+  | QueueClientMessage
+  | RestoreClientMessage
+  | PlacesClientMessage
+  | ChatPlacesClientMessage
   | ShellClientMessage
+  | HelpersClientMessage
+  | UsageClientMessage
+  | FeedbackClientMessage
+  | ComposerClientMessage
+  | AgentsSetupClientMessage
+  | AgentBrowserClientMessage
+  | DevicesClientMessage
 
 /** Host → window. */
 export type HostMessage =
@@ -322,7 +384,23 @@ export type HostMessage =
   | { type: 'project.where'; path: string }
   /** A project made or cloned: its folder, or why not. */
   | { type: 'project.made'; id: string; path?: string; error?: string }
+  | ImageHostMessage
+  | PhoneHostMessage
+  | RepoHostMessage
+  | McpExtraHostMessage
+  | WorkspaceHostMessage
+  | PrHostMessage
+  | QueueHostMessage
+  | RestoreHostMessage
+  | PlacesHostMessage
   | ShellHostMessage
+  | HelpersHostMessage
+  | UsageHostMessage
+  | FeedbackHostMessage
+  | ComposerHostMessage
+  | AgentsSetupHostMessage
+  | AgentBrowserHostMessage
+  | DevicesHostMessage
 
 /** The coding agents Yolren connects: each is a command-line tool with its own sign-in. On
     TasteCode's server it names a source: a provider (`codex`, `claude-code`), one of a
@@ -410,6 +488,8 @@ export type ChatSetup = {
   /** Whether the agent may stop to ask you something (AskUserQuestion). Off, its questions
       are turned away and it's told to decide for itself. None: it may. */
   questions?: boolean
+  /** The tier the model is served on (one of its `AgentModel.tiers`); none: its own. */
+  tier?: string
 }
 
 /** A message as it's sent, in order: text, and each attachment where it sits in the text. */
@@ -451,7 +531,7 @@ export type ChatSummary = {
   /** For a chat with no folder: the folder Yolren keeps for it to work in, once made (the
       right panel's Files, Changes and Terminal show it). */
   work?: string
-}
+} & ChatSummaryPlaces
 
 /** A message search found: the chat, the item, whose words, and the words around the match. */
 export type ChatHit = { chat: string; item: string; who: 'you' | 'agent'; text: string }
@@ -585,7 +665,11 @@ export type ChatItem =
       id: string
       kind: 'user'
       at: number
-      parts: ({ text: string } | { image: string; thumb?: string } | { file: string })[]
+      /** An image's `path`: where it was saved on the computer the chat runs on, which
+          `chat.image` reads it from. */
+      parts: (
+        { text: string } | { image: string; thumb?: string; path?: string } | { file: string }
+      )[]
       /** Sent while a turn was under way: it goes to the agent when that ends. */
       queued?: boolean
     }
@@ -613,6 +697,8 @@ export type ChatItem =
       hunks?: ChatHunk[]
       /** A helper agent's call: the call that started the helper. */
       parent?: string
+      /** A helper agent's call: the helper, as it stands. */
+      helper?: ChatHelper
     }
   | {
       id: string

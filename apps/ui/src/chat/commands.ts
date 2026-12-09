@@ -13,6 +13,7 @@ export const OWN: (ChatCommand & { chat?: boolean })[] = [
   { name: 'rename', description: 'Rename this chat', hint: '<name>', own: true, chat: true },
   { name: 'model', description: 'Switch the model', hint: '<model>', own: true },
   { name: 'effort', description: 'Set how hard it thinks', hint: '<level>', own: true },
+  { name: 'feedback', description: 'Send feedback to the TasteCode team', own: true },
 ]
 
 /** What the chat box knows about where it runs, for the commands it offers: whether its chat

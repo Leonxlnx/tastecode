@@ -14,6 +14,8 @@ import { host, listPorts } from '../host'
 import { ArrowIcon, BrowserIcon, RefreshIcon, StopIcon } from '../icons'
 import { CloseIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
+import { AgentBar } from './AgentBar'
+import { useAgentBrowser } from './AgentBrowser'
 import { Empty, Tool } from './parts'
 
 /** How often the start page looks for servers again while it's up. */
@@ -76,6 +78,7 @@ export function BrowserPane({ active }: PaneProps) {
   const ready = useRef(false)
   const field = useRef<HTMLInputElement>(null)
   const real = host.available
+  const agent = useAgentBrowser({ active, view, ready, first, open: (to) => go(to) })
 
   const go = (target: string) => {
     // A new address mid-load starts the progress line again.
@@ -262,6 +265,7 @@ export function BrowserPane({ active }: PaneProps) {
           </Tool>
         </span>
       </header>
+      <AgentBar use={agent.use} onStop={agent.stop} />
       <div className="yl-pane__body yl-browser">
         {first &&
           (real ? (
