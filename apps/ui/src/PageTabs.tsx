@@ -6,6 +6,7 @@ import { ChatIcon, FailedIcon, PlusIcon, RunningIcon, SettingsIcon, WaitingIcon 
 import { CloseIcon, PullRequestIcon } from './pages/NavIcons'
 import { NewChatIcon } from './pages/NewChatIcon'
 import { SwapText } from './pages/SwapText'
+import { MoreTabs } from './MoreTabs'
 import { isTab, type PanelState } from './RightPanel'
 import { moved, useTabDrag, useTabStrip } from './tabs'
 import { Tip } from './Tip'
@@ -203,7 +204,7 @@ export function PageTabs({
 }) {
   const chats = useChats()
   const ids = pages.tabs.map((tab) => tab.id)
-  const { list, mark, drawn } = useTabStrip(ids, pages.on, 'yl-mtab-', corner)
+  const { list, mark, drawn, folded } = useTabStrip(ids, pages.on, corner)
   const drag = useTabDrag(list, mark, corner, ids, onMove)
   const pageOf = (id: string) => pages.tabs.find((tab) => tab.id === id)?.page ?? lastOn.get(id)
   useEffect(() => {
@@ -236,7 +237,7 @@ export function PageTabs({
     if (!next) return
     e.preventDefault()
     onPick(next)
-    document.getElementById(`yl-mtab-${next}`)?.focus()
+    requestAnimationFrame(() => document.getElementById(`yl-mtab-${next}`)?.focus())
   }
 
   return (
@@ -253,12 +254,19 @@ export function PageTabs({
           <span className="yl-on__m" />
           <span className="yl-on__r" />
         </span>
-        {drawn.map(({ id, gone }) => {
+        {drawn.map(({ id, gone, place }) => {
           const { label, icon, look } = shownOf(pageOf(id) ?? 'new-chat', chats)
           const on = id === pages.on
           if (gone)
             return (
-              <div key={id} className="yl-ptab" data-tab={id} data-leaving="" inert>
+              <div
+                key={id}
+                className="yl-ptab"
+                data-tab={id}
+                data-leaving=""
+                inert
+                style={{ order: place }}
+              >
                 <span className="yl-ptab__main">
                   <span className="yl-ptab__icon">{icon}</span>
                   <span className="yl-ptab__label">{label}</span>
@@ -271,6 +279,7 @@ export function PageTabs({
               className="yl-ptab"
               data-tab={id}
               data-on={on || undefined}
+              style={{ order: place }}
               onPointerDown={(e) => drag.onPointerDown(e, id)}
               onMouseDown={(e) => {
                 if (e.button === 1) e.preventDefault()
@@ -307,6 +316,13 @@ export function PageTabs({
           )
         })}
       </div>
+      <MoreTabs
+        tabs={folded.map((id) => {
+          const { label, icon } = shownOf(pageOf(id) ?? 'new-chat', chats)
+          return { id, label, icon }
+        })}
+        onPick={onPick}
+      />
       <button className="nd-top__icon yl-ptabs__add" aria-label="New tab" onClick={onNew}>
         <PlusIcon />
         <Tip label="New tab" keys={NEW_TAB_KEYS} />

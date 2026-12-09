@@ -13,6 +13,7 @@ import {
 import { ChoiceMenu } from './ChoiceMenu'
 import { HelpersIcon } from './features/subagents/icons'
 import { readChanges } from './host'
+import { MoreTabs } from './MoreTabs'
 import {
   BrowserIcon,
   ChangesIcon,
@@ -352,13 +353,7 @@ export function RightPanel({
   useDevicesPanel(onOpen)
   const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
   const plus = useRef<HTMLButtonElement>(null)
-  // The strip: its refs, and the tabs as drawn (those just closed still folding away).
-  const {
-    list,
-    mark,
-    card,
-    drawn: drawnTabs,
-  } = useTabStrip(tabs, pane, 'yl-ptab-', undefined, owner)
+  const { list, mark, card, drawn: drawnTabs, folded } = useTabStrip(tabs, pane, undefined, owner)
   const drag = useTabDrag(list, mark, card, tabs, (id, to) => onMove(id as TabId, to))
   const news = useNews(open && (tabs.length === 0 || !!menu))
 
@@ -385,11 +380,9 @@ export function RightPanel({
     const content = [
       ...inside.querySelectorAll<HTMLElement>(':scope > .yl-pane[data-on], .yl-launch__row'),
     ]
-    // A tab's icon and name, not the tab: faded whole, a tab would be drawn as a layer of
-    // its own, under the white tab.
-    const tabsIn = [...(list.current?.querySelectorAll<HTMLElement>('.yl-ptab') ?? [])].map(
-      (tab) => [...tab.querySelectorAll<HTMLElement>('.yl-ptab__icon, .yl-ptab__label')],
-    )
+    const tabsIn = [...(list.current?.querySelectorAll<HTMLElement>('.yl-ptab') ?? [])]
+      .sort((a, b) => Number(a.style.order) - Number(b.style.order))
+      .map((tab) => [...tab.querySelectorAll<HTMLElement>('.yl-ptab__icon, .yl-ptab__label')])
     const plusIn = plus.current ? [[plus.current]] : []
     const all = [...content, ...tabsIn.flat(), ...plusIn.flat()]
     if (open) {
@@ -457,7 +450,7 @@ export function RightPanel({
     if (!next) return
     e.preventDefault()
     onPane(next)
-    document.getElementById(`yl-ptab-${next}`)?.focus()
+    requestAnimationFrame(() => document.getElementById(`yl-ptab-${next}`)?.focus())
   }
 
   return (
@@ -485,13 +478,20 @@ export function RightPanel({
                   <span className="yl-on__m" />
                   <span className="yl-on__r" />
                 </span>
-                {drawnTabs.map(({ id, gone }) => {
+                {drawnTabs.map(({ id, gone, place }) => {
                   const tool = toolOf(toolOfTab(id))
                   const Icon = tool.icon
                   const on = id === pane && !gone
                   if (gone)
                     return (
-                      <div key={id} className="yl-ptab" data-tab={id} data-leaving="" inert>
+                      <div
+                        key={id}
+                        className="yl-ptab"
+                        data-tab={id}
+                        data-leaving=""
+                        inert
+                        style={{ order: place }}
+                      >
                         <span className="yl-ptab__main">
                           <span className="yl-ptab__icon">
                             <Icon />
@@ -506,6 +506,7 @@ export function RightPanel({
                       className="yl-ptab"
                       data-tab={id}
                       data-on={on || undefined}
+                      style={{ order: place }}
                       onPointerDown={(e) => drag.onPointerDown(e, id)}
                       onMouseDown={(e) => {
                         if (e.button === 1) e.preventDefault()
@@ -542,6 +543,13 @@ export function RightPanel({
                   )
                 })}
               </div>
+              <MoreTabs
+                tabs={folded.map((id) => {
+                  const Icon = toolOf(toolOfTab(id)).icon
+                  return { id, label: tabLabel(id), icon: <Icon /> }
+                })}
+                onPick={(id) => onPane(id as TabId)}
+              />
               <button
                 ref={plus}
                 className="nd-top__icon yl-ptabs__add"

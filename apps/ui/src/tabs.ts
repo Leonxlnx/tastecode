@@ -13,33 +13,64 @@ const TAB_GAP = 12
 const TAB_MS = 320
 const TAB_EASE = 'cubic-bezier(0.25, 1, 0.5, 1)'
 const TAB_NARROW = 56
+const TAB_MIN = 34
+const TAB_FOOT = 8
+const ROW_GAP = 4
+const UP_BASE = 43
+const LABEL_MAX = 200
+const MORE_W = 40
 
 const snap = (px: number) => Math.round(px * devicePixelRatio) / devicePixelRatio
 
-/** Runs `set` on an element's properties; when `instant`, with its transitions off for it. */
-function put(el: HTMLElement, set: () => void, instant: boolean) {
-  if (!instant) return set()
-  el.dataset.instant = ''
-  set()
-  // Settle the style while transitions are off, so turning them back on starts none.
-  void getComputedStyle(el).getPropertyValue('--yl-on-x')
-  delete el.dataset.instant
+const stills = new WeakMap<HTMLElement, number>()
+
+function still(el: HTMLElement) {
+  const pending = stills.get(el)
+  if (pending !== undefined) cancelAnimationFrame(pending)
+  stills.set(
+    el,
+    requestAnimationFrame(() =>
+      stills.set(
+        el,
+        requestAnimationFrame(() => {
+          stills.delete(el)
+          delete el.dataset.instant
+        }),
+      ),
+    ),
+  )
 }
 
-/**
- * `tabs`: the open ones, in order; `on`: the one that's up; `prefix`: what a tab's button
- * id starts with (its id is the prefix and the tab's). `corner`: the card, when it isn't
- * drawn by the strip's own component (else put the `card` that comes back on it). `owner`:
- * whose tabs these are; when it changes (the right panel of another of the card's tabs),
- * the strip is laid out at once, nothing gliding.
- *
- * Gives back the refs for the strip's list, the white tab and the card, and the tabs as
- * drawn: the open ones, and those just closed, still there while they fold away (`gone`).
- */
+function put(el: HTMLElement, set: () => void, instant: boolean) {
+  if (instant) {
+    el.dataset.instant = ''
+    set()
+    still(el)
+    return
+  }
+  const pending = stills.get(el)
+  if (pending !== undefined) {
+    cancelAnimationFrame(pending)
+    stills.delete(el)
+    delete el.dataset.instant
+    void getComputedStyle(el).getPropertyValue('--yl-on-x')
+  }
+  set()
+}
+
+const frame = (width: number): Keyframe => ({
+  flex: '0 0 auto',
+  width: `${width}px`,
+  minWidth: '0px',
+  maxWidth: 'none',
+  marginRight: `${width < 0.5 ? -TAB_GAP : 0}px`,
+})
+
+const same = (a: string[], b: string[]) => a.length === b.length && a.every((id, i) => id === b[i])
+
 export function useTabStrip<T extends string>(
   tabs: T[],
   on: T | null,
-  prefix: string,
   corner?: RefObject<HTMLElement | null>,
   owner = '',
 ) {
@@ -71,9 +102,20 @@ export function useTabStrip<T extends string>(
   const drawn: { id: T; gone: boolean }[] = tabs.map((id) => ({ id, gone: false }))
   for (const one of [...leaving].sort((a, b) => a.at - b.at))
     drawn.splice(Math.min(one.at, drawn.length), 0, { id: one.id, gone: true })
+  const [born, setBorn] = useState(tabs)
+  const ids = drawn.map((one) => one.id)
+  const stay = born.filter((id) => ids.includes(id))
+  const nextBorn = [...stay, ...ids.filter((id) => !stay.includes(id))]
+  if (nextBorn.join() !== born.join()) setBorn(nextBorn)
+  const placed = drawn
+    .map((one, place) => ({ ...one, place }))
+    .sort((a, b) => nextBorn.indexOf(a.id) - nextBorn.indexOf(b.id))
+  const [folded, setFolded] = useState<string[]>([])
 
   const widths = useRef(new Map<string, number>())
-  const sizes = useRef<{ box: HTMLElement; watch: ResizeObserver } | null>(null)
+  const sizes = useRef<{ box: HTMLElement; watch: ResizeObserver; seen: Set<Element> } | null>(null)
+  const folds = useRef(new Set<string>())
+  const resized = useRef(() => {})
   const settling = useRef(0)
   const placedFor = useRef(owner)
   const open = tabs.join()
@@ -82,35 +124,72 @@ export function useTabStrip<T extends string>(
     const cornerEl = card.current
     const box = list.current
     const white = mark.current
+    const outer = box?.parentElement
     if (!cornerEl) return
-    if (!box || !white) {
+    if (!box || !white || !outer) {
       put(cornerEl, () => cornerEl.style.removeProperty('--yl-on-x'), true)
       return
     }
     if (sizes.current?.box !== box) {
       sizes.current?.watch.disconnect()
       widths.current.clear()
+      folds.current = new Set()
       const watch = new ResizeObserver((entries) => {
         for (const entry of entries) {
           const tab = entry.target as HTMLElement
+          const id = tab.dataset['tab']
+          if (!id) continue
           const width = entry.borderBoxSize[0]?.inlineSize ?? tab.getBoundingClientRect().width
-          widths.current.set(tab.dataset['tab']!, width)
+          widths.current.set(id, width)
           tab.toggleAttribute('data-narrow', width < TAB_NARROW)
         }
+        resized.current()
       })
-      sizes.current = { box, watch }
+      sizes.current = { box, watch, seen: new Set() }
     }
-    // Another owner's tabs: placed at once, as a new strip's are.
+    const { watch, seen } = sizes.current
     const switched = placedFor.current !== owner
     placedFor.current = owner
     if (switched) widths.current.clear()
     const fresh = widths.current.size === 0
+
+    const fit = () => {
+      if (!outer.getClientRects().length || !outer.clientWidth) return folds.current
+      const add = outer.querySelector<HTMLElement>(':scope > .yl-ptabs__add')
+      const room = outer.clientWidth - (add ? add.offsetWidth + ROW_GAP : 0) - TAB_FOOT
+      const label = box.querySelector<HTMLElement>('.yl-ptab[data-on] .yl-ptab__label')
+      const up = on && label ? UP_BASE + Math.min(label.scrollWidth, LABEL_MAX) : 0
+      const rest: string[] = tabs.filter((id) => id !== on)
+      const per = TAB_MIN + TAB_GAP
+      const across = (k: number, more: boolean) =>
+        (on ? up + k * per : Math.max(0, k * per - TAB_GAP)) + (more ? MORE_W + ROW_GAP : 0)
+      let k = rest.length
+      if (across(k, false) > room) {
+        k = 0
+        while (k < rest.length && across(k + 1, true) <= room) k++
+      }
+      const more = k < rest.length ? MORE_W + ROW_GAP : 0
+      box.style.setProperty('--yl-label-cap', `${Math.max(0, Math.floor(room - more - UP_BASE))}px`)
+      const want = rest.length - k
+      const kept = rest.filter((id) => folds.current.has(id))
+      const extra = rest.filter((id) => !folds.current.has(id))
+      return new Set(
+        want <= kept.length
+          ? kept.slice(kept.length - want)
+          : [...kept, ...extra.slice(extra.length - (want - kept.length))],
+      )
+    }
+
     const items = [...box.querySelectorAll<HTMLElement>('.yl-ptab')]
-    // Where every tab ends up: running glides stopped, closed ones folded away.
+    const hide = fit()
     for (const tab of items) {
       for (const running of tab.getAnimations()) if (running.id === 'yl-tab') running.cancel()
       const end = tab.dataset['leaving'] !== undefined
-      // (A tab opened again as it was closing is the same element: unfolded.)
+      if (!end) {
+        const fold = hide.has(tab.dataset['tab']!)
+        tab.toggleAttribute('data-folded', fold)
+        tab.inert = fold
+      }
       Object.assign(tab.style, {
         flex: end ? 'none' : '',
         width: end ? '0px' : '',
@@ -118,6 +197,10 @@ export function useTabStrip<T extends string>(
         marginRight: end ? `-${TAB_GAP}px` : '',
       })
     }
+    folds.current = hide
+    box.toggleAttribute('data-folding', hide.size > 0)
+    const nowFolded = [...hide]
+    setFolded((was) => (same(was, nowFolded) ? was : nowFolded))
     const shown = box.getClientRects().length > 0
     const ends = items.map((tab) => tab.getBoundingClientRect().width)
 
@@ -126,29 +209,31 @@ export function useTabStrip<T extends string>(
       if (!tab) return
       const from = box.getBoundingClientRect()
       const r = tab.getBoundingClientRect()
-      const left = snap(r.left - from.left)
-      const width = snap(r.right - from.left) - left
+      const gliding = tab.getAnimations().some((one) => one.id === 'yl-tab-move')
+      const shift = gliding ? parseFloat(getComputedStyle(tab).translate) || 0 : 0
+      const left = snap(r.left - shift - from.left)
+      const width = snap(r.right - shift - from.left) - left
       scrolled.current = box.scrollLeft
-      const first = !white.style.getPropertyValue('--yl-on-x')
+      const x = String(left + box.scrollLeft)
+      const w = String(width)
+      const was = white.style.getPropertyValue('--yl-on-x')
+      const changed = was !== x || white.style.getPropertyValue('--yl-on-w') !== w
+      const glide = !instant && !!was && changed
+      if (glide) settling.current = Math.max(settling.current, performance.now() + TAB_MS)
       put(
         white,
         () => {
-          white.style.setProperty('--yl-on-x', String(left + box.scrollLeft))
-          white.style.setProperty('--yl-on-w', String(width))
+          white.style.setProperty('--yl-on-x', x)
+          white.style.setProperty('--yl-on-w', w)
         },
-        instant || first,
+        !glide,
       )
       put(
         cornerEl,
         () => cornerEl.style.setProperty('--yl-on-x', String(left)),
-        instant || first || !cornerEl.style.getPropertyValue('--yl-on-x'),
+        !glide || !cornerEl.style.getPropertyValue('--yl-on-x'),
       )
     }
-    // The tab that's up in sight when they run past the strip, then the white tab to it.
-    if (on)
-      document
-        .getElementById(`${prefix}${on}`)
-        ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     place(switched)
 
     const moves = items.map((tab, i) => {
@@ -165,42 +250,102 @@ export function useTabStrip<T extends string>(
       !reducedMotion() &&
       moves.some(({ from, to }) => Math.abs(from - to) >= 0.5)
     ) {
-      // Folded to nothing, its gap goes too.
-      const at = (width: number): Keyframe => ({
-        flex: '0 0 auto',
-        width: `${width}px`,
-        minWidth: '0px',
-        maxWidth: 'none',
-        marginRight: `${width < 0.5 ? -TAB_GAP : 0}px`,
-      })
       for (const { tab, from, to } of moves)
-        tab.animate([at(from), at(to)], { duration: TAB_MS, easing: TAB_EASE, id: 'yl-tab' })
-      settling.current = performance.now() + TAB_MS
+        tab.animate([frame(from), frame(to)], { duration: TAB_MS, easing: TAB_EASE, id: 'yl-tab' })
+      settling.current = Math.max(settling.current, performance.now() + TAB_MS)
     }
-    for (const tab of items) sizes.current.watch.observe(tab)
 
-    // As the strip's room changes (or fonts), placed again; not while tabs glide (it's
-    // placed where they end up).
-    const watch = new ResizeObserver(() => {
-      if (performance.now() >= settling.current) place(false)
-    })
-    watch.observe(box)
-    // Scrolled by hand, the corner keeps up at once (the white tab scrolls with the tabs).
+    let settled = 0
+    const later = () => {
+      if (settled) return
+      settled = window.setTimeout(
+        () => {
+          settled = 0
+          place(false)
+        },
+        Math.max(0, settling.current - performance.now()),
+      )
+    }
+
+    resized.current = () => {
+      const next = fit()
+      const was = folds.current
+      if (next.size !== was.size || [...next].some((id) => !was.has(id))) {
+        for (const tab of box.querySelectorAll<HTMLElement>('.yl-ptab:not([data-leaving])')) {
+          const fold = next.has(tab.dataset['tab']!)
+          if (fold === was.has(tab.dataset['tab']!)) continue
+          const from = tab.getBoundingClientRect().width
+          for (const running of tab.getAnimations()) if (running.id === 'yl-tab') running.cancel()
+          tab.toggleAttribute('data-folded', fold)
+          tab.inert = fold
+          if (reducedMotion()) continue
+          if (fold) {
+            tab.animate([frame(from), frame(0)], {
+              duration: TAB_MS,
+              easing: TAB_EASE,
+              id: 'yl-tab',
+            })
+            continue
+          }
+          const to = tab.getBoundingClientRect().width + (next.size ? 0 : 24)
+          tab.animate(
+            [
+              {
+                minWidth: '0px',
+                maxWidth: `${from}px`,
+                marginRight: `${from < 0.5 ? -TAB_GAP : 0}px`,
+              },
+              { minWidth: '0px', maxWidth: `${to}px`, marginRight: '0px' },
+            ],
+            { duration: TAB_MS, easing: TAB_EASE, id: 'yl-tab' },
+          )
+        }
+        folds.current = next
+        box.toggleAttribute('data-folding', next.size > 0)
+        const names = [...next]
+        setFolded((now) => (same(now, names) ? now : names))
+      }
+      if (performance.now() >= settling.current) place(true)
+      else later()
+    }
+
+    for (const el of seen)
+      if (!el.isConnected) {
+        watch.unobserve(el)
+        seen.delete(el)
+      }
+    for (const el of [outer, box, ...items])
+      if (!seen.has(el)) {
+        watch.observe(el)
+        seen.add(el)
+      }
+
+    if (settling.current > performance.now()) later()
     const onScroll = () => {
       if (box.scrollLeft !== scrolled.current) place(true)
     }
     box.addEventListener('scroll', onScroll, { passive: true })
     return () => {
-      watch.disconnect()
+      clearTimeout(settled)
       box.removeEventListener('scroll', onScroll)
     }
-    // `card` is a ref: the same one each time.
-  }, [open, on, leaving, prefix, card, owner])
+  }, [open, on, leaving, card, owner])
 
-  // The strip's own watcher goes with it.
-  useEffect(() => () => sizes.current?.watch.disconnect(), [])
+  useEffect(
+    () => () => {
+      sizes.current?.watch.disconnect()
+      sizes.current = null
+    },
+    [],
+  )
 
-  return { list, mark, card: own, drawn }
+  return {
+    list,
+    mark,
+    card: own,
+    drawn: placed,
+    folded: folded.filter((id): id is T => tabs.includes(id as T)),
+  }
 }
 
 export function moved<T>(items: T[], at: number, to: number): T[] {
@@ -239,9 +384,9 @@ export function useTabDrag(
   })
 
   const open = () =>
-    [...(list.current?.querySelectorAll<HTMLElement>('.yl-ptab') ?? [])].filter(
-      (tab) => tab.dataset['leaving'] === undefined,
-    )
+    [...(list.current?.querySelectorAll<HTMLElement>('.yl-ptab') ?? [])]
+      .filter((tab) => tab.dataset['leaving'] === undefined && tab.dataset['folded'] === undefined)
+      .sort((a, b) => Number(a.style.order) - Number(b.style.order))
 
   const follow = (tab: HTMLElement, instant: boolean) => {
     const box = list.current

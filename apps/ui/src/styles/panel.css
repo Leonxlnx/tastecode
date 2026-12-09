@@ -205,6 +205,38 @@
   overflow: auto hidden;
   scrollbar-width: none;
   isolation: isolate;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--yl-fade-top),
+    #000 calc(100% - var(--yl-fade-end)),
+    transparent
+  );
+  animation:
+    yl-tabs-start linear both,
+    yl-tabs-end linear both;
+  animation-timeline: scroll(self inline), scroll(self inline);
+  animation-range:
+    0 24px,
+    calc(100% - 24px) 100%;
+}
+
+@keyframes yl-tabs-start {
+  from {
+    --yl-fade-top: 0px;
+  }
+  to {
+    --yl-fade-top: 16px;
+  }
+}
+
+@keyframes yl-tabs-end {
+  from {
+    --yl-fade-end: 16px;
+  }
+  to {
+    --yl-fade-end: 0px;
+  }
 }
 
 .yl-on {
@@ -287,7 +319,7 @@
   display: flex;
   flex: 0 1 auto;
   width: 176px;
-  min-width: 36px;
+  min-width: 34px;
   height: calc(var(--nd-head-h) - 6px);
   margin-top: 6px;
   overflow: hidden;
@@ -310,14 +342,11 @@
   color: var(--nd-text-2);
   font: 500 13px / 1 var(--font-ui);
   white-space: nowrap;
-  transition:
-    color var(--dur-fast) ease,
-    padding-left 200ms var(--nd-glide);
+  transition: color var(--dur-fast) ease;
   anchor-name: --yl-tip;
   anchor-scope: --yl-tip;
 }
 
-/* The pill under the pointer: grows in from a touch smaller as it fades up. */
 .yl-ptab__main::before {
   content: '';
   position: absolute;
@@ -358,28 +387,34 @@
   height: 16px;
 }
 
-/* The name fills the tab to its end; one that runs out of room ends in an ellipsis (the
-   user's ask), and under the cross, while that's showing, it fades. */
 .yl-ptab__label {
   flex: 1 1 auto;
   min-width: 0;
-  /* At the tab's start (a button centres its text). */
   text-align: start;
   overflow: hidden;
   text-overflow: ellipsis;
-  /* Tall enough that its descenders aren't clipped. */
   line-height: 18px;
-  /* A long name (a chat about a pull request) stops here, so the tab that's up, sized to
-     its name, stays a tab (the user's ask: "not so long"). */
-  max-width: 200px;
+  max-width: min(200px, var(--yl-label-cap, 200px));
   mask-image: linear-gradient(to left, transparent calc(var(--yl-cut) - 10px), #000 var(--yl-cut));
   transition:
     --yl-cut 120ms ease-out,
-    opacity 140ms ease;
+    opacity 200ms ease;
 }
 
-/* A name that swaps letter by letter (the card's tabs) is a row of letters: at rest they
-   sit in the line itself, so the ellipsis takes the place of those that don't fit. */
+.yl-ptab:not([data-on]) {
+  container-type: inline-size;
+}
+
+.yl-ptab:not([data-on]) .yl-ptab__label {
+  opacity: clamp(0, (100cqw - 44px) / 18px, 1);
+  transition: --yl-cut 120ms ease-out;
+}
+
+.yl-ptab:not([data-on]) .yl-ptab__icon {
+  opacity: clamp(0, (100cqw - 18px) / 16px, 1);
+  transition: none;
+}
+
 .yl-ptab__label > .nd-swap:not([data-easing]),
 .yl-ptab__label > .nd-swap:not([data-easing]) > .nd-swap__word {
   display: inline;
@@ -389,7 +424,6 @@
   --yl-cut: 18px;
 }
 
-/* The cross, at the tab's end, coming in with the pill. */
 .yl-ptab__close {
   position: absolute;
   z-index: 2;
@@ -414,7 +448,6 @@
 .yl-ptab:hover .yl-ptab__close {
   opacity: 1;
   scale: 1;
-  /* In a beat after the name has drawn back from under it. */
   transition-delay: 60ms, 60ms, 0s, 0s;
 }
 
@@ -422,29 +455,30 @@
   color: var(--nd-text);
 }
 
-/* Narrow (short of room, they shrink down to their icons): the name fades and the icon
-   centres. No cross: on a tab this small it would sit where you press to put it up (close
-   it once it's up, or by a middle click). */
-.yl-ptab[data-narrow] .yl-ptab__main {
-  padding-left: calc(50% - 8px);
-}
-
-.yl-ptab[data-narrow] .yl-ptab__label {
-  opacity: 0;
-}
-
 .yl-ptab[data-narrow] .yl-ptab__close {
   visibility: hidden;
 }
 
-/* Closing: folding away where it was. */
 .yl-ptab[data-leaving] {
   pointer-events: none;
 }
 
-/* Dragged to another place (tabs.ts): over the others and the white tab, on its pill
-   when it isn't the one up; when it is, the white tab comes over the others too, so their
-   names don't show through it. No hints meanwhile. */
+.yl-ptabs__list[data-folding] .yl-ptab:not([data-on]) {
+  max-width: 34px;
+}
+
+.yl-ptabs__list[data-folding] .yl-ptab[data-on] {
+  max-width: max-content;
+}
+
+.yl-ptab[data-folded] {
+  flex: none;
+  width: 0;
+  min-width: 0;
+  margin-right: -12px;
+  pointer-events: none;
+}
+
 .yl-ptab[data-dragging] {
   z-index: 4;
 }
@@ -472,7 +506,7 @@
     scale 460ms var(--yl-pop) var(--yl-tip-delay);
 }
 
-.nd .yl-ptabs__add {
+.nd :is(.yl-ptabs__add, .yl-ptabs__more) {
   position: relative;
   flex: none;
   margin-top: 6px;
@@ -482,7 +516,42 @@
   -webkit-app-region: no-drag;
 }
 
-.nd .yl-ptabs__add::before {
+.nd .yl-ptabs__more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  width: 40px;
+  padding: 0 2px 0 4px;
+  overflow: hidden;
+  font: 500 12px / 1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition:
+    width 320ms cubic-bezier(0.25, 1, 0.5, 1),
+    margin-left 320ms cubic-bezier(0.25, 1, 0.5, 1),
+    padding 320ms cubic-bezier(0.25, 1, 0.5, 1),
+    opacity 160ms ease,
+    color var(--dur-fast) ease;
+}
+
+.nd .yl-ptabs__more:not([data-some]) {
+  width: 0;
+  margin-left: -4px;
+  padding: 0;
+  opacity: 0;
+}
+
+.nd .yl-ptabs__more > svg {
+  flex: none;
+  transition: rotate 200ms var(--nd-glide);
+}
+
+.nd .yl-ptabs__more[aria-expanded='true'] > svg {
+  rotate: 180deg;
+}
+
+.nd :is(.yl-ptabs__add, .yl-ptabs__more)::before {
   content: '';
   position: absolute;
   z-index: -1;
@@ -497,14 +566,14 @@
     scale 280ms var(--nd-glide);
 }
 
-.nd .yl-ptabs__add:hover::before,
-.nd .yl-ptabs__add[aria-expanded='true']::before {
+.nd :is(.yl-ptabs__add, .yl-ptabs__more):hover::before,
+.nd :is(.yl-ptabs__add, .yl-ptabs__more)[aria-expanded='true']::before {
   opacity: 1;
   scale: 1;
 }
 
-.nd .yl-ptabs__add:hover,
-.nd .yl-ptabs__add[aria-expanded='true'] {
+.nd :is(.yl-ptabs__add, .yl-ptabs__more):hover,
+.nd :is(.yl-ptabs__add, .yl-ptabs__more)[aria-expanded='true'] {
   color: var(--nd-text);
 }
 
@@ -4248,7 +4317,8 @@ button.yl-ask__key:hover {
   .yl-ptab__main::before,
   .yl-ptab__label,
   .yl-ptab__close,
-  .nd .yl-ptabs__add::before {
+  .nd .yl-ptabs__more,
+  .nd :is(.yl-ptabs__add, .yl-ptabs__more)::before {
     transition: none;
   }
 }
