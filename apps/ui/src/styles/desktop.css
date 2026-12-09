@@ -5274,11 +5274,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   box-shadow: inset 0 0 0 1px var(--yl-chat-edge);
 }
 
-.yl-np__label {
-  color: var(--nd-text-3);
-  font: 500 11px / 14px var(--font-ui);
-}
-
 .yl-np__input {
   width: 100%;
   border: 0;
@@ -5469,67 +5464,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 .yl-prd__link:focus-visible {
   outline: 1.5px solid var(--nd-text);
   outline-offset: -1px;
-}
-
-/* A segmented row: a grey well, the one picked on a white pill that glides there. */
-.yl-seg {
-  position: relative;
-  display: flex;
-  padding: 3px;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  background: var(--yl-menu-hover);
-}
-
-.yl-seg__pill {
-  position: absolute;
-  top: 3px;
-  bottom: 3px;
-  left: 0;
-  border-radius: calc(var(--yl-r-control) - 3px);
-  corner-shape: squircle;
-  background: #fff;
-  box-shadow:
-    0 0 0 0.5px rgb(0 0 0 / 8%),
-    0 1px 2px rgb(0 0 0 / 8%);
-  transition:
-    translate 360ms cubic-bezier(0.22, 1, 0.36, 1),
-    width 360ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.yl-seg__pill[data-instant] {
-  transition: none;
-}
-
-.yl-seg__tab {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 12px;
-  border-radius: calc(var(--yl-r-control) - 3px);
-  corner-shape: squircle;
-  color: var(--nd-text-2);
-  font: 500 13px / 16px var(--font-ui);
-  white-space: nowrap;
-  transition: color 180ms ease;
-}
-
-.yl-seg__tab:hover,
-.yl-seg__tab[aria-selected='true'] {
-  color: var(--nd-text);
-}
-
-.yl-seg__tab:focus-visible {
-  outline: 1.5px solid var(--nd-text);
-  outline-offset: -1px;
-}
-
-.yl-seg__count {
-  color: var(--nd-text-3);
-  font: 500 12px / 16px var(--font-ui);
-  font-variant-numeric: tabular-nums;
 }
 
 /* The search: the model picker's soft field. */
@@ -6749,69 +6683,83 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-bottom-left-radius: var(--yl-r-control);
 }
 
-/* A form in the tray: white fields on the grey, in rows, its button at the end. */
-.yl-set__form {
+.yl-set__new-form {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 2px 8px 10px;
+  padding: 0 4px 4px;
 }
 
-.yl-set__form .yl-np__field {
+.yl-set__new {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px 8px 8px;
+  border-radius: calc(var(--yl-r-panel) - 4px);
+  corner-shape: squircle;
   background: #fff;
-  box-shadow:
-    inset 0 0 0 1px transparent,
-    0 0 0 0.5px rgb(0 0 0 / 6%);
+  border-bottom: 0.5px solid rgb(0 0 0 / 6%);
+  background-clip: padding-box;
+  box-shadow: 0 2px 4px -2px rgb(0 0 0 / 5%);
 }
 
-.yl-set__form .yl-np__field:focus-within {
-  box-shadow:
-    inset 0 0 0 1px var(--yl-chat-edge),
-    0 0 0 0.5px rgb(0 0 0 / 6%);
+.yl-set__glyph {
+  width: 40px;
+  height: 40px;
+  color: var(--nd-text-2);
 }
 
-.yl-np__input[data-mono] {
-  font: 400 12.5px / 18px var(--font-mono, ui-monospace, monospace);
-}
-
-.yl-set__form-row {
+.yl-set__new-words {
   display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.yl-set__form-row > .yl-np__field {
   flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
 }
 
-.yl-set__form-row--foot {
-  justify-content: space-between;
-  margin-top: 2px;
+.yl-set__new-name {
+  font-size: 15px;
+  line-height: 20px;
 }
 
-.yl-set__form .yl-seg {
-  background: rgb(0 0 0 / 5%);
+.yl-set__new-detail {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--nd-text-2);
+  font: 400 13px / 17px var(--font-ui);
+  text-overflow: ellipsis;
+  user-select: text;
 }
 
-.yl-seg--small .yl-seg__tab {
-  height: 26px;
-  padding: 0 10px;
-  font-size: 12.5px;
+.yl-set__new-detail[data-mono] {
+  font: 400 12.5px / 17px var(--font-mono, ui-monospace, monospace);
 }
 
-.yl-set__submit {
+.yl-set__new-detail::placeholder {
+  color: var(--nd-text-3);
+}
+
+.yl-set__new-note {
+  margin: 8px 10px 0;
+}
+
+.yl-set__new-foot {
+  padding: 6px 0 0;
+}
+
+.yl-set__chips {
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 30px;
-  min-width: 72px;
-  justify-content: center;
-  padding: 0 14px;
-  font-size: 13px;
+  gap: 2px;
+  min-width: 0;
+  margin-right: auto;
 }
 
-.yl-set__submit:disabled {
-  opacity: 0.35;
+.yl-set__chip[aria-expanded='true'] .yl-np__kind-chevron {
+  rotate: 180deg;
 }
 
 .yl-set__btn .yl-run {
