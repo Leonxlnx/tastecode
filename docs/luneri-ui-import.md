@@ -273,9 +273,10 @@ only lines of his it needed.
   `followTerminal(term, THEME)` whose stop runs in `teardown`. Why: xterm's colours come from
   script; in light it gets his `THEME` object itself.
 - `src/panel/CodeEditor.tsx` (theme): `syntaxHighlighting(colours), look` become one
-  `themedEditor([...]).extension` at the same place in the extension list, followed after the
-  view is made and stopped in the effect's cleanup. Why: CodeMirror's look and colours are
-  extensions; in light it gets his two extensions themselves.
+  `themedEditor(colours, look).extension` at the same place in the extension list, followed
+  after the view is made and stopped in the effect's cleanup; the `syntaxHighlighting` import
+  goes (the helper calls it). Why: CodeMirror's look and colours are extensions; in light it
+  gets his highlight style and look as before.
 
 ### Removed here (13)
 
