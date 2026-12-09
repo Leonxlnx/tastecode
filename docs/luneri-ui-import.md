@@ -299,6 +299,16 @@ null, parts, setParts)`, after the block that puts a fork's message in the box
   across opening another chat and a restart; the box lost it when its tab turned to another
   chat. No visual change.
 
+### Accounts: carrying a chat on as another account (2026-12-09)
+
+Files already counted above.
+
+- `packages/host-contracts/src/index.ts`: `chat.send` is `({…} & ChatSendExtras)` (from
+  `chat-extra.ts`, ours: `account?`), and the import names it. Why: the failed-turn row can carry
+  a chat on as another account of the same agent; the window has to name that account.
+- `chat/store.ts`: `sendMessage` takes a trailing `account` and sends it for a new chat only
+  (two lines, as `from`). Why: the same.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

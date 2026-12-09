@@ -395,6 +395,8 @@ export function sendMessage(
   steer?: boolean,
   /** A new chat that carries on this earlier one (its conversation goes along). */
   from?: string,
+  /** The account a new chat runs as (TasteCode's, chat/accountRoom.ts). */
+  account?: string,
 ): string {
   const id = chat ?? crypto.randomUUID()
   const quiet = kind ?? state.chats.find((one) => one.id === chat)?.kind
@@ -453,6 +455,7 @@ export function sendMessage(
     ...(!chat && where ? { where } : {}),
     ...(chat && steer ? { steer: true } : {}),
     ...(!chat && from ? { from } : {}),
+    ...(!chat && account ? { account } : {}),
   })
   if (!state.open[id]?.loaded) {
     set({ open: { ...state.open, [id]: BLANK } })
