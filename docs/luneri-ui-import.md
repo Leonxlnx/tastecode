@@ -257,6 +257,26 @@ Each entry names the step of the base work that made the edit:
   asks after the first. Why: it ran only where Claude Code was installed and signed in; now the
   agent in use.
 
+### `apps/ui`: theme plumbing (4)
+
+The theme (light, dark, system; light by default) is ours: `src/features/theme/theme.ts`,
+`src/features/theme/surfaces.ts`, `public/theme-boot.js`. His CSS is untouched; these are the
+only lines of his it needed.
+
+- `index.html` (theme): one blocking `<script src="/theme-boot.js"></script>` in the head,
+  after the title. Why: a kept dark theme goes on `<html>` before the first paint; the CSP
+  allows no inline script. His `data-theme="light"` stays and is what light uses.
+- `src/main.tsx` (theme): imports `startTheme` and calls it after `startZoom()`. Why: the
+  store applies the theme, follows the system and tells the desktop shell before the first
+  render.
+- `src/Terminal.tsx` (theme): `theme: terminalTheme(THEME)` in place of `theme: THEME`, and
+  `followTerminal(term, THEME)` whose stop runs in `teardown`. Why: xterm's colours come from
+  script; in light it gets his `THEME` object itself.
+- `src/panel/CodeEditor.tsx` (theme): `syntaxHighlighting(colours), look` become one
+  `themedEditor([...]).extension` at the same place in the extension list, followed after the
+  view is made and stopped in the effect's cleanup. Why: CodeMirror's look and colours are
+  extensions; in light it gets his two extensions themselves.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
