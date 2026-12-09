@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { dark, editorLook, followTerminal, terminalTheme, themedEditor } from './surfaces'
 import { resetThemeForTests, setThemePreference, startTheme } from './theme'
 
+const proposed = { ...dark }
 const LIGHT = { background: '#ffffff', foreground: '#1f1f22' }
 const DARK = { background: '#000001', foreground: '#eeeeee' }
 
@@ -24,11 +25,13 @@ afterEach(() => {
   delete dark.terminal
   delete dark.colours
   delete dark.look
+  Object.assign(dark, proposed)
   vi.unstubAllGlobals()
 })
 
 describe('terminal', () => {
   it('gets exactly the light colours in light, and in dark while no dark set exists', () => {
+    delete dark.terminal
     expect(terminalTheme(LIGHT)).toBe(LIGHT)
     setThemePreference('dark')
     expect(terminalTheme(LIGHT)).toBe(LIGHT)
@@ -48,6 +51,17 @@ describe('terminal', () => {
   })
 })
 
+describe('the proposed dark sets', () => {
+  it('exist for the terminal and the editor, and light still gets the light ones', () => {
+    expect(proposed.terminal?.background).toBe('#19191b')
+    expect(proposed.colours).toBeDefined()
+    expect(proposed.look).toBeDefined()
+    expect(terminalTheme(LIGHT)).toBe(LIGHT)
+    setThemePreference('dark')
+    expect(terminalTheme(LIGHT)).toBe(proposed.terminal)
+  })
+})
+
 describe('editor', () => {
   const colours = HighlightStyle.define([{ tag: t.keyword, color: 'rgb(1, 2, 3)' }])
   const darkColours = HighlightStyle.define([{ tag: t.keyword, color: 'rgb(4, 5, 6)' }])
@@ -56,6 +70,8 @@ describe('editor', () => {
   const parts = (ext: unknown) => ext as unknown[]
 
   it('gets the component’s own colours and look in light, and in dark while no dark set exists', () => {
+    delete dark.colours
+    delete dark.look
     expect(parts(editorLook(colours, look))).toHaveLength(2)
     expect(parts(editorLook(colours, look))[1]).toBe(look)
     setThemePreference('dark')
