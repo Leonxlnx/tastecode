@@ -132,7 +132,15 @@ function harness() {
       }
     },
     async listModels() {
-      return [{ id: 'opus', displayName: 'Opus', isDefault: true, reasoningEfforts: [] }]
+      return [
+        {
+          id: 'opus',
+          displayName: 'Opus',
+          isDefault: true,
+          reasoningEfforts: [],
+          serviceTiers: [],
+        },
+      ]
     },
   })
   const orchestrator = new Orchestrator(store, {
@@ -156,7 +164,7 @@ type Harness = ReturnType<typeof harness>
 /** Calls one agent tool the way an engine does: JSON-RPC over HTTP with the chat's token. */
 async function callTool(options: StartOptions, name: string, args: Record<string, unknown>) {
   const server = options.mcpServers?.find((entry) => entry.id === AGENT_TOOLS_SERVER_ID)
-  if (!server || server.transport.type !== 'http') throw new Error('no agent tools')
+  if (!server?.enabled || server.transport.type !== 'http') throw new Error('no agent tools')
   const header = server.transport.headers?.['Authorization']
   if (!header || typeof header === 'string' || header.source !== 'credential') {
     throw new Error('no credential header')
