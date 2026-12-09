@@ -257,6 +257,16 @@ Each entry names the step of the base work that made the edit:
   asks after the first. Why: it ran only where Claude Code was installed and signed in; now the
   agent in use.
 
+### `apps/ui/src`: fixes after the QA run of 2026-12-09
+
+Files already counted above; each entry names the bug of the QA report it fixes.
+
+- `Composer.tsx` (bug 6): in a chat's box the model is `ownModel(model)` and the agent that
+  sends is `ownRuns(model)` (`chat/ownModel.ts`, ours), and a chat whose agent doesn't list its
+  model takes `ownModelKey(...)` when nothing is chosen in the box (three lines). Why: such a
+  chat (its agent signed out, or its model retired) showed another agent's model, and its next
+  message would have moved it to that agent.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
