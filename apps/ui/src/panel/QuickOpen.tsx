@@ -61,11 +61,11 @@ const isStart = (text: string, i: number) => {
   )
 }
 
-/** Whether `query`'s letters all come in order in `lower` from `from`. */
-function fits(lower: string, query: string, from: number) {
+/** Whether `letters` from `next` on all come in order in `lower` from `from`. */
+function fits(lower: string, letters: string[], next: number, from: number) {
   let at = from
-  for (const letter of query) {
-    const found = lower.indexOf(letter, at)
+  for (let i = next; i < letters.length; i++) {
+    const found = lower.indexOf(letters[i]!, at)
     if (found < 0) return false
     at = found + 1
   }
@@ -82,14 +82,13 @@ function subsequence(text: string, lower: string, query: string, from: number) {
   for (const [index, letter] of letters.entries()) {
     let found = lower.indexOf(letter, at)
     if (found < 0) return null
-    const rest = letters.slice(index + 1).join('')
     // A word's start a little further on reads better than a letter mid-word.
     for (let ahead = found + 1; ahead < Math.min(lower.length, found + 12); ahead++) {
       if (
         lower[ahead] === letter &&
         isStart(text, ahead) &&
         !isStart(text, found) &&
-        fits(lower, rest, ahead + 1)
+        fits(lower, letters, index + 1, ahead + 1)
       ) {
         found = ahead
         break
