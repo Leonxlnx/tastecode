@@ -257,6 +257,16 @@ Each entry names the step of the base work that made the edit:
   asks after the first. Why: it ran only where Claude Code was installed and signed in; now the
   agent in use.
 
+### `apps/ui/src`: fixes after the QA run of 2026-12-09
+
+Files already counted above; each entry names the bug of the QA report it fixes.
+
+- `workspace.ts` (bug 10, project menu): `Workspace.known`, the server's projects not opened
+  here (from `watchPlaces` in `features/sidebar/store.ts`, ours), listed by `allProjects` after
+  the opened folders and read by `refreshProject` when chosen; `knownOf` builds them. Why: an
+  install upgraded from 0.5.1 has its projects on the server only, and the chat box's project
+  menu offered none of them.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
