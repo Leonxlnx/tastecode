@@ -1,6 +1,8 @@
 // First, before anything that reads the server's messages: it tells Zod not to compile its
 // checks with `new Function`, which the page's content security policy doesn't allow.
 import './engine/core/dev-runtime'
+// Then, before anything reads its setting: the classic interface's settings that mean the same.
+import './features/upgrade/classic-settings'
 import './styles/tokens.css'
 import './styles/desktop.css'
 import { StrictMode } from 'react'
