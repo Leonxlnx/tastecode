@@ -833,21 +833,20 @@ function BarTool({
   keys,
   disabled,
   pressed,
-  lit = false,
+  lit: litIn,
   onClick,
   children,
 }: {
   ref?: Ref<HTMLButtonElement>
   label: string
-  /** Its shortcut while the screen has the keys, for the hint. */
   keys?: string
   disabled?: boolean
   pressed?: boolean
-  /** Its card stays on: what it opened is open, or it's recording. */
   lit?: boolean
   onClick: (e: MouseEvent<HTMLButtonElement>) => void
   children: ReactNode
 }) {
+  const lit = litIn ?? false
   return (
     <button
       ref={ref}
@@ -864,7 +863,6 @@ function BarTool({
   )
 }
 
-/** Minutes and seconds since `since`, ticking. */
 function Clock({ since }: { since: number }) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -879,10 +877,6 @@ function Clock({ since }: { since: number }) {
   )
 }
 
-/** What just happened, as one of the menus' sheets over the bar (the user found a toast
-    off-style): on the white card a two-line row, a screenshot's own picture (else the
-    icon) with what happened and a quieter line; on the grey tray, Show in Finder for a
-    file it saved. The pointer on it keeps it. */
 function SimNotice({ notice, onHold }: { notice: Notice; onHold: (held: boolean) => void }) {
   const path = notice.path
   const highlight = useRef<HTMLSpanElement>(null)
@@ -938,9 +932,6 @@ function SimNotice({ notice, onHold }: { notice: Notice; onHold: (held: boolean)
   )
 }
 
-/** Open a URL (or a deep link) in the device: the menus' sheet over the bar, its field as
-    the model picker's search, the addresses opened lately under it, and the keys in the
-    tray. A bare domain gets https; a scheme (myapp://) is kept. */
 function UrlSheet({
   closing,
   onOpen,
@@ -952,7 +943,6 @@ function UrlSheet({
 }) {
   const [value, setValue] = useState('')
   const [recent] = useState(recentUrls)
-  // The recent address lit by the keys or the pointer; none, the one typed.
   const [lit, setLit] = useState(-1)
   const field = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -1011,7 +1001,6 @@ function UrlSheet({
                 e.preventDefault()
                 if (!shown.length) return
                 const step = e.key === 'ArrowDown' ? 1 : -1
-                // From the field into the list and round, back to the field.
                 const next = current + step
                 setLit(next < -1 ? shown.length - 1 : next >= shown.length ? -1 : next)
               } else if (e.key === 'Enter') {
@@ -1067,23 +1056,18 @@ function UrlSheet({
   )
 }
 
-/** The screen while the device is off, on every device: a round power button that boots
-    it, the device's name (which opens the device menu from here) and its iOS. The preview
-    Duo has nothing to boot: it says which Xcode brings it. `still`: drawn only, for the
-    fold's copies of the device. Sized by the screen (container units). */
 function OffScreen({
   device,
-  preview = false,
+  preview: previewIn,
   waiting,
   chip,
-  menuOpen = false,
+  menuOpen: menuOpenIn,
   onDevice,
   onBoot,
-  still = false,
+  still: stillIn,
 }: {
   device: SimDevice
   preview?: boolean
-  /** What it's doing meanwhile ("Booting…"): Boot says so, with a running mark. */
   waiting?: string | undefined
   chip?: RefObject<HTMLButtonElement | null>
   menuOpen?: boolean
@@ -1091,6 +1075,9 @@ function OffScreen({
   onBoot?: () => void
   still?: boolean
 }) {
+  const preview = previewIn ?? false
+  const menuOpen = menuOpenIn ?? false
+  const still = stillIn ?? false
   return (
     <div
       className="yl-off"
@@ -1124,18 +1111,14 @@ function OffScreen({
 
 type Box = { x: number; y: number; w: number; h: number }
 
-/** A fold under way: which way, and the two shapes' ratios. */
 type Morph = { to: 'fold' | 'unfold'; at: number; openRatio: number; closedRatio: number }
 
-/** An element's box within another's. */
 function boxIn(outer: HTMLElement, el: HTMLElement): Box {
   const o = outer.getBoundingClientRect()
   const r = el.getBoundingClientRect()
   return { x: r.left - o.left, y: r.top - o.top, w: r.width, h: r.height }
 }
 
-/** The device, drawn in CSS: its buttons, the glass and the screen, and the island, camera
-    or the Duo's crease and hole. Its size comes from the stage (or `ratio`). */
 function Device({
   ref,
   kind,
@@ -1145,8 +1128,8 @@ function Device({
   screen,
   name,
   frame,
-  morphing = false,
-  dropping = false,
+  morphing: morphingIn,
+  dropping: droppingIn,
   ratio,
   children,
   extra,
@@ -1159,16 +1142,14 @@ function Device({
   screen: 'off' | 'starting' | 'live'
   name: string
   frame?: string | undefined
-  /** Folding or unfolding: the fold draws it meanwhile. */
   morphing?: boolean
-  /** Files dragged over it. */
   dropping?: boolean
   ratio?: number
-  /** On the screen. */
   children?: ReactNode
-  /** Over the device. */
   extra?: ReactNode
 }) {
+  const morphing = morphingIn ?? false
+  const dropping = droppingIn ?? false
   return (
     <div
       ref={ref}
@@ -1202,24 +1183,12 @@ function Device({
       </div>
       {kind === 'phone' && <span className="yl-phone__island" aria-hidden />}
       {kind === 'pad' && <span className="yl-phone__cam" aria-hidden />}
-      {/* The Duo's cover camera, in a hole at the top (Touch ID, no island); open, the
-          inner one is under the display, all but invisible. */}
       {kind === 'fold' && <span className="yl-phone__hole" aria-hidden />}
       {extra}
     </div>
   )
 }
 
-/**
- * The Duo folding or unfolding, drawn over the device (hidden meanwhile). Open, it's two
- * leaves: the left half stays, the right half swings over on the hinge, its inside going
- * dark as it turns away and its back, the cover display, lightening as it comes round, so
- * the stack ends up where the left half was. Meanwhile the device grows (or shrinks) from
- * one shape's size and place to the other's: the cover is drawn at its own size squeezed
- * to the half it backs, and the growth undoes the squeeze, so the last frame is the closed
- * device exactly and nothing jumps when it takes over. Unfolding plays it the other way:
- * the cover shrinks to the half, then opens out. The foot below glides along.
- */
 function Fold({
   morph,
   name,
@@ -1232,18 +1201,14 @@ function Fold({
 }: {
   morph: Morph
   name: string
-  /** The live screen: the display that's coming on shows it. */
   frame: string | undefined
-  /** What an off screen shows (drawn only). */
   off: ReactNode
   stage: RefObject<HTMLDivElement | null>
   phone: RefObject<HTMLDivElement | null>
   foot: RefObject<HTMLDivElement | null>
-  /** Where the device and the foot were drawn before. */
   from: RefObject<{ phone: Box; foot: Box } | null>
 }) {
   const root = useRef<HTMLDivElement>(null)
-  // Where it starts, as it was when the fold began (kept if the effect runs again).
   const start = useRef<{ phone: Box; foot: Box } | null>(null)
   const folding = morph.to === 'fold'
 
@@ -1251,7 +1216,8 @@ function Fold({
     const el = root.current
     const area = stage.current
     const real = phone.current
-    const last = (start.current ??= from.current)
+    if (start.current === null || start.current === undefined) start.current = from.current
+    const last = start.current
     if (!el || !area || !real || !last) return
     const now = boxIn(area, real)
     const opened = folding ? last.phone : now

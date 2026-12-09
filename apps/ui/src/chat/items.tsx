@@ -58,6 +58,10 @@ import { OwnAnswer } from '../features/answers/OwnAnswer'
 type Of<K extends ChatItem['kind']> = Extract<ChatItem, { kind: K }>
 export type Tool = Of<'tool'>
 
+export const imageNumber = (parts: readonly unknown[], at: number) =>
+  parts.slice(0, at + 1).filter((part) => part && typeof part === 'object' && 'image' in part)
+    .length
+
 type Line = { kind: 'add' | 'del' | 'same' | 'hunk'; n?: number; text: string }
 
 function linesOf(hunks: ChatHunk[]): Line[] {
@@ -463,14 +467,13 @@ const shiftOf = (el: Element) =>
 function EditMessage({
   text,
   from,
-  moved,
+  movedRef,
   onCancel,
   onSend,
 }: {
   text: string
   from: Bubble | null
-  /** What's below, gliding: UserMessage lets it go once the bubble is back. */
-  moved: RefObject<Animation[]>
+  movedRef: RefObject<Animation[]>
   onCancel: () => void
   onSend: (text: string) => void
 }) {
@@ -498,7 +501,7 @@ function EditMessage({
     const drawn = el.getBoundingClientRect()
     const shift = rest[0] ? shiftOf(rest[0]) : 0
     el.getAnimations({ subtree: true }).forEach((animation) => animation.cancel())
-    moved.current.forEach((animation) => animation.cancel())
+    movedRef.current.forEach((animation) => animation.cancel())
     const to = el.getBoundingClientRect()
     const start = back && opening ? drawn : to
     const ends = (a: Keyframe, b: Keyframe) => (back ? [b, a] : [a, b])
@@ -546,9 +549,7 @@ function EditMessage({
         ? { duration: 110, easing: 'ease', fill: 'forwards' }
         : { duration: 240, delay: 120, easing: EDIT_EASE, fill: 'backwards' },
     )
-    // What's below: down from where it stood, or back up to where it will stand; sending,
-    // it fades where it is, since sending takes it away.
-    moved.current = rest.map((one) =>
+    movedRef.current = rest.map((one) =>
       one.animate(
         onto
           ? [
@@ -565,7 +566,7 @@ function EditMessage({
       const most = Math.max(0, scroller.scrollHeight - lift.current - scroller.clientHeight)
       const over = Math.min(scroller.scrollTop - most, Math.max(0, lift.current))
       if (over > 0.5)
-        moved.current.push(
+        movedRef.current.push(
           column.animate([{ translate: '0 0' }, { translate: `0 ${over}px` }], timing),
         )
     }
@@ -575,7 +576,7 @@ function EditMessage({
         delete el.dataset['morph']
         holder.style.height = ''
         delete holder.dataset['morph']
-        moved.current = []
+        movedRef.current = []
       }
     return box
   }
@@ -732,13 +733,12 @@ export function UserMessage({
   }, [shown])
   const { near, on } = useNear()
   const plain = item.parts.every((part) => 'text' in part)
-  let images = 0
   if (shown)
     return (
       <EditMessage
         text={wordsOf(item)}
         from={from}
-        moved={moved}
+        movedRef={moved}
         onCancel={() => setEditing(false)}
         onSend={(text) => {
           setEditing(false)
@@ -797,7 +797,7 @@ export function UserMessage({
             'text' in part ? (
               <span key={i}>{part.text}</span>
             ) : 'image' in part ? (
-              <PictureChip key={i} chat={chat} picture={part} n={++images} />
+              <PictureChip key={i} chat={chat} picture={part} n={imageNumber(item.parts, i)} />
             ) : (
               <span key={i} className="yl-msg__chip" title={part.file}>
                 <FileIcon size={13} />

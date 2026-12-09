@@ -524,7 +524,7 @@ export default function CodeEditor({
   path,
   text,
   readOnly,
-  autoFocus = false,
+  autoFocus: autoFocusIn,
   onDirty,
   onSave,
   agent,
@@ -538,6 +538,7 @@ export default function CodeEditor({
   onSave: () => void
   agent?: EditorAgent
 }) {
+  const autoFocus = autoFocusIn ?? false
   const box = useRef<HTMLDivElement>(null)
   const [indent] = useState(() => detectIndent(text))
   const [crlf] = useState(() => text.includes('\r\n'))
@@ -561,7 +562,7 @@ export default function CodeEditor({
   const folding = useRef(false)
 
   const remeasure = (editor: EditorView) => {
-    askEl.dataset['h'] = String(askEl.getBoundingClientRect().height)
+    askEl.setAttribute('data-h', String(askEl.getBoundingClientRect().height))
     editor.requestMeasure()
   }
 

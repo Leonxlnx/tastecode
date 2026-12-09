@@ -10,6 +10,7 @@ import { Empty, PaneHead, Tool, useFolder } from './parts'
 type Session = { id: string; n: number; cwd: string | null; place: string; exited?: number }
 
 let made = 0
+const nextMade = () => ++made
 
 export function TerminalPane({ active }: PaneProps) {
   const folder = useFolder()
@@ -26,7 +27,7 @@ export function TerminalPane({ active }: PaneProps) {
   const open = () => {
     glide()
     const session: Session = {
-      id: `term-${++made}`,
+      id: `term-${nextMade()}`,
       n: made,
       cwd: folder.path,
       place: folder.path ? folder.display : '~',

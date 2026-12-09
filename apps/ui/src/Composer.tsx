@@ -145,8 +145,8 @@ const carriesFiles = (types: readonly string[]) => types.includes('Files')
 let sentFrom: { rect: DOMRect; at: number } | null = null
 
 export function Composer({
-  chat = null,
-  info = null,
+  chat: chatIn,
+  info: infoIn,
   onSent,
   onCommand,
 }: {
@@ -155,6 +155,8 @@ export function Composer({
   onSent?: (id: string) => void
   onCommand?: (name: 'clear' | 'fork') => void
 }) {
+  const chat = chatIn ?? null
+  const info = infoIn ?? null
   const [parts, setParts] = useState<Part[]>([])
   // How hard the model thinks before it answers: one of the model's own levels.
   const [effort, setEffort] = useState(() => loadChoices().effort)
@@ -610,8 +612,7 @@ export function Composer({
     setTray((open) => (open?.which === which ? null : { which, fromKeys }))
   }
 
-  /** A tray menu closing; from the keys, focus goes back to its chip. */
-  const closeTray = (chip: RefObject<HTMLButtonElement | null>) => (returnFocus: boolean) => {
+  const closeTray = (chip: RefObject<HTMLButtonElement | null>, returnFocus: boolean) => {
     setTray(null)
     if (returnFocus) chip.current?.focus({ preventScroll: true })
   }
@@ -959,7 +960,7 @@ export function Composer({
           switchProject(next.id, next === NO_FOLDER ? branch : next.main)
           if (next.opened) void refreshProject(id, true)
         }}
-        onClose={closeTray(projectChip)}
+        onClose={(returnFocus) => closeTray(projectChip, returnFocus)}
       />
       <ChoiceMenu
         open={tray?.which === 'branch'}
@@ -982,7 +983,7 @@ export function Composer({
           setMade((all) => ({ ...all, [project]: [...(all[project] ?? []), name] }))
           setBranch(name)
         }}
-        onClose={closeTray(branchChip)}
+        onClose={(returnFocus) => closeTray(branchChip, returnFocus)}
       />
       <ChoiceMenu
         open={tray?.which === 'workspace'}
@@ -1005,7 +1006,7 @@ export function Composer({
           // Back in the folder itself: the branch is the one it's on again.
           if (id === 'local' && real() && here.opened) void refreshProject(here.id, true)
         }}
-        onClose={closeTray(workspaceChip)}
+        onClose={(returnFocus) => closeTray(workspaceChip, returnFocus)}
       />
       <ChoiceMenu
         open={tray?.which === 'permission'}
@@ -1045,7 +1046,7 @@ export function Composer({
           setPermissionMoved(true)
           choose({ mode: id as PermissionId })
         }}
-        onClose={closeTray(permissionButton)}
+        onClose={(returnFocus) => closeTray(permissionButton, returnFocus)}
       />
       <input ref={fileInput} type="file" multiple hidden onChange={(e) => picked(e.target)} />
       <AttachMenu

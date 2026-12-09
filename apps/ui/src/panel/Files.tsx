@@ -158,7 +158,11 @@ export function FilesPane({ active }: PaneProps) {
   const hoverOpen = useRef<{ dir: string; timer: number } | null>(null)
   const [notice, setNotice] = useState<{ text: string; at: number } | null>(null)
   const treeEl = useRef<HTMLDivElement>(null)
-  // Go to file (⌘P): open, or fading away.
+  const fieldRow = () => treeEl.current?.querySelector('.yl-tree__editing > .yl-tree__row')
+  const rowOf = (path: string) =>
+    [...(treeEl.current?.querySelectorAll<HTMLElement>('.yl-tree__row[data-path]') ?? [])].find(
+      (row) => row.dataset['path'] === path,
+    )
   const [quick, setQuick] = useState<'open' | 'closing' | null>(null)
   const viewer = useRef<ViewerHandle>(null)
   const flipFrom = useRef<Snapshot | null>(null)
@@ -261,12 +265,6 @@ export function FilesPane({ active }: PaneProps) {
     return () => clearTimeout(timer)
   }, [fresh])
 
-  /** The name field's row, where a new or renamed entry flies from. */
-  const fieldRow = () => treeEl.current?.querySelector('.yl-tree__editing > .yl-tree__row')
-  const rowOf = (path: string) =>
-    [...(treeEl.current?.querySelectorAll<HTMLElement>('.yl-tree__row[data-path]') ?? [])].find(
-      (row) => row.dataset['path'] === path,
-    )
   const say = (text: string) => setNotice({ text, at: Date.now() })
 
   useEffect(() => {
@@ -883,8 +881,8 @@ function NameField({
   initial,
   label,
   placeholder,
-  isNew = false,
-  selectStem = false,
+  isNew: isNewIn,
+  selectStem: selectStemIn,
   was,
   onDone,
   onCancel,
@@ -900,6 +898,8 @@ function NameField({
   onDone: (name: string) => Promise<string | null>
   onCancel: () => void
 }) {
+  const isNew = isNewIn ?? false
+  const selectStem = selectStemIn ?? false
   const [value, setValue] = useState(initial)
   const [error, setError] = useState<string | null>(null)
   const [leaving, setLeaving] = useState(false)

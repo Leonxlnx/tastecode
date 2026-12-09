@@ -1274,13 +1274,15 @@ function Shortcuts() {
 
 export function Settings({
   onClose,
-  section: asked = 'general',
-  run = 0,
+  section: askedIn,
+  run: runIn,
 }: {
   onClose: () => void
   section?: SettingsSection
   run?: number
 }) {
+  const asked = askedIn ?? 'general'
+  const run = runIn ?? 0
   const [section, setSection] = useState<SettingsSection>(asked)
   const [taken, setTaken] = useState(run)
   if (run !== taken) {

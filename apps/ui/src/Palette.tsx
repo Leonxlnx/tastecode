@@ -58,18 +58,18 @@ function Marked({ text, terms }: { text: string; terms: string[] }) {
 }
 
 export function Palette({
-  items,
+  itemsOf,
   findMessages,
   closing,
   onClose,
 }: {
-  items: PaletteItem[]
-  /** Messages in every chat with the words (the host searches them), as rows. */
+  itemsOf: () => PaletteItem[]
   findMessages?: (query: string) => Promise<PaletteItem[]>
   closing: boolean
   onClose: () => void
 }) {
   const [query, setQuery] = useState('')
+  const items = itemsOf()
   const [messages, setMessages] = useState<{ query: string; items: PaletteItem[] }>({
     query: '',
     items: [],

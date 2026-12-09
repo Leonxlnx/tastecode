@@ -4,7 +4,7 @@ import { signInGitHub, type SignInStep } from './connect'
 import { CopyIcon, GitHubIcon, RunningIcon } from './icons'
 
 export function GitHubSignIn({
-  label = 'Sign in with GitHub',
+  label: labelIn,
   look,
   onDone,
 }: {
@@ -12,6 +12,7 @@ export function GitHubSignIn({
   look: 'row' | 'button'
   onDone?: () => void
 }) {
+  const label = labelIn ?? 'Sign in with GitHub'
   const [step, setStep] = useState<SignInStep | null>(null)
   const [copied, setCopied] = useState(false)
   const stop = useRef<(() => void) | null>(null)

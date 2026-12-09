@@ -153,7 +153,8 @@ const STATE_NAME: Record<PullRequest['state'], string> = {
   closed: 'Closed',
 }
 
-function StateIcon({ pr, size = 16 }: { pr: PullRequest; size?: number }) {
+function StateIcon({ pr, size: sizeIn }: { pr: PullRequest; size?: number }) {
+  const size = sizeIn ?? 16
   return pr.state === 'merged' ? (
     <MergedIcon size={size} />
   ) : pr.state === 'closed' ? (
@@ -273,7 +274,7 @@ function StatusRow({
   title,
   detail,
   children,
-  start = false,
+  start: startIn,
 }: {
   mark: ReactNode
   high?: boolean
@@ -282,6 +283,7 @@ function StatusRow({
   children?: ReactNode
   start?: boolean
 }) {
+  const start = startIn ?? false
   const [open, setOpen] = useState(start)
   const opens = children != null
   const inside = (

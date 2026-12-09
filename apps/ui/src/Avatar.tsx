@@ -3,12 +3,13 @@ import { useState } from 'react'
 export function Avatar({
   who,
   src,
-  size = 20,
+  size: sizeIn,
 }: {
   who: string
   src?: string | undefined
   size?: number
 }) {
+  const size = sizeIn ?? 20
   const [failed, setFailed] = useState(false)
   return (
     <span className="yl-av" style={{ width: size, height: size }} aria-hidden>
