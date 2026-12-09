@@ -278,6 +278,18 @@ only lines of his it needed.
   goes (the helper calls it). Why: CodeMirror's look and colours are extensions; in light it
   gets his highlight style and look as before.
 
+### `apps/ui`: proposed dark theme (1)
+
+A proposal for the designer, not a decision. The dark layer `public/theme-dark.css` is
+generated from his light CSS by `scripts/dark-theme.mjs` (ours) and loaded only while the window
+is dark; his CSS is untouched. **After every import of his CSS run
+`node apps/ui/scripts/dark-theme.mjs`** (the test `features/theme/dark-theme.test.ts` fails
+while the layer is stale).
+
+- `src/Settings.tsx` (theme): `General()` mounts `<ThemeSetting />` (ours,
+  `features/theme/ThemeSetting.tsx`) after `<ArchiveSetting />`, with its import. Why: the
+  choice of light, dark or system sits with the window's other choices.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
