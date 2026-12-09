@@ -637,6 +637,24 @@ describe('your own messages', () => {
     expect(chat.confirmed('local:1')).toBe(true)
   })
 
+  it('shows a message read back after a relaunch with its picture in front of its words', () => {
+    const chat = run([
+      started(),
+      end({
+        id: 'local:1',
+        type: 'message',
+        role: 'user',
+        text: 'Which two colours?',
+        attachments: ['C:/t/shot.png'],
+      }),
+    ])
+    expect(chat.history().items[0]).toMatchObject({
+      id: 'local:1',
+      kind: 'user',
+      parts: [{ image: 'shot.png', path: 'C:/t/shot.png' }, { text: 'Which two colours?' }],
+    })
+  })
+
   it('shows waiting messages from the queue, and says which left it', () => {
     const chat = run([started()])
     chat.addUser('local:1', [{ text: 'next' }], 10, true)

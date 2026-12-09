@@ -206,10 +206,17 @@ export function toolRow(id: string, item: Item, cwd: string): ToolRow {
   }
 }
 
-/** A message of yours as the chat shows it: its words, then what was attached with it. */
+/**
+ * A message of yours as the chat shows it, read from the server: what was attached with it,
+ * then its words. The server keeps the words and the attachments apart, not where each
+ * attachment sat in the text. In front (where the classic client showed them, above the
+ * words), a picture pasted before the question reads after a relaunch as it did when it was
+ * sent; one set after the words moves in front of them.
+ */
 export function userParts(item: Pick<Item, 'text' | 'attachments'>): ShownPart[] {
-  const parts: ShownPart[] = item.text ? [{ text: item.text }] : []
-  for (const path of item.attachments ?? [])
-    parts.push(IMAGE.test(path) ? { image: baseName(path), path } : { file: baseName(path) })
+  const parts: ShownPart[] = (item.attachments ?? []).map((path) =>
+    IMAGE.test(path) ? { image: baseName(path), path } : { file: baseName(path) },
+  )
+  if (item.text) parts.push({ text: item.text })
   return parts.length ? parts : [{ text: '' }]
 }
