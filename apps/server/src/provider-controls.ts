@@ -174,6 +174,12 @@ export type ProviderControl = {
    * gets the last session's full read until then, which the next read replaces.
    */
   heldLimitSource(intent?: UsageReadIntent): ProviderLimitSource | undefined
+  /**
+   * Who the last account read named, without reading: from this launch's reads,
+   * else the last launch's. Undefined until one named anyone, and after a sign-in
+   * or sign-out until the next read.
+   */
+  heldAccount?(): AccountIdentity | undefined
   signOut(agent?: string): Promise<void>
   watch(projectPath: string, targets: WatchTarget[]): { expiresInMs: number }
   listModels?: (agent?: string, read?: ModelListRead) => Promise<Model[]>
@@ -973,6 +979,7 @@ export class ProviderControls {
             )
           : this.#read(async () => ({ provider, status: 'unavailable' })),
       heldLimitSource: (intent) => this.#heldLimits(provider, intent),
+      heldAccount: () => this.#limitEntry(provider).account,
       signOut: (agent) =>
         this.#auth(provider, async (generation) => {
           const login = this.#logins.get(provider)

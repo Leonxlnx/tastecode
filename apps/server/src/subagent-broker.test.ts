@@ -7,11 +7,15 @@ import {
   SubagentBroker,
   mentions,
   shorten,
+  type SubagentAccountFailure,
   type SubagentChildSpec,
   type SubagentHost,
   type SubagentOutcome,
   type SubagentParent,
+  type SubagentPlacement,
+  type SubagentPlacementRequest,
 } from './subagent-broker.js'
+import type { AgentAccountRoom } from './subagent-account.js'
 import { SUBAGENT_LIMITS } from './subagent-limits.js'
 import { Store } from './store.js'
 
@@ -24,9 +28,15 @@ type FixtureState = {
   otherProviders: boolean
   /** Holds createChild until it resolves, like a chat that takes a while to start. */
   createGate?: Promise<void>
+  /** Where a host that places sub-agents puts the next one. */
+  place?: (request: SubagentPlacementRequest) => SubagentPlacement
+  /** What the account check answers after a failure. */
+  accountFailure?: Promise<SubagentAccountFailure | undefined> | SubagentAccountFailure
+  rooms?: AgentAccountRoom[]
 }
 
-function fixture() {
+/** `accounts`: the host places sub-agents on accounts, as the orchestrator does. */
+function fixture({ accounts = false }: { accounts?: boolean } = {}) {
   const store = new Store(':memory:')
   const recorded: Array<{ parentThreadId: string; event: DomainEvent }> = []
   const created: SubagentChildSpec[] = []
@@ -82,6 +92,23 @@ function fixture() {
       interrupted.push(threadId)
     },
   }
+  const placements: SubagentPlacementRequest[] = []
+  const accountChecks: string[] = []
+  if (accounts) {
+    host.placeChild = (request) => {
+      placements.push({
+        ...request,
+        running: new Map(request.running),
+        tried: new Set(request.tried),
+      })
+      return state.place?.(request) ?? { accountId: 'default', movable: false }
+    }
+    host.accountFailure = async (provider, accountId) => {
+      accountChecks.push(`${provider}:${accountId}`)
+      return state.accountFailure
+    }
+    host.accountRooms = (provider) => (provider === 'codex' ? state.rooms : undefined)
+  }
   const broker = new SubagentBroker(store.subagents, host, { now: () => clock })
   const rows = () =>
     recorded.flatMap(({ event }) => (event.type === 'item.completed' ? [event.item] : []))
@@ -105,6 +132,8 @@ function fixture() {
     rows,
     approvals,
     lastRow,
+    placements,
+    accountChecks,
     tick: (ms: number) => (clock += ms),
   }
 }
@@ -717,5 +746,254 @@ describe('a sub-agent the user prompts from its own chat', () => {
       turn: { id: 't', threadId: 'some-chat', status: 'running', createdAt: 0 },
     })
     expect(f.recorded).toEqual([])
+  })
+})
+
+describe('sub-agents on other accounts', () => {
+  const work: SubagentPlacement = { accountId: 'work', label: 'Work', movable: true }
+  const spare: SubagentPlacement = { accountId: 'spare', label: 'Spare', movable: true }
+  /** Places the first start on Work and any later one (a move) on Spare. */
+  const workThenSpare = (request: SubagentPlacementRequest) =>
+    request.tried.size === 0 ? work : spare
+  const failChild = (f: ReturnType<typeof fixture>, threadId = 'child-1') =>
+    f.broker.childEvent(threadId, {
+      type: 'turn.completed',
+      turnId: 'child-turn',
+      status: 'failed',
+    })
+  const report = async (f: ReturnType<typeof fixture>) =>
+    (
+      (await f.broker.wait(
+        caller,
+        { agent_ids: ['a1'], return_when: 'all', timeout_seconds: 1 },
+        new AbortController().signal,
+      )) as { agents: Array<Record<string, unknown>> }
+    ).agents[0]!
+
+  it('starts a sub-agent on the account the host places it on, and names it', async () => {
+    const f = fixture({ accounts: true })
+    f.state.place = () => work
+    await expect(start(f.broker)).resolves.toMatchObject({ agent_id: 'a1', account: 'Work' })
+    await settle()
+    expect(f.created[0]).toMatchObject({ provider: 'codex', accountId: 'work' })
+    expect(f.lastRow().subagent).toMatchObject({ provider: 'codex', accountId: 'work' })
+    expect(f.placements[0]).toMatchObject({ parentThreadId: 'parent', provider: 'codex' })
+    expect(f.placements[0]!.running.size).toBe(0)
+
+    // The next start hears that one already runs on Work.
+    await start(f.broker, 'Check the docs.')
+    expect([...f.placements[1]!.running]).toEqual([['work', 1]])
+
+    f.broker.childEvent('child-1', {
+      type: 'turn.completed',
+      turnId: 'child-turn',
+      status: 'completed',
+    })
+    expect(await report(f)).toMatchObject({ agent_id: 'a1', status: 'completed', account: 'Work' })
+  })
+
+  it('keeps the default account out of the row, as a chat does', async () => {
+    const f = fixture({ accounts: true })
+    await start(f.broker)
+    await settle()
+    expect(f.created[0]).toMatchObject({ accountId: 'default' })
+    expect(f.lastRow().subagent).not.toHaveProperty('accountId')
+  })
+
+  it('refuses a start at once when no account of the provider has room', async () => {
+    const f = fixture({ accounts: true })
+    f.state.place = () => ({ refused: 'No Codex account can take a sub-agent now.' })
+    await expect(start(f.broker)).rejects.toThrow(
+      new AgentToolError('No Codex account can take a sub-agent now.'),
+    )
+    expect(f.created).toEqual([])
+    expect(f.recorded).toEqual([])
+    expect(f.broker.list('parent')).toEqual([])
+  })
+
+  it('starts again on another account when its own reached its limit before it changed a file', async () => {
+    const f = fixture({ accounts: true })
+    f.state.place = workThenSpare
+    f.state.outcome = { answer: 'You have hit your limit.', changedPaths: [] }
+    f.state.accountFailure = 'limit'
+    await start(f.broker)
+    await settle()
+    failChild(f)
+    await settle()
+
+    expect(f.accountChecks).toEqual(['codex:work'])
+    expect([...f.placements[1]!.tried]).toEqual(['work'])
+    expect(f.created.map((spec) => spec.accountId)).toEqual(['work', 'spare'])
+    expect(f.released).toEqual(['child-1'])
+    expect(f.sent).toEqual([
+      { threadId: 'child-1', task: 'Check the tests.' },
+      { threadId: 'child-2', task: 'Check the tests.' },
+    ])
+    // The same row goes on, now on Spare and in the new chat.
+    expect(f.rows().every((row) => row.id === f.rows()[0]!.id)).toBe(true)
+    expect(f.lastRow().subagent).toMatchObject({
+      state: 'running',
+      accountId: 'spare',
+      threadId: 'child-2',
+    })
+    // The failed chat has no more to say.
+    f.broker.childEvent('child-1', toolCompleted('late'))
+    expect(f.lastRow().subagent).not.toHaveProperty('toolUses')
+
+    f.state.outcome = { answer: 'All done.', changedPaths: ['src/a.ts'] }
+    f.broker.childEvent('child-2', {
+      type: 'turn.completed',
+      turnId: 'child-turn',
+      status: 'completed',
+    })
+    expect(await report(f)).toMatchObject({
+      status: 'completed',
+      account: 'Spare',
+      moved: 'Started again on Spare: The account Work reached its plan limit.',
+      result: 'All done.',
+    })
+  })
+
+  it('fails without moving when it changed files or its account was not the reason', async () => {
+    const changed = fixture({ accounts: true })
+    changed.state.place = workThenSpare
+    changed.state.outcome = { changedPaths: ['src/a.ts'] }
+    changed.state.accountFailure = 'limit'
+    await start(changed.broker)
+    await settle()
+    failChild(changed)
+    await settle()
+    expect(changed.accountChecks).toEqual([])
+    expect(changed.created).toHaveLength(1)
+    expect(await report(changed)).toMatchObject({ status: 'failed', changed_paths: ['src/a.ts'] })
+
+    const other = fixture({ accounts: true })
+    other.state.place = workThenSpare
+    other.state.outcome = { changedPaths: [] }
+    await start(other.broker)
+    await settle()
+    other.broker.childEvent('child-1', {
+      type: 'thread.error',
+      threadId: 'child-1',
+      message: 'Crashed.',
+    })
+    await settle()
+    expect(other.accountChecks).toEqual(['codex:work'])
+    expect(other.created).toHaveLength(1)
+    expect(await report(other)).toMatchObject({ status: 'failed', error: 'Crashed.' })
+  })
+
+  it('never moves a sub-agent the host left on its home account', async () => {
+    const f = fixture({ accounts: true })
+    f.state.place = () => ({ accountId: 'work', label: 'Work', movable: false })
+    f.state.outcome = { changedPaths: [] }
+    f.state.accountFailure = 'limit'
+    await start(f.broker)
+    await settle()
+    failChild(f)
+    await settle()
+    expect(f.accountChecks).toEqual([])
+    expect(f.created).toHaveLength(1)
+    expect(await report(f)).toMatchObject({ status: 'failed', account: 'Work' })
+  })
+
+  it('moves once, and says why when no other account has room', async () => {
+    const twice = fixture({ accounts: true })
+    twice.state.place = workThenSpare
+    twice.state.outcome = { changedPaths: [] }
+    twice.state.accountFailure = 'limit'
+    await start(twice.broker)
+    await settle()
+    failChild(twice)
+    await settle()
+    failChild(twice, 'child-2')
+    await settle()
+    expect(twice.created).toHaveLength(2)
+    expect(twice.accountChecks).toEqual(['codex:work'])
+    expect(await report(twice)).toMatchObject({ status: 'failed', account: 'Spare' })
+
+    const full = fixture({ accounts: true })
+    full.state.place = (request) =>
+      request.tried.size === 0 ? work : { refused: 'No Codex account can take a sub-agent now.' }
+    full.state.outcome = { changedPaths: [] }
+    full.state.accountFailure = 'signed_out'
+    await start(full.broker)
+    await settle()
+    full.broker.childEvent('child-1', {
+      type: 'thread.error',
+      threadId: 'child-1',
+      message: 'Not logged in.',
+    })
+    await settle()
+    expect(full.created).toHaveLength(1)
+    expect(await report(full)).toMatchObject({
+      status: 'failed',
+      error:
+        'Not logged in. The account Work is signed out; sign in to it in Settings > Agents. No Codex account can take a sub-agent now.',
+    })
+  })
+
+  it('moves a sub-agent whose account could not start its chat', async () => {
+    const f = fixture({ accounts: true })
+    f.state.createError = new Error("This account's folder is missing (/gone).")
+    f.state.place = (request) => {
+      if (request.tried.size === 0) return work
+      delete f.state.createError
+      return spare
+    }
+    f.state.accountFailure = 'missing'
+    await start(f.broker)
+    await settle()
+    await settle()
+    expect(f.created.map((spec) => spec.accountId)).toEqual(['work', 'spare'])
+    expect(f.lastRow().subagent).toMatchObject({ state: 'running', accountId: 'spare' })
+    f.broker.childEvent('child-2', {
+      type: 'turn.completed',
+      turnId: 'child-turn',
+      status: 'completed',
+    })
+    expect(await report(f)).toMatchObject({
+      status: 'completed',
+      moved: 'Started again on Spare: The folder of the account Work is missing.',
+    })
+  })
+
+  it('stays stopped when it was stopped while its account was checked', async () => {
+    const f = fixture({ accounts: true })
+    f.state.place = workThenSpare
+    f.state.outcome = { changedPaths: [] }
+    let answer!: (failure: SubagentAccountFailure) => void
+    f.state.accountFailure = new Promise((resolve) => (answer = resolve))
+    await start(f.broker)
+    await settle()
+    failChild(f)
+    await settle()
+    expect(f.lastRow().subagent.state).toBe('running')
+    await f.broker.stop(caller, { agent_id: 'a1' })
+    answer('limit')
+    await settle()
+    expect(f.created).toHaveLength(1)
+    expect(await report(f)).toMatchObject({ status: 'stopped' })
+  })
+
+  it('tells the agent how much room each account of a provider has', async () => {
+    const f = fixture({ accounts: true })
+    const plain = (await f.broker.listModels(caller)) as Record<string, unknown>
+    expect(plain).not.toHaveProperty('accounts')
+    f.state.rooms = [
+      { name: 'Default', room: 'nearly full', resets_in: '2 h' },
+      { name: 'Work', room: 'has room' },
+    ]
+    const listed = (await f.broker.listModels(caller)) as {
+      providers: Array<{ provider: string; accounts?: unknown }>
+      accounts?: string
+    }
+    expect(listed.providers.find((entry) => entry.provider === 'codex')?.accounts).toEqual(
+      f.state.rooms,
+    )
+    expect(listed.providers.find((entry) => entry.provider === 'claude-code')).not.toHaveProperty(
+      'accounts',
+    )
+    expect(listed.accounts).toMatch(/TasteCode chooses the account/)
   })
 })

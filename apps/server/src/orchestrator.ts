@@ -144,10 +144,21 @@ import {
   SUBAGENT_INSTRUCTIONS,
   SubagentBroker,
   type AgentModelChoice,
+  type SubagentAccountFailure,
   type SubagentChildSpec,
   type SubagentOutcome,
   type SubagentParent,
+  type SubagentPlacement,
+  type SubagentPlacementRequest,
 } from './subagent-broker.js'
+import {
+  accountRoom,
+  agentAccountRoom,
+  noAccountText,
+  pickHelperAccount,
+  type AgentAccountRoom,
+  type HelperAccount,
+} from './subagent-account.js'
 import { IDLE_THREAD_RUNTIME_MS, idleThreadRuntimeLimit } from './runtime-retention.js'
 import {
   cleanGeneratedCommitMessage,
@@ -457,6 +468,18 @@ const PANIC_STOP_TIMEOUT_MS = 5_000
  */
 const STOP_SETTLE_TIMEOUT_MS = 30_000
 const IDLE_RUNTIME_PRUNE_RETRY_MS = 30_000
+/** How long a failed sub-agent waits for its account's sign-in check before it just fails. */
+const SUBAGENT_ACCOUNT_CHECK_MS = 15_000
+
+/** The promise's answer, or a rejection once `ms` pass without one. */
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms)
+    timer.unref?.()
+  })
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
+}
 const UNSUPPORTED_MCP_CAPABILITIES: McpCapabilities = {
   inventory: false,
   add: false,
@@ -821,6 +844,9 @@ export class Orchestrator {
       parent: (threadId) => this.#subagentParent(threadId),
       choices: () => this.#agentModelChoices(),
       otherProvidersAllowed: () => this.#store.subagentSettings().otherProviders === true,
+      placeChild: (request) => this.#placeSubagent(request),
+      accountFailure: (provider, accountId) => this.#subagentAccountFailure(provider, accountId),
+      accountRooms: (provider) => this.#subagentAccountRooms(provider),
       createChild: (spec) => this.#startSubagentThread(spec),
       // The task goes past submitTurn: it is the broker's prompt, not the user's.
       sendToChild: async (threadId, task, options) => {
@@ -3101,10 +3127,171 @@ export class Orchestrator {
   }
 
   /**
+   * The account a sub-agent runs as (see `pickHelperAccount`), from readings
+   * already held. Its home is the chat's own account on the chat's provider,
+   * else the provider's active account. A provider with one account, or a pool
+   * that cannot be read, leaves it at home.
+   */
+  #placeSubagent(request: SubagentPlacementRequest): SubagentPlacement {
+    const { provider } = request
+    const parent = this.#store.thread(request.parentThreadId)
+    const home =
+      parent?.provider === provider
+        ? (parent.accountId ?? DEFAULT_ACCOUNT_ID)
+        : this.#accounts.active(provider)
+    const listed = this.#accounts.accounts?.(provider) ?? []
+    if (listed.length < 2) return { accountId: home, movable: false }
+    const label = (accountId: AccountId) =>
+      listed.find((account) => account.id === accountId)?.label
+    let pool: ResultOf<'accounts.pool'>
+    try {
+      pool = this.accountPool(provider)
+    } catch (error) {
+      this.#onLog(`[subagents] no ${provider} account pool: ${errorMessage(error)}`)
+      return { accountId: home, label: label(home), movable: false }
+    }
+    const now = Date.now()
+    const choice = pickHelperAccount({
+      accounts: this.#helperAccounts(pool, request.model, request.running),
+      home,
+      mode: this.#store.subagentSettings().accounts ?? 'spread',
+      pinned: parent !== undefined && this.#needsProjectMcpSignIn(provider, parent.projectPath),
+      tried: request.tried,
+      now,
+    })
+    if (choice.kind === 'account') {
+      return { accountId: choice.accountId, label: label(choice.accountId), movable: choice.placed }
+    }
+    return {
+      refused: noAccountText(PROVIDER_NAMES[provider], choice, {
+        now,
+        model: request.model,
+        othersWithRoom: this.#providersWithRoom(provider),
+      }),
+    }
+  }
+
+  #helperAccounts(
+    pool: ResultOf<'accounts.pool'>,
+    model: string | undefined,
+    running: ReadonlyMap<AccountId, number>,
+  ): HelperAccount[] {
+    return pool.accounts.map((entry) => ({
+      pool: entry,
+      signedIn: this.#heldSignIn(pool.provider, entry.accountId),
+      offersModel:
+        model === undefined
+          ? undefined
+          : this.#heldOffersModel(pool.provider, entry.accountId, model),
+      running: running.get(entry.accountId) ?? 0,
+    }))
+  }
+
+  /** From the account's last sign-in check; never starts one. */
+  #heldSignIn(provider: ProviderId, accountId: AccountId): boolean | undefined {
+    try {
+      return this.#scope(provider, accountId).controls.forProvider(provider).heldAccount?.()
+        ?.signedIn
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Whether the account's held model list offers the model; undefined without a list. */
+  #heldOffersModel(provider: ProviderId, accountId: AccountId, model: string): boolean | undefined {
+    try {
+      return this.#scope(provider, accountId)
+        .modelLists.peek(provider)
+        ?.some((entry) => entry.id === model)
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * Whether a chat on this provider in this project uses a project MCP server that
+   * signs in by itself: an HTTP one TasteCode passes no headers for, such as an
+   * OAuth one. That sign-in lives in an account's own folder, so another account
+   * lacks it.
+   */
+  #needsProjectMcpSignIn(provider: ProviderId, projectPath: string): boolean {
+    if (!PROVIDER_CAPABILITIES[provider].managedMcp) return false
+    return this.#mcpConfig
+      .list(provider, projectPath)
+      .some(
+        (server) =>
+          server.enabled &&
+          server.transport.type === 'http' &&
+          Object.keys(server.transport.headers ?? {}).length === 0,
+      )
+  }
+
+  /** Other providers for sub-agents with an account that has room, by name. */
+  #providersWithRoom(except: ProviderId): string[] {
+    const now = Date.now()
+    return this.#agentModelChoices().flatMap((choice) => {
+      if (choice.provider === except) return []
+      try {
+        const room = this.accountPool(choice.provider).accounts.some(
+          (entry) =>
+            entry.status !== 'unavailable' &&
+            this.#heldSignIn(choice.provider, entry.accountId) !== false &&
+            !['full', 'nearly_full'].includes(accountRoom(entry, now)),
+        )
+        return room ? [choice.name] : []
+      } catch {
+        return []
+      }
+    })
+  }
+
+  /**
+   * Whether a sub-agent failed because of its account: a limit or a missing folder
+   * from the readings held now, else one sign-in check. A removed account stopped
+   * its chats on purpose, so that is not the account failing.
+   */
+  async #subagentAccountFailure(
+    provider: ProviderId,
+    accountId: AccountId,
+  ): Promise<SubagentAccountFailure | undefined> {
+    let entry: ResultOf<'accounts.pool'>['accounts'][number] | undefined
+    try {
+      entry = this.accountPool(provider).accounts.find((account) => account.accountId === accountId)
+    } catch {
+      return undefined
+    }
+    if (!entry) return undefined
+    if (entry.status === 'unavailable') return 'missing'
+    const room = accountRoom(entry, Date.now())
+    if (room === 'full' || room === 'nearly_full') return 'limit'
+    try {
+      const control = this.#scope(provider, accountId).controls.forProvider(provider)
+      const account = await withTimeout(control.account(), SUBAGENT_ACCOUNT_CHECK_MS)
+      return account.signedIn ? undefined : 'signed_out'
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Each account's room, for `list_agent_models`; undefined for a provider with one. */
+  #subagentAccountRooms(provider: ProviderId): AgentAccountRoom[] | undefined {
+    if ((this.#accounts.accounts?.(provider).length ?? 0) < 2) return undefined
+    try {
+      const now = Date.now()
+      return this.accountPool(provider).accounts.map((entry) =>
+        agentAccountRoom(entry, this.#heldSignIn(provider, entry.accountId), now),
+      )
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
    * Starts a sub-agent's hidden chat in its parent's checkout, at the parent's
-   * access level and on the provider's account for new chats. Modelled on
-   * Side chat; the chat gets the project's MCP servers but never the agent
-   * tools, so sub-agents stay one level deep.
+   * access level and on the account the broker placed it on, else the
+   * provider's account for new chats. Modelled on Side chat; the chat gets the
+   * project's MCP servers but never the agent tools, so sub-agents stay one
+   * level deep.
    */
   async #startSubagentThread(spec: SubagentChildSpec): Promise<string> {
     const panicGeneration = this.#panicGeneration
@@ -3127,7 +3314,7 @@ export class Orchestrator {
       this.#threadApprovals.get(spec.parentThreadId) ??
       this.#store.threadApproval(spec.parentThreadId) ??
       'ask'
-    const accountId = accountForNewThread(this.#accounts, spec.provider, undefined, undefined)
+    const accountId = accountForNewThread(this.#accounts, spec.provider, undefined, spec.accountId)
     const accountHome = existingAccountHome(this.#accounts, spec.provider, accountId)
     const runtime = this.#runtimeFor(spec.provider, this.#onLog, accountHome)
     const runtimeOptions: StartOptions = {
