@@ -993,6 +993,7 @@ export class Store {
   #upsertRecoveryError: StatementSync
   #readInterruptedThreads: StatementSync
   #readInterruptedThread: StatementSync
+  #readLastEventAt: StatementSync
   #listQueuedTurns: StatementSync
   #hasQueuedSubmission: StatementSync
   #openThread: StatementSync
@@ -1285,6 +1286,9 @@ export class Store {
     )
     this.#readInterruptedThread = this.#db.prepare(
       `${openRecoveryLifecycles} AND recovery.thread_id = ? ORDER BY recovery.started_seq`,
+    )
+    this.#readLastEventAt = this.#db.prepare(
+      'SELECT at FROM events WHERE thread_id = ? ORDER BY seq DESC LIMIT 1',
     )
     this.#listQueuedTurns = this.#db.prepare(
       `SELECT queued_turns.* FROM queued_turns
@@ -3966,7 +3970,10 @@ export class Store {
       const recovered: string[] = []
       const at = Date.now()
       for (const [threadId, state] of this.#interruptedThreadStates(rows)) {
-        for (const event of interruptedLifecycleEvents(state, at)) {
+        // An open turn ended when the old process last wrote to its chat (its last output),
+        // not at this restart, which can come much later.
+        const endedAt = state.openTurns.size > 0 ? this.#lastEventAt(threadId) : undefined
+        for (const event of interruptedLifecycleEvents(state, at, { endedAt })) {
           this.#appendEvent(threadId, event, at)
         }
         if (state.openTurns.size === 0) continue
@@ -3998,6 +4005,12 @@ export class Store {
       this.#searchRevision += 1
       throw error
     }
+  }
+
+  /** When a chat's log last changed: its newest event's time. */
+  #lastEventAt(threadId: string): number | undefined {
+    const row = sqliteRow<{ at: SqliteInteger }>(this.#readLastEventAt, threadId)
+    return row === undefined ? undefined : Number(row.at)
   }
 
   /**
@@ -5741,7 +5754,11 @@ function recoveryMutation(event: DomainEvent): RecoveryMutation | undefined {
 function interruptedLifecycleEvents(
   state: InterruptedThreadState,
   at: number,
-  { launchedSubagents = true, stoppedByUser = false } = {},
+  {
+    launchedSubagents = true,
+    stoppedByUser = false,
+    endedAt,
+  }: { launchedSubagents?: boolean; stoppedByUser?: boolean; endedAt?: number | undefined } = {},
 ): DomainEvent[] {
   const events: DomainEvent[] = []
   for (const item of state.activeItems.values()) {
@@ -5774,7 +5791,12 @@ function interruptedLifecycleEvents(
     })
   }
   for (const turnId of state.openTurns) {
-    events.push({ type: 'turn.completed', turnId, status: 'interrupted' })
+    events.push({
+      type: 'turn.completed',
+      turnId,
+      status: 'interrupted',
+      ...(endedAt === undefined ? {} : { completedAt: endedAt }),
+    })
   }
   return events
 }
