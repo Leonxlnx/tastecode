@@ -13,6 +13,7 @@ import type { ReactNode } from 'react'
 import { CodeBlock } from './CodeBlock'
 import { PictureChat, ReplyPictures } from './ReplyPicture'
 import { openLink } from './store'
+import { parseVisual, Visual } from './Visual'
 
 type Item = { blocks: Block[]; task: boolean | null }
 
@@ -204,6 +205,8 @@ function BlockView({ block }: { block: Block }): ReactNode {
       return <Tag data-level={block.level}>{inline(block.text)}</Tag>
     }
     case 'code':
+      if (block.lang === 'visual' && (!block.closed || parseVisual(block.text)))
+        return <Visual source={block.text} open={!block.closed} />
       return <CodeBlock lang={block.lang} text={block.text} closed={block.closed} />
     case 'quote':
       return (
