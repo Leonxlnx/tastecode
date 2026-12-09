@@ -35,6 +35,7 @@ import {
 import { flushSync } from 'react-dom'
 import '../styles/new-design.css'
 import { AgentsCard } from '../AgentsCard'
+import { ConnectionLine } from '../features/sidebar/ConnectionLine'
 import { ChatView } from '../chat/ChatView'
 import {
   folderOf,
@@ -1050,6 +1051,8 @@ export function NewDesign() {
             }}
             onGone={(id) => setPages((was) => withoutChats(was, (one) => one === id))}
           />
+          {/* How the line to the server is doing (features/sidebar). */}
+          <ConnectionLine />
           {/* The agents: connect them, and news of a limit (AgentsCard.tsx). */}
           <AgentsCard onOpen={openSettings} />
         </div>

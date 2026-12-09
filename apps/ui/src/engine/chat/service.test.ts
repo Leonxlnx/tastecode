@@ -169,6 +169,8 @@ describe('chat.watch', () => {
         updated: 300,
         state: 'idle',
         unread: false,
+        pinned: false,
+        archived: false,
       },
       {
         id: 'th-2',
@@ -180,6 +182,21 @@ describe('chat.watch', () => {
         state: 'running',
         activity: 'working',
         unread: false,
+        pinned: false,
+        archived: false,
+      },
+      // Put away: listed, as archived (places.ts).
+      {
+        id: 'th-old',
+        title: 'Put away',
+        cwd: 'E:/work/app',
+        agent: 'codex',
+        created: 100,
+        updated: 100,
+        state: 'idle',
+        unread: false,
+        pinned: false,
+        archived: true,
       },
       {
         id: 'th-3',
@@ -191,11 +208,13 @@ describe('chat.watch', () => {
         state: 'idle',
         unread: true,
         work: 'E:/data/chats/2026-12-08-quiet-fox',
+        pinned: false,
+        archived: false,
       },
     ])
   })
 
-  it('lists a chat the server settled by itself, not one you archived', async () => {
+  it('lists a chat the server settled by itself as not put away, one you archived as archived', async () => {
     const quiet = session({
       id: 'th-quiet',
       title: 'Quiet for days',
@@ -208,11 +227,10 @@ describe('chat.watch', () => {
     })
     service.handle({ type: 'chat.watch' })
     await wait()
-    const ids = of('chat.list')
-      .at(-1)
-      ?.chats.map((chat) => chat.id)
-    expect(ids).toContain('th-quiet')
-    expect(ids).not.toContain('th-old')
+    // The sidebar keeps archived chats on their own shelf (places.ts): listed, marked archived.
+    const chats = of('chat.list').at(-1)?.chats ?? []
+    expect(chats.find((chat) => chat.id === 'th-quiet')?.archived).toBe(false)
+    expect(chats.find((chat) => chat.id === 'th-old')?.archived).toBe(true)
   })
 
   it('follows a chat’s events between two reads of the list', async () => {

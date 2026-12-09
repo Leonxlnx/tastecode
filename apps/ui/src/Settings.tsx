@@ -68,6 +68,7 @@ import {
   useGitHubAccount,
   useGitHubPrefs,
 } from './connect'
+import { ArchiveSetting } from './features/sidebar/ArchiveSetting'
 import { GitHubSignIn } from './GitHubSignIn'
 import { host, revealEntry } from './host'
 import {
@@ -410,6 +411,7 @@ function General() {
           Nothing came? Allow {PRODUCT_NAME}’s notifications in System Settings, Notifications.
         </p>
       )}
+      <ArchiveSetting />
     </>
   )
 }

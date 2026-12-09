@@ -1,0 +1,95 @@
+/* ---------- The sidebar package (features/sidebar) ----------
+   TasteCode's additions to the sidebar, in Yolren's look: everything else they show is
+   his own classes (the chat list's rows and groups, the menus, Settings' sheets). */
+
+/* The line at the sidebar's foot (ConnectionLine.tsx): how the line to the server is doing,
+   or what it just turned down. Quiet words in the list's text column (the 10 / 16 / 9
+   rhythm: a running mark in the icon column while it dials), the same 12px as a menu's
+   group heading; amber when it needs you (another app holds the server), the error red
+   when the server is gone or turned something down. It folds in and out (.yl-acc). */
+.f-sidebar-foot {
+  margin: 0 8px;
+}
+
+.f-sidebar-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 4px 0 6px;
+  padding: 6px 10px;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+  animation: f-sidebar-line-in 280ms var(--yl-pop) backwards;
+}
+
+.f-sidebar-line[data-tone='high'] {
+  color: #b77f00;
+}
+
+.f-sidebar-line[data-tone='error'] {
+  color: #c4372b;
+}
+
+.f-sidebar-line__mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--nd-text-2);
+}
+
+.f-sidebar-line__text {
+  min-width: 0;
+}
+
+/* A new line rises in, as a row arriving in a form does (yl-np-row). */
+@keyframes f-sidebar-line-in {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+
+/* A project's name being changed, in place on its row (ChatList.tsx): the field sits over
+   the name exactly where it was, on the white card with the hairline the chat rows' rename
+   field ends on (.yl-crow__field), so the text doesn't move. */
+.f-sidebar-rename {
+  position: absolute;
+  inset: 3px 8px 3px 30px;
+  box-sizing: border-box;
+  min-width: 0;
+  margin: 0;
+  padding: 0 5px;
+  border: 0;
+  border-radius: calc(var(--yl-r-control) - 3px);
+  corner-shape: squircle;
+  outline: none;
+  background: var(--nd-main-bg);
+  box-shadow: 0 0 0 1px #dcdde2;
+  color: var(--nd-text);
+  font: 500 14px / 16px var(--font-ui);
+  animation: f-sidebar-rename-in 280ms var(--nd-glide) backwards;
+}
+
+/* Drawn in from the row's edges, as the chat rows' field is. */
+@keyframes f-sidebar-rename-in {
+  from {
+    opacity: 0;
+    scale: 1.06 1.27;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .f-sidebar-line,
+  .f-sidebar-rename {
+    animation: none;
+  }
+}
+
+/* The project row's + stands aside while its name is being changed under it. */
+.f-sidebar-away {
+  visibility: hidden;
+}

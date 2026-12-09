@@ -5,6 +5,7 @@
  * useWorkspace(), so both see one project however they come and go.
  */
 import { useSyncExternalStore } from 'react'
+import { addPlace } from './features/sidebar/store'
 import { host, pickFolder, readGit } from './host'
 import {
   EXAMPLE_PROJECTS,
@@ -117,6 +118,8 @@ export async function addFolder(path: string, icon?: string, color?: string) {
     ...(color || was?.color ? { color: color || was?.color } : {}),
   }
   keepOpened((all) => [folder, ...all.filter((one) => one.id !== path)])
+  // And one of TasteCode's server's projects, which the sidebar lists (features/sidebar).
+  addPlace(path)
   switchProject(path, main)
 }
 

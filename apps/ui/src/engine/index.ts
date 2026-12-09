@@ -18,6 +18,7 @@ import type {
   WorkspaceClientMessage,
 } from '@yolren/contracts'
 import { createAgentsService } from './agents/service'
+import { createPlacesService } from './chat/places'
 import { createChatService } from './chat/service'
 import { createConnection } from './core/connection'
 import type { Transport } from './core/dev'
@@ -44,13 +45,21 @@ import { createFeedbackService, type FeedbackClientMessage } from './feedback/se
 import { createUsageService, type UsageClientMessage } from './usage/service'
 import { createResourcesService, type ResourcesClientMessage } from './resources/service'
 import { createVoiceService, type VoiceClientMessage } from './voice/service'
-import type { AgentsClientMessage, ChatClientMessage, Emit, Kept, RosterStore } from './core/types'
+import type {
+  AgentsClientMessage,
+  ChatClientMessage,
+  Emit,
+  Kept,
+  PlacesClientMessage,
+  RosterStore,
+} from './core/types'
 import { createHelpersService } from './helpers/service'
 
 export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`, `phone.`,
       `repo.` (commit, push, open a pull request), `agentMcp.`, `agentSkills.`, `branch.`,
-      `checkout.`, `pr.`, `shell.`, `usage.`, `feedback.`, `resources.` or `voice.`. */
+      `checkout.`, `pr.`, `shell.`, `usage.`, `feedback.`, `resources.`, `voice.`, `places.` or
+      `engine.`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -104,6 +113,8 @@ const isResources = (message: ClientMessage): message is ResourcesClientMessage 
   message.type.startsWith('resources.')
 const isVoice = (message: ClientMessage): message is VoiceClientMessage =>
   message.type.startsWith('voice.')
+const isPlaces = (message: ClientMessage): message is PlacesClientMessage =>
+  message.type.startsWith('places.') || message.type.startsWith('engine.')
 
 /** What's kept between runs when the page has no storage (a test): for this run only. */
 function memory(): Kept {
@@ -148,12 +159,14 @@ export function startEngine(
   const projects = createProjectsStore(connection)
   const roster = options.roster ?? createRosterStore(connection)
   const kept = options.kept ?? pageStorage()
+  const places = createPlacesService({ connection, projects, emit })
   const chat = createChatService({
     connection,
     projects,
     roster,
     emit,
     kept,
+    places,
   })
   const agents = createAgentsService({ connection, roster, emit })
   const phone = createPhoneService({ connection, emit })
@@ -203,7 +216,8 @@ export function startEngine(
       isResources(message) ||
       isVoice(message) ||
       isWorkspace(message) ||
-      isPr(message),
+      isPr(message) ||
+      isPlaces(message),
     send(message) {
       if (helpers.handles(message)) helpers.handle(message)
       else if (isChat(message)) chat.handle(message)
@@ -219,6 +233,7 @@ export function startEngine(
       else if (isVoice(message)) voice.handle(message)
       else if (isWorkspace(message)) workspace.handle(message)
       else if (isPr(message)) prs.handle(message)
+      else if (isPlaces(message)) places.handle(message)
     },
     on,
   }

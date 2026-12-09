@@ -14,6 +14,11 @@ export type Emit = (message: HostMessage) => void
 
 export type ChatClientMessage = Extract<ClientMessage, { type: `chat.${string}` }>
 export type AgentsClientMessage = Extract<ClientMessage, { type: `agents.${string}` }>
+/** The sidebar's projects and the line to the server (chat/places.ts). */
+export type PlacesClientMessage = Extract<
+  ClientMessage,
+  { type: `places.${string}` | `engine.${string}` }
+>
 
 /**
  * The string the window's protocol carries as `ChatSetup.agent`, `Agent.id` and
@@ -64,6 +69,13 @@ export interface ProjectsStore {
   /** A chat of ours that's gone: left out even if a list on its way still has it; or
       (`back`) one the server didn't let go after all. */
   remove(threadId: string, back?: boolean): void
+  /** A change of ours that the server turned down: what it says is shown again. */
+  unpatch(threadId: string, key: keyof ServerSession): void
+  /** A change of ours to a project (its name, its pin), shown until the server says the same. */
+  patchProject(path: string, change: Partial<Pick<ServerProject, 'name' | 'pinned'>>): void
+  /** A project of ours that's gone (with its chats), or (`back`) one whose removal was
+      turned down. */
+  removeProject(path: string, back?: boolean): void
   subscribe(listener: () => void): () => void
 }
 

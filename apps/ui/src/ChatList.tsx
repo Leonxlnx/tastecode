@@ -55,6 +55,7 @@ import {
   loadChats,
   loadView,
   organize,
+  pinsOf,
   projectsOf,
   runningLook,
   saveChats,
@@ -93,6 +94,17 @@ import { SwapText } from './pages/SwapText'
 import { NO_FOLDER } from './places'
 import { colorClass } from './projectLook'
 import { PRODUCT_NAME } from './product'
+import { ArchiveIcon, UnarchiveIcon } from './features/sidebar/icons'
+import { ProjectMenu } from './features/sidebar/ProjectMenu'
+import {
+  archiveChat,
+  pinChat,
+  placed,
+  renamePlace,
+  shelved,
+  usePlaces,
+  useWishes,
+} from './features/sidebar/store'
 
 const ORGANIZE: (Choice & { id: Organize })[] = [
   { id: 'project', label: 'Projects', detail: 'Each project’s chats', icon: <FolderIcon /> },
@@ -214,13 +226,22 @@ export function ChatList({
   // A project's icon and colour being changed (right-click on its row), and its icon.
   const [lookFor, setLookFor] = useState<string | null>(null)
   const lookAnchor = useRef<HTMLElement | null>(null)
-  const chats = [...real.map(listed), ...examples]
-  const pinned = kept.filter((id) => chats.some((chat) => chat.id === id))
+  // TasteCode's server keeps the pins, what's archived and the projects (features/sidebar);
+  // a change of yours shows over them until it says the same.
+  const wishes = useWishes()
+  const places = placed(usePlaces(), wishes)
+  const chats = [...real.map((one) => listed(shelved(one, wishes))), ...examples]
+  const pinned = pinsOf(kept, chats)
   const [view, setViewState] = useState(loadView)
   const [now, setNow] = useState(() => Date.now())
   const [hold, setHold] = useState<Hold | null>(null)
-  const [menu, setMenu] = useState<'organize' | 'chat' | null>(null)
+  const [menu, setMenu] = useState<'organize' | 'chat' | 'project' | null>(null)
   const [menuChat, setMenuChat] = useState<string | null>(null)
+  // A project's menu (right-click on its row), and a project being renamed.
+  const [menuProject, setMenuProject] = useState<string | null>(null)
+  const [renamingProject, setRenamingProject] = useState<string | null>(null)
+  // Archived opens on demand, as the classic client's did.
+  const [archivedOpen, setArchivedOpen] = useState(false)
   const [menuPoint, setMenuPoint] = useState<{ x: number; y: number } | null>(null)
   const [menuKeys, setMenuKeys] = useState(false)
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -238,17 +259,15 @@ export function ChatList({
   const suppressClick = useRef(false)
   const keepFocus = useRef(false)
   const editing = useRef<string | null>(null)
+  const projectEditing = useRef<string | null>(null)
   const slideBack = useRef<{ id: string; by: number } | null>(null)
   const refocus = useRef<string | null>(null)
 
-  const { pinned: pins, sections } = organize(
-    chats,
-    pinned,
-    view,
-    now,
-    hold,
-    projectsOf(chats, EXAMPLES),
-  )
+  const {
+    pinned: pins,
+    sections,
+    archived,
+  } = organize(chats, pinned, view, now, hold, projectsOf(chats, EXAMPLES, places))
   const label = ORGANIZE.find((one) => one.id === view.organize)!.label
   const dragged = drag ? chats.find((chat) => chat.id === drag.id) : undefined
 
@@ -296,9 +315,13 @@ export function ChatList({
     [],
   )
 
+  /** Whether the server keeps a chat's pin (it says one way or the other). */
+  const keptThere = (id: string) => chats.find((chat) => chat.id === id)?.pinned !== undefined
+
   /** Pins a chat (at `at`, else last), or moves a pinned one there. */
   const pin = (id: string, at?: number, place?: Snapshot) => {
     moving(place)
+    if (!pinned.includes(id) && keptThere(id)) pinChat(id, true)
     setChats(({ chats, pinned }) => {
       const rest = pinned.filter((one) => one !== id)
       const index = at === undefined ? rest.length : Math.min(at, rest.length)
@@ -308,6 +331,7 @@ export function ChatList({
 
   const unpin = (id: string, place?: Snapshot) => {
     moving(place)
+    if (keptThere(id)) pinChat(id, false)
     setChats(({ chats, pinned }) => ({ chats, pinned: pinned.filter((one) => one !== id) }))
   }
 
@@ -453,6 +477,17 @@ export function ChatList({
               },
             ]
           : []),
+        // Archive: where the server keeps it, and not a chat that's pinned, working or
+        // waiting for you (the classic client's rule; the server turns those down).
+        ...(menuOf.archived === undefined
+          ? []
+          : menuOf.archived
+            ? [{ id: 'archive', label: 'Unarchive', icon: <UnarchiveIcon /> }]
+            : !pinned.includes(menuOf.id) &&
+                menuOf.status !== 'running' &&
+                menuOf.status !== 'waiting'
+              ? [{ id: 'archive', label: 'Archive', icon: <ArchiveIcon /> }]
+              : []),
       ]
     : []
 
@@ -470,7 +505,65 @@ export function ChatList({
       moving()
       if (hold?.id === menuOf.id) setHold(null)
       setStatus(menuOf.id, menuOf.status === 'ready' ? 'idle' : 'ready')
+    } else if (choice === 'archive') {
+      moving()
+      if (hold?.id === menuOf.id) setHold(null)
+      archiveChat(menuOf.id, !menuOf.archived)
     }
+  }
+
+  /* ---------- A project's menu ---------- */
+
+  /** The server's project a row stands for, if it is one (not No folder, not an example). */
+  const placeOf = (id: string) => places?.find((one) => one.path === id)
+
+  const openProjectMenu = (
+    id: string,
+    anchor: HTMLElement,
+    back: HTMLElement,
+    point: { x: number; y: number } | null,
+  ) => {
+    menuAnchor.current = anchor
+    menuReturn.current = back
+    setMenuPoint(point)
+    setMenuProject(id)
+    setMenuKeys(point === null)
+    setMenu('project')
+  }
+
+  const projectMenuOf = menuProject ? placeOf(menuProject) : undefined
+  /** The real chats in the project the menu is for, the archived ones too. */
+  const projectChats = projectMenuOf
+    ? chats.filter((chat) => chat.real && chat.project === projectMenuOf.path)
+    : []
+
+  const renameProject = () => {
+    if (!projectMenuOf) return
+    keepFocus.current = true
+    projectEditing.current = projectMenuOf.path
+    setRenamingProject(projectMenuOf.path)
+  }
+
+  const lookProject = () => {
+    if (!projectMenuOf) return
+    keepFocus.current = true
+    lookAnchor.current =
+      list.current?.querySelector<HTMLElement>(
+        `[data-flip="project:${CSS.escape(projectMenuOf.path)}"] .yl-cproj__icon`,
+      ) ?? null
+    setLookFor(projectMenuOf.path)
+  }
+
+  const endProjectRename = (path: string, value: string | null) => {
+    // Once: the field going (Enter, Escape) takes its focus with it too.
+    if (projectEditing.current !== path) return
+    projectEditing.current = null
+    setRenamingProject(null)
+    const name = value?.trim()
+    if (name && name !== placeOf(path)?.name) renamePlace(path, name)
+    list.current
+      ?.querySelector<HTMLElement>(`[data-flip="project:${CSS.escape(path)}"] .yl-cproj`)
+      ?.focus({ preventScroll: true })
   }
 
   /* ---------- Renaming ---------- */
@@ -798,6 +891,7 @@ export function ChatList({
   }
 
   const pinsRoom = drag && drag.from === null && drag.over !== null ? STEP : 0
+  const archivedShown = archivedOpen || archived.some((chat) => chat.id === selected)
 
   return (
     <nav ref={scroller} className="yl-chats" aria-label="Chats">
@@ -866,6 +960,14 @@ export function ChatList({
                       aria-expanded={unfolded}
                       onClick={() => toggle('collapsed', section.key)}
                       onContextMenu={(e) => {
+                        // A project the server keeps: its menu, which has the icon and
+                        // colour too (features/sidebar).
+                        if (placeOf(section.project.id)) {
+                          e.preventDefault()
+                          const at = e.button === 2 ? { x: e.clientX, y: e.clientY } : null
+                          openProjectMenu(section.project.id, e.currentTarget, e.currentTarget, at)
+                          return
+                        }
                         // A folder's icon and colour (the user's ask); not No folder's, nor
                         // an example's.
                         if (!section.project.opened) return
@@ -893,8 +995,30 @@ export function ChatList({
                       )}
                       <span className="yl-cproj__room" aria-hidden />
                     </button>
+                    {renamingProject === section.project.id && (
+                      <input
+                        className="f-sidebar-rename"
+                        aria-label="Project name"
+                        defaultValue={section.project.name}
+                        spellCheck={false}
+                        autoComplete="off"
+                        ref={(input) => {
+                          if (input && document.activeElement !== input) {
+                            input.focus({ preventScroll: true })
+                            input.select()
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          e.stopPropagation()
+                          if (e.key === 'Enter')
+                            endProjectRename(section.project.id, e.currentTarget.value)
+                          else if (e.key === 'Escape') endProjectRename(section.project.id, null)
+                        }}
+                        onBlur={(e) => endProjectRename(section.project.id, e.currentTarget.value)}
+                      />
+                    )}
                     <button
-                      className="yl-crow__act yl-cproj__new"
+                      className={`yl-crow__act yl-cproj__new${renamingProject === section.project.id ? ' f-sidebar-away' : ''}`}
                       aria-label={`New chat in ${section.project.name}`}
                       onClick={(e) => onNewChat(section.project.id, e.metaKey || e.ctrlKey)}
                       onMouseDown={(e) => {
@@ -951,6 +1075,30 @@ export function ChatList({
             )
           })}
         </section>
+
+        {/* Archived, at the end: a group like Activity's, folded until you open it (the
+            chat you're on is never folded away). */}
+        {archived.length > 0 && (
+          <section className="yl-chats__section" aria-label="Archived">
+            <div className="yl-chats__group yl-chats__group--label">
+              <button
+                className="yl-cgroup"
+                data-flip="archived"
+                aria-expanded={archivedShown}
+                onClick={() => setArchivedOpen(!archivedShown)}
+              >
+                <span className="yl-cgroup__icon">
+                  <ChevronIcon className="yl-cgroup__chevron" />
+                </span>
+                <span className="yl-cgroup__name">Archived</span>
+                <Count n={archived.length} />
+              </button>
+              <div className="yl-acc" data-open={archivedShown || undefined} inert={!archivedShown}>
+                <div className="yl-acc__inner">{rowsOf('archived', archived, FIRST.group)}</div>
+              </div>
+            </div>
+          </section>
+        )}
       </div>
 
       <ChoiceMenu
@@ -1013,6 +1161,23 @@ export function ChatList({
             : []
         }
         onPick={pickForChat}
+        onClose={closeMenu}
+      />
+      <ProjectMenu
+        open={menu === 'project'}
+        place={projectMenuOf}
+        chats={projectChats}
+        look={{
+          icon: projectMenuOf && glyphOf(projectMenuOf.path),
+          color: projectMenuOf && hueOf(projectMenuOf.path),
+        }}
+        anchor={menuAnchor}
+        point={menuPoint}
+        fromKeys={menuKeys}
+        onRename={renameProject}
+        onLook={lookProject}
+        onMove={() => moving()}
+        onGone={onGone}
         onClose={closeMenu}
       />
       <IconMenu

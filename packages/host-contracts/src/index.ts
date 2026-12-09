@@ -14,6 +14,12 @@ import type { PrClientMessage, PrHostMessage } from './pr-extra'
 import type { ChatWhere, WorkspaceClientMessage, WorkspaceHostMessage } from './workspace-extra'
 import type { QueueClientMessage, QueueHostMessage } from './queue-extra'
 import type { RestoreClientMessage, RestoreHostMessage } from './restore-extra'
+import type {
+  ChatPlacesClientMessage,
+  ChatSummaryPlaces,
+  PlacesClientMessage,
+  PlacesHostMessage,
+} from './places-extra'
 import type { ChatActivity, ShellClientMessage, ShellHostMessage } from './shell-extra'
 import type { FeedbackClientMessage, FeedbackHostMessage } from './feedback-extra'
 import type { UsageClientMessage, UsageHostMessage } from './usage-extra'
@@ -31,6 +37,7 @@ export * from './pr-extra'
 export * from './workspace-extra'
 export * from './queue-extra'
 export * from './restore-extra'
+export * from './places-extra'
 export * from './shell-extra'
 export * from './feedback-extra'
 export * from './usage-extra'
@@ -226,6 +233,8 @@ export type ClientMessage =
   | PrClientMessage
   | QueueClientMessage
   | RestoreClientMessage
+  | PlacesClientMessage
+  | ChatPlacesClientMessage
   | ShellClientMessage
   | HelpersClientMessage
   | UsageClientMessage
@@ -371,6 +380,7 @@ export type HostMessage =
   | PrHostMessage
   | QueueHostMessage
   | RestoreHostMessage
+  | PlacesHostMessage
   | ShellHostMessage
   | HelpersHostMessage
   | UsageHostMessage
@@ -504,7 +514,7 @@ export type ChatSummary = {
   /** For a chat with no folder: the folder Yolren keeps for it to work in, once made (the
       right panel's Files, Changes and Terminal show it). */
   work?: string
-}
+} & ChatSummaryPlaces
 
 /** A message search found: the chat, the item, whose words, and the words around the match. */
 export type ChatHit = { chat: string; item: string; who: 'you' | 'agent'; text: string }
