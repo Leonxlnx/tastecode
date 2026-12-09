@@ -47,7 +47,21 @@ const source = (provider: 'codex' | 'claude-code', saved: boolean): Source => ({
 })
 const SOURCES = [source('codex', false), source('claude-code', true)]
 
-const roster: RosterStore = {
+/** Claude Code's accounts as the server lists them: the default one and a further one. */
+const ACCOUNTS = [
+  { id: 'default', provider: 'claude-code' as const, label: 'Default', managed: false },
+  {
+    id: 'work',
+    provider: 'claude-code' as const,
+    label: 'Work',
+    home: 'E:/data/accounts/work',
+    managed: true,
+    email: 'work@example.com',
+  },
+]
+
+const roster: RosterStore & { accounts(provider: string): typeof ACCOUNTS } = {
+  accounts: (provider) => ACCOUNTS.filter((one) => one.provider === provider),
   known: true,
   sources: () => SOURCES,
   source: (id) => SOURCES.find((one) => one.id === id),
@@ -275,6 +289,43 @@ describe('chat.helpers', () => {
         transcript: 'live',
       },
     ])
+  })
+
+  it('names the account a helper runs on when it isn’t its chat’s own', async () => {
+    const helper = (id: string, over: Partial<Subagent>) => ({
+      itemId: id,
+      createdAt: 50,
+      subagent: agent({
+        id,
+        state: 'completed',
+        model: 'sonnet',
+        threadId: `child-${id}`,
+        ...over,
+      }),
+    })
+    const { send, lists } = engine({
+      'thread.subagents': () => ({
+        subagents: [
+          helper('elsewhere', { provider: 'claude-code', accountId: 'work' }),
+          helper('home', { provider: 'claude-code' }),
+          helper('home-named', { provider: 'claude-code', accountId: 'default' }),
+          helper('other-agent', { provider: 'codex', accountId: 'spare' }),
+        ],
+      }),
+    })
+    send({ type: 'chat.watch' })
+    await wait()
+    send({ type: 'chat.helpers', chat: 'th-2', watch: true })
+    await wait(60)
+    const on = Object.fromEntries(
+      (lists('th-2').at(-1)?.helpers ?? []).map((one) => [one.item, one.on]),
+    )
+    expect(on).toEqual({
+      elsewhere: 'Claude Code · sonnet · work@example.com',
+      home: 'Claude Code · sonnet',
+      'home-named': 'Claude Code · sonnet',
+      'other-agent': 'Codex · sonnet',
+    })
   })
 
   it('offers an agent’s own helper’s saved conversation where the agent keeps one', async () => {
