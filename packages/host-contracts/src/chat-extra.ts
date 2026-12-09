@@ -15,3 +15,11 @@ export type ChatCan = {
   /** Take images with a message. */
   images?: boolean
 }
+
+/** What `chat.send` carries beyond the designer's fields. */
+export type ChatSendExtras = {
+  /** The account a new chat runs as: an id among its agent's accounts (`agents.state`), such
+      as another of your accounts to carry a chat on (`from`) when its own is full. Absent:
+      the account the backend picks. A chat that exists keeps the account it started on. */
+  account?: string
+}
