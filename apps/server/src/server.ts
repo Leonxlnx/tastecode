@@ -1,4 +1,4 @@
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { createHash, timingSafeEqual } from 'node:crypto'
@@ -17,7 +17,6 @@ import {
 } from '@harness/contracts'
 import { applyDesktopPath } from '@harness/proc/desktop-path'
 import { cliProbe, invalidateCliProbes } from './cli-probe.js'
-import { createServer } from './node-http.js'
 import {
   restoreProviderExecutablePaths,
   selectedProviderShellCommand,

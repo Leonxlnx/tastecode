@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import type { IncomingMessage, Server } from 'node:http'
+import { createServer, type IncomingMessage, type Server } from 'node:http'
 import { isIPv4, isIPv6 } from 'node:net'
 import os, { type NetworkInterfaceInfo } from 'node:os'
 import type { Duplex } from 'node:stream'
@@ -23,7 +23,6 @@ import {
   type CipherState,
   type NoiseKeyPair,
 } from './phone-noise.js'
-import { createServer } from './node-http.js'
 import type { PushSocket } from './push-bus.js'
 
 export const DEFAULT_PHONE_PORT = 4317

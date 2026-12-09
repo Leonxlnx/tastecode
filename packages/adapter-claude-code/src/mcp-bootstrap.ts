@@ -1,13 +1,8 @@
-import type * as Http from 'node:http'
-import { createRequire } from 'node:module'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { McpServerConfig, McpServerStatus } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
 import type { ClaudeQueryRuntime } from './sdk-runtime.js'
-
-// Through require: an ES import of node:http reads its WebSocket, CloseEvent and MessageEvent
-// getters to build its facade, which loads Node's bundled undici (30-70 ms) when this adapter loads.
-const { createServer } = createRequire(import.meta.url)('node:http') as typeof Http
 
 const RequestSchema = z.object({
   jsonrpc: z.literal('2.0'),
@@ -69,11 +64,7 @@ export async function createClaudeMcpBootstrap(ids: string[], signal: AbortSigna
   }
 }
 
-async function respond(
-  request: Http.IncomingMessage,
-  response: Http.ServerResponse,
-  route: string,
-) {
+async function respond(request: IncomingMessage, response: ServerResponse, route: string) {
   if (request.headers.origin || request.url !== route) {
     response.writeHead(403).end()
     return
