@@ -872,7 +872,13 @@ export function FilesPane({ active }: PaneProps) {
     <>
       <PaneHead title="Files" detail={root ? folder.display : undefined}>
         {root && (
-          <Tool label="Go to file" keys={`${MOD}P`} pressed={quick === 'open'} onClick={openQuick}>
+          <Tool
+            label="Go to file"
+            keys={`${MOD}P`}
+            pressed={quick === 'open'}
+            className="f-files-goto"
+            onClick={openQuick}
+          >
             <SearchIcon />
           </Tool>
         )}

@@ -3884,6 +3884,11 @@
   min-height: 0;
 }
 
+/* While the sheet is open, its button's hint would sit over the search field. */
+.f-files-goto.yl-tool[aria-pressed='true'] > .nd-tip {
+  display: none;
+}
+
 .yl-qo__view {
   min-height: 0;
 }
