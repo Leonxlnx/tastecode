@@ -373,7 +373,7 @@ export class ChatMirror {
       kind: 'user',
       at: item.createdAt,
       // What was shown as it was sent keeps its order and its previews; the server's copy
-      // has the words first and the attachments by their paths.
+      // has the attachments first, by their paths, then the words (userParts).
       parts: shown?.kind === 'user' ? withPaths(shown.parts, item) : userParts(item),
     })
   }
