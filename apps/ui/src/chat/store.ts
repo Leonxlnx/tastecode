@@ -136,6 +136,14 @@ addEventListener('storage', (e) => {
   for (const listener of formatListeners) listener()
 })
 
+export type WhileWorking = 'queue' | 'now'
+const WHILE_KEY = 'yolren.chat.whileWorking'
+export const whileWorking = (): WhileWorking =>
+  localStorage.getItem(WHILE_KEY) === 'now' ? 'now' : 'queue'
+export function setWhileWorking(how: WhileWorking) {
+  localStorage.setItem(WHILE_KEY, how)
+}
+
 const notified = new Set<(chat: string) => void>()
 export function onNotified(listener: (chat: string) => void) {
   notified.add(listener)
@@ -482,6 +490,8 @@ export function forkChat(chat: string, at: { before: string } | { after: string 
 export const olderChat = (chat: string, all = false) =>
   send({ type: 'chat.older', chat, ...(all ? { all } : {}) })
 export const stopChat = (chat: string) => send({ type: 'chat.stop', chat })
+export const sendQueuedNow = (chat: string, item: string) =>
+  send({ type: 'chat.queued', chat, item })
 export const answerAsk = (
   chat: string,
   item: string,

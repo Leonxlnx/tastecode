@@ -3718,3 +3718,103 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-limitc .yl-wrap__tray {
   justify-content: flex-start;
 }
+
+.yl-queue {
+  margin-bottom: 8px;
+  border: 1px solid var(--yl-th-edge);
+  border-radius: var(--yl-r-panel);
+  corner-shape: squircle;
+  overflow: clip;
+  background: var(--yl-menu-tray);
+}
+
+.yl-queue__card {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 8px;
+  border-bottom: 0.5px solid rgb(0 0 0 / 6%);
+  border-radius: calc(var(--yl-r-panel) - 1px);
+  corner-shape: squircle;
+  background: #fff;
+  background-clip: padding-box;
+  box-shadow: 0 2px 4px -2px rgb(0 0 0 / 5%);
+}
+
+.yl-queue__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+  padding: 0 6px;
+  animation: yl-th-in 240ms var(--nd-glide) backwards;
+}
+
+.yl-queue__mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--nd-text-3);
+}
+
+.yl-queue__words {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--nd-text);
+  font: 400 13.5px / 20px var(--font-ui);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.yl-queue__tray {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 16px;
+}
+
+.yl-queue__note {
+  flex: 1;
+  color: var(--nd-text-2);
+  font: 400 12.5px / 18px var(--font-ui);
+}
+
+.yl-queue__now {
+  height: 28px;
+  border: 0;
+  background: #fff;
+  cursor: pointer;
+}
+
+.yl-queue__words .yl-msg__chip {
+  height: 20px;
+  margin: 0 2px;
+  font-size: 12px;
+  vertical-align: -3px;
+}
+
+.yl-queue__one {
+  --yl-hover: rgb(0 0 0 / 5%);
+  position: relative;
+  flex: none;
+  height: 24px;
+  margin-left: auto;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: none;
+  color: var(--nd-text-2);
+  font: 500 12px / 24px var(--font-ui);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.yl-queue__row:hover .yl-queue__one,
+.yl-queue__one:focus-visible {
+  opacity: 1;
+}
+
+.yl-queue__one:hover {
+  color: var(--nd-text);
+}

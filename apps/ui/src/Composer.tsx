@@ -73,6 +73,7 @@ import {
   takeDraft,
   useBullets,
   useCommands,
+  whileWorking,
 } from './chat/store'
 import { ChoiceMenu } from './ChoiceMenu'
 import { composerNote } from './chat/composerNote'
@@ -632,6 +633,7 @@ export function Composer({
         steer,
       )
       if (goalText) keepGoal(id, goalText.slice(0, 280))
+      if (chat && working && whileWorking() === 'now') stopChat(chat.id)
       if (chat) return
       extras.started(id)
       if (from) sentFrom = { rect: from, at: performance.now() }
