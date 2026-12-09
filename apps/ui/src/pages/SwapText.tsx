@@ -47,11 +47,14 @@ export function SwapText({
   text = '',
   dir = 1,
   className = '',
+  still: stillIn,
 }: {
   text: string
   dir?: 1 | -1
+  still?: boolean
   className?: string
 }) {
+  const still = stillIn ?? false
   const [items, setItems] = useState<Item[]>([{ text, key: 0, out: false, dir: 0 }])
   const box = useRef<HTMLSpanElement>(null)
   const measure = useRef<HTMLSpanElement>(null)
@@ -65,6 +68,17 @@ export function SwapText({
     last.current = { text, key }
     // The width: from what it is now to the new word's (the measure holds it already), eased.
     const el = box.current
+    if (still) {
+      if (el) {
+        el.style.width = ''
+        delete el.dataset['easing']
+        delete el.dataset['anchor']
+        for (const name of ['--yl-swap-to', '--yl-swap-d', '--yl-swap-p'])
+          el.style.removeProperty(name)
+      }
+      setItems([{ text, key, out: false, dir: 0 }])
+      return
+    }
     if (el) {
       const from = el.getBoundingClientRect()
       const to = measure.current?.getBoundingClientRect().width ?? from.width
@@ -112,7 +126,7 @@ export function SwapText({
         }
       }, done),
     )
-  }, [text, dir])
+  }, [text, dir, still])
 
   useLayoutEffect(() => () => timers.current.forEach(clearTimeout), [])
 

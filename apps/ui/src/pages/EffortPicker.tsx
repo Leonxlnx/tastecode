@@ -140,7 +140,13 @@ function glideTime(share: number) {
   return Math.round(GLIDE.duration * hi)
 }
 
-/** The row the trigger sits in (.nd-model): the model, the hairline and the level. */
+function restingWidth(trigger: HTMLElement) {
+  const now = trigger.getBoundingClientRect().width
+  const swap = trigger.querySelector<HTMLElement>('.nd-swap')
+  const to = swap ? parseFloat(swap.style.width) : NaN
+  return swap && Number.isFinite(to) ? now - swap.getBoundingClientRect().width + to : now
+}
+
 const rowItems = (trigger: HTMLElement) =>
   [...(trigger.closest('.nd-model')?.children ?? [])] as HTMLElement[]
 
@@ -153,7 +159,8 @@ const rowItems = (trigger: HTMLElement) =>
  * way round: see close.)
  */
 function sweepOut(trigger: HTMLElement) {
-  if (reducedMotion()) return
+  if (reducedMotion()) return 0
+  let end = 0
   const level = trigger.getBoundingClientRect()
   const right = level.right
   // The slider starts as a pill the level's width (at least its height).
@@ -167,24 +174,11 @@ function sweepOut(trigger: HTMLElement) {
       // Within a pixel: the slider lands on whole pixels, the row on fractions.
       far <= from + 1 ? [FADE_IN, 1] : [at(near), Math.max(SWEEP_FADE_MIN, at(far) - at(near))]
     item.style.transition = `opacity ${duration}ms linear ${delay}ms, ${ROW_HOVER}`
+    if (item !== trigger) end = Math.max(end, delay + duration)
   }
+  return end
 }
 
-/** The trigger's width once its level has finished swapping in. SwapText
-    sets the width it's easing to straight away, so swap that in for the
-    width it has got to. */
-function restingWidth(trigger: HTMLElement) {
-  const now = trigger.getBoundingClientRect().width
-  const swap = trigger.querySelector<HTMLElement>('.nd-swap')
-  const to = swap ? parseFloat(swap.style.width) : NaN
-  return swap && Number.isFinite(to) ? now - swap.getBoundingClientRect().width + to : now
-}
-
-/**
- * The track's top edge at x: how far it has dropped below its straight top
- * (not at all along the straight, then down round its rounded ends), and
- * which way it runs there, left to right, as a unit vector.
- */
 function rim(x: number) {
   const r = H / 2
   const d = x < r ? x - r : x > W - r ? x - (W - r) : 0
@@ -281,11 +275,9 @@ export function EffortPicker(props: EffortProps) {
   // Whether the slider is over the row: from opening until it starts to leave.
   const [covered, setCovered] = useState(false)
   const host = trigger.current?.closest('.nd') as HTMLElement | null | undefined
-  // The level the row shows: while the slider is over it, the one it opened
-  // on, so the row doesn't change width (and move the model) out of sight.
-  const [opened, setOpened] = useState(value)
-  const shown = covered ? opened : value
-  // Which way the level last moved, so its label rises or falls with it.
+  const [held, setHeld] = useState<number | null>(null)
+  const holding = useRef<number | undefined>(undefined)
+  const shown = held ?? value
   const moved = useRef({ value: shown, dir: 1 as 1 | -1 })
   if (moved.current.value !== shown)
     moved.current = { value: shown, dir: shown > moved.current.value ? 1 : -1 }
@@ -301,13 +293,18 @@ export function EffortPicker(props: EffortProps) {
         aria-label={`Effort: ${levels[value]}`}
         data-covered={covered || undefined}
         onClick={(e) => {
-          sweepOut(e.currentTarget)
-          setOpened(value)
+          if (open) return
+          const swept = sweepOut(e.currentTarget)
+          window.clearTimeout(holding.current)
+          if (swept) {
+            setHeld(value)
+            holding.current = window.setTimeout(() => setHeld(null), swept + 20)
+          }
           setOpen(true)
           setCovered(true)
         }}
       >
-        <SwapText text={levels[shown]!} dir={moved.current.dir} />
+        <SwapText text={levels[shown]!} dir={moved.current.dir} still={covered} />
         <ChevronIcon size={14} />
       </button>
       {open &&
@@ -317,7 +314,12 @@ export function EffortPicker(props: EffortProps) {
           <EffortPopup
             {...props}
             anchor={trigger.current}
-            onLeaving={() => setCovered(false)}
+            onLeaving={() => {
+              window.clearTimeout(holding.current)
+              setHeld(null)
+              if (held === null) requestAnimationFrame(() => setCovered(false))
+              else setCovered(false)
+            }}
             onClose={(focusBack) => {
               setOpen(false)
               setCovered(false)
@@ -489,13 +491,7 @@ function EffortPopup(
     kick()
   }
 
-  /** The slider cut down to the pill it grows from: the level's own width, at its right end.
-      The cut stands a pixel outside the track all round (its corners a pixel rounder, the
-      track's shape grown by a pixel), so it never cuts into the track's own soft edge:
-      lying right on it, the two edges' softening multiplied, and the frame the cut was
-      dropped the track's ends drew a shade darker, a flick at the left end as it finished
-      opening on a 100% screen (the user's report). */
-  const pill = (width = anchor.offsetWidth) =>
+  const pill = (width = anchor.getBoundingClientRect().width) =>
     `inset(-1px -1px -1px ${n(clamp(W - width, 0, W - H) - 1)}px round ${H / 2 + 1}px)`
   const whole = `inset(-1px round ${H / 2 + 1}px)`
 
@@ -509,6 +505,7 @@ function EffortPopup(
   const close = (focusBack: boolean) => {
     if (closing.current) return
     closing.current = true
+    panel.current?.style.setProperty('pointer-events', 'none')
     const row = rowItems(anchor)
     const settle = Math.round(RETREAT.duration * (1 - DISSOLVE_AT))
     const wait = Math.round(RETREAT.duration * DISSOLVE_AT) - 40
@@ -557,7 +554,7 @@ function EffortPopup(
   // the row's centre line.
   useLayoutEffect(() => {
     const spans = [...(measure.current?.children ?? [])] as HTMLElement[]
-    widths.current = spans.map((s) => s.offsetWidth)
+    widths.current = spans.map((s) => s.getBoundingClientRect().width)
     const s = springs.current
     s.tw.value = s.tw.target = widths.current[value] ?? 0
     s.cx.value = s.cx.target = tabCentre(stopAt(value), s.tw.value)
@@ -620,7 +617,7 @@ function EffortPopup(
   }, [anchor])
 
   const choose = (i: number) => {
-    if (i === latest.current) return
+    if (i === latest.current || closing.current) return
     latest.current = i
     onChange(i)
   }
@@ -631,7 +628,7 @@ function EffortPopup(
   }
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return
+    if (e.button !== 0 || closing.current) return
     e.preventDefault()
     e.currentTarget.focus({ preventScroll: true })
     // A pointer that's already gone can't be captured; the drag still starts.
@@ -649,7 +646,7 @@ function EffortPopup(
   }
 
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    if (!held.current) return
+    if (!held.current || closing.current) return
     if (!dragging) setDragging(true)
     const x = springs.current.x
     x.value = x.target = fromPointer(e.clientX)
@@ -662,6 +659,7 @@ function EffortPopup(
     if (!held.current) return
     held.current = false
     setDragging(false)
+    if (closing.current) return
     const s = springs.current
     // Where the pointer is, not where the thumb has got to: a quick click on
     // a level lands on that level.
@@ -676,6 +674,7 @@ function EffortPopup(
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (closing.current) return
     const now = latest.current
     const keys: Record<string, number> = {
       ArrowLeft: now - 1,
