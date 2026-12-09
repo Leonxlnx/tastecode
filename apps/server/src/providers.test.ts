@@ -251,6 +251,57 @@ describe('detectProviders', () => {
     await expect(next).resolves.toBe('authenticated')
   })
 
+  it('answers a launch’s first listing with the last launch’s check while it checks again', async () => {
+    vi.useFakeTimers()
+    let saved: string | undefined
+    const snapshot = {
+      read: () => saved,
+      write: vi.fn((value: string) => {
+        saved = value
+      }),
+    }
+    const first = new SignInChecks(async () => 'authenticated', 250)
+    first.keepIn(snapshot)
+    await expect(first.read('codex')).resolves.toBe('authenticated')
+    expect(JSON.parse(saved!)).toEqual({ version: 1, signIns: { codex: 'authenticated' } })
+
+    let answer!: (value: 'unauthenticated') => void
+    let checks = 0
+    const next = new SignInChecks(() => {
+      checks += 1
+      return new Promise((resolve) => {
+        answer = resolve
+      })
+    }, 250)
+    next.keepIn(snapshot)
+    // No wait at all: the last launch's answer, with the check started behind it once that
+    // answer is out.
+    await expect(next.read('codex')).resolves.toBe('authenticated')
+    expect(checks).toBe(0)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(checks).toBe(1)
+    answer('unauthenticated')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(JSON.parse(saved!).signIns).toEqual({ codex: 'unauthenticated' })
+    // Once a check has answered in this launch, listings wait for checks as before.
+    const later = next.read('codex')
+    await vi.advanceTimersByTimeAsync(250)
+    await expect(later).resolves.toBe('unauthenticated')
+    expect(checks).toBe(2)
+  })
+
+  it('keeps no unknown answer, and ignores a snapshot it cannot read', async () => {
+    let saved: string | undefined = JSON.stringify({
+      version: 1,
+      signIns: { codex: 'maybe', nope: 'authenticated' },
+    })
+    const snapshot = { read: () => saved, write: (value: string) => void (saved = value) }
+    const checks = new SignInChecks(async () => 'unknown', 250)
+    checks.keepIn(snapshot)
+    await expect(checks.read('codex')).resolves.toBe('unknown')
+    expect(saved).toContain('maybe')
+  })
+
   it('reports a sign-in check that answers in time, and unknown for one that fails', async () => {
     const answered = new SignInChecks(async () => 'unauthenticated', 250)
     await expect(answered.read('codex')).resolves.toBe('unauthenticated')

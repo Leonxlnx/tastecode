@@ -278,7 +278,20 @@ export function startServer(
     setupTerminals.add(terminalId)
     return terminalId
   }
-  const providerService = import('./providers.js')
+  // The launch scan answers from what the last launch read while it reads again.
+  const providerService = import('./providers.js').then((providers) => {
+    providers.keepScanIn({
+      versions: {
+        read: () => store.cliVersionSnapshot(),
+        write: (value) => store.setCliVersionSnapshot(value),
+      },
+      signIns: {
+        read: () => store.installSignInSnapshot(),
+        write: (value) => store.setInstallSignInSnapshot(value),
+      },
+    })
+    return providers
+  })
   let updatesService: Promise<import('./provider-updates.js').ProviderUpdateService> | undefined
   const providerUpdates = () =>
     (updatesService ??= import('./provider-updates.js').then(

@@ -27,9 +27,11 @@ import { createConnection } from './core/connection'
 import type { Transport } from './core/dev'
 import {
   isDesktop,
+  isStartupBenchmark,
   ownServerListening,
   ownServerToken,
   answerBrowserCommands,
+  reportStartupMilestone,
   serverBaseUrl,
   showBrowserThread,
   WebSocketTransport,
@@ -57,6 +59,7 @@ import type {
   Emit,
   Kept,
   PlacesClientMessage,
+  ProjectsStore,
   RosterStore,
 } from './core/types'
 import { createHelpersService } from './helpers/service'
@@ -160,6 +163,34 @@ function pageStorage(): Kept {
   }
 }
 
+/**
+ * The desktop's startup benchmark (apps/desktop/scripts/benchmark-startup.js) ends a launch
+ * once the page says its chats and its providers are in: `projects-ready` when the server
+ * first listed the projects, `catalog-ready` when it first listed the providers. Only a
+ * benchmark launch asks for these marks.
+ */
+export function reportWhenKnown(
+  projects: Pick<ProjectsStore, 'known' | 'subscribe'>,
+  roster: Pick<RosterStore, 'known' | 'subscribe'>,
+  report: (name: 'projects-ready' | 'catalog-ready') => void = reportStartupMilestone,
+): void {
+  const once = (store: typeof projects, name: 'projects-ready' | 'catalog-ready') => {
+    let done = false
+    let stop: (() => void) | undefined
+    const check = () => {
+      if (done || !store.known) return
+      done = true
+      stop?.()
+      report(name)
+    }
+    stop = store.subscribe(check)
+    if (done) stop()
+    else check()
+  }
+  once(projects, 'projects-ready')
+  once(roster, 'catalog-ready')
+}
+
 export function startEngine(
   options: { transport?: Transport; roster?: RosterStore; kept?: Kept } = {},
 ): Engine {
@@ -218,6 +249,7 @@ export function startEngine(
     },
   })
   const devices = createDevicesService({ connection, emit, shown: browser.shown })
+  if (isStartupBenchmark) reportWhenKnown(projects, roster)
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
   connection.connect()

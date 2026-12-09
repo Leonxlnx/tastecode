@@ -85,6 +85,8 @@ const PROVIDER_ROSTER_SETTING = 'provider-roster'
 const COMPOSER_DEFAULTS_SETTING = 'composer-defaults'
 const SUBAGENT_OTHER_PROVIDERS_SETTING = 'subagent-other-providers'
 const LIMIT_SNAPSHOT_SETTING = 'limit-snapshot'
+const CLI_VERSIONS_SETTING = 'cli-versions'
+const INSTALL_SIGN_INS_SETTING = 'install-sign-ins'
 const AUTOMATIC_BACKGROUND_MODEL_PREFERENCE: BackgroundModelPreference = Object.freeze({
   mode: 'automatic',
 })
@@ -2991,6 +2993,24 @@ export class Store {
 
   setLimitSnapshot(value: string): void {
     this.#writeAppSetting.run(LIMIT_SNAPSHOT_SETTING, value)
+  }
+
+  /** The CLI versions the last launch read, as `CliProbe` serialized them. */
+  cliVersionSnapshot(): string | undefined {
+    return sqliteRow<StringValueRow>(this.#readAppSetting, CLI_VERSIONS_SETTING)?.value
+  }
+
+  setCliVersionSnapshot(value: string): void {
+    this.#writeAppSetting.run(CLI_VERSIONS_SETTING, value)
+  }
+
+  /** The install-time sign-in checks' last answers, as `SignInChecks` serialized them. */
+  installSignInSnapshot(): string | undefined {
+    return sqliteRow<StringValueRow>(this.#readAppSetting, INSTALL_SIGN_INS_SETTING)?.value
+  }
+
+  setInstallSignInSnapshot(value: string): void {
+    this.#writeAppSetting.run(INSTALL_SIGN_INS_SETTING, value)
   }
 
   // ---- provider accounts --------------------------------------------------

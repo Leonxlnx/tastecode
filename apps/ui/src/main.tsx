@@ -1,11 +1,11 @@
 // First, before anything that reads the server's messages: it tells Zod not to compile its
 // checks with `new Function`, which the page's content security policy doesn't allow.
-import './engine/core/dev-runtime'
+import { isStartupBenchmark, reportStartupMilestone } from './engine/core/dev-runtime'
 // Then, before anything reads its setting: the classic interface's settings that mean the same.
 import './features/upgrade/classic-settings'
 import './styles/tokens.css'
 import './styles/desktop.css'
-import { StrictMode } from 'react'
+import { StrictMode, useLayoutEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { Recover } from './Recover'
@@ -51,6 +51,18 @@ EventTarget.prototype.addEventListener = function (
   return listen.apply(this, args)
 }
 
+// The desktop's startup benchmark times the page by these marks; only its launches ask for them.
+if (isStartupBenchmark) reportStartupMilestone('module-loaded')
+
+function StartupMarks() {
+  useLayoutEffect(() => {
+    reportStartupMilestone('react-commit')
+    const frame = window.requestAnimationFrame(() => reportStartupMilestone('first-frame'))
+    return () => window.cancelAnimationFrame(frame)
+  }, [])
+  return null
+}
+
 // The zoom you left it at, before anything is drawn.
 startZoom()
 
@@ -58,6 +70,7 @@ const root = document.getElementById('root')
 if (root) {
   createRoot(root).render(
     <StrictMode>
+      {isStartupBenchmark ? <StartupMarks /> : null}
       <Recover>
         <App />
       </Recover>
