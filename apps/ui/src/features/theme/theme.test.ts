@@ -13,6 +13,7 @@ import {
   setThemePreference,
   startTheme,
   THEME_KEY,
+  DARK_SHEET_ID,
 } from './theme'
 
 /** A matchMedia whose dark-scheme answer the test can flip, firing `change`. */
@@ -41,6 +42,7 @@ beforeEach(() => {
   resetThemeForTests()
   root().dataset['theme'] = 'light'
   root().style.colorScheme = ''
+  document.getElementById(DARK_SHEET_ID)?.remove()
 })
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -85,6 +87,20 @@ describe('applyTheme', () => {
     applyTheme('light')
     expect(root().dataset['theme']).toBe('light')
     expect(root().style.colorScheme).toBe('light')
+  })
+})
+
+describe('the dark layer', () => {
+  const sheet = () => document.getElementById(DARK_SHEET_ID)
+  it('is in the page only while it is dark', () => {
+    applyTheme('light')
+    expect(sheet()).toBeNull()
+    applyTheme('dark')
+    expect(sheet()?.getAttribute('href')).toBe('theme-dark.css')
+    applyTheme('dark')
+    expect(document.querySelectorAll('#' + DARK_SHEET_ID)).toHaveLength(1)
+    applyTheme('light')
+    expect(sheet()).toBeNull()
   })
 })
 
@@ -197,6 +213,7 @@ describe('public/theme-boot.js', () => {
     run()
     expect(root().dataset['theme']).toBe('dark')
     expect(root().style.colorScheme).toBe('dark')
+    expect(document.getElementById(DARK_SHEET_ID)?.getAttribute('blocking')).toBe('render')
   })
 
   it('reads the key the store keeps', () => {

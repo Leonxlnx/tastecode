@@ -43,11 +43,25 @@ export function resolveTheme(preference: ThemePreference, systemDark: boolean): 
   return preference
 }
 
-/** Puts a theme on the document: `data-theme` (what the CSS keys on) and `color-scheme`
-    (form controls, default scrollbars). */
+/** The dark layer (public/theme-dark.css, generated from the light CSS): in the page only
+    while it's dark, so light carries none of it. theme-boot.js adds the same element. */
+export const DARK_SHEET_ID = 'yl-theme-dark'
+const DARK_SHEET_HREF = 'theme-dark.css'
+
+/** Puts a theme on the document: `data-theme` (what the CSS keys on), `color-scheme` (form
+    controls, default scrollbars) and the dark layer. */
 export function applyTheme(theme: Theme, root: HTMLElement = document.documentElement) {
   if (root.dataset['theme'] !== theme) root.dataset['theme'] = theme
   if (root.style.colorScheme !== theme) root.style.colorScheme = theme
+  const doc = root.ownerDocument
+  const sheet = doc.getElementById(DARK_SHEET_ID)
+  if (theme === 'dark' && !sheet) {
+    const link = doc.createElement('link')
+    link.id = DARK_SHEET_ID
+    link.rel = 'stylesheet'
+    link.href = DARK_SHEET_HREF
+    doc.head.append(link)
+  } else if (theme === 'light') sheet?.remove()
 }
 
 /** What the shell is told: the choice, what it comes to, and the colour the window's frame
