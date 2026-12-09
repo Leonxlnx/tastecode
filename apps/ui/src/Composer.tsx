@@ -662,7 +662,9 @@ export function Composer({
             aria-placeholder={
               chat
                 ? 'Reply, or ask for more'
-                : `${none ? 'What’s next?' : `What’s next for ${here.name}?`} Type / for commands`
+                : none
+                  ? 'What’s next?'
+                  : `What’s next for ${here.name}?`
             }
             spellCheck
             onInput={sync}
@@ -748,10 +750,6 @@ export function Composer({
                 : none
                   ? 'What’s next?'
                   : `What’s next for ${here.name}?`}
-            </span>
-            <span className="yl-chat__tip">
-              <kbd className="yl-dd__key">/</kbd>
-              for commands
             </span>
           </div>
         </div>
