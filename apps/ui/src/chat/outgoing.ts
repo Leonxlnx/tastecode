@@ -52,7 +52,7 @@ export async function outgoing(
   const out: ChatPart[] = []
   for (const part of parts) {
     if ('text' in part) {
-      out.push({ text: part.text })
+      out.push({ text: part.text.replace(/(^|\n)• /g, '$1- ') })
       continue
     }
     const item = attachments.get(part.attachment)

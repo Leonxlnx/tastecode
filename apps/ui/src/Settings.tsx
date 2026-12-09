@@ -53,7 +53,14 @@ import {
   useNow,
   when,
 } from './agents'
-import { notifyLevel, setNotifyLevel, testNotification, type NotifyLevel } from './chat/store'
+import {
+  notifyLevel,
+  setBullets,
+  setNotifyLevel,
+  testNotification,
+  useBullets,
+  type NotifyLevel,
+} from './chat/store'
 import { Avatar } from './Avatar'
 import {
   addServer,
@@ -345,6 +352,7 @@ const NOTIFY: { id: NotifyLevel; label: string; detail: string }[] = [
 function General() {
   const [level, setLevel] = useState(notifyLevel)
   const [tested, setTested] = useState<'sent' | 'blocked' | null>(null)
+  const bullets = useBullets()
   return (
     <>
       <Heading title="Notifications" />
@@ -396,6 +404,18 @@ function General() {
           Nothing came? Allow {PRODUCT_NAME}’s notifications in System Settings, Notifications.
         </p>
       )}
+
+      <Heading title="Chat" />
+      <div className="yl-set__sheet">
+        <div className="yl-set__card">
+          <Toggle
+            label="Bullet lists as you type"
+            detail="A - at a line’s start turns into a bullet, and ⇧↵ starts the next one."
+            on={bullets}
+            onChange={setBullets}
+          />
+        </div>
+      </div>
     </>
   )
 }

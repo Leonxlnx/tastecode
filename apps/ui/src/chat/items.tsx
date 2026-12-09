@@ -59,6 +59,7 @@ import {
   openLink,
   PULL_REQUEST,
   took,
+  useBullets,
   wordsOf,
 } from './store'
 import {
@@ -74,6 +75,8 @@ import { OwnAnswer } from '../features/answers/OwnAnswer'
 
 type Of<K extends ChatItem['kind']> = Extract<ChatItem, { kind: K }>
 export type Tool = Of<'tool'>
+
+const BULLET = /(^|\n)- /g
 
 /* ---------- A change ---------- */
 
@@ -852,6 +855,7 @@ export function UserMessage({
   const { near, on } = useNear()
   const plain = item.parts.every((part) => 'text' in part)
   let images = 0
+  const bullets = useBullets()
   if (shown)
     return (
       <EditMessage
@@ -908,7 +912,7 @@ export function UserMessage({
         <div className="yl-msg__bubble" ref={bubble}>
           {item.parts.map((part, i) =>
             'text' in part ? (
-              <span key={i}>{part.text}</span>
+              <span key={i}>{bullets ? part.text.replace(BULLET, '$1• ') : part.text}</span>
             ) : 'image' in part ? (
               <span key={i} className="yl-msg__chip" title={part.image}>
                 {part.thumb && <img src={part.thumb} alt="" />}

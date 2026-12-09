@@ -155,6 +155,28 @@ export function setNotifyLevel(level: NotifyLevel) {
   localStorage.setItem(NOTIFY_KEY, level)
 }
 
+const FORMAT_KEY = 'yolren.chat.bullets'
+let formatting = localStorage.getItem(FORMAT_KEY) !== 'off'
+const formatListeners = new Set<() => void>()
+export const useBullets = () =>
+  useSyncExternalStore(
+    (listener) => {
+      formatListeners.add(listener)
+      return () => void formatListeners.delete(listener)
+    },
+    () => formatting,
+  )
+export function setBullets(on: boolean) {
+  formatting = on
+  localStorage.setItem(FORMAT_KEY, on ? 'on' : 'off')
+  for (const listener of formatListeners) listener()
+}
+addEventListener('storage', (e) => {
+  if (e.key !== FORMAT_KEY) return
+  formatting = e.newValue !== 'off'
+  for (const listener of formatListeners) listener()
+})
+
 const notified = new Set<(chat: string) => void>()
 export function onNotified(listener: (chat: string) => void) {
   notified.add(listener)
