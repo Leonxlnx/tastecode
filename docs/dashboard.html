@@ -295,8 +295,8 @@
         <span class="meta"
           >2026-12-09 dev with PR #2754 (integrate/night-fixes 49a5fa469; merge SHA to follow), on
           dev 3317d2ad6, the luneri-ui landing (PR #2712, base 26f261e61) · second batch: PR #2768
-          (integrate/night-fixes-2 7d3713bda), last test build integrate/night-fixes-5 69c0f0faa ·
-          nightly 8a60342f · main dd8f4264</span
+          (integrate/night-fixes-2 7d3713bda), last test build PR #2772 (integrate/night-fixes-5
+          69c0f0faa) · nightly 8a60342f · main dd8f4264</span
         >
       </div>
     </div>
@@ -370,11 +370,11 @@
           48276796395 green on Windows and macOS; a packaged Windows <code>--dir</code> build passed
           75 of 78 flow checks and 78 of 78 on the rerun (the three misses, a timing warning and a
           git process of the Codex CLI still alive after quit, did not repeat); 651 desktop tests
-          passed. Three fixes follow on test-build branches without a pull request of their own:
-          <code>integrate/night-fixes-3</code> adds #2769, <code>-4</code> adds #2770 and
-          <code>integrate/night-fixes-5</code> (69c0f0faa) adds #2771, the last packaged build: 78
-          of 78 flow checks, 651 desktop tests passed, hosted CI run 48316855239 green on Windows
-          and macOS. QA on packaged builds, copies of Leon's data: on 7d3713bda the recovery
+          passed. Three fixes follow on test-build branches, and draft PR #2772 carries the last of
+          those branches: <code>integrate/night-fixes-3</code> adds #2769, <code>-4</code> adds
+          #2770 and <code>integrate/night-fixes-5</code> (69c0f0faa) adds #2771, the last packaged
+          build: 78 of 78 flow checks, 651 desktop tests passed, hosted CI run 48316855239 green on
+          Windows and macOS. QA on packaged builds, copies of Leon's data: on 7d3713bda the recovery
           screen's Reload reloads the window and a foreign page stays blocked (#2766); the window
           opens at the zoom it had and steps from there (#2767; a reset to 100 % is not kept, the
           next start opens at 110 %); the window no longer grows a few pixels per launch (#2765);
@@ -386,10 +386,12 @@
           out"); a turn cut off by quitting 12.6 s after sending reopens as "Stopped after 14s"
           (#2761); a signed-in Grok chat sends 1 s after typing on a warm start (#2744). On
           e4bf76a0d (<code>integrate/night-fixes-4</code>): the Go to file hint no longer covers the
-          open field (#2770). Not verified: #2771, which keeps Grok's signed-in model list when a
-          refresh reads it signed out (CI and its tests green, the packaged retest still running); a
-          Claude Code or Codex turn; packaged macOS or Linux builds. #2744 should not merge without
-          #2769.
+          open field (#2770). On 69c0f0faa (<code>integrate/night-fixes-5</code>): the Grok chat
+          that could not send did not show the fault again in three signed-in, signed-out, signed-in
+          launch sequences. Not verified: the path #2771 changes, keeping Grok's signed-in model
+          list when a refresh reads it signed out (CI and its tests green; in the packaged app the
+          server never re-read Grok's list while signed out, so that path was not seen); a Claude
+          Code or Codex turn; packaged macOS or Linux builds. #2744 should not merge without #2769.
         </p>
         <div class="lanes">
           <div class="lane l-done">
@@ -688,8 +690,8 @@
                 <span
                   >Grok keeps its signed-in model list when a refresh reads it signed out
                   <span class="d"
-                    >#2771, on integrate/night-fixes-5; CI and tests green, not yet seen in the
-                    packaged app</span
+                    >#2771, in draft #2772; CI and tests green; in the packaged app the fault did
+                    not come back, the changed path was not seen</span
                   >
                 </span>
               </li>
