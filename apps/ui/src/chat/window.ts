@@ -259,7 +259,8 @@ export function useTurnWindow({
 
   const update = useRef(() => {})
   // The turn kept in place after turns came back, where it is on the screen, and until when.
-  const settle = useRef<{ key: string; offset: number; until: number } | null>(null)
+  // (`top`: the scroll place it was seen at; scrolled since, it's not put back.)
+  const settle = useRef<{ key: string; offset: number; top: number; until: number } | null>(null)
   const watch = useRef<{ observer: ResizeObserver; col: Element | null } | null>(null)
   // Until when turns just drawn stay, and the timer that looks again then.
   const quiet = useRef({ until: 0, timer: 0, fonts: false })
@@ -277,7 +278,10 @@ export function useTurnWindow({
       if (kept && performance.now() < kept.until) {
         // Scrolled meanwhile: the place to keep is where it is now.
         const at = turnTop(col, kept.key, box.getBoundingClientRect().top - box.scrollTop)
-        if (at !== null) kept.offset = at - box.scrollTop
+        if (at !== null) {
+          kept.offset = at - box.scrollTop
+          kept.top = box.scrollTop
+        }
       }
       if (watch.current && watch.current.col !== col) {
         watch.current.observer.observe(col)
@@ -408,6 +412,7 @@ export function useTurnWindow({
       settle.current = {
         key: anchor.key,
         offset: moved - box.scrollTop,
+        top: box.scrollTop,
         until: performance.now() + SETTLE_MS,
       }
     }
@@ -425,8 +430,16 @@ export function useTurnWindow({
       if (box.scrollHeight - box.clientHeight - box.scrollTop < FOLLOWING) return
       const at = turnTop(col, kept.key, box.getBoundingClientRect().top - box.scrollTop)
       if (at === null) return
+      if (box.scrollTop !== kept.top) {
+        // Scrolled since (you, or the follower gliding to the end): that place is kept.
+        kept.offset = at - box.scrollTop
+        kept.top = box.scrollTop
+        return
+      }
       const shift = at - box.scrollTop - kept.offset
-      if (Math.abs(shift) >= 0.5) box.scrollTop += shift
+      if (Math.abs(shift) < 0.5) return
+      box.scrollTop += shift
+      kept.top = box.scrollTop
     })
     watch.current = { observer, col: null }
     return () => {
