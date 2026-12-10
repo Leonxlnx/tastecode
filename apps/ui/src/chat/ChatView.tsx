@@ -63,6 +63,7 @@ import {
 import '../styles/chat.css'
 import { ContinueRow } from './ErrorActions'
 import { rowsOf, type Row } from './rows'
+import { useTurnWindow } from './window'
 import { phaseOf, useThinkingWord } from './words'
 import { REVEAL } from '../system'
 
@@ -178,6 +179,8 @@ function Tasks({ tasks }: { tasks: ChatTask[] }) {
     </section>
   )
 }
+
+const rowKey = (row: Row) => (row.kind === 'steps' ? row.id : row.item.id)
 
 /**
  * One row of the column, drawn again only when what it shows changed: while an answer
@@ -300,7 +303,7 @@ export function ChatView({
   const data = useChat(id)
   const info = data.info
   const working = summary?.state === 'running' || summary?.state === 'waiting'
-  const { rows, patches, said } = rowsOf(
+  const { rows, patches, said, starts } = rowsOf(
     data.items.filter((item) => !(item.kind === 'user' && item.queued)),
   )
   const queued = data.items.filter((item) => item.kind === 'user' && item.queued)
@@ -364,6 +367,13 @@ export function ChatView({
       }),
   }
 
+  const [finding, setFinding] = useState(false)
+  const findAsk = useFindAsk(id)
+  const [askSeen, setAskSeen] = useState(0)
+  if (findAsk && findAsk.run !== askSeen) {
+    setAskSeen(findAsk.run)
+    setFinding(true)
+  }
   const scroller = useRef<HTMLDivElement>(null)
   const column = useRef<HTMLDivElement>(null)
   const [away, setAway] = useState(false)
@@ -382,6 +392,11 @@ export function ChatView({
   useLayoutEffect(() => {
     if (lastUser) follower.current?.toEnd(true)
   }, [lastUser])
+  // A long chat's turns are drawn near where you are only (window.ts); after the follower,
+  // so a chat opening is already at its end when the window looks where you are.
+  const keyOf = (turn: number) => rowKey(rows[starts[turn]!]!)
+  const span = useTurnWindow({ count: starts.length, keyOf, finding, scroller, column })
+  const atTop = span.from === 0
   // A long chat comes with its newest turns only (TasteCode's chats can be very long, and
   // every item here is drawn): the earlier ones are asked for as you near its top. They go in
   // above, so what you were reading is put back where it was.
@@ -389,7 +404,7 @@ export function ChatView({
   const count = data.items.length
   useEffect(() => {
     const box = scroller.current
-    if (!box || !more) return
+    if (!box || !more || !atTop) return
     const near = () => {
       if (box.scrollTop < OLDER_NEAR) olderChat(id)
     }
@@ -397,7 +412,7 @@ export function ChatView({
     // A chat too short to scroll has no top to near: more comes at once.
     near()
     return () => box.removeEventListener('scroll', near)
-  }, [id, more, count])
+  }, [id, more, count, atTop])
   const first = data.items[0]?.id
   const top = useRef({ chat: id, first, height: 0 })
   useLayoutEffect(() => {
@@ -408,13 +423,6 @@ export function ChatView({
       box.scrollTop += box.scrollHeight - was.height
     top.current = { chat: id, first, height: box.scrollHeight }
   })
-  const [finding, setFinding] = useState(false)
-  const findAsk = useFindAsk(id)
-  const [askSeen, setAskSeen] = useState(0)
-  if (findAsk && findAsk.run !== askSeen) {
-    setAskSeen(findAsk.run)
-    setFinding(true)
-  }
   useEffect(() => {
     if (findAsk) doneFind(findAsk.run)
   }, [findAsk])
@@ -493,6 +501,52 @@ export function ChatView({
     (row) => row.kind === 'steps' || row.item.kind === 'text' || row.item.kind === 'turn',
   )
   const flow = chatflow({ chat: id, working, queue, points })
+
+  const drawRow = (row: Row) => {
+    const item = row.kind === 'item' ? row.item : undefined
+    const drawn = (
+      <ChatRow
+        key={rowKey(row)}
+        row={row}
+        id={id}
+        working={working}
+        info={info}
+        queue={queue}
+        points={points}
+        say={say}
+        fork={fork}
+        onChanges={onChanges}
+        live={row.kind === 'steps' && working && row === lastWork}
+        // Where the agent can go back to before it: sent again in other words (not
+        // while it works), or forked from.
+        back={item?.kind === 'user' && !item.queued && rewindable(data.items, placeOf(item))}
+        last={item?.kind === 'turn' && item.id === lastTurn}
+        forkable={item?.kind === 'turn' && forkable(item)}
+        patches={item?.kind === 'turn' ? patches.get(item.id) : undefined}
+        said={item?.kind === 'turn' ? said.get(item.id) : undefined}
+        early={item?.kind === 'wrap' && data.items.indexOf(item) < lastUserAt}
+      />
+    )
+    // Restore's card goes under a message of yours or a turn's line.
+    return item?.kind === 'user' || item?.kind === 'turn' ? [drawn, flow.card(item.id)] : drawn
+  }
+  // The drawn turns (window.ts), each in a box of its own that lays out as if it weren't there.
+  const drawTurn = (turn: number) => {
+    const key = keyOf(turn)
+    const at = starts[turn]!
+    return (
+      <div key={key} data-turn={key} style={{ display: 'contents' }}>
+        {rows.slice(at, starts[turn + 1] ?? rows.length).map(drawRow)}
+      </div>
+    )
+  }
+  const drawnTurns = []
+  for (let turn = span.from; turn < Math.min(span.to, starts.length); turn++)
+    drawnTurns.push(drawTurn(turn))
+  if (span.between !== null)
+    drawnTurns.push(<div key="between" data-space="" style={{ height: span.between }} />)
+  for (let turn = Math.max(span.to, span.tail); turn < starts.length; turn++)
+    drawnTurns.push(drawTurn(turn))
 
   return (
     <div
@@ -575,38 +629,8 @@ export function ChatView({
         <div className="yl-edge" aria-hidden />
         <div className="yl-thread__col" ref={column}>
           <Folds value={folds}>
-            {rows.map((row) => {
-              const item = row.kind === 'item' ? row.item : undefined
-              const drawn = (
-                <ChatRow
-                  key={row.kind === 'steps' ? row.id : row.item.id}
-                  row={row}
-                  id={id}
-                  working={working}
-                  info={info}
-                  queue={queue}
-                  points={points}
-                  say={say}
-                  fork={fork}
-                  onChanges={onChanges}
-                  live={row.kind === 'steps' && working && row === lastWork}
-                  // Where the agent can go back to before it: sent again in other words (not
-                  // while it works), or forked from.
-                  back={
-                    item?.kind === 'user' && !item.queued && rewindable(data.items, placeOf(item))
-                  }
-                  last={item?.kind === 'turn' && item.id === lastTurn}
-                  forkable={item?.kind === 'turn' && forkable(item)}
-                  patches={item?.kind === 'turn' ? patches.get(item.id) : undefined}
-                  said={item?.kind === 'turn' ? said.get(item.id) : undefined}
-                  early={item?.kind === 'wrap' && data.items.indexOf(item) < lastUserAt}
-                />
-              )
-              // Restore's card goes under a message of yours or a turn's line.
-              return item?.kind === 'user' || item?.kind === 'turn'
-                ? [drawn, flow.card(item.id)]
-                : drawn
-            })}
+            {span.above !== null && <div data-space="" style={{ height: span.above }} />}
+            {drawnTurns}
             <Restored chat={id} working={working} lastUser={lastUser} />
           </Folds>
         </div>
