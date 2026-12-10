@@ -25,7 +25,11 @@ describe('history of a failed reply saved by OpenCode 1.x', () => {
         id TEXT PRIMARY KEY, message_id TEXT NOT NULL, session_id TEXT NOT NULL, data TEXT NOT NULL);
     `)
     const cwd = path.resolve(root)
-    db.prepare('INSERT INTO session VALUES (?, NULL, ?, ?, 1000, 2000, NULL)').run('ses_a', cwd, 'Fix it')
+    db.prepare('INSERT INTO session VALUES (?, NULL, ?, ?, 1000, 2000, NULL)').run(
+      'ses_a',
+      cwd,
+      'Fix it',
+    )
     const message = db.prepare('INSERT INTO message VALUES (?, ?, ?, ?)')
     message.run('m1', 'ses_a', 1000, '{"role":"user"}')
     // Shape captured in fixtures/opencode-1.18.31-v1-turns.json (message.updated info.error).
@@ -53,7 +57,9 @@ describe('history of a failed reply saved by OpenCode 1.x', () => {
     const [session] = await source.list()
     const events = await source.read(session!)
     const items = events.flatMap((e) => (e.type === 'item.completed' ? [e.item] : []))
-    expect(items.some((i) => i.type === 'error' && i.text === 'stub refused the request')).toBe(true)
+    expect(items.some((i) => i.type === 'error' && i.text === 'stub refused the request')).toBe(
+      true,
+    )
     expect(events.at(-1)).toMatchObject({ type: 'turn.completed', status: 'failed' })
   })
 })
