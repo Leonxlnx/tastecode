@@ -1,6 +1,6 @@
 import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { insideWorkspace, pathsOfToolCall, touchesOnlyWorkspace } from './workspace-paths.js'
 
@@ -118,6 +118,27 @@ describe('insideWorkspace', () => {
       }
       expect(insideWorkspace(name, workspace), name).toBe(false)
     }
+  })
+
+  // macOS and Linux resolve `docs` before `..`, so `docs/../config` with docs -> .git/hooks
+  // writes .git/config, while the lexical path is the project's own `config`.
+  it('refuses any path with a `..` segment, also one that ends inside the project', () => {
+    const outside = join(root, 'outside', 'sub')
+    mkdirSync(join(workspace, '.git', 'hooks'), { recursive: true })
+    mkdirSync(outside, { recursive: true })
+    // A junction needs no rights on Windows; elsewhere it is a directory link.
+    symlinkSync(join(workspace, '.git', 'hooks'), join(workspace, 'docs'), 'junction')
+    symlinkSync(outside, join(workspace, 'shared'), 'junction')
+    for (const file of [
+      'docs/../config',
+      'docs\\..\\config',
+      `${workspace}${sep}docs${sep}..${sep}config`,
+      'shared/../x.txt',
+      'src/../a.txt',
+      '..',
+    ])
+      expect(insideWorkspace(file, workspace), file).toBe(false)
+    expect(insideWorkspace('src/a..b.ts', workspace)).toBe(true)
   })
 
   it('accepts a project reached through a link', () => {
