@@ -8465,6 +8465,12 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
       expect(existsSync(checkouts[0]!)).toBe(false)
       expect(existsSync(checkouts[1]!) && existsSync(checkouts[2]!)).toBe(true)
       expect(removed.runs.map((run) => run.checkoutRemoved)).toEqual([true, false, false])
+      // The same discard as any chat's checkout: run 1's chat is closed, the others stay open.
+      expect(group.runs.map((run) => store.thread(run.threadId!)?.closedAt !== undefined)).toEqual([
+        true,
+        false,
+        false,
+      ])
       expect(
         execFileSync('git', ['branch', '--list', group.runs[0]!.branch!], {
           cwd: repo,

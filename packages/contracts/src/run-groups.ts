@@ -76,7 +76,10 @@ export const RunGroupRunSchema = RunSetup.extend({
     .optional(),
   /** Its private checkout's folder, while it exists. */
   checkout: z.string().min(1).optional(),
-  /** True once its checkout was removed on request; the branch and the chat stay. */
+  /**
+   * True once its checkout was removed on request. The branch stays; the chat is
+   * closed, as when any chat's checkout is discarded (its transcript is kept).
+   */
   checkoutRemoved: z.boolean(),
   /** Absent when git could not be read or the run never started. */
   result: RunGroupRunResultSchema.optional(),
