@@ -20,6 +20,7 @@ import {
   type WaitForAgentsArgs,
 } from './agent-tools-mcp.js'
 import { PRODUCT_NAME } from '@harness/contracts'
+import { inEveryProductName, startingText } from './earlier-product-names.js'
 import { sliceCodeUnits } from './slice-code-units.js'
 import type { AgentAccountRoom } from './subagent-account.js'
 import { SUBAGENT_LIMITS } from './subagent-limits.js'
@@ -34,13 +35,16 @@ import {
 
 export { shorten }
 
-const UNREAD_RESULTS_NOTICE =
-  'TasteCode: sub-agents you started earlier finished without you reading their results.'
+const unreadResultsNotice = (name: string) =>
+  `${name}: sub-agents you started earlier finished without you reading their results.`
+const UNREAD_RESULTS_NOTICE = unreadResultsNotice(PRODUCT_NAME)
+/** UNREAD_RESULTS_NOTICE as every product name wrote it: stored prompts hold each. */
+const UNREAD_RESULTS_NOTICES = inEveryProductName(unreadResultsNotice)
 const UNREAD_RESULTS_END = '</subagent>\n\nThe user’s message follows.\n\n'
 
 /** A prompt without the unread sub-agent results `unreadResults` put in front of it. */
 export function withoutUnreadSubagentResults(text: string): string {
-  if (!text.startsWith(UNREAD_RESULTS_NOTICE)) return text
+  if (startingText(text, UNREAD_RESULTS_NOTICES) === undefined) return text
   const end = text.indexOf(UNREAD_RESULTS_END)
   return end === -1 ? text : text.slice(end + UNREAD_RESULTS_END.length)
 }

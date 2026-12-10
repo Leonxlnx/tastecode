@@ -110,10 +110,15 @@ const copy = <T extends object>(value: T): T => ({ ...value })
 
 /**
  * What the server says, as it starts again, of a turn its last run left open (its
- * `RESTART_INTERRUPTION_MESSAGE`, right after it ends that turn as stopped). Nothing else
+ * `RESTART_INTERRUPTION_MESSAGE`, right after it ends that turn as stopped), in the wording of
+ * the current product name and of the earlier one a stored chat may still hold. Nothing else
  * marks such a turn; should the words change, the turn just reads as stopped again.
  */
-const RESTART_NOTICE = `Turn interrupted: ${PRODUCT_NAME} restarted. Send a new message to continue.`
+const RESTART_NOTICES = new Set(
+  [PRODUCT_NAME, 'TasteCode'].map(
+    (name) => `Turn interrupted: ${name} restarted. Send a new message to continue.`,
+  ),
+)
 
 export class ChatMirror {
   /** The chat's rows, in order. Private to the mirror: take `history()` for a copy. */
@@ -276,7 +281,7 @@ export class ChatMirror {
         this.heard(event.item, true)
         break
       case 'thread.error':
-        if (ended && event.message === RESTART_NOTICE) this.cutOff(ended)
+        if (ended && RESTART_NOTICES.has(event.message)) this.cutOff(ended)
         else this.failed(event.message)
         break
       case 'plan.updated':
