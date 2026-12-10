@@ -4,6 +4,7 @@ import { methods, McpCapabilitiesSchema } from '@harness/contracts'
 import { describe, expect, it } from 'vitest'
 import { CLAUDE_MCP_CAPABILITIES } from './capabilities.js'
 import { mapClaudeCommands, mapClaudeMcpServer, mapClaudeMcpServers } from './inventory.js'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 
 /** Sanitized from a no-prompt capture of claude 2.1.296; see the fixture's note. */
 const capture = JSON.parse(
@@ -144,7 +145,7 @@ describe('Claude Code MCP servers', () => {
     ).toEqual([
       ['plugin:acme-docs:acme-docs', 'acme-docs', 'Plugin acme-docs', { state: 'starting' }],
       ['issue-tracker', undefined, 'Claude Code user settings', { state: 'stopped' }],
-      ['project-notes', undefined, 'Added by TasteCode', { state: 'ready' }],
+      ['project-notes', undefined, `Added by ${PRODUCT_NAME}`, { state: 'ready' }],
       ['claude.ai Claude Docs', 'Claude Docs', 'claude.ai connector', { state: 'starting' }],
       ['claude.ai Gmail', 'Gmail', 'claude.ai connector', { state: 'stopped' }],
     ])
