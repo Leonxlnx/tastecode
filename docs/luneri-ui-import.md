@@ -422,6 +422,21 @@ empty space as tall as those turns were when last drawn (`chat/window.ts`, ours,
   `rowsAfter`. Why: a turn's rows are no longer all siblings in the column.
 - `chat/rows.ts` (ours): `rowsOf` also says where each turn's rows start (`starts`).
 
+### `apps/ui/src`: line comments in Changes (2026-12-10)
+
+Comments on a diff's lines, gathered as the chat's pending review and sent to it as one message
+(`features/review/`, ours; styles in `styles/features/review.css`, ours).
+
+- `panel/Changes.tsx`: `Diff` takes the file's name and calls `useLineComments(file)`; each line
+  is drawn in a `Fragment` with what goes under it, its number is our button when the line takes
+  a comment (else his `span`, unchanged), and a picked line gets `data-picked`; comments whose
+  lines are no longer drawn go after the last line. `ChangesPane` draws `ReviewBar` between the
+  list and `CommitBox`; its count opens the files the comments are on. Why: the user asked for
+  line comments in the diff, as other apps have them. Without a chat on the card nothing
+  changes.
+- `styles/features/review.css` (ours) styles `.yl-diff__line[data-picked]` (a shade over the
+  line) and `.f-review-n` beside his `.yl-diff__n`; his rules are not changed.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
