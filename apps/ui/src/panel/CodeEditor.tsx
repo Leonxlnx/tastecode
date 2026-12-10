@@ -51,7 +51,7 @@ import { baseName, relativeTo } from '../paths'
 import { Tip } from '../Tip'
 
 const MAC = /Mac|iP/.test(navigator.platform)
-const GOTO_KEYS = MAC ? '⌃G' : 'Ctrl+G'
+const GOTO_KEYS = MAC ? '⌃G' : 'Ctrl G'
 const GOTO_CLOSE_MS = 100
 const FLASH_MS = 1100
 
