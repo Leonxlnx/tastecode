@@ -2488,9 +2488,11 @@ export const methods = {
     result: z.object({ groups: z.array(RunGroupSchema) }),
   },
   /**
-   * Remove one run's private checkout. Its branch and chat stay, and so do the
-   * other runs. Fails when the checkout holds uncommitted work unless `force`,
-   * which is the person saying to throw that work away.
+   * Remove one run's private checkout, the way any chat's checkout is discarded:
+   * its chat is closed (the transcript is kept), its branch stays, and so do the
+   * other runs. Fails while the run is working, and when the checkout holds
+   * uncommitted work unless `force`, which is the person saying to throw that
+   * work away.
    */
   'runGroups.removeCheckout': {
     params: z.object({
