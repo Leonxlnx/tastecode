@@ -31,6 +31,11 @@ const STEP = 10
 /** Prepended turns drawn at once when the column starts at the chat's first turn (a page of
     earlier turns from the server comes in whole, as before). */
 const PAGE = 50
+/** After turns came back, how long the turn at the top of the screen is kept in place while
+    what came back settles (a picture in it loads, a code block is painted). */
+const SETTLE_MS = 2000
+/** Nearer the end than this, the column follows the end (follow.ts) and nothing is kept. */
+const FOLLOWING = 48
 
 export type Span = {
   /** The first drawn turn. */
@@ -223,6 +228,9 @@ export function useTurnWindow({
   })
 
   const update = useRef(() => {})
+  // The turn kept in place after turns came back, where it is on the screen, and until when.
+  const settle = useRef<{ key: string; offset: number; until: number } | null>(null)
+  const watch = useRef<{ observer: ResizeObserver; col: Element | null } | null>(null)
   useLayoutEffect(() => {
     update.current = () => {
       const { count: n, keyOf: key, finding: busy, win: was, span: now } = live.current
@@ -232,6 +240,16 @@ export function useTurnWindow({
       if (n <= FIRST_TURNS) {
         if (was.all) flushSync(() => setWin({ ...was, all: false }))
         return
+      }
+      const kept = settle.current
+      if (kept && performance.now() < kept.until) {
+        // Scrolled meanwhile: the place to keep is where it is now.
+        const at = turnTop(col, kept.key, box.getBoundingClientRect().top - box.scrollTop)
+        if (at !== null) kept.offset = at - box.scrollTop
+      }
+      if (watch.current && watch.current.col !== col) {
+        watch.current.observer.observe(col)
+        watch.current.col = col
       }
       if (!was.all && calm(col, box, now, n, key)) return
       const m = measure(col, box, sizes)
@@ -327,9 +345,37 @@ export function useTurnWindow({
       )
       if (!anchor) return
       const moved = turnTop(col, anchor.key, box.getBoundingClientRect().top - box.scrollTop)
-      if (moved !== null && Math.abs(moved - anchor.top) >= 0.5) box.scrollTop += moved - anchor.top
+      if (moved === null) return
+      if (Math.abs(moved - anchor.top) >= 0.5) box.scrollTop += moved - anchor.top
+      settle.current = {
+        key: anchor.key,
+        offset: moved - box.scrollTop,
+        until: performance.now() + SETTLE_MS,
+      }
     }
   })
+
+  // What came back into the page may still change its height (a picture loads when seen):
+  // for a while, the turn at the top of the screen is kept where it was.
+  useEffect(() => {
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      const kept = settle.current
+      const box = scroller.current
+      const col = column.current
+      if (!kept || !box || !col || performance.now() > kept.until) return
+      if (box.scrollHeight - box.clientHeight - box.scrollTop < FOLLOWING) return
+      const at = turnTop(col, kept.key, box.getBoundingClientRect().top - box.scrollTop)
+      if (at === null) return
+      const shift = at - box.scrollTop - kept.offset
+      if (Math.abs(shift) >= 0.5) box.scrollTop += shift
+    })
+    watch.current = { observer, col: null }
+    return () => {
+      observer.disconnect()
+      watch.current = null
+    }
+  }, [scroller, column])
 
   useEffect(() => {
     // Caught on the way down: the scroller may come later than this view (no chat yet).

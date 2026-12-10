@@ -4,6 +4,9 @@ import { createRoot, type Root } from 'react-dom/client'
 import type { ChatItem, HostMessage } from '@yolren/contracts'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+// Each case scrolls a long chat many times over.
+vi.setConfig({ testTimeout: 20_000 })
+
 // React's act() outside a test renderer.
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -43,6 +46,22 @@ vi.mock('./items', async (original) => {
   }
 })
 
+/** ResizeObservers made by the column (and the follower): called by the test. */
+const resized = vi.hoisted(() => new Set<() => void>())
+vi.stubGlobal(
+  'ResizeObserver',
+  class {
+    constructor(private readonly then: () => void) {
+      resized.add(then)
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {
+      resized.delete(this.then)
+    }
+  },
+)
+
 const { ChatView } = await import('./ChatView')
 
 /* ---------- A browser's layout, as far as the column needs one ---------- */
@@ -58,6 +77,8 @@ const box = () => document.querySelector<HTMLElement>('.yl-thread__scroll')!
 
 function heightOf(el: HTMLElement) {
   if (el.dataset.space !== undefined) return parseFloat(el.style.height) || 0
+  // A picture in it loaded after it came back.
+  if (el.dataset.grown) return 40 + Number(el.dataset.grown)
   const words = el.tagName === 'P' ? el : el.querySelector('p')
   if (words) return 80 + ((words.textContent ?? '').length % 5) * 37
   return 40
@@ -371,6 +392,26 @@ describe('a long chat in the column', () => {
     await wait()
     expect(drawn()).toContain('u100')
     expect(drawn()).toContain('u101')
+  })
+})
+
+describe('what came back into the page', () => {
+  it('may still grow: the turn at the top of the screen stays where it was', async () => {
+    await open(turns(1, 100))
+    for (let step = 0; step < 30 && drawn()[0] !== 'u1'; step++) await scrollTo(0)
+    await scrollTo(total)
+    await scrollTo(Math.round(total / 2))
+    const seen = atTop()
+    // A row above the screen that came back grows (a picture in it loaded).
+    const rows = [
+      ...document.querySelectorAll<HTMLElement>('.yl-thread__col [data-turn] > [data-row]'),
+    ]
+    const above = rows.find((row) => placed.get(row)!.top + 40 < scrollTopNow())!
+    expect(above).toBeTruthy()
+    above.dataset.grown = '300'
+    expect(atTop()).not.toEqual(seen)
+    await act(() => resized.forEach((then) => then()))
+    expect(atTop()).toEqual(seen)
   })
 })
 
