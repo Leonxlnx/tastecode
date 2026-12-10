@@ -24,6 +24,7 @@ import type {
   HostMessage,
 } from '@yolren/contracts'
 import type { Subagent } from '../core/dev'
+import { DEFAULT_ACCOUNT, type Roster } from '../core/roster'
 import { sourceId } from '../core/sources'
 import type { Connection, Emit, Kept, ProjectsStore, RosterStore } from '../core/types'
 import { HelperRows, helperList, helperOf, savedEvents } from '../chat/helpers'
@@ -117,18 +118,34 @@ export function createHelpersService(deps: {
 
   /* ---------- The list ---------- */
 
-  /** Where a helper TasteCode started runs, named as the roster names it, with its model. */
-  function onOf(agent: Subagent): string | undefined {
+  /** Where a helper TasteCode started runs, named as the roster names it, with its model,
+      and the account it runs as when that isn't its chat's own (on the chat's agent). */
+  function onOf(agent: Subagent, watch: Watch): string | undefined {
     if (!agent.provider) return undefined
     const ref = { provider: agent.provider, agent: agent.agent }
     const name = roster.source(sourceId(ref))?.name ?? agent.agent ?? agent.provider
-    return [name, agent.model].filter(Boolean).join(' · ')
+    return [name, agent.model, accountOf(agent, watch)].filter(Boolean).join(' · ')
   }
 
-  function listed(item: string, run: Run): ChatHelper {
+  /** The name of the account a helper runs as (its address, else its name here), only when
+      it runs on its chat's own provider as another account than the chat. */
+  function accountOf(agent: Subagent, watch: Watch): string | undefined {
+    const chat = watch.thread ? projects.session(watch.thread)?.session : undefined
+    if (!chat || agent.agent !== undefined || chat.agent !== undefined) return undefined
+    if (agent.provider !== chat.provider) return undefined
+    const own = chat.accountId ?? DEFAULT_ACCOUNT
+    const runs = agent.accountId ?? DEFAULT_ACCOUNT
+    if (runs === own) return undefined
+    const account = ((roster as Partial<Roster>).accounts?.(agent.provider) ?? []).find(
+      (one) => one.id === runs,
+    )
+    return account ? (account.email ?? account.label) : undefined
+  }
+
+  function listed(item: string, run: Run, watch: Watch): ChatHelper {
     const { subagent } = run
     const report = clip(subagent.summary).output
-    const on = onOf(subagent)
+    const on = onOf(subagent, watch)
     return {
       ...helperOf({ id: item, createdAt: run.at }, subagent),
       ...(report ? { report } : {}),
@@ -152,7 +169,7 @@ export function createHelpersService(deps: {
     const saved = keepsTalks(watch)
     const helpers = helperList(
       rowsOf.get(watch.ui)?.values() ?? [],
-      [...watch.runs].map(([item, run]) => listed(item, run)),
+      [...watch.runs].map(([item, run]) => listed(item, run, watch)),
       (helper) => {
         if (helper.transcript) return helper
         // One TasteCode started has its chat once it starts; an agent's own may be saved.

@@ -31,6 +31,7 @@ import {
   type WebContents,
 } from 'electron'
 import type { PreviewCaptureRequest } from '@harness/contracts'
+import { PRODUCT_NAME, PRODUCT_OS_NAME } from '@harness/contracts/product'
 import { applyDesktopPath, desktopPath } from '@harness/proc/desktop-path'
 import { killTree } from '@harness/proc/kill'
 import {
@@ -167,7 +168,7 @@ if (process.platform !== 'darwin') {
 const here = path.dirname(fileURLToPath(import.meta.url))
 const require = createRequire(import.meta.url)
 const productIconPath = path.join(here, '../assets/tastecode-app-icon.png')
-const nativeAppName = 'Taste Code'
+const nativeAppName = PRODUCT_OS_NAME
 // Performance runs must never read or rewrite the user's real window and
 // Chromium state. Keep the override opt-in so normal installs stay on the
 // long-standing TasteCode path.
@@ -623,7 +624,7 @@ function launchUtilityServer(
     // Background provider probes must start in app storage, not that directory.
     cwd: productDataPath,
     env: { ...serverEnv, PWD: productDataPath },
-    serviceName: 'Taste Code Core Server',
+    serviceName: `${PRODUCT_OS_NAME} Core Server`,
     stdio: 'pipe',
   })
   // What killTree needs to know about the server: its pid, whether it is gone.
@@ -964,7 +965,7 @@ function launchLuneriHost() {
   const child = utilityProcess.fork(path.join(here, 'host.cjs'), [], {
     cwd: productDataPath,
     env: { ...process.env, PWD: productDataPath },
-    serviceName: 'Taste Code Host',
+    serviceName: `${PRODUCT_OS_NAME} Host`,
     stdio: 'pipe',
   })
   const killable = {
@@ -1286,7 +1287,7 @@ ipcMain.handle('harness:installUpdate', (event) => {
   updateWindowDismissed = false
   showUpdateWindow({
     ...(current?.version ? { version: current.version } : {}),
-    status: 'Restarting TasteCode…',
+    status: `Restarting ${PRODUCT_NAME}…`,
     progress: 82,
   })
   const started = appUpdater?.install() ?? false

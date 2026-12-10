@@ -102,6 +102,31 @@ describe('sub-agent chats in the store', () => {
     }
   })
 
+  it('keeps the account a run was placed on across a restart, in its snapshot', () => {
+    const seeded = new Store(file)
+    seed(seeded)
+    const placed = run({
+      accountId: 'work',
+      snapshot: { id: 'a1', state: 'running', threadId: 'child', accountId: 'work' },
+    })
+    seeded.subagents.add(placed)
+    seeded.subagents.add(run({ itemId: 'subagent-2', shortId: 'a2', threadId: 'other' }))
+    seeded.close()
+
+    const reopened = new Store(file)
+    try {
+      expect(reopened.subagents.get('subagent-1')).toEqual(placed)
+      expect(reopened.subagents.get('subagent-2')).not.toHaveProperty('accountId')
+      const settled = reopened.subagents.interruptUnfinished(50)
+      expect(settled.find((entry) => entry.itemId === 'subagent-1')?.snapshot).toMatchObject({
+        state: 'interrupted',
+        accountId: 'work',
+      })
+    } finally {
+      reopened.close()
+    }
+  })
+
   it('records runs, newest first, and changes only the fields given', () => {
     const store = new Store(':memory:')
     seed(store)
@@ -272,5 +297,19 @@ describe('sub-agent settings', () => {
     expect(store.subagentSettings()).toEqual({ otherProviders: true })
     store.setSubagentOtherProviders(false)
     expect(store.subagentSettings()).toEqual({ otherProviders: false })
+  })
+
+  it('keeps the account choice apart from the provider answer', () => {
+    const store = new Store(':memory:')
+    expect(store.setSubagentAccounts('same')).toEqual({ accounts: 'same' })
+    expect(store.setSubagentOtherProviders(true)).toEqual({
+      otherProviders: true,
+      accounts: 'same',
+    })
+    expect(store.setSubagentAccounts('spread')).toEqual({
+      otherProviders: true,
+      accounts: 'spread',
+    })
+    expect(store.subagentSettings()).toEqual({ otherProviders: true, accounts: 'spread' })
   })
 })

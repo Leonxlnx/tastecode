@@ -15,6 +15,26 @@ version instead and finds it through the release feed. A release published as a 
 reaches every install like any other; only drafts stay hidden. Downgrades remain disabled. A missing matching installer or SHA-256 digest is an
 error; the app does not silently fall back to an older release.
 
+## The product's name
+
+`product.json` at the repository root holds the visible name: `name` is what text says
+("TasteCode"), `osName` what the operating system shows ("Taste Code": window titles, the tray,
+the installer and its shortcuts, the exe, the macOS app). The server, the desktop shell, the
+adapters, the design agent and the interface read it as `PRODUCT_NAME` / `PRODUCT_OS_NAME` from
+`@harness/contracts/product`. Files that cannot import it carry a mirror:
+`node tools/scripts/product-name.js --write` rewrites them, and `--check` (part of `pnpm test`)
+fails when one differs.
+
+The identity installed copies rely on does not follow the name: the app id
+`dev.tastecode.desktop` (also the Windows AppUserModelId and the macOS bundle id), the Windows
+installer GUID (pinned in `apps/desktop/package.json` to the value every earlier installer
+derived from that app id; another GUID installs a second copy), the data folders, the release
+repository and the `TasteCode-<version>-…` installer names that installed copies look up.
+`node tools/scripts/check-product-name.js` (also part of `pnpm test`) lists every place that
+still writes the earlier name and fails on one that `tools/scripts/product-name-allowlist.json`
+does not explain. After a rename it also fails on each `pending` entry until that text reads
+the new name.
+
 ## How installs find a release
 
 The app reads the public release feed, which lists the ten newest tags, and spends a GitHub

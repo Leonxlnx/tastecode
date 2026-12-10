@@ -1,4 +1,5 @@
 import process from 'node:process'
+import { PRODUCT_NAME } from '@harness/contracts'
 import { DEFAULT_PORT } from './server-config.js'
 
 type CliOptions = {
@@ -33,7 +34,7 @@ export async function runHeadlessCli(
     rendererOrigin: env['HARNESS_RENDERER_ORIGIN'] ?? 'file://',
   })
   installShutdownHandlers(server)
-  process.stdout.write('TasteCode is running without the desktop app.\n')
+  process.stdout.write(`${PRODUCT_NAME} is running without the desktop app.\n`)
 }
 
 export function parseCliOptions(args: string[], env: NodeJS.ProcessEnv = process.env): CliOptions {
@@ -87,7 +88,7 @@ function installShutdownHandlers(server: { close(): Promise<void> }): void {
 }
 
 function helpText(): string {
-  return `TasteCode headless CLI
+  return `${PRODUCT_NAME} headless CLI
 
 Usage:
   harness serve [--port <port>]

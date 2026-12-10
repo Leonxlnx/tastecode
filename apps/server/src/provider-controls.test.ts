@@ -1058,6 +1058,18 @@ describe('cached account reads', () => {
     expect(account).toHaveBeenCalledTimes(2)
   })
 
+  it('holds who the last read named, for a caller that must not start a read', async () => {
+    const account = vi.fn().mockResolvedValueOnce({ signedIn: false }).mockResolvedValue(signedIn)
+    const { registry } = setup({ services: { 'claude-code': { account } } })
+    const claude = registry.forProvider('claude-code')
+    expect(claude.heldAccount?.()).toBeUndefined()
+    await claude.account()
+    expect(claude.heldAccount?.()).toEqual({ signedIn: false })
+    await claude.account()
+    expect(claude.heldAccount?.()).toEqual(signedIn)
+    expect(account).toHaveBeenCalledTimes(2)
+  })
+
   it('reads a signed-out account again so a CLI sign-in shows at once', async () => {
     const account = vi.fn().mockResolvedValueOnce({ signedIn: false }).mockResolvedValue(signedIn)
     const { registry } = setup({ services: { 'claude-code': { account } } })

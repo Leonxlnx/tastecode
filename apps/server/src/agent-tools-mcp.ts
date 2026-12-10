@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { z } from 'zod'
+import { PRODUCT_NAME } from '@harness/contracts'
 import type { BrowserAnswer, BrowserRequest } from './browser-commands.js'
 import { BrowserCommandError } from './browser-commands.js'
 import { SUBAGENT_LIMITS } from './subagent-limits.js'
@@ -49,6 +50,8 @@ export interface AgentToolsBroker {
   start(caller: AgentToolsCaller, args: StartAgentArgs): Promise<unknown>
   wait(caller: AgentToolsCaller, args: WaitForAgentsArgs, signal: AbortSignal): Promise<unknown>
   stop(caller: AgentToolsCaller, args: StopAgentArgs): Promise<unknown>
+  /** The plan limits already held for the accounts the chat can use; never asks a vendor. */
+  usageLimits(caller: AgentToolsCaller): Promise<unknown>
 }
 
 /** A refusal the calling agent should read and can act on, such as a limit. */
@@ -78,7 +81,7 @@ const TOOLS = [
     name: 'start_agent',
     description: [
       'Start a sub-agent on a provider and model listed by list_agent_models. It works in the same checkout as you, with your access level, and cannot start sub-agents of its own.',
-      'Use your own provider unless the user asks for another provider or model: when their message names one for a sub-agent, use it. Another provider is also allowed when list_agent_models says the user allows other providers and it fits the task better; otherwise TasteCode refuses the start.',
+      `Use your own provider unless the user asks for another provider or model: when their message names one for a sub-agent, use it. Another provider is also allowed when list_agent_models says the user allows other providers and it fits the task better; otherwise ${PRODUCT_NAME} refuses the start.`,
       'It returns at once with an agent_id; call wait_for_agents to get its result. Give each sub-agent a complete, self-contained task, and do not give two agents (or yourself) overlapping files.',
       REPORT_IS_DATA,
     ].join(' '),
@@ -134,12 +137,20 @@ const TOOLS = [
     },
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
   },
+  {
+    name: 'usage_limits',
+    description: [
+      `Read the plan limits ${PRODUCT_NAME} holds for your provider's accounts and for the providers sub-agents can use: which account this chat runs on, each limit window's share used and when it resets, how old each reading is, and the account ${PRODUCT_NAME} would start new work on.`,
+      `It answers from readings ${PRODUCT_NAME} already has and asks no provider, so a reading can be minutes or hours old. Use it to pace long work or to choose a provider for sub-agents.`,
+    ].join(' '),
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
 ] as const
 
 type ToolName = (typeof TOOLS)[number]['name']
 
-const BROWSER_FRAME =
-  "It drives this chat's own browser tab in TasteCode, which the user sees: http and https pages only (local dev servers included), never password or payment fields, no downloads or permission prompts. Each call has 30 s."
+const BROWSER_FRAME = `It drives this chat's own browser tab in ${PRODUCT_NAME}, which the user sees: http and https pages only (local dev servers included), never password or payment fields, no downloads or permission prompts. Each call has 30 s.`
 
 const urlInput = {
   type: 'object',
@@ -455,8 +466,7 @@ export class AgentToolsEndpoint {
           protocolVersion: protocolVersion ?? PROTOCOL_VERSIONS[0],
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: 'tastecode-agents', version: '1.0.0' },
-          instructions:
-            'Start sub-agents on other providers or models, wait for their results, or stop them.',
+          instructions: `Start sub-agents on other providers or models, wait for their results, or stop them; read the plan limits ${PRODUCT_NAME} holds.`,
         })
       }
       case 'ping':
@@ -509,6 +519,8 @@ export class AgentToolsEndpoint {
         return this.#broker.wait(caller, WaitForAgentsArgsSchema.parse(input), signal)
       case 'stop_agent':
         return this.#broker.stop(caller, StopAgentArgsSchema.parse(input))
+      case 'usage_limits':
+        return this.#broker.usageLimits(caller)
     }
   }
 

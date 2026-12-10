@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { ProviderCommand, Skill } from '@harness/contracts'
+import { PRODUCT_NAME } from '@harness/contracts'
 import { creatifyNote, type CreatifySkill } from './creatify.js'
 import { parseSkillFrontmatter, skillName } from './skill-inventory.js'
 
@@ -134,7 +135,7 @@ function pluginCommand(
  */
 function catalogText(directory: string, lines: string[]): string {
   return [
-    `Skills included with TasteCode, one folder each in ${directory}. Read a skill's SKILL.md only when the task calls for it, never in a Design mode run:`,
+    `Skills included with ${PRODUCT_NAME}, one folder each in ${directory}. Read a skill's SKILL.md only when the task calls for it, never in a Design mode run:`,
     ...lines,
   ].join('\n')
 }
