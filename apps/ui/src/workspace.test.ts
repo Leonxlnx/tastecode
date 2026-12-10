@@ -2,7 +2,7 @@
 import type { Place } from '@yolren/contracts'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Workspace } from './workspace'
 
 const APP = 'E:\\work\\app'
@@ -10,6 +10,10 @@ const SITE = 'E:\\work\\site'
 const place = (path: string, name: string): Place => ({ path, name, pinned: false, created: 1 })
 
 let unmount = () => {}
+
+// The store pulls in places.ts and the icons: compiled once here, so the first test does not
+// spend its 5 s on that (on a busy machine it did, and the rest of the file failed after it).
+beforeAll(() => import('./places'), 60_000)
 
 /** The workspace store as an app window starts it, with these folders opened here before. */
 async function workspace(opened: string[] = [], { moved = true } = {}) {
