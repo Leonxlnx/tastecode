@@ -125,6 +125,35 @@ function measure(col: HTMLElement, box: HTMLElement, sizes: Map<string, number>)
   }
 }
 
+/**
+ * Whether the screen is well inside what's drawn, and not much more is drawn than it needs:
+ * then there's nothing to measure (a few reads, so scrolling and following a stream cost no
+ * more than that).
+ */
+function calm(
+  col: HTMLElement,
+  box: HTMLElement,
+  now: Span,
+  count: number,
+  keyOf: (turn: number) => string,
+) {
+  const top = box.scrollTop
+  const height = box.clientHeight
+  const over = Math.max(600, height * 1.5)
+  const base = box.getBoundingClientRect().top - top
+  const rect = col.getBoundingClientRect()
+  const above = col.querySelector(':scope > [data-space="above"]')
+  const between = col.querySelector(':scope > [data-space="between"]')
+  const start = (above ? above.getBoundingClientRect().bottom : rect.top) - base
+  const end = (between ? between.getBoundingClientRect().top : rect.bottom) - base
+  if (now.from > 0 && start > top - over / 2) return false
+  if (between && end < top + height + over / 2) return false
+  if (start < top - 3 * over) return false
+  if (between) return end <= top + height + 3 * over
+  const tail = turnTop(col, keyOf(Math.max(0, count - TAIL)), base)
+  return Math.min(end, tail ?? end) <= top + height + 3 * over
+}
+
 function turnTop(col: HTMLElement, key: string, base: number) {
   const wrap = col.querySelector(`:scope > [data-turn="${CSS.escape(key)}"]`)
   const first = wrap && firstBox(wrap)
@@ -204,6 +233,7 @@ export function useTurnWindow({
         if (was.all) flushSync(() => setWin({ ...was, all: false }))
         return
       }
+      if (!was.all && calm(col, box, now, n, key)) return
       const m = measure(col, box, sizes)
       const top = box.scrollTop
       const height = box.clientHeight

@@ -544,7 +544,7 @@ export function ChatView({
   for (let turn = span.from; turn < Math.min(span.to, starts.length); turn++)
     drawnTurns.push(drawTurn(turn))
   if (span.between !== null)
-    drawnTurns.push(<div key="between" data-space="" style={{ height: span.between }} />)
+    drawnTurns.push(<div key="between" data-space="between" style={{ height: span.between }} />)
   for (let turn = Math.max(span.to, span.tail); turn < starts.length; turn++)
     drawnTurns.push(drawTurn(turn))
 
@@ -629,7 +629,7 @@ export function ChatView({
         <div className="yl-edge" aria-hidden />
         <div className="yl-thread__col" ref={column}>
           <Folds value={folds}>
-            {span.above !== null && <div data-space="" style={{ height: span.above }} />}
+            {span.above !== null && <div data-space="above" style={{ height: span.above }} />}
             {drawnTurns}
             <Restored chat={id} working={working} lastUser={lastUser} />
           </Folds>
