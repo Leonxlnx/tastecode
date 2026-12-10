@@ -1,5 +1,6 @@
 import path from 'node:path'
 import {
+  app,
   BrowserWindow,
   dialog,
   ipcMain,
@@ -31,7 +32,8 @@ import {
  * app's data folder), the site permissions the user gave, its downloads and its extensions.
  * One per app data folder, so a separate data folder (HARNESS_DESKTOP_DATA_DIR) is a
  * separate profile. Main wires it in with `services` (for configureEmbeddedBrowser),
- * `start()` once the app is ready, `flush()` on quit and `handleIpc()` for the window's calls.
+ * `start()` once the app is ready (it also writes cookies out on quit) and `handleIpc()` for the
+ * window's calls.
  */
 export type BrowserProfile = {
   services: BrowserSessionServices
@@ -70,6 +72,9 @@ export function createBrowserProfile(options: {
     configureBrowserSession(made, services)
     return made
   }
+  const flush = async () => {
+    await configuredBrowserSession()?.cookies.flushStore()
+  }
   const extensions = new BrowserExtensions(
     path.join(options.dataDirectory, 'browser-extensions'),
     () => browserSession().extensions,
@@ -78,6 +83,11 @@ export function createBrowserProfile(options: {
   return {
     services,
     start() {
+      // Cookies reach the disk every 30 s; the first quit request writes the last ones out
+      // while the app still stops its server.
+      app.once('before-quit', () => {
+        void flush().catch(() => {})
+      })
       // The session is only made at start when there are extensions to load into it; otherwise
       // the first Browser page makes it, as before.
       void extensions
@@ -85,10 +95,7 @@ export function createBrowserProfile(options: {
         .then((any) => (any ? extensions.loadAll() : undefined))
         .catch((error: unknown) => console.warn('[browser] could not load extensions', error))
     },
-    async flush() {
-      // Cookies reach the disk every 30 s; a quit writes the last ones now.
-      await configuredBrowserSession()?.cookies.flushStore()
-    },
+    flush,
     handleIpc(requireOwnRenderer) {
       const own = (event: IpcMainInvokeEvent) => requireOwnRenderer(event.sender)
 
