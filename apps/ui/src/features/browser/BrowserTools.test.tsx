@@ -130,7 +130,7 @@ describe('find in page', () => {
       })
       el.dispatchEvent(found)
     })
-    expect(host.textContent).toContain('2 of 5')
+    expect(host.querySelector('.yl-find__count')!.textContent).toBe('2/5')
 
     act(() => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
     expect(el.findInPage).toHaveBeenLastCalledWith('total', { forward: true, findNext: false })
@@ -154,7 +154,7 @@ describe('find in page', () => {
     act(() => {
       el.dispatchEvent(Object.assign(new Event('found-in-page'), { result: { matches: 0 } }))
     })
-    expect(host.textContent).toContain('No matches')
+    expect(host.querySelector('.yl-find__count')!.textContent).toBe('None')
     act(() => type(field, ''))
     expect(el.stopFindInPage).toHaveBeenCalledWith('clearSelection')
   })

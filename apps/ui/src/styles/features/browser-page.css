@@ -1,6 +1,6 @@
 /* ---------- The Browser's tools (features/browser/BrowserTools.tsx) ----------
-   Built from what the Browser already has: the find bar is the agent bar's twin (the address
-   field's grey and squircle under the address, folding in with .yl-acc), the zoom level is
+   Built from what the app already has: find is the chat's find box (chat.css .yl-find) at the
+   end of a row under the address, folding in with .yl-acc; the zoom level is
    quiet text at the address's end, and the downloads sit at the Browser's foot on the panel's
    own background as Background tasks' rows do. No new colours: ink, the muted text tones and
    the hover grey. */
@@ -8,44 +8,10 @@
   flex: none;
 }
 
-.f-bpage-find__bar {
+.f-bpage-find__row {
   display: flex;
-  align-items: center;
-  gap: 2px;
-  height: 32px;
-  margin: 0 14px 8px;
-  padding: 0 2px 0 11px;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  background: var(--yl-menu-hover);
-}
-
-.f-bpage-find__field {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  outline: 0;
-  background: none;
-  color: var(--nd-text);
-  font: 400 13px / 1 var(--font-ui);
-}
-
-.f-bpage-find__field::placeholder {
-  color: var(--nd-text-3);
-}
-
-.f-bpage-find__count {
-  flex: none;
-  padding: 0 6px;
-  color: var(--nd-text-3);
-  font: 400 12px / 1 var(--font-ui);
-  font-variant-numeric: tabular-nums;
-}
-
-.f-bpage-find__up svg {
-  rotate: 180deg;
+  justify-content: flex-end;
+  padding: 0 14px 8px;
 }
 
 .f-bpage-zoom {

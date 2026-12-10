@@ -3,8 +3,8 @@
  *
  * - Keys pressed inside the page: the shell takes the browser keys there and says which page
  *   they came from (`onBrowserShortcut`); the Browser showing that page does them.
- * - Find in page (Ctrl/⌘ F): a bar under the address, the matches counted, Enter for the
- *   next, Shift+Enter for the one before, Esc to close.
+ * - Find in page (Ctrl/⌘ F): the chat's find box, under the address at its end, the matches
+ *   counted, Enter for the next, Shift+Enter for the one before, Esc to close.
  * - Zoom (Ctrl/⌘ +, -, 0 while the page has focus): the page's own zoom, in a browser's steps;
  *   the address shows the level while it isn't 100 %, and a click there resets it.
  * - Downloads: they go to the Downloads folder; a list at the foot of the Browser shows each one
@@ -14,7 +14,7 @@
  */
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { CloseIcon, ChevronIcon } from '../../pages/NavIcons'
-import { FileIcon } from '../../icons'
+import { FileIcon, SearchIcon } from '../../icons'
 import { Tool } from '../../panel/parts'
 import { SHOW_IN } from '../../system'
 import {
@@ -25,6 +25,8 @@ import {
   type BrowserDownload,
   type BrowserKey,
 } from './shell'
+// The find box is the chat's own (chat/FindBar.tsx), so its look comes from the chat's sheet.
+import '../../styles/chat.css'
 import '../../styles/features/browser-page.css'
 
 const MAC = navigator.userAgent.includes('Mac')
@@ -147,57 +149,74 @@ export function FindBar({
   return (
     <div className="yl-acc f-bpage-find" data-open={open || undefined} inert={!open}>
       <div className="yl-acc__inner">
-        <form
-          className="f-bpage-find__bar"
-          role="search"
-          onSubmit={(e) => {
-            e.preventDefault()
-          }}
-        >
-          <input
-            ref={field}
-            className="f-bpage-find__field"
-            value={text}
-            placeholder="Find in page"
-            aria-label={`Find in page (${FIND_KEYS})`}
-            spellCheck={false}
-            onChange={(e) => {
-              setText(e.target.value)
-              search(e.target.value)
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                e.preventDefault()
-                close()
-              } else if (e.key === 'Enter') {
-                e.preventDefault()
-                search(text, !e.shiftKey, true)
-              }
-            }}
-          />
-          <span className="f-bpage-find__count" aria-live="polite">
-            {found && text ? (found.of === 0 ? 'No matches' : `${found.at} of ${found.of}`) : ''}
-          </span>
-          <Tool
-            label="Previous match"
-            className="f-bpage-find__up"
-            disabled={!found?.of}
-            onClick={() => search(text, false, true)}
-          >
-            <ChevronIcon />
-          </Tool>
-          <Tool
-            label="Next match"
-            className="f-bpage-find__down"
-            disabled={!found?.of}
-            onClick={() => search(text, true, true)}
-          >
-            <ChevronIcon />
-          </Tool>
-          <Tool label="Close find" onClick={close}>
-            <CloseIcon />
-          </Tool>
-        </form>
+        <div className="f-bpage-find__row">
+          <div className="yl-find" role="search">
+            <div className="yl-find__in">
+              <span className="yl-find__icon">
+                <SearchIcon />
+              </span>
+              <div className="yl-find__rest">
+                <input
+                  ref={field}
+                  className="yl-find__field"
+                  value={text}
+                  placeholder="Find in page"
+                  aria-label={`Find in page (${FIND_KEYS})`}
+                  spellCheck={false}
+                  onChange={(e) => {
+                    setText(e.target.value)
+                    search(e.target.value)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.preventDefault()
+                      close()
+                    } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      e.preventDefault()
+                      search(text, !e.shiftKey, true)
+                    }
+                  }}
+                />
+                <span
+                  className="yl-find__count"
+                  aria-live="polite"
+                  data-none={(text && found?.of === 0) || undefined}
+                >
+                  {text &&
+                    found &&
+                    (found.of === 0 ? (
+                      'None'
+                    ) : (
+                      <>
+                        {found.at}
+                        <span className="yl-find__of">/{found.of}</span>
+                      </>
+                    ))}
+                </span>
+                <button
+                  className="yl-find__btn yl-hov"
+                  aria-label="Previous match"
+                  disabled={!found?.of}
+                  onClick={() => search(text, false, true)}
+                >
+                  <ChevronIcon size={14} className="yl-find__up" />
+                </button>
+                <button
+                  className="yl-find__btn yl-hov"
+                  aria-label="Next match"
+                  disabled={!found?.of}
+                  onClick={() => search(text, true, true)}
+                >
+                  <ChevronIcon size={14} />
+                </button>
+                <span className="yl-find__sep" aria-hidden />
+                <button className="yl-find__btn yl-hov" aria-label="Close" onClick={close}>
+                  <CloseIcon size={14} />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   )
