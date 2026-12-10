@@ -1,8 +1,3 @@
-/**
- * The page's line to the host process: a MessagePort handed over by the preload script.
- * Messages sent before the port arrives are queued and delivered in order. Also the page's
- * few calls on the desktop itself (the folder picker), through the preload's bridge.
- */
 import type {
   Change,
   ClientMessage,
@@ -16,9 +11,6 @@ import type {
 } from '@yolren/contracts'
 import { engineEnabled, startEngine } from './engine'
 
-// Holds the window's state (and its line to the host): swapped in place by the dev
-// server's hot update it would start over empty, so the chats and what's open in them
-// vanished until a reload. A change here reloads the page instead (the host keeps it all).
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
 declare global {
@@ -32,10 +24,8 @@ type Listener = (message: HostMessage) => void
 const listeners = new Set<Listener>()
 const queue: ClientMessage[] = []
 let port: MessagePort | null = null
-/** The user's shell, as the host reported it when it connected. */
 let shell = ''
 
-/** The shell's name (zsh, bash, powershell), for the terminal's tabs. */
 export const shellName = () =>
   shell
     .split(/[\\/]/)
@@ -125,7 +115,6 @@ if (window.yolren) {
 }
 
 export const host = {
-  /** False when the interface runs in a plain browser instead of the desktop app. */
   available: Boolean(window.yolren),
   /** The chats and agents are TasteCode's server's (in the app, and in a browser that has
       a server to ask): not the host's, and not a plain browser's demo stand-ins. */
@@ -151,10 +140,6 @@ export type GitInfo = { path: string; display: string; branch: string | null; br
 
 let asked = 0
 
-/**
- * Reads a folder's git state in the host: its current branch and local branches. Outside
- * the desktop app (a plain browser) there's no host: it answers with no git.
- */
 export function readGit(path: string): Promise<GitInfo> {
   if (!host.available) return Promise.resolve({ path, display: path, branch: null, branches: [] })
   const id = `git-${++asked}`
@@ -173,11 +158,6 @@ export function readGit(path: string): Promise<GitInfo> {
   })
 }
 
-/**
- * The system's folder picker: the folder chosen, as an absolute path, or null if cancelled.
- * In a plain browser the browser's own picker gives only the folder's name, which stands in
- * for its path.
- */
 export async function pickFolder(): Promise<string | null> {
   if (window.yolren) return window.yolren.openFolder()
   const browser = window as Window & { showDirectoryPicker?: () => Promise<{ name: string }> }
@@ -189,10 +169,6 @@ export async function pickFolder(): Promise<string | null> {
   }
 }
 
-/**
- * Asks the host something and waits for its answer: the message `make` builds (given a
- * fresh id), answered by the host's message of type `reply` with the same id.
- */
 export function request<K extends HostMessage['type']>(
   make: (id: string) => ClientMessage,
   reply: K,
@@ -208,14 +184,12 @@ export function request<K extends HostMessage['type']>(
   })
 }
 
-/** A folder's entries, folders first (Files). Outside the desktop app: none. */
 export async function listFolder(path: string): Promise<{ entries: FileEntry[]; error?: string }> {
   if (!host.available) return { entries: [] }
   const { entries, error } = await request((id) => ({ type: 'fs.list', id, path }), 'fs.entries')
   return error ? { entries, error } : { entries }
 }
 
-/** Every file under a folder (paths from it), for Go to file. */
 export async function listAllFiles(path: string): Promise<{ files: string[]; truncated: boolean }> {
   if (!host.available) return { files: [], truncated: false }
   const { files, truncated } = await request((id) => ({ type: 'fs.files', id, path }), 'fs.all')
@@ -224,7 +198,6 @@ export async function listAllFiles(path: string): Promise<{ files: string[]; tru
 
 export type FileView = Omit<Extract<HostMessage, { type: 'fs.file' }>, 'type' | 'id'>
 
-/** A file to show: its text, or an image's bytes. */
 export async function readFile(path: string): Promise<FileView> {
   if (!host.available) return { path, kind: 'missing', size: 0 }
   const {
@@ -243,7 +216,6 @@ const done = async (make: (id: string) => ClientMessage): Promise<Done> => {
   return answer
 }
 
-/** Saves a file's text; `mtime` (from reading it) guards against writing over a newer one. */
 export const writeFile = (path: string, text: string, mtime?: number) =>
   done((id) =>
     mtime === undefined
@@ -251,27 +223,21 @@ export const writeFile = (path: string, text: string, mtime?: number) =>
       : { type: 'fs.write', id, path, text, mtime },
   )
 
-/** A new empty file or folder. */
 export const createEntry = (path: string, dir: boolean) =>
   done((id) => ({ type: 'fs.create', id, path, dir }))
 
-/** Renames or moves a file or folder. */
 export const renameEntry = (from: string, to: string) =>
   done((id) => ({ type: 'fs.rename', id, from, to }))
 
-/** Copies a file or folder. */
 export const copyEntry = (from: string, to: string) =>
   done((id) => ({ type: 'fs.copy', id, from, to }))
 
-/** Moves a file or folder to the Trash (the desktop app's main does it). */
 export const trashEntry = async (path: string) => (await window.yolren?.trash(path)) ?? false
 
-/** Shows a file or folder in the system's file manager. */
 export const revealEntry = (path: string) => window.yolren?.reveal(path)
 
 export type Changes = { repo: boolean; root: string; branch: string | null; files: Change[] }
 
-/** A folder's uncommitted changes, against the last commit. */
 export async function readChanges(path: string): Promise<Changes> {
   if (!host.available) return { repo: false, root: path, branch: null, files: [] }
   const { repo, root, branch, files } = await request(
@@ -281,7 +247,6 @@ export async function readChanges(path: string): Promise<Changes> {
   return { repo, root, branch, files }
 }
 
-/** One changed file's unified diff, from its first hunk; null for a binary file. */
 export async function readPatch(
   root: string,
   change: Change,
@@ -294,7 +259,6 @@ export async function readPatch(
   return truncated ? { patch, truncated } : { patch }
 }
 
-/** Dev servers listening on this machine, by port. */
 export async function listPorts(): Promise<{ port: number; command: string }[]> {
   if (!host.available) return []
   return (await request((id) => ({ type: 'ports.list', id }), 'ports.info')).ports
@@ -303,13 +267,10 @@ export async function listPorts(): Promise<{ port: number; command: string }[]> 
 export type Simulators = {
   available: boolean
   devices: SimDevice[]
-  /** Device types to offer adding (iPhone Duo), with no simulator yet. */
   addable: { id: string; name: string }[]
-  /** "Xcode 27.0". */
   xcode?: string | undefined
 }
 
-/** The iOS simulators; `available` is false without Xcode or off macOS. */
 export async function listSimulators(): Promise<Simulators> {
   if (!host.available) return { available: false, devices: [], addable: [] }
   const { available, devices, addable, xcode } = await request(
@@ -319,7 +280,6 @@ export async function listSimulators(): Promise<Simulators> {
   return { available, devices, addable: addable ?? [], xcode }
 }
 
-/** Makes a simulator of a device type; its udid when done. */
 export async function createSimulator(deviceType: string, name: string) {
   const { ok, error, udid } = await request(
     (id) => ({ type: 'sim.create', id, deviceType, name }),
@@ -328,14 +288,11 @@ export async function createSimulator(deviceType: string, name: string) {
   return { ok, error, udid }
 }
 
-/** Boots a simulator, or shuts it down. */
 export async function powerSimulator(udid: string, on: boolean) {
   const { ok, error } = await request((id) => ({ type: 'sim.power', id, udid, on }), 'sim.done')
   return { ok, error }
 }
 
-/** Does something to a simulator: a screenshot or a stopped recording comes with its
-    file's path (and a screenshot with its PNG). */
 export async function simulatorDo(udid: string, name: string, action: SimAction) {
   const { ok, error, path, data } = await request(
     (id) => ({ type: 'sim.do', id, udid, name, action }),
@@ -344,7 +301,6 @@ export async function simulatorDo(udid: string, name: string, action: SimAction)
   return { ok, error, path, data }
 }
 
-/** A booted simulator's settings (appearance, contrast, text size, status bar). */
 export async function simulatorSettings(udid: string): Promise<SimSettings | null> {
   if (!host.available) return null
   const {
@@ -355,10 +311,8 @@ export async function simulatorSettings(udid: string): Promise<SimSettings | nul
   return state
 }
 
-/** Brings up Apple's Simulator app on this device. */
 export const openSimulator = (udid: string) => host.send({ type: 'sim.open', udid })
 
-/** Streams a booted simulator's screen to `onFrame` until the returned stop is called. */
 export function watchSimulator(udid: string, onFrame: (data: Uint8Array, mime: string) => void) {
   const off = host.on((message) => {
     if (message.type === 'sim.frame' && message.udid === udid) onFrame(message.data, message.mime)
@@ -370,12 +324,9 @@ export function watchSimulator(udid: string, onFrame: (data: Uint8Array, mime: s
   }
 }
 
-/** A touch, a key, text or a hardware button for a booted simulator (its screen shows it). */
 export const simulatorInput = (udid: string, input: SimInput) =>
   host.send({ type: 'sim.input', udid, input })
 
-/** Hears whether a simulator takes input (told after the first input to it), until the
-    returned stop is called. */
 export function onSimulatorInputs(udid: string, listener: (ok: boolean, error?: string) => void) {
   return host.on((message) => {
     if (message.type === 'sim.inputs' && message.udid === udid) listener(message.ok, message.error)

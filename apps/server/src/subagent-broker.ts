@@ -1,13 +1,15 @@
 import { randomUUID } from 'node:crypto'
-import type {
-  ApprovalDecision,
-  ApprovalMode,
-  DomainEvent,
-  Item,
-  ProviderId,
-  Subagent,
-  SubagentState,
-  ThreadSubagent,
+import {
+  DEFAULT_ACCOUNT_ID,
+  type AccountId,
+  type ApprovalDecision,
+  type ApprovalMode,
+  type DomainEvent,
+  type Item,
+  type ProviderId,
+  type Subagent,
+  type SubagentState,
+  type ThreadSubagent,
 } from '@harness/contracts'
 import {
   AgentToolError,
@@ -17,7 +19,9 @@ import {
   type StopAgentArgs,
   type WaitForAgentsArgs,
 } from './agent-tools-mcp.js'
+import { PRODUCT_NAME } from '@harness/contracts'
 import { sliceCodeUnits } from './slice-code-units.js'
+import type { AgentAccountRoom } from './subagent-account.js'
 import { SUBAGENT_LIMITS } from './subagent-limits.js'
 import {
   FINISHED_SUBAGENT_STATES,
@@ -64,6 +68,8 @@ export type SubagentParent = {
 export type SubagentChildSpec = {
   parentThreadId: string
   provider: ProviderId
+  /** The account it runs as; absent, the provider's account for new chats. */
+  accountId?: AccountId | undefined
   model?: string | undefined
   effort?: string | undefined
   name?: string | undefined
@@ -72,6 +78,33 @@ export type SubagentChildSpec = {
 
 /** What a finished child turn left: its last answer and the files it changed. */
 export type SubagentOutcome = { answer?: string | undefined; changedPaths: string[] }
+
+/** The account a new sub-agent runs as, or why none of its provider's can take it now. */
+export type SubagentPlacement =
+  | {
+      accountId: AccountId
+      /** The account's name, when its provider has several. */
+      label?: string | undefined
+      /**
+       * The server chose it among several accounts, so a start that fails because
+       * of the account may move to another one.
+       */
+      movable: boolean
+    }
+  | { refused: string }
+
+/** Why a sub-agent failed, when its account was the reason. */
+export type SubagentAccountFailure = 'limit' | 'signed_out' | 'missing'
+
+export type SubagentPlacementRequest = {
+  parentThreadId: string
+  provider: ProviderId
+  model?: string | undefined
+  /** Sub-agents of this app that have not finished, per account of `provider`. */
+  running: ReadonlyMap<AccountId, number>
+  /** Accounts this sub-agent already failed on. */
+  tried: ReadonlySet<AccountId>
+}
 
 /** What the broker needs of the orchestrator. Nothing here names a provider. */
 export interface SubagentHost {
@@ -84,6 +117,26 @@ export interface SubagentHost {
    * without asking for one in the prompt. False until the user answered.
    */
   otherProvidersAllowed(): boolean
+  /**
+   * The account a sub-agent runs as, from readings already held; never starts a
+   * vendor process. Absent: the provider's account for new chats.
+   */
+  placeChild?(request: SubagentPlacementRequest): SubagentPlacement
+  /**
+   * Whether a sub-agent failed because of its account: a limit or a missing folder
+   * from held readings, else one sign-in check. Undefined when it was not that.
+   */
+  accountFailure?(
+    provider: ProviderId,
+    accountId: AccountId,
+  ): Promise<SubagentAccountFailure | undefined>
+  /** How much room each account of a provider with several has; undefined with one. */
+  accountRooms?(provider: ProviderId): AgentAccountRoom[] | undefined
+  /**
+   * The plan limits already held for the accounts a chat can use, as `usage_limits`
+   * answers; never starts a vendor process. Absent: the tool says none are held.
+   */
+  usageLimits?(threadId: string): unknown
   /** Starts the hidden child chat and returns its id. */
   createChild(spec: SubagentChildSpec): Promise<string>
   /** Sends the child its task as its first prompt. */
@@ -106,7 +159,7 @@ export interface SubagentHost {
 
 /** What a sub-agent's chat is told before its task. */
 export const SUBAGENT_INSTRUCTIONS = [
-  'You are a sub-agent: another agent started you in TasteCode for one task, in the same checkout it works in.',
+  `You are a sub-agent: another agent started you in ${PRODUCT_NAME} for one task, in the same checkout it works in.`,
   'Your final message is returned to the agent that started you, so make it a complete report: what you did, what you found, the files you changed, and anything left open.',
   'Do not start other agents. Work only on the files your task names or needs; another agent may be editing the rest.',
 ].join('\n')
@@ -118,6 +171,12 @@ const SUMMARY_CHARACTERS = 4_000
 /** The task as the user's approval quotes it. */
 const APPROVAL_TASK_CHARACTERS = 1_000
 const START_APPROVAL_PREFIX = 'subagent-start-'
+/**
+ * How often a sub-agent may start again on another account after its account
+ * failed it. Once: a second account failing the same way says more about the
+ * task or the provider than about the account.
+ */
+const MAX_ACCOUNT_MOVES = 1
 /** One unread result in front of a prompt; the whole one is a wait away. */
 const UNREAD_RESULT_CHARACTERS = 6_000
 /** The user's follow-up as the parent reads it beside the answer. */
@@ -138,6 +197,10 @@ export type AgentReport = {
   provider: ProviderId
   model?: string
   name?: string
+  /** The account it runs as, when its provider has several. */
+  account?: string
+  /** It started again on another account, and why. */
+  moved?: string
   result?: string
   error?: string
   changed_paths?: string[]
@@ -169,6 +232,21 @@ type LiveRun = {
   stopRequested: boolean
   /** The start the user is asked about; set while the run waits for that answer. */
   pendingStart?: { approvalId: string; spec: SubagentChildSpec } | undefined
+  /** What it was started with; absent for a run reopened from the store. */
+  spec?: SubagentChildSpec | undefined
+  /** See `SubagentPlacement`: its account was chosen among several. */
+  movable: boolean
+  /** The account's name, when its provider has several. */
+  accountLabel?: string | undefined
+  /** Accounts it failed on. */
+  tried: Set<AccountId>
+  moves: number
+  /** Why it started again on another account, for its report. */
+  moved?: string | undefined
+  /** Whether a failure was its account's is being checked. */
+  checking: boolean
+  /** The child's running turn, for the files it changed when its chat fails. */
+  childTurnId?: string | undefined
 }
 
 export class SubagentBroker implements AgentToolsBroker {
@@ -201,23 +279,40 @@ export class SubagentBroker implements AgentToolsBroker {
 
   async listModels(caller: AgentToolsCaller): Promise<unknown> {
     const parent = this.#host.parent(caller.threadId)
-    const providers = this.#host.choices()
+    let accounts = false
+    const providers = this.#host.choices().map((choice) => {
+      const rooms = this.#host.accountRooms?.(choice.provider)
+      if (!rooms) return choice
+      accounts = true
+      return { ...choice, accounts: rooms }
+    })
     return {
       providers,
       own_provider: parent.provider,
+      ...(accounts
+        ? {
+            accounts: `${PRODUCT_NAME} chooses the account each sub-agent runs as; start_agent takes none. It refuses a start when no account of that provider has room.`,
+          }
+        : {}),
       other_providers: this.#host.otherProvidersAllowed()
         ? 'allowed when another provider or model fits the task better'
         : "only when the user's own message asks for that provider or model",
       ...(providers.length === 0
         ? {
-            note: 'No provider has listed its models in TasteCode yet. Open the model picker once, then try again.',
+            note: `No provider has listed its models in ${PRODUCT_NAME} yet. Open the model picker once, then try again.`,
           }
         : {}),
     }
   }
 
+  async usageLimits(caller: AgentToolsCaller): Promise<unknown> {
+    if (!this.#host.usageLimits)
+      throw new AgentToolError(`${PRODUCT_NAME} holds no plan limits here.`)
+    return this.#host.usageLimits(caller.threadId)
+  }
+
   async start(caller: AgentToolsCaller, args: StartAgentArgs): Promise<unknown> {
-    if (this.#disposed) throw new AgentToolError('TasteCode is shutting down.')
+    if (this.#disposed) throw new AgentToolError(`${PRODUCT_NAME} is shutting down.`)
     const parent = this.#host.parent(caller.threadId)
     const choice = this.#host.choices().find((entry) => entry.provider === args.provider)
     if (!choice) {
@@ -236,6 +331,8 @@ export class SubagentBroker implements AgentToolsBroker {
     }
     this.#checkProvider(parent, choice, args.model)
     this.#checkLimits(caller.threadId, parent.turnId)
+    const placement = this.#place(caller.threadId, choice.provider, args.model, new Set())
+    if (placement && 'refused' in placement) throw new AgentToolError(placement.refused)
     // A chat that asks before it acts asks before a sub-agent starts, once per start
     // unless its user allowed them for the session.
     const ask = parent.approval === 'ask' && !this.#allowed.has(caller.threadId)
@@ -247,6 +344,7 @@ export class SubagentBroker implements AgentToolsBroker {
       shortId: `a${runs.length + 1}`,
       turnId: parent.turnId,
       provider: choice.provider,
+      ...(placement ? { accountId: placement.accountId } : {}),
       ...(args.model ? { model: args.model } : {}),
       ...(args.name ? { name: args.name } : {}),
       task: args.task,
@@ -257,12 +355,18 @@ export class SubagentBroker implements AgentToolsBroker {
     const spec: SubagentChildSpec = {
       parentThreadId: caller.threadId,
       provider: choice.provider,
+      ...(placement ? { accountId: placement.accountId } : {}),
       model: args.model,
       effort: args.effort,
       name: args.name,
       task: args.task,
     }
     const live = this.#track(run)
+    live.spec = spec
+    if (placement) {
+      live.movable = placement.movable
+      live.accountLabel = placement.label
+    }
     if (ask) live.pendingStart = { approvalId: `${START_APPROVAL_PREFIX}${randomUUID()}`, spec }
     run.snapshot = this.#snapshot(live)
     this.#runs.add(run)
@@ -274,6 +378,7 @@ export class SubagentBroker implements AgentToolsBroker {
       status: run.state,
       provider: run.provider,
       ...(run.model ? { model: run.model } : {}),
+      ...(live.accountLabel ? { account: live.accountLabel } : {}),
       ...(ask
         ? { note: 'The user is asked before it starts. Call wait_for_agents to hear the answer.' }
         : {}),
@@ -387,7 +492,12 @@ export class SubagentBroker implements AgentToolsBroker {
       this.#byChild.get(threadId) ??
       (event.type === 'turn.started' ? this.#reopen(threadId) : undefined)
     if (!live || FINISHED_SUBAGENT_STATES.has(live.run.state)) return
+    // Its account is being checked after a failure: the chat that failed has no more to say.
+    if (live.checking) return
     switch (event.type) {
+      case 'turn.started':
+        live.childTurnId = event.turn.id
+        return
       case 'item.started':
         if (TOOL_ITEM_TYPES.has(event.item.type)) {
           live.lastTool = toolLabel(event.item)
@@ -424,6 +534,10 @@ export class SubagentBroker implements AgentToolsBroker {
       case 'turn.completed': {
         const outcome = this.#host.outcome(threadId, event.turnId)
         live.changedPaths = outcome.changedPaths
+        if (event.status === 'failed' && this.#mayMove(live)) {
+          void this.#failOrMove(live, { answer: outcome.answer })
+          return
+        }
         this.#finish(
           live,
           event.status === 'completed'
@@ -436,6 +550,12 @@ export class SubagentBroker implements AgentToolsBroker {
         return
       }
       case 'thread.error':
+        if (live.childTurnId !== undefined)
+          live.changedPaths = this.#host.outcome(threadId, live.childTurnId).changedPaths
+        if (this.#mayMove(live)) {
+          void this.#failOrMove(live, { error: event.message })
+          return
+        }
         live.error = event.message
         this.#finish(live, 'failed')
         return
@@ -610,7 +730,7 @@ export class SubagentBroker implements AgentToolsBroker {
     }
     if (runningInApp >= SUBAGENT_LIMITS.runningInApp) {
       throw new AgentToolError(
-        `TasteCode runs at most ${SUBAGENT_LIMITS.runningInApp} sub-agents at once. Wait for one to finish.`,
+        `${PRODUCT_NAME} runs at most ${SUBAGENT_LIMITS.runningInApp} sub-agents at once. Wait for one to finish.`,
       )
     }
     const startedThisTurn = this.#runs
@@ -672,6 +792,10 @@ export class SubagentBroker implements AgentToolsBroker {
       spanStart: run.createdAt,
       sentAt: 0,
       stopRequested: false,
+      movable: false,
+      tried: new Set(),
+      moves: 0,
+      checking: false,
     }
     this.#live.set(run.itemId, live)
     return live
@@ -682,6 +806,10 @@ export class SubagentBroker implements AgentToolsBroker {
     try {
       threadId = await this.#host.createChild(spec)
     } catch (error) {
+      if (this.#mayMove(live)) {
+        await this.#failOrMove(live, { error: errorText(error) })
+        return
+      }
       live.error = errorText(error)
       this.#finish(live, 'failed')
       return
@@ -708,9 +836,110 @@ export class SubagentBroker implements AgentToolsBroker {
         effort: spec.effort,
       })
     } catch (error) {
+      if (this.#mayMove(live)) {
+        await this.#failOrMove(live, { error: errorText(error) })
+        return
+      }
       live.error = errorText(error)
       this.#finish(live, 'failed')
     }
+  }
+
+  /**
+   * The account a new run of this parent runs as, with the app's unfinished runs
+   * counted per account of the provider; undefined when the host does not place.
+   */
+  #place(
+    parentThreadId: string,
+    provider: ProviderId,
+    model: string | undefined,
+    tried: ReadonlySet<AccountId>,
+    except?: LiveRun,
+  ): SubagentPlacement | undefined {
+    if (!this.#host.placeChild) return undefined
+    const running = new Map<AccountId, number>()
+    for (const live of this.#live.values()) {
+      if (live === except || live.run.provider !== provider) continue
+      if (FINISHED_SUBAGENT_STATES.has(live.run.state)) continue
+      const accountId = live.run.accountId ?? DEFAULT_ACCOUNT_ID
+      running.set(accountId, (running.get(accountId) ?? 0) + 1)
+    }
+    return this.#host.placeChild({ parentThreadId, provider, model, running, tried })
+  }
+
+  /**
+   * A run the server placed among several accounts may start again on another
+   * one when its account failed it, before it changed a file and at most
+   * `MAX_ACCOUNT_MOVES` times; a run that changed files would repeat its work.
+   */
+  #mayMove(live: LiveRun): boolean {
+    return (
+      live.spec !== undefined &&
+      live.movable &&
+      live.run.accountId !== undefined &&
+      live.moves < MAX_ACCOUNT_MOVES &&
+      live.changedPaths.length === 0 &&
+      !live.checking &&
+      this.#host.accountFailure !== undefined
+    )
+  }
+
+  /**
+   * Asks whether the run's account failed it. If so, and another account has
+   * room, the same task starts there in a new chat on the same row; otherwise
+   * the run fails, its error saying what was wrong with the account.
+   */
+  async #failOrMove(
+    live: LiveRun,
+    failure: { error?: string | undefined; answer?: string | undefined },
+  ): Promise<void> {
+    const spec = live.spec!
+    const accountId = live.run.accountId!
+    const label = live.accountLabel ?? accountId
+    live.checking = true
+    let cause: SubagentAccountFailure | undefined
+    try {
+      cause = await this.#host.accountFailure!(live.run.provider, accountId)
+    } catch {
+      cause = undefined
+    }
+    live.checking = false
+    // Stopped, settled or shut down while its account was checked.
+    if (this.#disposed || live.stopRequested || FINISHED_SUBAGENT_STATES.has(live.run.state)) return
+    if (cause === undefined) {
+      if (failure.error) live.error = failure.error
+      this.#finish(live, 'failed', failure.answer)
+      return
+    }
+    const reason = ACCOUNT_FAILURE_TEXT[cause](label)
+    live.tried.add(accountId)
+    const next = this.#place(spec.parentThreadId, spec.provider, spec.model, live.tried, live)
+    if (!next || 'refused' in next || next.accountId === accountId) {
+      live.error = [
+        failure.error || failure.answer?.trim() || 'Its turn failed.',
+        reason,
+        next && 'refused' in next ? next.refused : '',
+      ]
+        .filter(Boolean)
+        .join(' ')
+      this.#finish(live, 'failed')
+      return
+    }
+    const previous = live.run.threadId
+    if (previous) {
+      this.#byChild.delete(previous)
+      void this.#host.releaseChild(previous).catch(() => undefined)
+    }
+    live.moves += 1
+    live.moved = `Started again on ${next.label ?? next.accountId}: ${reason}`
+    live.movable = next.movable
+    live.accountLabel = next.label
+    live.run.accountId = next.accountId
+    live.changedPaths = []
+    live.childTurnId = undefined
+    live.lastTool = undefined
+    this.#flush(live)
+    await this.#launch(live, { ...spec, accountId: next.accountId })
   }
 
   async #stop(live: LiveRun): Promise<void> {
@@ -759,10 +988,12 @@ export class SubagentBroker implements AgentToolsBroker {
     live.inputs.clear()
     const result = answer?.trim() ? shorten(answer.trim(), SUBAGENT_LIMITS.resultCharacters) : ''
     if (result) live.run.result = result
-    if (live.error || live.changedPaths.length) {
+    if (live.error || live.changedPaths.length || live.accountLabel || live.moved) {
       this.#runs.saveReportDetails(live.run.itemId, {
         ...(live.error ? { error: live.error } : {}),
         ...(live.changedPaths.length ? { changedPaths: live.changedPaths } : {}),
+        ...(live.accountLabel ? { account: live.accountLabel } : {}),
+        ...(live.moved ? { moved: live.moved } : {}),
       })
     }
     this.#runs.update(live.run.itemId, {
@@ -847,6 +1078,9 @@ export class SubagentBroker implements AgentToolsBroker {
       provider: run.provider,
       ...(run.agent ? { agent: run.agent } : {}),
       ...(run.model ? { model: run.model } : {}),
+      ...(run.accountId && run.accountId !== DEFAULT_ACCOUNT_ID
+        ? { accountId: run.accountId }
+        : {}),
       ...(!finished && attention ? { attention } : {}),
     }
   }
@@ -894,8 +1128,11 @@ export class SubagentBroker implements AgentToolsBroker {
         : run.state === 'running' && this.#needsUser(run)
           ? 'needs_user'
           : run.state
-    const details = live ?? (finished ? this.#runs.reportDetails(run.itemId) : undefined)
+    const stored = !live && finished ? this.#runs.reportDetails(run.itemId) : undefined
+    const details = live ?? stored
     const error = details?.error ?? (run.state === 'failed' ? run.snapshot.summary : undefined)
+    const account = live?.accountLabel ?? stored?.account
+    const moved = live?.moved ?? stored?.moved
     const tokens = live?.tokens ?? run.snapshot.tokens
     return {
       agent_id: run.shortId,
@@ -903,6 +1140,8 @@ export class SubagentBroker implements AgentToolsBroker {
       provider: run.provider,
       ...(run.model ? { model: run.model } : {}),
       ...(run.name ? { name: run.name } : {}),
+      ...(account ? { account } : {}),
+      ...(moved ? { moved } : {}),
       ...(finished && run.result ? { result: run.result } : {}),
       ...(finished && !run.result && error ? { error } : {}),
       ...(finished && details?.changedPaths?.length ? { changed_paths: details.changedPaths } : {}),
@@ -914,6 +1153,14 @@ export class SubagentBroker implements AgentToolsBroker {
     }
   }
 }
+
+/** What the run's report says about the account that failed it. */
+const ACCOUNT_FAILURE_TEXT = {
+  limit: (label: string) => `The account ${label} reached its plan limit.`,
+  signed_out: (label: string) =>
+    `The account ${label} is signed out; sign in to it in Settings > Agents.`,
+  missing: (label: string) => `The folder of the account ${label} is missing.`,
+} satisfies Record<SubagentAccountFailure, (label: string) => string>
 
 /** The contract's snapshot states are fewer; the run keeps the exact one. */
 function subagentState(state: SubagentRunState): SubagentState {

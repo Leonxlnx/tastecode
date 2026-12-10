@@ -28,6 +28,7 @@ import type {
 } from '@harness/contracts'
 import { JsonRpcValueSchema, killTree, spawnCli } from '@harness/proc'
 import { z } from 'zod'
+import { PRODUCT_NAME } from '@harness/contracts'
 import { CLAUDE_ACCOUNT_HOME, withClaudeAccount } from './account-home.js'
 import { withAttachedFilePaths } from './attached-files.js'
 import { CLAUDE_CAPABILITIES, type ClaudeRuntime } from './capabilities.js'
@@ -551,8 +552,7 @@ export type ClaudeAdapterEvents = {
   backgroundTasksLost: [readonly string[]]
 }
 
-const CLAUDE_MCP_CONTROL_UNSUPPORTED =
-  'This Claude Code version cannot manage MCP servers from TasteCode. Update Claude Code.'
+const CLAUDE_MCP_CONTROL_UNSUPPORTED = `This Claude Code version cannot manage MCP servers from ${PRODUCT_NAME}. Update Claude Code.`
 /** Claude starts MCP servers in the background; this long is a server still worth waiting for. */
 const MCP_SETTLE_MS = 30_000
 const MCP_SETTLE_POLL_MS = 1_000

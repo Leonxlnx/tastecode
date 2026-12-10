@@ -1058,6 +1058,18 @@ describe('cached account reads', () => {
     expect(account).toHaveBeenCalledTimes(2)
   })
 
+  it('holds who the last read named, for a caller that must not start a read', async () => {
+    const account = vi.fn().mockResolvedValueOnce({ signedIn: false }).mockResolvedValue(signedIn)
+    const { registry } = setup({ services: { 'claude-code': { account } } })
+    const claude = registry.forProvider('claude-code')
+    expect(claude.heldAccount?.()).toBeUndefined()
+    await claude.account()
+    expect(claude.heldAccount?.()).toEqual({ signedIn: false })
+    await claude.account()
+    expect(claude.heldAccount?.()).toEqual(signedIn)
+    expect(account).toHaveBeenCalledTimes(2)
+  })
+
   it('reads a signed-out account again so a CLI sign-in shows at once', async () => {
     const account = vi.fn().mockResolvedValueOnce({ signedIn: false }).mockResolvedValue(signedIn)
     const { registry } = setup({ services: { 'claude-code': { account } } })
@@ -1202,7 +1214,7 @@ describe('cached account reads', () => {
       expect(account).toHaveBeenCalledOnce()
     })
 
-    it('lets a send through when the read behind it fails, without reporting a change', async () => {
+    it('lets a send through when the read behind it fails, and has clients read again', async () => {
       const account = vi.fn(async (): Promise<typeof signedIn> => {
         throw new Error('fixture-account-failed')
       })
@@ -1215,9 +1227,36 @@ describe('cached account reads', () => {
       await vi.advanceTimersByTimeAsync(0)
       // A send is let through: no answer says signed out.
       expect(await confirmed).toBeUndefined()
-      expect(hooks.onLogin).not.toHaveBeenCalled()
+      // The answer given no longer holds: clients read again and get the failure.
+      expect(hooks.onLogin).toHaveBeenCalledWith('grok', {
+        loginId: null,
+        success: false,
+        error: null,
+      })
       // Only the first read of a launch answers from the last one.
       await expect(registry.forProvider('grok').account()).rejects.toThrow('fixture-account-failed')
+    })
+
+    it('has clients read again when the CLI fails behind a saved sign-out (QA bug 29)', async () => {
+      // Codex refusing to start: the window showed the last launch's "Signed out" and never
+      // the reason, because nothing told it the answer it had was not this launch's.
+      const reason = 'Codex exited (code 1): CODEX_HOME points to "x", but that path does not exist'
+      const account = vi.fn(async (): Promise<typeof signedIn> => {
+        throw new Error(reason)
+      })
+      const { registry, hooks } = setup({
+        limitSnapshot: lastLaunch([['grok', { signedIn: false }]]),
+        services: { grok: { account } },
+      })
+      await expect(registry.forProvider('grok').account()).resolves.toEqual({ signedIn: false })
+      await vi.advanceTimersByTimeAsync(0)
+      await flush()
+      expect(hooks.onLogin).toHaveBeenCalledWith('grok', {
+        loginId: null,
+        success: false,
+        error: null,
+      })
+      await expect(registry.forProvider('grok').account()).rejects.toThrow(reason)
     })
 
     it('reads as before without a saved sign-in, or after a sign-out in this launch', async () => {

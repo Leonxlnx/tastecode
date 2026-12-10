@@ -25,6 +25,7 @@ import {
 import { captureCli, commandOverride, spawnCli } from '@harness/proc/cli'
 import { startsWithAcpCommand } from '@harness/adapter-acp/commands'
 import { z } from 'zod'
+import { PRODUCT_NAME } from '@harness/contracts'
 import { withInstructions } from './prompt-instructions.js'
 import { grokAccountEnvironment } from './account-home.js'
 import { GROK_CAPABILITIES } from './capabilities.js'
@@ -453,7 +454,7 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
     if (options.approval === 'auto-review') {
       throw new Error('Grok does not support automatic approval review')
     }
-    if (!threadId) throw new Error('TasteCode thread id is required to resume Grok')
+    if (!threadId) throw new Error(`${PRODUCT_NAME} thread id is required to resume Grok`)
     if (!providerSessionId) throw new Error('Grok native session id is required to resume')
     this.#workspacePath = workspacePath
     this.#options = applyGrokBackgroundDefaults(options)
@@ -480,7 +481,7 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
   ): Promise<string> {
     if (this.#disposed) throw new Error('Grok session is closed')
     if (threadId !== this.#threadId) {
-      throw new Error(`Grok adapter is attached to a different TasteCode thread`)
+      throw new Error(`Grok adapter is attached to a different ${PRODUCT_NAME} thread`)
     }
     this.#options = applyGrokTurnOptions(this.#options, options)
     // A process restart resets in-memory counters. Random ids cannot collide
@@ -854,12 +855,23 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
     this.#options = { ...this.#options, approval }
   }
 
-  /** `grok models` prints a default line plus an "Available models:" list. */
-  async listModels(): Promise<Model[]> {
+  /**
+   * `grok models` prints a default line plus an "Available models:" list.
+   *
+   * Signed out, Grok lists only the models anyone may use (no Grok 4.7), not the
+   * account's. `refresh`: the caller keeps an earlier list when this read fails,
+   * so a signed-out answer fails instead of replacing that list; a sign-in the
+   * app sees drops the kept list anyway (`onAuthChanged`).
+   */
+  async listModels(read: { refresh?: boolean } = {}): Promise<Model[]> {
     // A custom harness launches its own binary, so only the built-in CLI shares a read.
     const shared =
       this.#spawn === spawnGrok ? await sharedSignInModels(this.#accountHome) : undefined
-    return parseGrokModels(shared ?? (await this.#capture(['models'])))
+    const output = shared ?? (await this.#capture(['models']))
+    if (read.refresh && !parseGrokAccount(output).signedIn) {
+      throw new Error('Grok is not signed in, so it lists only the models anyone may use.')
+    }
+    return parseGrokModels(output)
   }
 
   dispose(): Promise<void> {

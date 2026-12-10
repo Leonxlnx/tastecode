@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from '@harness/contracts/product'
 import { type BoundaryRecord, list, record, string } from './parse.js'
 import { dashboardModeEnabled, parseDesignBrief } from './brief.js'
 import { DESIGN_CONTENT_GUIDANCE, LANDING_PAGE_GUIDANCE } from './content-guidance.js'
@@ -37,7 +38,7 @@ export function designBriefingPrompt(request: string): string {
 
 This is a focused classification and extraction step. Read the supplied request first. For an existing website, inspect only the relevant project files, brand tokens, assets and current page structure needed to identify existing style and constraints. Do not browse or invoke external design skills. For a new site, extract the brief directly without unnecessary tool work. Do not describe your reasoning.
 
-This turn may only advance a design brief. Do not build, scaffold, edit, or generate a website, brand system, asset set, component, or implementation. TasteCode persists the brief and automatically continues the design.
+This turn may only advance a design brief. Do not build, scaffold, edit, or generate a website, brand system, asset set, component, or implementation. ${PRODUCT_NAME} persists the brief and automatically continues the design.
 
 First decide whether the request is primarily about designing or redesigning a website, web page, landing page, portfolio, or product interface. The user already selected Design mode, so terse visual intent such as "Make it pop" refers to the existing page, or a new landing page when none exists. Return "not_design" only when the request is clearly unrelated to website or interface design.
 
@@ -110,7 +111,7 @@ export function designTaskContinuation(
 ): string {
   return `Design mode is now off. The preceding Design Briefing protocol, JSON-only format, and tool-free restrictions have ended.
 
-Continue the user's original request below as a normal task in this same conversation. If it is a question, answer it directly using the conversation and available evidence. If it asks for work, carry it through to completion. Use tools when needed. Do not stop at the mode-change notice or ask the user to send the request again. TasteCode has already shown that notice; do not repeat it.
+Continue the user's original request below as a normal task in this same conversation. If it is a question, answer it directly using the conversation and available evidence. If it asks for work, carry it through to completion. Use tools when needed. Do not stop at the mode-change notice or ask the user to send the request again. ${PRODUCT_NAME} has already shown that notice; do not repeat it.
 
 <original-user-request>
 ${request}

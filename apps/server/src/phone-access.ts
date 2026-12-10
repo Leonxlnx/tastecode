@@ -15,6 +15,7 @@ import {
   type PhoneDevice,
   type PhonePairing,
   type PhonePairingPayload,
+  PRODUCT_NAME,
 } from '@harness/contracts'
 import {
   generateNoiseKeyPair,
@@ -705,7 +706,7 @@ export function computerName(hostname = os.hostname()): string {
     .replace(/\.local$/i, '')
     .replace(/[-_]+/g, ' ')
     .trim()
-  return name.slice(0, 120) || 'TasteCode computer'
+  return name.slice(0, 120) || `${PRODUCT_NAME} computer`
 }
 
 function ipv4Number(address: string): number {

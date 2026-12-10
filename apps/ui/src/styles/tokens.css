@@ -1,15 +1,3 @@
-/*
- * Design tokens. Nothing downstream uses a raw value.
- *
- * Neutral greyscale on purpose. A coloured brand accent in a tool you stare at
- * all day fights the content, and every AI product reaches for the same tinted
- * glow. Colour is reserved for meaning — a running session, an error, a project
- * marker — never decoration.
- *
- * No letter-spaced uppercase micro-labels anywhere. Section headings are small,
- * muted and sentence case, the way the first-party agent apps do it.
- */
-
 @import '@fontsource-variable/geist';
 @import '@fontsource-variable/geist-mono';
 @import '@fontsource-variable/inter';
@@ -19,13 +7,7 @@
 
   --bg: #0f0f0f;
   --bg-rail: #131313;
-  /* Always a solid colour. The glass tint mixes this with transparent, and
-     color-mix() rejects a gradient — light mode's gradient rail made the whole
-     declaration invalid, so the frosted rail turned fully transparent there. */
   --bg-rail-tint: var(--bg-rail);
-  /* How strongly the glass strength thins the pane. Dark can afford a thin
-     pane over the dark blur; light over an arbitrary desktop turns to grey
-     mud below ~75% opacity, so it fades far less per step. */
   --rail-glass-fade: 130%;
   --bg-prompt: #1a1a1a;
   --bg-shelf: #222222;
@@ -43,17 +25,12 @@
   --line: #2b2b2b;
   --line-strong: #3b3b3b;
   --queue-line: #2b2b2b;
-  /* Loading placeholders: the resting bar and the shine that passes over it.
-     Light themes flip the pair so a bar still reads against a near-white page. */
   --skeleton: var(--surface-2);
   --skeleton-shine: color-mix(in srgb, var(--text-3) 18%, var(--surface-2));
 
   --text: #ededed;
   --response-text: color-mix(in srgb, var(--text) 90%, var(--text-2));
   --text-2: #adadad;
-  /* Muted copy (section labels, meta, timestamps) still has to be read: this
-     grey clears 4.5:1 on every dark surface up to --surface-2 and stays a
-     clear step below --text-2. */
   --text-3: #8a8a8a;
   --queue-text: #ededed;
   --queue-action: #8a8a8a;
@@ -64,12 +41,9 @@
   --composer-shadow:
     inset 0 1px 0 rgb(255 255 255 / 4%), 0 1px 2px rgb(0 0 0 / 28%),
     0 18px 40px -24px rgb(0 0 0 / 72%);
-  /* The prompt bar: the prompt colour, a touch see-through so a window
-     background shows faintly, edged by a hairline instead of a grey line. */
   --composer-surface: color-mix(in srgb, var(--bg-prompt) 92%, transparent);
   --composer-hairline: color-mix(in srgb, var(--text) 10%, transparent);
   --composer-hairline-focus: color-mix(in srgb, var(--text) 18%, transparent);
-  /* Chips in the bar are ghosts: no fill until hover or while their menu is open. */
   --composer-chip-bg-hover: color-mix(in srgb, var(--text) 7%, transparent);
   --composer-chip-bg-open: color-mix(in srgb, var(--text) 10%, transparent);
   --composer-orb-shadow: 0 1px 2px rgb(0 0 0 / 35%), inset 0 0 0 1px rgb(255 255 255 / 8%);
@@ -109,13 +83,10 @@
   --shadow-flyout: 0 8px 24px -14px rgb(0 0 0 / 46%);
   --shadow-modal: 0 20px 56px -24px rgb(0 0 0 / 52%);
   --shadow-rail: 12px 0 30px -18px rgb(0 0 0 / 40%);
-  /* Something resting a step above the rail: the account card, the active chat. */
   --shadow-raised: 0 1px 2px rgb(0 0 0 / 28%);
   --chrome-raised: var(--control-hover);
   --chrome-raised-hover: var(--menu-hover);
   --chrome-recessed: #101010;
-  /* Chevron for restyled native selects. A data URI cannot read currentColor,
-     so each theme carries its own text-3-coloured copy. */
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8a8a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6%209l6%206l6%20-6'/%3E%3C/svg%3E");
   --chrome-border: #303030;
   --chrome-highlight: transparent;
@@ -124,19 +95,14 @@
   --titlebar-bg: #151515;
   --titlebar-symbol: #f4f4f5;
 
-  /* Interactive emphasis is a light surface, not a hue. */
   --on-light: #101010;
   --light: #ededed;
   --on-danger: #fefefe;
 
-  /* Which provider, where a page tells them apart (the Usage sheets), keyed
-     by brand mark: Claude's clay, OpenAI's ink, and a violet for Grok, whose
-     own brand is ink too and needs a hue to stand apart from Codex. */
   --mark-anthropic: #d97757;
   --mark-openai: var(--text);
   --mark-grok: #9085e9;
 
-  /* Meaning only. */
   --running: #d4d4d4;
   --attention: #4c9dff;
   --file-reference: #515aad;
@@ -145,9 +111,6 @@
   --error: #e5687a;
   --success: #6fbf8e;
 
-  /* Effort slider: a recessed pill, a mid-grey fill through the chosen level
-     and a thumb in the text colour on it, so the level reads at a glance.
-     Mixed from the text and surface tokens so backdrops follow. */
   --effort-track: color-mix(in srgb, black 34%, var(--surface));
   --effort-track-line: color-mix(in srgb, var(--text) 7%, transparent);
   --effort-fill: color-mix(in srgb, var(--text) 24%, var(--surface));
@@ -161,8 +124,6 @@
   --font-system: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-ui: var(--font-system);
   --font-mono: 'Geist Mono Variable', 'Cascadia Code', ui-monospace, monospace;
-  /* The interface font presets, named once: data-font picks one for the app,
-     and the font picker sets each option's sample in its own. */
   --font-geist: 'Geist Variable', var(--font-system);
   --font-inter: 'Inter Variable', var(--font-system);
   --font-humanist: Aptos, Candara, 'Segoe UI', sans-serif;
@@ -172,8 +133,6 @@
     'JetBrainsMono Nerd Font Mono', 'JetBrains Mono Variable', 'JetBrains Mono',
     'CaskaydiaCove Nerd Font Mono', 'Cascadia Mono', 'Cascadia Code', 'Geist Mono Variable',
     'Symbols Nerd Font Mono', ui-monospace, monospace;
-  /* The workspace terminal is part of the panel, so it takes the app's own
-     background and follows every backdrop preset or custom colour. */
   --terminal-workspace-bg: var(--bg);
 
   --t-xs: 12.5px;
@@ -183,15 +142,6 @@
   --t-xl: 20px;
   --t-2xl: 26px;
 
-  /* Corner scale, tuned by eye against the prompt bar: its 32px controls sit at
-     10px and the bar itself at 20px. Smaller things keep about the same
-     roundness (a radius near a third of their height); larger surfaces grow
-     more slowly and stop at 20px. The names are roles, not an ordered ramp:
-     xs marks and bars; sm swatches, buttons up to 20px and segments inside an
-     md track; md 22-30px rows and controls; xl 32-40px controls like the
-     prompt bar's own; lg popups, blocks and cards, concentric around md rows
-     with 3px of padding; card and panel large cards and floating panels;
-     dialog and 2xl modal dialogs and the prompt bar. */
   --r-xs: 2px;
   --r-sm: 5px;
   --r-md: 8px;
@@ -201,10 +151,7 @@
   --r-card: 16px;
   --r-panel: 16px;
   --r-dialog: 20px;
-  /* The prompt bar and everything docked to it share one outer corner. 10px
-     controls sit ~10px inside it, so 20px keeps the two curves concentric. */
   --r-composer: var(--r-2xl);
-  /* Popup rows use 8px corners; the popup around them uses 12px. */
   --r-popup-item: var(--r-md);
   --r-popup: var(--r-lg);
   --r-pill: 999px;
@@ -212,24 +159,11 @@
 
   --rail-w: 248px;
   --chat-w: 808px;
-  /* The transcript lines up with the prompt text, not the prompt bar's border.
-     The gutter runs from the chat pane's edge to the bar; the text inset from
-     the bar's edge to its text (the 1px border plus the textarea's 16px). */
   --chat-gutter: 24px;
   --chat-text-inset: 17px;
 
-  /* Windows reports the real caption-button strip through the Window Controls
-     Overlay. Reading it means our bar can never disagree with the buttons - the
-     failure mode where two hardcoded numbers drift apart and the buttons stand
-     taller than the bar they sit in. 34px is only the fallback for the browser,
-     where there is no overlay. */
   --titlebar-h: env(titlebar-area-height, 34px);
 
-  /* One keyboard focus ring for every control. It is the text colour at 60%,
-     so it reads at 3:1 or better on every surface in both themes without the
-     browser's heavy black default. Standalone controls draw it 2px outside;
-     rows that run edge to edge in a scroller draw it inside, where nothing
-     clips it. */
   --focus-ring-color: color-mix(in srgb, var(--text) 60%, transparent);
   --focus-ring: 2px solid var(--focus-ring-color);
   --focus-ring-offset: 2px;
@@ -237,33 +171,19 @@
 
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
-  /* Runs a little past its mark and settles back, for things that fill up. */
   --ease-overshoot: cubic-bezier(0.34, 1.32, 0.64, 1);
-  /* Hover colour changes: long enough to read as a fade, short enough that a
-     control never feels late. */
   --dur-hover: 120ms;
   --dur-press: 140ms;
   --dur-fast: 180ms;
   --dur-slow: 260ms;
 
-  /* The rail is the largest thing that moves. The quick ease-out above spends
-     most of its distance in the first few frames, which reads as a snap on a
-     whole column; this curve keeps a steady middle and settles instead. */
   --ease-rail: cubic-bezier(0.32, 0.72, 0, 1);
   --dur-rail: 380ms;
-  /* The hover reveal is a flyout, not a layout change: it comes and goes
-     quickly. Only the deliberate collapse keeps the slower --dur-rail. */
   --dur-reveal: 160ms;
 
-  /* Sending the first prompt: the composer glides from the middle to the
-     bottom and the prompt rises into place on this one clock. A long travel
-     eases in and settles; a front-loaded curve covered 74% of it in 70ms and
-     read as a jump. Composer.tsx uses the same values. */
   --ease-dock: cubic-bezier(0.45, 0, 0.2, 1);
   --dur-dock: 420ms;
 
-  /* Menus and popovers grow out of their anchor with a soft settle and leave
-     faster than they came. */
   --ease-popup: cubic-bezier(0.2, 0.9, 0.25, 1);
   --dur-popup-in: 160ms;
   --dur-popup-out: 110ms;
@@ -336,20 +256,13 @@
 :root[data-theme='light'] {
   color-scheme: light;
 
-  /* Meaning colors need light twins or they inherit dark-tuned values. */
   --file-reference: #4a53a8;
   --on-danger: #fefefe;
 
   --bg: #fdfdfd;
-  /* Light keeps the terminal a hair inset from the page, on the app's own
-     neutral surface rather than a separate blue-grey slab. */
   --terminal-workspace-bg: var(--surface);
   --bg-rail: #fcfcfc;
-  /* Keep the glass tint aligned with the flat rail surface. */
   --bg-rail-tint: #fcfcfc;
-  /* Light never shows the desktop through the window: the pane sits over the
-     app itself, so it stays close to opaque and the blur frosts app content
-     (the revealed flyout over the stage) rather than the wallpaper. */
   --rail-glass-fade: 20%;
   --bg-prompt: #ffffff;
   --bg-shelf: #fafafa;
@@ -365,9 +278,6 @@
   --line: #e5e5e8;
   --line-strong: #d5d5da;
   --queue-line: #eeeeef;
-  /* A bare --surface-3 bar is 1.18:1 on white, so loading controls read as
-     missing. A step of text keeps it quiet but visible, and follows the
-     backdrop tint the way --surface-3 does. */
   --skeleton: color-mix(in srgb, var(--text) 9%, var(--surface-3));
   --skeleton-shine: color-mix(in srgb, var(--bg-prompt) 70%, var(--surface-3));
 
@@ -445,9 +355,6 @@
   --error: #be123c;
   --success: #16803c;
 
-  /* Light: the same active language as a switch. The empty part is a
-     groove, the chosen range is ink, and the thumb is paper. A mid-grey
-     fill on the near-white menu read as unfinished. */
   --effort-track: var(--surface-3);
   --effort-track-line: color-mix(in srgb, var(--text) 16%, transparent);
   --effort-fill: var(--light);
@@ -529,8 +436,6 @@ html.is-macos-font-smoothing {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Section heading in the rail. Sentence case, small, quiet — a label, not a
-   banner. The all-caps letter-spaced eyebrow is banned in this codebase. */
 .section {
   font-size: var(--t-xs);
   font-weight: 500;
@@ -538,9 +443,6 @@ html.is-macos-font-smoothing {
   padding: 0 10px;
   margin: 0;
 }
-
-/* Keep text selection at the browser default so Electron follows the user's
-   platform accent color and native active/inactive selection treatment. */
 
 ::-webkit-scrollbar {
   width: 10px;
@@ -553,8 +455,6 @@ html.is-macos-font-smoothing {
   border-radius: var(--r-pill);
 }
 ::-webkit-scrollbar-thumb:hover {
-  /* Was a hardcoded near-black, which in the light theme jumped from a pale
-     grey to almost black on hover — the only raw hex outside a theme block. */
   background: color-mix(in srgb, var(--text-3) 45%, var(--surface-3));
   background-clip: content-box;
 }
@@ -567,18 +467,11 @@ html.is-macos-font-smoothing {
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
-    /* Still-by-default fallback. Component CSS may override this only for
-       finite opacity or color feedback that does not move the UI. */
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
 }
-
-/* ---------------------------------------------------------------------------
-   Background palettes. Each tints the neutral stack — never the text colors —
-   so every accent still reads on top. Dark values first, light beneath.
-   --------------------------------------------------------------------------- */
 
 :root[data-backdrop='slate'] {
   --bg: #0e1013;

@@ -1,24 +1,3 @@
-/**
- * Simulator: an iOS simulator's screen, live, in the device drawn in CSS. Three of them:
- * an iPhone (an iPhone 17 Pro's proportions: rim and buttons, the glass's black border,
- * the island); an iPad (thin even bezels, its camera on the long edge, or the top on an
- * iPad mini, its buttons turning with it in landscape); and the iPhone Duo, which folds,
- * to Apple's figures (84.1 by 117.8 mm closed, 164.6 by 117.8 open; a titanium frame,
- * Touch ID in the side button): open, its wide inner display with the crease down the
- * middle, the hinge's seam in the rim and the camera under the display; closed, its
- * squat cover display with the camera in a hole, the spine down its left side. Which
- * way it's folded comes from the screen it streams (a wide one is the inner display), and
- * it folds or unfolds between them. The devices are the ones Xcode has (the host asks
- * simctl); pick one from the header's chip, or add an iPhone Duo there when Xcode has
- * one and there's no simulator of it yet (Xcode 27.1 and later). When Xcode has no Duo at
- * all, the list ends with a preview of one: its frame, off, folded and unfolded by a
- * button, nothing to boot. Off, every device's screen offers Boot. Booting it, its screen
- * streams in (the host
- * takes screenshots a few times a second, more while it's touched), lighting up as the
- * first frame lands. The live screen takes the pointer and the keys (SimTouch.tsx): click,
- * drag, scroll and type on it, and Home is in the bar. Open in Simulator brings up Apple's
- * app on it. macOS with Xcode only; elsewhere it says so.
- */
 import {
   useEffect,
   useLayoutEffect,
@@ -74,39 +53,28 @@ import { SimTouch } from './SimTouch'
 import { Empty, PaneHead, Tool } from './parts'
 
 const DEVICE_KEY = 'yolren.simulator'
-/** How long the Duo takes to fold or unfold: the half swinging over on its hinge, and the
-    device growing to the other's size, overlapping. */
 const FOLD_MS = 860
 const SWING_MS = 600
 const SIZE_MS = 560
-/** Unfolding, the half swings open while the cover is still shrinking to it. */
 const UNFOLD_SWING_AT = 200
 const SWING_EASE = 'cubic-bezier(0.62, 0, 0.32, 1)'
 const SIZE_EASE = 'cubic-bezier(0.25, 1, 0.5, 1)'
 
 type Kind = 'phone' | 'pad' | 'fold'
 
-/** Listed when Xcode has no iPhone Duo to run or add, so its frame can still be seen. */
 const PREVIEW: SimDevice = {
   udid: 'preview:iphone-duo',
   name: 'iPhone Duo',
   runtime: 'Preview',
   state: 'Shutdown',
 }
-/** The Duo's two displays, width over height, as Xcode 27.1 has them: the cover (1398 by
-    2034, squatter than a phone's) and the inner one, opened out wide (2853 by 2007). */
 const COVER_RATIO = 1398 / 2034
 const INNER_RATIO = 2853 / 2007
-/** Wider than the cover display is the inner one (open): between the two, to tell them
-    apart however a frame comes. */
 const OPEN_ABOVE = 0.695
-/** The Xcode that brings the iPhone Duo. */
 const DUO_XCODE = 'Xcode 27.1'
-/** A notice stays this long, unless the pointer's on it, then goes in this long. */
 const NOTICE_MS = 3600
 const NOTICE_LEAVE_MS = 160
 const SHEET_CLOSE_MS = 100
-/** Addresses opened in a device lately, newest first. */
 const URLS_KEY = 'yolren.simulator.urls'
 const URLS_KEPT = 6
 const URLS_SHOWN = 4
@@ -124,26 +92,20 @@ function rememberUrl(url: string) {
   try {
     const all = [url, ...recentUrls().filter((one) => one !== url)].slice(0, URLS_KEPT)
     localStorage.setItem(URLS_KEY, JSON.stringify(all))
-  } catch {
-    // Not kept.
-  }
+  } catch {}
 }
 
-/** What just happened, shown over the bar. */
 type Notice = {
   title: string
   detail?: string
   icon: ReactNode
-  /** A screenshot's picture. */
   thumb?: string
-  /** A file it saved, to show in Finder. */
   path?: string
   error?: boolean
   at: number
   leaving?: boolean
 }
 
-/** Text sizes, as simctl names them; "large" is iOS's default. */
 const TEXT_SIZES = [
   { id: 'extra-small', label: 'Extra small' },
   { id: 'small', label: 'Small' },
@@ -159,7 +121,6 @@ const TEXT_SIZES = [
   { id: 'accessibility-extra-extra-extra-large', label: 'Accessibility 5' },
 ]
 
-/** Places to pretend to be. */
 const PLACES: { id: string; label: string; at?: { lat: number; lon: number } }[] = [
   { id: 'none', label: 'None' },
   { id: 'cupertino', label: 'Cupertino', at: { lat: 37.3349, lon: -122.009 } },
@@ -170,22 +131,18 @@ const PLACES: { id: string; label: string; at?: { lat: number; lon: number } }[]
   { id: 'sydney', label: 'Sydney', at: { lat: -33.8688, lon: 151.2093 } },
 ]
 
-/** Files the Photos library takes, by type or name. */
 const MEDIA = /^(image|video)\//
 const MEDIA_NAME = /\.(png|jpe?g|heic|gif|tiff?|webp|mov|mp4|m4v)$/i
 
-/** Which device to draw, from its name. */
 const kindOf = (name: string): Kind =>
   /\bDuo\b|\bFold\b/i.test(name) ? 'fold' : /iPad/i.test(name) ? 'pad' : 'phone'
 
-/** A screen's width over height until a frame says otherwise. */
 function ratioOf(name: string, kind: Kind) {
   if (kind === 'fold') return INNER_RATIO
   if (kind === 'pad') return /mini/i.test(name) ? 1488 / 2266 : /11-inch/i.test(name) ? 0.695 : 0.75
   return 1206 / 2622
 }
 
-/** Each device's buttons (where they sit is panel.css's, by device and way up). */
 const BUTTONS: Record<Kind, string[]> = {
   phone: ['action', 'up', 'down', 'side', 'camera'],
   pad: ['top', 'up', 'down'],
@@ -199,31 +156,23 @@ export function SimulatorPane({ active }: PaneProps) {
   const [error, setError] = useState<string | null>(null)
   const [frame, setFrame] = useState<{ url: string; ratio: number } | null>(null)
   const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
-  // The preview Duo's fold, by its button.
   const [unfolded, setUnfolded] = useState(true)
   const chip = useRef<HTMLButtonElement>(null)
-  // The device menu hangs from the header's chip, or the one on the screen.
   const [menuFrom, setMenuFrom] = useState<'head' | 'screen'>('head')
   const screenChip = useRef<HTMLButtonElement>(null)
-  // The booted device's settings, as last read (and as set from here since).
   const [settings, setSettings] = useState<SimSettings | null>(null)
-  // A screen recording: which device, since when, and while it starts or stops.
   const [recording, setRecording] = useState<{
     udid: string
     since: number
     state: 'starting' | 'on' | 'stopping'
   } | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
-  // The pointer's on the notice: it stays.
   const [noticeHeld, setNoticeHeld] = useState(false)
-  // Each screenshot flashes the screen.
   const [flash, setFlash] = useState(0)
   const [more, setMore] = useState<{ fromKeys: boolean } | null>(null)
   const moreButton = useRef<HTMLButtonElement>(null)
   const [urlSheet, setUrlSheet] = useState<'open' | 'closing' | null>(null)
-  /** Erasing all content (asked first in the More menu, which stays open meanwhile). */
   const [erasing, setErasing] = useState(false)
-  // Where each device is pretending to be (simctl can't say).
   const [places, setPlaces] = useState<Record<string, string>>({})
   const [dropping, setDropping] = useState(false)
   const mediaInput = useRef<HTMLInputElement>(null)
@@ -256,13 +205,9 @@ export function SimulatorPane({ active }: PaneProps) {
     setSettings(null)
     try {
       localStorage.setItem(DEVICE_KEY, id)
-    } catch {
-      // Not kept.
-    }
+    } catch {}
   }
 
-  // A booted device's screen, while the tool is up: each frame decoded before it's shown,
-  // so the screen never blinks, and the last one let go once it's replaced.
   useEffect(() => {
     if (!active || !booted || !device) return
     let shown: string | null = null
@@ -286,13 +231,11 @@ export function SimulatorPane({ active }: PaneProps) {
       stop()
       if (shown) {
         const last = shown
-        // After the screen has let go of it.
         window.setTimeout(() => URL.revokeObjectURL(last), 500)
       }
     }
   }, [active, booted, device?.udid])
 
-  // Its settings, read as it comes up booted.
   useEffect(() => {
     if (!active || !booted || !device) return
     let alive = true
@@ -307,7 +250,6 @@ export function SimulatorPane({ active }: PaneProps) {
     }
   }, [active, booted, device?.udid])
 
-  // A notice stays a while (longer with the pointer on it), then goes.
   useEffect(() => {
     if (!notice || noticeHeld) return
     const timer = window.setTimeout(
@@ -320,7 +262,6 @@ export function SimulatorPane({ active }: PaneProps) {
     return () => clearTimeout(timer)
   }, [notice, noticeHeld])
 
-  // A screenshot's picture is let go with its notice.
   const thumb = notice?.thumb
   useEffect(
     () => () => {
@@ -334,7 +275,6 @@ export function SimulatorPane({ active }: PaneProps) {
     setNotice({ icon: <CheckIcon size={14} />, ...more, title, at: Date.now() })
   }
 
-  // Input it can't take (this Xcode has nothing to send it through): said once it's tried.
   useEffect(() => {
     if (!device) return
     return onSimulatorInputs(device.udid, (ok, error) => {
@@ -346,7 +286,6 @@ export function SimulatorPane({ active }: PaneProps) {
     if (device) simulatorInput(device.udid, { kind: 'button', name: 'home' })
   }
 
-  /** Does something to the device; says so if it fails. */
   const act = async (action: SimAction) => {
     if (!device) return null
     const done = await simulatorDo(device.udid, device.name, action)
@@ -368,9 +307,7 @@ export function SimulatorPane({ active }: PaneProps) {
       try {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
         copied = true
-      } catch {
-        // Saved, if not copied.
-      }
+      } catch {}
     }
     say('Screenshot saved', {
       detail: copied ? 'On the Desktop, and copied' : 'On the Desktop',
@@ -401,7 +338,6 @@ export function SimulatorPane({ active }: PaneProps) {
     setRecording(done?.ok ? { udid: device.udid, since: Date.now(), state: 'on' } : null)
   }
 
-  /** Sets one of its settings at once here, then on the device (read back if that fails). */
   const change = async (next: Partial<SimSettings>, action: SimAction) => {
     if (!device) return
     setSettings((now) => (now ? { ...now, ...next } : now))
@@ -438,7 +374,6 @@ export function SimulatorPane({ active }: PaneProps) {
       })
   }
 
-  /** Dropped files' paths, the ones Photos takes. */
   const mediaPaths = (files: FileList | File[]) =>
     [...files]
       .filter((file) => MEDIA.test(file.type) || MEDIA_NAME.test(file.name))
@@ -471,8 +406,6 @@ export function SimulatorPane({ active }: PaneProps) {
 
   const live = booted && frame && !busy
   const screen = busy === 'boot' || (booted && !frame) ? 'starting' : live ? 'live' : 'off'
-  // While it boots, shuts down or waits for its first picture, the off screen stays, its Boot
-  // button saying which with a running mark.
   const waiting =
     busy === 'boot'
       ? 'Booting…'
@@ -487,12 +420,9 @@ export function SimulatorPane({ active }: PaneProps) {
       ? ratioOf(PREVIEW.name, 'fold')
       : COVER_RATIO
     : (frame?.ratio ?? (device ? ratioOf(device.name, kind) : 1206 / 2622))
-  // The Duo is open when its screen is the wide inner one.
   const open = kind === 'fold' && ratio > OPEN_ABOVE
   const land = ratio > 1
 
-  // Folding or unfolding: played once each time it changes, between the two shapes (the
-  // open one's ratio and the closed one's).
   const [was, setWas] = useState({ open, ratio, udid: device?.udid })
   const [morph, setMorph] = useState<Morph | null>(null)
   if (open !== was.open || ratio !== was.ratio || device?.udid !== was.udid) {
@@ -506,12 +436,10 @@ export function SimulatorPane({ active }: PaneProps) {
       })
     else if (device?.udid !== was.udid) setMorph(null)
   }
-  // Where the device and its foot were drawn last, for the fold to start from.
   const stage = useRef<HTMLDivElement>(null)
   const phone = useRef<HTMLDivElement>(null)
   const foot = useRef<HTMLDivElement>(null)
   const drawn = useRef<{ phone: Box; foot: Box } | null>(null)
-  // After every change, and whenever the room changes without one (the panel resized).
   useLayoutEffect(() => {
     const area = stage.current
     if (!area) return
@@ -694,7 +622,6 @@ export function SimulatorPane({ active }: PaneProps) {
                     >
                       <RecordIcon on={!!recordingHere} />
                     </BarTool>
-                    {/* While it records, its time opens out beside it. */}
                     <span
                       className="yl-sim__rec"
                       data-shown={recordingHere ? '' : undefined}
@@ -900,28 +827,26 @@ export function SimulatorPane({ active }: PaneProps) {
   )
 }
 
-/** A tool in the bar under the device: an icon button with its hint over it. */
 function BarTool({
   ref,
   label,
   keys,
   disabled,
   pressed,
-  lit = false,
+  lit: litIn,
   onClick,
   children,
 }: {
   ref?: Ref<HTMLButtonElement>
   label: string
-  /** Its shortcut while the screen has the keys, for the hint. */
   keys?: string
   disabled?: boolean
   pressed?: boolean
-  /** Its card stays on: what it opened is open, or it's recording. */
   lit?: boolean
   onClick: (e: MouseEvent<HTMLButtonElement>) => void
   children: ReactNode
 }) {
+  const lit = litIn ?? false
   return (
     <button
       ref={ref}
@@ -938,7 +863,6 @@ function BarTool({
   )
 }
 
-/** Minutes and seconds since `since`, ticking. */
 function Clock({ since }: { since: number }) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -953,10 +877,6 @@ function Clock({ since }: { since: number }) {
   )
 }
 
-/** What just happened, as one of the menus' sheets over the bar (the user found a toast
-    off-style): on the white card a two-line row, a screenshot's own picture (else the
-    icon) with what happened and a quieter line; on the grey tray, Show in Finder for a
-    file it saved. The pointer on it keeps it. */
 function SimNotice({ notice, onHold }: { notice: Notice; onHold: (held: boolean) => void }) {
   const path = notice.path
   const highlight = useRef<HTMLSpanElement>(null)
@@ -1012,9 +932,6 @@ function SimNotice({ notice, onHold }: { notice: Notice; onHold: (held: boolean)
   )
 }
 
-/** Open a URL (or a deep link) in the device: the menus' sheet over the bar, its field as
-    the model picker's search, the addresses opened lately under it, and the keys in the
-    tray. A bare domain gets https; a scheme (myapp://) is kept. */
 function UrlSheet({
   closing,
   onOpen,
@@ -1026,7 +943,6 @@ function UrlSheet({
 }) {
   const [value, setValue] = useState('')
   const [recent] = useState(recentUrls)
-  // The recent address lit by the keys or the pointer; none, the one typed.
   const [lit, setLit] = useState(-1)
   const field = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -1085,7 +1001,6 @@ function UrlSheet({
                 e.preventDefault()
                 if (!shown.length) return
                 const step = e.key === 'ArrowDown' ? 1 : -1
-                // From the field into the list and round, back to the field.
                 const next = current + step
                 setLit(next < -1 ? shown.length - 1 : next >= shown.length ? -1 : next)
               } else if (e.key === 'Enter') {
@@ -1141,23 +1056,18 @@ function UrlSheet({
   )
 }
 
-/** The screen while the device is off, on every device: a round power button that boots
-    it, the device's name (which opens the device menu from here) and its iOS. The preview
-    Duo has nothing to boot: it says which Xcode brings it. `still`: drawn only, for the
-    fold's copies of the device. Sized by the screen (container units). */
 function OffScreen({
   device,
-  preview = false,
+  preview: previewIn,
   waiting,
   chip,
-  menuOpen = false,
+  menuOpen: menuOpenIn,
   onDevice,
   onBoot,
-  still = false,
+  still: stillIn,
 }: {
   device: SimDevice
   preview?: boolean
-  /** What it's doing meanwhile ("Booting…"): Boot says so, with a running mark. */
   waiting?: string | undefined
   chip?: RefObject<HTMLButtonElement | null>
   menuOpen?: boolean
@@ -1165,6 +1075,9 @@ function OffScreen({
   onBoot?: () => void
   still?: boolean
 }) {
+  const preview = previewIn ?? false
+  const menuOpen = menuOpenIn ?? false
+  const still = stillIn ?? false
   return (
     <div
       className="yl-off"
@@ -1198,18 +1111,14 @@ function OffScreen({
 
 type Box = { x: number; y: number; w: number; h: number }
 
-/** A fold under way: which way, and the two shapes' ratios. */
 type Morph = { to: 'fold' | 'unfold'; at: number; openRatio: number; closedRatio: number }
 
-/** An element's box within another's. */
 function boxIn(outer: HTMLElement, el: HTMLElement): Box {
   const o = outer.getBoundingClientRect()
   const r = el.getBoundingClientRect()
   return { x: r.left - o.left, y: r.top - o.top, w: r.width, h: r.height }
 }
 
-/** The device, drawn in CSS: its buttons, the glass and the screen, and the island, camera
-    or the Duo's crease and hole. Its size comes from the stage (or `ratio`). */
 function Device({
   ref,
   kind,
@@ -1219,8 +1128,8 @@ function Device({
   screen,
   name,
   frame,
-  morphing = false,
-  dropping = false,
+  morphing: morphingIn,
+  dropping: droppingIn,
   ratio,
   children,
   extra,
@@ -1233,16 +1142,14 @@ function Device({
   screen: 'off' | 'starting' | 'live'
   name: string
   frame?: string | undefined
-  /** Folding or unfolding: the fold draws it meanwhile. */
   morphing?: boolean
-  /** Files dragged over it. */
   dropping?: boolean
   ratio?: number
-  /** On the screen. */
   children?: ReactNode
-  /** Over the device. */
   extra?: ReactNode
 }) {
+  const morphing = morphingIn ?? false
+  const dropping = droppingIn ?? false
   return (
     <div
       ref={ref}
@@ -1276,24 +1183,12 @@ function Device({
       </div>
       {kind === 'phone' && <span className="yl-phone__island" aria-hidden />}
       {kind === 'pad' && <span className="yl-phone__cam" aria-hidden />}
-      {/* The Duo's cover camera, in a hole at the top (Touch ID, no island); open, the
-          inner one is under the display, all but invisible. */}
       {kind === 'fold' && <span className="yl-phone__hole" aria-hidden />}
       {extra}
     </div>
   )
 }
 
-/**
- * The Duo folding or unfolding, drawn over the device (hidden meanwhile). Open, it's two
- * leaves: the left half stays, the right half swings over on the hinge, its inside going
- * dark as it turns away and its back, the cover display, lightening as it comes round, so
- * the stack ends up where the left half was. Meanwhile the device grows (or shrinks) from
- * one shape's size and place to the other's: the cover is drawn at its own size squeezed
- * to the half it backs, and the growth undoes the squeeze, so the last frame is the closed
- * device exactly and nothing jumps when it takes over. Unfolding plays it the other way:
- * the cover shrinks to the half, then opens out. The foot below glides along.
- */
 function Fold({
   morph,
   name,
@@ -1306,18 +1201,14 @@ function Fold({
 }: {
   morph: Morph
   name: string
-  /** The live screen: the display that's coming on shows it. */
   frame: string | undefined
-  /** What an off screen shows (drawn only). */
   off: ReactNode
   stage: RefObject<HTMLDivElement | null>
   phone: RefObject<HTMLDivElement | null>
   foot: RefObject<HTMLDivElement | null>
-  /** Where the device and the foot were drawn before. */
   from: RefObject<{ phone: Box; foot: Box } | null>
 }) {
   const root = useRef<HTMLDivElement>(null)
-  // Where it starts, as it was when the fold began (kept if the effect runs again).
   const start = useRef<{ phone: Box; foot: Box } | null>(null)
   const folding = morph.to === 'fold'
 
@@ -1325,7 +1216,8 @@ function Fold({
     const el = root.current
     const area = stage.current
     const real = phone.current
-    const last = (start.current ??= from.current)
+    if (start.current === null || start.current === undefined) start.current = from.current
+    const last = start.current
     if (!el || !area || !real || !last) return
     const now = boxIn(area, real)
     const opened = folding ? last.phone : now
@@ -1339,7 +1231,6 @@ function Fold({
     })
     const cover = el.querySelector<HTMLElement>('.yl-fold__back > .yl-phone')
     if (cover) cover.style.transform = `scale(${half / closed.w}, ${opened.h / closed.h})`
-    // Folded, the left half's box is the closed device's.
     const small = `translate(${closed.x - opened.x}px, ${closed.y - opened.y}px) scale(${closed.w / half}, ${closed.h / opened.h})`
     const depth = opened.w * 2.4
     const flat = `perspective(${depth}px) rotateY(0deg)`
@@ -1356,7 +1247,6 @@ function Fold({
       easing: SIZE_EASE,
       fill: 'both',
     }
-    // Unfolding runs each one backwards.
     const played: Animation[] = []
     const play = (
       target: Element | null | undefined,
@@ -1371,8 +1261,6 @@ function Fold({
     shade('front', [{ opacity: 0 }, { opacity: 0.5, offset: 0.5 }, { opacity: 0.5 }])
     shade('back', [{ opacity: 0.45 }, { opacity: 0.45, offset: 0.5 }, { opacity: 0 }])
     shade('left', [{ opacity: 0 }, { opacity: 0, offset: 0.35 }, { opacity: 0.32 }])
-    // The half that stays rounds its corners at the hinge as the cover comes over, to the
-    // cover's own (squeezed as it is), so its square ones never show past them.
     const round = cover ? parseFloat(getComputedStyle(cover).borderTopRightRadius) || 0 : 0
     play(
       el.querySelector('.yl-fold__left'),
@@ -1386,14 +1274,12 @@ function Fold({
       ],
       swing,
     )
-    // Its shadow goes too, under the cover's own.
     play(
       el.querySelector('.yl-fold__left > .yl-phone'),
       [{ '--yl-shadow': 1 }, { '--yl-shadow': 1, offset: 0.45 }, { '--yl-shadow': 0 }],
       swing,
     )
     play(el, [{ transform: 'none' }, { transform: small }], size)
-    // The foot below glides from where it was.
     const under = foot.current
     const dy = under ? last.foot.y - boxIn(area, under).y : 0
     if (under && Math.abs(dy) > 0.5)

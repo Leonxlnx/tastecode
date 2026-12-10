@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import path from 'node:path'
+import { PRODUCT_NAME } from '@harness/contracts'
 import { DatabaseSync } from './sqlite.js'
 
 /** Resolve directory and file aliases before choosing a database's lock. */
@@ -24,7 +25,7 @@ export function acquireDataLease(database: string): () => void {
     lease.close()
     if (error instanceof Error && 'errcode' in error && error.errcode === 5) {
       throw new Error(
-        'Close TasteCode and its core server before running history maintenance or opening this data folder again.',
+        `Close ${PRODUCT_NAME} and its core server before running history maintenance or opening this data folder again.`,
       )
     }
     throw error

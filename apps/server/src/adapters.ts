@@ -25,6 +25,7 @@ import {
   resolveCustomHarnessLaunch,
   runCustomHarness,
 } from './custom-harness-launch.js'
+import { PRODUCT_NAME } from '@harness/contracts'
 import type { ModelListRead } from './model-list-cache.js'
 import { retryableLazy } from './retryable-lazy.js'
 import { mapProviderSession, StartupCleanupError } from './provider-session.js'
@@ -432,7 +433,7 @@ async function probeCustomHarnessProtocol(
         label,
         status: advertisesStreaming ? 'passed' : 'warning',
         detail: advertisesStreaming
-          ? 'The CLI advertises the stream-json transport TasteCode uses.'
+          ? `The CLI advertises the stream-json transport ${PRODUCT_NAME} uses.`
           : 'The CLI runs, but its help does not advertise stream-json; the first turn may still fail.',
       }
     }
@@ -485,7 +486,7 @@ function modelProbeCheck(
     : {
         label,
         status: 'warning',
-        detail: `${success}, but no models were reported. TasteCode will use the provider default.`,
+        detail: `${success}, but no models were reported. ${PRODUCT_NAME} will use the provider default.`,
       }
 }
 
@@ -648,7 +649,7 @@ function grokRuntime(
       }
       if (!options.providerSessionId) {
         throw new Error(
-          'This Grok chat cannot resume because TasteCode restarted before Grok returned a native session id. Start a new Grok chat; the local history of this chat is still available.',
+          `This Grok chat cannot resume because ${PRODUCT_NAME} restarted before Grok returned a native session id. Start a new Grok chat; the local history of this chat is still available.`,
         )
       }
       const { GrokAdapter } = await loadGrokAdapter()
@@ -669,10 +670,12 @@ function grokRuntime(
       )
       return { thread, session: printSessionFor(adapter) }
     },
-    async listModels(agent) {
+    async listModels(agent, read) {
       const harness = harnessFor('grok', agent, resolveHarness)
       const { GrokAdapter } = await loadGrokAdapter()
-      return new GrokAdapter(grokAdapterOptions(harness)).listModels()
+      return new GrokAdapter(grokAdapterOptions(harness)).listModels({
+        refresh: read?.refresh === true,
+      })
     },
   }
 }

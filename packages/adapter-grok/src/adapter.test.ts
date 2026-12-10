@@ -1248,6 +1248,34 @@ describe('bounded model discovery capture', () => {
   )
 })
 
+describe('a signed-out model listing (QA bug 40)', () => {
+  const listed = (output: string, read?: { refresh?: boolean }) => {
+    const child = new FakeChild()
+    const adapter = new GrokAdapter({ spawn: () => child })
+    const discovery = adapter.listModels(read)
+    setImmediate(() => {
+      child.stdout.end(output)
+      child.stderr.end()
+      child.emit('close', 0)
+    })
+    return discovery
+  }
+  const SIGNED_IN = ['Available models:', '  * grok-4.7 (default)', '  - grok-4.6', ''].join('\n')
+
+  it('fails a refresh instead of replacing the kept list with the signed-out one', async () => {
+    await expect(listed(MODELS_OUTPUT, { refresh: true })).rejects.toThrow('not signed in')
+    await expect(listed(SIGNED_IN, { refresh: true })).resolves.toMatchObject([
+      { id: 'grok-4.7' },
+      { id: 'grok-4.6' },
+    ])
+  })
+
+  it('still answers with it when nothing was listed before', async () => {
+    await expect(listed(MODELS_OUTPUT)).resolves.toMatchObject([{ id: 'grok-4.5' }])
+    await expect(listed(MODELS_OUTPUT, { refresh: false })).resolves.toHaveLength(1)
+  })
+})
+
 describe('a further Grok account', () => {
   it("runs the CLI in the account's GROK_HOME, and the default account without one", async () => {
     const homes: Array<string | undefined> = []

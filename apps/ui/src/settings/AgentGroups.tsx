@@ -16,7 +16,13 @@ import { logoFor, useAgents } from '../agents'
 import { RunningIcon } from '../icons'
 import { ProviderLogo } from '../ProviderLogo'
 import { Heading, Toggle } from '../Settings'
-import { adoptAccount, allowHelpers, canSetUp, useSetup } from '../features/agentset/store'
+import {
+  adoptAccount,
+  allowHelperAccounts,
+  allowHelpers,
+  canSetUp,
+  useSetup,
+} from '../features/agentset/store'
 import { ApiConnections } from './ApiConnection'
 import '../styles/features/agentset.css'
 
@@ -94,7 +100,7 @@ function Found({ found }: { found: FoundAccount[] }) {
   )
 }
 
-function Helpers({ on }: { on: boolean }) {
+function Helpers({ on, accounts }: { on: boolean; accounts: boolean | undefined }) {
   return (
     <>
       <Heading title="Sub-agents" />
@@ -110,6 +116,14 @@ function Helpers({ on }: { on: boolean }) {
             on={on}
             onChange={allowHelpers}
           />
+          {accounts !== undefined && (
+            <Toggle
+              label="Sub-agents on other accounts"
+              detail="Off: they run on the chat’s account"
+              on={accounts}
+              onChange={allowHelperAccounts}
+            />
+          )}
         </div>
       </div>
     </>
@@ -118,11 +132,16 @@ function Helpers({ on }: { on: boolean }) {
 
 export function AgentGroups() {
   const setup = useSetup()
+  const { agents } = useAgents()
   if (!canSetUp() || !setup.known) return null
+  // Which account a sub-agent runs as matters only where an agent has more than one.
+  const several = agents.some((agent) => agent.accounts.length > 1)
   return (
     <>
       {setup.found.length > 0 && <Found found={setup.found} />}
-      {setup.helpers !== undefined && <Helpers on={setup.helpers} />}
+      {setup.helpers !== undefined && (
+        <Helpers on={setup.helpers} accounts={several ? setup.helperAccounts : undefined} />
+      )}
       {setup.connections !== null && <ApiConnections connections={setup.connections} />}
     </>
   )

@@ -23,6 +23,7 @@ import {
   spawnCli,
   type JsonRpcValue,
 } from '@harness/proc'
+import { PRODUCT_NAME } from '@harness/contracts'
 import { mapOpenCodeCommands, mapOpenCodeMcpServers, mapOpenCodeSkills } from './inventory.js'
 import { z } from 'zod'
 import {
@@ -491,7 +492,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
         {
           method: 'POST',
           body: JSON.stringify({
-            title: 'TasteCode',
+            title: PRODUCT_NAME,
             location: { directory: workspacePath },
             ...(model ? { model } : {}),
           }),
@@ -508,7 +509,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     this.#client = this.#newClient(workspacePath)
     await this.#subscribe()
     const { data: session } = await this.#client.session.create({
-      body: { title: 'TasteCode' },
+      body: { title: PRODUCT_NAME },
       throwOnError: true,
     })
     if (this.#streamFailure) throw this.#streamFailure

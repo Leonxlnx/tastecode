@@ -31,6 +31,7 @@ import {
   type WebContents,
 } from 'electron'
 import type { PreviewCaptureRequest } from '@harness/contracts'
+import { PRODUCT_NAME, PRODUCT_OS_NAME } from '@harness/contracts/product'
 import { applyDesktopPath, desktopPath } from '@harness/proc/desktop-path'
 import { killTree } from '@harness/proc/kill'
 import {
@@ -76,7 +77,12 @@ import {
   type NativeMenuShortcuts,
 } from './menu-contract.js'
 import { NativeMenuDispatch } from './native-menu-dispatch.js'
-import { devServerUrl, isRendererFileUrl, rendererFileUrl } from './own-renderer.js'
+import {
+  devServerUrl,
+  isOwnRendererReload,
+  isRendererFileUrl,
+  rendererFileUrl,
+} from './own-renderer.js'
 import { configurePreviewNavigation } from './preview-navigation.js'
 import { savePastedFile } from './pasted-file.js'
 import {
@@ -113,9 +119,9 @@ import {
 } from './window-theme.js'
 import { windowBackgroundColor, windowMaterialSupport } from './window-material.js'
 import {
-  DEFAULT_ZOOM_FACTOR,
   isZoomAction,
   nextZoomFactor,
+  startupZoomFactor,
   type ZoomAction,
 } from './zoom-shortcuts.js'
 import { nativeAttachment, PickedImagePaths, viewedImagePath } from './viewed-image-path.js'
@@ -162,7 +168,7 @@ if (process.platform !== 'darwin') {
 const here = path.dirname(fileURLToPath(import.meta.url))
 const require = createRequire(import.meta.url)
 const productIconPath = path.join(here, '../assets/tastecode-app-icon.png')
-const nativeAppName = 'Taste Code'
+const nativeAppName = PRODUCT_OS_NAME
 // Performance runs must never read or rewrite the user's real window and
 // Chromium state. Keep the override opt-in so normal installs stay on the
 // long-standing TasteCode path.
@@ -618,7 +624,7 @@ function launchUtilityServer(
     // Background provider probes must start in app storage, not that directory.
     cwd: productDataPath,
     env: { ...serverEnv, PWD: productDataPath },
-    serviceName: 'Taste Code Core Server',
+    serviceName: `${PRODUCT_OS_NAME} Core Server`,
     stdio: 'pipe',
   })
   // What killTree needs to know about the server: its pid, whether it is gone.
@@ -697,9 +703,10 @@ function createWindow(): void {
   })
   mainWindow = window
   windowBackgrounds.set(window, initialBackground)
-  window.webContents.once('did-finish-load', () =>
-    window.webContents.setZoomFactor(DEFAULT_ZOOM_FACTOR),
-  )
+  window.webContents.once('did-finish-load', () => {
+    const factor = startupZoomFactor(window.webContents.getZoomFactor())
+    if (factor !== undefined) window.webContents.setZoomFactor(factor)
+  })
   window.webContents.on('render-process-gone', () => nativeMenuDispatch.reset(window.webContents))
   // A page that is gone cannot report its chats ending, so it stops holding off sleep.
   window.webContents.on('render-process-gone', () => keepAwake.pageGone())
@@ -874,6 +881,8 @@ function configureLuneriWindow(window: BrowserWindow): void {
   })
   const restrict = (event: ElectronEvent, url: string) => {
     if (devServer !== undefined && sameOrigin(url, devServer)) return
+    // The recovery screen's Reload (location.reload()) is a navigation the page starts.
+    if (isOwnRendererReload(url, contents.getURL(), rendererIndexPath())) return
     event.preventDefault()
     openHttps(url)
   }
@@ -956,7 +965,7 @@ function launchLuneriHost() {
   const child = utilityProcess.fork(path.join(here, 'host.cjs'), [], {
     cwd: productDataPath,
     env: { ...process.env, PWD: productDataPath },
-    serviceName: 'Taste Code Host',
+    serviceName: `${PRODUCT_OS_NAME} Host`,
     stdio: 'pipe',
   })
   const killable = {
@@ -1278,7 +1287,7 @@ ipcMain.handle('harness:installUpdate', (event) => {
   updateWindowDismissed = false
   showUpdateWindow({
     ...(current?.version ? { version: current.version } : {}),
-    status: 'Restarting TasteCode…',
+    status: `Restarting ${PRODUCT_NAME}…`,
     progress: 82,
   })
   const started = appUpdater?.install() ?? false

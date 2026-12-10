@@ -1,4 +1,5 @@
 import type { ChannelName, DataOf, MethodName, ParamsOf, Push, ResultOf } from '@harness/contracts'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 import {
   canCapturePreview,
   cancelPreviewCapture,
@@ -476,7 +477,7 @@ class WebSocketTransport implements Transport {
               console.warn(`[transport] ${method} reply failed validation`, error)
               fail(
                 new IndeterminateRequestError(
-                  `The server sent an invalid reply to ${method}. Restart TasteCode if this keeps happening.`,
+                  `The server sent an invalid reply to ${method}. Restart ${PRODUCT_NAME} if this keeps happening.`,
                 ),
               )
             }
@@ -862,7 +863,7 @@ class WebSocketTransport implements Transport {
             .get(id)
             ?.reject(
               new IndeterminateRequestError(
-                'The server reply could not be validated. The operation may have completed. Restart TasteCode before trying again.',
+                `The server reply could not be validated. The operation may have completed. Restart ${PRODUCT_NAME} before trying again.`,
               ),
             )
         }

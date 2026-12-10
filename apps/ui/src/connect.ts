@@ -1,10 +1,3 @@
-/**
- * The window's side of the host's connections, skills, pull requests and new projects
- * (the host's connect.ts, github.ts and projects.ts): a call each, answered when the host
- * answers. Claude Code's MCP servers and skills are its own (Yolren asks it, or reads its
- * skills' folders); pull requests come from the GitHub CLI signed in as you. In a plain
- * browser there's no host: examples stand in, so the pages can be looked at.
- */
 import { useSyncExternalStore } from 'react'
 import type {
   GitHubStatus,
@@ -17,12 +10,8 @@ import type {
 } from '@yolren/contracts'
 import { host, request } from './host'
 
-// Holds the window's state (and its line to the host): swapped in place by the dev
-// server's hot update it would start over empty, so the chats and what's open in them
-// vanished until a reload. A change here reloads the page instead (the host keeps it all).
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
-/** Waits for the first message of a type that `match` accepts (answers that carry no id). */
 function next<K extends HostMessage['type']>(
   type: K,
   match: (message: Extract<HostMessage, { type: K }>) => boolean,
@@ -41,8 +30,6 @@ function next<K extends HostMessage['type']>(
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-
-// ---------- MCP servers ----------
 
 let exampleServers: McpServer[] = [
   {
@@ -82,7 +69,6 @@ if (!host.demo) exampleServers = []
 
 export type Servers = { servers: McpServer[]; error?: string }
 
-/** The MCP servers Claude Code sees in a folder (empty: your home), each with its state. */
 export async function listServers(cwd: string): Promise<Servers> {
   if (!host.available) {
     await wait(500)
@@ -140,8 +126,6 @@ export async function removeServer(cwd: string, name: string, scope: McpScope): 
   return error ? { ok, error } : { ok }
 }
 
-// ---------- Skills ----------
-
 let exampleSkills: Skill[] = [
   {
     name: 'release-notes',
@@ -167,7 +151,6 @@ let exampleSkills: Skill[] = [
 ]
 if (!host.demo) exampleSkills = []
 
-/** Claude Code's skills and commands: the folder's first, then yours. */
 export async function listSkills(cwd: string): Promise<Skill[]> {
   if (!host.available) {
     await wait(300)
@@ -181,7 +164,6 @@ export async function listSkills(cwd: string): Promise<Skill[]> {
   return skills
 }
 
-/** A new skill: a folder with a SKILL.md to fill in. Its folder, or why it couldn't. */
 export async function createSkill(
   cwd: string,
   where: 'user' | 'project',
@@ -206,7 +188,6 @@ export async function createSkill(
   return error ? { error } : path ? { path } : { error: 'It couldn’t be made.' }
 }
 
-/** Takes a skill or command away (to the Trash, so it can come back). */
 export async function trashSkill(skill: Skill) {
   if (!host.available) {
     await wait(300)
@@ -215,8 +196,6 @@ export async function trashSkill(skill: Skill) {
   }
   return (await window.yolren?.trash(skill.path)) ?? false
 }
-
-// ---------- Pull requests ----------
 
 export type PullRequests = Omit<Extract<HostMessage, { type: 'prs.list' }>, 'type'>
 
@@ -397,10 +376,8 @@ const exampleDetail = (pr: PullRequest): PullRequestDetail => ({
           : [],
 })
 
-// A pull request's page, kept per pull request until it moves on GitHub.
 const details = new Map<string, { updated: number; detail: PullRequestDetail }>()
 
-/** What a pull request's page shows beyond its row (kept until it moves on GitHub). */
 export async function pullRequestDetail(
   pr: PullRequest,
 ): Promise<{ detail?: PullRequestDetail; error?: string }> {
@@ -420,13 +397,11 @@ export async function pullRequestDetail(
   return detail ? { detail } : { error: error ?? 'GitHub didn’t answer.' }
 }
 
-/** The page's detail if it's already been read, to draw at once. */
 export const keptDetail = (pr: PullRequest) => {
   const kept = details.get(pr.url)
   return kept && kept.updated === pr.updated ? kept.detail : null
 }
 
-/** Your pull requests and the ones waiting for your review (`folders`: to match them to). */
 export async function listPullRequests(folders: string[]): Promise<PullRequests> {
   if (!host.available) {
     await wait(700)
@@ -456,11 +431,8 @@ export async function checkoutPullRequest(
   return error ? { ok, error } : { ok }
 }
 
-// ---------- GitHub ----------
-
 let exampleSignedIn = true
 
-/** Whether the GitHub CLI is installed and who it's signed in as. */
 export async function githubStatus(): Promise<GitHubStatus> {
   if (!host.available) {
     await wait(350)
@@ -486,8 +458,6 @@ export async function githubStatus(): Promise<GitHubStatus> {
 
 export type SignInStep = Omit<Extract<HostMessage, { type: 'github.signin' }>, 'type'>
 
-/** Signs gh in on GitHub's own page; `onStep` hears the one-time code, then done or failed.
-    Gives a way to cancel it. */
 export function signInGitHub(onStep: (step: SignInStep) => void): () => void {
   if (!host.available) {
     const timers = [
@@ -524,7 +494,6 @@ export function signInGitHub(onStep: (step: SignInStep) => void): () => void {
   }
 }
 
-/** Makes another of gh's accounts the one it uses. */
 export async function switchGitHub(login: string): Promise<Done> {
   if (!host.available) {
     await wait(400)
@@ -536,8 +505,7 @@ export async function switchGitHub(login: string): Promise<Done> {
   return error ? { ok, error } : { ok }
 }
 
-/** What the pull requests page shows (Settings' GitHub section): kept in localStorage. */
-export type GitHubPrefs = { drafts: boolean; onlyOpened: boolean }
+type GitHubPrefs = { drafts: boolean; onlyOpened: boolean }
 
 const PREFS_KEY = 'yolren.github'
 const DEFAULT_PREFS: GitHubPrefs = { drafts: true, onlyOpened: false }
@@ -558,7 +526,6 @@ function readPrefs(): GitHubPrefs {
 }
 
 let prefs = readPrefs()
-/** Counts the times who's signed in changed (a sign-in, a switch), so pages read again. */
 let account = 0
 const listeners = new Set<() => void>()
 const tell = () => listeners.forEach((listener) => listener())
@@ -581,14 +548,10 @@ export function useGitHubPrefs() {
   return useSyncExternalStore(subscribe, () => prefs)
 }
 
-/** Changes whenever who gh is signed in as changes. */
 export function useGitHubAccount() {
   return useSyncExternalStore(subscribe, () => account)
 }
 
-// ---------- New project ----------
-
-/** Where new projects go unless another place is picked. */
 export async function projectsHome(): Promise<string> {
   if (!host.available) return '~/code'
   const { path } = await next(

@@ -1,8 +1,3 @@
-/**
- * The icons a project can wear: 60 filled Tabler icons, in the same solid
- * one-colour style as the sidebar's own icons. Six rows of ten, grouped:
- * files and data, tech, creative, business, symbols, nature and fun.
- */
 import {
   IconArchiveFilled,
   IconAwardFilled,
@@ -67,10 +62,9 @@ import {
   type Icon,
 } from '@tabler/icons-react'
 
-export type ProjectIconEntry = { id: string; label: string; Icon: Icon }
+type ProjectIconEntry = { id: string; label: string; Icon: Icon }
 
 export const PROJECT_ICONS: readonly ProjectIconEntry[] = [
-  // Files and data
   { id: 'folder', label: 'Folder', Icon: IconFolderFilled },
   { id: 'file', label: 'File', Icon: IconFileTextFilled },
   { id: 'book', label: 'Book', Icon: IconBookFilled },
@@ -81,7 +75,6 @@ export const PROJECT_ICONS: readonly ProjectIconEntry[] = [
   { id: 'layout', label: 'Layout', Icon: IconLayoutFilled },
   { id: 'table', label: 'Table', Icon: IconTableFilled },
   { id: 'database', label: 'Database', Icon: IconDatabaseFilled },
-  // Tech
   { id: 'desktop', label: 'Desktop', Icon: IconDeviceDesktopFilled },
   { id: 'mobile', label: 'Mobile', Icon: IconDeviceMobileFilled },
   { id: 'cloud', label: 'Cloud', Icon: IconCloudFilled },
@@ -92,7 +85,6 @@ export const PROJECT_ICONS: readonly ProjectIconEntry[] = [
   { id: 'flask', label: 'Flask', Icon: IconFlaskFilled },
   { id: 'microscope', label: 'Microscope', Icon: IconMicroscopeFilled },
   { id: 'puzzle', label: 'Puzzle', Icon: IconPuzzleFilled },
-  // Creative
   { id: 'palette', label: 'Palette', Icon: IconPaletteFilled },
   { id: 'paint', label: 'Paint', Icon: IconPaintFilled },
   { id: 'pencil', label: 'Pencil', Icon: IconPencilFilled },
@@ -103,7 +95,6 @@ export const PROJECT_ICONS: readonly ProjectIconEntry[] = [
   { id: 'headphones', label: 'Headphones', Icon: IconHeadphonesFilled },
   { id: 'feather', label: 'Feather', Icon: IconFeatherFilled },
   { id: 'quote', label: 'Quote', Icon: IconQuoteFilled },
-  // Business
   { id: 'briefcase', label: 'Briefcase', Icon: IconBriefcaseFilled },
   { id: 'pie', label: 'Pie chart', Icon: IconChartPieFilled },
   { id: 'chart', label: 'Chart', Icon: IconChartDotsFilled },
@@ -114,7 +105,6 @@ export const PROJECT_ICONS: readonly ProjectIconEntry[] = [
   { id: 'cart', label: 'Cart', Icon: IconShoppingCartFilled },
   { id: 'ticket', label: 'Ticket', Icon: IconTicketFilled },
   { id: 'tag', label: 'Tag', Icon: IconTagFilled },
-  // Symbols
   { id: 'bolt', label: 'Bolt', Icon: IconBoltFilled },
   { id: 'flame', label: 'Flame', Icon: IconFlameFilled },
   { id: 'sparkles', label: 'Sparkles', Icon: IconSparklesFilled },
@@ -125,7 +115,6 @@ export const PROJECT_ICONS: readonly ProjectIconEntry[] = [
   { id: 'trophy', label: 'Trophy', Icon: IconTrophyFilled },
   { id: 'award', label: 'Award', Icon: IconAwardFilled },
   { id: 'flag', label: 'Flag', Icon: IconFlagFilled },
-  // Nature and fun
   { id: 'leaf', label: 'Leaf', Icon: IconLeafFilled },
   { id: 'seedling', label: 'Seedling', Icon: IconSeedlingFilled },
   { id: 'cactus', label: 'Cactus', Icon: IconCactusFilled },
@@ -138,9 +127,4 @@ export const PROJECT_ICONS: readonly ProjectIconEntry[] = [
   { id: 'ghost', label: 'Ghost', Icon: IconGhostFilled },
 ]
 
-/** Drawn with the sidebar's own folder (FolderIcon), so a project that keeps
-    the default looks the same everywhere. */
 export const DEFAULT_PROJECT_ICON = 'folder'
-
-/** A project in the sidebar. `icon` is a PROJECT_ICONS id (absent: the folder). */
-export type ProjectInfo = { name: string; icon?: string; path?: string }

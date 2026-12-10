@@ -1,3 +1,5 @@
+import { PRODUCT_NAME } from '@harness/contracts'
+
 /**
  * Creatify: the composer's switch for creative work. A prompt sent with it on
  * carries CREATIFY_ATTACHMENT, which is no file. The server takes it off and
@@ -45,7 +47,7 @@ export function creatifyNote(skills: readonly CreatifySkill[]): string {
   if (skills.length === 0) return ''
   return [
     `${CREATIFY_NOTE_OPEN}${CREATIFY_NOTE_FIRST.trimEnd()}`,
-    "Before you start, choose the skill or skills below that fit the request and use them. They ship with TasteCode: load one through your skill tool where it lists TasteCode's skills, otherwise read its SKILL.md in full and follow it.",
+    `Before you start, choose the skill or skills below that fit the request and use them. They ship with ${PRODUCT_NAME}: load one through your skill tool where it lists ${PRODUCT_NAME}'s skills, otherwise read its SKILL.md in full and follow it.`,
     ...skills.map(
       (skill) => `- ${skill.name}${skill.summary ? `: ${skill.summary}` : ''} (${skill.file})`,
     ),

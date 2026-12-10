@@ -1,19 +1,10 @@
-/**
- * A message on its way out: the chat box's parts (message.ts: text, and attachments where
- * they sit) made into what the host takes. An image goes as its bytes, with a small
- * preview that stays with the chat; a file goes by its path (the agent reads it itself),
- * or, one with no path (pasted), as its text when it's small enough to be text.
- *
- * Also how the chat box's choices map onto an agent: which of the picker's models an agent
- * can run, and by what name.
- */
 import type { AgentId, ChatEffort, ChatMode, ChatPart, ChatSetup } from '@yolren/contracts'
 import { pathOf } from '../features/answers/paths'
 import type { Attachment, Part } from '../message'
 import { agentOf, canRun, carryEffort, defaultModel, modelById, modelKey } from '../models'
 
 /** The longest side of a kept preview, in pixels. */
-const THUMB = 96
+const THUMB = 560
 /** The most of a pathless file that's sent as text. */
 const TEXT_MAX = 200_000
 
@@ -24,7 +15,6 @@ function base64(bytes: Uint8Array) {
   return btoa(binary)
 }
 
-/** A small JPEG of an image, as a data URL; nothing if it can't be drawn. */
 async function thumbOf(file: File): Promise<string | undefined> {
   try {
     const picture = await createImageBitmap(file)
@@ -38,13 +28,12 @@ async function thumbOf(file: File): Promise<string | undefined> {
     context.fillRect(0, 0, canvas.width, canvas.height)
     context.drawImage(picture, 0, 0, canvas.width, canvas.height)
     picture.close()
-    return canvas.toDataURL('image/jpeg', 0.72)
+    return canvas.toDataURL('image/jpeg', 0.8)
   } catch {
     return undefined
   }
 }
 
-/** The message's parts for the host, in the order they were written. */
 export async function outgoing(
   parts: Part[],
   attachments: ReadonlyMap<number, Attachment>,
@@ -52,7 +41,7 @@ export async function outgoing(
   const out: ChatPart[] = []
   for (const part of parts) {
     if ('text' in part) {
-      out.push({ text: part.text })
+      out.push({ text: part.text.replace(/(^|\n)• /g, '$1- ') })
       continue
     }
     const item = attachments.get(part.attachment)
@@ -125,15 +114,10 @@ export function newSetup(model: string | undefined, choices = loadChoices()): Ch
   }
 }
 
-/* ---------- What the chat box starts on ---------- */
-
 const KEY = 'yolren.chat.setup'
 
 type Choices = { effort: ChatEffort; mode: ChatMode; questions: boolean }
 
-/** The effort, permissions and whether the agent may ask you things, as you last chose
-    them, for the next new chat. A new chat asks first, and may ask you questions, until
-    you choose otherwise. */
 export function loadChoices(): Choices {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? 'null') as {
@@ -156,7 +140,5 @@ export function loadChoices(): Choices {
 export function saveChoices(choices: Choices) {
   try {
     localStorage.setItem(KEY, JSON.stringify(choices))
-  } catch {
-    // Not kept: it lasts until the app closes.
-  }
+  } catch {}
 }

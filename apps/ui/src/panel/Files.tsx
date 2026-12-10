@@ -1,23 +1,3 @@
-/**
- * Files: the project's folder as a tree, read by the host a folder at a time (fs.list) as
- * you open them; what git ignores is quieter. A folder's icon turns into a chevron under
- * the pointer, and it opens downwards in place (the accordion's glide), hung from a faint
- * guide line. Press a file and it slides in over the tree (which drifts back and fades, as
- * a page pushed on a stack); Back slides it away again.
- *
- * The tree is yours to change: New file and New folder (the header's, or a folder's menu)
- * put a name field in place, at the top of the folder; F2 or Rename turns a row's name into
- * one; drag a row onto a folder to move it there (a closed folder opens if you wait on
- * it); Duplicate, Copy path, Reveal in Finder, and Move to Trash (⌘⌫). Right-click a row,
- * or the empty space, for its menu. ↑ ↓ move between rows, → ← open and close folders.
- * A new name field opens out, pushing the rows down, and folds away if you leave it empty.
- * After any change the rows glide to their places (flip.ts), and a new or renamed entry
- * flies from where it was named to where it sorts, lit for a moment.
- *
- * A text file opens in the code editor (CodeEditor.tsx, loaded the first time): edit it,
- * ⌘S saves (refusing to write over a file that changed on disk since it was read, unless
- * you say so), ⌘K asks an agent about the lines selected. Images show on a checkerboard.
- */
 import type { FileEntry } from '@yolren/contracts'
 import {
   lazy,
@@ -75,43 +55,27 @@ import { REVEAL, TRASH, TRASH_KEYS, WINDOWS } from '../system'
 
 const CodeEditor = lazy(() => import('./CodeEditor'))
 
-/** Entries drawn in a folder before "Show N more". */
 const FIRST_ENTRIES = 400
-/** How long a file takes to slide in or out (panel.css: .yl-files). */
 const PUSH_MS = 420
-/** How long a dragged row waits over a closed folder before it opens. */
 const OPEN_ON_HOVER_MS = 650
-/** How long a note at the tree's foot stays. */
 const NOTICE_MS = 3200
-/** A row being dragged (only rows of this tree are taken). */
 const DRAG_TYPE = 'application/x-yolren-path'
-/** How long a new or renamed entry stays lit (panel.css: yl-fresh). */
 const FRESH_MS = 1400
-/** An empty new name field folding away (panel.css: yl-new-close). */
 const FIELD_CLOSE_MS = 160
-/** A new file opens once its row has landed in the tree (flip.ts's glide). */
 const LANDED_MS = 320
-/** Go to file lifting away before it's taken out (panel.css: yl-qo-out). */
 const QUICK_CLOSE_MS = 150
-/** Leaving with unsaved changes: the file's view shakes, side to side, settling. */
 const SHAKE_MS = 440
 const SHAKE: Keyframe[] = [0, -9, 8, -6, 4, -2, 0].map((x) => ({ translate: `${x}px 0` }))
-/** The name field's card drawing in from its row's edges, and spreading back out to them as
-    the field goes (the chat list's rename: desktop.css, .yl-crow__field). */
 const CARD_IN = {
   duration: 280,
   easing: 'cubic-bezier(0.25, 1, 0.5, 1)',
   fill: 'backwards',
 } as const
 const CARD_FADE_IN = { duration: 180, easing: 'ease', fill: 'backwards' } as const
-/** The row back in the field's place, its card spreading away (panel.css: yl-card-spread). */
 const BACK_MS = 300
 
-/** How the name field's card covers its row: the scale that takes each of its edges out to
-    the row's, and the point it scales about. */
 type Cover = { scale: string; origin: string }
 
-/** Worked out from the card at rest (its scale 1), and kept on it for when it goes. */
 function measureCover(card: HTMLElement): Cover {
   const row = card.parentElement!.getBoundingClientRect()
   const box = card.getBoundingClientRect()
@@ -135,8 +99,6 @@ const coverOf = (card: HTMLElement | null | undefined): Cover | undefined =>
     ? { scale: card.dataset['cover'], origin: card.style.transformOrigin }
     : undefined
 
-/** The row back where the name field was: its grey comes back and the field's card spreads
-    out to its edges as it fades (panel.css, .yl-tree__row[data-back]). */
 function runBack(row: HTMLElement | undefined, cover: Cover | undefined) {
   if (!row || !cover || reducedMotion()) return
   row.style.setProperty('--yl-cover', cover.scale)
@@ -145,8 +107,6 @@ function runBack(row: HTMLElement | undefined, cover: Cover | undefined) {
   window.setTimeout(() => delete row.dataset['back'], BACK_MS)
 }
 
-/** A still copy of the name field, as it looks at rest: its opening animations off, and
-    the name typed in it. */
 function fieldCopy(field: HTMLElement) {
   const copy = stillCopy(field)
   copy.dataset['still'] = ''
@@ -162,12 +122,9 @@ const MAC = /Mac|iP/.test(navigator.platform)
 const MOD = MAC ? '⌘' : 'Ctrl+'
 
 type Listing = { entries: FileEntry[]; error?: string }
-/** A name field in the tree: renaming a row, or a new file or folder in `dir`. */
 type Editing =
-  | { kind: 'rename'; path: string; /** The row's grey as it was. */ was?: string }
-  | { kind: 'new'; dir: string; folder: boolean }
+  { kind: 'rename'; path: string; was?: string } | { kind: 'new'; dir: string; folder: boolean }
 
-// Paths in the tree are the system's own (\ on Windows): see paths.ts.
 const join = joinPath
 const parentOf = dirName
 const baseOf = baseName
@@ -179,9 +136,6 @@ export function FilesPane({ active }: PaneProps) {
   const [tree, setTree] = useState<Record<string, Listing>>({})
   const [openDirs, setOpenDirs] = useState<string[]>([])
   const [more, setMore] = useState<string[]>([])
-  // The file on view (`key`: one per opening, so a rename keeps its editor), and whether
-  // it's in (it stays drawn while it slides away).
-  // `focus`: the editor takes the keys as it opens (a file from Go to file).
   const [file, setFile] = useState<{
     path: string
     key: number
@@ -204,19 +158,20 @@ export function FilesPane({ active }: PaneProps) {
   const hoverOpen = useRef<{ dir: string; timer: number } | null>(null)
   const [notice, setNotice] = useState<{ text: string; at: number } | null>(null)
   const treeEl = useRef<HTMLDivElement>(null)
-  // Go to file (⌘P): open, or fading away.
+  const fieldRow = () => treeEl.current?.querySelector('.yl-tree__editing > .yl-tree__row')
+  const rowOf = (path: string) =>
+    [...(treeEl.current?.querySelectorAll<HTMLElement>('.yl-tree__row[data-path]') ?? [])].find(
+      (row) => row.dataset['path'] === path,
+    )
   const [quick, setQuick] = useState<'open' | 'closing' | null>(null)
   const viewer = useRef<ViewerHandle>(null)
-  // Where the rows were before a change (settle), and the entry it made, lit a moment.
   const flipFrom = useRef<Snapshot | null>(null)
-  // The entry a name field made, which flies from the field only if it lands there.
   const flipField = useRef<{
     key: string
     copy: HTMLElement | null
     box?: DOMRect
     cover?: Cover | undefined
   } | null>(null)
-  /** A rename let go: its row, back, to run the field's card back out over. */
   const letGo = useRef<{ path: string; cover: Cover | undefined } | null>(null)
   const [fresh, setFresh] = useState<string | null>(null)
 
@@ -226,13 +181,6 @@ export function FilesPane({ active }: PaneProps) {
     return listing
   }
 
-  /** Reads folders again, then puts them in with the rest of a change in one go, every row
-      gliding from where it was. `landing`: the row a key's entry comes from (a dragged
-      row, or the name field), so it flies from there to its place. From the name field it
-      flies only if its place is where the field was: travelling, it would cover the rows
-      it passed (a file in the folder seemed to vanish as a new one sorted past it), so
-      instead the field fades where it was, the rows close up, and the entry comes in where
-      it sorts. */
   const settle = async (
     dirs: string[],
     change: () => void,
@@ -263,7 +211,6 @@ export function FilesPane({ active }: PaneProps) {
     change()
   }
 
-  // The glide, once the change is drawn.
   useLayoutEffect(() => {
     const el = treeEl.current
     const from = flipFrom.current
@@ -280,10 +227,7 @@ export function FilesPane({ active }: PaneProps) {
       if (!stays) from.delete(field.key)
     }
     play(el, from, QUICK_LEAVE)
-    // Where the field was: its name is the row's now, and its card spreads away over it.
     if (stays) runBack(row, field?.cover)
-    // Elsewhere: the field fades where it was, quickly, so its name is gone before the
-    // rows closing up under it get there.
     else if (field?.copy && field.box && !reducedMotion()) {
       const { copy, box } = field
       const origin = el.getBoundingClientRect()
@@ -321,15 +265,8 @@ export function FilesPane({ active }: PaneProps) {
     return () => clearTimeout(timer)
   }, [fresh])
 
-  /** The name field's row, where a new or renamed entry flies from. */
-  const fieldRow = () => treeEl.current?.querySelector('.yl-tree__editing > .yl-tree__row')
-  const rowOf = (path: string) =>
-    [...(treeEl.current?.querySelectorAll<HTMLElement>('.yl-tree__row[data-path]') ?? [])].find(
-      (row) => row.dataset['path'] === path,
-    )
   const say = (text: string) => setNotice({ text, at: Date.now() })
 
-  // Another project: start over.
   useEffect(() => {
     setTree({})
     setOpenDirs([])
@@ -341,13 +278,11 @@ export function FilesPane({ active }: PaneProps) {
     setQuick(null)
   }, [root])
 
-  // The top folder as it comes up (and the open ones again on refresh).
   useEffect(() => {
     if (!active || !root) return
     void list(root)
     for (const dir of openDirs) void list(dir)
     preloadFiles(root)
-    // Only on coming up, another project or a refresh: not every time a folder opens.
   }, [active, root, spins])
 
   useEffect(() => {
@@ -358,7 +293,6 @@ export function FilesPane({ active }: PaneProps) {
 
   const openDir = async (dir: string) => {
     if (dir === root || openDirs.includes(dir)) return
-    // Read first, then open, so it glides open with its entries in it.
     if (!tree[dir]) await list(dir)
     setOpenDirs((all) => (all.includes(dir) ? all : [...all, dir]))
   }
@@ -366,7 +300,6 @@ export function FilesPane({ active }: PaneProps) {
   const toggle = async (dir: string) => {
     if (openDirs.includes(dir)) {
       setOpenDirs((all) => all.filter((one) => !inside(one, dir)))
-      // A selection inside goes to the folder, where it can be seen.
       setSelected((now) => (now && now !== dir && inside(now, dir) ? dir : now))
       return
     }
@@ -385,14 +318,11 @@ export function FilesPane({ active }: PaneProps) {
 
   const back = () => {
     setViewing(false)
-    // Gone once it has slid away, unless another file came in meanwhile.
     const push = pushes.current
     window.setTimeout(() => {
       if (pushes.current === push) setFile(null)
     }, PUSH_MS)
   }
-
-  /* ---------- Go to file ---------- */
 
   const openQuick = () => {
     if (root) setQuick('open')
@@ -404,7 +334,6 @@ export function FilesPane({ active }: PaneProps) {
     if (refocus) viewer.current?.focus()
   }
 
-  // ⌘P while Files is up.
   useEffect(() => {
     if (!active || !root) return
     const onKey = (e: globalThis.KeyboardEvent) => {
@@ -418,8 +347,6 @@ export function FilesPane({ active }: PaneProps) {
     return () => window.removeEventListener('keydown', onKey)
   }, [active, root])
 
-  /** A file from Go to file: opened, with the folders on the way to it opened in the tree
-      behind (so Back finds it there, selected). A file with unsaved changes asks first. */
   const goTo = (relative: string) => {
     if (!root) return
     const path = join(root, relative)
@@ -438,18 +365,12 @@ export function FilesPane({ active }: PaneProps) {
     else void go()
   }
 
-  /* ---------- Changing the tree ---------- */
-
-  /** Whether a row shows: every folder above it, up to the project's, is open. */
   const shows = (path: string) => {
     for (let dir = parentOf(path); root && dir !== root && inside(dir, root); dir = parentOf(dir))
       if (!openDirs.includes(dir)) return false
     return true
   }
 
-  /** Where a new file goes: into the selected folder, beside the selected file, or the top.
-      A selection tucked away in a closed folder doesn't count (the field would open out of
-      sight in there). */
   const targetDir = () => {
     if (!root || !selected || !inside(selected, root) || selected === root || !shows(selected))
       return root
@@ -463,7 +384,6 @@ export function FilesPane({ active }: PaneProps) {
     setEditing({ kind: 'new', dir, folder: folderNew })
   }
 
-  /** Open folders, the selection and the file on view follow a move or rename. */
   const followMove = (from: string, to: string) => {
     const swap = (path: string) => (inside(path, from) ? to + path.slice(from.length) : path)
     setOpenDirs((all) => all.map(swap))
@@ -477,7 +397,6 @@ export function FilesPane({ active }: PaneProps) {
     const done = await createEntry(path, folderNew)
     if (!done.ok)
       return done.error === 'exists' ? `“${name}” is already here.` : "Couldn't make it."
-    // What shows in this folder: the entry, or the first folder of a name with folders in it.
     const top = join(dir, splitPath(name)[0]!)
     await settle(
       [dir],
@@ -488,14 +407,12 @@ export function FilesPane({ active }: PaneProps) {
       },
       { key: top, from: fieldRow(), field: true },
     )
-    // A name with folders in it: open the way to it.
     const parts = splitPath(name).slice(0, -1)
     let at = dir
     for (const part of parts) {
       at = join(at, part)
       await openDir(at)
     }
-    // Opened once it has landed in the tree, so you see where it went.
     if (!folderNew) window.setTimeout(() => void show(path), reducedMotion() ? 0 : LANDED_MS)
     return null
   }
@@ -568,8 +485,6 @@ export function FilesPane({ active }: PaneProps) {
     })
   }
 
-  /* ---------- Menu ---------- */
-
   const isDirPath = (path: string) =>
     path === root || !!tree[parentOf(path)]?.entries.find((one) => one.name === baseOf(path))?.dir
 
@@ -614,15 +529,11 @@ export function FilesPane({ active }: PaneProps) {
     setMenu({ path, dir: isDirPath(path), point: { x: e.clientX, y: e.clientY } })
   }
 
-  /* ---------- Keys ---------- */
-
-  /** The rows you can see, in order (not those inside a closed folder). */
   const visibleRows = () =>
     [...(treeEl.current?.querySelectorAll<HTMLElement>('.yl-tree__row[data-path]') ?? [])].filter(
       (row) => !row.closest('.yl-acc:not([data-open])'),
     )
 
-  /** The row's grey as it is now goes with the field, fading as its card draws in. */
   const startRename = (path: string) => {
     const row = rowOf(path)
     setEditing({ kind: 'rename', path, was: row && getComputedStyle(row).backgroundColor })
@@ -666,8 +577,6 @@ export function FilesPane({ active }: PaneProps) {
     }
   }
 
-  /* ---------- Dragging rows onto folders ---------- */
-
   const dragTo = (into: string) => ({
     onDragOver: (e: DragEvent) => {
       const from = dragging.current
@@ -676,7 +585,6 @@ export function FilesPane({ active }: PaneProps) {
       e.stopPropagation()
       e.dataTransfer.dropEffect = 'move'
       if (drop !== into) setDrop(into)
-      // Waiting on a closed folder opens it.
       if (into !== root && !openDirs.includes(into) && hoverOpen.current?.dir !== into) {
         if (hoverOpen.current) clearTimeout(hoverOpen.current.timer)
         hoverOpen.current = {
@@ -719,8 +627,6 @@ export function FilesPane({ active }: PaneProps) {
     },
   })
 
-  /* ---------- Rows ---------- */
-
   const newField = (dir: string, depth: number) =>
     editing?.kind === 'new' &&
     editing.dir === dir && (
@@ -737,7 +643,6 @@ export function FilesPane({ active }: PaneProps) {
       />
     )
 
-  /** A folder's entries, each a row; open folders with theirs under them. */
   const level = (dir: string, depth: number) => {
     const listing = tree[dir]
     if (!listing) return null
@@ -745,8 +650,6 @@ export function FilesPane({ active }: PaneProps) {
     const field = newField(dir, depth)
     if (!listing.entries.length) {
       if (field) return field
-      // The folder itself empty (a new chat's own folder, say): said in the middle, with a
-      // way to start, rather than a lone quiet word at the top.
       if (dir === root)
         return (
           <Empty
@@ -872,11 +775,16 @@ export function FilesPane({ active }: PaneProps) {
     <>
       <PaneHead title="Files" detail={root ? folder.display : undefined}>
         {root && (
-          <Tool label="Go to file" keys={`${MOD}P`} pressed={quick === 'open'} onClick={openQuick}>
+          <Tool
+            label="Go to file"
+            keys={`${MOD}P`}
+            pressed={quick === 'open'}
+            className="f-files-goto"
+            onClick={openQuick}
+          >
             <SearchIcon />
           </Tool>
         )}
-        {/* The tree's tools, while it's the tree on view: a file open keeps only search. */}
         <ToolFold shown={!!root && !viewing}>
           <Tool label="New file" onClick={() => void startNew(false)}>
             <FilePlusIcon />
@@ -956,7 +864,6 @@ export function FilesPane({ active }: PaneProps) {
         anchor={menuAnchor}
         point={menu?.point ?? null}
         label={menu ? baseOf(menu.path) : 'File'}
-        // Move to Recycle Bin is longer than Move to Trash.
         width={WINDOWS ? 264 : 232}
         choices={menu ? menuChoices(menu.path, menu.dir) : []}
         value=""
@@ -968,16 +875,14 @@ export function FilesPane({ active }: PaneProps) {
   )
 }
 
-/** A name being typed into the tree, in a row's place: Enter keeps it, Escape (or leaving
-    it empty or as it was) lets it go. A clash keeps it open with a note under it. */
 function NameField({
   depth,
   icon,
   initial,
   label,
   placeholder,
-  isNew = false,
-  selectStem = false,
+  isNew: isNewIn,
+  selectStem: selectStemIn,
   was,
   onDone,
   onCancel,
@@ -987,16 +892,14 @@ function NameField({
   initial: string
   label: string
   placeholder?: string
-  /** The row's grey as it was, fading as the field's card draws in (renaming). */
   was?: string | undefined
-  /** A new entry's field: it opens out, and folds away when left empty. */
   isNew?: boolean
-  /** Select the name without its extension (renaming a file). */
   selectStem?: boolean
-  /** Resolves to a note when it couldn't be done. */
   onDone: (name: string) => Promise<string | null>
   onCancel: () => void
 }) {
+  const isNew = isNewIn ?? false
+  const selectStem = selectStemIn ?? false
   const [value, setValue] = useState(initial)
   const [error, setError] = useState<string | null>(null)
   const [leaving, setLeaving] = useState(false)
@@ -1011,8 +914,6 @@ function NameField({
     window.setTimeout(onCancel, FIELD_CLOSE_MS)
   }
 
-  // The card draws in from the row's edges onto its place (a new entry's once its room has
-  // opened); the text is where the row's was from the first frame.
   useLayoutEffect(() => {
     const box = card.current
     if (!box) return
@@ -1088,15 +989,11 @@ function NameField({
   )
 }
 
-/** What Files can ask of the file on view. */
 type ViewerHandle = {
-  /** Leave for `then` (another file), asking first if there are unsaved changes. */
   leave(then: () => void): void
   focus(): void
 }
 
-/** The file on view: its header (name, folder, size; Save and the agent while editing)
-    over the editor, an image, or a note. */
 function Viewer({
   ref,
   root,
@@ -1120,12 +1017,9 @@ function Viewer({
   const [url, setUrl] = useState<string | null>(null)
   const editor = useRef<EditorHandle>(null)
   const [dirty, setDirty] = useState(false)
-  // Saving, or what needs an answer: unsaved changes on the way out, a file that changed
-  // on disk, a save that failed.
   const [state, setState] = useState<'saving' | 'leaving' | 'changed' | 'failed' | null>(null)
   const mtime = useRef<number | undefined>(undefined)
   const dirtyNow = useRef(false)
-  // Where to go once unsaved changes are answered: back to the tree, or another file.
   const then = useRef<() => void>(onBack)
   const text = view?.kind === 'text'
   const editable = text && !view.truncated
@@ -1138,7 +1032,6 @@ function Viewer({
     dirtyNow.current = dirty
   }, [dirty])
 
-  // An image's bytes as something an <img> can show, let go when it's gone.
   useEffect(() => {
     if (view?.kind !== 'image' || !view.data) return
     const made = URL.createObjectURL(new Blob([view.data as BlobPart], { type: view.mime }))
@@ -1146,7 +1039,6 @@ function Viewer({
     return () => URL.revokeObjectURL(made)
   }, [view])
 
-  // Changed on disk while it's open and unedited (back in the window): read again, quietly.
   useEffect(() => {
     if (!active || !editable) return
     const check = async () => {
@@ -1186,8 +1078,6 @@ function Viewer({
     setState(null)
   }
 
-  // The agent box's way to the file: it saves first, reads the agent's change in, and can
-  // put it back.
   const agent: EditorAgent = {
     root,
     save: () => save(),
@@ -1212,7 +1102,6 @@ function Viewer({
     then.current = next
     if (!dirty) return next()
     setState('leaving')
-    // Not saved: the view shakes its head, each time you try (the user's ask).
     const page = head.current?.closest<HTMLElement>('.yl-files__view')
     if (page && !reducedMotion())
       page.animate(SHAKE, { duration: SHAKE_MS, easing: 'ease-out', composite: 'add' })
@@ -1277,7 +1166,6 @@ function Viewer({
             ) : (
               view &&
               view.kind !== 'missing' && (
-                // Edited, it folds away as Save comes in, and back once saved.
                 <span className="yl-view__size" data-hidden={dirty || undefined}>
                   {size && `${size.w} × ${size.h} · `}
                   {text ? `${lines.toLocaleString()} lines · ` : ''}
@@ -1355,7 +1243,6 @@ function Viewer({
   )
 }
 
-/** The text as plain numbered lines, while the editor loads (so nothing blinks). */
 function PlainText({ text }: { text: string }) {
   const lines = text.replace(/\n$/, '').split('\n')
   return (

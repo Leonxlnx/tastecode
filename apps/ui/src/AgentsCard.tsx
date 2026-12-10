@@ -1,16 +1,3 @@
-/**
- * The card at the foot of the sidebar that speaks for the agents, only when there's
- * something to say:
- *
- * - nobody is signed in: "Connect your agents", which opens Settings;
- * - the account in use changed by itself (its sign-in ended): what happened, until you've
- *   seen it;
- * - the account in use is at its limit: when it's back (work stays on it: nothing moves
- *   to another account at a limit, which breaks the agents' rules).
- *
- * Otherwise it's folded away (the chats take its room). It opens and folds as the menus'
- * rows do (.yl-acc), keeping its last words while it folds. Styles: desktop.css.
- */
 import { useState } from 'react'
 import type { Agent, AgentId } from '@yolren/contracts'
 import {
@@ -27,7 +14,6 @@ import {
 } from './agents'
 import { ProviderLogo } from './ProviderLogo'
 
-/** Until when a switch has been seen (the newest `moved.at` dismissed), on this machine. */
 const SEEN_KEY = 'yolren.agents.seen'
 
 function loadSeen() {
@@ -43,9 +29,7 @@ type Words = {
   logos: AgentId[]
   title: string
   line: string
-  /** What its button does: open Settings (`open`), or just put the card away. */
   action: { label: string; open: boolean }
-  /** The switch this is about, marked seen when the card is put away. */
   at?: number
 }
 
@@ -59,7 +43,6 @@ const namesOf = (named: Agent[], of: number) =>
     ? `${named.map((agent) => agent.name).join(', ')} or another agent`
     : named.map((agent) => agent.name).join(' or ')
 
-/** An account's name, short enough for the sidebar: an address without its domain. */
 const short = (agent: Agent, id: string) => {
   const account = accountOf(agent, id)
   return account ? nameOf(agent, account).replace(/@.*$/, '') : 'another account'
@@ -67,7 +50,6 @@ const short = (agent: Agent, id: string) => {
 
 function wordsFor(state: Agents, seen: number, now: number): Words | null {
   const { agents } = state
-  // The newest switch nobody has seen yet.
   const moved = agents
     .filter((agent) => agent.moved && agent.moved.at > seen)
     .sort((a, b) => b.moved!.at - a.moved!.at)[0]
@@ -100,7 +82,6 @@ function wordsFor(state: Agents, seen: number, now: number): Words | null {
     }
   }
 
-  // The account in use is out: when it's back.
   for (const agent of agents) {
     const account = accountOf(agent)
     if (!account?.signedIn || (account.standing !== 'held' && account.standing !== 'spent'))
@@ -123,7 +104,6 @@ export function AgentsCard({ onOpen }: { onOpen: () => void }) {
   const now = useNow()
   const [seen, setSeen] = useState(loadSeen)
   const words = wordsFor(state, seen, now)
-  // What it said last stays while it folds away.
   const [last, setLast] = useState<Words | null>(null)
   if (words && (words.key !== last?.key || words.line !== last.line)) setLast(words)
   const shown = words ?? last
@@ -134,9 +114,7 @@ export function AgentsCard({ onOpen }: { onOpen: () => void }) {
       setSeen(shown.at)
       try {
         localStorage.setItem(SEEN_KEY, String(shown.at))
-      } catch {
-        // Not kept: it shows again next time.
-      }
+      } catch {}
     }
     if (shown.action.open) onOpen()
   }

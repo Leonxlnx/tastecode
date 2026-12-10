@@ -4,11 +4,13 @@
  * The row offers to carry the chat on elsewhere; Choose… opens a menu of the other agents you
  * can use, each with the model it would start on; picking one starts a new chat there that
  * carries this one's conversation (`thread.start` with `continueFrom`) and sends your last
- * message again, and shows it in a tab of its own. This chat stays as it was.
+ * message again, and shows it in a tab of its own. This chat stays as it was. Where the
+ * readings say the chat's account is full and another account of its agent has room
+ * (accountRoom.ts), the menu first offers to carry it on there, as the same agent.
  */
 import { useRef, useState } from 'react'
 import type { ChatInfo, ChatItem, ChatPart, ChatSummary } from '@yolren/contracts'
-import { useAgents } from '../agents'
+import { logoFor, nameOf, useAgents } from '../agents'
 import { ChoiceMenu, type Choice } from '../ChoiceMenu'
 import { ForkIcon } from '../icons'
 import { usable } from '../models'
@@ -16,6 +18,7 @@ import { ProviderLogo } from '../ProviderLogo'
 import { sameSource } from '../engine/core/sources'
 import { tierFor } from '../features/agentset/fast'
 import { runnableMode } from './outgoing'
+import { roomElsewhere } from './accountRoom'
 import { sendMessage } from './store'
 import '../styles/features/agentset.css'
 
@@ -30,6 +33,9 @@ function failedAsk(items: ChatItem[]): ChatPart[] | null {
   const text = user.parts.map((part) => ('text' in part ? part.text : '')).join('')
   return text.trim() ? [{ text }] : null
 }
+
+/** The menu's choice for the same agent on another account (agent ids never start so). */
+const ACCOUNT_CHOICE = ':account'
 
 export function ContinueRow({
   chat,
@@ -48,19 +54,54 @@ export function ContinueRow({
   const button = useRef<HTMLButtonElement>(null)
   const parts = failedAsk(items)
   const others = chat ? usable(agents, known).filter((one) => !sameSource(one.id, chat.agent)) : []
-  const shown = !!chat && chat.state === 'failed' && !!parts && others.length > 0
+  // The same agent on another of your accounts, where the readings say this one is full.
+  const room = chat && info ? roomElsewhere(agents, chat.agent, info.account) : undefined
+  const shown = !!chat && chat.state === 'failed' && !!parts && (others.length > 0 || !!room)
 
-  const choices: Choice[] = others.map((provider) => {
-    const model = provider.models.find((one) => one.default) ?? provider.models[0]!
-    return {
-      id: provider.id,
-      label: provider.name,
-      detail: model.name,
-      icon: <ProviderLogo src={provider.logo} />,
-    }
-  })
+  // The model it carries on with: the chat's own, by the name its agent gives it.
+  const ownModel = room?.agent.models?.find((one) => one.id === info?.setup.model)?.name
+  const own: Choice[] = room
+    ? [
+        {
+          id: ACCOUNT_CHOICE,
+          label: `Continue on ${nameOf(room.agent, room.account)}`,
+          ...(ownModel ? { detail: ownModel } : {}),
+          icon: <ProviderLogo src={logoFor(room.agent)} />,
+        },
+      ]
+    : []
+  const choices: Choice[] = own.concat(
+    others.map((provider) => {
+      const model = provider.models.find((one) => one.default) ?? provider.models[0]!
+      return {
+        id: provider.id,
+        label: provider.name,
+        detail: model.name,
+        icon: <ProviderLogo src={provider.logo} />,
+      }
+    }),
+  )
+
+  /** Carries the chat on as the agent's other account, with the setup it has. */
+  const goOn = () => {
+    if (!chat || !parts || !room || !info) return
+    const made = sendMessage(
+      null,
+      parts,
+      { ...info.setup, agent: room.agent.id },
+      chat.cwd,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      chat.id,
+      room.account.id,
+    )
+    onOpen(made)
+  }
 
   const go = (agent: string) => {
+    if (agent === ACCOUNT_CHOICE) return goOn()
     const provider = others.find((one) => one.id === agent)
     const model = provider?.models.find((one) => one.default) ?? provider?.models[0]
     if (!chat || !parts || !provider || !model) return
@@ -91,7 +132,11 @@ export function ContinueRow({
           <span className="yl-now__mark f-agentset-cont__mark">
             <ForkIcon />
           </span>
-          <span className="yl-now__doing">Carry this chat on in another agent</span>
+          <span className="yl-now__doing">
+            {others.length > 0
+              ? 'Carry this chat on in another agent'
+              : 'Carry this chat on in another account'}
+          </span>
           <span className="f-agentset-cont__gap" />
           <button
             ref={button}
