@@ -119,7 +119,7 @@ function fieldCopy(field: HTMLElement) {
 }
 
 const MAC = /Mac|iP/.test(navigator.platform)
-const MOD = MAC ? '⌘' : 'Ctrl+'
+const MOD = MAC ? '⌘' : 'Ctrl '
 
 type Listing = { entries: FileEntry[]; error?: string }
 type Editing =
