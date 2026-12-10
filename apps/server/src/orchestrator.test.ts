@@ -2230,30 +2230,37 @@ describe('reply style', () => {
 
 describe('visual format', () => {
   it.each(ProviderIdSchema.options)(
-    'tells %s chats, Side chats and resumed chats how to write a visual',
+    'tells %s chats and Side chats how to write a visual',
     async (provider) => {
-      const { orchestrator, startedOptions, resumedOptions, store } = harness()
+      const { orchestrator, startedOptions, store } = harness()
       const parent = await orchestrator.startThread(provider, process.cwd())
       store.append(parent.id, userMessage(`user-${provider}`, 'Question', 'parent-turn'))
       await orchestrator.startSideThread(parent.id)
-      store.addThread({
-        id: `persisted-${provider}`,
-        projectPath: process.cwd(),
-        provider,
-        title: 'Persisted',
-      })
-      await orchestrator.setThreadApproval(`persisted-${provider}`, 'full')
 
-      // Codex and Grok resume here; the rest start a fresh session for the persisted chat.
-      const all = [...startedOptions, ...resumedOptions]
-      expect(all).toHaveLength(3)
-      for (const options of all) {
+      expect(startedOptions).toHaveLength(2)
+      for (const options of startedOptions) {
         expect(options.instructions).toContain('clear, capable teammate')
         expect(options.instructions).toContain(VISUAL_FORMAT_INSTRUCTIONS)
       }
       await orchestrator.disposeAll()
     },
   )
+
+  it('tells a resumed chat how to write a visual', async () => {
+    const store = new Store(':memory:')
+    store.addProject('/repo')
+    store.addThread({
+      id: 'persisted-thread',
+      projectPath: '/repo',
+      provider: 'codex',
+      title: 'Persisted',
+    })
+    const { orchestrator, resumedOptions } = harness(undefined, store)
+
+    await orchestrator.submitTurn('persisted-thread', 'continue')
+
+    expect(resumedOptions[0]?.instructions).toContain(VISUAL_FORMAT_INSTRUCTIONS)
+  })
 
   it('shows the format with an example the chat can draw', () => {
     const example = /```visual\n(.+)\n```/.exec(VISUAL_FORMAT_INSTRUCTIONS)?.[1]
