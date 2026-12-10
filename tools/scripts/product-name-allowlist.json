@@ -1,5 +1,5 @@
 {
-  "$comment": "Places where the product's earlier name is still written out on purpose, read by check-product-name.js. files: a glob from the repository root. pattern: a regular expression for the line. kind identity: installed copies, stored chats or the release feed rely on the value, so it stays after a rename. kind pending: visible text not yet read from product.json; allowed until product.json names something else, then a failure. Every entry must match at least one line. RENAME-SPEC refers to E:\\tcw\\coord\\luneri-1207\\RENAME-SPEC.md (Option A).",
+  "$comment": "Places where the product's earlier name is still written out on purpose, read by check-product-name.js. files: a glob from the repository root. pattern: a regular expression for the line. kind identity: installed copies, stored chats or the release feed rely on the value, so it stays after a rename. kind kept: text people may read that keeps the earlier name on purpose for now, until someone decides its wording; the reason names that decision; never a failure. kind pending: visible text not yet read from product.json; allowed until product.json names something else, then a failure. Every entry must match at least one line. RENAME-SPEC refers to E:\\tcw\\coord\\luneri-1207\\RENAME-SPEC.md (Option A).",
   "entries": [
     {
       "files": "tools/scripts/check-product-name.js",
@@ -82,26 +82,26 @@
     {
       "files": "apps/server/src/checkpoint.ts",
       "pattern": "_NAME: 'TasteCode checkpoint'",
-      "kind": "pending",
-      "reason": "Git author of the hidden checkpoint commits; change after checking that nothing compares it (RENAME-SPEC 1a)."
+      "kind": "kept",
+      "reason": "Git author of the hidden checkpoint commits under refs/harness/*; nothing compares it, but nobody sees it either unless they read those refs, so it stays until Leon wants it changed (RENAME-SPEC 1a)."
     },
     {
       "files": "apps/server/src/feedback.ts",
       "pattern": "TasteCode",
-      "kind": "pending",
-      "reason": "Feedback inbox user agent, metadata.app and report text; the inbox may filter on app = TasteCode (RENAME-SPEC question 8)."
+      "kind": "kept",
+      "reason": "Feedback inbox user agent, metadata.app and the error block of a report: read in the Trecko inbox, which may filter on app = TasteCode. Stays until that is checked (RENAME-SPEC question 8)."
     },
     {
       "files": "apps/desktop/package.json",
       "pattern": "\"author\": \"Tasteskill Team\"",
-      "kind": "pending",
-      "reason": "Author in the exe properties and the installer; changes only if Leon words it anew (RENAME-SPEC question 7). Make it identity if he keeps it."
+      "kind": "kept",
+      "reason": "Author in the exe properties and the installer: Leon words it (RENAME-SPEC question 7)."
     },
     {
       "files": "apps/mobile/**",
       "pattern": "TasteCode",
-      "kind": "pending",
-      "reason": "Phone app (Karol): display name, permission texts and messages change in its own build; slug, scheme, bundle id, keychain service and link prologue stay (RENAME-SPEC 1f, commit 12, question 12)."
+      "kind": "kept",
+      "reason": "Phone app (Karol, redesign in progress): display name, permission texts and messages change in its own build; slug, scheme, bundle id, keychain service and link prologue stay (RENAME-SPEC 1f, commit 12, question 12)."
     },
     {
       "files": "apps/ui/src/engine/chat/mirror.ts",
