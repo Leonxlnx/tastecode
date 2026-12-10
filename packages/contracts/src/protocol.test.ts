@@ -2784,6 +2784,38 @@ describe('subagents.settings', () => {
   })
 })
 
+describe('computer use', () => {
+  const status = { available: true, enabled: false, controlling: [] }
+
+  it('reports availability, the setting and the chats in control', () => {
+    expect(methods['computerUse.status'].result.parse(status)).toEqual(status)
+    const controlling = { ...status, enabled: true, controlling: [{ threadId: 't', since: 5 }] }
+    expect(channels['computerUse.changed'].parse(controlling)).toEqual(controlling)
+    // A status always says whether it is on: absent is not "off" by accident on the wire.
+    expect(methods['computerUse.status'].result.safeParse({ available: true }).success).toBe(false)
+    expect(
+      methods['computerUse.status'].result.safeParse({
+        ...status,
+        controlling: [{ threadId: '', since: 1 }],
+      }).success,
+    ).toBe(false)
+  })
+
+  it('turns on or off only by an explicit answer', () => {
+    const set = methods['computerUse.setEnabled'].params
+    expect(set.parse({ enabled: true })).toEqual({ enabled: true })
+    expect(set.safeParse({}).success).toBe(false)
+    expect(set.safeParse({ enabled: 'yes' }).success).toBe(false)
+  })
+
+  it('stops one chat or every chat', () => {
+    const stop = methods['computerUse.stop'].params
+    expect(stop.parse({})).toEqual({})
+    expect(stop.parse({ threadId: 't' })).toEqual({ threadId: 't' })
+    expect(stop.safeParse({ threadId: '' }).success).toBe(false)
+  })
+})
+
 describe('accounts.pool', () => {
   it('describes each account and the combined windows', () => {
     const pool = {
