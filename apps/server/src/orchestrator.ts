@@ -3848,6 +3848,8 @@ export class Orchestrator {
       throw new Error('This chat is moving to another provider. Send again once it has moved.')
     }
     if (clientSubmissionId) this.#assertFreshSubmissionId(threadId, clientSubmissionId)
+    // Refused now rather than when the queue reaches it.
+    planModeFor(options.plan, this.#threads.get(threadId)?.session.capabilities.plan)
     const submittedAt = Date.now()
     const submission = clientSubmissionId
       ? { id: clientSubmissionId, text, attachments, createdAt: submittedAt }

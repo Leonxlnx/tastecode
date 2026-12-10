@@ -122,6 +122,16 @@ describe('plan mode', () => {
     expect(h.sessions[0]!.sent).toEqual([])
   })
 
+  it('refuses a plan prompt at once, not when the queue reaches it, on an engine without plan mode', async () => {
+    const h = harness(undefined)
+    const thread = await h.orchestrator.startThread('codex', h.directory, { approval: 'ask' })
+    await h.orchestrator.submitTurn(thread.id, 'Work', [], {})
+    await expect(
+      h.orchestrator.submitTurn(thread.id, 'Plan the refactor', [], { plan: true }),
+    ).rejects.toThrow('This agent has no plan mode')
+    expect(h.orchestrator.queue(thread.id).items).toEqual([])
+  })
+
   it('hands a native engine the plan flag and the words alone, and marks the turn', async () => {
     const h = harness('native')
     const thread = await h.orchestrator.startThread('claude-code', h.directory, { approval: 'ask' })
