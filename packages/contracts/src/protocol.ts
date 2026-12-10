@@ -46,6 +46,12 @@ import {
   PullRequestMetadataOptionsSchema,
 } from './pull-requests.js'
 import {
+  RUN_GROUP_MAX_RUNS,
+  RUN_GROUP_PROMPT_MAX,
+  RunGroupRunSetupSchema,
+  RunGroupSchema,
+} from './run-groups.js'
+import {
   SimulatorActionInputSchema,
   SimulatorDetailSchema,
   SimulatorDeviceIdSchema,
@@ -2444,6 +2450,57 @@ export const methods = {
   'thread.discardWorktree': {
     params: z.object({ threadId: z.string(), force: z.boolean().optional() }),
     result: z.object({}),
+  },
+  /**
+   * Whether this server runs groups of runs (`runGroups.*`). Off unless the
+   * server was started with the feature turned on; a client shows no entry
+   * point while it is off. A server that predates these methods answers
+   * `unknown method`, which means the same.
+   */
+  'runGroups.status': {
+    params: z.object({}),
+    result: z.object({ enabled: z.boolean() }),
+  },
+  /**
+   * Give one prompt to several runs at once. Each run is a chat of its own in
+   * a private checkout on its own branch, all made from `baseRef` (or where
+   * the project is), on the agent, account and model its setup names. A run
+   * that cannot start is kept in the group as failed, with its reason; the
+   * others go on. Refused while the feature is off.
+   */
+  'runGroups.start': {
+    params: z.object({
+      projectPath: z.string().min(1),
+      prompt: z
+        .string()
+        .min(1)
+        .max(RUN_GROUP_PROMPT_MAX)
+        .refine((value) => value.trim().length > 0, 'expected a prompt'),
+      baseRef: z.string().min(1).max(1024).optional(),
+      approval: ApprovalModeSchema.optional(),
+      runs: z.array(RunGroupRunSetupSchema).min(1).max(RUN_GROUP_MAX_RUNS),
+    }),
+    result: z.object({ group: RunGroupSchema }),
+  },
+  /** The stored groups, newest first, each run with its state and result read now. */
+  'runGroups.list': {
+    params: z.object({ projectPath: z.string().min(1).optional() }),
+    result: z.object({ groups: z.array(RunGroupSchema) }),
+  },
+  /**
+   * Remove one run's private checkout, the way any chat's checkout is discarded:
+   * its chat is closed (the transcript is kept), its branch stays, and so do the
+   * other runs. Fails while the run is working, and when the checkout holds
+   * uncommitted work unless `force`, which is the person saying to throw that
+   * work away.
+   */
+  'runGroups.removeCheckout': {
+    params: z.object({
+      groupId: z.string().min(1),
+      threadId: z.string().min(1),
+      force: z.boolean().optional(),
+    }),
+    result: z.object({ group: RunGroupSchema }),
   },
   'thread.sendTurn': {
     params: z.object({

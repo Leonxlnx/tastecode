@@ -23,7 +23,13 @@ import type {
   ChatWhere,
 } from '@yolren/contracts'
 import { CREATIFY_PATH } from '@yolren/contracts'
-import { isIndeterminate, type ApprovalMode, type ResultOf, type ThreadSettings } from '../core/dev'
+import {
+  isIndeterminate,
+  type ApprovalMode,
+  type ParamsOf,
+  type ResultOf,
+  type ThreadSettings,
+} from '../core/dev'
 import { isLegacySource, parseSourceId, sourceId } from '../core/sources'
 import type {
   ChatClientMessage,
@@ -92,6 +98,12 @@ const ARCHIVED_BY_YOU: Pick<PlacesService, 'archived' | 'subscribe'> = {
 const LEFT_QUEUE_MS = 1500
 /** The most of a pasted file sent as text (the host's limit). */
 const PASTED_MAX = 200_000
+
+/** A new chat's agent, account, model, effort and approval mode, as `thread.start` takes them. */
+export type RunSetup = Pick<
+  ParamsOf<'thread.start'>,
+  'provider' | 'agent' | 'connectionId' | 'accountId' | 'model' | 'effort' | 'serviceTier'
+> & { approval: ApprovalMode }
 
 const MODES: Record<ChatMode, ApprovalMode> = {
   ask: 'ask',
@@ -171,6 +183,11 @@ export function createChatService(deps: {
   threadOf(ui: string): string | undefined
   /** Told when a chat the window started gets the server's id. */
   onThread(listener: (ui: string, thread: string) => void): () => void
+  /**
+   * What `thread.start` would be told for a chat box setup: the agent, account, model, effort
+   * and approval mode, the way a new chat starts. Absent when no agent can run it.
+   */
+  runSetup(setup: ChatSetup): RunSetup | undefined
 } {
   const { connection, projects, roster, emit } = deps
   const places = deps.places ?? ARCHIVED_BY_YOU
@@ -1351,9 +1368,24 @@ export function createChatService(deps: {
     }
   }
 
+  function runSetup(setup: ChatSetup): RunSetup | undefined {
+    const source = sourceFor(setup)
+    const ref = source ? parseSourceId(source) : undefined
+    if (!source || !ref) return undefined
+    return {
+      provider: ref.provider,
+      ...(ref.agent ? { agent: ref.agent } : {}),
+      ...(ref.connectionId ? { connectionId: ref.connectionId } : {}),
+      ...(setup.account ? { accountId: setup.account } : {}),
+      approval: MODES[setup.mode] ?? 'ask',
+      ...choice(setup, source),
+    }
+  }
+
   return {
     handle,
     threadOf,
+    runSetup,
     onThread(listener) {
       started.add(listener)
       return () => void started.delete(listener)
