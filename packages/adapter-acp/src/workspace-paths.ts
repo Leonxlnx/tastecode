@@ -1,4 +1,4 @@
-import { realpathSync } from 'node:fs'
+import { realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import type { ToolCallFields } from './protocol.js'
 
@@ -48,18 +48,53 @@ function realLocation(target: string): string {
   }
 }
 
-/** Whether `filePath` (absolute, or relative to the workspace) is a file inside the workspace. */
+/**
+ * Whether a path segment names a git directory: `.git` in any case, as Windows also opens it
+ * with trailing dots or spaces or a stream suffix (`.git.`, `.git::$INDEX_ALLOCATION`).
+ */
+function isGitSegment(segment: string): boolean {
+  return (
+    segment
+      .split(':')[0]!
+      .replace(/[. ]+$/, '')
+      .toLowerCase() === '.git'
+  )
+}
+
+const inGitDirectory = (relative: string) => relative.split(/[\\/]/).some(isGitSegment)
+
+/**
+ * Whether `filePath` (absolute, or relative to the workspace) is a file inside the workspace
+ * that an edit may change without a question.
+ *
+ * Refused: the workspace itself and anything outside it (`..`, another drive or folder, a
+ * device or UNC path, a link or junction leading out); anything inside a git directory, at
+ * any level and also when reached through a link, because a written `core.fsmonitor`,
+ * `core.hooksPath` or hook runs a command at the next git call (TasteCode's own checkpoints
+ * included); and an existing file with more than one hard link, which may be a file outside.
+ */
 export function insideWorkspace(filePath: string, workspacePath: string): boolean {
-  if (!workspacePath) return false
+  if (!workspacePath || !filePath) return false
+  if (/^[\\/]{2}/.test(filePath)) return false
   const root = realLocation(path.resolve(workspacePath))
+  const lexical = path.relative(path.resolve(workspacePath), path.resolve(workspacePath, filePath))
   const target = realLocation(path.resolve(root, filePath))
   const relative = path.relative(root, target)
-  return (
-    relative !== '' &&
-    relative !== '..' &&
-    !relative.startsWith(`..${path.sep}`) &&
-    !path.isAbsolute(relative)
+  if (
+    relative === '' ||
+    relative === '..' ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative) ||
+    inGitDirectory(relative) ||
+    inGitDirectory(lexical) ||
+    inGitDirectory(filePath)
   )
+    return false
+  try {
+    return (statSync(target, { throwIfNoEntry: false })?.nlink ?? 1) <= 1
+  } catch {
+    return false
+  }
 }
 
 /** Whether a tool call names at least one file and every file it names is inside the workspace. */
