@@ -1680,7 +1680,8 @@ export class Orchestrator {
     return {
       instructions: composeInstructions(
         [VISUAL_FORMAT_INSTRUCTIONS, catalog, instructions?.trim(), simulatorInstructions]
-          .filter(Boolean).join('\n\n'),
+          .filter(Boolean)
+          .join('\n\n'),
       ),
       ...(bundled?.skills.length && native ? { skillPlugin: bundled.root } : {}),
     }
