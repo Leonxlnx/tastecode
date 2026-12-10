@@ -110,12 +110,6 @@
       "reason": "The restart notice as stored chats written under the earlier name hold it; the interface still recognises it there."
     },
     {
-      "files": "packages/default-skills/**",
-      "pattern": "TasteCode",
-      "kind": "pending",
-      "reason": "Default-skill texts; the patched files are hash-pinned, so edit them and run pnpm --filter @harness/default-skills sync (RENAME-SPEC 1a, commit 9)."
-    },
-    {
       "files": "packages/adapter-codex/src/voice.ts",
       "pattern": "boundary = `TasteCode-|'User-Agent': 'TasteCode/",
       "kind": "identity",
