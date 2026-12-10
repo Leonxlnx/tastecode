@@ -14,6 +14,12 @@
       "reason": "Installer file names. Installed copies up to 0.5.1 look up exactly TasteCode-<version>-<os>-<arch> in the release; a rename publishes each installer under the new name and this one (RENAME-SPEC commit 8, question 9)."
     },
     {
+      "files": "apps/desktop/package.json",
+      "pattern": "\"executableName\": \"Taste Code\"",
+      "kind": "identity",
+      "reason": "Windows exe file name (and a fresh install's folder). An update keeps shortcuts and taskbar pins only when the exe it installs already exists at the old path, so it stays Taste Code.exe (RENAME-SPEC question 3, safe default)."
+    },
+    {
       "files": "apps/desktop/src/github-release-provider.ts",
       "pattern": "const name = `TasteCode-",
       "kind": "identity",

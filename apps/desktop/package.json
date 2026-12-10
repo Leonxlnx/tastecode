@@ -142,6 +142,7 @@
     ],
     "artifactName": "TasteCode-${version}-${os}-${arch}.${ext}",
     "win": {
+      "executableName": "Taste Code",
       "target": [
         {
           "target": "nsis",
