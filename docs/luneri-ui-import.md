@@ -321,11 +321,30 @@ said so (it is one more edited file).
   the module assumed changed nothing visible, and a kept level the shell had overridden
   jumped two steps.
 
+- `Settings.tsx` (QA round 6, bug 43): in Keyboard shortcuts, Next tab, Previous tab and Go
+  to line read `MAC ? '⌃Tab' : 'Ctrl Tab'`, `MAC ? '⌃⇧Tab' : 'Ctrl Shift Tab'` and
+  `MAC ? '⌃G' : 'Ctrl G'`, as the row Go to a tab already does. Why: the three were Mac glyphs
+  on every system, while their neighbours read Ctrl on Windows and Linux (the keys are Ctrl on
+  every system).
+
 - `panel/Files.tsx` and `styles/panel.css` (QA round 4, Go to file hint; neither counted
   above): the Go to file button gets the class `f-files-goto`, and panel.css hides its hint
   while the button is pressed (`.f-files-goto.yl-tool[aria-pressed='true'] > .nd-tip`), as
   `.yl-sim__tool[data-lit] > .nd-tip` already does for the simulator's tools. Why: with the
   pointer still on the button, its hint "Go to file Ctrl+P" was drawn over the open sheet.
+
+- `workspace.ts` and `places.ts` (QA rounds 5 and 6, bugs 42 and 44; neither counted above):
+  the store starts on the project you picked last (`switchProject` keeps the picks, the last
+  first, in `yolren.projects.picked` through `places.ts`' new `loadPicked`/`savePicked`) and
+  only without one on the folder opened here last, as before. Once the server has listed its
+  projects, `allProjects` leaves out a folder opened here that the server no longer lists,
+  except one opened here and not listed yet (`waiting`, which before `foldersMoved()` in
+  `features/sidebar/store.ts`, ours, holds every opened folder); `watchPlaces` moves the store
+  off a project that is no longer there, to your earlier pick that still is, else the folder
+  opened here last that still is, else No folder, and reads a listed server project's branch
+  on the first list. Why: Remove from sidebar only told the server, so a new chat and
+  Settings (Connections, Skills) stayed on the removed folder over a relaunch, the folder menu
+  still offered it, and a turn sent from there put it back.
 
 ### `apps/ui/src`: gaps closed after the upgrade check of 2026-12-09
 
@@ -385,6 +404,23 @@ the comments in his files are mostly gone; the code was checked to be the same.
 Not merged, because each needs a choice between his version and ours: #2786 (his project menu
 against ours in `features/sidebar/ProjectMenu.tsx`) and #2793 (his agent browser against
 #2725's), with #2796 and #2798, which contain #2793.
+
+### `apps/ui/src`: the turn window (perf, 2026-12-10)
+
+A long chat keeps only the turns near the screen and its newest two in the page; the rest is an
+empty space as tall as those turns were when last drawn (`chat/window.ts`, ours, says how).
+
+- `chat/ChatView.tsx`: `finding` and the find request moved up, before the scroller refs
+  (the window needs them). After the follower's effects, `useTurnWindow` says which turns are
+  drawn; the column draws those turns (each turn's rows, unchanged, in a `display: contents`
+  box with `data-turn`) and a space above and between them (`data-space`). The body of the old
+  `rows.map` is `drawRow`, unchanged. Earlier turns are asked of the server only once the
+  column starts at the chat's first turn (`atTop`). Why: a 1,500-turn chat drawn whole had about
+  209,000 nodes, took ~9 s to open and ~16 s to switch to, and a stream blocked the window.
+- `chat/items.tsx`: the edit morph finds what's below a message with `rowsAfter` (window.ts)
+  and the column by its class, and the space under a message from the next row with
+  `rowsAfter`. Why: a turn's rows are no longer all siblings in the column.
+- `chat/rows.ts` (ours): `rowsOf` also says where each turn's rows start (`starts`).
 
 ### Removed here (13)
 

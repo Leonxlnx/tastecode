@@ -56,6 +56,23 @@ export function saveOpened(projects: Project[]) {
   } catch {}
 }
 
+/** The projects picked for a new chat, the last first (their ids; empty is No folder). */
+const PICKED_KEY = 'yolren.projects.picked'
+
+export function loadPicked(): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(PICKED_KEY) ?? '[]')
+    if (Array.isArray(saved)) return saved.filter((one): one is string => typeof one === 'string')
+  } catch {}
+  return []
+}
+
+export function savePicked(ids: string[]) {
+  try {
+    localStorage.setItem(PICKED_KEY, JSON.stringify(ids))
+  } catch {}
+}
+
 export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
 
 export const NO_FOLDER: Project = {

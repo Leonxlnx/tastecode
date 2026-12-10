@@ -27,7 +27,7 @@ import { createHttpMcpBridgeLaunch } from '@harness/proc/mcp-stdio-bridge'
 import { discoverAgentModels, findAgentSpec, type AcpAgentSpec } from './agents.js'
 import { optionFor, type PermissionOption } from './approvals.js'
 import { ACP_CAPABILITIES } from './capabilities.js'
-import { mapAcpCommands, startsWithAcpCommand } from './commands.js'
+import { mapAcpCommands, skillMentionAsCommand, startsWithAcpCommand } from './commands.js'
 import { Streamer } from './events.js'
 import type { AcpMcpServer } from './mcp.js'
 import {
@@ -38,6 +38,7 @@ import {
   sessionModels,
 } from './session-models.js'
 import { acpSessionUsage, acpTurnUsage } from './usage.js'
+import { touchesOnlyWorkspace } from './workspace-paths.js'
 import {
   PROTOCOL_VERSION,
   InitializeResultSchema,
@@ -49,6 +50,7 @@ import {
   type PermissionOptionKind,
   type PromptResult,
   type ContentBlock,
+  type ToolCallFields,
 } from './protocol.js'
 
 /**
@@ -434,14 +436,16 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     const rpc = this.#rpc
     if (!rpc || !this.#sessionId) throw new Error('session not started')
 
+    // A skill picked as `$name` runs as the agent's own `/name` command.
+    const message = skillMentionAsCommand(text, this.#commands)
     // An agent runs a slash command only when the prompt starts with it, so a
     // command goes alone and the instructions wait for the next prompt.
     const withInstructions = Boolean(
-      this.#instructionsPending && this.#instructions && !startsWithAcpCommand(text),
+      this.#instructionsPending && this.#instructions && !startsWithAcpCommand(message),
     )
     const prompt = withInstructions
-      ? `<system-instructions>\n${this.#instructions}\n</system-instructions>\n\n${text}`
-      : text
+      ? `<system-instructions>\n${this.#instructions}\n</system-instructions>\n\n${message}`
+      : message
     // Read and validate attachments before opening the turn. A preparation
     // error must reject sendTurn without leaving a started turn orphaned.
     const sessionId = this.#sessionId
@@ -940,7 +944,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       })
     }
 
-    const auto = this.#autoDecision(call.kind)
+    const auto = this.#autoDecision(call)
     if (auto) {
       const optionId = options.find((option) => option.kind === auto)?.optionId
       if (optionId) {
@@ -976,17 +980,19 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
 
   /**
    * ACP always asks. Our approval modes decide which of those questions the
-   * user actually sees — `full` answers all of them, `auto` answers only the
-   * ones that do not run a command, and `ask` answers none.
+   * user actually sees — `full` answers all of them, `auto` answers the ones
+   * that do not run a command or leave the project, and `ask` answers none.
    */
-  #autoDecision(kind: string | undefined): PermissionOptionKind | undefined {
+  #autoDecision(call: ToolCallFields): PermissionOptionKind | undefined {
     if (this.#approval === 'full') return 'allow_once'
-    // `auto` has no sandbox under ACP, so it may only wave through actions
-    // that cannot mutate anything. Deletes, moves, edits and fetches stay
-    // questions for the user.
-    if (this.#approval === 'auto' && (kind === 'read' || kind === 'search' || kind === 'think')) {
-      return 'allow_once'
-    }
+    if (this.#approval !== 'auto') return undefined
+    const kind = call.kind
+    if (kind === 'read' || kind === 'search' || kind === 'think') return 'allow_once'
+    // Auto-approve promises edits of project files without a question. ACP has
+    // no sandbox to hold an edit to the project, so the request itself must
+    // name its files and every one of them must lie inside the workspace.
+    // Deletes, moves, fetches and edits that name no file stay questions.
+    if (kind === 'edit' && touchesOnlyWorkspace(call, this.#workspacePath)) return 'allow_once'
     return undefined
   }
 

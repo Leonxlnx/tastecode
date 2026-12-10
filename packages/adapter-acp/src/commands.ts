@@ -41,6 +41,35 @@ export function startsWithAcpCommand(text: string): boolean {
   return /^\/[^/\s]+(?:\s|$)/.test(text.trimStart())
 }
 
+/**
+ * TasteCode's composer puts a picked skill in a message as `$name` (Codex reads that
+ * itself). An agent whose skills are commands runs one only when the prompt starts with
+ * `/name`, and reads `$name` as plain words. So the first `$name` that names one of the
+ * session's skill commands goes to the front as `/name`, the rest of the message after it.
+ * A message that already starts with a command, and `$` words naming no skill, stay as
+ * they are.
+ */
+export function skillMentionAsCommand(text: string, commands: readonly ProviderCommand[]): string {
+  if (startsWithAcpCommand(text)) return text
+  const skills = new Set<string>()
+  for (const command of commands) {
+    if (command.kind !== 'skill') continue
+    skills.add(command.name)
+    for (const alias of command.aliases ?? []) skills.add(alias)
+  }
+  if (skills.size === 0) return text
+  for (const match of text.matchAll(/(^|\s)\$(\S+)/g)) {
+    const name = match[2]!
+    if (!skills.has(name)) continue
+    const start = match.index + match[1]!.length
+    // The token goes with the space or line break after it, as the composer put it in.
+    const after = text.slice(start + 1 + name.length).replace(/^\s/, '')
+    const rest = `${text.slice(0, start)}${after}`.trim()
+    return rest ? `/${name} ${rest}` : `/${name}`
+  }
+  return text
+}
+
 export function mapAcpCommands(entries: readonly unknown[]): ProviderCommand[] {
   const seen = new Set<string>()
   const commands: ProviderCommand[] = []

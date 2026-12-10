@@ -127,6 +127,8 @@ type Open = {
   cwd: string
   /** Its log is being read: live events wait in `buffer`. */
   loading: boolean
+  /** That read, while it's under way: a read that has to come after it waits for it. */
+  reading?: Promise<void>
   buffer: Entry[]
   /** The window has it (`chat.history` went out): events may follow. */
   sent: boolean
@@ -367,7 +369,7 @@ export function createChatService(deps: {
     on: connection.on,
     chatOf,
     byThread: (thread) => threads.get(thread),
-    reload: load,
+    reload: reread,
     why,
   })
 
@@ -501,8 +503,39 @@ export function createChatService(deps: {
     chat.mirror.patchInfo(info)
   }
 
+  /**
+   * Runs a read of a chat's log (`load`, `recover`) and, when it starts one, keeps it as the
+   * read under way, so a read that has to come after it can wait for it (`reread`).
+   */
+  function tracked(chat: Open, read: (chat: Open) => Promise<void>): Promise<void> {
+    const idle = !chat.loading
+    const done = read(chat)
+    if (idle && chat.loading) chat.reading = done
+    return done
+  }
+
+  /**
+   * Reads a chat again after something changed it on the server (a restore and its undo).
+   * A read already under way may have asked before the change, and `load` does nothing while
+   * one is: this one waits for it to end and then reads, so what the window has afterwards is
+   * the chat as it now stands. (The server tells every window to read the chat again before it
+   * answers a restore, so that read is usually under way here.)
+   */
+  async function reread(chat: Open): Promise<void> {
+    while (chat.loading && chat.reading) {
+      const reading = chat.reading
+      await reading.catch(() => undefined)
+      if (chat.reading === reading) break
+    }
+    await load(chat)
+  }
+
   /** Reads a chat's newest turns and what waits in it, then shows it. */
-  async function load(chat: Open): Promise<void> {
+  function load(chat: Open): Promise<void> {
+    return tracked(chat, loadNow)
+  }
+
+  async function loadNow(chat: Open): Promise<void> {
     const threadId = chat.thread
     if (!threadId || chat.loading) return
     chat.loading = true
@@ -559,7 +592,11 @@ export function createChatService(deps: {
   }
 
   /** After a reconnect: what the chat missed, or the chat read again. */
-  async function recover(chat: Open): Promise<void> {
+  function recover(chat: Open): Promise<void> {
+    return tracked(chat, recoverNow)
+  }
+
+  async function recoverNow(chat: Open): Promise<void> {
     const threadId = chat.thread
     if (!threadId || chat.loading) return
     const { cursor, lost } = chat.mirror

@@ -596,7 +596,14 @@ function grokRuntime(
     async start(workspacePath, options) {
       const harness = harnessFor('grok', options.agent, resolveHarness)
       const projectMcp = options.mcpServers?.some((server) => server.enabled) ?? false
-      if (projectMcp) {
+      // Print mode is headless: under Ask first or Auto-approve, Grok refuses
+      // every action it would have to ask about ("a headless run cannot ask for
+      // approval") and the turn ends cancelled. ACP can ask, so a session that
+      // may need a question runs there; a sub-agent, which gets no agent tools
+      // and so no MCP server, is the session this reaches.
+      const mayAsk =
+        !options.ephemeral && (options.approval === 'ask' || options.approval === 'auto')
+      if (projectMcp || mayAsk) {
         const adapter = await acpAdapterFor(harness, options)
         adapter.on('log', onLog)
         return startedSession(adapter, async () => {

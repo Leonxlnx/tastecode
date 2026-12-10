@@ -66,6 +66,7 @@ import {
 } from './provider-session.js'
 import { handoverBudget, handoverPrompt } from './handover.js'
 import { REPLY_STYLE_INSTRUCTIONS } from './reply-style.js'
+import { VISUAL_FORMAT_INSTRUCTIONS } from './visual-format.js'
 import { LOCAL_SKILL_CAPABILITIES, listLocalSkills, mergeSkills } from './skill-inventory.js'
 import { isDefaultSkillId, loadDefaultSkills, type DefaultSkills } from './default-skills.js'
 import type { ProviderAccountSnapshotKind, Store, StoredCheckpoint } from './store.js'
@@ -1655,10 +1656,12 @@ export class Orchestrator {
   }
 
   /**
-   * The instructions a session starts with: reply style, then the default
-   * skills (as a plugin where the provider loads them itself, as a short
-   * catalog everywhere else), then any instructions of the caller. Side work
-   * that is not a chat of its own leaves the skills out.
+   * The instructions a session starts with: reply style, the format of the
+   * visuals the chat draws, then the default skills (as a plugin where the
+   * provider loads them itself, as a short catalog everywhere else), then any
+   * instructions of the caller. Side work that is not a chat of its own leaves
+   * the skills out. Sub-agents do not start here: their reply goes to the
+   * agent that started them, not to the chat.
    */
   #sessionStart(
     provider: ProviderId,
@@ -1676,7 +1679,9 @@ export class Orchestrator {
         : undefined
     return {
       instructions: composeInstructions(
-        [catalog, instructions?.trim(), simulatorInstructions].filter(Boolean).join('\n\n'),
+        [VISUAL_FORMAT_INSTRUCTIONS, catalog, instructions?.trim(), simulatorInstructions]
+          .filter(Boolean)
+          .join('\n\n'),
       ),
       ...(bundled?.skills.length && native ? { skillPlugin: bundled.root } : {}),
     }
@@ -2259,6 +2264,32 @@ export class Orchestrator {
     }
   }
 
+  /**
+   * A new chat the user did not pin moves off an account whose last sign-in
+   * check said signed out when another account of the provider was last seen
+   * signed in, the first in the provider's order (default first). Only held
+   * readings: no sign-in check starts here, and without one the account stays.
+   * A pinned account and a custom harness keep theirs.
+   */
+  #awayFromSignedOut(
+    provider: ProviderId,
+    pinned: AccountId | undefined,
+    chosen: AccountId,
+    agent: string | undefined,
+  ): AccountId {
+    if (pinned !== undefined || agent !== undefined) return chosen
+    const accounts = this.#accounts.accounts?.(provider) ?? []
+    if (accounts.length < 2 || this.#heldSignIn(provider, chosen) !== false) return chosen
+    const signedIn = accounts.find(
+      (account) => account.id !== chosen && this.#heldSignIn(provider, account.id) === true,
+    )
+    if (!signedIn) return chosen
+    this.#onLog(
+      `[accounts] new ${provider} chat starts on ${signedIn.id}: ${chosen} was last seen signed out`,
+    )
+    return signedIn.id
+  }
+
   /** Signs in as the account, in its own folder; absent, the default account. */
   async startLogin(
     provider: ProviderId,
@@ -2359,16 +2390,15 @@ export class Orchestrator {
   }
 
   /**
-   * A chat carries on an earlier one of the same provider, whose conversation
-   * the server still has. It is checked before an agent starts.
+   * A chat carries on an earlier one whose conversation the server still has,
+   * on any provider: the conversation goes into its first prompt as text, so
+   * it does not depend on the earlier provider's session. It is checked before
+   * an agent starts.
    */
-  #assertContinuable(earlierId: string, provider: ProviderId): void {
+  #assertContinuable(earlierId: string): void {
     const earlier = this.#store.thread(earlierId)
     if (!earlier || earlier.ephemeral) {
       throw new Error('The chat to continue does not exist any more.')
-    }
-    if (earlier.provider !== provider) {
-      throw new Error('A chat can only be continued with the provider it ran on.')
     }
   }
 
@@ -2774,11 +2804,16 @@ export class Orchestrator {
       generation.panic !== this.#panicGeneration ||
       generation.project.cancelled
     if (cancelled()) throw new Error('task start cancelled by shutdown or panic stop')
-    const accountId = accountForNewThread(
-      this.#accounts,
+    const accountId = this.#awayFromSignedOut(
       provider,
+      requestedAccount,
+      accountForNewThread(
+        this.#accounts,
+        provider,
+        options.agent,
+        requestedAccount ?? this.#recommendedAccount(provider, options.agent),
+      ),
       options.agent,
-      requestedAccount ?? this.#recommendedAccount(provider, options.agent),
     )
     const signIn = this.#launchSignInWait(provider, options.agent, accountId)
     if (signIn) {
@@ -2786,7 +2821,7 @@ export class Orchestrator {
       if (cancelled()) throw new Error('task start cancelled by shutdown or panic stop')
     }
     const accountHome = existingAccountHome(this.#accounts, provider, accountId)
-    if (continueFrom !== undefined) this.#assertContinuable(continueFrom, provider)
+    if (continueFrom !== undefined) this.#assertContinuable(continueFrom)
     // The id has to exist before the worktree, and the worktree before the
     // agent — it is the directory the agent will be spawned in.
     const threadId = simulatorThreadKey ?? `${provider}-${crypto.randomUUID()}`
@@ -2814,9 +2849,12 @@ export class Orchestrator {
       throw new Error('task start cancelled by shutdown or panic stop')
     }
 
-    // A chat that continues another of the same provider carries its session on.
+    // A chat that continues another of the same provider carries its session on;
+    // one on another provider gets the conversation in its first prompt only.
     const saved =
-      continueFrom !== undefined && options.agent === undefined
+      continueFrom !== undefined &&
+      options.agent === undefined &&
+      this.#store.thread(continueFrom)?.provider === provider
         ? this.#savedSession(continueFrom)
         : undefined
     let started

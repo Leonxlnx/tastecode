@@ -8,6 +8,7 @@ import { promisify } from 'node:util'
 import { indexTrustsWorkingTree } from './checkpoint-index.js'
 import { canonicalCheckoutRoot } from './checkout-access.js'
 import { ownershipRefusal } from './git-ownership.js'
+import { gitEnvironment } from './git-environment.js'
 
 const run = promisify(execFile)
 
@@ -103,7 +104,7 @@ export async function takeSnapshot(
   const indexFile = path.join(indexDir, 'index')
 
   try {
-    const env = { ...process.env, GIT_INDEX_FILE: indexFile }
+    const env = gitEnvironment({ GIT_INDEX_FILE: indexFile })
     // Timeouts throughout: a hung git here leaves every diff/review RPC above
     // this pending forever. Seed from HEAD so the snapshot is a diff against
     // it rather than a tree built from nothing.
@@ -202,7 +203,7 @@ export async function takeSnapshot(
       // Hidden snapshot objects must not depend on, or claim, the user's identity.
       {
         cwd: repoPath,
-        env: { ...process.env, ...SNAPSHOT_IDENTITY },
+        env: gitEnvironment(SNAPSHOT_IDENTITY),
         windowsHide: true,
         timeout: 60_000,
       },
@@ -303,6 +304,7 @@ async function nestedRepositories(repoPath: string, scope: string): Promise<stri
     ['ls-files', '--others', '--exclude-standard', '-z', '--', `:(literal)${scope}`],
     {
       cwd: repoPath,
+      env: gitEnvironment(),
       windowsHide: true,
       timeout: 60_000,
       maxBuffer: 256 * 1024 * 1024,
@@ -337,6 +339,7 @@ export async function snapshotBase(
   try {
     await run('git', ['rev-parse', '--git-dir'], {
       cwd: repoPath,
+      env: gitEnvironment(),
       windowsHide: true,
       timeout: 20_000,
     })
@@ -348,7 +351,7 @@ export async function snapshotBase(
     const child = execFile(
       'git',
       ['hash-object', '-t', 'tree', '--stdin'],
-      { cwd: repoPath, windowsHide: true, timeout: 20_000 },
+      { cwd: repoPath, env: gitEnvironment(), windowsHide: true, timeout: 20_000 },
       (error, stdout) => (error ? reject(error) : resolve(stdout.trim())),
     )
     child.stdin?.on('error', reject)
@@ -548,7 +551,7 @@ async function restoreTree(
       '--',
       `:(literal)${scope}`,
     ],
-    { cwd: repoPath, windowsHide: true, timeout: 60_000 },
+    { cwd: repoPath, env: gitEnvironment(), windowsHide: true, timeout: 60_000 },
   )
 }
 
@@ -700,7 +703,7 @@ async function protectSnapshot(repoPath: string, commit: string, retainIn?: stri
     const child = execFile(
       'git',
       ['update-ref', '--stdin'],
-      { cwd: repoPath, windowsHide: true, timeout: 20_000 },
+      { cwd: repoPath, env: gitEnvironment(), windowsHide: true, timeout: 20_000 },
       (error) => (error ? reject(error) : resolve()),
     )
     child.stdin?.on('error', reject)
@@ -729,6 +732,7 @@ export async function retainCheckpoint(
   if (!/^[a-zA-Z0-9-]+$/.test(namespace)) throw new Error('invalid checkpoint namespace')
   await run('git', ['update-ref', `refs/harness/checkpoints/${namespace}/${commit}`, commit], {
     cwd: repoPath,
+    env: gitEnvironment(),
     windowsHide: true,
     timeout: 20_000,
   })
@@ -756,6 +760,7 @@ export async function retainCheckpoints(
     ['for-each-ref', '--format=%(refname) %(objectname)', prefix],
     {
       cwd: repoPath,
+      env: gitEnvironment(),
       windowsHide: true,
       timeout: 20_000,
       maxBuffer: 8 * 1024 * 1024,
@@ -776,7 +781,7 @@ export async function retainCheckpoints(
       const child = execFile(
         'git',
         ['update-ref', '--stdin'],
-        { cwd: repoPath, windowsHide: true, timeout: 20_000 },
+        { cwd: repoPath, env: gitEnvironment(), windowsHide: true, timeout: 20_000 },
         (error) => (error ? reject(error) : resolve()),
       )
       child.stdin?.on('error', reject)
@@ -802,6 +807,7 @@ export async function clearSnapshotRefs(repoPath: string): Promise<void> {
   for (const ref of refs.split('\n').filter(Boolean)) {
     await run('git', ['update-ref', '-d', ref], {
       cwd: repoPath,
+      env: gitEnvironment(),
       windowsHide: true,
       timeout: 20_000,
     })
@@ -825,6 +831,7 @@ export async function syncCheckpointRefs(
     if (!commits.has(ref.slice(prefix.length)))
       await run('git', ['update-ref', '-d', ref], {
         cwd: repoPath,
+        env: gitEnvironment(),
         windowsHide: true,
         timeout: 20_000,
       })
@@ -841,6 +848,7 @@ async function git(
     // 1 MiB default, and the failed call would make undo unavailable.
     const { stdout } = await run('git', args, {
       cwd,
+      env: gitEnvironment(),
       windowsHide: true,
       timeout: 20000,
       maxBuffer: 256 * 1024 * 1024,
