@@ -68,6 +68,7 @@ import { lostTasksNotice, StartupCleanupError } from './provider-session.js'
 import { REPLY_STYLE_INSTRUCTIONS } from './reply-style.js'
 import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
+import { RunGroups } from './run-groups.js'
 import { subagentRunItem } from './subagent-runs.js'
 import type { StoredSubagentRun } from './subagent-runs.js'
 import * as checkpoint from './checkpoint.js'
@@ -8397,6 +8398,110 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
       expect(existsSync(checkout)).toBe(false)
     } finally {
       await orchestrator.disposeAll()
+    }
+  })
+
+  it('gives one prompt to several private checkouts as a group a restart keeps', async () => {
+    const database = path.join(path.dirname(repo), 'groups.db')
+    const { orchestrator, store, sessions, startedIn } = harness(trees, new Store(database))
+    const readsOf = (from: Store) => ({
+      checkout: (threadId: string) => {
+        const thread = from.thread(threadId)
+        return thread?.worktreePath && thread.worktreeBranch
+          ? { path: thread.worktreePath, branch: thread.worktreeBranch }
+          : undefined
+      },
+      status: (threadId: string) => orchestrator.inboxStatus(threadId),
+      removeCheckout: (threadId: string, force: boolean) =>
+        orchestrator.discardWorktree(threadId, force),
+    })
+    const groups = new RunGroups(store.runGroups, readsOf(store))
+    let reopened: Store | undefined
+    let closed = false
+    try {
+      const group = await groups.start(
+        {
+          projectPath: repo,
+          prompt: 'Keep the cart.',
+          baseRef: 'main',
+          runs: [{ provider: 'codex' }, { provider: 'codex' }, { provider: 'codex' }],
+        },
+        {
+          startChat: async ({ projectPath, baseRef, setup }) =>
+            (
+              await orchestrator.startThread(setup.provider, projectPath, {
+                isolate: true,
+                ...(baseRef ? { baseRef } : {}),
+              })
+            ).id,
+          sendPrompt: async (threadId, prompt) => {
+            await orchestrator.submitTurn(threadId, prompt)
+          },
+        },
+      )
+      const checkouts = group.runs.map((run) => run.checkout!)
+      expect(sessions.map((session) => session.sent)).toEqual([
+        ['Keep the cart.'],
+        ['Keep the cart.'],
+        ['Keep the cart.'],
+      ])
+      expect(startedIn).toEqual(checkouts)
+      expect(new Set(checkouts).size).toBe(3)
+      expect(new Set(group.runs.map((run) => run.branch)).size).toBe(3)
+      expect(group.runs.map((run) => run.state)).toEqual(['working', 'working', 'working'])
+
+      // A working run keeps its checkout: the person stops it, or it ends, first.
+      await expect(
+        groups.removeCheckout(group.id, group.runs[0]!.threadId!, false),
+      ).rejects.toThrow('still working')
+      sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+      expect((await groups.get(group.id))?.runs.map((run) => run.state)).toEqual([
+        'done',
+        'working',
+        'working',
+      ])
+
+      const removed = await groups.removeCheckout(group.id, group.runs[0]!.threadId!, false)
+      expect(existsSync(checkouts[0]!)).toBe(false)
+      expect(existsSync(checkouts[1]!) && existsSync(checkouts[2]!)).toBe(true)
+      expect(removed.runs.map((run) => run.checkoutRemoved)).toEqual([true, false, false])
+      // The same discard as any chat's checkout: run 1's chat is closed, the others stay open.
+      expect(group.runs.map((run) => store.thread(run.threadId!)?.closedAt !== undefined)).toEqual([
+        true,
+        false,
+        false,
+      ])
+      expect(
+        execFileSync('git', ['branch', '--list', group.runs[0]!.branch!], {
+          cwd: repo,
+          encoding: 'utf8',
+          windowsHide: true,
+        }),
+      ).toContain(group.runs[0]!.branch!)
+
+      await orchestrator.disposeAll()
+      store.close()
+      closed = true
+      reopened = new Store(database)
+      // The closed orchestrator has no turn state; a new one would start without any.
+      const [after] = await new RunGroups(reopened.runGroups, {
+        ...readsOf(reopened),
+        status: () => 'idle',
+      }).list(repo)
+      expect(after?.id).toBe(group.id)
+      expect(after?.runs.map((run) => run.threadId)).toEqual(group.runs.map((run) => run.threadId))
+      expect(after?.runs.map((run) => run.checkoutRemoved)).toEqual([true, false, false])
+      expect(after?.runs.map((run) => run.checkout)).toEqual([
+        undefined,
+        checkouts[1],
+        checkouts[2],
+      ])
+    } finally {
+      if (!closed) {
+        await orchestrator.disposeAll()
+        store.close()
+      }
+      reopened?.close()
     }
   })
 

@@ -61,6 +61,7 @@ import type { UsageHistoryService } from './usage-history.js'
 import { usageSummaryWithLimits } from './usage-summary.js'
 import { listWorkspaceBranches, readWorkspace } from './workspace.js'
 import { commitCheckout, pushCheckout } from './workspace-git.js'
+import { RunGroups, runGroupsEnabled } from './run-groups.js'
 import { LifecycleScheduler } from './lifecycle-scheduler.js'
 import { parseFrequentMethodParams, parseRequestEnvelope } from './request-envelope.js'
 import { createHistoryResponseProjector } from './history-response.js'
@@ -496,6 +497,16 @@ export function startServer(
     },
   })
   const checkpointProtection = orchestrator.protectStoredCheckpoints()
+  const runGroups = new RunGroups(store.runGroups, {
+    checkout: (threadId) => {
+      const thread = store.thread(threadId)
+      return thread?.worktreePath && thread.worktreeBranch
+        ? { path: thread.worktreePath, branch: thread.worktreeBranch }
+        : undefined
+    },
+    status: (threadId) => orchestrator.inboxStatus(threadId),
+    removeCheckout: (threadId, force) => orchestrator.discardWorktree(threadId, force),
+  })
   const chatFolders = chatFoldersRoot()
   const projectList = createProjectListProjector({
     includeDefaults: process.env['HARNESS_PROJECT_LIST_INCLUDE_DEFAULTS'] === '1',
@@ -2026,6 +2037,55 @@ export function startServer(
         const p = parseParams(method, params)
         await orchestrator.discardWorktree(p.threadId, p.force ?? false)
         return {}
+      }
+
+      case 'runGroups.status':
+        parseParams(method, params)
+        return { enabled: runGroupsEnabled() }
+
+      case 'runGroups.start': {
+        // Off, the server answers as one that never had these methods.
+        if (!runGroupsEnabled()) throw new UnknownMethodError(method)
+        const p = parseParams(method, params)
+        // Each run starts and takes the prompt the way thread.start and
+        // thread.sendTurn do, so a run is an ordinary chat everywhere else.
+        const group = await runGroups.start(p, {
+          startChat: async ({ projectPath, baseRef, approval, setup }) => {
+            const started = (await route(
+              socket,
+              'thread.start',
+              {
+                ...setup,
+                workspacePath: projectPath,
+                isolate: true,
+                ...(baseRef ? { baseRef } : {}),
+                ...(approval ? { approval } : {}),
+              },
+              requestId,
+            )) as { threadId: string }
+            announceListChange()
+            return started.threadId
+          },
+          sendPrompt: async (threadId, prompt) => {
+            await route(socket, 'thread.sendTurn', { threadId, text: prompt }, requestId)
+          },
+        })
+        return { group }
+      }
+
+      case 'runGroups.list': {
+        if (!runGroupsEnabled()) throw new UnknownMethodError(method)
+        const p = parseParams(method, params)
+        return { groups: await runGroups.list(p.projectPath) }
+      }
+
+      case 'runGroups.removeCheckout': {
+        if (!runGroupsEnabled()) throw new UnknownMethodError(method)
+        const p = parseParams(method, params)
+        const group = await runGroups.removeCheckout(p.groupId, p.threadId, p.force ?? false)
+        // Removing the checkout closes the run's chat, which leaves the chat list.
+        announceListChange()
+        return { group }
       }
 
       case 'thread.sendTurn': {
