@@ -256,10 +256,7 @@
       <div class="topbar-inner">
         <h1>Feature Inventory</h1>
         <span class="total" id="total">0 checked</span>
-        <span class="meta"
-          >2026-12-09 dev with PR #2754 · integrate/night-fixes 49a5fa469 (merge SHA to
-          follow)</span
-        >
+        <span class="meta">2026-12-10 dev b5ff41144</span>
       </div>
     </div>
 
@@ -287,14 +284,17 @@
         code.
       </p>
       <p class="intro">
-        Markers, 2026-12-09. Each line compares the classic feature with the designer's interface as
-        PR #2754 brings it to dev (<code>integrate/night-fixes</code> 49a5fa469): the luneri-ui base
-        (<code>feat/luneri-ui-base</code> 26f261e61), the twelve redesign packages (#2713 to #2723,
-        #2725) with #2726, and the night's fixes (#2731 to #2752). Its engine runs chats on every
-        provider the server offers. <span class="ui ui-yes">new UI</span> the feature exists in the
-        new interface; <span class="ui ui-part">new UI: partial, gap N</span> it exists in part or
-        in another form; <span class="ui ui-gap">UI removed, gap N</span> its UI went with the
-        classic client and is not in the new interface yet;
+        Markers, 2026-12-10. Each line compares the classic feature with the designer's interface on
+        dev b5ff41144: the luneri-ui base (<code>feat/luneri-ui-base</code> 26f261e61), the twelve
+        redesign packages (#2713 to #2723, #2725) with #2726 and the night's fixes (#2731 to #2752),
+        which PR #2754 brought to dev (<code>integrate/night-fixes</code> 49a5fa469, merged as
+        25ef165b8), then the second batch of fixes (#2768, #2772), single features (#2801: #2729,
+        #2750, #2753, #2756, #2757 and fixes) and 24 of the designer's PRs #2773 to #2800 (#2805;
+        #2786, #2793, #2796 and #2798 are not in it). Its engine runs chats on every provider the
+        server offers. <span class="ui ui-yes">new UI</span> the feature exists in the new
+        interface; <span class="ui ui-part">new UI: partial, gap N</span> it exists in part or in
+        another form; <span class="ui ui-gap">UI removed, gap N</span> its UI went with the classic
+        client and is not in the new interface yet;
         <span class="ui">server or adapter</span> provider, server or shell behaviour with no
         surface of its own, or <span class="ui">not compared</span> a look or motion detail nobody
         compared. "gap N" is row N of the coordination GAP-LIST (86 rows), which is kept outside the
@@ -387,7 +387,7 @@
                 >Steer and interrupt the exact active turn, fork a thread, streamed reasoning
                 <span
                   class="ui ui-part"
-                  title="Interrupt works; Send now on a waiting message or Ctrl/Cmd+Enter steers where the server allows it (#2722); fork is hidden because the server cannot fork; reasoning is not drawn."
+                  title="Interrupt works; Ctrl/Cmd+Enter steers where the server allows it (#2722); Send now on a waiting message stops the turn and sends it first (#2788); fork is hidden because the server cannot fork; reasoning is not drawn."
                   >new UI: partial, gap 26</span
                 ></span
               ></label
@@ -585,7 +585,7 @@
                 >Steer, interrupt, streamed text and reasoning, durable session resume
                 <span
                   class="ui ui-part"
-                  title="Interrupt, streaming and resume work; Send now on a waiting message or Ctrl/Cmd+Enter steers where the server allows it (#2722); reasoning is not drawn."
+                  title="Interrupt, streaming and resume work; Ctrl/Cmd+Enter steers where the server allows it (#2722); Send now on a waiting message stops the turn and sends it first (#2788); reasoning is not drawn."
                   >new UI: partial, gap 26</span
                 >
                 <span class="d"
@@ -1331,7 +1331,7 @@
                 bar above the composer; contextual dialogs retain their local feedback
                 <span
                   class="ui ui-part"
-                  title="Errors show as notices in the chat; after a failed turn a row over the box offers to carry the chat on in another agent (#2723); no shared error bar."
+                  title="Errors show as notices in the chat; after a failed turn a row over the box offers to carry the chat on in another agent (#2723), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); no shared error bar."
                   >new UI: partial, gap 11</span
                 ></span
               ></label
@@ -1450,7 +1450,7 @@
                 >Multiple accounts per provider
                 <span
                   class="ui ui-part"
-                  title="Add, use, remove, sign in and out; folders another tool signed in from are offered under Found on this computer (#2723); no rename on screen, no recommended account. Continue on another account in the failed-turn row (#2756): offered only when the held limits say the chat&#8217;s account is full and another signed-in account of the agent has room."
+                  title="Add, use, remove, sign in and out; folders another tool signed in from are offered under Found on this computer (#2723); no rename on screen, no recommended account. Continue on another account in the failed-turn row (#2756): offered only when the held limits say the chat&#8217;s account is full and another signed-in account of the agent has room. A chat&#8217;s account is picked on the chat box, and Use this account in the profile menu sets the account in use (#2799)."
                   >new UI: partial, gap 59</span
                 >
                 <span class="d"
@@ -1558,7 +1558,7 @@
                 >Resume at usage reset
                 <span
                   class="ui ui-gap"
-                  title="No resume at the reset in apps/ui (grep), also with #2723; after a failed turn it offers only to carry the chat on in another agent."
+                  title="No resume at the reset in apps/ui (grep); after a failed turn it offers to carry the chat on in another agent, or on another account of it (#2756). A notification says when an account runs out of a limit (#2800); its limit card is in the code but no turn shows it yet, since nothing sets a turn&#8217;s limit (chat/items.tsx)."
                   >UI removed, gaps 11, 62</span
                 >
                 <span class="d"
@@ -1619,7 +1619,7 @@
                 same provider keeps the current effort
                 <span
                   class="ui ui-part"
-                  title="Picking another agent’s model moves the chat with its next message; an old chat stays on its own agent when that agent lists no model for it (#2736); other accounts as sources are missing."
+                  title="Picking another agent’s model moves the chat with its next message; an old chat stays on its own agent when that agent lists no model for it (#2736); other accounts are not sources in the model picker, but a chat&#8217;s account is picked on the chat box and a chat at rest moves there (#2799)."
                   >new UI: partial, gap 59</span
                 ></span
               ></label
@@ -1642,7 +1642,7 @@
                 dismissal preserves the draft and send guards, and new failures appear again
                 <span
                   class="ui ui-part"
-                  title="A refused send hands the draft back (gap 10); after a failed turn a row over the box offers to carry the chat on in another agent (#2723); no red shelf with a dismiss button."
+                  title="A refused send hands the draft back (gap 10); after a failed turn a row over the box offers to carry the chat on in another agent (#2723), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); no red shelf with a dismiss button."
                   >new UI: partial, gap 11</span
                 >
                 <span class="d"
@@ -1714,7 +1714,7 @@
                 >Queued prompts are editable and reorderable by drag handle before they fire
                 <span
                   class="ui ui-part"
-                  title="Each waiting message has Edit, Move up, Move down and Remove, and Send now where the agent can take it (#2722); no drag handle. After a Stop they wait until you send again (#2751)."
+                  title="Waiting messages stand in a card over the chat box with Send now on each and Send next now, which stop the turn and send that message first (#2788); Edit, Move up, Move down and Remove (#2722) are in the code but drawn nowhere, since waiting messages left the thread; no drag handle. After a Stop they wait until you send again (#2751)."
                   >new UI: partial, gap 8</span
                 >
                 <span class="d"
@@ -1734,7 +1734,7 @@
                 compact resource picker, and picks that sit inline in the message as chips
                 <span
                   class="ui ui-part"
-                  title="/ commands, $ skills and @ MCP servers with keyboard navigation (#2715); a pick goes in as text ($name, @server), not as a chip; fewer app commands (gap 19). Each chat’s unsent text is kept, also over a restart; New chat keeps one draft, not one per project (#2752)."
+                  title="/ commands, $ skills and @ MCP servers with keyboard navigation (#2715); a pick goes in as text ($name, @server), not as a chip; fewer app commands (gap 19); /status and /goal joined, and the menu also opens mid-message (#2795). Each chat’s unsent text is kept, also over a restart; New chat keeps one draft, not one per project (#2752)."
                   >new UI: partial, gap 19</span
                 >
                 <span class="d"
@@ -2010,7 +2010,7 @@
                 that it needs the desktop app
                 <span
                   class="ui ui-part"
-                  title="Images and files, paste and drop; pictures open in a full-window viewer (#2713); a reloaded message shows its attachments before its words (#2747); capability gating, PDF and video in part (gap 21)."
+                  title="Images and files, paste and drop; pictures open in a full-window viewer (#2713); a picture in the chat box shows a bigger preview on hover (#2792); a reloaded message shows its attachments before its words (#2747); capability gating, PDF and video in part (gap 21)."
                   >new UI: partial, gap 21</span
                 ></span
               ></label
@@ -3111,9 +3111,9 @@
               ><input type="checkbox" /><span
                 >Subagents on other accounts
                 <span
-                  class="ui ui-part"
-                  title="Draft, feat/ui-helpers-account: the Helpers row ends with the account&#8217;s address when a helper runs on the chat&#8217;s agent as another account; Settings &gt; Agents &gt; Sub-agents has a switch for it (shown when an agent has two or more accounts). Wording undecided."
-                  >new UI: draft</span
+                  class="ui ui-yes"
+                  title="The Helpers row ends with the account&#8217;s address when a helper runs on the chat&#8217;s agent as another account; Settings &gt; Agents &gt; Sub-agents has a switch for it, shown when an agent has two or more accounts (#2729, #2757). Wording undecided."
+                  >new UI</span
                 >
                 <span class="d"
                   >a subagent TasteCode starts runs on the chat's own account while it has room and
@@ -4992,8 +4992,9 @@
                 <span class="ui ui-new">new in his UI</span>
                 <span class="d"
                   >chats, Pull requests and Settings each in a tab; reorder by drag, Ctrl/Cmd+T, W
-                  and 1-9; each tab keeps its own right panel (<code>PageTabs.tsx</code>,
-                  <code>tabs.ts</code>)</span
+                  and 1-9; each tab keeps its own right panel; tabs that don't fit fold into an N
+                  more button (#2780) (<code>PageTabs.tsx</code>, <code>tabs.ts</code>,
+                  <code>MoreTabs.tsx</code>)</span
                 ></span
               ></label
             >
@@ -5153,7 +5154,8 @@
                 <span class="d"
                   >each chat and New chat, the words only (no attachments), up to 100 chats; 0.5.1's
                   saved drafts (<code>harness.composerDrafts.v1</code>) are taken over once and left
-                  as they were (<code>features/drafts/kept.ts</code>, #2752)</span
+                  as they were (<code>features/drafts/kept.ts</code>, #2752); while the app runs, a
+                  box that leaves its page comes back with its attachments too (#2789)</span
                 ></span
               ></label
             >
@@ -5203,11 +5205,11 @@
       <footer>
         The luneri-ui base (<code>feat/luneri-ui-base</code> 26f261e61, landing on dev on
         2026-12-08) puts the designer's interface in <code>apps/ui</code> and deletes
-        <code>apps/web</code>; since 2026-12-09 the markers compare each line with that base plus
-        the redesign packages and the night's fixes, as PR #2754 (<code>integrate/night-fixes</code>
-        49a5fa469) brings them to dev. Companion to docs/dashboard.html. Nightly retains its full
-        provider roster and usage history alongside main 0ad74ec3, synchronized on 2026-10-16. The
-        October 16 improvement round landed through
+        <code>apps/web</code>; since 2026-12-10 the markers compare each line with dev b5ff41144:
+        that base, the redesign packages and the night's fixes from PR #2754 (integrate/night-fixes
+        49a5fa469), and the later integrations #2768, #2772, #2801 and #2805. Companion to
+        docs/dashboard.html. Nightly retains its full provider roster and usage history alongside
+        main 0ad74ec3, synchronized on 2026-10-16. The October 16 improvement round landed through
         <a href="https://github.com/Leonxlnx/tastecode/pull/1841">PR #1841</a> (merge 54ee3536, tree
         identical to the tested integration tip ed488891): the four gates passed locally on Windows
         apart from the pre-existing test failures listed in that PR, and the Electron shell was
