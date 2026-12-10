@@ -2045,6 +2045,7 @@ export function startServer(
               model: p.model,
               effort: p.effort,
               serviceTier: p.serviceTier,
+              ...(p.plan ? { plan: true } : {}),
             },
             p.clientSubmissionId,
           )

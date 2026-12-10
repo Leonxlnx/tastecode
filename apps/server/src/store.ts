@@ -841,6 +841,7 @@ const StoredTurnOptionsSchema = z.object({
   model: z.string().optional(),
   serviceTier: z.string().optional(),
   effort: z.string().optional(),
+  plan: z.boolean().optional(),
 })
 const StoredQueuedTurnPayloadSchema = z.object({
   text: z.string(),
