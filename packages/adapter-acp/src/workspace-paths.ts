@@ -83,11 +83,15 @@ const inGitDirectory = (relative: string) => relative.split(/[\\/]/).some(isGitS
  * device or UNC path, a link or junction leading out); anything inside a git directory, at
  * any level and also when reached through a link, because a written `core.fsmonitor`,
  * `core.hooksPath` or hook runs a command at the next git call (TasteCode's own checkpoints
- * included); and an existing file with more than one hard link, which may be a file outside.
+ * included); an existing file with more than one hard link, which may be a file outside;
+ * and any path with a `..` segment, because macOS and Linux follow a link before the `..`
+ * after it (`docs/../config` with docs -> .git/hooks writes .git/config), while the check
+ * below folds `docs/..` away first.
  */
 export function insideWorkspace(filePath: string, workspacePath: string): boolean {
   if (!workspacePath || !filePath) return false
   if (/^[\\/]{2}/.test(filePath)) return false
+  if (filePath.split(/[\\/]/).includes('..')) return false
   const root = realLocation(path.resolve(workspacePath))
   if (root === undefined) return false
   const lexical = path.relative(path.resolve(workspacePath), path.resolve(workspacePath, filePath))
