@@ -40,14 +40,11 @@ function keptItem(item: Other, turn: number) {
 }
 
 /** The items as rows, with each finished turn's changes by file (for its files card) and
-    what the agent wrote in it (for its Copy), and where each turn's rows start (`starts`,
-    the index of its first row: the column draws a long chat by turns, window.ts). */
+    what the agent wrote in it (for its Copy). */
 export function rowsOf(list: ChatItem[]) {
   const rows: Row[] = []
   const patches = new Map<string, Map<string, ChatHunk[]>>()
   const said = new Map<string, string>()
-  const starts: number[] = []
-  let started = -1
   let run: Extract<Row, { kind: 'steps' }> | null = null
   let turn = 0
   let changed: Tool[] = []
@@ -60,17 +57,11 @@ export function rowsOf(list: ChatItem[]) {
     if (item.kind === 'tool' || item.kind === 'thinking') {
       if (item.kind === 'tool' && item.file && item.hunks?.length && item.state === 'done')
         changed.push(item)
-      if (!run) {
-        if (turn !== started) starts.push(rows.length)
-        started = turn
-        rows.push((run = { kind: 'steps', id: item.id, items: [], turn }))
-      }
+      if (!run) rows.push((run = { kind: 'steps', id: item.id, items: [], turn }))
       run.items.push(item)
       continue
     }
     endRun()
-    if (turn !== started) starts.push(rows.length)
-    started = turn
     rows.push(keptItem(item, turn))
     if (item.kind === 'text' && item.text.trim()) words.push(item.text.trim())
     if (item.kind === 'turn') {
@@ -90,5 +81,5 @@ export function rowsOf(list: ChatItem[]) {
     }
   }
   endRun()
-  return { rows, patches, said, turns: turn, starts }
+  return { rows, patches, said, turns: turn }
 }

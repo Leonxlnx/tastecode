@@ -374,6 +374,24 @@ describe('a long chat in the column', () => {
   })
 })
 
+describe('a box you type in', () => {
+  it('keeps its turn in the page while you scroll far from it', async () => {
+    await open(turns(1, 100))
+    for (let step = 0; step < 30 && drawn()[0] !== 'u1'; step++) await scrollTo(0)
+    await scrollTo(0)
+    // As if the first message were being edited.
+    const field = document.createElement('textarea')
+    document.querySelector('[data-row="u1"]')!.append(field)
+    field.focus()
+    await scrollTo(total)
+    expect(drawn()).toContain('u1')
+    expect(document.activeElement).toBe(field)
+    field.blur()
+    await scrollTo(total - VIEW - 10)
+    expect(drawn()).not.toContain('u1')
+  })
+})
+
 describe('the rows after a message', () => {
   it('go on past the box its turn sits in', async () => {
     const { rowsAfter } = await import('./window')
