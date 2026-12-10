@@ -608,7 +608,8 @@ levels therefore runs over ACP too, where Grok's permission requests reach the u
 includes a sub-agent, which gets no agent tools. Only full-access sessions without a project
 server, and the product's one-shot background runs, keep the captured streaming-JSON path.
 Under Auto-approve the ACP client answers an edit itself only when every file the request names
-is inside the workspace. This preserves Grok's inherited user configuration without writing `~/.grok/config.toml`
+is inside the workspace and none is inside a git directory, where a written hook or
+`core.fsmonitor` would run a command at the next git call. This preserves Grok's inherited user configuration without writing `~/.grok/config.toml`
 or a repository `.grok/config.toml` on the user's behalf.
 
 Claude Code receives enabled project definitions on both start and resume through the Agent
