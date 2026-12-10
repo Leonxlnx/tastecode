@@ -886,6 +886,8 @@ export class SubagentBroker implements AgentToolsBroker {
     const running = new Map<AccountId, number>()
     for (const live of this.#live.values()) {
       if (live === except || live.run.provider !== provider) continue
+      // An agent's runs use its own sign-in, not one of the provider's accounts.
+      if (live.run.agent !== agent) continue
       if (FINISHED_SUBAGENT_STATES.has(live.run.state)) continue
       const accountId = live.run.accountId ?? DEFAULT_ACCOUNT_ID
       running.set(accountId, (running.get(accountId) ?? 0) + 1)

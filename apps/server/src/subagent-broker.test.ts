@@ -858,6 +858,23 @@ describe("sub-agents on a provider's agents", () => {
     ).rejects.toThrow('"gpt-5.5" is not a model of acp/kimi')
   })
 
+  it("does not count an agent's runs against its provider's accounts", async () => {
+    const f = fixture({ accounts: true })
+    const base = f.host.choices()
+    const harness = {
+      provider: 'codex' as const,
+      agent: 'my-mod',
+      name: 'My mod',
+      models: [{ id: 'gpt-5.5', name: 'GPT-5.5' }],
+    }
+    f.host.choices = () => [...base, harness]
+    await f.broker.start(caller, { provider: 'codex', agent: 'my-mod', task: 'x' })
+    await start(f.broker)
+    expect(f.placements[1]).toMatchObject({ provider: 'codex' })
+    expect(f.placements[1]).not.toHaveProperty('agent')
+    expect(f.placements[1]!.running.size).toBe(0)
+  })
+
   it("asks the host to place it as that agent, and lists no provider's accounts for it", async () => {
     const f = withAgents({ accounts: true })
     f.host.accountRooms = () => []
