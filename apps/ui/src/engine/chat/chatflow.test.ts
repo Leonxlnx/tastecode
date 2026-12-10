@@ -541,6 +541,48 @@ describe('going back', () => {
     expect(of('chat.restored').at(-1)).toEqual({ type: 'chat.restored', id: 'r2', ok: true })
   })
 
+  it('answers a restore once the chat as it now stands is shown, though every window was told to read it again first', async () => {
+    let log = LOG
+    let transport: TestTransport | undefined
+    const { service, out, of, ...rest } = engine({
+      // Reading the log takes the server longer than listing its checkpoints: the answers
+      // don't come back in the order they were asked for.
+      'thread.history': async (params: { afterSeq?: number }) => {
+        const now = log
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        return params.afterSeq === undefined
+          ? history(now)()
+          : { events: [], running: false, ...(now === LOG ? {} : { reset: true }) }
+      },
+      'thread.checkpoints': () => ({ checkpoints: [point(7, 'Fix the header', 150)] }),
+      'thread.restore': () => {
+        log = []
+        // As the server does: every window hears that the chat changed before the answer.
+        transport?.emit('providerHistory.changed', { threadIds: ['th-1'] })
+        return { undo: 'undo-token' }
+      },
+    })
+    transport = rest.transport
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait(50)
+    service.handle({ type: 'chat.restore', id: 'r1', chat: 'th-1', checkpoint: 7 })
+    await wait(200)
+    expect(of('chat.restored')).toEqual([
+      { type: 'chat.restored', id: 'r1', ok: true, undo: 'undo-token' },
+    ])
+    // The window's Undo line takes your newest message when the answer comes: the chat it
+    // has by then is the restored one, not the one from before.
+    const answered = out.findIndex((message) => message.type === 'chat.restored')
+    const shown = out
+      .slice(0, answered)
+      .findLast(
+        (message): message is Extract<HostMessage, { type: 'chat.history' }> =>
+          message.type === 'chat.history',
+      )
+    expect(shown?.items).toEqual([])
+  })
+
   it('says why a restore didn’t happen', async () => {
     const { service, of } = engine({
       'thread.restore': () => {
