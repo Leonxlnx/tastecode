@@ -2082,7 +2082,10 @@ export function startServer(
       case 'runGroups.removeCheckout': {
         if (!runGroupsEnabled()) throw new UnknownMethodError(method)
         const p = parseParams(method, params)
-        return { group: await runGroups.removeCheckout(p.groupId, p.threadId, p.force ?? false) }
+        const group = await runGroups.removeCheckout(p.groupId, p.threadId, p.force ?? false)
+        // Removing the checkout closes the run's chat, which leaves the chat list.
+        announceListChange()
+        return { group }
       }
 
       case 'thread.sendTurn': {

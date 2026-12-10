@@ -87,6 +87,21 @@ vi.mock('@harness/proc/desktop-path', () => ({ applyDesktopPath: () => undefined
 vi.mock('./store.js', () => ({
   Store: class {
     #runFlags = new Map<string, Partial<Record<ThreadRunFlag, true>>>()
+    // One stored group of parallel runs ('g'), whose only run is chat 'run-1'.
+    runGroups = {
+      get: (id: string) =>
+        id === 'g'
+          ? {
+              id: 'g',
+              projectPath: '/project',
+              prompt: 'Keep the cart.',
+              createdAt: 1,
+              runs: [
+                { position: 0, setup: { provider: 'codex' }, threadId: 'run-1', promptSentAt: 1 },
+              ],
+            }
+          : undefined,
+    }
 
     providerExecutablePaths() {
       return {}
@@ -227,6 +242,12 @@ vi.mock('./orchestrator.js', () => ({
     async undoRestore() {}
     async close(threadId: string) {
       state.handled.push(`orchestrator.close(${threadId})`)
+    }
+    async discardWorktree(threadId: string, force: boolean) {
+      state.handled.push(`orchestrator.discardWorktree(${threadId}, ${force})`)
+    }
+    inboxStatus() {
+      return 'ready'
     }
     forgetDeletedThread(threadId: string) {
       state.handled.push(`orchestrator.forgetDeletedThread(${threadId})`)
@@ -815,6 +836,41 @@ describe('groups of parallel runs', () => {
       id: 'runs',
       error: { code: 'bad_request' },
     })
+  })
+
+  it('removes a run checkout the way a chat discards one and tells every list', async () => {
+    // The removal closes the run's chat, so the chat lists have to hear about it.
+    vi.stubEnv('TASTECODE_PARALLEL_RUNS', '1')
+    const { port } = await listen()
+    const client = new WebSocket(`ws://127.0.0.1:${port}`)
+    const messages: unknown[] = []
+    client.on('message', (message) => messages.push(JSON.parse(String(message))))
+    try {
+      await once(client, 'message')
+      client.send(
+        JSON.stringify({
+          id: 'remove',
+          method: 'runGroups.removeCheckout',
+          params: { groupId: 'g', threadId: 'run-1' },
+        }),
+      )
+      await vi.waitFor(() =>
+        expect(messages).toContainEqual(
+          expect.objectContaining({
+            id: 'remove',
+            result: expect.objectContaining({ group: expect.objectContaining({ id: 'g' }) }),
+          }),
+        ),
+      )
+      await vi.waitFor(() =>
+        expect(messages).toContainEqual(
+          expect.objectContaining({ channel: 'projects.changed', data: {} }),
+        ),
+      )
+      expect(state.handled).toContain('orchestrator.discardWorktree(run-1, false)')
+    } finally {
+      client.terminate()
+    }
   })
 })
 
