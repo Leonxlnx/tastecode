@@ -256,7 +256,7 @@
       <div class="topbar-inner">
         <h1>Feature Inventory</h1>
         <span class="total" id="total">0 checked</span>
-        <span class="meta">2026-12-10 dev b5ff41144</span>
+        <span class="meta">2026-12-10 dev a6d5e7f22</span>
       </div>
     </div>
 
@@ -285,23 +285,23 @@
       </p>
       <p class="intro">
         Markers, 2026-12-10. Each line compares the classic feature with the designer's interface on
-        dev b5ff41144: the luneri-ui base (<code>feat/luneri-ui-base</code> 26f261e61), the twelve
+        dev a6d5e7f22: the luneri-ui base (<code>feat/luneri-ui-base</code> 26f261e61), the twelve
         redesign packages (#2713 to #2723, #2725) with #2726 and the night's fixes (#2731 to #2752),
         which PR #2754 brought to dev (<code>integrate/night-fixes</code> 49a5fa469, merged as
         25ef165b8), then the second batch of fixes (#2768, #2772), single features (#2801: #2729,
         #2750, #2753, #2756, #2757 and fixes) and 24 of the designer's PRs #2773 to #2800 (#2805;
-        #2786, #2793, #2796 and #2798 are not in it). Its engine runs chats on every provider the
-        server offers. <span class="ui ui-yes">new UI</span> the feature exists in the new
-        interface; <span class="ui ui-part">new UI: partial, gap N</span> it exists in part or in
-        another form; <span class="ui ui-gap">UI removed, gap N</span> its UI went with the classic
-        client and is not in the new interface yet;
-        <span class="ui">server or adapter</span> provider, server or shell behaviour with no
-        surface of its own, or <span class="ui">not compared</span> a look or motion detail nobody
-        compared. "gap N" is row N of the coordination GAP-LIST (86 rows), which is kept outside the
-        repository. Hover a marker for its notes and the pull request that brought the feature back.
-        The markers come from reading the code and the agents' reports, not from a full run of the
-        app: a marker says what exists in code, not that it was tested. What QA ran on the packaged
-        build of 49a5fa469 is on dashboard.html.
+        #2786, #2793, #2796 and #2798 are not in it), then the evening's fixes #2807, #2810 to #2822
+        and #2824. Its engine runs chats on every provider the server offers.
+        <span class="ui ui-yes">new UI</span> the feature exists in the new interface;
+        <span class="ui ui-part">new UI: partial, gap N</span> it exists in part or in another form;
+        <span class="ui ui-gap">UI removed, gap N</span> its UI went with the classic client and is
+        not in the new interface yet; <span class="ui">server or adapter</span> provider, server or
+        shell behaviour with no surface of its own, or <span class="ui">not compared</span> a look
+        or motion detail nobody compared. "gap N" is row N of the coordination GAP-LIST (86 rows),
+        which is kept outside the repository. Hover a marker for its notes and the pull request that
+        brought the feature back. The markers come from reading the code and the agents' reports,
+        not from a full run of the app: a marker says what exists in code, not that it was tested.
+        What QA ran on the packaged build of 49a5fa469 is on dashboard.html.
       </p>
 
       <div class="toc">
@@ -939,7 +939,11 @@
                   frame, the chat error carries Grok's own reason, such as a model it no longer
                   lists, instead of the bare exit code; turns start the first native grok on the
                   desktop PATH, the same binary detection and the version check found, and fall back
-                  to ~/.grok/bin</span
+                  to ~/.grok/bin; under Auto-approve a Grok session runs over ACP and an edit of
+                  files inside the project goes through without a question, while edits outside it
+                  or in a git directory, deletes, moves and commands still ask, and a Grok helper
+                  can ask too (#2813); a skill picked with $ goes to Grok as the skill command it
+                  runs (#2814)</span
                 ></span
               ></label
             >
@@ -1331,7 +1335,7 @@
                 bar above the composer; contextual dialogs retain their local feedback
                 <span
                   class="ui ui-part"
-                  title="Errors show as notices in the chat; after a failed turn a row over the box offers to carry the chat on in another agent (#2723), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); no shared error bar."
+                  title="Errors show as notices in the chat; after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); no shared error bar."
                   >new UI: partial, gap 11</span
                 ></span
               ></label
@@ -1619,7 +1623,7 @@
                 same provider keeps the current effort
                 <span
                   class="ui ui-part"
-                  title="Picking another agent’s model moves the chat with its next message; an old chat stays on its own agent when that agent lists no model for it (#2736); other accounts are not sources in the model picker, but a chat&#8217;s account is picked on the chat box and a chat at rest moves there (#2799)."
+                  title="Picking another agent’s model moves the chat with its next message; an old chat stays on its own agent when that agent lists no model for it (#2736); other accounts are not sources in the model picker, but a chat&#8217;s account is picked on the chat box and a chat at rest moves there (#2799); with no account picked, a new chat starts on a signed-in account of its agent, not on a signed-out active one (#2815)."
                   >new UI: partial, gap 59</span
                 ></span
               ></label
@@ -1642,7 +1646,7 @@
                 dismissal preserves the draft and send guards, and new failures appear again
                 <span
                   class="ui ui-part"
-                  title="A refused send hands the draft back (gap 10); after a failed turn a row over the box offers to carry the chat on in another agent (#2723), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); no red shelf with a dismiss button."
+                  title="A refused send hands the draft back (gap 10), also a refused new chat&#8217;s to New chat&#8217;s box (#2820); after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); no red shelf with a dismiss button."
                   >new UI: partial, gap 11</span
                 >
                 <span class="d"
@@ -1734,7 +1738,7 @@
                 compact resource picker, and picks that sit inline in the message as chips
                 <span
                   class="ui ui-part"
-                  title="/ commands, $ skills and @ MCP servers with keyboard navigation (#2715); a pick goes in as text ($name, @server), not as a chip; fewer app commands (gap 19); /status and /goal joined, and the menu also opens mid-message (#2795). Each chat’s unsent text is kept, also over a restart; New chat keeps one draft, not one per project (#2752)."
+                  title="/ commands, $ skills and @ MCP servers with keyboard navigation (#2715); a pick goes in as text ($name, @server), not as a chip; fewer app commands (gap 19); /status and /goal joined, and the menu also opens mid-message (#2795). A $ skill reaches Grok as the skill command it runs (#2814); the $ list does not show Grok&#8217;s project skills yet. @ lists MCP servers only, not project files (after launch). Each chat’s unsent text is kept, also over a restart, and /clear leaves no draft in the old chat&#8217;s box (#2817); New chat keeps one draft, not one per project (#2752)."
                   >new UI: partial, gap 19</span
                 >
                 <span class="d"
@@ -2129,7 +2133,7 @@
                 >Code blocks and tables with their own header row
                 <span
                   class="ui ui-part"
-                  title="Code blocks show the language, Wrap, Download and Copy under the pointer (#2713); tables have no header row or actions."
+                  title="Code blocks show the language, Wrap, Download and Copy under the pointer (#2713); a text block reads Plain text and downloads as .txt (#2818); tables have no header row or actions."
                   >new UI: partial, gap 25</span
                 >
                 <span class="d"
@@ -2221,7 +2225,7 @@
                 >Virtualized list with folded deltas once per frame
                 <span
                   class="ui ui-part"
-                  title="Deltas reach the page in 24 ms batches; the transcript is not virtualized and opens on its newest 30 turns."
+                  title="Deltas reach the page in 24 ms batches; a long chat keeps only the turns near the screen and its newest two in the page, the others an empty space as tall as they were when last drawn (#2812, turn windows, not a row-level virtual list); it opens on its newest 30 turns."
                   >new UI: partial</span
                 >
                 <span class="d"
@@ -2528,7 +2532,7 @@
                 >Checkpoint every turn, reversible rollback with changed-file inspection
                 <span
                   class="ui ui-yes"
-                  title="Restore to before a message lists what goes and the files changed since, with Undo (#2722)."
+                  title="Restore to before a message lists what goes and the files changed since, with Undo (#2722); the Restored line with its Undo stays after the restore and over a relaunch (#2810)."
                   >new UI</span
                 >
                 <span class="d"
@@ -3461,7 +3465,7 @@
                 its own confirmation and never deletes its folder or chats
                 <span
                   class="ui ui-yes"
-                  title="Delete chats and Remove from sidebar in the project’s menu, each asked first in the menu (#2719)."
+                  title="Delete chats and Remove from sidebar in the project’s menu, each asked first in the menu (#2719); a removed project is no longer New chat&#8217;s or Settings&#8217; project, also over a relaunch (#2811)."
                   >new UI</span
                 >
                 <span class="d"
@@ -3587,7 +3591,9 @@
             <label
               ><input type="checkbox" /><span
                 >Custom keybinds with hints rendered in the UI
-                <span class="ui ui-part" title="A fixed, read-only list."
+                <span
+                  class="ui ui-part"
+                  title="A fixed, read-only list; off macOS every shortcut label reads Ctrl with the keys apart, such as Ctrl G (#2816, #2824)."
                   >new UI: partial, gap 73</span
                 >
                 <span class="d"
@@ -5221,11 +5227,12 @@
       <footer>
         The luneri-ui base (<code>feat/luneri-ui-base</code> 26f261e61, landing on dev on
         2026-12-08) puts the designer's interface in <code>apps/ui</code> and deletes
-        <code>apps/web</code>; since 2026-12-10 the markers compare each line with dev b5ff41144:
+        <code>apps/web</code>; since 2026-12-10 the markers compare each line with dev a6d5e7f22:
         that base, the redesign packages and the night's fixes from PR #2754 (integrate/night-fixes
-        49a5fa469), and the later integrations #2768, #2772, #2801 and #2805. Companion to
-        docs/dashboard.html. Nightly retains its full provider roster and usage history alongside
-        main 0ad74ec3, synchronized on 2026-10-16. The October 16 improvement round landed through
+        49a5fa469), the later integrations #2768, #2772, #2801 and #2805, and the evening's fixes
+        #2807, #2810 to #2822 and #2824. Companion to docs/dashboard.html. Nightly retains its full
+        provider roster and usage history alongside main 0ad74ec3, synchronized on 2026-10-16. The
+        October 16 improvement round landed through
         <a href="https://github.com/Leonxlnx/tastecode/pull/1841">PR #1841</a> (merge 54ee3536, tree
         identical to the tested integration tip ed488891): the four gates passed locally on Windows
         apart from the pre-existing test failures listed in that PR, and the Electron shell was
