@@ -318,8 +318,10 @@ export class RunGroups {
   }
 
   /**
-   * Remove one run's checkout on the person's request. The chat and its branch
-   * stay, and so do the other runs. Only a run of this group can be named.
+   * Remove one run's checkout on the person's request, the way a chat's checkout
+   * is discarded anywhere else: its chat is closed (it leaves the chat list, its
+   * transcript is kept) and its branch stays, and so do the other runs. Only a run
+   * of this group can be named.
    */
   async removeCheckout(groupId: string, threadId: string, force: boolean): Promise<RunGroup> {
     const group = this.#table.get(groupId)
