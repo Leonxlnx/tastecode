@@ -90,8 +90,34 @@ function firstBox(wrap: Element) {
 }
 
 /** Where an element's margin box starts, from the top of the scroller's content. */
-const topOf = (el: Element, base: number) =>
-  el.getBoundingClientRect().top - px(getComputedStyle(el).marginTop) - base
+/** Where an element's margin box starts, from the top of the scroller's content, as laid out:
+    a row still coming in (its translate and scale animated, chat.css) is measured where it
+    lands. */
+function topOf(el: Element, base: number) {
+  const rect = el.getBoundingClientRect()
+  const style = getComputedStyle(el)
+  let top = rect.top - px(style.marginTop) - base
+  if (style.translate && style.translate !== 'none') top -= px(style.translate.split(' ')[1] ?? '')
+  if (style.scale && style.scale !== 'none') {
+    const parts = style.scale.split(' ')
+    const scale = parseFloat(parts[1] ?? parts[0] ?? '1')
+    if (scale > 0 && scale !== 1) top -= px(style.transformOrigin.split(' ')[1] ?? '') * (1 - scale)
+  }
+  return top
+}
+
+/**
+ * A turn drawn again is already there: what comes in with an animation when it's new (a
+ * message rising, a reply fading in, chat.css) is put at its end before it's painted.
+ */
+function settled(wrap: Element) {
+  if (typeof CSSAnimation === 'undefined' || !wrap.getAnimations) return
+  for (const animation of wrap.getAnimations({ subtree: true })) {
+    if (!(animation instanceof CSSAnimation)) continue
+    if (animation.effect?.getTiming().iterations === Infinity) continue
+    animation.finish()
+  }
+}
 
 /**
  * Measures the drawn turns: how far each one's first box is from the next box in the column
@@ -357,6 +383,8 @@ export function useTurnWindow({
       let between = 0
       if (to !== null) for (let i = to; i < tail; i++) between += ext[i]!
       quiet.current.until = performance.now() + QUIET_MS
+      const wasDrawn = new Set<string>()
+      for (let i = 0; i < n; i++) if (drawn(i)) wasDrawn.add(key(i))
       flushSync(() =>
         setWin({
           from: key(from),
@@ -371,6 +399,8 @@ export function useTurnWindow({
           gap: m.gap,
         }),
       )
+      for (const wrap of col.querySelectorAll<HTMLElement>(':scope > [data-turn]'))
+        if (!wasDrawn.has(wrap.dataset.turn!)) settled(wrap)
       if (!anchor) return
       const moved = turnTop(col, anchor.key, box.getBoundingClientRect().top - box.scrollTop)
       if (moved === null) return
