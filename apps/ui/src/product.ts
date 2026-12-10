@@ -1,5 +1,6 @@
 /**
  * The product's name, wherever the interface shows it (the page's title too, through
- * vite.config.ts). The one place to change it.
+ * vite.config.ts). It comes from the repository's product.json, the one place to change it,
+ * through the contracts' mirror (tools/scripts/product-name.js).
  */
-export const PRODUCT_NAME = 'TasteCode'
+export { PRODUCT_NAME } from '@harness/contracts/product'

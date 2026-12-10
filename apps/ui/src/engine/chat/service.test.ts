@@ -1,4 +1,4 @@
-import type { HostMessage } from '@yolren/contracts'
+import type { ChatInfo, HostMessage } from '@yolren/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // The classic client's fake transport: it checks every answer and push against the real
 // protocol, so what these tests feed the engine is what the server could send.
@@ -739,6 +739,75 @@ describe('a chat being started', () => {
     ])
     expect(asked('thread.sendTurn')).toHaveLength(1)
     expect(asked('thread.interrupt')).toEqual([{ threadId: 'th-new' }])
+  })
+
+  /** What the window knows about a chat beside its items: its history's, then every change. */
+  const infoOf = (out: HostMessage[], chat: string) => {
+    let info: Partial<ChatInfo> = {}
+    for (const message of out) {
+      if (message.type === 'chat.history' && message.chat === chat) info = { ...message.info }
+      if (message.type === 'chat.events' && message.chat === chat)
+        for (const event of message.events) if ('info' in event) info = { ...info, ...event.info }
+    }
+    return info
+  }
+
+  it('starts a chat that carries another on as the account the window names', async () => {
+    const { service, out, asked } = engine({
+      'projects.createChatFolder': folder,
+      'thread.start': () => ({ threadId: 'th-new' }),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'go on' }],
+      setup,
+      cwd: '',
+      from: 'th-1',
+      account: 'work',
+    })
+    service.handle({ type: 'chat.open', chat: 'ui-1' })
+    await wait()
+    expect(asked('thread.start')).toEqual([
+      {
+        provider: 'codex',
+        accountId: 'work',
+        workspacePath: 'E:/data/chats/new',
+        approval: 'ask',
+        continueFrom: 'th-1',
+      },
+    ])
+    await wait(FLUSH_MS)
+    expect(infoOf(out, 'ui-1').account).toBe('work')
+  })
+
+  it('records the account the server started a chat on, not a guess', async () => {
+    let listed = PROJECTS
+    const { service, out, asked } = engine({
+      'projects.list': () => ({ projects: listed }),
+      'projects.createChatFolder': folder,
+      'thread.start': () => {
+        listed = [
+          ...PROJECTS,
+          {
+            ...folder(),
+            sessions: [session({ id: 'th-new', accountId: 'spare', status: 'working' })],
+          },
+        ]
+        return { threadId: 'th-new' }
+      },
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    service.handle({ type: 'chat.send', chat: 'ui-1', parts: [{ text: 'go' }], setup, cwd: '' })
+    service.handle({ type: 'chat.open', chat: 'ui-1' })
+    await wait(FLUSH_MS)
+    expect(asked('thread.start')[0]).not.toHaveProperty('accountId')
+    expect(infoOf(out, 'ui-1').account).toBe('spare')
   })
 
   it('takes a chat the server could not start out of the window again', async () => {

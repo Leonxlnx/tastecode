@@ -352,6 +352,8 @@ export function sendMessage(
   steer?: boolean,
   /** A new chat that carries on this earlier one (its conversation goes along). */
   from?: string,
+  /** The account a new chat runs as (TasteCode's, chat/accountRoom.ts). */
+  account?: string,
 ): string {
   const id = chat ?? crypto.randomUUID()
   const quiet = kind ?? state.chats.find((one) => one.id === chat)?.kind
@@ -407,6 +409,7 @@ export function sendMessage(
     ...(!chat && where ? { where } : {}),
     ...(chat && steer ? { steer: true } : {}),
     ...(!chat && from ? { from } : {}),
+    ...(!chat && account ? { account } : {}),
   })
   if (!state.open[id]?.loaded) {
     set({ open: { ...state.open, [id]: BLANK } })
@@ -489,6 +492,33 @@ export function forkChat(chat: string, at: { before: string } | { after: string 
 /** Asks for more of a long chat's earlier turns (`ChatInfo.older`), or with `all` every one. */
 export const olderChat = (chat: string, all = false) =>
   send({ type: 'chat.older', chat, ...(all ? { all } : {}) })
+
+/** How long `wholeChat` waits for a long chat's earlier turns before it gives what came. */
+const WHOLE_WAIT_MS = 15_000
+
+/**
+ * A chat that's open here, with all of its earlier turns: a long one asks the host for the
+ * rest first (`chat.older` with `all`). Null for a chat that isn't open here or hasn't loaded;
+ * after WHOLE_WAIT_MS, what has come so far. For Copy as Markdown (chat/copy-markdown.ts).
+ */
+export function wholeChat(id: string): Promise<ChatData | null> {
+  const data = state.open[id]
+  if (!data?.loaded) return Promise.resolve(null)
+  if (!data.info?.older) return Promise.resolve(data)
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer)
+      stop()
+      resolve(state.open[id] ?? null)
+    }
+    const timer = setTimeout(done, WHOLE_WAIT_MS)
+    const stop = subscribe(() => {
+      if (!state.open[id]?.info?.older) done()
+    })
+    olderChat(id, true)
+  })
+}
+
 export const stopChat = (chat: string) => send({ type: 'chat.stop', chat })
 export const sendQueuedNow = (chat: string, item: string) =>
   send({ type: 'chat.queued', chat, item })

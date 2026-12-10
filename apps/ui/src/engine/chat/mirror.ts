@@ -34,6 +34,7 @@ import type {
   Usage,
   UserInputRequest,
 } from '../core/dev'
+import { PRODUCT_NAME } from '../../product'
 import { filesOf, mergeFiles } from './diff'
 import { withPaths } from './images'
 import { endedWithTurn } from './helpers'
@@ -112,7 +113,7 @@ const copy = <T extends object>(value: T): T => ({ ...value })
  * `RESTART_INTERRUPTION_MESSAGE`, right after it ends that turn as stopped). Nothing else
  * marks such a turn; should the words change, the turn just reads as stopped again.
  */
-const RESTART_NOTICE = 'Turn interrupted: TasteCode restarted. Send a new message to continue.'
+const RESTART_NOTICE = `Turn interrupted: ${PRODUCT_NAME} restarted. Send a new message to continue.`
 
 export class ChatMirror {
   /** The chat's rows, in order. Private to the mirror: take `history()` for a copy. */

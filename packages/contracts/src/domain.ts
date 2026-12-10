@@ -88,19 +88,40 @@ export const SubagentSchema = z.object({
   agent: z.string().min(1).optional(),
   /** The model it runs on, as the provider names it. */
   model: z.string().min(1).optional(),
+  /**
+   * The provider account a TasteCode sub-agent runs as, which can differ from
+   * its parent's (see `SubagentSettings.accounts`). Absent means the default
+   * account, and on snapshots from servers that did not record it.
+   */
+  accountId: AccountIdSchema.optional(),
   /** It waits for the user: an approval, or an answer to a question. */
   attention: z.enum(['approval', 'input']).optional(),
 })
 export type Subagent = z.infer<typeof SubagentSchema>
 
 /**
- * Whether a chat's agent may start sub-agents on providers other than the
- * chat's own. `otherProviders` is absent until the user answers, and absent
+ * Which of a provider's accounts a sub-agent TasteCode starts runs as, when
+ * the provider has several. `same`: the chat's own account, or on another
+ * provider that provider's active account. `spread`: the server picks. It
+ * keeps the chat's account unless that account is close to a limit or several
+ * sub-agents run at once, never picks an account that is at or nearly at a
+ * limit or signed out, and keeps a sub-agent that needs a project MCP sign-in
+ * on the chat's account. A sub-agent the engine runs itself always runs where
+ * its chat runs.
+ */
+export const SubagentAccountsSchema = z.enum(['same', 'spread'])
+export type SubagentAccounts = z.infer<typeof SubagentAccountsSchema>
+
+/**
+ * Where a chat's agent may start sub-agents. `otherProviders`: on providers
+ * other than the chat's own. It is absent until the user answers, and absent
  * counts as not allowed: then only a sub-agent on another provider that the
- * user's own prompt asks for may start.
+ * user's own prompt asks for may start. `accounts`: see
+ * `SubagentAccountsSchema`; absent counts as `spread`.
  */
 export const SubagentSettingsSchema = z.object({
   otherProviders: z.boolean().optional(),
+  accounts: SubagentAccountsSchema.optional(),
 })
 export type SubagentSettings = z.infer<typeof SubagentSettingsSchema>
 

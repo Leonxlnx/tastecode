@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { chmod, mkdtemp, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 import { isInstalled } from '@harness/proc'
 import { scrub } from './local-diagnostics.js'
 
@@ -41,7 +42,7 @@ const PROMPT_FILE = 'prompt.txt'
  * The detail lives in the report file next to it.
  */
 export const CRASH_AGENT_PROMPT =
-  `TasteCode, a desktop app that runs AI coding agents, just crashed while drawing its window. ` +
+  `${PRODUCT_NAME}, a desktop app that runs AI coding agents, just crashed while drawing its window. ` +
   `Read ${REPORT_FILE} in this folder, then explain to me in plain language what happened ` +
   `and walk me through fixing it or working around it. ` +
   `Before you change anything outside this folder, tell me what you will change and why.`
@@ -108,16 +109,16 @@ export function crashReport(details: CrashDetails, environment: CrashEnvironment
   const section = (title: string, value: string) =>
     value.trim() ? [`## ${title}`, '', block(value.trim()), ''] : []
   return [
-    '# TasteCode crash report',
+    `# ${PRODUCT_NAME} crash report`,
     '',
-    'The TasteCode window hit a React render exception and replaced the app with its',
+    `The ${PRODUCT_NAME} window hit a React render exception and replaced the app with its`,
     'recovery screen. The background server and any running agent sessions are separate',
     'processes and keep running. The "Reload window" button on that screen restarts the',
     'interface. Secrets, email addresses and home folder paths below are redacted.',
     '',
     '## Environment',
     '',
-    `- TasteCode: ${environment.appVersion}`,
+    `- ${PRODUCT_NAME}: ${environment.appVersion}`,
     `- Electron: ${environment.electronVersion} (Chromium ${environment.chromeVersion})`,
     `- OS: ${environment.platform} ${environment.osRelease} (${environment.arch})`,
     `- Time: ${environment.time}`,

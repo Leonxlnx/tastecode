@@ -5,7 +5,7 @@
 import type { AgentExtras, AgentsStateExtras } from './agents-extra'
 import type { ChatDraftMessage, ChatQuestionExtras } from './answers-extra'
 import type { AgentsSetupClientMessage, AgentsSetupHostMessage } from './agentset-extra'
-import type { ChatCan } from './chat-extra'
+import type { ChatCan, ChatSendExtras } from './chat-extra'
 import type { ImageClientMessage, ImageHostMessage } from './image-extra'
 import type { PhoneClientMessage, PhoneHostMessage } from './phone-extra'
 import type { RepoClientMessage, RepoHostMessage } from './git-extra'
@@ -88,7 +88,15 @@ export type ClientMessage =
       (to find in them): answered with `chat.history`, the chat with those turns before what
       was there. */
   | { type: 'chat.older'; chat: string; all?: boolean }
-  | {
+  /** A message for a chat's agent. A chat the host doesn't know yet is made (the window
+      names it, so it can show it at once): `cwd` is the folder it works in, or empty for a
+      chat with no folder, which the host gives one of its own. Sent while a turn is under
+      way, it waits its turn. With `edit` (an earlier message of yours, by its id) it takes
+      that message's place: the chat goes back to just before it and carries on from there
+      with this one. Only while nothing is under way, and where the agent can go back to
+      (the chat's start, or the end of a turn that has a `point`); refused, the chat is
+      sent again as it stands (`chat.history`). */
+  | ({
       type: 'chat.send'
       chat: string
       parts: ChatPart[]
@@ -104,7 +112,11 @@ export type ClientMessage =
       /** A new chat that carries on an earlier one (its id): the earlier chat's conversation
           goes along as context, and the earlier chat stays as it was. */
       from?: string
-    }
+    } & ChatSendExtras)
+  /** A new chat (`to`: its id, which the window names so it can show it at once) that
+      starts as a copy of `chat` up to a point: just `before` one of your messages, or just
+      `after` a turn's end. It works in the same folder, on a copy of the agent's
+      conversation up to there, and what's said in it stays out of the original. */
   | { type: 'chat.fork'; chat: string; to: string; before?: string; after?: string }
   | { type: 'chat.stop'; chat: string }
   /** Sends a waiting message (`item`) now: the turn under way stops and it goes first. */

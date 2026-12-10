@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { existsSync } from 'node:fs'
+import { PRODUCT_NAME } from '@harness/contracts'
 import { Store } from './store.js'
 import { storeLocation } from './data-location.js'
 import { checkpointRepository, clearSnapshotRefs, syncCheckpointRefs } from './checkpoint.js'
@@ -15,7 +16,7 @@ export const HISTORY_HELP = `History commands:
 
 Prune previews eligible closed tasks by default. Applying it first saves their
 history to a new archive. Active tasks and tasks with private checkouts stay.
-Close TasteCode and its core server before using history commands.
+Close ${PRODUCT_NAME} and its core server before using history commands.
 Archives contain conversation records, not a backup of workspace files.
 Compact removes streamed text fragments that completed messages already contain,
 then reclaims free database pages. HARNESS_DATA_DIR selects the data folder.

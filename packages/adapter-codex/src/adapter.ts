@@ -20,7 +20,7 @@ import type {
   Usage,
   UserInputRequest,
 } from '@harness/contracts'
-import { UserInputRequestSchema } from '@harness/contracts'
+import { UserInputRequestSchema, PRODUCT_NAME } from '@harness/contracts'
 import { mapThreadItem, type CodexThreadItem } from './map-item.js'
 import { orderCodexModels } from './model-order.js'
 import {
@@ -878,7 +878,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       initialized = await rpc.request(
         'initialize',
         {
-          clientInfo: { name: CLIENT_NAME, title: 'TasteCode', version: '0.0.0' },
+          clientInfo: { name: CLIENT_NAME, title: PRODUCT_NAME, version: '0.0.0' },
           // thread/resume.excludeTurns requires this protocol capability.
           capabilities: { experimentalApi: true },
         },

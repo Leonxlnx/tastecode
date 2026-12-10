@@ -1,4 +1,5 @@
 import type { ProviderId } from '@harness/contracts'
+import { PRODUCT_NAME } from '@harness/contracts'
 
 /**
  * Which providers this build offers.
@@ -36,6 +37,8 @@ export function providerOffered(provider: ProviderId): boolean {
 
 export function assertProviderOffered(provider: ProviderId): void {
   if (!providerOffered(provider)) {
-    throw new Error(`${provider} is not part of this TasteCode build. This chat stays readable.`)
+    throw new Error(
+      `${provider} is not part of this ${PRODUCT_NAME} build. This chat stays readable.`,
+    )
   }
 }

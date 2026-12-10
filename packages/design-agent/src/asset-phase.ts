@@ -5,6 +5,7 @@ import {
   type AssetManifest,
 } from './assets.js'
 import path from 'node:path'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 import type { BrandFont } from './brand-fonts.js'
 import type { DesignBrief } from './brief.js'
 import type { BrandSystem } from './brand.js'
@@ -27,7 +28,7 @@ export function designAssetPrompt(
     id: `user-reference-${index + 1}`,
     file: path.basename(filePath),
   }))
-  return `You are running the Asset phase of TasteCode Design Mode.
+  return `You are running the Asset phase of ${PRODUCT_NAME} Design Mode.
 
 Resolve the page blueprint's asset and component needs into a compact manifest. Inspect the project first and reuse suitable existing files and dependencies. Keep IDs identical to the page blueprint and include every assetNeeds and componentNeeds entry exactly once. This is an acquisition phase, not a wish list: when the session exposes the necessary tools, create or download the actual file inside the project before marking it ready. Mark a need as ready only when its source is real, its local project destination exists, and its provenance is recorded; otherwise leave it needed with actionable requirements.
 
@@ -96,7 +97,7 @@ function brandFontRules(fonts: readonly BrandFont[]): string {
   const ready = fonts.filter((font) => font.status === 'ready')
   const failed = fonts.filter((font) => font.status === 'failed')
   if (!ready.length) return AGENT_FONT_RULES
-  const done = `TasteCode already downloaded the approved typefaces ${ready
+  const done = `${PRODUCT_NAME} already downloaded the approved typefaces ${ready
     .map(
       (font) =>
         `${font.family} (${font.files.join(', ')}; licence ${font.license}; load ${font.stylesheet}, which declares every @font-face)`,
@@ -105,6 +106,6 @@ function brandFontRules(fonts: readonly BrandFont[]): string {
       '; ',
     )} into the project and records them in the manifest itself. Do not download, copy, rename or record those font files; leave them out of your manifest.`
   return failed.length
-    ? `${done} TasteCode could not download ${failed.map((font) => `${font.family} (${font.reason})`).join(', ')}; for those: ${AGENT_FONT_RULES}`
+    ? `${done} ${PRODUCT_NAME} could not download ${failed.map((font) => `${font.family} (${font.reason})`).join(', ')}; for those: ${AGENT_FONT_RULES}`
     : done
 }

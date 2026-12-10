@@ -1445,7 +1445,7 @@
                 >Multiple accounts per provider
                 <span
                   class="ui ui-part"
-                  title="Add, use, remove, sign in and out; no rename, detection or pool. Draft package, not in the base: feat/luneri-ui-agentset (gap 59)."
+                  title="Add, use, remove, sign in and out; no rename, detection or pool. Draft package, not in the base: feat/luneri-ui-agentset (gap 59). Continue on another account in the failed-turn row: draft, feat/ui-continue-on-account (offered only when the held limits say the chat&#8217;s account is full and another signed-in account of the agent has room)."
                   >new UI: partial, gap 59 · draft</span
                 >
                 <span class="d"
@@ -1683,6 +1683,22 @@
                   again; each newly submitted queued turn gets a stable transcript anchor; the
                   prompt takes focus only for a new focus request, so a finished Stop no longer
                   pulls focus back from the terminal, a rename field or find</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Copy a chat as Markdown
+                <span class="ui ui-new">new in his UI</span>
+                <span class="d"
+                  >one more entry in a chat's sidebar menu, for a chat whose messages are open in
+                  the window: the title, agent, model and folder, then what you and the agent wrote,
+                  its questions with your answers, notes, and per turn its commands, changed files
+                  with line counts, helpers and the rest counted; a long chat's earlier turns are
+                  read first; thinking and tool output stay out
+                  (<code>chat/copy-markdown.ts</code>)</span
                 ></span
               ></label
             >
@@ -3083,6 +3099,47 @@
                   names that provider or one of its models; onboarding asks once (unanswered counts
                   as off, so "Only when I ask" shows as the choice in effect, and nothing is stored
                   until the user picks); ask-mode chats still ask before every start</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Subagents on other accounts
+                <span
+                  class="ui ui-part"
+                  title="Draft, feat/ui-helpers-account: the Helpers row ends with the account&#8217;s address when a helper runs on the chat&#8217;s agent as another account; Settings &gt; Agents &gt; Sub-agents has a switch for it (shown when an agent has two or more accounts). Wording undecided."
+                  >new UI: draft</span
+                >
+                <span class="d"
+                  >a subagent TasteCode starts runs on the chat's own account while it has room and
+                  moves to another account of the same agent when the chat's is near a limit or
+                  several subagents run at once; never on a full, nearly full or signed-out account,
+                  and one that needs a project MCP sign-in stays on the chat's account; no account
+                  with room refuses the start at once and says when one has room again; one that
+                  fails on its account before it changed a file starts again once on another;
+                  list_agent_models tells the agent each account's room; subagents.updateSettings
+                  accounts same keeps them on the chat's account; an engine's own subagents stay
+                  where the engine runs them</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Agent reads plan limits (usage_limits)
+                <span class="ui ui-na" title="An agent tool; nothing in the interface."
+                  >server or adapter</span
+                >
+                <span class="d"
+                  >a read-only agent tool on TasteCode's own agent tools: which account the chat
+                  runs on, each account's held limit windows of the chat's provider and of the
+                  providers subagents can use (share used, window length, reset, how old the reading
+                  is, stale), its room, and the account the pool would start new work on when it has
+                  room and is signed in; answers from held readings only and never asks a vendor;
+                  names accounts by their label, never by id, folder or email</span
                 ></span
               ></label
             >

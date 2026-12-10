@@ -25,6 +25,7 @@ import {
   ProviderSetupSchema,
   ProviderStatusSchema,
   ProviderUpdateSchema,
+  SubagentAccountsSchema,
   SubagentSchema,
   SubagentSettingsSchema,
   UsageSchema,
@@ -2151,6 +2152,11 @@ export const methods = {
       .object({
         threadId: z.string(),
         afterSeq: z.number().optional(),
+        /**
+         * Read without marking the chat read, as a prefetch before the user opens
+         * it does. A server that does not know it marks the chat read as before.
+         */
+        peek: z.boolean().optional(),
         /** Opt in to complete-turn pages. Omit before for the newest page. */
         page: z
           .object({
@@ -2576,8 +2582,15 @@ export const methods = {
     params: z.object({}),
     result: SubagentSettingsSchema,
   },
+  /**
+   * Send the current `otherProviders` with a change of `accounts`; an absent
+   * `accounts` leaves it as it was.
+   */
   'subagents.updateSettings': {
-    params: z.object({ otherProviders: z.boolean() }),
+    params: z.object({
+      otherProviders: z.boolean(),
+      accounts: SubagentAccountsSchema.optional(),
+    }),
     result: SubagentSettingsSchema,
   },
   /** Current local simulator hub status, platform availability, devices and open sessions. */

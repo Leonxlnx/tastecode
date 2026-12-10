@@ -1,5 +1,6 @@
 import type { McpServerStatus, SlashCommand } from '@anthropic-ai/claude-agent-sdk'
 import type { McpServer, McpStartupStatus, ProviderCommand } from '@harness/contracts'
+import { PRODUCT_NAME } from '@harness/contracts'
 
 /**
  * Built-ins that change state TasteCode owns (the chat, model, effort, settings
@@ -132,7 +133,7 @@ function sourceLabel(scope: string | undefined, plugin: string | undefined): str
       return 'Local project settings'
     case 'dynamic':
       // TasteCode passes its project servers to the SDK; plugins add the rest.
-      return plugin ? `Plugin ${plugin}` : 'Added by TasteCode'
+      return plugin ? `Plugin ${plugin}` : `Added by ${PRODUCT_NAME}`
     case 'claudeai':
       return 'claude.ai connector'
     case 'managed':

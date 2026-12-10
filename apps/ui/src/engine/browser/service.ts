@@ -12,6 +12,7 @@
  * checked by the address bar's own rule before the window sees it.
  */
 import type { AgentBrowserAnswer, AgentBrowserCommand, ClientMessage } from '@yolren/contracts'
+import { PRODUCT_NAME } from '../../product'
 import {
   BROWSER_CONSOLE_MAX,
   BROWSER_PNG_MAX,
@@ -25,7 +26,7 @@ import type { Connection, Emit } from '../core/types'
 export type BrowserClientMessage = Extract<ClientMessage, { type: `browser.${string}` }>
 
 /** The classic client's words, which agents already read. */
-export const NOT_SHOWN = 'TasteCode no longer shows this chat.'
+export const NOT_SHOWN = `${PRODUCT_NAME} no longer shows this chat.`
 export const STOPPED_BY_USER = "The user stopped the agent's use of the browser for this turn."
 export const BUSY = 'Another browser command is still running.'
 export const TOO_LARGE = 'The screenshot is too large to send.'

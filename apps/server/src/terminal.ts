@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { promisify } from 'node:util'
 import type { IPty, spawn as NodePtySpawn } from 'node-pty'
 import { applyDesktopPath } from '@harness/proc/desktop-path'
+import { PRODUCT_NAME } from '@harness/contracts'
 
 const DEFAULT_CLOSE_TIMEOUT_MS = 10_000
 // A pane or chat close: how long each step may take, counted from its start.
@@ -790,7 +791,7 @@ export function terminalEnvironment(
     ...environment,
     TERM: 'xterm-256color',
     COLORTERM: 'truecolor',
-    TERM_PROGRAM: 'TasteCode',
+    TERM_PROGRAM: PRODUCT_NAME,
   }
   applyDesktopPath(env)
   return env

@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { z } from 'zod'
 import { killTree, runCli, spawnCli } from '@harness/proc'
+import { PRODUCT_NAME } from '@harness/contracts'
 import { withClaudeAccount } from './account-home.js'
 import { createClaudeCliQuery } from './cli-runtime.js'
 import type { ClaudeRuntime } from './capabilities.js'
@@ -36,8 +37,7 @@ type SignInQuery = Pick<ClaudeQueryRuntime, 'mcpServerStatus' | 'mcpAuthenticate
 const SIGN_IN_TIMEOUT_MS = 10 * 60 * 1000
 const SIGN_IN_POLL_MS = 1_000
 const CLI_TIMEOUT_MS = 30_000
-const UNSUPPORTED =
-  'This Claude Code version cannot sign in to MCP servers from TasteCode. Update Claude Code.'
+const UNSUPPORTED = `This Claude Code version cannot sign in to MCP servers from ${PRODUCT_NAME}. Update Claude Code.`
 
 /**
  * Starts Claude Code's own sign-in to one MCP server and reports when it ends.
