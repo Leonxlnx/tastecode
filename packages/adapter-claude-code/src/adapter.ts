@@ -42,6 +42,7 @@ import {
   contextTokens,
   contextUsage,
   modelContextWindow,
+  PLAN_TOOL,
   toDomainEvents,
   toolUseItemFields,
   toUsage,
@@ -591,7 +592,17 @@ export function claudeContextEnvironment(context: ProviderContextSettings | unde
   }
 }
 
-export type ClaudeTurnOptions = Pick<ClaudeStartOptions, 'model' | 'effort'>
+export type ClaudeTurnOptions = Pick<ClaudeStartOptions, 'model' | 'effort'> & {
+  /** The turn only plans, in Claude Code's plan permission mode. Absent: plan mode ends. */
+  plan?: boolean | undefined
+}
+
+/**
+ * The answer to the plan's ExitPlanMode call in a plan turn. Plan mode stays on and the turn
+ * ends: the user reads the plan and builds it or asks for changes with their next prompt.
+ */
+export const PLAN_HANDED_OVER =
+  'The user reads this plan and answers in their next message, to build it or to ask for changes. Stay in plan mode and end your turn now in one short sentence, without repeating the plan.'
 
 function applyClaudeTurnOptions(
   current: ClaudeStartOptions,
@@ -772,6 +783,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #activeTurnId: string | undefined
   /** The latest turn, running or not: a question asked between turns belongs to it. */
   #lastTurnId: string | undefined
+  /** The live query runs in plan mode: set by a plan turn, until a turn without it. */
+  #planMode = false
   #interruptRequested = false
   /**
    * Steers sent during the current turn, by uuid, and whether the CLI reported that their run
@@ -998,6 +1011,17 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     }
     this.#assertThread(threadId)
     this.#options = next
+    // Plan mode is a permission mode of its own: a plan turn enters it, the next turn without
+    // `plan` goes back to the chat's access level.
+    const plan = options.plan === true
+    if (plan !== this.#planMode) {
+      const query = this.#requireQuery()
+      await query.setPermissionMode(plan ? 'plan' : PERMISSION_MODE[next.approval ?? 'ask'])
+      if (query !== this.#query)
+        throw new Error('Claude session changed during plan mode selection')
+      this.#assertThread(threadId)
+      this.#planMode = plan
+    }
   }
 
   #startTurn(): string {
@@ -1168,9 +1192,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     return this.#configure(async () => {
       this.#assertThread(this.#threadId)
       const query = this.#requireQuery()
-      await query.setPermissionMode(PERMISSION_MODE[approval])
-      if (query !== this.#query)
-        throw new Error('Claude session changed during permission selection')
+      // In plan mode the access level waits: it applies once a turn leaves plan mode.
+      if (!this.#planMode) {
+        await query.setPermissionMode(PERMISSION_MODE[approval])
+        if (query !== this.#query)
+          throw new Error('Claude session changed during permission selection')
+      }
       this.#assertThread(this.#threadId)
       this.#options = { ...this.#options, approval }
     })
@@ -1693,6 +1720,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
           const generation = ++this.#queryGeneration
           this.#promptQueue = promptQueue
           this.#query = query
+          // A new process starts in the access level's mode; a plan turn enters plan mode again.
+          this.#planMode = false
           this.#queryCostUsd = resume ? lastClaudeSessionCosts.get(resume) : 0
           void this.#consume(query, generation)
           await query.initializationResult()
@@ -2300,6 +2329,11 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #canUseTool: CanUseTool = async (toolName, input, options) => {
     const parsedInput = ToolInputSchema.parse(input)
     if (toolName === 'AskUserQuestion') return this.#requestUserInput(parsedInput, options)
+    // A plan turn hands its plan over here, and the call already shows it (a `plan` item).
+    // Allowing it would leave plan mode and build at once; the user decides that.
+    if (toolName === PLAN_TOOL && this.#planMode && options.agentID === undefined) {
+      return { behavior: 'deny', message: PLAN_HANDED_OVER, toolUseID: options.toolUseID }
+    }
     if ((this.#options.approval ?? 'ask') === 'full') {
       return { behavior: 'allow', updatedInput: parsedInput, toolUseID: options.toolUseID }
     }
