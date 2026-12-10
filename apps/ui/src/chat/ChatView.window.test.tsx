@@ -1,0 +1,375 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import type { ChatItem, HostMessage } from '@yolren/contracts'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// React's act() outside a test renderer.
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+/** The host the chat store listens to: what it hears is handed to it here. */
+const heard = vi.hoisted(() => new Set<(message: unknown) => void>())
+const sent = vi.hoisted(() => [] as unknown[])
+
+vi.mock('../host', async (original) => ({
+  ...(await original<typeof import('../host')>()),
+  host: {
+    available: true,
+    engine: false,
+    demo: false,
+    send: (message: unknown) => sent.push(message),
+    on: (listener: (message: unknown) => void) => {
+      heard.add(listener)
+      return () => heard.delete(listener)
+    },
+  },
+}))
+vi.mock('../Composer', () => ({ Composer: () => null }))
+vi.mock('../Tip', () => ({ Tip: () => null }))
+vi.mock('../running', () => ({ drawRunning: () => () => {} }))
+vi.mock('./ErrorActions', () => ({ ContinueRow: () => null }))
+// Find itself searches the page; here only that it's open counts.
+vi.mock('./FindBar', () => ({
+  FindBar: ({ onClose }: { onClose: () => void }) => <button data-close-find onClick={onClose} />,
+}))
+vi.mock('./Markdown', () => ({ Markdown: ({ text }: { text: string }) => <p>{text}</p> }))
+vi.mock('./items', async (original) => {
+  const items = await original<typeof import('./items')>()
+  return {
+    ...items,
+    Steps: ({ items: steps }: { items: ChatItem[] }) => <div data-row={steps[0]!.id} />,
+    UserMessage: ({ item }: { item: ChatItem }) => <div data-row={item.id} />,
+    Turn: ({ item }: { item: ChatItem }) => <div data-row={item.id} />,
+  }
+})
+
+const { ChatView } = await import('./ChatView')
+
+/* ---------- A browser's layout, as far as the column needs one ---------- */
+// The column stacks its boxes (a turn's box lays out as its rows); a reply is as tall as its
+// words make it, the other rows 40 px, a space as tall as it says. The scroller shows 900 px.
+const VIEW = 900
+const placed = new WeakMap<Element, { top: number; height: number }>()
+const scrolled = new WeakMap<Element, number>()
+let total = 0
+const isBox = (el: Element) => el.classList.contains('yl-thread__scroll')
+const isCol = (el: Element) => el.classList.contains('yl-thread__col')
+const box = () => document.querySelector<HTMLElement>('.yl-thread__scroll')!
+
+function heightOf(el: HTMLElement) {
+  if (el.dataset.space !== undefined) return parseFloat(el.style.height) || 0
+  const words = el.tagName === 'P' ? el : el.querySelector('p')
+  if (words) return 80 + ((words.textContent ?? '').length % 5) * 37
+  return 40
+}
+
+function layout() {
+  const col = document.querySelector('.yl-thread__col')
+  total = 0
+  if (!col) return
+  const place = (el: Element) => {
+    const height = heightOf(el as HTMLElement)
+    placed.set(el, { top: total, height })
+    total += height
+  }
+  for (const child of col.children)
+    if ((child as HTMLElement).style.display === 'contents')
+      for (const el of child.children) place(el)
+    else place(child)
+}
+
+const rect = (top: number, height: number) =>
+  ({ top, bottom: top + height, height, left: 0, right: 720, width: 720, x: 0, y: top }) as DOMRect
+const scrollTopNow = () => {
+  const el = document.querySelector('.yl-thread__scroll')
+  return el ? (scrolled.get(el) ?? 0) : 0
+}
+
+beforeAll(() => {
+  const proto = HTMLElement.prototype
+  Object.defineProperty(proto, 'getBoundingClientRect', {
+    configurable: true,
+    value(this: HTMLElement) {
+      layout()
+      if (isBox(this)) return rect(0, VIEW)
+      if (isCol(this)) return rect(-scrollTopNow(), total)
+      const at = placed.get(this)
+      return at && this.isConnected ? rect(at.top - scrollTopNow(), at.height) : rect(0, 0)
+    },
+  })
+  Object.defineProperty(proto, 'getClientRects', {
+    configurable: true,
+    value(this: HTMLElement) {
+      layout()
+      return placed.has(this) && this.isConnected ? [this.getBoundingClientRect()] : []
+    },
+  })
+  Object.defineProperty(proto, 'scrollHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      layout()
+      return isBox(this) ? Math.max(total, VIEW) : 0
+    },
+  })
+  Object.defineProperty(proto, 'clientHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return isBox(this) ? VIEW : 0
+    },
+  })
+  Object.defineProperty(proto, 'scrollTop', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return scrolled.get(this) ?? 0
+    },
+    set(this: HTMLElement, value: number) {
+      layout()
+      scrolled.set(this, Math.max(0, Math.min(value, Math.max(0, total - VIEW))))
+    },
+  })
+})
+
+afterAll(() => {
+  const proto = HTMLElement.prototype as unknown as Record<string, unknown>
+  for (const name of [
+    'getBoundingClientRect',
+    'getClientRects',
+    'scrollHeight',
+    'clientHeight',
+    'scrollTop',
+  ])
+    delete proto[name]
+})
+
+/* ---------- The chat ---------- */
+const tell = (message: unknown) => act(() => heard.forEach((listener) => listener(message)))
+const wait = (ms = 40) => act(() => new Promise<void>((done) => setTimeout(done, ms)))
+
+const turn = (n: number): ChatItem[] => [
+  { id: `u${n}`, kind: 'user', at: 0, parts: [{ text: `ask ${n}` }] },
+  { id: `t${n}`, kind: 'tool', tool: 'read', state: 'done', title: 'Read' } as unknown as ChatItem,
+  { id: `x${n}`, kind: 'text', text: `${n} said ${'so '.repeat(n % 4)}` },
+  { id: `turn${n}`, kind: 'turn', state: 'done', ms: 1000, files: [] } as unknown as ChatItem,
+]
+/** How tall turns from..to are in this layout, all drawn. */
+const heightOf2 = (from: number, to: number) => {
+  let height = 0
+  for (let n = from; n <= to; n++)
+    height += 120 + (`${n} said ${'so '.repeat(n % 4)}`.length % 5) * 37 + 80
+  return height
+}
+const turns = (from: number, to: number) =>
+  Array.from({ length: to - from + 1 }, (_, i) => turn(from + i)).flat()
+const history = (items: ChatItem[]) =>
+  tell({ type: 'chat.history', chat: 'c1', items, info: { setup: {}, tasks: [] } })
+
+let root: Root | null = null
+
+async function open(items: ChatItem[]) {
+  await history(items)
+  const host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  await act(() =>
+    root!.render(
+      <ChatView
+        id="c1"
+        onInfo={() => {}}
+        onChanges={() => {}}
+        onNew={() => {}}
+        onFork={() => {}}
+      />,
+    ),
+  )
+  await wait()
+}
+
+const drawn = () =>
+  [...document.querySelectorAll('[data-turn]')].map((el) => el.getAttribute('data-turn'))
+const spaces = () =>
+  [...document.querySelectorAll<HTMLElement>('[data-space]')].map((el) =>
+    parseFloat(el.style.height),
+  )
+
+async function scrollTo(top: number) {
+  box().scrollTop = top
+  await act(() => {
+    box().dispatchEvent(new Event('scroll'))
+  })
+  await wait()
+}
+
+/** What the column holds besides its turns. */
+const extra = () => {
+  layout()
+  let height = 0
+  for (const child of document.querySelectorAll(
+    '.yl-thread__col > :not([data-turn]):not([data-space])',
+  ))
+    height += placed.get(child)?.height ?? 0
+  return height
+}
+
+/** What's at the top of the screen: the row there and how far it is from the top. */
+function atTop() {
+  layout()
+  const top = scrollTopNow()
+  for (const child of document.querySelectorAll('.yl-thread__col [data-turn] > *')) {
+    const at = placed.get(child)
+    if (at && at.top + at.height > top)
+      return {
+        row: (child as HTMLElement).dataset.row ?? child.textContent,
+        offset: at.top - top,
+      }
+  }
+  return null
+}
+
+beforeEach(async () => {
+  sent.length = 0
+  await tell({
+    type: 'chat.list',
+    chats: [
+      {
+        id: 'c1',
+        title: 'A chat',
+        cwd: '',
+        agent: 'codex',
+        created: 0,
+        updated: 0,
+        state: 'idle',
+        unread: false,
+      },
+    ],
+  } satisfies Partial<HostMessage> as unknown as HostMessage)
+})
+
+afterEach(async () => {
+  await act(() => root?.unmount())
+  root = null
+  document.body.replaceChildren()
+})
+
+describe('a long chat in the column', () => {
+  it('draws a short chat whole', async () => {
+    await open(turns(1, 12))
+    expect(drawn()).toHaveLength(12)
+    expect(spaces()).toEqual([])
+  })
+
+  it('opens a long chat at its end with only its newest turns in the page', async () => {
+    await open(turns(1, 100))
+    // It opens with its newest 40, then keeps those near the screen.
+    expect(drawn().length).toBeLessThanOrEqual(40)
+    expect(drawn().length).toBeGreaterThan(5)
+    expect(Number(drawn()[0]!.slice(1))).toBeGreaterThanOrEqual(61)
+    expect(drawn().at(-1)).toBe('u100')
+    expect(box().scrollTop).toBe(total - VIEW)
+    // Turns that left are a space as tall as they were.
+    expect(total).toBe(heightOf2(61, 100) + extra())
+  })
+
+  it('draws turns it never drew a few at a time near the top, keeping what you see in place', async () => {
+    await open(turns(1, 100))
+    await scrollTo(0)
+    let steps = 0
+    for (; steps < 30 && drawn()[0] !== 'u1'; steps++) {
+      box().scrollTop = 0
+      const seen = atTop()
+      const first = drawn()[0]
+      await act(() => {
+        box().dispatchEvent(new Event('scroll'))
+      })
+      await wait()
+      // Turns came in above, and nothing moved on the screen.
+      expect(drawn()[0]).not.toBe(first)
+      expect(atTop()).toEqual(seen)
+    }
+    expect(drawn()[0]).toBe('u1')
+    expect(steps).toBe(5)
+    expect(total).toBe(heightOf2(1, 100) + extra())
+  })
+
+  it('leaves a space as tall as the turns that left, so every place is where it was', async () => {
+    await open(turns(1, 100))
+    for (let step = 0; step < 30 && drawn()[0] !== 'u1'; step++) await scrollTo(0)
+    expect(drawn()[0]).toBe('u1')
+    // Everything was drawn once: where each place is with the whole chat in the page.
+    const whole = total
+    const places = [0.25, 0.5, 0.75].map((share) => Math.round((whole - VIEW) * share))
+    const expected = []
+    for (const place of places) {
+      await scrollTo(place)
+      expected.push(atTop())
+    }
+    await scrollTo(whole)
+    expect(drawn().length).toBeLessThan(100)
+    expect(spaces().length).toBe(1)
+    expect(total).toBe(whole)
+    // Back to each place through spaces: the same row at the same height on the screen.
+    for (const [i, place] of places.entries()) {
+      await scrollTo(place)
+      expect(box().scrollTop).toBe(place)
+      expect(atTop()).toEqual(expected[i])
+      expect(total).toBe(whole)
+    }
+    // In the middle, turns are drawn on both sides only near the screen.
+    expect(drawn().length).toBeLessThan(60)
+    expect(drawn().at(-1)).toBe('u100')
+  })
+
+  it('draws every turn with find open, and keeps the place when it closes', async () => {
+    await open(turns(1, 100))
+    for (let step = 0; step < 30 && drawn()[0] !== 'u1'; step++) await scrollTo(0)
+    await scrollTo(Math.round(total / 2))
+    const seen = atTop()
+    const height = total
+    await act(() => document.querySelector<HTMLElement>('[aria-label="Find in chat"]')!.click())
+    await wait()
+    expect(drawn()).toHaveLength(100)
+    expect(atTop()).toEqual(seen)
+    await act(() => document.querySelector<HTMLElement>('[data-close-find]')!.click())
+    await wait()
+    expect(drawn().length).toBeLessThan(60)
+    expect(atTop()).toEqual(seen)
+    expect(total).toBe(height)
+  })
+
+  it('draws a page of earlier turns at once when the column starts at the first turn', async () => {
+    await open(turns(71, 100))
+    expect(drawn()).toHaveLength(30)
+    const seen = atTop()
+    await history(turns(41, 100))
+    await wait()
+    // Drawn whole, as before (those far from the screen have left again): nothing moved, and
+    // the chat is as tall as all of it drawn.
+    expect(atTop()).toEqual(seen)
+    expect(total).toBe(heightOf2(41, 100) + extra())
+    await scrollTo(0)
+    expect(drawn()[0]).toBe('u41')
+  })
+
+  it("doesn't draw earlier turns that come in all at once while you're at the end", async () => {
+    await open(turns(301, 400))
+    const height = total
+    const before = drawn()
+    const seen = atTop()
+    await history(turns(1, 400))
+    await wait()
+    expect(drawn()).toEqual(before)
+    expect(total).toBe(height)
+    expect(atTop()).toEqual(seen)
+  })
+
+  it('keeps the newest turns drawn while you read far above, so new ones stream in', async () => {
+    await open(turns(1, 100))
+    for (let step = 0; step < 30 && drawn()[0] !== 'u1'; step++) await scrollTo(0)
+    await scrollTo(0)
+    expect(drawn()).toContain('u100')
+    expect(drawn()).not.toContain('u80')
+    await history(turns(1, 101))
+    await wait()
+    expect(drawn()).toContain('u100')
+    expect(drawn()).toContain('u101')
+  })
+})
