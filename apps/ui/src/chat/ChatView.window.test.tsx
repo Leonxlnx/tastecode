@@ -40,9 +40,21 @@ vi.mock('./FindBar', () => ({
 vi.mock('./Markdown', () => ({ Markdown: ({ text }: { text: string }) => <p>{text}</p> }))
 vi.mock('./items', async (original) => {
   const items = await original<typeof import('./items')>()
+  const { useContext } = await import('react')
   return {
     ...items,
-    Steps: ({ items: steps }: { items: ChatItem[] }) => <div data-row={steps[0]!.id} />,
+    // A run of steps, opened and closed as the real one is: in the chat's Folds.
+    Steps: ({ items: steps }: { items: ChatItem[] }) => {
+      const folds = useContext(items.Folds)
+      const key = `steps:${steps[0]!.id}`
+      return (
+        <div
+          data-row={steps[0]!.id}
+          data-open={folds?.opened.has(key) || undefined}
+          onClick={() => folds?.set(key, !folds.opened.has(key))}
+        />
+      )
+    },
     UserMessage: ({ item }: { item: ChatItem }) => <div data-row={item.id} />,
     Turn: ({ item }: { item: ChatItem }) => <div data-row={item.id} />,
   }
@@ -410,6 +422,36 @@ describe('a long chat in the column', () => {
     await wait()
     expect(drawn()).toContain('u100')
     expect(drawn()).toContain('u101')
+  })
+})
+
+describe('turns that leave the page and come back', () => {
+  it('keep a run of steps opened as it was', async () => {
+    await open(turns(1, 100))
+    for (let step = 0; step < 30 && drawn()[0] !== 'u1'; step++) await scrollTo(0)
+    await scrollTo(0)
+    await act(() => document.querySelector<HTMLElement>('[data-row="t3"]')!.click())
+    expect(document.querySelector('[data-row="t3"]')!.hasAttribute('data-open')).toBe(true)
+    await scrollTo(total)
+    await settle()
+    expect(drawn()).not.toContain('u3')
+    for (let step = 0; step < 30 && drawn()[0] !== 'u1'; step++) await scrollTo(0)
+    expect(document.querySelector('[data-row="t3"]')!.hasAttribute('data-open')).toBe(true)
+    expect(document.querySelector('[data-row="t4"]')!.hasAttribute('data-open')).toBe(false)
+  })
+
+  it('are drawn from the end again after turns were taken back (Restore, Edit)', async () => {
+    await open(turns(1, 100))
+    for (let step = 0; step < 30 && drawn()[0] !== 'u1'; step++) await scrollTo(0)
+    await scrollTo(Math.round(total / 2))
+    await settle()
+    // Everything after turn 60 was taken back, as Restore or an edited message does.
+    await history(turns(1, 60))
+    await wait()
+    expect(drawn()).toContain('u60')
+    expect(drawn()).not.toContain('u61')
+    expect(drawn().length).toBeLessThanOrEqual(40)
+    expect(total).toBe(heightOf2(1, 60) + extra())
   })
 })
 
