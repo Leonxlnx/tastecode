@@ -1,0 +1,300 @@
+/**
+ * Which turns of a chat's column are in the page. A long chat drawn whole made the browser lay
+ * out, paint and hit-test every turn on every frame (a 1,500-turn chat: about 209,000 nodes,
+ * a stream blocked the window all the time), so only the turns near what you see are drawn;
+ * the turns above and below them are an empty space as tall as they were when last drawn.
+ *
+ * - The newest turns are always drawn (TAIL): an answer streams into the page, and following
+ *   the end, Latest and End reach the real end as before.
+ * - A turn leaves the page only in `update`, right after it was measured, so the space that
+ *   stands for it is exactly as tall as it was. When turns come back, the turn you were
+ *   looking at is kept where it was on the screen (the anchor).
+ * - Turns this view never drew (a long chat that was all loaded before it was opened here)
+ *   take no space: they're drawn STEP at a time as you near the top, the way a long chat's
+ *   earlier turns come in from the server (ChatView's OLDER_NEAR).
+ * - With find open every turn is drawn: FindBar searches the page.
+ * - Chats of FIRST_TURNS or fewer are drawn whole, as before.
+ *
+ * Nothing here runs per streamed piece: `update` runs on scroll, when the number of turns
+ * changes and when find closes.
+ */
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { flushSync } from 'react-dom'
+
+/** Turns drawn when a long chat opens: more than the newest turns it comes with from the
+    server (NEWEST_TURNS, 30), so it opens as before. */
+export const FIRST_TURNS = 40
+/** The newest turns, always drawn. */
+const TAIL = 2
+/** Turns never drawn here, drawn at a time as you near the top. */
+const STEP = 10
+/** Prepended turns drawn at once when the column starts at the chat's first turn (a page of
+    earlier turns from the server comes in whole, as before). */
+const PAGE = 50
+
+export type Span = {
+  /** The first drawn turn. */
+  from: number
+  /** Where the first run of drawn turns ends (exclusive); from `tail` on they're drawn again. */
+  to: number
+  tail: number
+  /** Heights of the spaces before `from` and between `to` and `tail`; null: no space. */
+  above: number | null
+  between: number | null
+}
+
+type Win = {
+  /** Keys of the turns at `from`, `to` (null: to the end) and `tail`, with where they were. */
+  from: string | null
+  fromAt: number
+  to: string | null
+  toAt: number
+  tail: string | null
+  tailAt: number
+  above: number | null
+  between: number | null
+  /** Every turn drawn (find is open, or was until `update` drew less). */
+  all: boolean
+  /** The column's gap, as last measured. */
+  gap: number
+}
+
+const BLANK: Win = {
+  from: null,
+  fromAt: 0,
+  to: null,
+  toAt: 0,
+  tail: null,
+  tailAt: 0,
+  above: null,
+  between: null,
+  all: false,
+  gap: 0,
+}
+
+const px = (value: string) => parseFloat(value) || 0
+
+/** The first element of a turn's rows that has a box (the wrapper is `display: contents`). */
+function firstBox(wrap: Element) {
+  for (const el of wrap.children) if (el.getClientRects().length) return el
+  return null
+}
+
+/** Where an element's margin box starts, from the top of the scroller's content. */
+const topOf = (el: Element, base: number) =>
+  el.getBoundingClientRect().top - px(getComputedStyle(el).marginTop) - base
+
+/**
+ * Measures the drawn turns: how far each one's first box is from the next box in the column
+ * (its rows and the gaps after them, margins included). A turn that draws nothing measures 0.
+ */
+function measure(col: HTMLElement, box: HTMLElement, sizes: Map<string, number>) {
+  const style = getComputedStyle(col)
+  const gap = px(style.rowGap)
+  const base = box.getBoundingClientRect().top - box.scrollTop
+  const rect = col.getBoundingClientRect()
+  const tops = new Map<string, number>()
+  let open: string | null = null
+  let openTop = 0
+  const close = (top: number) => {
+    if (open !== null) sizes.set(open, top - openTop)
+    open = null
+  }
+  for (const child of col.children) {
+    const key = (child as HTMLElement).dataset.turn
+    const first =
+      key === undefined ? (child.getClientRects().length ? child : null) : firstBox(child)
+    if (!first) {
+      if (key !== undefined) sizes.set(key, 0)
+      continue
+    }
+    const top = topOf(first, base)
+    close(top)
+    if (key !== undefined) {
+      open = key
+      openTop = top
+      tops.set(key, top)
+    }
+  }
+  close(rect.bottom - px(style.paddingBottom) - px(style.borderBottomWidth) - base + gap)
+  return {
+    gap,
+    base,
+    tops,
+    contentTop: rect.top + px(style.paddingTop) + px(style.borderTopWidth) - base,
+  }
+}
+
+function turnTop(col: HTMLElement, key: string, base: number) {
+  const wrap = col.querySelector(`:scope > [data-turn="${CSS.escape(key)}"]`)
+  const first = wrap && firstBox(wrap)
+  return first ? topOf(first, base) : null
+}
+
+export function useTurnWindow({
+  count,
+  keyOf,
+  finding,
+  scroller,
+  column,
+}: {
+  /** The chat's turns. */
+  count: number
+  /** A turn's key (its first row's). */
+  keyOf: (turn: number) => string
+  finding: boolean
+  scroller: RefObject<HTMLElement | null>
+  column: RefObject<HTMLElement | null>
+}): Span {
+  // Each turn's height as last drawn, by key (kept for this view of the chat only).
+  const [sizes] = useState(() => new Map<string, number>())
+  const [win, setWin] = useState(BLANK)
+
+  const at = (key: string | null, hint: number) => {
+    if (key === null) return -1
+    if (hint < count && keyOf(hint) === key) return hint
+    for (let i = 0; i < count; i++) if (keyOf(i) === key) return i
+    return -1
+  }
+
+  let span: Span = { from: 0, to: count, tail: count, above: null, between: null }
+  if (finding && !win.all) setWin({ ...win, all: true })
+  else if (count > 0 && !win.all) {
+    let from = at(win.from, win.fromAt)
+    const to = win.to === null ? count : at(win.to, win.toAt)
+    const tail = win.to === null ? count : at(win.tail, win.tailAt)
+    if (win.from === null || from < 0 || to < 0 || tail < 0) {
+      // A chat opening (or what was drawn is gone: a turn was restored or sent again in
+      // other words): its newest turns, with space above for any drawn before.
+      from = count > FIRST_TURNS ? count - FIRST_TURNS : 0
+      let above = 0
+      for (let i = 0; i < from; i++) above += sizes.get(keyOf(i)) ?? 0
+      setWin({
+        ...BLANK,
+        from: keyOf(from),
+        fromAt: from,
+        above: above > 0 ? above - win.gap : null,
+        gap: win.gap,
+      })
+    } else if (from > 0 && win.fromAt === 0 && win.from !== null && from <= PAGE) {
+      // Earlier turns came in above the chat's first turn: drawn at once, as before.
+      setWin({ ...win, from: keyOf(0), fromAt: 0 })
+      span = { from: 0, to, tail, above: win.above, between: win.between }
+    } else {
+      span = { from, to, tail, above: win.above, between: win.between }
+      // Earlier turns came in: where the drawn ones are now, so they're found at once again.
+      if (from !== win.fromAt || (win.to !== null && (to !== win.toAt || tail !== win.tailAt)))
+        setWin({ ...win, fromAt: from, toAt: to, tailAt: tail })
+    }
+  }
+
+  const live = useRef({ count, keyOf, finding, win, span })
+  useLayoutEffect(() => {
+    live.current = { count, keyOf, finding, win, span }
+  })
+
+  const update = useRef(() => {})
+  useLayoutEffect(() => {
+    update.current = () => {
+      const { count: n, keyOf: key, finding: busy, win: was, span: now } = live.current
+      const box = scroller.current
+      const col = column.current
+      if (!box || !col || n === 0 || busy) return
+      if (n <= FIRST_TURNS) {
+        if (was.all) flushSync(() => setWin({ ...was, all: false }))
+        return
+      }
+      const m = measure(col, box, sizes)
+      const top = box.scrollTop
+      const height = box.clientHeight
+      // Where every turn is, from the drawn ones and the measured sizes of the rest.
+      const pos = new Float64Array(n)
+      const ext = new Float64Array(n)
+      let y = m.contentTop
+      let first = -1
+      for (let i = 0; i < n; i++) {
+        const k = key(i)
+        const drawnTop = m.tops.get(k)
+        if (drawnTop !== undefined) y = drawnTop
+        pos[i] = y
+        const size = sizes.get(k)
+        if (size === undefined) continue
+        if (first < 0) first = i
+        ext[i] = size
+        y += size
+      }
+      if (first < 0) return
+      const after = (edge: number) => {
+        for (let i = first; i < n; i++) if (pos[i]! + ext[i]! > edge) return i
+        return n - 1
+      }
+      const before = (edge: number) => {
+        for (let i = n - 1; i > first; i--) if (pos[i]! < edge) return i
+        return first
+      }
+      const over = Math.max(600, height * 1.5)
+      const needFrom = after(top - over / 2)
+      const needTo = Math.max(needFrom, before(top + height + over / 2))
+      const grow = needFrom === first && first > 0
+      const drawn = (i: number) => was.all || (i >= now.from && i < now.to) || i >= now.tail
+      let covered = !grow && !was.all
+      for (let i = needFrom; covered && i <= needTo; i++) covered = drawn(i)
+      // Turns drawn far from the screen (earlier turns came in above, or you went far):
+      // drawn less.
+      const farFrom = after(top - 3 * over)
+      const farTo = before(top + height + 3 * over)
+      const away = (i: number) => i < farFrom || (i > farTo && i < n - TAIL)
+      for (let i = now.from; covered && i < Math.min(now.to, n); i++) covered = !away(i)
+      for (let i = Math.max(now.to, now.tail); covered && i < n; i++) covered = !away(i)
+      if (covered) return
+
+      const lo = after(top - over)
+      const hi = Math.max(lo, before(top + height + over))
+      const from = grow ? Math.max(0, first - STEP) : lo
+      const tail = Math.max(0, n - TAIL)
+      const to = hi + 1 >= tail ? null : hi + 1
+      // The turn at the top of the screen, and where it is now: kept there once drawn.
+      let anchor: { key: string; top: number } | null = null
+      for (let i = lo; i <= hi && !anchor; i++)
+        if (ext[i]! > 0 && pos[i]! + ext[i]! > top) anchor = { key: key(i), top: pos[i]! }
+      let above = 0
+      for (let i = first; i < from; i++) above += ext[i]!
+      let between = 0
+      if (to !== null) for (let i = to; i < tail; i++) between += ext[i]!
+      flushSync(() =>
+        setWin({
+          from: key(from),
+          fromAt: from,
+          to: to === null ? null : key(to),
+          toAt: to ?? n,
+          tail: key(tail),
+          tailAt: tail,
+          above: above > 0 ? above - m.gap : null,
+          between: between > 0 ? between - m.gap : null,
+          all: false,
+          gap: m.gap,
+        }),
+      )
+      if (!anchor) return
+      const moved = turnTop(col, anchor.key, box.getBoundingClientRect().top - box.scrollTop)
+      if (moved !== null && Math.abs(moved - anchor.top) >= 0.5) box.scrollTop += moved - anchor.top
+    }
+  })
+
+  useEffect(() => {
+    // Caught on the way down: the scroller may come later than this view (no chat yet).
+    const onScroll = (e: Event) => {
+      if (e.target === scroller.current) update.current()
+    }
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    return () => document.removeEventListener('scroll', onScroll, { capture: true })
+  }, [scroller])
+  // New turns, find closed, a chat opened: what's drawn is worked out again (before the
+  // next frame, out of React's commit, so it can draw at once).
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => update.current())
+    return () => cancelAnimationFrame(frame)
+  }, [count, finding, win.all])
+
+  return win.all || finding ? { from: 0, to: count, tail: count, above: null, between: null } : span
+}
