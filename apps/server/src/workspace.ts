@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { z } from 'zod'
+import { gitEnvironment } from './git-environment.js'
 
 const run = promisify(execFile)
 
@@ -83,7 +84,7 @@ export async function switchWorkspaceBranch(path: string, branch: string): Promi
   try {
     await run('git', ['switch', '--quiet', '--end-of-options', branch], {
       cwd: path,
-      env: { ...process.env, LC_ALL: 'C' },
+      env: gitEnvironment({ LC_ALL: 'C' }),
       windowsHide: true,
       timeout: 10_000,
     })
@@ -234,7 +235,13 @@ export async function workspaceChanges(
         '-z',
         '--untracked-files=normal',
       ],
-      { cwd: path, windowsHide: true, timeout: 8000, maxBuffer: 16 * 1024 * 1024 },
+      {
+        cwd: path,
+        env: gitEnvironment(),
+        windowsHide: true,
+        timeout: 8000,
+        maxBuffer: 16 * 1024 * 1024,
+      },
     ))
   } catch {
     return undefined
@@ -279,6 +286,7 @@ async function git(cwd: string, args: string[]): Promise<string | undefined> {
   try {
     const { stdout } = await run('git', args, {
       cwd,
+      env: gitEnvironment(),
       windowsHide: true,
       timeout: 8000,
       // A large repo's numstat overflowing Node's 1 MiB default silently
