@@ -107,11 +107,18 @@ export function useKeptDraft(
 ) {
   useLayoutEffect(() => {
     const box = field.current
-    if (!box || box.textContent !== '' || box.querySelector('.yl-inline')) return
+    // A box that goes, or turns to another chat, keeps what it holds then. A command that
+    // runs (`/clear`) empties the box and turns the tab to a new chat in one go, so the
+    // keeping below never saw the box empty and the command came back with the chat.
+    const leave = () => {
+      if (box) keepDraft(chat, wordsIn(partsOf(box)))
+    }
+    if (!box || box.textContent !== '' || box.querySelector('.yl-inline')) return leave
     const draft = keptDraft(chat)
-    if (!draft) return
+    if (!draft) return leave
     box.textContent = draft
     setParts(partsOf(box))
+    return leave
     // Only when the box is drawn (or turns to another chat): not again while it's up.
   }, [field, chat, setParts])
 

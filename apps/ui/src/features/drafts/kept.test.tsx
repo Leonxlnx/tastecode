@@ -135,6 +135,21 @@ describe('useKeptDraft in a box', () => {
     expect(keptDraft('c1')).toBe('')
   })
 
+  // QA round 6, bug 48: "/clear" came back in the old chat's box and went out with the next
+  // message, because the command empties the box and turns the tab in the same render.
+  it('is forgotten when a command empties the box as its chat goes', async () => {
+    await show('c1')
+    await type('/clear')
+    await act(async () => {
+      box!.replaceChildren()
+      set!([])
+      root!.render(<Box key="new" chat={null} />)
+    })
+    expect(keptDraft('c1')).toBe('')
+    await show('c1')
+    expect(box!.textContent).toBe('')
+  })
+
   it('is New chat’s own in New chat’s box', async () => {
     keepDraft('c1', 'not this one')
     await show(null)
