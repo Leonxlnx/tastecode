@@ -1,4 +1,4 @@
-import { realpathSync, statSync } from 'node:fs'
+import { lstatSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import type { ToolCallFields } from './protocol.js'
 
@@ -28,18 +28,30 @@ export function pathsOfToolCall(call: ToolCallFields): string[] {
   return paths
 }
 
+/** Whether `target` itself is a link or junction (not what it points to). */
+function isLink(target: string): boolean {
+  try {
+    return lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink() ?? false
+  } catch {
+    return false
+  }
+}
+
 /**
  * The real location of a path that may not exist yet: the nearest existing
  * ancestor is resolved through links and junctions, the rest is appended. A
  * link inside the project that points elsewhere must not count as the project.
+ * Undefined when the path runs through a link whose target is missing: a write
+ * through it creates that target, which may lie outside or in a git directory.
  */
-function realLocation(target: string): string {
+function realLocation(target: string): string | undefined {
   const missing: string[] = []
   let current = target
   for (;;) {
     try {
       return path.join(realpathSync.native(current), ...missing)
     } catch {
+      if (isLink(current)) return undefined
       const parent = path.dirname(current)
       if (parent === current) return target
       missing.unshift(path.basename(current))
@@ -77,8 +89,10 @@ export function insideWorkspace(filePath: string, workspacePath: string): boolea
   if (!workspacePath || !filePath) return false
   if (/^[\\/]{2}/.test(filePath)) return false
   const root = realLocation(path.resolve(workspacePath))
+  if (root === undefined) return false
   const lexical = path.relative(path.resolve(workspacePath), path.resolve(workspacePath, filePath))
   const target = realLocation(path.resolve(root, filePath))
+  if (target === undefined) return false
   const relative = path.relative(root, target)
   if (
     relative === '' ||

@@ -95,6 +95,31 @@ describe('insideWorkspace', () => {
     expect(insideWorkspace(join(workspace, 'linked', 'secret.txt'), workspace)).toBe(false)
   })
 
+  // A write through a link whose target is missing creates that target, wherever it lies.
+  it('refuses a path through a link whose target does not exist', () => {
+    mkdirSync(join(workspace, '.git'), { recursive: true })
+    symlinkSync(join(root, 'outside', 'gone'), join(workspace, 'away'), 'junction')
+    symlinkSync(join(workspace, '.git', 'hooks'), join(workspace, 'meta'), 'junction')
+    symlinkSync(join(workspace, 'src', 'later'), join(workspace, 'soon'), 'junction')
+    expect(insideWorkspace(join('away', 'new.txt'), workspace)).toBe(false)
+    expect(insideWorkspace(join('meta', 'pre-commit'), workspace)).toBe(false)
+    expect(insideWorkspace(join(workspace, 'meta', 'pre-commit'), workspace)).toBe(false)
+    expect(insideWorkspace(join('soon', 'a.txt'), workspace)).toBe(false)
+    // File links need Developer Mode or admin rights on Windows; skip them where they are refused.
+    const fileLinks: [string, string][] = [
+      ['escape', join(root, 'outside', 'new.txt')],
+      ['hook', join(workspace, '.git', 'hooks', 'pre-commit')],
+    ]
+    for (const [name, target] of fileLinks) {
+      try {
+        symlinkSync(target, join(workspace, name), 'file')
+      } catch {
+        continue
+      }
+      expect(insideWorkspace(name, workspace), name).toBe(false)
+    }
+  })
+
   it('accepts a project reached through a link', () => {
     const link = join(root, 'project-link')
     symlinkSync(workspace, link, 'junction')
