@@ -4907,7 +4907,8 @@
                 >
                 <span class="d"
                   >dedicated persistent site session, top-level HTTPS and loopback HTTP navigation,
-                  programmatic navigation checked before its request proceeds, denied permissions,
+                  programmatic navigation checked before its request proceeds, every permission
+                  refused except the camera, microphone and notifications the user is asked for,
                   sandboxing with Node disabled, back and forward history, browser shortcuts from
                   the toolbar and from inside the page (Alt+Left/Right, Ctrl/Command+R or F5,
                   Ctrl/Command+L, Ctrl/Command+W closes the Browser tab, Esc restores an edited
@@ -4927,6 +4928,36 @@
                   that tab; a row's remove button takes one page off the list and Clear empties it;
                   only pages that finished loading are listed, never the agent's tab or a Design
                   preview, and the list stays in this device's renderer storage</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >The Browser's profile, extensions and everyday tools
+                <span
+                  class="ui ui-yes"
+                  title="Desktop app only (#2834, draft). Unit-tested; Electron run: see the PR."
+                  >new UI</span
+                >
+                <span class="d"
+                  >sign-ins, cookies and site data of Browser pages kept across restarts in the
+                  Browser's own session under the app's data folder (one per data folder, never the
+                  app window's session), cookies written out on quit; the camera, microphone and
+                  notifications asked per site in a native dialog and remembered (macOS camera
+                  refused until the app declares a camera use), never for a tab an agent drives;
+                  downloads saved straight to Downloads under a free name and listed at the
+                  Browser's foot with progress, Cancel and Show in folder; find in page
+                  (Ctrl/Command+F, Enter and Shift+Enter, match count, Esc); the page's own zoom
+                  (Ctrl/Command +, -, 0 while the page has focus) with its level shown in the
+                  address until reset; the browser keys pressed inside a page work again in the new
+                  interface; Settings › Browser adds unpacked Chrome extensions (copied into the
+                  data folder, loaded into the Browser's session only), turns them on and off and
+                  removes them, forgets a site's permissions, and clears browsing data. Extensions
+                  get what Electron supports: content scripts, background scripts, runtime
+                  messaging, storage, scripting, parts of tabs; no toolbar buttons or pop-ups,
+                  context menus, declarativeNetRequest, Web Store or .crx</span
                 ></span
               ></label
             >
