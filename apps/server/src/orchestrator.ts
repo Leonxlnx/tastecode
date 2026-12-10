@@ -3165,7 +3165,8 @@ export class Orchestrator {
       const key = agent === undefined ? provider : `${provider}:${agent}`
       const models = listed.filter(
         (model) =>
-          !hidden.has(`${key}:${model.id}`) && !hidden.has(`${key}:${encodeURIComponent(model.id)}`),
+          !hidden.has(`${key}:${model.id}`) &&
+          !hidden.has(`${key}:${encodeURIComponent(model.id)}`),
       )
       if (models.length === 0) return
       choices.push({
@@ -3452,12 +3453,7 @@ export class Orchestrator {
       this.#threadApprovals.get(spec.parentThreadId) ??
       this.#store.threadApproval(spec.parentThreadId) ??
       'ask'
-    const accountId = accountForNewThread(
-      this.#accounts,
-      spec.provider,
-      spec.agent,
-      spec.accountId,
-    )
+    const accountId = accountForNewThread(this.#accounts, spec.provider, spec.agent, spec.accountId)
     const accountHome = existingAccountHome(this.#accounts, spec.provider, accountId)
     const runtime = this.#runtimeFor(spec.provider, this.#onLog, accountHome)
     const runtimeOptions: StartOptions = {
