@@ -499,6 +499,17 @@ describe('ACP approval lifecycle', () => {
         }),
       ],
       ['without naming a file', () => ({ title: 'Edit' })],
+      // A written core.fsmonitor or hook would run a command with no question.
+      [
+        'of .git/config',
+        (workspace: string) => ({ rawInput: { file_path: join(workspace, '.git', 'config') } }),
+      ],
+      [
+        'of .git/hooks/pre-commit',
+        (workspace: string) => ({
+          locations: [{ path: join(workspace, '.git', 'hooks', 'pre-commit') }],
+        }),
+      ],
     ])('still asks about an edit %s', async (_case, fields) => {
       const workspace = project()
       try {

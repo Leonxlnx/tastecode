@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -50,6 +50,41 @@ describe('insideWorkspace', () => {
     expect(insideWorkspace('../project-two/a.txt', workspace)).toBe(false)
     expect(insideWorkspace(join(root, 'project-two', 'a.txt'), workspace)).toBe(false)
     expect(insideWorkspace(join(workspace, 'a.txt'), '')).toBe(false)
+  })
+
+  // A written core.fsmonitor, core.hooksPath or hook runs a command at the next git call.
+  it('refuses anything inside a git directory, at any level and in any spelling', () => {
+    mkdirSync(join(workspace, '.git', 'hooks'), { recursive: true })
+    for (const file of [
+      join(workspace, '.git', 'config'),
+      join(workspace, '.git', 'hooks', 'pre-commit'),
+      '.git/config',
+      '.git\\hooks\\pre-commit',
+      join('vendor', 'lib', '.git', 'config'),
+      join('.GIT', 'config'),
+      join('.git.', 'config'),
+      join('.git ', 'config'),
+      join('.git::$INDEX_ALLOCATION', 'config'),
+      '.git',
+    ])
+      expect(insideWorkspace(file, workspace), file).toBe(false)
+    // Names that only look alike stay project files.
+    expect(insideWorkspace('.gitignore', workspace)).toBe(true)
+    expect(insideWorkspace(join('src', 'my.git.ts'), workspace)).toBe(true)
+  })
+
+  it('refuses a git directory reached through a link, a device path and a hard link', () => {
+    mkdirSync(join(workspace, '.git', 'hooks'), { recursive: true })
+    symlinkSync(join(workspace, '.git'), join(workspace, 'meta'), 'junction')
+    expect(insideWorkspace(join('meta', 'hooks', 'pre-commit'), workspace)).toBe(false)
+    expect(insideWorkspace(`\\\\?\\${join(workspace, 'a.txt')}`, workspace)).toBe(false)
+    expect(insideWorkspace(`//server/share/a.txt`, workspace)).toBe(false)
+    const outside = join(root, 'outside.txt')
+    writeFileSync(outside, 'x')
+    linkSync(outside, join(workspace, 'linked.txt'))
+    expect(insideWorkspace('linked.txt', workspace)).toBe(false)
+    writeFileSync(join(workspace, 'own.txt'), 'x')
+    expect(insideWorkspace('own.txt', workspace)).toBe(true)
   })
 
   it('follows a link in the project that points outside it', () => {
