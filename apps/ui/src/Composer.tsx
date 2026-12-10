@@ -354,6 +354,7 @@ export function Composer({
     chat: chat?.id ?? null,
     cwd,
     agent: info?.setup?.agent ?? agent?.agent ?? null,
+    account,
     busy: working,
     place: () => placeFor(),
   })
