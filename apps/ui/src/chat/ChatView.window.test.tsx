@@ -373,3 +373,18 @@ describe('a long chat in the column', () => {
     expect(drawn()).toContain('u101')
   })
 })
+
+describe('the rows after a message', () => {
+  it('go on past the box its turn sits in', async () => {
+    const { rowsAfter } = await import('./window')
+    const col = document.createElement('div')
+    col.innerHTML =
+      '<div data-turn="a" style="display: contents"><div id="m1"></div><div id="s1"></div></div>' +
+      '<div data-space="" style="height: 10px"></div>' +
+      '<div data-turn="b" style="display: contents"><div id="m2"></div></div><div id="end"></div>'
+    document.body.append(col)
+    const ids = (els: Element[]) => els.map((el) => el.id || 'space')
+    expect(ids(rowsAfter(col.querySelector('#m1')!))).toEqual(['s1', 'space', 'm2', 'end'])
+    expect(ids(rowsAfter(col.querySelector('#m2')!))).toEqual(['end'])
+  })
+})

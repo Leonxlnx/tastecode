@@ -298,3 +298,21 @@ export function useTurnWindow({
 
   return win.all || finding ? { from: 0, to: count, tail: count, above: null, between: null } : span
 }
+
+/**
+ * The rows after a row of the column, past the box its turn sits in: the column's rows are
+ * no longer all siblings (for the edit morph, items.tsx, which moves what's below a message).
+ */
+export function rowsAfter(row: Element): HTMLElement[] {
+  const all: HTMLElement[] = []
+  const add = (at: Element) => {
+    if (!(at instanceof HTMLElement)) return
+    if (at.dataset.turn !== undefined) for (const one of at.children) add(one)
+    else all.push(at)
+  }
+  for (let at = row.nextElementSibling; at; at = at.nextElementSibling) add(at)
+  const turn = row.parentElement
+  if (turn?.dataset.turn !== undefined)
+    for (let at = turn.nextElementSibling; at; at = at.nextElementSibling) add(at)
+  return all
+}
