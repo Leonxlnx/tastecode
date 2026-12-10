@@ -321,6 +321,12 @@ said so (it is one more edited file).
   the module assumed changed nothing visible, and a kept level the shell had overridden
   jumped two steps.
 
+- `Settings.tsx` (QA round 6, bug 43): in Keyboard shortcuts, Next tab, Previous tab and Go
+  to line read `MAC ? '⌃Tab' : 'Ctrl Tab'`, `MAC ? '⌃⇧Tab' : 'Ctrl Shift Tab'` and
+  `MAC ? '⌃G' : 'Ctrl G'`, as the row Go to a tab already does. Why: the three were Mac glyphs
+  on every system, while their neighbours read Ctrl on Windows and Linux (the keys are Ctrl on
+  every system).
+
 - `panel/Files.tsx` and `styles/panel.css` (QA round 4, Go to file hint; neither counted
   above): the Go to file button gets the class `f-files-goto`, and panel.css hides its hint
   while the button is pressed (`.f-files-goto.yl-tool[aria-pressed='true'] > .nd-tip`), as
