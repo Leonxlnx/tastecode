@@ -315,9 +315,12 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
 
   it("runs a child as one of a provider's agents, and one on the chat's own without a provider", async () => {
     const h = harness()
+    // Lists that go through the fake runtime: a Codex list would start the real Codex CLI.
     await h.orchestrator.listModels('acp', 'kimi')
-    await h.orchestrator.listModels('codex')
-    const parent = await h.orchestrator.startThread('codex', h.directory, { approval: 'full' })
+    await h.orchestrator.listModels('claude-code')
+    const parent = await h.orchestrator.startThread('claude-code', h.directory, {
+      approval: 'full',
+    })
     const parentOptions = h.started[0]!.options
     h.sessions[0]!.emit({
       type: 'turn.started',
@@ -347,10 +350,10 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     await expect(callTool(parentOptions, 'start_agent', { task: 'Test' })).resolves.toEqual({
       agent_id: 'a2',
       status: 'running',
-      provider: 'codex',
+      provider: 'claude-code',
     })
     await until(() => h.sessions[2]?.sent.length === 1)
-    expect(h.started[2]!.provider).toBe('codex')
+    expect(h.started[2]!.provider).toBe('claude-code')
     expect(h.started[2]!.options.agent).toBeUndefined()
   })
 
