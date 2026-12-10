@@ -33,7 +33,9 @@ vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('./ErrorActions', () => ({ ContinueRow: () => null }))
 // Find itself searches the page; here only that it's open counts.
 vi.mock('./FindBar', () => ({
-  FindBar: ({ onClose }: { onClose: () => void }) => <button data-close-find onClick={onClose} />,
+  FindBar: ({ onClose, ask }: { onClose: () => void; ask?: { item: string } | null }) => (
+    <button data-close-find data-ask={ask?.item} onClick={onClose} />
+  ),
 }))
 vi.mock('./Markdown', () => ({ Markdown: ({ text }: { text: string }) => <p>{text}</p> }))
 vi.mock('./items', async (original) => {
@@ -354,6 +356,17 @@ describe('a long chat in the column', () => {
     expect(drawn().length).toBeLessThan(60)
     expect(atTop()).toEqual(seen)
     expect(total).toBe(height)
+  })
+
+  it('draws every turn for a hit from search (Ctrl K), so find can go to it', async () => {
+    const { askFind } = await import('./store')
+    await open(turns(1, 100))
+    expect(drawn()).not.toContain('u5')
+    await act(() => askFind('c1', 'said', 'x5'))
+    await wait()
+    expect(drawn()).toHaveLength(100)
+    // The message find starts at is in the page.
+    expect(document.querySelector('[data-item="x5"]')).toBeTruthy()
   })
 
   it('draws a page of earlier turns at once when the column starts at the first turn', async () => {
