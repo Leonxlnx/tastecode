@@ -664,6 +664,14 @@ size or modification time changes.
 tools users already trust, identical across every engine. Non-git directories fall back to a
 content-addressed snapshot of touched files only.
 
+Every git command the server starts carries `safe.bareRepository=explicit` (`gitEnvironment`,
+through `GIT_CONFIG_COUNT`). An agent that writes files without asking could otherwise turn a
+project folder that is not a repository into an implicit bare repository (`HEAD`, `objects/`,
+`refs/`, a `config` naming `core.fsmonitor`), and the checkpoint at the next turn start would
+run that command. With `explicit`, git refuses such a folder; checkouts, linked worktrees and
+submodules are found through `.git` and are unaffected. It is not set process-wide, so agents
+and terminals keep their own git behaviour.
+
 A snapshot stages the working tree into a temporary index seeded from a copy of the
 checkout's own index, reset to HEAD with `read-tree --reset -i`, so `add -A` re-reads only
 files whose stat data changed. The copy keeps the source index's timestamp, so git still
