@@ -1,3 +1,4 @@
+import { PRODUCT_NAME, PRODUCT_OS_NAME } from '@harness/contracts/product'
 import type { Event, Session, WebContents, WebPreferences } from 'electron'
 
 const BROWSER_PARTITION = 'persist:harness-browser'
@@ -133,11 +134,22 @@ function isLoopbackHostname(hostname: string): boolean {
   return domain === 'localhost' || domain.endsWith('.localhost')
 }
 
+/** The product's name today as Electron writes it in the user agent: without its spaces. */
+const NAME_MARKERS = [PRODUCT_NAME, PRODUCT_OS_NAME]
+  .map((name) => name.replace(/\s/g, '').replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'))
+  .join('|')
+
+/** The app's own tokens in the user agent: earlier names, the package name and today's name. */
+const APP_MARKERS = new RegExp(
+  String.raw`\s(?:TasteCode|PersonalHarness|@harness\/desktop|${NAME_MARKERS})\/[\w.-]+`,
+  'gi',
+)
+
 /** Present the guest as Chromium instead of exposing the Electron shell. */
 export function browserUserAgent(value: string): string {
   return value
     .replace(/\sElectron\/[\w.-]+/gi, '')
-    .replace(/\s(?:TasteCode|PersonalHarness|@harness\/desktop)\/[\w.-]+/gi, '')
+    .replace(APP_MARKERS, '')
     .replace(/\s{2,}/g, ' ')
     .trim()
 }
