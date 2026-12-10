@@ -761,6 +761,63 @@ describe('methods without a route', () => {
   })
 })
 
+describe('groups of parallel runs', () => {
+  async function ask(port: number, method: string, params: unknown) {
+    const client = new WebSocket(`ws://127.0.0.1:${port}`)
+    try {
+      await once(client, 'message')
+      const reply = once(client, 'message')
+      client.send(JSON.stringify({ id: 'runs', method, params }))
+      const [message] = await reply
+      return JSON.parse(String(message)) as unknown
+    } finally {
+      client.terminate()
+    }
+  }
+  const start = {
+    projectPath: '/repo',
+    prompt: 'Keep the cart.',
+    runs: [{ provider: 'codex' }, { provider: 'codex' }],
+  }
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('is off by default and answers like a server without the methods', async () => {
+    vi.stubEnv('TASTECODE_PARALLEL_RUNS', '')
+    const { port } = await listen()
+    expect(await ask(port, 'runGroups.status', {})).toEqual({
+      id: 'runs',
+      result: { enabled: false },
+    })
+    for (const [method, params] of [
+      ['runGroups.start', start],
+      ['runGroups.list', {}],
+      ['runGroups.removeCheckout', { groupId: 'g', threadId: 't' }],
+    ] as const) {
+      expect(await ask(port, method, params)).toEqual({
+        id: 'runs',
+        error: { code: 'bad_request', message: `unknown method: ${method}` },
+      })
+    }
+  })
+
+  it('says it is on only when the server runs with the switch', async () => {
+    vi.stubEnv('TASTECODE_PARALLEL_RUNS', '1')
+    const { port } = await listen()
+    expect(await ask(port, 'runGroups.status', {})).toEqual({
+      id: 'runs',
+      result: { enabled: true },
+    })
+    // On, a request the contract refuses still fails as invalid, not as unknown.
+    expect(await ask(port, 'runGroups.start', { ...start, runs: [] })).toMatchObject({
+      id: 'runs',
+      error: { code: 'bad_request' },
+    })
+  })
+})
+
 describe('provider accounts', () => {
   async function connect(port: number) {
     const client = new WebSocket(`ws://127.0.0.1:${port}`)
