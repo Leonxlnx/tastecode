@@ -507,16 +507,49 @@ describe('chats pinned to a provider account', () => {
     await orchestrator.disposeAll()
   })
 
-  it('refuses to continue a chat that is gone or ran on another provider', async () => {
+  it('refuses to continue a chat that is gone', async () => {
     const { orchestrator, launches } = setup(directory({ 'codex:work': workHome }))
-    const claudeChat = await orchestrator.startThread('claude-code', root)
     await expect(
       orchestrator.startThread('codex', root, { accountId: 'work', continueFrom: 'missing' }),
     ).rejects.toThrow('The chat to continue does not exist any more.')
-    await expect(
-      orchestrator.startThread('codex', root, { accountId: 'work', continueFrom: claudeChat.id }),
-    ).rejects.toThrow('A chat can only be continued with the provider it ran on.')
-    expect(launches).toHaveLength(1)
+    expect(launches).toHaveLength(0)
+    await orchestrator.disposeAll()
+  })
+
+  it('continues a chat of another provider with its conversation in the first prompt', async () => {
+    const { orchestrator, store, sessions, launches } = setup(directory({}))
+    const claudeChat = await orchestrator.startThread('claude-code', root)
+    store.append(claudeChat.id, {
+      type: 'item.completed',
+      item: {
+        id: 'ask',
+        turnId: 'turn-1',
+        type: 'message',
+        role: 'user',
+        status: 'completed',
+        text: 'Reply with the word ok.',
+        createdAt: 1,
+      },
+    })
+    store.append(claudeChat.id, {
+      type: 'thread.error',
+      threadId: claudeChat.id,
+      message: 'You have hit your weekly limit',
+    })
+
+    // As "Carry this chat on in another agent" asks after a limit.
+    const next = await orchestrator.startThread('codex', root, { continueFrom: claudeChat.id })
+    expect(store.thread(next.id)).toMatchObject({ provider: 'codex', continuedFrom: claudeChat.id })
+    expect(launches.at(-1)).toEqual({ kind: 'start', provider: 'codex', accountHome: undefined })
+
+    await orchestrator.sendTurn(next.id, 'Reply with the word ok.')
+    const first = sessions.at(-1)!.sent[0]!
+    expect(first.startsWith(CONTINUE_CONTEXT_NOTICE)).toBe(true)
+    expect(first).toContain('You have hit your weekly limit')
+    expect(withoutContinuationContext(first)).toBe('Reply with the word ok.')
+    // The earlier chat stays as it was, on its own provider.
+    expect(store.thread(claudeChat.id)).toMatchObject({ provider: 'claude-code' })
+    expect(store.thread(claudeChat.id)?.continuedFrom).toBeUndefined()
     await orchestrator.disposeAll()
   })
 

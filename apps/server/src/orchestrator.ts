@@ -2385,16 +2385,15 @@ export class Orchestrator {
   }
 
   /**
-   * A chat carries on an earlier one of the same provider, whose conversation
-   * the server still has. It is checked before an agent starts.
+   * A chat carries on an earlier one whose conversation the server still has,
+   * on any provider: the conversation goes into its first prompt as text, so
+   * it does not depend on the earlier provider's session. It is checked before
+   * an agent starts.
    */
-  #assertContinuable(earlierId: string, provider: ProviderId): void {
+  #assertContinuable(earlierId: string): void {
     const earlier = this.#store.thread(earlierId)
     if (!earlier || earlier.ephemeral) {
       throw new Error('The chat to continue does not exist any more.')
-    }
-    if (earlier.provider !== provider) {
-      throw new Error('A chat can only be continued with the provider it ran on.')
     }
   }
 
@@ -2817,7 +2816,7 @@ export class Orchestrator {
       if (cancelled()) throw new Error('task start cancelled by shutdown or panic stop')
     }
     const accountHome = existingAccountHome(this.#accounts, provider, accountId)
-    if (continueFrom !== undefined) this.#assertContinuable(continueFrom, provider)
+    if (continueFrom !== undefined) this.#assertContinuable(continueFrom)
     // The id has to exist before the worktree, and the worktree before the
     // agent — it is the directory the agent will be spawned in.
     const threadId = simulatorThreadKey ?? `${provider}-${crypto.randomUUID()}`
@@ -2845,9 +2844,12 @@ export class Orchestrator {
       throw new Error('task start cancelled by shutdown or panic stop')
     }
 
-    // A chat that continues another of the same provider carries its session on.
+    // A chat that continues another of the same provider carries its session on;
+    // one on another provider gets the conversation in its first prompt only.
     const saved =
-      continueFrom !== undefined && options.agent === undefined
+      continueFrom !== undefined &&
+      options.agent === undefined &&
+      this.#store.thread(continueFrom)?.provider === provider
         ? this.#savedSession(continueFrom)
         : undefined
     let started
