@@ -327,6 +327,19 @@ said so (it is one more edited file).
   `.yl-sim__tool[data-lit] > .nd-tip` already does for the simulator's tools. Why: with the
   pointer still on the button, its hint "Go to file Ctrl+P" was drawn over the open sheet.
 
+- `workspace.ts` and `places.ts` (QA rounds 5 and 6, bugs 42 and 44; neither counted above):
+  the store starts on the project you picked last (`switchProject` keeps the picks, the last
+  first, in `yolren.projects.picked` through `places.ts`' new `loadPicked`/`savePicked`) and
+  only without one on the folder opened here last, as before. Once the server has listed its
+  projects, `allProjects` leaves out a folder opened here that the server no longer lists,
+  except one opened here and not listed yet (`waiting`, which before `foldersMoved()` in
+  `features/sidebar/store.ts`, ours, holds every opened folder); `watchPlaces` moves the store
+  off a project that is no longer there, to your earlier pick that still is, else the folder
+  opened here last that still is, else No folder, and reads a listed server project's branch
+  on the first list. Why: Remove from sidebar only told the server, so a new chat and
+  Settings (Connections, Skills) stayed on the removed folder over a relaunch, the folder menu
+  still offered it, and a turn sent from there put it back.
+
 ### `apps/ui/src`: gaps closed after the upgrade check of 2026-12-09
 
 Files already counted above; each entry names what a 0.5.1 user lost.
