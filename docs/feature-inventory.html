@@ -2541,8 +2541,12 @@
                   recedes everything below it, names the files that go back, and moves the cut with
                   a click or the Up and Down keys. A checkout that matches HEAD is checkpointed from
                   one status instead of rebuilding its tree (5 git runs instead of 11 before the
-                  agent gets the turn), and a turn's two checkpoint refs are written in one git
-                  run</span
+                  agent gets the turn), and a turn's two checkpoint refs are written in one git run.
+                  A restore puts back only the files the chat changed since that checkpoint (what
+                  its agent and the sub-agents it started reported writing: file changes and turn
+                  diffs); files other chats, the user, editors or generators changed stay as they
+                  are, the confirmation lists only the chat's files, and Undo puts back the same
+                  files</span
                 ></span
               ></label
             >
