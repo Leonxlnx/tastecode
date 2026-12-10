@@ -12,7 +12,7 @@ const place = (path: string, name: string): Place => ({ path, name, pinned: fals
 let unmount = () => {}
 
 /** The workspace store as an app window starts it, with these folders opened here before. */
-async function workspace(opened: string[] = []) {
+async function workspace(opened: string[] = [], { moved = true } = {}) {
   vi.resetModules()
   localStorage.setItem(
     'yolren.projects',
@@ -41,6 +41,8 @@ async function workspace(opened: string[] = []) {
   }))
   vi.doMock('./features/sidebar/store', () => ({
     addPlace: () => {},
+    // Whether the folders opened here before have gone to the server already.
+    foldersMoved: () => moved,
     watchPlaces: (listener: (places: Place[] | null) => void) => {
       tell = listener
       listener(null)
@@ -108,5 +110,73 @@ describe('the project menu', () => {
     expect(store.projectOf(seen.now!).id).toBe(APP)
     expect(seen.now!.branch).toBe('dev')
     expect(localStorage.getItem('yolren.projects')).toBe('[]')
+  })
+})
+
+describe('the project a new chat starts in (QA bugs 42 and 44)', () => {
+  const R5 = 'E:\\work\\r5'
+  beforeEach(() => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    localStorage.clear()
+  })
+  afterEach(() => unmount())
+
+  it('moves off a folder removed from the sidebar, and leaves it out of the menu', async () => {
+    const { store, seen, menu, tell } = await workspace([R5, SITE])
+    tell([place(R5, 'r5'), place(SITE, 'site')])
+    expect(store.projectOf(seen.now!).id).toBe(R5)
+    // Remove from sidebar: the server lists it no more.
+    tell([place(SITE, 'site')])
+    expect(menu().map((one) => one.id)).toEqual([SITE])
+    expect(store.projectOf(seen.now!).id).toBe(SITE)
+  })
+
+  it('never starts a relaunch on a folder removed before it', async () => {
+    // Opened here last, then removed from the sidebar: the server doesn't list it.
+    const { store, seen, menu, tell } = await workspace([R5, SITE])
+    tell([place(SITE, 'site'), place(APP, 'The app')])
+    expect(menu().map((one) => one.id)).toEqual([SITE, APP])
+    expect(store.projectOf(seen.now!).id).toBe(SITE)
+    // Not your pick: it isn't kept as one.
+    expect(localStorage.getItem('yolren.projects.picked')).toBeNull()
+  })
+
+  it('falls back to the project picked before the removed one, else to No folder', async () => {
+    const first = await workspace([R5])
+    first.tell([place(R5, 'r5'), place(APP, 'The app')])
+    await act(() => first.store.chooseProject(APP))
+    await act(() => first.store.chooseProject(R5))
+    first.tell([place(APP, 'The app')])
+    expect(first.store.projectOf(first.seen.now!).id).toBe(APP)
+    unmount()
+    first.tell([])
+    expect(first.store.projectOf(first.seen.now!).id).toBe('')
+  })
+
+  it('starts a relaunch on the project you picked last', async () => {
+    const first = await workspace([R5, SITE])
+    first.tell([place(R5, 'r5'), place(SITE, 'site'), place(APP, 'The app')])
+    await act(() => first.store.chooseProject(APP))
+    unmount()
+    // The same folders opened here; the store starts again.
+    const again = await workspace([R5, SITE])
+    again.tell([place(R5, 'r5'), place(SITE, 'site'), place(APP, 'The app')])
+    expect(again.store.projectOf(again.seen.now!).id).toBe(APP)
+    // Its branch as git has it now (read once it's listed).
+    await act(() => Promise.resolve())
+    expect(again.seen.now!.branch).toBe('dev')
+  })
+
+  it('keeps folders opened here that the server has not listed yet', async () => {
+    // Before they moved to the server (sidebar store) its first list lacks them.
+    const { store, seen, menu, tell } = await workspace([R5], { moved: false })
+    tell([place(APP, 'The app')])
+    expect(menu().map((one) => one.id)).toEqual([R5, APP])
+    expect(store.projectOf(seen.now!).id).toBe(R5)
+    // A folder opened now, before the server lists it.
+    await act(() => store.addFolder(SITE))
+    tell([place(APP, 'The app'), place(R5, 'r5')])
+    expect(menu().map((one) => one.id)).toEqual([SITE, R5, APP])
+    expect(store.projectOf(seen.now!).id).toBe(SITE)
   })
 })

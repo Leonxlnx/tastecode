@@ -100,6 +100,8 @@ function moved(key: string) {
 }
 
 const pinsMoved = () => moved(PINS_MOVED_KEY)
+/** Whether the folders opened here before have gone to the server (moveFolders). */
+export const foldersMoved = () => moved(FOLDERS_MOVED_KEY)
 
 /**
  * Once, on the first list of projects: the folders opened here before the server kept them
