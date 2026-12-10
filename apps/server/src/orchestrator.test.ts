@@ -8933,6 +8933,8 @@ describe('rolling a session back', () => {
     const { orchestrator, sessions } = harness()
     const first = await orchestrator.startThread('codex', repo)
     await orchestrator.sendTurn(first.id, 'save original')
+    writeFileSync(path.join(repo, 'first.txt'), 'first task work\n')
+    sessions[0]!.emit(fileEdit(path.join(repo, 'first.txt'), 's1-turn'))
     sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
     const point = orchestrator.checkpoints(first.id)[0]!
     const nested = path.join(repo, 'nested')
@@ -8958,9 +8960,12 @@ describe('rolling a session back', () => {
       /Chats are still working in this folder/,
     )
     expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('second task work\n')
+    expect(existsSync(path.join(repo, 'first.txt'))).toBe(true)
     sessions[1]!.emit({ type: 'turn.completed', turnId: 'busy-turn', status: 'completed' })
     await orchestrator.restoreCheckpoint(first.id, point.id)
-    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('original\n')
+    expect(existsSync(path.join(repo, 'first.txt'))).toBe(false)
+    // The other task's work is its own.
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('second task work\n')
     await orchestrator.disposeAll()
   })
 
@@ -8969,6 +8974,8 @@ describe('rolling a session back', () => {
     try {
       const first = await orchestrator.startThread('codex', repo)
       await orchestrator.sendTurn(first.id, 'save original')
+      writeFileSync(path.join(repo, 'file.txt'), 'changed\n')
+      sessions[0]!.emit(fileEdit(path.join(repo, 'file.txt'), 's1-turn'))
       sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
       const point = orchestrator.checkpoints(first.id)[0]!
       const designer = await orchestrator.startThread('codex', repo)
@@ -8983,7 +8990,6 @@ describe('rolling a session back', () => {
       // A start that never reached the agent must not keep the chat "starting"
       // or hold the checkout that restores in other chats need.
       expect(orchestrator.isTurnRunning(designer.id)).toBe(false)
-      writeFileSync(path.join(repo, 'file.txt'), 'changed\n')
       await orchestrator.restoreCheckpoint(first.id, point.id)
       expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('original\n')
     } finally {
@@ -9165,6 +9171,7 @@ describe('rolling a session back', () => {
 
     await orchestrator.sendTurn(thread.id, 'second task')
     writeFileSync(path.join(repo, 'file.txt'), 'the agent went the wrong way\n')
+    sessions[0]!.emit(fileEdit(path.join(repo, 'file.txt'), 's1-turn'))
     sessions[0]!.emit(message('did the wrong thing'))
     sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
 
@@ -9186,6 +9193,7 @@ describe('rolling a session back', () => {
     const thread = await orchestrator.startThread('codex', repo)
     await orchestrator.sendTurn(thread.id, 'a task')
     writeFileSync(path.join(repo, 'file.txt'), 'work the user might want\n')
+    sessions[0]!.emit(fileEdit('file.txt', 's1-turn'))
     sessions[0]!.emit(message('work the user might want'))
     sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
 
@@ -9198,23 +9206,68 @@ describe('rolling a session back', () => {
     await orchestrator.undoRestore(thread.id, undo)
 
     expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('work the user might want\n')
-    expect(text(store.history(thread.id))).toEqual(['work the user might want'])
+    // The file change has no text.
+    expect(text(store.history(thread.id))).toEqual([undefined, 'work the user might want'])
     await expect(orchestrator.undoRestore(thread.id, undo)).rejects.toThrow(
       'restore can no longer be undone',
     )
   })
 
   it('names what changed since a checkpoint', async () => {
-    const { orchestrator } = harness()
+    const { orchestrator, sessions } = harness()
 
     const thread = await orchestrator.startThread('codex', repo)
     await orchestrator.sendTurn(thread.id, 'a task')
     writeFileSync(path.join(repo, 'file.txt'), 'changed\n')
     writeFileSync(path.join(repo, 'new.txt'), 'added\n')
+    sessions[0]!.emit(fileEdit('file.txt', 's1-turn'))
+    sessions[0]!.emit(fileEdit(path.join(repo, 'new.txt'), 's1-turn'))
 
     const first = orchestrator.checkpoints(thread.id)[0]!
     const files = await orchestrator.changedSinceCheckpoint(thread.id, first.id)
     expect(files.sort()).toEqual(['file.txt', 'new.txt'])
+  })
+
+  it('puts back only the files the chat changed itself, and its Undo only those', async () => {
+    const { orchestrator, sessions } = harness()
+    const read = (file: string) => readFileSync(path.join(repo, file), 'utf8')
+    writeFileSync(path.join(repo, 'other.txt'), 'other original\n')
+    execFileSync('git', ['add', '.'], { cwd: repo, windowsHide: true })
+    execFileSync('git', ['commit', '-m', 'other'], { cwd: repo, windowsHide: true })
+
+    const thread = await orchestrator.startThread('codex', repo)
+    await orchestrator.sendTurn(thread.id, 'change the file')
+    writeFileSync(path.join(repo, 'file.txt'), 'the chat changed this\n')
+    writeFileSync(path.join(repo, 'made.txt'), 'the chat made this\n')
+    sessions[0]!.emit(fileEdit(path.join(repo, 'file.txt'), 's1-turn'))
+    sessions[0]!.emit(fileEdit('made.txt', 's1-turn'))
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+    // Another chat in the same folder, and the user (or an editor, or a generator).
+    const other = await orchestrator.startThread('codex', repo)
+    await orchestrator.sendTurn(other.id, 'change the other file')
+    writeFileSync(path.join(repo, 'other.txt'), 'another chat changed this\n')
+    sessions[1]!.emit(fileEdit(path.join(repo, 'other.txt'), 's2-turn'))
+    sessions[1]!.emit({ type: 'turn.completed', turnId: 's2-turn', status: 'completed' })
+    writeFileSync(path.join(repo, 'user.txt'), 'the user made this\n')
+
+    const point = orchestrator.checkpoints(thread.id)[0]!
+    const listed = await orchestrator.changedSinceCheckpoint(thread.id, point.id)
+    expect(listed.sort()).toEqual(['file.txt', 'made.txt'])
+    const { undo } = await orchestrator.restoreCheckpoint(thread.id, point.id)
+
+    expect(read('file.txt')).toBe('original\n')
+    expect(existsSync(path.join(repo, 'made.txt'))).toBe(false)
+    expect(read('other.txt')).toBe('another chat changed this\n')
+    expect(read('user.txt')).toBe('the user made this\n')
+
+    // Someone goes on meanwhile: Undo puts back the chat's files and leaves theirs.
+    writeFileSync(path.join(repo, 'other.txt'), 'changed again\n')
+    await orchestrator.undoRestore(thread.id, undo)
+    expect(read('file.txt')).toBe('the chat changed this\n')
+    expect(read('made.txt')).toBe('the chat made this\n')
+    expect(read('other.txt')).toBe('changed again\n')
+    expect(read('user.txt')).toBe('the user made this\n')
+    await orchestrator.disposeAll()
   })
 
   it('rejects inspection of a missing checkpoint', async () => {

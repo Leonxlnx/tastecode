@@ -54,6 +54,7 @@ import { z } from 'zod'
 import type { TurnOptions } from './adapters.js'
 import { canonicalDataPath } from './data-lease.js'
 import type { HistoryCarry } from './history-page.js'
+import type { WriteEvent } from './restore-scope.js'
 import {
   historyIndexKeys,
   HISTORY_STATE_EVENT_TYPES,
@@ -747,6 +748,9 @@ const ADDED_COLUMNS: Array<{ table: string; column: string; definition: string }
   { table: 'threads', column: 'continued_changes', definition: 'TEXT' },
   { table: 'threads', column: 'handover_pending', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'threads', column: 'provisional_title', definition: 'TEXT' },
+  // The files a restore put back, which its Undo puts back in turn. Rows written
+  // before it name none: their Undo puts back the whole folder, as they did.
+  { table: 'restore_undos', column: 'files_json', definition: 'TEXT' },
 ]
 
 type SqliteInteger = number | bigint
@@ -908,7 +912,7 @@ type RestoreUndoRow = {
   events_json: string
   checkpoints_json: string
 }
-type SnapshotCommitRow = { snapshot_commit: string }
+type SnapshotCommitRow = { snapshot_commit: string; files_json: string | null }
 type MaxSequenceRow = { seq: SqliteInteger | null }
 type MinTimestampRow = { at: SqliteInteger | null }
 type ReplaySnapshotRow = { seq: SqliteInteger; payload: string }
@@ -5516,8 +5520,16 @@ export class Store {
     ).map((row) => row.session_id)
   }
 
-  /** Save and remove the conversation tail so a restore remains reversible. */
-  saveRestoreUndo(threadId: string, seq: number, commit: string): string {
+  /**
+   * Save and remove the conversation tail so a restore remains reversible.
+   * `files`: the ones the restore put back, the only ones its Undo touches.
+   */
+  saveRestoreUndo(
+    threadId: string,
+    seq: number,
+    commit: string,
+    files?: readonly string[],
+  ): string {
     const token = randomUUID()
     const events = sqliteRows<
       EventRow & { event_key: string | null; active: SqliteInteger | null }
@@ -5542,10 +5554,19 @@ export class Store {
       this.#db
         .prepare(
           `INSERT INTO restore_undos
-             (token, thread_id, checkpoint_seq, snapshot_commit, events_json, checkpoints_json)
-           VALUES (?, ?, ?, ?, ?, ?)`,
+             (token, thread_id, checkpoint_seq, snapshot_commit, events_json, checkpoints_json,
+              files_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(token, threadId, seq, commit, JSON.stringify(events), JSON.stringify(checkpoints))
+        .run(
+          token,
+          threadId,
+          seq,
+          commit,
+          JSON.stringify(events),
+          JSON.stringify(checkpoints),
+          files === undefined ? null : JSON.stringify(files),
+        )
       this.#truncateAfter(threadId, seq)
       this.#db
         .prepare(
@@ -5561,16 +5582,52 @@ export class Store {
     }
   }
 
-  restoreUndo(threadId: string, token: string): { commit: string } | undefined {
+  /** What a restore replaced; `files` when it put back only those (an older row: the folder). */
+  restoreUndo(threadId: string, token: string): { commit: string; files?: string[] } | undefined {
     const row = sqliteRow<SnapshotCommitRow>(
       this.#db.prepare(
-        `SELECT snapshot_commit FROM restore_undos WHERE thread_id = ? AND token = ?`,
+        `SELECT snapshot_commit, files_json FROM restore_undos WHERE thread_id = ? AND token = ?`,
       ),
       threadId,
       token,
     )
     if (!row) return undefined
-    return { commit: row.snapshot_commit }
+    const files =
+      row.files_json === null ? undefined : z.array(z.string()).parse(JSON.parse(row.files_json))
+    return { commit: row.snapshot_commit, ...(files ? { files } : {}) }
+  }
+
+  /**
+   * What a chat's agent said it wrote after `afterSeq`: its file changes and
+   * its turn diffs, oldest first. Read for a restore, not as a chat streams.
+   */
+  writesAfter(threadId: string, afterSeq: number): WriteEvent[] {
+    if (this.#deleting(threadId)) return []
+    const rows = sqliteRows<{ payload: string }>(
+      this.#db.prepare(
+        `SELECT e.payload FROM events e
+         LEFT JOIN provider_history_events p ON p.event_seq = e.seq
+         WHERE e.thread_id = ? AND e.seq > ? AND (p.active IS NULL OR p.active = 1)
+           AND json_valid(e.payload)
+           AND (json_extract(e.payload, '$.type') = 'diff.updated'
+             OR (json_extract(e.payload, '$.type') IN ('item.started', 'item.completed')
+               AND json_extract(e.payload, '$.item.type') = 'file_change'))
+         ORDER BY e.seq`,
+      ),
+      threadId,
+      afterSeq,
+    )
+    const out: WriteEvent[] = []
+    for (const row of rows) {
+      const event = parseDomainEvent(row.payload, `file changes of thread ${threadId}`)
+      if (
+        event?.type === 'diff.updated' ||
+        event?.type === 'item.started' ||
+        event?.type === 'item.completed'
+      )
+        out.push(event)
+    }
+    return out
   }
 
   /** Put back the exact event/checkpoint rows removed by the latest restore. */
