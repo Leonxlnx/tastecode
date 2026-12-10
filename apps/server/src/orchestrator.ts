@@ -2259,6 +2259,32 @@ export class Orchestrator {
     }
   }
 
+  /**
+   * A new chat the user did not pin moves off an account whose last sign-in
+   * check said signed out when another account of the provider was last seen
+   * signed in, the first in the provider's order (default first). Only held
+   * readings: no sign-in check starts here, and without one the account stays.
+   * A pinned account and a custom harness keep theirs.
+   */
+  #awayFromSignedOut(
+    provider: ProviderId,
+    pinned: AccountId | undefined,
+    chosen: AccountId,
+    agent: string | undefined,
+  ): AccountId {
+    if (pinned !== undefined || agent !== undefined) return chosen
+    const accounts = this.#accounts.accounts?.(provider) ?? []
+    if (accounts.length < 2 || this.#heldSignIn(provider, chosen) !== false) return chosen
+    const signedIn = accounts.find(
+      (account) => account.id !== chosen && this.#heldSignIn(provider, account.id) === true,
+    )
+    if (!signedIn) return chosen
+    this.#onLog(
+      `[accounts] new ${provider} chat starts on ${signedIn.id}: ${chosen} was last seen signed out`,
+    )
+    return signedIn.id
+  }
+
   /** Signs in as the account, in its own folder; absent, the default account. */
   async startLogin(
     provider: ProviderId,
@@ -2774,11 +2800,16 @@ export class Orchestrator {
       generation.panic !== this.#panicGeneration ||
       generation.project.cancelled
     if (cancelled()) throw new Error('task start cancelled by shutdown or panic stop')
-    const accountId = accountForNewThread(
-      this.#accounts,
+    const accountId = this.#awayFromSignedOut(
       provider,
+      requestedAccount,
+      accountForNewThread(
+        this.#accounts,
+        provider,
+        options.agent,
+        requestedAccount ?? this.#recommendedAccount(provider, options.agent),
+      ),
       options.agent,
-      requestedAccount ?? this.#recommendedAccount(provider, options.agent),
     )
     const signIn = this.#launchSignInWait(provider, options.agent, accountId)
     if (signIn) {

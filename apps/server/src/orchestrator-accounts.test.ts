@@ -28,6 +28,8 @@ const claude = vi.hoisted(() => ({
   complete: undefined as ((result: LoginResult) => void) | undefined,
   /** Limits a test sets per account folder; the default ones otherwise. */
   limits: undefined as ((accountHome: string | undefined) => unknown) | undefined,
+  /** Account folders ('default' for the default account) whose sign-in reads say signed out. */
+  signedOut: new Set<string>(),
 }))
 
 vi.mock('@harness/adapter-claude-code', async (importOriginal) => {
@@ -37,7 +39,7 @@ vi.mock('@harness/adapter-claude-code', async (importOriginal) => {
     claudeAccount: async (options?: { accountHome?: string }) => {
       claude.calls.push(['account', options?.accountHome ?? 'default'])
       return {
-        signedIn: true,
+        signedIn: !claude.signedOut.has(options?.accountHome ?? 'default'),
         email: options?.accountHome ? 'work@example.test' : 'me@example.test',
       }
     },
@@ -259,6 +261,67 @@ describe('chats pinned to a provider account', () => {
     expect(onDefault.accountId).toBeUndefined()
     expect(launches.map((launch) => launch.accountHome)).toEqual([workHome, undefined])
     await orchestrator.disposeAll()
+  })
+
+  describe('when the active account was last seen signed out', () => {
+    // QA round 6, bug 45: the active Claude account read "Signed out" in Settings while the
+    // default one was signed in, and a new chat ran on the active one ("Not logged in").
+    const twoClaudeAccounts = (): AccountDirectory => ({
+      ...directory({ 'claude-code:work': claudeHome }, { 'claude-code': 'work' }),
+      accounts: (provider) =>
+        provider === 'claude-code'
+          ? [
+              { id: 'default', provider, label: 'Default', managed: false },
+              { id: 'work', provider, label: 'Work', managed: true },
+            ]
+          : [],
+    })
+
+    it('starts a new chat on the account that was seen signed in', async () => {
+      claude.signedOut.add(claudeHome)
+      try {
+        const { orchestrator, launches, store } = setup(twoClaudeAccounts())
+        await expect(orchestrator.account('claude-code', undefined, 'work')).resolves.toMatchObject(
+          { signedIn: false },
+        )
+        await expect(orchestrator.account('claude-code')).resolves.toMatchObject({
+          signedIn: true,
+        })
+
+        const thread = await orchestrator.startThread('claude-code', root)
+
+        expect(thread.accountId).toBeUndefined()
+        expect(store.thread(thread.id)?.accountId).toBeUndefined()
+        expect(launches.at(-1)).toEqual({
+          kind: 'start',
+          provider: 'claude-code',
+          accountHome: undefined,
+        })
+        // An account the user picks is kept, signed out or not.
+        const pinned = await orchestrator.startThread('claude-code', root, { accountId: 'work' })
+        expect(pinned.accountId).toBe('work')
+        await orchestrator.disposeAll()
+      } finally {
+        claude.signedOut.clear()
+      }
+    })
+
+    it('keeps the active account without a sign-in reading, or with no account signed in', async () => {
+      claude.signedOut.add(claudeHome).add('default')
+      try {
+        const unread = setup(twoClaudeAccounts())
+        expect((await unread.orchestrator.startThread('claude-code', root)).accountId).toBe('work')
+        await unread.orchestrator.disposeAll()
+
+        const { orchestrator } = setup(twoClaudeAccounts())
+        await orchestrator.account('claude-code', undefined, 'work')
+        await orchestrator.account('claude-code')
+        expect((await orchestrator.startThread('claude-code', root)).accountId).toBe('work')
+        await orchestrator.disposeAll()
+      } finally {
+        claude.signedOut.clear()
+      }
+    })
   })
 
   it('runs Side chat as the main chat account', async () => {
