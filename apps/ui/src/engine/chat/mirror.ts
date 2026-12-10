@@ -54,6 +54,9 @@ import {
 import { ALWAYS, EXTRA_ACCESS, risk, TOOL } from './words'
 
 export type Entry = { seq?: number | undefined; event: DomainEvent }
+
+/** A file path still absolute once shown: outside the chat's folder (items.ts, `shown`). */
+const OUTSIDE = /^(?:[a-zA-Z]:[\\/]|[\\/])/
 export type ProviderNotice = NonNullable<Item['notice']>
 
 /** One of the server's items, and the row it's drawn as. */
@@ -443,9 +446,10 @@ export class ChatMirror {
     else this.open.delete(row)
     // A plan the agent's own plan mode handed back. A plan turn's last words become its plan
     // only when the turn ends with none (endTurn).
-    const plan = item.type === 'plan' ? ('native' as const) : undefined
+    // A plan that ended with no words isn't drawn as one (the turn's last words stand in).
+    const plan = item.type === 'plan' && (live || text.trim()) ? ('native' as const) : undefined
     const turn = this.turn?.id === item.turnId ? this.turn : undefined
-    if (turn?.plan && plan) turn.planned = true
+    if (turn?.plan && plan && !live) turn.planned = true
     else if (turn?.plan && item.role === 'assistant') turn.said = row
     this.put({ id: row, kind: 'text', text, ...(live ? { live } : {}), ...(plan ? { plan } : {}) })
   }
@@ -550,7 +554,10 @@ export class ChatMirror {
     const from = turn.startedAt ?? turn.firstAt
     const to = completedAt ?? (this.quiet ? turn.lastAt : this.now())
     const ms = from !== undefined && to !== undefined ? Math.max(0, to - from) : 0
-    const files = turn.diff ? this.shownFiles(filesOf(turn.diff)) : turn.files
+    // A plan turn writes only the agent's own plan file, outside the chat's folder (Claude
+    // Code's plans folder, Grok's session): no change of the project to review or commit.
+    const written = turn.plan ? turn.files.filter((file) => !OUTSIDE.test(file.path)) : turn.files
+    const files = turn.diff ? this.shownFiles(filesOf(turn.diff)) : written
     const tokens = this.info.tokens.out - turn.out
     const why = error ?? turn.error
     this.put({

@@ -68,6 +68,40 @@ describe('plans in the chat', () => {
     expect(texts(chat)).toEqual([{ id: 'm1', kind: 'text', text: 'Here is how.', plan: 'native' }])
   })
 
+  it('takes the last words when the plan item came with none', () => {
+    const chat = run([
+      started('t1', 'native'),
+      done('t1', { id: 'p1', type: 'plan', text: '' }),
+      said('t1', 'm1', 'The plan is ready.'),
+      completed('t1'),
+    ])
+    const rows = texts(chat)
+    expect(rows.find((row) => row.id === 'p1')).not.toHaveProperty('plan')
+    expect(rows.find((row) => row.id === 'm1')).toMatchObject({ plan: 'native' })
+  })
+
+  it('keeps the agent’s own plan file out of a plan turn’s changed files', () => {
+    const write = (id: string, path: string) =>
+      done('t1', {
+        id,
+        type: 'file_change',
+        path,
+        text: `diff --git a/${path} b/${path}\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,1 @@\n+# Plan`,
+      })
+    const chat = run([
+      started('t1', 'native'),
+      write('w1', 'C:/Users/dev/.claude/plans/plan.md'),
+      done('t1', { id: 'p1', type: 'plan', text: '# Plan' }),
+      completed('t1'),
+    ])
+    const turn = chat.history().items.find((item) => item.kind === 'turn')
+    expect(turn).toMatchObject({ kind: 'turn', files: [] })
+    const ordinary = run([started('t1'), write('w1', 'E:/work/app/README.md'), completed('t1')])
+    expect(ordinary.history().items.find((item) => item.kind === 'turn')).toMatchObject({
+      files: [expect.objectContaining({ path: 'README.md' })],
+    })
+  })
+
   it('makes no plan of a plan turn that was stopped, or of an ordinary turn', () => {
     const stopped = run([
       started('t1', 'instructed'),
