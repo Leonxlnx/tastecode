@@ -88,6 +88,7 @@ import { AgentGroups } from './settings/AgentGroups'
 import { AgentRunRows } from './settings/InstallCard'
 import { Models, ModelsIcon } from './settings/Models'
 import { About } from './settings/About'
+import { Appearance, AppearanceNavIcon } from './features/backdrop/Appearance'
 
 const MAC = navigator.userAgent.includes('Mac')
 
@@ -303,6 +304,7 @@ export function Toggle({
 
 export type SettingsSection =
   | 'general'
+  | 'appearance'
   | 'agents'
   | 'models'
   | 'usage'
@@ -315,6 +317,7 @@ export type SettingsSection =
 
 const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'general', label: 'General', icon: <SettingsIcon /> },
+  { id: 'appearance', label: 'Appearance', icon: <AppearanceNavIcon /> },
   { id: 'agents', label: 'Agents', icon: <AgentsIcon /> },
   { id: 'models', label: 'Models', icon: <ModelsIcon /> },
   ...(usageAvailable ? [{ id: 'usage' as const, label: 'Usage', icon: <UsageNavIcon /> }] : []),
@@ -1591,6 +1594,7 @@ export function Settings({
         </nav>
         <div className="yl-set__content" key={section}>
           {section === 'general' && <General />}
+          {section === 'appearance' && <Appearance />}
           {section === 'agents' && <Agents />}
           {section === 'models' && <Models />}
           {section === 'usage' && <Usage />}

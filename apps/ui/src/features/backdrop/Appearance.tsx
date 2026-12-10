@@ -1,0 +1,365 @@
+import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { Heading, Segments, Toggle } from '../../Settings'
+import { SwapText } from '../../pages/SwapText'
+import { Backdrop } from './Backdrop'
+import {
+  BACKDROP_PRESETS,
+  DEFAULT_BACKDROP,
+  DIRECTIONAL,
+  sameBackdrop,
+  setBackdrop,
+  useBackdrop,
+  type BackdropColour,
+  type BackdropConfig,
+  type BackdropPattern,
+  type BackdropStyle,
+} from './config'
+
+/**
+ * Settings › Appearance: the animated background behind the New chat page, with Sable's choices
+ * (Settings › Appearance › Background there): a live miniature whose focus point can be dragged,
+ * the presets, and every part of the look. Changes show at once and are kept at once. The fields
+ * here exist only while this page is open, and stop with it like any other.
+ */
+export function Appearance() {
+  const cfg = useBackdrop()
+  const on = cfg.source !== 'off'
+  const custom = cfg.colour === 'custom'
+  return (
+    <>
+      <Heading title="Background">
+        <button
+          className="yl-set__btn"
+          disabled={sameBackdrop(cfg, DEFAULT_BACKDROP)}
+          onClick={() => setBackdrop(DEFAULT_BACKDROP)}
+        >
+          Reset
+        </button>
+      </Heading>
+      <div className="yl-set__sheet">
+        <div className="yl-set__card">
+          <Toggle
+            label="Animated background"
+            detail="A moving pattern behind New chat. It holds still while the window is in the background and comes to rest when you leave it alone."
+            on={on}
+            onChange={(next) => setBackdrop({ source: next ? 'pattern' : 'off' })}
+          />
+        </div>
+      </div>
+      {on && (
+        <>
+          <div className="yl-set__sheet">
+            <div className="yl-set__card yl-bg__card">
+              <Preview cfg={cfg} />
+              <Presets cfg={cfg} />
+            </div>
+          </div>
+
+          <Heading title="Look" />
+          <div className="yl-set__sheet">
+            <div className="yl-set__card">
+              <Row label="Pattern">
+                <Segments<BackdropPattern>
+                  label="Pattern"
+                  value={cfg.pattern}
+                  onChange={(pattern) => setBackdrop({ pattern })}
+                  options={[
+                    { id: 'streaks', label: 'Streaks' },
+                    { id: 'tubes', label: 'Tubes' },
+                    { id: 'tiles', label: 'Tiles' },
+                    { id: 'aurora', label: 'Aurora' },
+                  ]}
+                />
+              </Row>
+              <Row label="Style">
+                <Segments<BackdropStyle>
+                  label="Style"
+                  value={cfg.style}
+                  onChange={(style) => setBackdrop({ style })}
+                  options={[
+                    { id: 'dither', label: 'Dither' },
+                    { id: 'ascii', label: 'ASCII' },
+                    { id: 'halftone', label: 'Halftone' },
+                    { id: 'soft', label: 'Soft' },
+                  ]}
+                />
+              </Row>
+              <Row label="Colour">
+                <Segments<BackdropColour>
+                  label="Colour"
+                  value={cfg.colour}
+                  onChange={(colour) => setBackdrop({ colour })}
+                  options={[
+                    { id: 'ember', label: 'Ember' },
+                    { id: 'iris', label: 'Iris' },
+                    { id: 'mint', label: 'Mint' },
+                    { id: 'forest', label: 'Forest' },
+                    { id: 'spectrum', label: 'Spectrum' },
+                    { id: 'mono', label: 'Mono' },
+                    { id: 'custom', label: 'Custom' },
+                  ]}
+                />
+              </Row>
+              {custom && (
+                <Stepper
+                  label="Hue"
+                  value={cfg.hue}
+                  max={360}
+                  step={15}
+                  unit="°"
+                  onChange={(hue) => setBackdrop({ hue })}
+                />
+              )}
+              {custom && (
+                <Stepper
+                  label="Saturation"
+                  value={cfg.saturation}
+                  onChange={(saturation) => setBackdrop({ saturation })}
+                />
+              )}
+            </div>
+          </div>
+
+          <Heading title="Motion and strength" />
+          <div className="yl-set__sheet">
+            <div className="yl-set__card">
+              <Stepper
+                label="Amount"
+                value={cfg.amount}
+                onChange={(amount) => setBackdrop({ amount })}
+              />
+              <Stepper
+                label="Reach"
+                value={cfg.reach}
+                onChange={(reach) => setBackdrop({ reach })}
+              />
+              <Stepper
+                label="Detail"
+                value={cfg.detail}
+                onChange={(detail) => setBackdrop({ detail })}
+              />
+              <Stepper
+                label="Speed"
+                value={cfg.speed}
+                onChange={(speed) => setBackdrop({ speed })}
+              />
+              {DIRECTIONAL.includes(cfg.pattern) && (
+                <Stepper
+                  label="Angle"
+                  value={cfg.angle}
+                  max={180}
+                  step={15}
+                  unit="°"
+                  onChange={(angle) => setBackdrop({ angle })}
+                />
+              )}
+              <Toggle
+                label="Follow the pointer"
+                detail="The light leans toward the pointer and trails it."
+                on={cfg.react}
+                onChange={(react) => setBackdrop({ react })}
+              />
+            </div>
+          </div>
+        </>
+      )}
+    </>
+  )
+}
+
+/** The section's mark in Settings' list: a few cells of the dither. */
+export function AppearanceNavIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
+      <rect x="1.75" y="1.75" width="5.5" height="5.5" rx="1.5" />
+      <rect x="8.75" y="8.75" width="5.5" height="5.5" rx="1.5" />
+      <rect x="9.5" y="2.5" width="4" height="4" rx="1.25" opacity="0.5" />
+      <rect x="2.5" y="9.5" width="4" height="4" rx="1.25" opacity="0.5" />
+    </svg>
+  )
+}
+
+/** A setting with a control at its end (not a button itself, so it has no hover card). */
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="yl-bg__row">
+      <span className="yl-set__words">
+        <span className="yl-set__label">{label}</span>
+      </span>
+      {children}
+    </div>
+  )
+}
+
+/** A number from 0 to `max` in steps, as the menus' `- value +` pill. */
+function Stepper({
+  label,
+  value,
+  onChange,
+  max = 100,
+  step = 5,
+  unit = '',
+}: {
+  label: string
+  value: number
+  onChange: (value: number) => void
+  max?: number
+  step?: number
+  unit?: string
+}) {
+  const [dir, setDir] = useState<1 | -1>(1)
+  const by = (d: 1 | -1) => {
+    // Off the grid (a preset's 22): the first step lands on it.
+    const next =
+      d > 0 ? Math.floor(value / step) * step + step : Math.ceil(value / step) * step - step
+    setDir(d)
+    onChange(Math.min(max, Math.max(0, next)))
+  }
+  return (
+    <div className="yl-bg__row" role="group" aria-label={label}>
+      <span className="yl-set__words">
+        <span className="yl-set__label">{label}</span>
+      </span>
+      <span className="yl-cm__pill yl-cm__step yl-bg__step">
+        <button
+          className="yl-cm__step-btn yl-hov"
+          aria-label={`Less ${label.toLowerCase()}`}
+          disabled={value <= 0}
+          onClick={() => by(-1)}
+        >
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
+            <path d="M2 5h6" />
+          </svg>
+        </button>
+        <span className="yl-bg__value" aria-live="polite">
+          <SwapText text={`${value}${unit}`} dir={dir} />
+        </span>
+        <button
+          className="yl-cm__step-btn yl-hov"
+          aria-label={`More ${label.toLowerCase()}`}
+          disabled={value >= max}
+          onClick={() => by(1)}
+        >
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
+            <path d="M2 5h6M5 2v6" />
+          </svg>
+        </button>
+      </span>
+    </div>
+  )
+}
+
+// ── preview ──
+
+const NUDGE = 0.02
+
+/**
+ * The New chat page in miniature over the real field. The focus point is a handle: drag it (or
+ * press on the page), arrow keys move it, Enter or a double-click centres it. Shown while the
+ * light gathers somewhere (reach under 100).
+ */
+function Preview({ cfg }: { cfg: BackdropConfig }) {
+  const stage = useRef<HTMLDivElement>(null)
+  const handle = useRef<HTMLButtonElement>(null)
+  const [dragging, setDragging] = useState(false)
+  const showFocus = cfg.reach < 100
+
+  const moveTo = (e: { clientX: number; clientY: number }) => {
+    const r = stage.current?.getBoundingClientRect()
+    if (!r?.width || !r.height) return
+    const x = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width))
+    const y = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))
+    setBackdrop({ focus: { x, y } })
+  }
+
+  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (!showFocus || e.button !== 0) return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    setDragging(true)
+    handle.current?.focus({ preventScroll: true })
+    moveTo(e)
+  }
+
+  const onKey = (e: KeyboardEvent<HTMLButtonElement>) => {
+    const step = e.shiftKey ? NUDGE * 5 : NUDGE
+    const d = (
+      {
+        ArrowLeft: [-step, 0],
+        ArrowRight: [step, 0],
+        ArrowUp: [0, -step],
+        ArrowDown: [0, step],
+      } as Record<string, [number, number]>
+    )[e.key]
+    if (d) {
+      e.preventDefault()
+      setBackdrop({ focus: { x: cfg.focus.x + d[0], y: cfg.focus.y + d[1] } })
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      setBackdrop({ focus: { x: 0.5, y: 0.5 } })
+    }
+  }
+
+  return (
+    <div
+      ref={stage}
+      className="yl-bg__preview"
+      data-focusable={showFocus || undefined}
+      onPointerDown={onPointerDown}
+      onPointerMove={(e) => dragging && moveTo(e)}
+      onPointerUp={() => setDragging(false)}
+      onPointerCancel={() => setDragging(false)}
+      onDoubleClick={() => showFocus && setBackdrop({ focus: { x: 0.5, y: 0.5 } })}
+    >
+      <Backdrop surface="preview" config={cfg} />
+      <div className="yl-bg__mini" aria-hidden>
+        <i className="yl-bg__mini-title" />
+        <i className="yl-bg__mini-box" />
+      </div>
+      {showFocus && (
+        <button
+          ref={handle}
+          type="button"
+          className="yl-bg__focus"
+          data-dragging={dragging || undefined}
+          // Kept whole inside the page at its edges.
+          style={{
+            left: `clamp(10px, ${cfg.focus.x * 100}%, calc(100% - 10px))`,
+            top: `clamp(10px, ${cfg.focus.y * 100}%, calc(100% - 10px))`,
+          }}
+          aria-label="Focus point"
+          aria-description={`${Math.round(cfg.focus.x * 100)}% across, ${Math.round(cfg.focus.y * 100)}% down`}
+          onKeyDown={onKey}
+          onPointerDown={(e) => e.preventDefault()}
+        />
+      )}
+    </div>
+  )
+}
+
+// ── presets ──
+
+function Presets({ cfg }: { cfg: BackdropConfig }) {
+  return (
+    <div className="yl-bg__presets" role="radiogroup" aria-label="Presets">
+      {BACKDROP_PRESETS.map((p) => {
+        const on = sameBackdrop(cfg, p.config)
+        return (
+          <button
+            key={p.id}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            className="yl-bg__preset"
+            onClick={() => setBackdrop(p.config)}
+          >
+            <span className="yl-bg__swatch">
+              <Backdrop surface="swatch" config={p.config} />
+            </span>
+            <span className="yl-bg__preset-name">{p.name}</span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
