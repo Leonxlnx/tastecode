@@ -42,6 +42,113 @@ API request only on a tag newer than the installed version. A pushed tag without
 release is harmless. More than ten new tags after the newest release push installs onto the
 slower full release list, which spends API quota, so avoid bursts of non-release tags.
 
+## Checklist for Monday 2026-12-14 (the release after 0.5.1)
+
+The first release with the new interface (`apps/ui`). Installed 0.5.1 apps update themselves,
+so it reaches users' real data within hours. Written 2026-12-10 from `dev` `1036fae8d`. A
+step marked **to confirm** could not be checked from the repository; settle it before Friday.
+
+Who: **Leon** builds Windows, runs the installed-upgrade test on Windows, edits the notes and
+gives the go. **Karol** builds, signs and notarizes both Mac DMGs and tests them. Luneri's
+visual changes may land after the freeze; until which candidate is **to confirm**.
+
+### Gates (times Europe/Berlin)
+
+| When                 | Gate                                                                                                     |
+| -------------------- | -------------------------------------------------------------------------------------------------------- |
+| Friday 20:00         | Feature freeze on `dev`. After it only fixes, Luneri's visual changes and the rename.                    |
+| Friday night         | RC1: Windows on Leon's machine (by him or an agent there: **to confirm**), macOS from Karol, one commit. |
+| Sunday               | RC2, same way.                                                                                           |
+| Monday 16:00         | Final candidate built from the approved commit.                                                          |
+| Monday by 18:00      | Leon's go, after the checks under "Before publishing".                                                   |
+| Monday 20:00         | Publish.                                                                                                 |
+| Every merge to `dev` | Hosted CI green on Windows and macOS, packaged Windows flows pass, no real data touched except copies.   |
+
+### Before the candidates (by Friday 20:00)
+
+1. **Choose the version** (Leon). It must be higher than 0.5.1; 0.6.0 is proposed. One PR
+   changes `apps/desktop/package.json` `version`. Not done yet.
+2. **Decide where the release is built from** (Leon). **To confirm.** The plan says "cut from
+   `dev`", but the tools only accept `main`: `verify-release-input.js` requires
+   `EVENT_REF=refs/heads/main`, `upload-draft-release.js` refuses unless `main`'s tip is the
+   approved commit, and the **Release artifact proof** workflow runs only on `main`. `main` is
+   at 0.5.1 plus one hotfix (`dd8f42649`); `dev` is about 1,960 commits ahead, and `nightly`
+   stopped at the November 8 promotion. Either promote `dev` → `nightly` → `main` by the
+   branch model in `AGENTS.md` (two merge-commit PRs) and build from `main`, or change the
+   three checks first. The steps below assume the promotion.
+3. **The name.** If a new name arrives before the freeze, `product.json` changes and
+   `node tools/scripts/product-name.js --write` runs; the app id, installer GUID, data folders,
+   release repository and `TasteCode-<version>-…` asset names stay (see "The product's name").
+   If any of those changed, 0.5.1 could not find or install the update.
+4. **Release notes**: the draft is `docs/release-notes/next.md`; Leon edits it.
+5. **Feedback inbox key** in the build environment (see "Feedback inbox key"); without it the
+   build hides feedback.
+
+### Build a candidate (RC1, RC2 and the final)
+
+1. Pin the commit. In a clean checkout of it, set `APPROVED_SHA` and `EVENT_SHA` to its full
+   SHA and `EVENT_REF=refs/heads/main`, then `node tools/scripts/verify-release-input.js`.
+2. Gates: `pnpm install --frozen-lockfile`, then `pnpm licenses:verify`, `pnpm lint`,
+   `pnpm typecheck`, `pnpm test`, `pnpm build`.
+3. **Windows (Leon)**: `pnpm --filter @harness/desktop dist:release --win --x64 --publish never`.
+   Plain `dist` and `dist:dir` build the dev edition, which offers every provider; only
+   `dist:release` gives the release edition (Claude Code, Codex, Grok, Cursor). The installer
+   stays unsigned, as in 0.5.1 (**to confirm** that this is still Leon's choice; signing it now
+   changes what Windows shows, not whether 0.5.1 accepts it, **to confirm** against
+   electron-updater's publisher check). Then `node tools/scripts/release-checksums.js release
+windows` and `node tools/scripts/stage-release-assets.js release <staged-dir> windows`.
+4. **macOS (Karol)**: both DMGs as in "Both Mac builds on one Apple Silicon Mac", from the same
+   commit (signing identity and Apple team unchanged from 0.5.1: **to confirm** with Karol).
+5. **Linux**: not built by these steps. `apps/desktop/package.json` has no Linux target, and
+   neither CI nor the proof workflow builds Linux. Luneri and Karol test Linux themselves;
+   whether Linux ships Monday, and how (#2451 AppImage, no auto-update), is **to confirm**.
+6. Combine the staged directories and run `node tools/scripts/verify-release-assets.js
+<combined-dir>`.
+
+### Before publishing (final candidate, Monday 16:00 to 18:00)
+
+1. **Installed 0.5.1 → new build, Windows (Leon)**, on a machine or Windows user that is not
+   his daily data: install the public `TasteCode-0.5.1-win-x64.exe`, make or copy chats into it,
+   then update to the candidate (the real updater once the draft is published, or the
+   installer over it before). Check:
+   - every project and chat is in the sidebar, old chats open with their whole history;
+   - accounts are signed in and their limits show;
+   - a new chat starts on the saved defaults and a hidden model stays hidden;
+   - one short real turn each with Claude Code, Codex, Grok and Cursor (QA had no real Claude Code
+     or Codex turn in the new interface by 2026-12-10);
+   - quit leaves no TasteCode process; the app starts again;
+   - **Settings > About > Check for updates** answers "up to date".
+2. **macOS (Karol)**: the same on an installed 0.5.1 for arm64, and a start of the Intel app
+   (0.5.1's report did not say whether the Intel app was started).
+3. Create one draft for the version, align it as in step 6 of "Prepare, build, then publish",
+   upload Windows with `upload-draft-release.js` and the DMGs as in "Both Mac builds", then
+   `pnpm release:check-updates --draft v<version>` with `GH_TOKEN` set: both client generations
+   must report `ok`.
+4. Paste the edited notes, fill in the commit SHA and the three SHA-256 values.
+5. Leon's go.
+
+### Publish (Monday 20:00)
+
+1. Publish the draft as a normal release (`prerelease=false`, `make_latest=true`).
+2. `pnpm release:check-updates` without a token: both generations `ok`; all three downloads
+   answer.
+3. An installed 0.5.1 finds the update through **Check for updates** (Leon on Windows, Karol
+   on a Mac).
+4. Update `docs/dashboard.html` (release, date, SHA) and add a "<version> published" section
+   here with sizes and digests, as for 0.5.1.
+
+### If the release is bad
+
+- **Before most installs have downloaded it**: return the release to draft (as with the Linux
+  proof on 2026-09-22). Installed 0.5.1 apps then see 0.5.1 as the newest release again and
+  stop offering the update. Apps that already updated stay on the new build: the updater never
+  downgrades.
+- **Never** replace published files or move the tag. Fix forward with a higher patch version
+  through the same steps.
+- **A user who must go back**: install 0.5.1 by hand. QA on 2026-12-09 started the official
+  0.5.1 server on data the new build had written and read every project, chat and history; the
+  0.5.1 installer over a newer install was not tried (**to confirm**).
+
 ## 0.5.1 published
 
 [Version 0.5.1](https://github.com/Leonxlnx/tastecode/releases/tag/v0.5.1) was published on
