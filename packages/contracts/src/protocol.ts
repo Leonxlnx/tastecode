@@ -2137,12 +2137,17 @@ export const methods = {
       exitCode: z.number().int().nullable(),
     }),
   },
-  /** Renew short provider notification leases while a settings view is visible. */
+  /**
+   * Renew short provider notification leases while a settings view is visible.
+   * `accountId` watches that account's own skills and servers, as `skills.list`
+   * and `mcp.list` read them; absent means the default account.
+   */
   'providers.watch': {
     params: z.object({
       provider: ProviderIdSchema,
       projectPath: z.string(),
       targets: z.array(z.enum(['skills', 'mcp', 'commands'])).max(3),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({ expiresInMs: z.number().int().positive() }),
   },

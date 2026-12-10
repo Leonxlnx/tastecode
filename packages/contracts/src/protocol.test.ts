@@ -2094,6 +2094,18 @@ describe('provider command contracts', () => {
       }).targets,
     ).toEqual(['skills', 'mcp', 'commands'])
   })
+
+  it("watches an account's own skills and servers, and the default account's without one", () => {
+    const watch = { provider: 'codex', projectPath: '/repo', targets: ['skills', 'mcp'] }
+    expect(methods['providers.watch'].params.parse(watch)).toEqual(watch)
+    expect(methods['providers.watch'].params.parse({ ...watch, accountId: 'work-2' })).toEqual({
+      ...watch,
+      accountId: 'work-2',
+    })
+    expect(
+      methods['providers.watch'].params.safeParse({ ...watch, accountId: 'Work 2' }).success,
+    ).toBe(false)
+  })
 })
 
 describe('MCP inventory state contracts', () => {
