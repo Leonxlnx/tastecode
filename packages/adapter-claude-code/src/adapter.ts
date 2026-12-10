@@ -2332,6 +2332,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     // A plan turn hands its plan over here, and the call already shows it (a `plan` item).
     // Allowing it would leave plan mode and build at once; the user decides that.
     if (toolName === PLAN_TOOL && this.#planMode && options.agentID === undefined) {
+      this.#handPlanOver(options.toolUseID, parsedInput['plan'])
       return { behavior: 'deny', message: PLAN_HANDED_OVER, toolUseID: options.toolUseID }
     }
     if ((this.#options.approval ?? 'ask') === 'full') {
@@ -2368,6 +2369,27 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       options.signal.addEventListener('abort', onAbort, { once: true })
       this.emit('event', { type: 'approval.requested', request })
     })
+  }
+
+  /**
+   * The plan as ExitPlanMode's permission request carries it. The call's own input in the
+   * stream can come without it (claude 2.1.332 through the SDK sent `{}` there, and the
+   * request `{ plan, planFilePath }`), so the plan item takes its words from here, and so
+   * does its result, which keeps what the call carried.
+   */
+  #handPlanOver(toolUseId: string, plan: unknown): void {
+    if (typeof plan !== 'string' || !plan.trim()) return
+    const call = this.#toolCalls.get(toolUseId)
+    const turnId = call?.turnId ?? this.#activeTurnId
+    if (!turnId) return
+    const item: Item = {
+      ...(call ?? { id: `${toolUseId}-call`, turnId, createdAt: Date.now() }),
+      type: 'plan',
+      status: 'started',
+      text: plan,
+    }
+    if (call) this.#toolCalls.set(toolUseId, item)
+    this.emit('event', { type: 'item.completed', item })
   }
 
   #requestUserInput(

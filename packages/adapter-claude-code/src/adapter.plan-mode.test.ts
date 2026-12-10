@@ -162,6 +162,32 @@ describe('Claude Code plan mode', () => {
     await adapter.dispose()
   })
 
+  it('takes the plan from the permission request when the call itself carries none', async () => {
+    // Through the SDK, claude 2.1.332 streamed the call as `ExitPlanMode {}` and put the plan
+    // only on its permission request (seen in the end-to-end run of 2026-12-11).
+    const { adapter, thread, query, events, ask } = await session('ask')
+    await adapter.sendTurn(thread.id, 'Plan it', [], { plan: true })
+    const at = PLAN_TURN.findIndex((message) =>
+      JSON.stringify(message).includes('"name":"ExitPlanMode"'),
+    )
+    const empty = structuredClone(PLAN_TURN[at]) as unknown as {
+      message: { content: Array<{ name?: string; input?: object }> }
+    }
+    for (const block of empty.message.content) if (block.name === 'ExitPlanMode') block.input = {}
+    expect(JSON.stringify(empty)).toContain('"name":"ExitPlanMode","input":{}')
+    for (const message of [...PLAN_TURN.slice(0, at), empty as unknown as SDKMessage])
+      query.emitMessage(message)
+    await tick()
+    await ask('ExitPlanMode', EXIT_PLAN.input, EXIT_PLAN.tool_use_id)
+    for (const message of PLAN_TURN.slice(at + 1)) query.emitMessage(message)
+    await tick()
+    const plans = finalItems(events).filter((item) => item.type === 'plan')
+    expect(plans).toEqual([
+      expect.objectContaining({ status: 'completed', text: EXIT_PLAN.input['plan'] }),
+    ])
+    await adapter.dispose()
+  })
+
   it('keeps plan mode on by refusing ExitPlanMode in a plan turn, with no approval card', async () => {
     const { adapter, thread, events, ask } = await session('full')
     await adapter.sendTurn(thread.id, 'Plan it', [], { plan: true })
