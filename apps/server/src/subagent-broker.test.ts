@@ -557,6 +557,26 @@ describe('sub-agents on other providers', () => {
     ).resolves.toMatchObject({ status: 'running', provider: 'claude-code' })
   })
 
+  it("starts on the chat's own provider when the agent names none", async () => {
+    const f = blocked()
+    await expect(f.broker.start(caller, { task: 'Check the tests.' })).resolves.toMatchObject({
+      status: 'running',
+      provider: 'claude-code',
+    })
+    await settle()
+    expect(f.created).toMatchObject([{ provider: 'claude-code', task: 'Check the tests.' }])
+    expect(f.lastRow().subagent).toMatchObject({ provider: 'claude-code' })
+  })
+
+  it('names the providers it knows when the chat runs on one without a model list', async () => {
+    const f = fixture()
+    f.state.parent = { ...f.state.parent, provider: 'grok', providerName: 'Grok' }
+    await expect(f.broker.start(caller, { task: 'x' })).rejects.toThrow(
+      '"grok" is not available for sub-agents. Available: codex, claude-code.',
+    )
+    expect(f.created).toEqual([])
+  })
+
   it('starts another provider without asking when the user allows it', async () => {
     const f = fixture()
     await expect(start(f.broker)).resolves.toMatchObject({ status: 'running', provider: 'codex' })

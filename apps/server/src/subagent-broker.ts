@@ -314,19 +314,21 @@ export class SubagentBroker implements AgentToolsBroker {
   async start(caller: AgentToolsCaller, args: StartAgentArgs): Promise<unknown> {
     if (this.#disposed) throw new AgentToolError(`${PRODUCT_NAME} is shutting down.`)
     const parent = this.#host.parent(caller.threadId)
-    const choice = this.#host.choices().find((entry) => entry.provider === args.provider)
+    // Without a provider it runs where the chat runs.
+    const provider = args.provider ?? parent.provider
+    const choice = this.#host.choices().find((entry) => entry.provider === provider)
     if (!choice) {
       const known = this.#host
         .choices()
         .map((entry) => entry.provider)
         .join(', ')
       throw new AgentToolError(
-        `"${args.provider}" is not available for sub-agents. Available: ${known || 'none'}. Call list_agent_models.`,
+        `"${provider}" is not available for sub-agents. Available: ${known || 'none'}. Call list_agent_models.`,
       )
     }
     if (args.model !== undefined && !choice.models.some((model) => model.id === args.model)) {
       throw new AgentToolError(
-        `"${args.model}" is not a model of ${args.provider}. Call list_agent_models for its models.`,
+        `"${args.model}" is not a model of ${provider}. Call list_agent_models for its models.`,
       )
     }
     this.#checkProvider(parent, choice, args.model)
