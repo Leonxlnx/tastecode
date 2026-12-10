@@ -63,6 +63,7 @@ import type {
   RosterStore,
 } from './core/types'
 import { createHelpersService } from './helpers/service'
+import { createParallelService, type ParallelClientMessage } from './parallel/service'
 
 export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`, `phone.`,
@@ -128,6 +129,8 @@ const isBrowser = (message: ClientMessage): message is BrowserClientMessage =>
   message.type.startsWith('browser.')
 const isDevices = (message: ClientMessage): message is DevicesClientMessage =>
   message.type.startsWith('devices.')
+const isParallel = (message: ClientMessage): message is ParallelClientMessage =>
+  message.type.startsWith('parallel.')
 
 /** What's kept between runs when the page has no storage (a test): for this run only. */
 function memory(): Kept {
@@ -223,6 +226,12 @@ export function startEngine(
     ...(isDesktop ? { pickFolder: pickSkillFolder } : {}),
   })
   const workspace = createWorkspaceService({ connection, emit, threadOf: chat.threadOf })
+  const parallel = createParallelService({
+    connection,
+    emit,
+    runSetup: chat.runSetup,
+    threadOf: chat.threadOf,
+  })
   const prs = createPrService({ connection, emit })
   const shell = createShellService({ connection, emit })
   // A chat's helpers: read from what the chat half tells the window, and their own messages.
@@ -281,7 +290,8 @@ export function startEngine(
       isPr(message) ||
       isPlaces(message) ||
       isBrowser(message) ||
-      isDevices(message),
+      isDevices(message) ||
+      isParallel(message),
     send(message) {
       if (helpers.handles(message)) helpers.handle(message)
       else if (isChat(message)) chat.handle(message)
@@ -301,6 +311,7 @@ export function startEngine(
       else if (isPlaces(message)) places.handle(message)
       else if (isBrowser(message)) browser.handle(message)
       else if (isDevices(message)) devices.handle(message)
+      else if (isParallel(message)) parallel.handle(message)
     },
     on,
   }
