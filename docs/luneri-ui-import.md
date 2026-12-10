@@ -386,6 +386,23 @@ Not merged, because each needs a choice between his version and ours: #2786 (his
 against ours in `features/sidebar/ProjectMenu.tsx`) and #2793 (his agent browser against
 #2725's), with #2796 and #2798, which contain #2793.
 
+### `apps/ui/src`: the turn window (perf, 2026-12-10)
+
+A long chat keeps only the turns near the screen and its newest two in the page; the rest is an
+empty space as tall as those turns were when last drawn (`chat/window.ts`, ours, says how).
+
+- `chat/ChatView.tsx`: `finding` and the find request moved up, before the scroller refs
+  (the window needs them). After the follower's effects, `useTurnWindow` says which turns are
+  drawn; the column draws those turns (each turn's rows, unchanged, in a `display: contents`
+  box with `data-turn`) and a space above and between them (`data-space`). The body of the old
+  `rows.map` is `drawRow`, unchanged. Earlier turns are asked of the server only once the
+  column starts at the chat's first turn (`atTop`). Why: a 1,500-turn chat drawn whole had about
+  209,000 nodes, took ~9 s to open and ~16 s to switch to, and a stream blocked the window.
+- `chat/items.tsx`: the edit morph finds what's below a message with `rowsAfter` (window.ts)
+  and the column by its class, and the space under a message from the next row with
+  `rowsAfter`. Why: a turn's rows are no longer all siblings in the column.
+- `chat/rows.ts` (ours): `rowsOf` also says where each turn's rows start (`starts`).
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
