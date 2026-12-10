@@ -3083,10 +3083,14 @@
                   Cursor, Pi, or ACP) gets TasteCode's agent tools from a local MCP endpoint
                   (127.0.0.1, a token per chat — direct HTTP, shared stdio-to-HTTP bridge for
                   stdio-only ACP and Cursor --plugin-dir, or Pi's -e RPC extension) and can start
-                  subagents on other providers and wait for them; a subagent starts like a Side
-                  chat, in the chat's checkout at its access level with the project's MCP servers,
-                  and only one level deep (Side chats, ephemeral chats and subagents get no agent
-                  tools); a subagent's events stay out of the chat's stream</span
+                  subagents on other providers and wait for them; start_agent without a provider
+                  runs it on the chat's own provider (and agent); a subagent can also run on an ACP
+                  agent in the roster or a custom harness (start_agent agent), with its own sign-in;
+                  list_agent_models offers every provider and agent whose models the app listed, a
+                  provider's from its active account first; a subagent starts like a Side chat, in
+                  the chat's checkout at its access level with the project's MCP servers, and only
+                  one level deep (Side chats, ephemeral chats and subagents get no agent tools); a
+                  subagent's events stay out of the chat's stream</span
                 ></span
               ></label
             >
