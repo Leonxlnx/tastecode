@@ -32,18 +32,6 @@
       "reason": "Mirrors the installer name installed copies look up; must check the legacy and the new name after a rename (RENAME-SPEC 1d, commit 8)."
     },
     {
-      "files": "apps/desktop/src/github-release-provider.ts",
-      "pattern": "TasteCode (will try|release)",
-      "kind": "pending",
-      "reason": "Update check messages; change together with the dual-name provider (RENAME-SPEC commit 8)."
-    },
-    {
-      "files": "tools/scripts/check-update-feed.js",
-      "pattern": "No published TasteCode release",
-      "kind": "pending",
-      "reason": "Release tooling message; change together with the dual-name feed check (RENAME-SPEC commit 8)."
-    },
-    {
       "files": "apps/desktop/src/main.ts",
       "pattern": "getPath\\('appData'\\), 'TasteCode'\\)",
       "kind": "identity",
@@ -120,18 +108,6 @@
       "pattern": "\\[PRODUCT_NAME, 'TasteCode'\\]",
       "kind": "identity",
       "reason": "The restart notice as stored chats written under the earlier name hold it; the interface still recognises it there."
-    },
-    {
-      "files": "apps/ui/src/engine/lib/demo/**",
-      "pattern": "TasteCode",
-      "kind": "pending",
-      "reason": "Browser demo data: a sandbox project's readme and release notes."
-    },
-    {
-      "files": "packages/contracts/src/domain.ts",
-      "pattern": "which TasteCode does not manage",
-      "kind": "pending",
-      "reason": "Validation message in contracts; read PRODUCT_NAME there in a contracts PR (RENAME-SPEC commit 4)."
     },
     {
       "files": "packages/default-skills/**",
