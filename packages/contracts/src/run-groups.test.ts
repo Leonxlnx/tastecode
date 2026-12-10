@@ -1,0 +1,119 @@
+import { describe, expect, it } from 'vitest'
+import { methods } from './protocol.js'
+import {
+  RUN_GROUP_CHANGED_FILES_MAX,
+  RUN_GROUP_MAX_RUNS,
+  RunGroupRunSetupSchema,
+  RunGroupSchema,
+} from './run-groups.js'
+
+const start = methods['runGroups.start'].params
+
+const request = {
+  projectPath: '/repo',
+  prompt: 'Make the checkout keep the cart.',
+  baseRef: 'main',
+  approval: 'ask',
+  runs: [
+    { provider: 'codex', model: 'gpt-5.5' },
+    { provider: 'claude-code', accountId: 'work', effort: 'high' },
+  ],
+}
+
+describe('run group contracts', () => {
+  it('accepts one prompt for several runs with a setup each', () => {
+    expect(start.parse(request)).toEqual(request)
+  })
+
+  it('refuses an empty prompt, no runs and more runs than a group holds', () => {
+    expect(start.safeParse({ ...request, prompt: '' }).success).toBe(false)
+    expect(start.safeParse({ ...request, prompt: '  \n ' }).success).toBe(false)
+    expect(start.safeParse({ ...request, runs: [] }).success).toBe(false)
+    const many = Array.from({ length: RUN_GROUP_MAX_RUNS + 1 }, () => ({ provider: 'codex' }))
+    expect(start.safeParse({ ...request, runs: many }).success).toBe(false)
+    expect(start.safeParse({ ...request, runs: many.slice(1) }).success).toBe(true)
+  })
+
+  it('refuses an empty or oversized base branch', () => {
+    expect(start.safeParse({ ...request, baseRef: '' }).success).toBe(false)
+    expect(start.safeParse({ ...request, baseRef: 'x'.repeat(1025) }).success).toBe(false)
+  })
+
+  it('asks for a connection exactly when a run uses a direct API provider', () => {
+    expect(RunGroupRunSetupSchema.safeParse({ provider: 'api' }).success).toBe(false)
+    expect(
+      RunGroupRunSetupSchema.safeParse({ provider: 'codex', connectionId: 'c1' }).success,
+    ).toBe(false)
+    expect(RunGroupRunSetupSchema.safeParse({ provider: 'api', connectionId: 'c1' }).success).toBe(
+      true,
+    )
+  })
+
+  it('describes a group with a started, a failed and a removed run', () => {
+    const group = {
+      id: 'g1',
+      projectPath: '/repo',
+      baseRef: 'main',
+      prompt: 'Make the checkout keep the cart.',
+      createdAt: 1,
+      runs: [
+        {
+          position: 0,
+          provider: 'codex',
+          threadId: 't1',
+          state: 'working',
+          branch: 'harness/t1',
+          baseCommit: 'a'.repeat(40),
+          checkout: '/data/trees/t1',
+          checkoutRemoved: false,
+          result: { commits: 1, changedFiles: ['a.ts'], changedFileCount: 1, uncommitted: true },
+        },
+        {
+          position: 1,
+          provider: 'claude-code',
+          state: 'failed',
+          error: 'Claude Code is not installed.',
+          checkoutRemoved: false,
+        },
+        {
+          position: 2,
+          provider: 'codex',
+          threadId: 't3',
+          state: 'done',
+          branch: 'harness/t3',
+          checkoutRemoved: true,
+          result: { commits: 0, changedFiles: [], changedFileCount: 0, uncommitted: false },
+        },
+      ],
+    }
+    expect(RunGroupSchema.parse(group)).toEqual(group)
+    expect(
+      methods['runGroups.list'].result.parse({ groups: [group] }).groups[0]?.runs,
+    ).toHaveLength(3)
+    const runs = group.runs.map((run) => ({ ...run, state: 'paused' }))
+    expect(RunGroupSchema.safeParse({ ...group, runs }).success).toBe(false)
+    const files = Array.from({ length: RUN_GROUP_CHANGED_FILES_MAX + 1 }, (_, at) => `${at}.ts`)
+    const crowded = {
+      ...group.runs[0],
+      result: {
+        commits: 0,
+        changedFiles: files,
+        changedFileCount: files.length,
+        uncommitted: false,
+      },
+    }
+    expect(RunGroupSchema.safeParse({ ...group, runs: [crowded] }).success).toBe(false)
+  })
+
+  it('removes one run checkout on request, with force only when asked', () => {
+    const params = methods['runGroups.removeCheckout'].params
+    expect(params.parse({ groupId: 'g1', threadId: 't1' })).toEqual({
+      groupId: 'g1',
+      threadId: 't1',
+    })
+    expect(params.safeParse({ groupId: '', threadId: 't1' }).success).toBe(false)
+    expect(methods['runGroups.status'].result.parse({ enabled: false })).toEqual({
+      enabled: false,
+    })
+  })
+})
