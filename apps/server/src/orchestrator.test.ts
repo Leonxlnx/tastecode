@@ -8465,6 +8465,42 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
     }
   })
 
+  it("puts back only the chat's own files in the private checkout of a nested project", async () => {
+    const nested = path.join(repo, 'apps', 'web')
+    mkdirSync(nested, { recursive: true })
+    writeFileSync(path.join(nested, 'index.ts'), 'export {}\n')
+    writeFileSync(path.join(nested, 'other.ts'), 'export {}\n')
+    // Files checked out as written, whatever the machine's autocrlf.
+    execFileSync('git', ['config', 'core.autocrlf', 'false'], { cwd: repo, windowsHide: true })
+    execFileSync('git', ['add', '.'], { cwd: repo, windowsHide: true })
+    execFileSync('git', ['commit', '-m', 'nested'], { cwd: repo, windowsHide: true })
+    const { orchestrator, sessions, store } = harness(trees)
+    try {
+      const thread = await orchestrator.startThread('codex', nested, { isolate: true })
+      const workPath = store.thread(thread.id)!.worktreePath!
+      const read = (file: string) => readFileSync(path.join(workPath, file), 'utf8')
+      await orchestrator.sendTurn(thread.id, 'change index')
+      writeFileSync(path.join(workPath, 'index.ts'), 'export const a = 1\n')
+      sessions[0]!.emit(fileEdit(path.join(workPath, 'index.ts'), 's1-turn'))
+      sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+      writeFileSync(path.join(workPath, 'other.ts'), 'export const b = 2\n')
+
+      const point = orchestrator.checkpoints(thread.id)[0]!
+      expect(await orchestrator.changedSinceCheckpoint(thread.id, point.id)).toEqual([
+        'apps/web/index.ts',
+      ])
+      const { undo } = await orchestrator.restoreCheckpoint(thread.id, point.id)
+      expect(read('index.ts')).toBe('export {}\n')
+      expect(read('other.ts')).toBe('export const b = 2\n')
+
+      await orchestrator.undoRestore(thread.id, undo)
+      expect(read('index.ts')).toBe('export const a = 1\n')
+      expect(read('other.ts')).toBe('export const b = 2\n')
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
   it('keeps uncommitted work when a nested project folder was deleted from its checkout', async () => {
     const nested = path.join(repo, 'apps', 'web')
     mkdirSync(nested, { recursive: true })
@@ -9267,6 +9303,30 @@ describe('rolling a session back', () => {
     expect(read('made.txt')).toBe('the chat made this\n')
     expect(read('other.txt')).toBe('changed again\n')
     expect(read('user.txt')).toBe('the user made this\n')
+    await orchestrator.disposeAll()
+  })
+
+  it("counts the files the sub-agents it started wrote as the chat's own", async () => {
+    const { orchestrator, sessions, store } = harness()
+    const thread = await orchestrator.startThread('codex', repo)
+    await orchestrator.sendTurn(thread.id, 'delegate the change')
+    store.addThread({
+      id: 'sub-agent',
+      projectPath: repo,
+      provider: 'codex',
+      title: 'Sub-agent',
+      createdAt: Date.now(),
+      ephemeral: true,
+      ownerThreadId: thread.id,
+    })
+    writeFileSync(path.join(repo, 'file.txt'), 'sub-agent work\n')
+    store.append('sub-agent', fileEdit(path.join(repo, 'file.txt'), 'sub-turn'))
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+
+    const point = orchestrator.checkpoints(thread.id)[0]!
+    expect(await orchestrator.changedSinceCheckpoint(thread.id, point.id)).toEqual(['file.txt'])
+    await orchestrator.restoreCheckpoint(thread.id, point.id)
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('original\n')
     await orchestrator.disposeAll()
   })
 
