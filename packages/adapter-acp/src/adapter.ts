@@ -27,7 +27,7 @@ import { createHttpMcpBridgeLaunch } from '@harness/proc/mcp-stdio-bridge'
 import { discoverAgentModels, findAgentSpec, type AcpAgentSpec } from './agents.js'
 import { optionFor, type PermissionOption } from './approvals.js'
 import { ACP_CAPABILITIES } from './capabilities.js'
-import { mapAcpCommands, startsWithAcpCommand } from './commands.js'
+import { mapAcpCommands, skillMentionAsCommand, startsWithAcpCommand } from './commands.js'
 import { Streamer } from './events.js'
 import type { AcpMcpServer } from './mcp.js'
 import {
@@ -436,14 +436,16 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     const rpc = this.#rpc
     if (!rpc || !this.#sessionId) throw new Error('session not started')
 
+    // A skill picked as `$name` runs as the agent's own `/name` command.
+    const message = skillMentionAsCommand(text, this.#commands)
     // An agent runs a slash command only when the prompt starts with it, so a
     // command goes alone and the instructions wait for the next prompt.
     const withInstructions = Boolean(
-      this.#instructionsPending && this.#instructions && !startsWithAcpCommand(text),
+      this.#instructionsPending && this.#instructions && !startsWithAcpCommand(message),
     )
     const prompt = withInstructions
-      ? `<system-instructions>\n${this.#instructions}\n</system-instructions>\n\n${text}`
-      : text
+      ? `<system-instructions>\n${this.#instructions}\n</system-instructions>\n\n${message}`
+      : message
     // Read and validate attachments before opening the turn. A preparation
     // error must reject sendTurn without leaving a started turn orphaned.
     const sessionId = this.#sessionId
