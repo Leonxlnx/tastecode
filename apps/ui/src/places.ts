@@ -37,7 +37,6 @@ export type Project = {
 
 const OPENED_KEY = 'yolren.projects'
 
-/** The folders you've opened, newest first (per origin, like the other saved lists). */
 export function loadOpened(): Project[] {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(OPENED_KEY) ?? '[]')
@@ -47,28 +46,18 @@ export function loadOpened(): Project[] {
           !!one && typeof one.id === 'string' && typeof one.name === 'string',
       )
     }
-  } catch {
-    // Unreadable: none.
-  }
+  } catch {}
   return []
 }
 
 export function saveOpened(projects: Project[]) {
   try {
     localStorage.setItem(OPENED_KEY, JSON.stringify(projects))
-  } catch {
-    // Not saved: they're only remembered for convenience.
-  }
+  } catch {}
 }
 
-/** A folder's name from its path: its last part. */
 export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
 
-/**
- * No folder: a chat with no project, first in the project menu. The host gives such a
- * chat a folder of its own to work in; its `cwd` is empty, as this id is, so the chat
- * list files it under this.
- */
 export const NO_FOLDER: Project = {
   id: '',
   name: 'No folder',
@@ -77,7 +66,6 @@ export const NO_FOLDER: Project = {
   branches: [],
 }
 
-/** A plain browser's example projects (the app never shows them). */
 export const EXAMPLE_PROJECTS: Project[] = [
   {
     id: 'yolren',
@@ -121,12 +109,10 @@ export const WORKSPACES: {
   { id: 'worktree', label: 'Worktree', detail: 'Isolated, on its own branch', icon: WorktreeIcon },
 ]
 
-/** A branch name as you typed it, made one: spaces become dashes. */
 export const branchName = (text: string) => text.trim().replace(/\s+/g, '-')
 
 export type PermissionId = 'ask' | 'auto' | 'review' | 'full'
 
-/** What the agent may do without asking, from the most careful to none at all. */
 export const PERMISSIONS: {
   id: PermissionId
   label: string
@@ -136,20 +122,20 @@ export const PERMISSIONS: {
   {
     id: 'ask',
     label: 'Ask first',
-    detail: 'Asks before edits and runs',
+    detail: 'Asks before edits and most commands',
     icon: ShieldAskIcon,
   },
   {
     id: 'auto',
     label: 'Auto-approve',
-    detail: 'Edits without asking, asks before runs',
+    detail: 'Edits project files without asking, asks before runs',
     icon: ShieldCheckIcon,
   },
   {
     id: 'review',
     label: 'Auto-review',
-    detail: 'A reviewer checks risky steps',
+    detail: 'Runs what it judges lower-risk, a reviewer checks the rest',
     icon: ShieldReviewIcon,
   },
-  { id: 'full', label: 'Full access', detail: 'No sandbox, never asks', icon: KeyIcon },
+  { id: 'full', label: 'Full access', detail: 'Runs anything, never asks', icon: KeyIcon },
 ]

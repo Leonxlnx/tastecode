@@ -263,7 +263,7 @@ Each entry names the step of the base work that made the edit:
   for a turn whose changed steps are the same, remembered in `WeakMap`s keyed by item. What it
   returns is otherwise unchanged. Why: every streamed batch (24 ms) rebuilt every row and map, so
   each step block and files card of a long chat was worked out again for each piece of text.
-- `pages/SwapText.tsx` (base): `text = ''` as the default. Why: a missing word (a level the
+- `pages/SwapText.tsx` (base): `text = ''` as the default (since his #2775, `textIn ?? ''`). Why: a missing word (a level the
   picker doesn't list) threw "text is not iterable" and blanked the page.
 - `panel/CodeEditor.tsx` (base): `EDIT_SETUP` (Claude Code's `sonnet`) is gone; the Files
   editor's agent comes from `editSetup()` (`chat/editSetup.ts`, ours), kept in a ref for the
@@ -346,6 +346,45 @@ Files already counted above.
   a chat on as another account of the same agent; the window has to name that account.
 - `chat/store.ts`: `sendMessage` takes a trailing `account` and sends it for a new chat only
   (two lines, as `from`). Why: the same.
+
+### `apps/ui/src`: re-applied when the designer's PRs #2773 to #2800 came in (2026-12-10)
+
+His PRs carry his later changes one by one onto `dev`. Where they met an edit of ours, his side
+was taken for how a thing looks and ours kept for what it does; these are the edits of ours
+that had to be put back onto his new code. #2773 only removed comments and line wrapping, so
+the comments in his files are mostly gone; the code was checked to be the same.
+
+- `pages/NavIcons.tsx`, `workspace.ts` (#2774): `export` stays on `FOLDER` and on the type
+  `Workspace`, which his source no longer exports. Why: `features/sidebar/icons.tsx` and
+  `workspace.test.ts` import them.
+- `chat/items.tsx` (#2775, #2792): a sent message's picture is still `PictureChip`
+  (`chat/Lightbox.tsx`, ours), numbered by his `imageNumber` instead of the counter he removed,
+  and without his `data-peek`. Why: the chip opens our viewer (zoom, Download, the full picture
+  from the server); with `data-peek` one click would also open his. His peek works on the chat
+  box's chips and in the queued-messages card.
+- `engine/chat/service.ts` (#2792): his 400,000-character thumbnail cap (`THUMB_MAX`) inside
+  our filter that leaves Creatify's marker out of a message.
+- `chat/Markdown.tsx` (#2778): our `closed` flag and `CodeBlock` stay; a `visual` fence that is
+  still streaming (`!closed`) or parses goes to his `Visual`.
+- `chat/ChatView.tsx` (#2788, #2800): queued messages leave the thread for his card over the
+  chat box; our queue (`useQueue`, `chat/Queued.tsx`: Edit, Move, Remove) stays wired but has no
+  queued rows to draw. The `Turn` drawn by our `ChatRow` gets his `agent` and `account` props.
+- `Settings.tsx` (#2779, #2794, #2788): `Segments` and `Field` stay, exported, after his new
+  `Note`; `ArchiveSetting` stays first after the notifications in General, then his Chat and
+  While an agent works sections. Why: `settings/McpServers.tsx`, `SkillList.tsx`,
+  `ApiConnection.tsx` and `pr/Review.tsx` use the two helpers.
+- `styles/desktop.css` (#2779): the rules of those helpers (`.yl-seg*`, `.yl-set__form*`,
+  `.yl-set__submit`, `.yl-np__label`, `.yl-np__input[data-mono]`) stay, at the file's end.
+- `Composer.tsx` (#2799): his account menu closes through our `closeTray(chip, returnFocus)`.
+- `engine/chat/service.ts` (#2799 with #2756): a new chat starts on the account named on
+  `chat.send` (`ChatSendExtras.account`, ours) or else on the one picked on his chip
+  (`ChatSetup.account`); with neither, the account the server picked is recorded, as #2756 does.
+- `chat/commands.ts` (#2795): his `/status` and `/goal` after our `/feedback`, whose text reads
+  `PRODUCT_NAME`.
+
+Not merged, because each needs a choice between his version and ours: #2786 (his project menu
+against ours in `features/sidebar/ProjectMenu.tsx`) and #2793 (his agent browser against
+#2725's), with #2796 and #2798, which contain #2793.
 
 ### Removed here (13)
 

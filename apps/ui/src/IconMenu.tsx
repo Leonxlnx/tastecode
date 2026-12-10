@@ -1,14 +1,3 @@
-/**
- * The icon and colour a project wears, as a menu hung from what opened it: New project's
- * icon tile, and a project's row in the chat list (right-click). The menus' sheet: a search
- * over the icons' names at the top (where focus starts), the colours as a row of dots, the
- * icons ten across in their themed rows, and on the tray the name of the one you're on and
- * the key that picks it. The icon in use sits on a soft tint of its colour, drawn in it (it
- * was white on a solid ink tile, which the user found heavy beside the grey icons), the
- * colour in use wears a ring. Arrows move over the colours and the grid, Enter picks (a
- * colour keeps the menu open: an icon is picked next), Escape clears the search then
- * closes, Tab or a press elsewhere closes. Styles: desktop.css (`.yl-np__icons`).
- */
 import {
   useEffect,
   useLayoutEffect,
@@ -24,13 +13,10 @@ import { ProjectIcon } from './pages/NavIcons'
 import { PROJECT_ICONS } from './pages/project-icons'
 import { colorValue, PROJECT_COLORS } from './projectLook'
 
-/** As every menu: it fades out in 100ms, then it's taken away. */
 const EXIT_MS = 100
 
-/** Ten across: the icons come in themed rows of ten (project-icons.ts), the colours one. */
 const COLUMNS = 10
 
-/** What the keys or the pointer are on: an icon by its id, or a colour (`c:` and its id). */
 const COLOR = 'c:'
 
 export function IconMenu({
@@ -44,9 +30,7 @@ export function IconMenu({
 }: {
   open: boolean
   anchor: RefObject<HTMLElement | null>
-  /** The icon in use (`folder` for none). */
   icon: string
-  /** The colour in use (empty for none). */
   color: string
   onIcon: (id: string) => void
   onColor: (id: string) => void
@@ -60,7 +44,6 @@ export function IconMenu({
   const sheet = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
 
-  // Mounted while open; on close it fades out, then goes. Each opening starts afresh.
   useEffect(() => {
     if (open) {
       setShown(true)
@@ -78,7 +61,6 @@ export function IconMenu({
     return () => clearTimeout(fade)
   }, [open])
 
-  // Hung under what opened it, its first icon under that one's, else over it.
   useLayoutEffect(() => {
     if (!shown || place || !sheet.current) return
     const at = anchor.current?.getBoundingClientRect()
@@ -97,7 +79,6 @@ export function IconMenu({
     if (shown && !closing && place) input.current?.focus({ preventScroll: true })
   }, [shown, closing, place])
 
-  // A press elsewhere, or the window moving on, closes it.
   useEffect(() => {
     if (!open) return
     const away = (e: PointerEvent) => {
@@ -127,7 +108,6 @@ export function IconMenu({
           .some((word) => word.startsWith(q)),
       )
     : PROJECT_ICONS
-  // Colours first, then the icons: one list for the keys, ten to a row.
   const all = [...PROJECT_COLORS.map((one) => COLOR + one.id), ...icons.map((one) => one.id)]
   const at = lit === null ? -1 : all.indexOf(lit)
   const litColor = lit?.startsWith(COLOR)

@@ -502,6 +502,23 @@ describe('chat.send', () => {
     ])
   })
 
+  it('starts a new chat on the account picked for it', async () => {
+    const { service, asked } = engine({
+      'thread.start': () => ({ threadId: 'th-new' }),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'x' }],
+      setup: { ...setup, account: 'work' },
+      cwd: 'E:/work/app',
+    })
+    await wait()
+    expect(asked('thread.start')[0]).toMatchObject({ provider: 'codex', accountId: 'work' })
+  })
+
   it('registers a folder the server does not know', async () => {
     const { service, asked } = engine({
       'projects.add': () => ({ path: 'E:/work/other', name: 'other', pinned: false, createdAt: 9 }),
@@ -536,6 +553,67 @@ describe('chat.send', () => {
     expect(asked('thread.sendTurn')).toHaveLength(1)
     const items = of('chat.events').flatMap((message) => message.events)
     expect(items.at(-1)).toMatchObject({ item: { kind: 'user', queued: true } })
+  })
+
+  const queues = (running: boolean) =>
+    engine({
+      'thread.history': () => ({
+        events: running ? [{ seq: 1, event: started() }] : [],
+        running,
+        page: { olderCursor: null, snapshotSeq: running ? 1 : 0 },
+      }),
+      'thread.sendTurn': (params: { clientSubmissionId: string }) => ({
+        queued: true,
+        queuedTurn: { id: params.clientSubmissionId, text: 'next', attachments: [], createdAt: 5 },
+      }),
+      'thread.interrupt': () => ({}),
+      'thread.steerQueuedTurn': () => ({}),
+    })
+
+  it('sends a waiting message now: stops the turn, then sends that one first', async () => {
+    const { service, asked, transport } = queues(true)
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'next' }], setup })
+    await wait()
+    const [turn] = asked('thread.sendTurn') as { clientSubmissionId: string }[]
+    service.handle({ type: 'chat.queued', chat: 'th-1', item: turn!.clientSubmissionId })
+    await wait()
+    const order = transport.requests
+      .map((one) => one.method)
+      .filter((method) => method === 'thread.interrupt' || method === 'thread.steerQueuedTurn')
+    expect(order).toEqual(['thread.interrupt', 'thread.steerQueuedTurn'])
+    expect(asked('thread.steerQueuedTurn')).toEqual([
+      { threadId: 'th-1', queuedTurnId: turn!.clientSubmissionId },
+    ])
+  })
+
+  it('sends a message a Stop held without stopping anything', async () => {
+    const { service, asked } = queues(false)
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'next' }], setup })
+    await wait()
+    const [turn] = asked('thread.sendTurn') as { clientSubmissionId: string }[]
+    service.handle({ type: 'chat.queued', chat: 'th-1', item: turn!.clientSubmissionId })
+    await wait()
+    expect(asked('thread.interrupt')).toEqual([])
+    expect(asked('thread.steerQueuedTurn')).toEqual([
+      { threadId: 'th-1', queuedTurnId: turn!.clientSubmissionId },
+    ])
+  })
+
+  it('sends nothing for a message that is no longer waiting', async () => {
+    const { service, asked } = queues(true)
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.queued', chat: 'th-1', item: 'gone' })
+    await wait()
+    expect(asked('thread.interrupt')).toEqual([])
+    expect(asked('thread.steerQueuedTurn')).toEqual([])
   })
 
   it('takes a refused message out again, says why, and hands it back to its box', async () => {
@@ -1073,6 +1151,38 @@ describe('what else the window asks', () => {
     expect(asked('thread.setSettings')).toEqual([
       { threadId: 'th-1', model: 'gpt-a', effort: 'high', serviceTier: 'fast' },
     ])
+  })
+
+  it('moves a chat at rest to another account of its agent', async () => {
+    const { service, asked } = engine({ 'thread.changeProvider': () => ({}) })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: { account: 'default' } })
+    await wait()
+    expect(asked('thread.changeProvider')).toEqual([])
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: { account: 'work' } })
+    await wait()
+    expect(asked('thread.changeProvider')).toEqual([
+      expect.objectContaining({ threadId: 'th-1', provider: 'codex', accountId: 'work' }),
+    ])
+  })
+
+  it('keeps a working chat on its account', async () => {
+    const { service, asked } = engine({
+      'thread.history': () => ({
+        events: [{ seq: 1, event: started() }],
+        running: true,
+        page: { olderCursor: null, snapshotSeq: 1 },
+      }),
+      'thread.changeProvider': () => ({}),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: { account: 'work' } })
+    await wait()
+    expect(asked('thread.changeProvider')).toEqual([])
   })
 
   it('renames, and deletes a chat only when no work would be lost', async () => {

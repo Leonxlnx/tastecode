@@ -1,24 +1,6 @@
-/**
- * The live simulator screen takes the pointer and the keys (the host's sim-input sends them
- * on): a press is a finger down, dragging moves it, letting go lifts it, so taps, swipes
- * and long presses are whatever you do with the pointer. A press right on the screen's edge
- * starts a system gesture from it, as a finger from the bezel does (up from the bottom goes
- * home, down from the top opens the notifications). Scrolling (wheel or trackpad) is a
- * finger put down under the pointer and dragged by what you scroll, lifted when you stop.
- * Clicked, the screen has the keys: what you type is sent as text (so it's the characters
- * your keyboard makes, whatever its layout), Enter, Backspace, the arrows and the like as
- * keys, ⌘V pastes the Mac's clipboard, ⌘A C X Z go to the device, and ⇧⌘H is Home. Yolren's
- * own shortcuts (and Tab) aren't taken.
- *
- * A dot shows where the finger is while it's down, at once: the screen itself comes a few
- * frames a second. It's moved from script, not state (it follows every pointer move). While
- * the pointer is over the screen the host is told input is coming, so its connection to the
- * device is ready before the press.
- */
 import { useEffect, useRef } from 'react'
 import { simulatorInput } from '../host'
 
-/** Keys sent as keys (USB HID keyboard usages), by `KeyboardEvent.key`. */
 const NAMED: Record<string, number> = {
   Enter: 0x28,
   Escape: 0x29,
@@ -37,20 +19,13 @@ const SHIFT = 1
 const CONTROL = 2
 const OPTION = 4
 const COMMAND = 8
-/** ⌘ with these goes to the device (select all, copy, cut, undo). */
 const DEVICE_COMMANDS = 'acxz'
 
-/** A scrolling finger lifts this long after the last wheel event. */
 const WHEEL_REST_MS = 140
-/** It turns back before the screen's edge, and travels at least this far (of the screen's
-    height) before it lifts, so a small scroll is never taken for a tap. */
 const WHEEL_EDGE = 0.02
 const WHEEL_LEAST = 0.03
 
-/** A press this close to the screen's edge (CSS pixels) starts a system gesture from it. */
 const EDGE_PX = 6
-/** The host is told input is coming at most this often while the pointer is over the screen
-    (it connects to the device again then if it's been idle, so the press isn't kept waiting). */
 const WARM_MS = 1000
 
 const clamp = (n: number) => Math.min(1, Math.max(0, n))
@@ -65,7 +40,6 @@ type Finger = {
   edge?: Edge
 }
 
-/** The edge a press is on, if it's within EDGE_PX of one (the nearest, at a corner). */
 function edgeOf(e: React.PointerEvent<HTMLDivElement>): Edge | undefined {
   const box = e.currentTarget.getBoundingClientRect()
   const gaps: [Edge, number][] = [
@@ -83,7 +57,6 @@ export function SimTouch({ udid, onHome }: { udid: string; onHome: () => void })
   const dot = useRef<HTMLSpanElement>(null)
   const finger = useRef<Finger | null>(null)
   const rest = useRef(0)
-  /** When the host last heard from this screen. */
   const told = useRef(0)
 
   const touch = (phase: 'down' | 'move' | 'up', at: { x: number; y: number; edge?: Edge }) => {
@@ -122,10 +95,8 @@ export function SimTouch({ udid, onHome }: { udid: string; onHome: () => void })
     place(null)
   }
 
-  // The device (or the tool) goes: its finger is lifted.
   useEffect(() => lift, [udid])
 
-  // Scrolling. Its listener isn't passive, so the page doesn't scroll under the device.
   useEffect(() => {
     const el = layer.current
     if (!el) return
@@ -145,7 +116,6 @@ export function SimTouch({ udid, onHome }: { udid: string; onHome: () => void })
       }
       now.x += dx
       now.y += dy
-      // At the screen's edge it lifts; the next scroll puts it down again under the pointer.
       const out = [now.x, now.y].some((n) => n < WHEEL_EDGE || n > 1 - WHEEL_EDGE)
       now.x = clamp(now.x)
       now.y = clamp(now.y)
@@ -155,7 +125,6 @@ export function SimTouch({ udid, onHome }: { udid: string; onHome: () => void })
       rest.current = window.setTimeout(() => {
         const at = finger.current
         if (!at || at.by !== 'wheel') return
-        // Too short to be a scroll: it goes a little further the way it was going.
         const far = Math.hypot(at.x - at.fromX, at.y - at.fromY)
         if (far < WHEEL_LEAST) {
           const scale = far > 0.0001 ? WHEEL_LEAST / far : 0
@@ -188,7 +157,6 @@ export function SimTouch({ udid, onHome }: { udid: string; onHome: () => void })
       onPointerDown={(e) => {
         if (e.button !== 0) return
         e.preventDefault()
-        // A scrolling finger gives way to a pressed one.
         lift()
         e.currentTarget.setPointerCapture(e.pointerId)
         e.currentTarget.focus({ preventScroll: true })
@@ -198,7 +166,6 @@ export function SimTouch({ udid, onHome }: { udid: string; onHome: () => void })
         touch('down', finger.current)
         place(at)
       }}
-      // Each move is sent as it comes: the browser already gives at most one a frame.
       onPointerEnter={warm}
       onFocus={warm}
       onPointerMove={(e) => {
@@ -236,7 +203,6 @@ export function SimTouch({ udid, onHome }: { udid: string; onHome: () => void })
               () => {},
             )
           } else if (key.length === 1 && DEVICE_COMMANDS.includes(key)) {
-            // Its key on a US keyboard, with ⌘ (and ⇧, for redo).
             const usage = 0x04 + key.charCodeAt(0) - 97
             send({ kind: 'key', usage, mods: COMMAND | (e.shiftKey ? SHIFT : 0) })
           }
@@ -248,7 +214,6 @@ export function SimTouch({ udid, onHome }: { udid: string; onHome: () => void })
             (e.shiftKey ? SHIFT : 0) | (e.ctrlKey ? CONTROL : 0) | (e.altKey ? OPTION : 0)
           return send({ kind: 'key', usage: named, mods })
         }
-        // A character, as the keyboard made it (⌥ and ⇧ are already in it).
         if (!e.ctrlKey && [...e.key].length === 1) send({ kind: 'text', text: e.key })
       }}
     >

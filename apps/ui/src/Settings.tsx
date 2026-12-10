@@ -1,33 +1,3 @@
-/**
- * Settings, on the dashboard card in a tab of its own (⌘, or the profile menu's gear;
- * Escape or Done goes back). Its sections down the left, picked at once (no switching
- * animation): General, Agents, Connections, Skills and Keyboard shortcuts (⌘/ opens it
- * there).
- *
- * - General: which chats send a system notification when they stop while you're
- *   elsewhere (every one, only those that need you, none), with a test.
- * - Agents: Claude Code and Codex, each a sheet built like the menus (a white card on a
- *   grey tray). The card lists the agent's accounts: the one in use marked with a dot, its
- *   plan, and how close its tightest limit is. A row opens downwards to every limit (a
- *   bar, when it starts over) and, for an account you added, Sign out and Remove. The
- *   tray adds another account, which opens the agent's own sign-in in your browser.
- *   (Work stays on the account in use when it runs out: switching accounts at a limit,
- *   once two switches here, breaks the agents' rules and was removed at the user's ask.)
- * - Connections: Claude Code's MCP servers for the project you're on (its own answer,
- *   each with its state and tools), added and removed through Claude Code's own `mcp`
- *   command, yours everywhere, the project's shared `.mcp.json`, or just you here.
- * - GitHub: the GitHub CLI, which the pull requests page reads through: installed or not,
- *   its accounts on github.com (the one in use, Use for another: `gh auth switch`),
- *   signing in on GitHub's own page (`GitHubSignIn`: the one-time code, copied and the page
- *   opened), and what the pull requests page shows (drafts, only repositories opened here).
- *   Signing out stays gh's own, in a terminal: the sign-in is shared with it.
- * - Skills: Claude Code's skills and commands, the project's and yours; a new one is a
- *   folder with a SKILL.md to fill in; one can be shown in Finder or put in the Trash.
- * - Keyboard shortcuts: every key the app answers, by where it works.
- *
- * Yolren never sees a password or a token: signing in happens on the agent's own page, and
- * the agent's tool keeps the sign-in. The state comes from agents.ts. Styles: desktop.css.
- */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type {
   Agent,
@@ -53,7 +23,17 @@ import {
   useNow,
   when,
 } from './agents'
-import { notifyLevel, setNotifyLevel, testNotification, type NotifyLevel } from './chat/store'
+import {
+  notifyLevel,
+  setBullets,
+  setNotifyLevel,
+  setWhileWorking,
+  testNotification,
+  useBullets,
+  whileWorking,
+  type NotifyLevel,
+  type WhileWorking,
+} from './chat/store'
 import { Avatar } from './Avatar'
 import {
   addServer,
@@ -75,19 +55,25 @@ import {
   AgentsIcon,
   FailedIcon,
   GitHubIcon,
+  GlobeIcon,
   InfoIcon,
   KeyboardIcon,
+  KeyIcon,
+  LaptopIcon,
   PlugIcon,
   PlusIcon,
   RefreshIcon,
   RunningIcon,
   SettingsIcon,
   SlashIcon,
+  TerminalIcon,
   ToolIcon,
 } from './icons'
 import { projectOf, useWorkspace } from './workspace'
 import { panelTools } from './RightPanel'
-import { ChevronIcon } from './pages/NavIcons'
+import { ChoiceMenu, type Choice } from './ChoiceMenu'
+import { ChevronIcon, FolderIcon } from './pages/NavIcons'
+import { SwapText } from './pages/SwapText'
 import { joinPath, shortPath } from './paths'
 import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
@@ -105,10 +91,8 @@ import { About } from './settings/About'
 
 const MAC = navigator.userAgent.includes('Mac')
 
-/** At or above this share of a limit, it shows in the warning colour (as in the menu). */
 const HIGH = 80
 
-/** What an account's row says at its end. */
 function standingText(account: AgentAccount, now: number): { text: string; high?: boolean } {
   if (account.signingIn)
     return { text: account.signingIn === 'browser' ? 'Waiting for your browser' : 'Starting' }
@@ -342,7 +326,6 @@ const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'about', label: 'About', icon: <InfoIcon /> },
 ]
 
-/** A heading over a group, with tools at its end. */
 export function Heading({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="yl-set__heading">
@@ -351,8 +334,6 @@ export function Heading({ title, children }: { title: string; children?: ReactNo
     </div>
   )
 }
-
-/* ---------- General ---------- */
 
 const NOTIFY: { id: NotifyLevel; label: string; detail: string }[] = [
   { id: 'all', label: 'Every chat', detail: 'When one finishes, needs you or stops on an error' },
@@ -364,9 +345,20 @@ const NOTIFY: { id: NotifyLevel; label: string; detail: string }[] = [
   { id: 'off', label: 'Off', detail: 'No notifications' },
 ]
 
+const WHILE: { id: WhileWorking; label: string; detail: string }[] = [
+  {
+    id: 'queue',
+    label: 'Send after it finishes',
+    detail: 'It waits over the chat box until the turn ends',
+  },
+  { id: 'now', label: 'Send now', detail: 'Stops the agent and sends it straight away' },
+]
+
 function General() {
   const [level, setLevel] = useState(notifyLevel)
   const [tested, setTested] = useState<'sent' | 'blocked' | null>(null)
+  const bullets = useBullets()
+  const [busy, setBusy] = useState(whileWorking)
   return (
     <>
       <Heading title="Notifications" />
@@ -419,11 +411,50 @@ function General() {
         </p>
       )}
       <ArchiveSetting />
+
+      <Heading title="Chat" />
+      <div className="yl-set__sheet">
+        <div className="yl-set__card">
+          <Toggle
+            label="Bullet lists as you type"
+            detail="A - at a line’s start turns into a bullet, and ⇧↵ starts the next one."
+            on={bullets}
+            onChange={setBullets}
+          />
+        </div>
+      </div>
+
+      <Heading title="While an agent works" />
+      <p className="yl-set__hint">
+        What a message you send does when the agent is still working. Either way, a queued message
+        has Send now over the chat box.
+      </p>
+      <div className="yl-set__sheet">
+        <div className="yl-set__card" role="radiogroup" aria-label="While an agent works">
+          {WHILE.map((one) => (
+            <button
+              key={one.id}
+              className="yl-set__toggle"
+              role="radio"
+              aria-checked={busy === one.id}
+              onClick={() => {
+                setBusy(one.id)
+                setWhileWorking(one.id)
+              }}
+            >
+              <span className="yl-set__words">
+                <span className="yl-set__label">{one.label}</span>
+                <span className="yl-set__about">{one.detail}</span>
+              </span>
+              <span className="yl-radio" data-on={busy === one.id || undefined} aria-hidden />
+            </button>
+          ))}
+        </div>
+      </div>
     </>
   )
 }
 
-/** A bell, solid, for Send a test. */
 function SendTestIcon() {
   return (
     <svg className="nd-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden>
@@ -431,8 +462,6 @@ function SendTestIcon() {
     </svg>
   )
 }
-
-/* ---------- Agents ---------- */
 
 function Agents() {
   const { known, agents } = useAgents()
@@ -461,8 +490,139 @@ function Agents() {
   )
 }
 
-/* ---------- Pieces shared by Connections and Skills ---------- */
+function MenuChip<T extends string>({
+  label,
+  value,
+  choices,
+  width,
+  disabled,
+  onPick,
+}: {
+  label: string
+  value: T
+  choices: (Choice & { id: T })[]
+  width: number
+  disabled?: boolean
+  onPick: (id: T) => void
+}) {
+  const chip = useRef<HTMLButtonElement>(null)
+  const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
+  const [changed, setChanged] = useState(false)
+  const on = choices.find((one) => one.id === value) ?? choices[0]!
+  return (
+    <>
+      <button
+        ref={chip}
+        type="button"
+        className="yl-chat__chip yl-set__chip"
+        aria-label={`${label}: ${on.label}`}
+        aria-haspopup="dialog"
+        aria-expanded={!!menu}
+        disabled={disabled}
+        onClick={(e) => setMenu((open) => (open ? null : { fromKeys: e.detail === 0 }))}
+      >
+        <span key={on.id} className="yl-chat__chip-icon" data-fresh={changed || undefined}>
+          {on.icon}
+        </span>
+        <SwapText text={on.label} />
+        <ChevronIcon size={12} className="yl-np__kind-chevron" />
+      </button>
+      <ChoiceMenu
+        open={!!menu}
+        fromKeys={menu?.fromKeys ?? false}
+        anchor={chip}
+        label={label}
+        width={width}
+        twoLine
+        choices={choices}
+        value={value}
+        onPick={(id) => {
+          if (id !== value) setChanged(true)
+          onPick(id as T)
+        }}
+        onClose={(returnFocus) => {
+          setMenu(null)
+          if (returnFocus) chip.current?.focus({ preventScroll: true })
+        }}
+      />
+    </>
+  )
+}
 
+function NewCard({
+  icon,
+  name,
+  namePlaceholder,
+  detail,
+  detailPlaceholder,
+  mono,
+  focus,
+  onName,
+  onDetail,
+}: {
+  icon: ReactNode
+  name: string
+  namePlaceholder: string
+  detail: string
+  detailPlaceholder: string
+  mono?: boolean
+  focus: boolean
+  onName: (value: string) => void
+  onDetail: (value: string) => void
+}) {
+  const field = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (!focus) return
+    const timer = setTimeout(() => field.current?.focus({ preventScroll: true }), 60)
+    return () => clearTimeout(timer)
+  }, [focus])
+  return (
+    <div className="yl-set__new">
+      <span className="yl-np__glyph yl-set__glyph" aria-hidden>
+        {icon}
+      </span>
+      <div className="yl-set__new-words">
+        <input
+          ref={field}
+          className="yl-np__title yl-set__new-name"
+          value={name}
+          placeholder={namePlaceholder}
+          aria-label="Name"
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(e) => onName(e.target.value)}
+        />
+        <input
+          className="yl-set__new-detail"
+          data-mono={mono || undefined}
+          value={detail}
+          placeholder={detailPlaceholder}
+          aria-label={detailPlaceholder}
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(e) => onDetail(e.target.value)}
+        />
+      </div>
+    </div>
+  )
+}
+
+function Note({ text }: { text: string }) {
+  const [shown, setShown] = useState(text)
+  if (text && text !== shown) setShown(text)
+  return (
+    <div className="yl-acc" data-open={text ? '' : undefined}>
+      <div className="yl-acc__inner">
+        <p className="yl-np__error yl-set__new-note" role="alert">
+          {shown}
+        </p>
+      </div>
+    </div>
+  )
+}
+
+// TasteCode's: dev's own Settings modules (settings/McpServers.tsx, SkillList.tsx,
+// ApiConnection.tsx, pr/Review.tsx) still use these two of his earlier helpers.
 /** A segmented choice: a grey well, the one picked on a white pill that glides there. */
 export function Segments<T extends string>({
   value,
@@ -549,15 +709,12 @@ export function Field({
   )
 }
 
-/** The folder Connections and Skills are for: the project you're on, if it's a real one. */
 function useFolder() {
   const workspace = useWorkspace()
   const project = projectOf(workspace)
   const real = project.opened ? project : null
   return { cwd: real?.id ?? '', name: real?.name ?? null }
 }
-
-/* ---------- Connections ---------- */
 
 const SCOPE_NAME: Record<McpServer['scope'], string> = {
   user: 'Yours',
@@ -722,6 +879,8 @@ function Connections() {
   }, [cwd, run])
 
   const nameOk = /^[\w.-]{1,64}$/.test(form.name)
+  const nameNote =
+    form.name && !nameOk ? 'A name is letters, numbers, dots, dashes and underscores.' : ''
   const targetOk =
     form.transport === 'http' ? /^https?:\/\/\S+$/.test(form.target.trim()) : !!form.target.trim()
   const add = async () => {
@@ -790,67 +949,104 @@ function Connections() {
         <div className="yl-acc" data-open={adding || undefined} inert={!adding}>
           <div className="yl-acc__inner">
             <form
-              className="yl-set__form"
+              className="yl-set__new-form"
               onSubmit={(e) => {
                 e.preventDefault()
                 void add()
               }}
             >
-              <div className="yl-set__form-row">
-                <Field
-                  label="Name"
-                  value={form.name}
-                  placeholder="github"
-                  focus={adding}
-                  onChange={(value) => setForm({ ...form, name: value })}
-                />
-                <Segments
-                  label="Kind"
-                  value={form.transport}
-                  options={[
-                    { id: 'http', label: 'URL' },
-                    { id: 'stdio', label: 'Command' },
-                  ]}
-                  onChange={(transport) => setForm({ ...form, transport })}
-                />
-              </div>
-              <Field
-                label={form.transport === 'http' ? 'URL' : 'Command'}
-                value={form.target}
-                mono
-                placeholder={
+              <NewCard
+                icon={
+                  <span key={form.transport} className="yl-np__glyph-in" data-fresh="">
+                    {form.transport === 'http' ? <GlobeIcon /> : <TerminalIcon />}
+                  </span>
+                }
+                name={form.name}
+                namePlaceholder="Name, like github"
+                detail={form.target}
+                detailPlaceholder={
                   form.transport === 'http'
                     ? 'https://mcp.example.com/mcp'
                     : 'npx -y @modelcontextprotocol/server-filesystem ~/Documents'
                 }
-                onChange={(value) => setForm({ ...form, target: value })}
+                mono
+                focus={adding}
+                onName={(value) => {
+                  setForm({ ...form, name: value })
+                  setFormError('')
+                }}
+                onDetail={(value) => {
+                  setForm({ ...form, target: value })
+                  setFormError('')
+                }}
               />
-              <div className="yl-set__form-row yl-set__form-row--foot">
-                <Segments
-                  label="Where"
-                  value={form.scope}
-                  options={[
-                    { id: 'user', label: 'Every project' },
-                    ...(cwd
-                      ? [
-                          { id: 'project' as const, label: 'Shared here' },
-                          { id: 'local' as const, label: 'Just me here' },
-                        ]
-                      : []),
-                  ]}
-                  onChange={(scope) => setForm({ ...form, scope })}
-                />
+              <Note text={formError || nameNote} />
+              <div className="yl-np__foot yl-set__new-foot">
+                <div className="yl-set__chips">
+                  <MenuChip
+                    label="Kind"
+                    value={form.transport}
+                    width={256}
+                    disabled={busy}
+                    choices={[
+                      {
+                        id: 'http',
+                        label: 'URL',
+                        detail: 'A server reached over the web',
+                        icon: <GlobeIcon />,
+                      },
+                      {
+                        id: 'stdio',
+                        label: 'Command',
+                        detail: 'A program Claude Code starts',
+                        icon: <TerminalIcon />,
+                      },
+                    ]}
+                    onPick={(transport) => setForm({ ...form, transport })}
+                  />
+                  <MenuChip
+                    label="Where"
+                    value={form.scope}
+                    width={280}
+                    disabled={busy}
+                    choices={[
+                      {
+                        id: 'user',
+                        label: 'Every project',
+                        detail: 'Yours, wherever you work',
+                        icon: <LaptopIcon />,
+                      },
+                      ...(cwd
+                        ? [
+                            {
+                              id: 'project' as const,
+                              label: 'Shared here',
+                              detail: `In ${name}’s .mcp.json, for everyone`,
+                              icon: <FolderIcon />,
+                            },
+                            {
+                              id: 'local' as const,
+                              label: 'Just me here',
+                              detail: `Only you, only in ${name}`,
+                              icon: <KeyIcon />,
+                            },
+                          ]
+                        : []),
+                    ]}
+                    onPick={(scope) => setForm({ ...form, scope })}
+                  />
+                </div>
                 <button
-                  className="yl-set__btn yl-set__submit"
-                  data-ink=""
                   type="submit"
-                  disabled={!nameOk || !targetOk || busy}
+                  className="yl-np__go"
+                  data-ready={(nameOk && targetOk) || busy || undefined}
+                  aria-disabled={!nameOk || !targetOk}
+                  aria-busy={busy || undefined}
                 >
                   {busy && <RunningIcon kind="chase" />}
-                  Add
+                  <SwapText text={busy ? 'Adding…' : 'Add'} />
                 </button>
               </div>
-              {formError && <p className="yl-set__note yl-set__note--error">{formError}</p>}
             </form>
           </div>
         </div>
@@ -859,8 +1055,6 @@ function Connections() {
     </>
   )
 }
-
-/* ---------- Skills ---------- */
 
 function SkillRow({ skill, onGone }: { skill: Skill; onGone: () => void }) {
   const [open, setOpen] = useState(false)
@@ -1028,46 +1222,62 @@ function Skills() {
         <div className="yl-acc" data-open={adding || undefined} inert={!adding}>
           <div className="yl-acc__inner">
             <form
-              className="yl-set__form"
+              className="yl-set__new-form"
               onSubmit={(e) => {
                 e.preventDefault()
                 void create()
               }}
             >
-              <Field
-                label="Name"
-                value={form.name}
-                placeholder="release-notes"
+              <NewCard
+                icon={<ToolIcon />}
+                name={form.name}
+                namePlaceholder="Name, like release-notes"
+                detail={form.description}
+                detailPlaceholder="What it does, and when to use it"
                 focus={adding}
-                onChange={(value) => setForm({ ...form, name: value })}
+                onName={(value) => setForm({ ...form, name: value })}
+                onDetail={(value) => setForm({ ...form, description: value })}
               />
-              <Field
-                label="What it does, and when to use it"
-                value={form.description}
-                placeholder="Writes release notes from the commits since the last tag"
-                onChange={(value) => setForm({ ...form, description: value })}
-              />
-              <div className="yl-set__form-row yl-set__form-row--foot">
-                <Segments
-                  label="Where"
-                  value={form.where}
-                  options={[
-                    { id: 'user', label: 'Yours' },
-                    ...(cwd ? [{ id: 'project' as const, label: `In ${name}` }] : []),
-                  ]}
-                  onChange={(where) => setForm({ ...form, where })}
-                />
+              <Note text={made?.error ?? ''} />
+              <div className="yl-np__foot yl-set__new-foot">
+                <div className="yl-set__chips">
+                  <MenuChip
+                    label="Where"
+                    value={form.where}
+                    width={264}
+                    disabled={busy}
+                    choices={[
+                      {
+                        id: 'user',
+                        label: 'Yours',
+                        detail: 'In every project you open',
+                        icon: <LaptopIcon />,
+                      },
+                      ...(cwd
+                        ? [
+                            {
+                              id: 'project' as const,
+                              label: `In ${name}`,
+                              detail: 'In its .claude folder, for everyone',
+                              icon: <FolderIcon />,
+                            },
+                          ]
+                        : []),
+                    ]}
+                    onPick={(where) => setForm({ ...form, where })}
+                  />
+                </div>
                 <button
-                  className="yl-set__btn yl-set__submit"
-                  data-ink=""
                   type="submit"
-                  disabled={!ok || busy}
+                  className="yl-np__go"
+                  data-ready={ok || busy || undefined}
+                  aria-disabled={!ok}
+                  aria-busy={busy || undefined}
                 >
                   {busy && <RunningIcon kind="chase" />}
-                  Create
+                  <SwapText text={busy ? 'Creating…' : 'Create'} />
                 </button>
               </div>
-              {made?.error && <p className="yl-set__note yl-set__note--error">{made.error}</p>}
             </form>
           </div>
         </div>
@@ -1076,8 +1286,6 @@ function Skills() {
     </>
   )
 }
-
-/* ---------- GitHub ---------- */
 
 function GitHub() {
   const prefs = useGitHubPrefs()
@@ -1093,10 +1301,8 @@ function GitHub() {
     setReading(false)
   }
 
-  // Read as the section comes up, and again whenever who's signed in changes.
   useEffect(() => {
     void read()
-    // Only on coming up and when the account changes.
   }, [account])
 
   const use = async (login: string) => {
@@ -1232,8 +1438,6 @@ function GitHub() {
   )
 }
 
-/* ---------- Keyboard shortcuts ---------- */
-
 const mod = (key: string) => (MAC ? `⌘${key}` : `Ctrl ${key}`)
 const alt = (key: string) => (MAC ? `⌥⌘${key}` : `Ctrl Alt ${key}`)
 
@@ -1321,18 +1525,17 @@ function Shortcuts() {
   )
 }
 
-/* ---------- The page ---------- */
-
 export function Settings({
   onClose,
-  section: asked = 'general',
-  run = 0,
+  section: askedIn,
+  run: runIn,
 }: {
   onClose: () => void
-  /** The section to show (⌘/ asks for Keyboard shortcuts); `run` changes with each ask. */
   section?: SettingsSection
   run?: number
 }) {
+  const asked = askedIn ?? 'general'
+  const run = runIn ?? 0
   const [section, setSection] = useState<SettingsSection>(asked)
   const [taken, setTaken] = useState(run)
   if (run !== taken) {
@@ -1341,10 +1544,8 @@ export function Settings({
   }
   const page = useRef<HTMLDivElement>(null)
 
-  // Focus comes here, so the keys work and nothing behind keeps it.
   useEffect(() => page.current?.focus({ preventScroll: true }), [])
 
-  // A section starts at its top.
   useLayoutEffect(() => {
     page.current?.closest('.nd-body')?.scrollTo({ top: 0 })
   }, [section])
@@ -1353,7 +1554,7 @@ export function Settings({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return
       // A menu or a field of its own takes Escape first.
-      if (document.querySelector('.yl-dd')) return
+      if (document.querySelector('.yl-dd:not([data-warm])')) return
       if ((e.target as HTMLElement | null)?.closest?.('input')) {
         ;(e.target as HTMLElement).blur()
         return

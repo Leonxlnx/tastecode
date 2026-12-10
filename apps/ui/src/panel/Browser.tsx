@@ -1,14 +1,3 @@
-/**
- * Browser: a real browser in the panel. In the desktop app it's Electron's <webview>, its
- * pages in a process and session of their own (main locks them down as they attach); in a
- * plain browser an <iframe>, which many sites refuse. Back, forward, reload (stop while it
- * loads) and an address field: a bare port or localhost opens over http, a domain over
- * https, anything else is a search. While a page loads, a thin ink line with a soft glow at
- * its head runs along the address field's foot. Close page comes in beside the field once a
- * page is open, and goes again with it. With no page open, the start page lists the dev
- * servers running on this machine (the host asks lsof), each with its own icon when it
- * serves one, so a local app is one press away.
- */
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { host, listPorts } from '../host'
 import { ArrowIcon, BrowserIcon, RefreshIcon, StopIcon } from '../icons'
@@ -18,9 +7,7 @@ import { AgentBar } from './AgentBar'
 import { useAgentBrowser } from './AgentBrowser'
 import { Empty, Tool } from './parts'
 
-/** How often the start page looks for servers again while it's up. */
 const PORTS_MS = 3000
-/** The progress line's finish: filling to the end, then fading. */
 const DONE_MS = 420
 
 /** The part of Electron's <webview> used here. */
@@ -42,7 +29,6 @@ type FailEvent = Event & {
   isMainFrame: boolean
 }
 
-/** What was typed, as a URL: a port or localhost over http, a domain over https, else a search. */
 function toUrl(text: string) {
   const typed = text.trim()
   if (/^[a-z][a-z\d+.-]*:\/\//i.test(typed) || typed.startsWith('about:')) return typed
@@ -55,7 +41,6 @@ function toUrl(text: string) {
   return `https://duckduckgo.com/?q=${encodeURIComponent(typed)}`
 }
 
-/** A URL as the field shows it at rest: no scheme, no trailing slash. */
 const shown = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
 
 export function BrowserPane({ active }: PaneProps) {
@@ -65,8 +50,6 @@ export function BrowserPane({ active }: PaneProps) {
   const [address, setAddress] = useState('')
   const [editing, setEditing] = useState(false)
   const [loading, setLoading] = useState(false)
-  // The progress line: running, finishing (it fills, then fades), or gone. One element per
-  // load (keyed by runs), so the page settling on its address mid-load doesn't restart it.
   const [line, setLine] = useState<'run' | 'done' | null>(null)
   const [runs, setRuns] = useState(0)
   const progress = useRef<HTMLSpanElement>(null)
@@ -81,7 +64,6 @@ export function BrowserPane({ active }: PaneProps) {
   const agent = useAgentBrowser({ active, view, ready, first, open: (to) => go(to) })
 
   const go = (target: string) => {
-    // A new address mid-load starts the progress line again.
     if (loading) setRuns((n) => n + 1)
     setFailed(null)
     setUrl(target)
@@ -109,7 +91,6 @@ export function BrowserPane({ active }: PaneProps) {
     ready.current = false
   }
 
-  // The view's own news: loading, where it went, and when it couldn't get there.
   useEffect(() => {
     const el = view.current
     if (!real || !first || !el) return
@@ -135,7 +116,6 @@ export function BrowserPane({ active }: PaneProps) {
     }
     const onFail = (e: Event) => {
       const fail = e as FailEvent
-      // -3 is a load given up for another (a new address typed mid-load).
       if (!fail.isMainFrame || fail.errorCode === -3) return
       setFailed({ url: fail.validatedURL, reason: fail.errorDescription })
     }
@@ -153,15 +133,12 @@ export function BrowserPane({ active }: PaneProps) {
     }
   }, [real, first])
 
-  // The progress line follows loading: it runs, and when the page is in it fills and fades.
   const [wasLoading, setWasLoading] = useState(false)
   if (loading !== wasLoading) {
     setWasLoading(loading)
     setLine(loading ? 'run' : 'done')
     if (loading) setRuns((n) => n + 1)
   }
-  // Done: from wherever its run has got to, it fills to the end and fades (over the run's
-  // CSS animation, which a script animation outranks).
   useLayoutEffect(() => {
     const el = progress.current
     if (line !== 'done' || !el) return
@@ -181,7 +158,6 @@ export function BrowserPane({ active }: PaneProps) {
     }
   }, [line])
 
-  // The start page's servers, looked for while it's up.
   useEffect(() => {
     if (!active || first) return
     let alive = true
@@ -197,7 +173,6 @@ export function BrowserPane({ active }: PaneProps) {
     }
   }, [active, first])
 
-  // ⌘L (Ctrl+L) goes to the address while the browser is up.
   useEffect(() => {
     if (!active) return
     const onKey = (e: KeyboardEvent) => {
@@ -301,7 +276,6 @@ export function BrowserPane({ active }: PaneProps) {
   )
 }
 
-/** A server's own icon (its favicon) when it serves one, else a quiet globe. */
 function ServerIcon({ port }: { port: number }) {
   const [failed, setFailed] = useState(false)
   if (failed) return <BrowserIcon size={14} />
