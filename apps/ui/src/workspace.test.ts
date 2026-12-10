@@ -133,6 +133,9 @@ describe('the project a new chat starts in (QA bugs 42 and 44)', () => {
     tell([place(SITE, 'site')])
     expect(menu().map((one) => one.id)).toEqual([SITE])
     expect(store.projectOf(seen.now!).id).toBe(SITE)
+    // On the branch git has it on now.
+    await act(() => Promise.resolve())
+    expect(seen.now!.branch).toBe('dev')
   })
 
   it('never starts a relaunch on a folder removed before it', async () => {
@@ -143,6 +146,8 @@ describe('the project a new chat starts in (QA bugs 42 and 44)', () => {
     expect(store.projectOf(seen.now!).id).toBe(SITE)
     // Not your pick: it isn't kept as one.
     expect(localStorage.getItem('yolren.projects.picked')).toBeNull()
+    await act(() => Promise.resolve())
+    expect(seen.now!.branch).toBe('dev')
   })
 
   it('falls back to the project picked before the removed one, else to No folder', async () => {
