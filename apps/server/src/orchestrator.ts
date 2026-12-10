@@ -3182,7 +3182,7 @@ export class Orchestrator {
     }
     for (const provider of ProviderIdSchema.options) {
       if (roster === null || roster.includes(provider)) {
-        const listed = this.#defaultScope.modelLists.peek(provider)
+        const listed = this.#heldModelList(provider)
         if (listed) add(provider, undefined, listed)
       }
       // An agent signs in by itself, so its list is the default scope's.
@@ -3196,6 +3196,20 @@ export class Orchestrator {
       }
     }
     return choices
+  }
+
+  /**
+   * A provider's model list as the app last read it: its active account's, which
+   * the model picker shows, else the default account's. Never reads one, and
+   * never makes an account's scope for it.
+   */
+  #heldModelList(provider: ProviderId): readonly Model[] | undefined {
+    const active = this.#accounts.active(provider)
+    const scope =
+      active === DEFAULT_ACCOUNT_ID
+        ? undefined
+        : this.#accountScopes.get(accountScopeKey(provider, active))
+    return scope?.modelLists.peek(provider) ?? this.#defaultScope.modelLists.peek(provider)
   }
 
   /**
