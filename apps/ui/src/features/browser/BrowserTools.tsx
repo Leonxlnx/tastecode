@@ -57,6 +57,17 @@ export function useBrowserKeys(guest: number | null, onKey: (key: BrowserKey) =>
 
 /* ---------- Zoom ---------- */
 
+/**
+ * The app window's own zoom. A page in the Browser starts at it (Electron's <webview> follows
+ * its window's zoom), so that level reads as 100 % and the steps are taken from it.
+ */
+export function appZoom(): number {
+  const factor = (
+    globalThis as { yolren?: { zoom?: { get?: () => number } } }
+  ).yolren?.zoom?.get?.()
+  return typeof factor === 'number' && Number.isFinite(factor) && factor > 0 ? factor : 1
+}
+
 /** A browser's zoom steps. */
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5]
 
@@ -68,7 +79,7 @@ export function nextZoom(current: number, key: 'zoomIn' | 'zoomOut' | 'zoomReset
 
 /** The page's zoom while it isn't 100 %; a click puts it back. */
 export function ZoomLevel({ factor, onReset }: { factor: number; onReset: () => void }) {
-  if (Math.abs(factor - 1) < 0.001) return null
+  if (Math.abs(factor - 1) < 0.005) return null
   return (
     <button
       type="button"

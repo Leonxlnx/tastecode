@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import {
+  appZoom,
   Downloads,
   FindBar,
   nextZoom,
@@ -112,9 +113,11 @@ export function BrowserPane({ active, close }: PaneProps) {
   const zoomPage = (key: 'zoomIn' | 'zoomOut' | 'zoomReset') => {
     const el = view.current
     if (!el || !ready.current) return
-    const factor = nextZoom(el.getZoomFactor(), key)
-    el.setZoomFactor(factor)
-    setZoom(factor)
+    // Levels are the page's own over the app window's zoom, which the page starts at.
+    const base = appZoom()
+    const level = nextZoom(el.getZoomFactor() / base, key)
+    el.setZoomFactor(level * base)
+    setZoom(level)
   }
   const onKey = (key: BrowserKey) => {
     const el = view.current
@@ -139,7 +142,7 @@ export function BrowserPane({ active, close }: PaneProps) {
     const onReady = () => {
       ready.current = true
       setGuest(el.getWebContentsId())
-      setZoom(el.getZoomFactor())
+      setZoom(el.getZoomFactor() / appZoom())
       sync()
     }
     const onStart = () => {
@@ -157,7 +160,7 @@ export function BrowserPane({ active, close }: PaneProps) {
       setAddress(shown(to))
       sync()
       // Zoom is kept per site, so another site can bring another level.
-      if (ready.current) setZoom(el.getZoomFactor())
+      if (ready.current) setZoom(el.getZoomFactor() / appZoom())
     }
     const onFail = (e: Event) => {
       const fail = e as FailEvent
