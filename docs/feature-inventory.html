@@ -3649,13 +3649,17 @@
                   the list. Claude Code: the servers Claude loads (plugins, user settings, claude.ai
                   connectors) with state and tools, from an open Claude chat or, for a project
                   without one, a cached background probe (about 10-15 s, one at a time, 10-minute
-                  cache, refreshed when Claude or project config files change). Grok: the servers
-                  its configuration loads, including the Claude settings it reads, with state and
-                  tool names, from a cached probe (about 3-6 s, no prompt, session closed
-                  afterwards, one at a time, 10-minute cache, refreshed on Grok config and skill
-                  folder changes). OpenCode: the servers its config loads, with state but no tool
-                  names, from the chat's server or a probe, and an inherited server can be turned
-                  off for a project. Hiding inherited servers follows the provider's declared
+                  cache, refreshed when Claude or project config files change); in Settings &gt;
+                  Connections each is tagged with where Claude loads it from (Project for the
+                  project's .mcp.json, Just you here for local settings, Plugin, Connector, Your
+                  organization; Claude Code's own for its user settings), and its row and Remove say
+                  where it applies (a project server: shared with the project, not every project).
+                  Grok: the servers its configuration loads, including the Claude settings it reads,
+                  with state and tool names, from a cached probe (about 3-6 s, no prompt, session
+                  closed afterwards, one at a time, 10-minute cache, refreshed on Grok config and
+                  skill folder changes). OpenCode: the servers its config loads, with state but no
+                  tool names, from the chat's server or a probe, and an inherited server can be
+                  turned off for a project. Hiding inherited servers follows the provider's declared
                   hideInherited capability, with the legacy rule when it is absent, and a server's
                   tool list renders only when its row is expanded; open Codex chats resume with
                   saved changes, Grok receives selected servers through ACP, other ACP agents
