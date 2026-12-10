@@ -11,7 +11,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { host } from '../host'
 import { whenSeen } from './highlight'
-import { Lightbox, pictureOf } from './Lightbox'
+import { Lightbox, pictureNow, pictureOf } from './Lightbox'
 import '../styles/features/code.css'
 
 /** The chat what's drawn is in, for reading its pictures. */
@@ -62,7 +62,7 @@ const nameOf = (alt: string, path: string) => alt.trim() || fileOf(path)
 
 function ReplyPicture({ chat, alt, path }: { chat: string; alt: string; path: string }) {
   const box = useRef<HTMLButtonElement>(null)
-  const [url, setUrl] = useState<string | null | undefined>(undefined)
+  const [url, setUrl] = useState<string | null | undefined>(() => pictureNow(chat, path))
   const [open, setOpen] = useState(false)
   useEffect(() => {
     const el = box.current
