@@ -34,6 +34,10 @@ const PAGE = 50
 /** After turns came back, how long the turn at the top of the screen is kept in place while
     what came back settles (a picture in it loads, a code block is painted). */
 const SETTLE_MS = 2000
+/** Turns that were just drawn leave the page only after this, and not while fonts load: what
+    they measure then is what they'll take as a space (a font, a picture, a painted code block
+    can still change their height in the first moments). */
+const QUIET_MS = 1000
 /** Nearer the end than this, the column follows the end (follow.ts) and nothing is kept. */
 const FOLLOWING = 48
 
@@ -231,6 +235,8 @@ export function useTurnWindow({
   // The turn kept in place after turns came back, where it is on the screen, and until when.
   const settle = useRef<{ key: string; offset: number; until: number } | null>(null)
   const watch = useRef<{ observer: ResizeObserver; col: Element | null } | null>(null)
+  // Until when turns just drawn stay, and the timer that looks again then.
+  const quiet = useRef({ until: 0, timer: 0, fonts: false })
   useLayoutEffect(() => {
     update.current = () => {
       const { count: n, keyOf: key, finding: busy, win: was, span: now } = live.current
@@ -288,13 +294,34 @@ export function useTurnWindow({
       let covered = !grow && !was.all
       for (let i = needFrom; covered && i <= needTo; i++) covered = drawn(i)
       // Turns drawn far from the screen (earlier turns came in above, or you went far):
-      // drawn less.
+      // drawn less, once they've settled.
       const farFrom = after(top - 3 * over)
       const farTo = before(top + height + 3 * over)
       const away = (i: number) => i < farFrom || (i > farTo && i < n - TAIL)
-      for (let i = now.from; covered && i < Math.min(now.to, n); i++) covered = !away(i)
-      for (let i = Math.max(now.to, now.tail); covered && i < n; i++) covered = !away(i)
-      if (covered) return
+      let fine = covered
+      for (let i = now.from; fine && i < Math.min(now.to, n); i++) fine = !away(i)
+      for (let i = Math.max(now.to, now.tail); fine && i < n; i++) fine = !away(i)
+      if (fine) return
+      const wait = quiet.current.until - performance.now()
+      const fonts = typeof document.fonts !== 'undefined' && document.fonts.status === 'loading'
+      if (covered && (wait > 0 || fonts)) {
+        if (!quiet.current.timer)
+          quiet.current.timer = window.setTimeout(
+            () => {
+              quiet.current.timer = 0
+              update.current()
+            },
+            Math.max(100, wait),
+          )
+        if (fonts && !quiet.current.fonts) {
+          quiet.current.fonts = true
+          void document.fonts.ready.then(() => {
+            quiet.current.fonts = false
+            update.current()
+          })
+        }
+        return
+      }
 
       const lo = after(top - over)
       let hi = Math.max(lo, before(top + height + over))
@@ -329,6 +356,7 @@ export function useTurnWindow({
       for (let i = first; i < from; i++) above += ext[i]!
       let between = 0
       if (to !== null) for (let i = to; i < tail; i++) between += ext[i]!
+      quiet.current.until = performance.now() + QUIET_MS
       flushSync(() =>
         setWin({
           from: key(from),
@@ -388,9 +416,11 @@ export function useTurnWindow({
   // New turns, find closed, a chat opened: what's drawn is worked out again (before the
   // next frame, out of React's commit, so it can draw at once).
   useEffect(() => {
+    quiet.current.until = performance.now() + QUIET_MS
     const frame = requestAnimationFrame(() => update.current())
     return () => cancelAnimationFrame(frame)
   }, [count, finding, win.all])
+  useEffect(() => () => clearTimeout(quiet.current.timer), [])
 
   return win.all || finding ? { from: 0, to: count, tail: count, above: null, between: null } : span
 }
