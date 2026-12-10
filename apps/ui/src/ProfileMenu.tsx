@@ -385,7 +385,7 @@ export function ProfileMenu({
               <KeyboardIcon />
             </span>
             <span className="yl-dd__label">Keyboard shortcuts</span>
-            <span className="yl-dd__end">{MAC ? '⌘/' : 'Ctrl+/'}</span>
+            <span className="yl-dd__end">{MAC ? '⌘/' : 'Ctrl /'}</span>
           </>,
         )}
         {row(
