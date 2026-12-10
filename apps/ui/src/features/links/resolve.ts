@@ -3,11 +3,12 @@
  * (never per streamed piece), all of a moment's names at once, and kept:
  *
  * 1. The folder's file list (the host's `fs.files`: what git tracks and doesn't ignore, as
- *    Go to file reads it), read once per folder and again when it's older than `LIST_MS` and
- *    new names come. A bare name (`Markdown.tsx`) or a path's tail (`chat/Markdown.tsx`) is the
- *    file when the folder has exactly one that ends so.
- * 2. A name the list doesn't have (ignored by git, made since, past the list's cap) is looked
- *    up folder by folder from the top (`fs.list`, each folder read once a while).
+ *    Go to file reads it), read once per folder; read again only for a name it doesn't have,
+ *    once it's older than `LIST_MS` or a reply has settled since (the agent may have made the
+ *    file: `staleFiles`). A bare name (`Markdown.tsx`) or a path's tail (`chat/Markdown.tsx`)
+ *    is the file when the folder has exactly one that ends so.
+ * 2. A name the list doesn't have (ignored by git, past the list's cap) is looked up folder by
+ *    folder from the top (`fs.list`, each folder read once a while).
  *
  * Nothing outside the folder is read: every name goes through `insideRoot` first.
  */
@@ -16,7 +17,7 @@ import { listAllFiles, listFolder } from '../../host'
 import { joinPath } from '../../paths'
 import { insideRoot } from './refs'
 
-/** How long a folder's file list is trusted before new names read it again. */
+/** How long a folder's file list is trusted for a name it doesn't have. */
 const LIST_MS = 30_000
 /** How long a folder's entries are trusted. */
 const FOLDER_MS = 10_000
@@ -39,10 +40,10 @@ type List = {
   folded: Map<string, string>
   /** A file's name (lower-cased where caseless) to the paths that end in it. */
   named: Map<string, string[]>
-  at: number
 }
 
 const lists = new Map<string, Promise<List>>()
+/** When a folder's list was read; gone once a reply has settled since (`staleFiles`). */
 const listedAt = new Map<string, number>()
 const folders = new Map<string, { at: number; entries: Promise<Map<string, boolean> | null> }>()
 
@@ -59,12 +60,7 @@ function readList(root: string): Promise<List> {
   const made = listAllFiles(root)
     .catch(() => ({ files: [] as string[] }))
     .then(({ files }) => {
-      const list: List = {
-        files: new Set(files),
-        folded: new Map(),
-        named: new Map(),
-        at: Date.now(),
-      }
+      const list: List = { files: new Set(files), folded: new Map(), named: new Map() }
       for (const file of files) {
         if (fold) list.folded.set(file.toLowerCase(), file)
         const name = file.slice(file.lastIndexOf('/') + 1)
@@ -80,10 +76,7 @@ function readList(root: string): Promise<List> {
   return made
 }
 
-const listOf = (root: string) => {
-  const kept = lists.get(root)
-  return kept && Date.now() - (listedAt.get(root) ?? 0) < LIST_MS ? kept : readList(root)
-}
+const fresh = (root: string) => Date.now() - (listedAt.get(root) ?? 0) < LIST_MS
 
 /** The file a folder-relative path is in the list as, by its spelling or its tail. */
 function inList(list: List, path: string, fold: boolean): string | null {
@@ -137,19 +130,17 @@ async function onDisk(
   return null
 }
 
-/** What a name, as written, is in the folder: its path there, or null. */
-async function look(root: string, written: string, list: List, budget: { left: number }) {
-  const fold = caseless()
+/** Where in the folder a name, as written, can be: none when it's outside it; a diff's a/
+    and b/ come off when the folder has no such folder. */
+function placesOf(root: string, written: string, fold: boolean) {
   const path = insideRoot(written, root, fold)
-  if (!path) return null
-  // A diff's a/ and b/ come off when the folder has no such folder.
-  const tries = /^[ab]\/./.test(path) ? [path, path.slice(2)] : [path]
-  for (const one of tries) {
+  if (!path) return []
+  return /^[ab]\/./.test(path) ? [path, path.slice(2)] : [path]
+}
+
+function inListAt(list: List, places: string[], fold: boolean) {
+  for (const one of places) {
     const hit = inList(list, one, fold)
-    if (hit) return hit
-  }
-  for (const one of tries) {
-    const hit = await onDisk(root, one, fold, budget)
     if (hit) return hit
   }
   return null
@@ -160,11 +151,28 @@ function tell() {
 }
 
 async function settle(root: string, names: string[]) {
-  const list = await listOf(root)
+  const fold = caseless()
+  const places = names.map((name) => placesOf(root, name, fold))
+  let list = await (lists.get(root) ?? readList(root))
+  let answers = places.map((all) => inListAt(list, all, fold))
+  // A name the list doesn't have: the list once more, if it's old or a reply settled since.
+  if (!fresh(root) && answers.some((one, i) => one === null && places[i]!.length > 0)) {
+    list = await readList(root)
+    answers = places.map((all, i) => answers[i] ?? inListAt(list, all, fold))
+  }
   const budget = { left: WALKS }
-  const answers = await Promise.all(names.map((name) => look(root, name, list, budget)))
+  const files = await Promise.all(
+    places.map(async (all, i) => {
+      if (answers[i]) return answers[i]
+      for (const one of all) {
+        const hit = await onDisk(root, one, fold, budget)
+        if (hit) return hit
+      }
+      return null
+    }),
+  )
   const at = Date.now()
-  names.forEach((name, i) => found.set(keyOf(root, name), { file: answers[i]!, at }))
+  names.forEach((name, i) => found.set(keyOf(root, name), { file: files[i]!, at }))
   tell()
 }
 
@@ -198,6 +206,17 @@ const subscribe = (listener: () => void) => {
 export function useFile(root: string, written: string): string | null | undefined {
   useEffect(() => askFile(root, written), [root, written])
   return useSyncExternalStore(subscribe, () => fileNow(root, written))
+}
+
+/**
+ * A reply in the folder `root` has settled: the agent may have made files since their names
+ * were looked up, so names not found are looked up again (and the list read again for them).
+ */
+export function staleFiles(root: string) {
+  listedAt.delete(root)
+  for (const dir of folders.keys()) if (dir.startsWith(root)) folders.delete(dir)
+  for (const [key, one] of found)
+    if (one.file === null && key.startsWith(`${root}\0`)) found.delete(key)
 }
 
 /** Forgets everything (tests). */

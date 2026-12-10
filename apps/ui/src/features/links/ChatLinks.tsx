@@ -2,10 +2,17 @@
  * The links in what an agent writes (chat/Markdown.tsx): web addresses, and the files it
  * names in the chat's folder. Clicks: `open.ts`. Which files are there: `resolve.ts`.
  */
-import { createContext, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import {
+  createContext,
+  useLayoutEffect,
+  useRef,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from 'react'
 import { openFileLink, openWebLink } from './open'
 import { filesInProse, type FileRef, webLinkKind } from './refs'
-import { useFile } from './resolve'
+import { staleFiles, useFile } from './resolve'
 import '../../styles/features/links.css'
 
 /**
@@ -14,6 +21,19 @@ import '../../styles/features/links.css'
  * settled, never per streamed piece) or where there's no folder.
  */
 export const FilesRoot = createContext<string | null>(null)
+
+/**
+ * A reply that was streaming has settled: its agent may have made the files it names since
+ * they were last looked up, so the folder is looked at again for them. Before its names ask
+ * (a layout effect runs ahead of every effect).
+ */
+export function useSettledReply(live: boolean, folder: string | null) {
+  const streamed = useRef(live)
+  useLayoutEffect(() => {
+    if (streamed.current && !live && folder) staleFiles(folder)
+    streamed.current = live
+  }, [live, folder])
+}
 
 /** A web address: the app's browser on a click, the system's on Ctrl/⌘+click. */
 export function WebLink({ url, children }: { url: string; children: ReactNode }) {

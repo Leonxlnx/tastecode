@@ -12,7 +12,13 @@
  * (features/links). It never takes the window anywhere. Styles: chat.css.
  */
 import { useContext, type ReactNode } from 'react'
-import { FileLink, FilesRoot, proseFiles, WebLink } from '../features/links/ChatLinks'
+import {
+  FileLink,
+  FilesRoot,
+  proseFiles,
+  useSettledReply,
+  WebLink,
+} from '../features/links/ChatLinks'
 import { parseFileRef, webLinkKind } from '../features/links/refs'
 import { CodeBlock } from './CodeBlock'
 import { PictureChat, ReplyPictures } from './ReplyPicture'
@@ -301,6 +307,7 @@ function chunks(text: string): string[] {
     still streaming, so the files it names aren't looked at yet. */
 export function Markdown({ text, chat, live }: { text: string; chat?: string; live?: boolean }) {
   const folder = useContext(FilesRoot)
+  useSettledReply(!!live, folder)
   return (
     <PictureChat value={chat}>
       <FilesRoot value={live ? null : folder}>

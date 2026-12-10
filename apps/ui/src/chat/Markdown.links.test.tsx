@@ -9,6 +9,7 @@ const host = vi.hoisted(() => ({
   sent: [] as ClientMessage[],
   lists: [] as string[],
   reads: [] as string[],
+  files: [] as string[],
 }))
 vi.mock('../host', () => ({
   host: {
@@ -19,7 +20,7 @@ vi.mock('../host', () => ({
   },
   listAllFiles: async (path: string) => {
     host.lists.push(path)
-    return { files: ['src/a.ts', 'src/chat/Markdown.tsx', 'README.md'] }
+    return { files: host.files }
   },
   listFolder: async (path: string) => {
     host.reads.push(path)
@@ -93,6 +94,7 @@ beforeEach(() => {
   host.sent = []
   host.lists = []
   host.reads = []
+  host.files = ['src/a.ts', 'src/chat/Markdown.tsx', 'README.md']
   panel.opened = []
   shell.openExternal.mockClear()
   shell.revealProjectFile.mockClear()
@@ -138,6 +140,30 @@ describe('files named in a reply', () => {
     expect(host.lists).toEqual([ROOT])
     for (const read of host.reads)
       expect(read === ROOT || read.startsWith(`${ROOT}/`), read).toBe(true)
+  })
+
+  it('are looked at again once a later reply settles (its agent may have made them)', async () => {
+    const replies = (second: string, live: boolean) => (
+      <FilesRoot value={ROOT}>
+        <Markdown text="I'll make `src/new.ts` next." />
+        <Markdown text={second} live={live} />
+      </FilesRoot>
+    )
+    await draw(replies('Making it', true))
+    await settle()
+    expect(fileLinks()).toEqual([])
+    // The agent makes it; its next reply streams, then settles.
+    host.files = [...host.files, 'src/new.ts']
+    await draw(replies('Made `src/new.ts`', true))
+    await settle()
+    expect(fileLinks()).toEqual([])
+    await draw(replies('Made `src/new.ts`', false))
+    await settle()
+    expect(fileLinks()).toEqual([
+      ['src/new.ts', 'src/new.ts', 'src/new.ts'],
+      ['src/new.ts', 'src/new.ts', 'src/new.ts'],
+    ])
+    expect(host.lists).toEqual([ROOT, ROOT])
   })
 
   it('stay words where the chat has no folder', async () => {
