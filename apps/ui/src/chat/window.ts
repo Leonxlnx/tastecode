@@ -249,10 +249,30 @@ export function useTurnWindow({
       if (covered) return
 
       const lo = after(top - over)
-      const hi = Math.max(lo, before(top + height + over))
-      const from = grow ? Math.max(0, first - STEP) : lo
+      let hi = Math.max(lo, before(top + height + over))
+      let from = grow ? Math.max(0, first - STEP) : lo
+      // A box you're typing in (a message being edited) stays in the page with its words.
+      const typing = document.activeElement?.closest(
+        'textarea, input, [contenteditable=""], [contenteditable="true"]',
+      )
+      const held =
+        typing && col.contains(typing) ? typing.closest<HTMLElement>('[data-turn]') : null
+      for (let i = 0; held && i < n; i++)
+        if (key(i) === held.dataset.turn) {
+          from = Math.min(from, i)
+          hi = Math.max(hi, i)
+          break
+        }
       const tail = Math.max(0, n - TAIL)
       const to = hi + 1 >= tail ? null : hi + 1
+      // Nothing to change (a box you're typing in keeps turns far from the screen drawn).
+      if (
+        !was.all &&
+        from === now.from &&
+        (to ?? n) === now.to &&
+        (to === null || tail === now.tail)
+      )
+        return
       // The turn at the top of the screen, and where it is now: kept there once drawn.
       let anchor: { key: string; top: number } | null = null
       for (let i = lo; i <= hi && !anchor; i++)

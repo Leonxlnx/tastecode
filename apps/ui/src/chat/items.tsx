@@ -35,7 +35,6 @@ import { PictureChip } from './Lightbox'
 import { refill } from './refill'
 import { HelperMeta } from '../features/subagents/parts'
 import { CutCard, LimitCard } from './Cards'
-import { rowsAfter } from './window'
 import {
   answerAsk,
   arrivesQuietly,
@@ -460,7 +459,12 @@ const EDIT_EASE = 'cubic-bezier(0.3, 0, 0, 1)'
 
 let landing: { top: number; at: number } | null = null
 
-const below = (el: Element) => rowsAfter(el)
+const below = (el: Element) => {
+  const all: HTMLElement[] = []
+  for (let at = el.nextElementSibling; at; at = at.nextElementSibling)
+    if (at instanceof HTMLElement) all.push(at)
+  return all
+}
 
 const shiftOf = (el: Element) =>
   Number.parseFloat(getComputedStyle(el).translate.split(' ')[1] ?? '') || 0
@@ -497,7 +501,7 @@ function EditMessage({
       return null
     const rest = below(holder)
     const scroller = holder.closest<HTMLElement>('.yl-thread__scroll')
-    const column = holder.closest<HTMLElement>('.yl-thread__col')
+    const column = holder.parentElement
     const opening = el.getAnimations().some((animation) => animation.playState === 'running')
     const drawn = el.getBoundingClientRect()
     const shift = rest[0] ? shiftOf(rest[0]) : 0
@@ -751,8 +755,7 @@ export function UserMessage({
   const edit = () => {
     const box = bubble.current?.getBoundingClientRect()
     const msg = bubble.current?.closest('.yl-msg')?.getBoundingClientRect()
-    const row = bubble.current?.closest('.yl-msg')
-    const next = row ? rowsAfter(row)[0]?.getBoundingClientRect() : undefined
+    const next = bubble.current?.closest('.yl-msg')?.nextElementSibling?.getBoundingClientRect()
     setFrom(
       box && msg
         ? {
