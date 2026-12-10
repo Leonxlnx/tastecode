@@ -147,6 +147,7 @@ import {
   useWorkspace,
 } from './workspace'
 import { openFeedback } from './features/feedback/feedback'
+import { runParallel, useParallelEnabled } from './features/parallel/parallel'
 
 /** The tray's menus. */
 type TrayMenu = 'project' | 'branch' | 'workspace' | 'permission' | 'account'
@@ -175,6 +176,9 @@ export function Composer({
   const [parts, setParts] = useState<Part[]>([])
   const bullets = useBullets()
   const [statusOpen, setStatusOpen] = useState(false)
+  // Several runs of one prompt: /parallel, only while the server has them on.
+  const parallel = useParallelEnabled()
+  const [parallelNote, setParallelNote] = useState<string | null>(null)
   // How hard the model thinks before it answers: one of the model's own levels.
   const [effort, setEffort] = useState(() => loadChoices().effort)
   const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
@@ -326,6 +330,7 @@ export function Composer({
     ...(info?.can?.fork === false ? { fork: false } : {}),
     ...(runner ? { models: (runner.models ?? []).map((one) => one.name) } : {}),
     ...(runner ? { efforts: inUse.efforts } : {}),
+    ...(parallel ? { parallel: true } : {}),
   }
   const commands = slash
     ? matching(
@@ -474,7 +479,22 @@ export function Composer({
     else if (name === 'rename' && chat && rest) renameChat(chat.id, rest.slice(0, 120))
     else if (name === 'feedback') openFeedback('slash_command', { message: rest, chat: chat?.id })
     else if (name === 'status') setStatusOpen(true)
-    else if (name === 'goal') {
+    else if (name === 'parallel') {
+      const cwd = chat ? chat.cwd : folder
+      if (!agent || !cwd) return true
+      setParallelNote('…')
+      void runParallel(rest, {
+        cwd,
+        setup: {
+          ...agent,
+          effort: level,
+          mode: mode.id,
+          ...tierFor(inUse.id),
+          ...(account ? { account } : {}),
+        },
+        ...(branch ? { where: { base: branch } } : {}),
+      }).then((said) => setParallelNote(said || null))
+    } else if (name === 'goal') {
       if (chat && rest.toLowerCase() === 'clear') keepGoal(chat.id, null)
     } else if (name === 'model') {
       // One of the agent in use's models, by its id, its name or a part of its name.
@@ -767,6 +787,11 @@ export function Composer({
       ) : note === 'switch-failed' && switchError ? (
         <p className="yl-chat__note f-git-error" role="alert">
           {switchError.text}
+        </p>
+      ) : null}
+      {parallel && parallelNote ? (
+        <p className="yl-chat__note" role="status" style={{ whiteSpace: 'pre-line' }}>
+          {parallelNote}
         </p>
       ) : null}
       <DraftBack chat={chat?.id ?? null} field={field} attach={attach} />

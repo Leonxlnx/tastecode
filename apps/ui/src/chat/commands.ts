@@ -19,6 +19,13 @@ export const OWN: (ChatCommand & { chat?: boolean })[] = [
     hint: '<goal> | clear',
     own: true,
   },
+  // Only while the server has parallel runs on (features/parallel); a trial without a surface.
+  {
+    name: 'parallel',
+    description: 'Run one prompt several times, each in its own checkout',
+    hint: '<runs> <prompt>',
+    own: true,
+  },
 ]
 
 /** What the chat box knows about where it runs, for the commands it offers: whether its chat
@@ -26,6 +33,8 @@ export const OWN: (ChatCommand & { chat?: boolean })[] = [
     hints of /model and /effort). Absent: as before (fork offered, generic hints). */
 export type CommandContext = {
   fork?: boolean
+  /** The server runs groups of runs (TASTECODE_PARALLEL_RUNS=1); /parallel exists only then. */
+  parallel?: boolean
   models?: readonly string[]
   efforts?: readonly string[]
 }
@@ -41,6 +50,7 @@ function ownFor(inChat: boolean, context: CommandContext = {}) {
     (command) =>
       (inChat || !command.chat) &&
       !(command.name === 'fork' && context.fork === false) &&
+      !(command.name === 'parallel' && context.parallel !== true) &&
       !(command.name === 'effort' && efforts !== undefined && efforts.length < 2),
   ).map((command) => {
     if (command.name === 'model' && models?.length)
