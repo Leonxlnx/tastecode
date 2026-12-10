@@ -70,6 +70,7 @@ import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
 import { subagentRunItem } from './subagent-runs.js'
 import type { StoredSubagentRun } from './subagent-runs.js'
+import { VISUAL_FORMAT_INSTRUCTIONS } from './visual-format.js'
 import * as checkpoint from './checkpoint.js'
 import {
   beginOptimisticTurn,
@@ -2224,6 +2225,63 @@ describe('reply style', () => {
 
   it('keeps the shared reply instructions free of the em dashes they forbid', () => {
     expect(REPLY_STYLE_INSTRUCTIONS).not.toContain('—')
+  })
+})
+
+describe('visual format', () => {
+  it.each(ProviderIdSchema.options)(
+    'tells %s chats, Side chats and resumed chats how to write a visual',
+    async (provider) => {
+      const { orchestrator, startedOptions, resumedOptions, store } = harness()
+      const parent = await orchestrator.startThread(provider, process.cwd())
+      store.append(parent.id, userMessage(`user-${provider}`, 'Question', 'parent-turn'))
+      await orchestrator.startSideThread(parent.id)
+      store.addThread({
+        id: `persisted-${provider}`,
+        projectPath: process.cwd(),
+        provider,
+        title: 'Persisted',
+      })
+      await orchestrator.setThreadApproval(`persisted-${provider}`, 'full')
+
+      // Codex and Grok resume here; the rest start a fresh session for the persisted chat.
+      const all = [...startedOptions, ...resumedOptions]
+      expect(all).toHaveLength(3)
+      for (const options of all) {
+        expect(options.instructions).toContain('clear, capable teammate')
+        expect(options.instructions).toContain(VISUAL_FORMAT_INSTRUCTIONS)
+      }
+      await orchestrator.disposeAll()
+    },
+  )
+
+  it('shows the format with an example the chat can draw', () => {
+    const example = /```visual\n(.+)\n```/.exec(VISUAL_FORMAT_INSTRUCTIONS)?.[1]
+    expect(JSON.parse(example ?? '')).toEqual({
+      type: 'bars',
+      title: 'Fruit',
+      items: [
+        ['apples', 3],
+        ['pears', 5],
+        ['plums', 2],
+      ],
+    })
+    // The renderer's core kinds (`KINDS` in apps/ui/src/chat/Visual.tsx).
+    for (const kind of [
+      'bars',
+      'stats',
+      'steps',
+      'compare',
+      'tree',
+      'ring',
+      'line',
+      'timeline',
+      'checks',
+      'share',
+      'heat',
+    ])
+      expect(VISUAL_FORMAT_INSTRUCTIONS).toMatch(new RegExp(`\\b${kind}[,:]`))
+    expect(VISUAL_FORMAT_INSTRUCTIONS).not.toContain('—')
   })
 })
 

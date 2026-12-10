@@ -13,6 +13,7 @@ import { McpConfigStore } from './mcp-config.js'
 import { Orchestrator } from './orchestrator.js'
 import { Store } from './store.js'
 import { SUBAGENT_INSTRUCTIONS, withoutUnreadSubagentResults } from './subagent-broker.js'
+import { VISUAL_FORMAT_INSTRUCTIONS } from './visual-format.js'
 
 const CAPABILITIES: Capabilities = {
   steer: false,
@@ -240,6 +241,8 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     expect(child.workspacePath).toBe(workspace)
     expect(child.options).toMatchObject({ approval: 'full', model: 'gpt-5.5' })
     expect(child.options.instructions).toContain(SUBAGENT_INSTRUCTIONS)
+    // Its reply goes to the parent agent, not to the chat that draws visuals.
+    expect(child.options.instructions).not.toContain(VISUAL_FORMAT_INSTRUCTIONS)
     // One level deep: the child gets no agent tools of its own.
     expect(child.options.mcpServers?.some((entry) => entry.id === AGENT_TOOLS_SERVER_ID)).not.toBe(
       true,

@@ -66,6 +66,7 @@ import {
 } from './provider-session.js'
 import { handoverBudget, handoverPrompt } from './handover.js'
 import { REPLY_STYLE_INSTRUCTIONS } from './reply-style.js'
+import { VISUAL_FORMAT_INSTRUCTIONS } from './visual-format.js'
 import { LOCAL_SKILL_CAPABILITIES, listLocalSkills, mergeSkills } from './skill-inventory.js'
 import { isDefaultSkillId, loadDefaultSkills, type DefaultSkills } from './default-skills.js'
 import type { ProviderAccountSnapshotKind, Store, StoredCheckpoint } from './store.js'
@@ -1655,10 +1656,12 @@ export class Orchestrator {
   }
 
   /**
-   * The instructions a session starts with: reply style, then the default
-   * skills (as a plugin where the provider loads them itself, as a short
-   * catalog everywhere else), then any instructions of the caller. Side work
-   * that is not a chat of its own leaves the skills out.
+   * The instructions a session starts with: reply style, the format of the
+   * visuals the chat draws, then the default skills (as a plugin where the
+   * provider loads them itself, as a short catalog everywhere else), then any
+   * instructions of the caller. Side work that is not a chat of its own leaves
+   * the skills out. Sub-agents do not start here: their reply goes to the
+   * agent that started them, not to the chat.
    */
   #sessionStart(
     provider: ProviderId,
@@ -1676,7 +1679,8 @@ export class Orchestrator {
         : undefined
     return {
       instructions: composeInstructions(
-        [catalog, instructions?.trim(), simulatorInstructions].filter(Boolean).join('\n\n'),
+        [VISUAL_FORMAT_INSTRUCTIONS, catalog, instructions?.trim(), simulatorInstructions]
+          .filter(Boolean).join('\n\n'),
       ),
       ...(bundled?.skills.length && native ? { skillPlugin: bundled.root } : {}),
     }
