@@ -570,6 +570,9 @@ function grokRuntime(
       ],
       settings: { model: options.model, effort: options.effort },
       provider: 'grok',
+      // `grok agent` has no plan mode (1.0.106: no session modes, no --permission-mode), but
+      // it asks before every write over ACP, so a plan turn can run read-only.
+      plan: 'instructed',
       mcpServers: prepareAcpMcpServers(options.mcpServers ?? [], options.mcpCredentials ?? {}),
       env: {
         ...(harness ? {} : grokAccountEnvironment(accountHome)),
