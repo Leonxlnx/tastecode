@@ -129,6 +129,7 @@ import {
 import { McpConfigStore } from './mcp-config.js'
 import { readCredential } from './credentials.js'
 import { CustomHarnessStore } from './custom-harnesses.js'
+import { findAgentSpec } from '@harness/adapter-acp/agents'
 import { TerminalManager } from './terminal.js'
 import { insideSkillFolder, installLocalSkill, sameSkillFolder } from './skill-install.js'
 import {
@@ -3218,7 +3219,8 @@ export class Orchestrator {
     if (turnId === undefined) throw new AgentToolError('Sub-agents start from a running turn.')
     return {
       provider: stored.provider,
-      providerName: PROVIDER_NAMES[stored.provider],
+      ...(stored.agent !== undefined ? { agent: stored.agent } : {}),
+      providerName: this.#sourceName(stored.provider, stored.agent),
       turnId,
       approval:
         this.#threadApprovals.get(threadId) ?? this.#store.threadApproval(threadId) ?? 'ask',
@@ -3226,24 +3228,35 @@ export class Orchestrator {
     }
   }
 
+  /** A provider's or one of its agents' name, as the app shows it. */
+  #sourceName(provider: ProviderId, agent: string | undefined): string {
+    if (agent === undefined) return PROVIDER_NAMES[provider]
+    const harness = this.#customHarnesses.find(agent)
+    if (harness?.provider === provider) return harness.displayName
+    return findAgentSpec(agent)?.name ?? agent
+  }
+
   /**
-   * Providers in the roster with a model list this launch already read, minus
-   * hidden models. Listing never starts a vendor process: a provider the app
+   * Providers in the roster, and their agents (an ACP agent in the roster, a
+   * custom harness the user added), with a model list this launch already read,
+   * minus hidden models. Listing never starts a vendor process: a source the app
    * has not listed is left out rather than probed from inside a turn.
    */
   #agentModelChoices(): AgentModelChoice[] {
     const roster = this.#store.providerRoster()
     const hidden = new Set(this.#store.hiddenModels())
     const choices: AgentModelChoice[] = []
-    for (const provider of ProviderIdSchema.options) {
-      if (roster !== null && !roster.includes(provider)) continue
-      const listed = this.#defaultScope.modelLists.peek(provider)
-      if (!listed) continue
-      const models = listed.filter((model) => !hidden.has(`${provider}:${model.id}`))
-      if (models.length === 0) continue
+    const add = (provider: ProviderId, agent: string | undefined, listed: readonly Model[]) => {
+      const key = agent === undefined ? provider : `${provider}:${agent}`
+      const models = listed.filter(
+        (model) =>
+          !hidden.has(`${key}:${model.id}`) && !hidden.has(`${key}:${encodeURIComponent(model.id)}`),
+      )
+      if (models.length === 0) return
       choices.push({
         provider,
-        name: PROVIDER_NAMES[provider],
+        ...(agent !== undefined ? { agent } : {}),
+        name: this.#sourceName(provider, agent),
         models: models.map((model) => ({
           id: model.id,
           name: model.displayName,
@@ -3251,6 +3264,21 @@ export class Orchestrator {
           ...(model.reasoningEfforts.length > 0 ? { efforts: model.reasoningEfforts } : {}),
         })),
       })
+    }
+    for (const provider of ProviderIdSchema.options) {
+      if (roster === null || roster.includes(provider)) {
+        const listed = this.#defaultScope.modelLists.peek(provider)
+        if (listed) add(provider, undefined, listed)
+      }
+      // An agent signs in by itself, so its list is the default scope's.
+      for (const { agent, models } of this.#defaultScope.modelLists.peekAgents(provider)) {
+        const harness = this.#customHarnesses.find(agent)
+        const offered =
+          harness !== undefined
+            ? harness.provider === provider
+            : roster === null || roster.includes(`${provider}:${agent}`)
+        if (offered) add(provider, agent, models)
+      }
     }
     return choices
   }
@@ -3263,6 +3291,8 @@ export class Orchestrator {
    */
   #placeSubagent(request: SubagentPlacementRequest): SubagentPlacement {
     const { provider } = request
+    // An agent runs with its own sign-in, as its chats do.
+    if (request.agent !== undefined) return { accountId: DEFAULT_ACCOUNT_ID, movable: false }
     const parent = this.#store.thread(request.parentThreadId)
     const home =
       parent?.provider === provider
@@ -3359,7 +3389,8 @@ export class Orchestrator {
   #providersWithRoom(except: ProviderId): string[] {
     const now = Date.now()
     return this.#agentModelChoices().flatMap((choice) => {
-      if (choice.provider === except) return []
+      // An agent's sign-in is its own; the provider's accounts say nothing of it.
+      if (choice.agent !== undefined || choice.provider === except) return []
       try {
         const room = this.accountPool(choice.provider).accounts.some(
           (entry) =>
@@ -3413,6 +3444,7 @@ export class Orchestrator {
     const order = [
       stored.provider,
       ...this.#agentModelChoices()
+        .filter((choice) => choice.agent === undefined)
         .map((choice) => choice.provider)
         .filter((provider) => provider !== stored.provider),
     ]
@@ -3491,16 +3523,22 @@ export class Orchestrator {
       this.#threadApprovals.get(spec.parentThreadId) ??
       this.#store.threadApproval(spec.parentThreadId) ??
       'ask'
-    const accountId = accountForNewThread(this.#accounts, spec.provider, undefined, spec.accountId)
+    const accountId = accountForNewThread(
+      this.#accounts,
+      spec.provider,
+      spec.agent,
+      spec.accountId,
+    )
     const accountHome = existingAccountHome(this.#accounts, spec.provider, accountId)
     const runtime = this.#runtimeFor(spec.provider, this.#onLog, accountHome)
     const runtimeOptions: StartOptions = {
       approval,
+      ...(spec.agent !== undefined ? { agent: spec.agent } : {}),
       ...(spec.model ? { model: spec.model } : {}),
       ...(spec.effort ? { effort: spec.effort } : {}),
       instructions: composeInstructions(SUBAGENT_INSTRUCTIONS),
       ...this.#mcpRuntimeOptions(spec.provider, storedParent.projectPath),
-      ...this.#contextRuntimeOptions(spec.provider, undefined, accountId),
+      ...this.#contextRuntimeOptions(spec.provider, spec.agent, accountId),
     }
     let started: Awaited<ReturnType<ProviderRuntime['start']>> | undefined
     try {
@@ -3517,6 +3555,7 @@ export class Orchestrator {
         id: thread.id,
         projectPath: storedParent.projectPath,
         provider: spec.provider,
+        ...(spec.agent !== undefined ? { agent: spec.agent } : {}),
         ...(thread.accountId ? { accountId: thread.accountId } : {}),
         title: spec.name ?? 'Sub-agent',
         createdAt: thread.createdAt,

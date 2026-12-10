@@ -94,7 +94,10 @@ const TOOLS = [
           type: 'string',
           description: 'Provider id from list_agent_models; absent means your own.',
         },
-        agent: { type: 'string', description: 'Agent id, for providers that run several.' },
+        agent: {
+          type: 'string',
+          description: 'Agent id from list_agent_models, for a provider that runs several.',
+        },
         model: { type: 'string', description: 'Model id; absent means the provider default.' },
         effort: { type: 'string', description: 'Reasoning effort the model offers.' },
         name: { type: 'string', description: 'A short name shown to the user.' },
