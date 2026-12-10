@@ -147,7 +147,7 @@ import {
   useWorkspace,
 } from './workspace'
 import { openFeedback } from './features/feedback/feedback'
-import { runParallel, useParallelEnabled } from './features/parallel/parallel'
+import { NEEDS_FOLDER, runParallel, useParallelEnabled } from './features/parallel/parallel'
 
 /** The tray's menus. */
 type TrayMenu = 'project' | 'branch' | 'workspace' | 'permission' | 'account'
@@ -481,7 +481,10 @@ export function Composer({
     else if (name === 'status') setStatusOpen(true)
     else if (name === 'parallel') {
       const cwd = chat ? chat.cwd : folder
-      if (!agent || !cwd) return true
+      if (!agent || !cwd) {
+        setParallelNote(NEEDS_FOLDER)
+        return true
+      }
       setParallelNote('…')
       void runParallel(rest, {
         cwd,
@@ -493,7 +496,10 @@ export function Composer({
           ...(account ? { account } : {}),
         },
         ...(branch ? { where: { base: branch } } : {}),
-      }).then((said) => setParallelNote(said || null))
+      }).then(
+        (said) => setParallelNote(said || null),
+        (error: unknown) => setParallelNote(error instanceof Error ? error.message : String(error)),
+      )
     } else if (name === 'goal') {
       if (chat && rest.toLowerCase() === 'clear') keepGoal(chat.id, null)
     } else if (name === 'model') {

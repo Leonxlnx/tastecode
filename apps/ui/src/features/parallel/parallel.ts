@@ -39,6 +39,10 @@ export function useParallelEnabled(): boolean {
 
 export const USAGE = 'Use /parallel <runs> <prompt>, /parallel, or /parallel remove <run> [force].'
 
+/** Said when the chat box has no folder or no agent to run in. */
+export const NEEDS_FOLDER =
+  'Choose a folder and an agent in the chat box first, then try /parallel again.'
+
 /** One run as a line: its number, state, branch and what it changed. */
 export function runLine(run: ParallelRun): string {
   const parts = [`${run.number}. ${run.state.replace('_', ' ')}`]
