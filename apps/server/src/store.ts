@@ -60,6 +60,7 @@ import {
   type HistoryTailRows,
 } from './history-tail.js'
 import { DatabaseSync, type SQLInputValue, type StatementSync } from './sqlite.js'
+import { RunGroupTable } from './run-groups.js'
 import { SubagentRunTable, subagentRunItem } from './subagent-runs.js'
 import { THREAD_DELETIONS_TABLE, THREAD_ROW_TABLES, ThreadDeletes } from './thread-deletes.js'
 import {
@@ -1097,6 +1098,8 @@ export class Store {
   #ephemeralThreads = new Set<string>()
   /** Sub-agent runs: what each chat started, and where its result stands. */
   readonly subagents: SubagentRunTable
+  /** Groups of runs: one prompt given to several chats at once (run-groups.ts). */
+  readonly runGroups: RunGroupTable
   /** What deleted chats left behind, removed in bounded batches. */
   #threadDeletes: ThreadDeletes
   #threadDeleteRun: Promise<void> | undefined
@@ -1364,6 +1367,7 @@ export class Store {
     )
     this.#migrate()
     this.subagents = new SubagentRunTable(this.#db)
+    this.runGroups = new RunGroupTable(this.#db)
     let warned = false
     for (const statement of [
       ...RETIRED_INDEXES.map((index) => `DROP INDEX IF EXISTS ${index}`),
