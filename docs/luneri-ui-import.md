@@ -422,6 +422,28 @@ empty space as tall as those turns were when last drawn (`chat/window.ts`, ours,
   `rowsAfter`. Why: a turn's rows are no longer all siblings in the column.
 - `chat/rows.ts` (ours): `rowsOf` also says where each turn's rows start (`starts`).
 
+### Plan mode (2026-12-11)
+
+A chat can plan first: its agent explores and writes a plan but changes no files, and the plan
+comes back as a card with Build it and Revise. His mode menu's reference has a Plan row
+(`DESIGN.md`); it is wired here. Ours: `chat/plan.ts` (the row and every word), `chat/PlanCard.tsx`
+(his wrap-up box holding a plan), `styles/features/plan.css`, the engine's part.
+
+- `packages/host-contracts/src/index.ts`: `ChatSetup` is `{…} & ChatSetupExtras` (`plan?`) and
+  the text `ChatItem` is `({…} & ChatTextExtras)` (`plan?: 'native' | 'plain'`), both from
+  `chat-extra.ts`; the import names them. Why: a chat's plan mode and its plans.
+- `Composer.tsx`: `planning` state, kept from the chat's `setup.plan` (one more field in the
+  setup stamp); where the agent can plan (`AgentCan.plan`), the Mode menu lists `PLAN_MODE`
+  after the access levels and the chip shows it while plan mode is on (`chip` in place of
+  `mode` in the chip and the menu's `value`); picking an access level ends plan mode; `choose`
+  takes `plan`; a message goes with `plan: true` in plan mode; `/plan` toggles it. Why: the
+  toggle on the chat box.
+- `chat/ChatView.tsx`: a text row with `plan` is a `PlanCard`; `readyPlan`, the newest plan with
+  nothing said since, looked for only while the chat is at rest, and `early` says for a plan
+  whether it is not that one. Why: the card offers Build it and Revise on the plan to build.
+- `chat/commands.ts`: `/plan` in `OWN`, offered only with `CommandContext.plan`, and an agent's
+  own `/plan` hidden. Why: plan mode from the keyboard.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

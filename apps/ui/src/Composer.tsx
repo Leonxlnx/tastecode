@@ -147,6 +147,7 @@ import {
   useWorkspace,
 } from './workspace'
 import { openFeedback } from './features/feedback/feedback'
+import { PLAN_MODE } from './chat/plan'
 
 /** The tray's menus. */
 type TrayMenu = 'project' | 'branch' | 'workspace' | 'permission' | 'account'
@@ -233,6 +234,8 @@ export function Composer({
   const [permissionMoved, setPermissionMoved] = useState(false)
   const permissionButton = useRef<HTMLButtonElement>(null)
   const [questions, setQuestions] = useState(() => loadChoices().questions)
+  // TasteCode's plan mode (chat/plan.ts): the chat's, or off in a new box.
+  const [planning, setPlanning] = useState(false)
   // The model: one picked in its picker (ModelPicker) or the chat's own; until then the one
   // a new box starts on (models.ts, startModel: none before the first full roster), read
   // again as the agents are heard from.
@@ -265,13 +268,17 @@ export function Composer({
   // of effort as the model names it (its own default for one it doesn't have).
   const modes = PERMISSIONS.filter((one) => !runner?.modes || runner.modes.includes(one.id))
   const mode = modes.find((one) => one.id === permission) ?? modes[0] ?? PERMISSIONS[0]!
+  // Plan mode where the agent can plan; the chip shows it in place of the access level.
+  const canPlan = runner?.can?.plan === true
+  const plan = planning && canPlan
+  const chip = plan ? PLAN_MODE : mode
   const level = inUse.efforts.includes(effort) ? effort : carryEffort(effort, undefined, inUse)
   const setup = info?.setup
   // The picker's key for the chat's model, once its agent has listed it.
   const theirs = setup ? pickerModel(setup.agent, setup.model) : null
   const stamp =
     chat && setup
-      ? `${chat.id}:${setup.agent}:${theirs ?? setup.model}:${setup.effort}:${setup.mode}:${setup.questions !== false}`
+      ? `${chat.id}:${setup.agent}:${theirs ?? setup.model}:${setup.effort}:${setup.mode}:${setup.questions !== false}:${setup.plan === true}`
       : ''
   const [taken, setTaken] = useState('')
   if (setup && stamp !== taken) {
@@ -285,6 +292,7 @@ export function Composer({
       setPermissionMoved(true)
     }
     setQuestions(setup.questions !== false)
+    setPlanning(setup.plan === true)
   }
   // A new chat's box takes up the server's composer defaults when the window had chosen
   // nothing yet (features/defaults/choices.ts: an upgrade from 0.5.1).
@@ -324,6 +332,7 @@ export function Composer({
   // Yolren's own commands as the chat and the agent in use allow (commands.ts).
   const context: CommandContext = {
     ...(info?.can?.fork === false ? { fork: false } : {}),
+    ...(canPlan ? { plan: true } : {}),
     ...(runner ? { models: (runner.models ?? []).map((one) => one.name) } : {}),
     ...(runner ? { efforts: inUse.efforts } : {}),
   }
@@ -474,7 +483,11 @@ export function Composer({
     else if (name === 'rename' && chat && rest) renameChat(chat.id, rest.slice(0, 120))
     else if (name === 'feedback') openFeedback('slash_command', { message: rest, chat: chat?.id })
     else if (name === 'status') setStatusOpen(true)
-    else if (name === 'goal') {
+    else if (name === 'plan') {
+      setPlanning(!plan)
+      setPermissionMoved(true)
+      choose({ plan: !plan })
+    } else if (name === 'goal') {
       if (chat && rest.toLowerCase() === 'clear') keepGoal(chat.id, null)
     } else if (name === 'model') {
       // One of the agent in use's models, by its id, its name or a part of its name.
@@ -620,6 +633,7 @@ export function Composer({
           ...agent,
           effort: level,
           mode: mode.id,
+          ...(plan ? { plan: true } : {}),
           ...(questions ? {} : { questions: false }),
           ...tierFor(inUse.id),
           ...(account ? { account } : {}),
@@ -663,6 +677,8 @@ export function Composer({
     mode?: PermissionId
     model?: string
     questions?: boolean
+    /** Plan mode, for this chat only: never kept for the next one. */
+    plan?: boolean
   }) => {
     // Another model keeps the effort's intent on its own scale (models.ts: carryEffort).
     const next = change.model ? modelById(change.model) : undefined
@@ -693,6 +709,7 @@ export function Composer({
           }
         : {}),
       ...(change.questions !== undefined ? { questions: change.questions } : {}),
+      ...(change.plan !== undefined ? { plan: change.plan } : {}),
     })
   }
 
@@ -919,19 +936,19 @@ export function Composer({
               ref={permissionButton}
               type="button"
               className="yl-chat__btn"
-              aria-label={`Permissions: ${mode.label}`}
+              aria-label={`Permissions: ${chip.label}`}
               aria-haspopup="dialog"
               aria-expanded={tray?.which === 'permission' || undefined}
               onClick={openTray('permission')}
             >
               <span
-                key={mode.id}
+                key={chip.id}
                 className="yl-chat__chip-icon"
                 data-fresh={permissionMoved || undefined}
               >
-                <mode.icon />
+                <chip.icon />
               </span>
-              <SwapText text={mode.label} />
+              <SwapText text={chip.label} />
             </button>
             {extras.creatify}
           </div>
@@ -1217,7 +1234,7 @@ export function Composer({
         numbered
         width={300}
         twoLine
-        choices={modes.map((one) => ({
+        choices={[...modes, ...(canPlan ? [PLAN_MODE] : [])].map((one) => ({
           id: one.id,
           label: one.label,
           detail: one.detail,
@@ -1241,12 +1258,18 @@ export function Composer({
                 },
               ]
         }
-        value={mode.id}
+        value={chip.id}
         onPick={(id) => {
-          if (id === mode.id) return
-          setPermission(id as PermissionId)
+          if (id === chip.id) return
           setPermissionMoved(true)
-          choose({ mode: id as PermissionId })
+          // Plan mode keeps the access level under it; another mode ends plan mode.
+          if (id === PLAN_MODE.id) {
+            setPlanning(true)
+            return choose({ plan: true })
+          }
+          setPermission(id as PermissionId)
+          setPlanning(false)
+          choose({ mode: id as PermissionId, ...(plan ? { plan: false } : {}) })
         }}
         onClose={(returnFocus) => closeTray(permissionButton, returnFocus)}
       />
