@@ -1244,8 +1244,10 @@ function chooseSource(
   const find = (agent: string | undefined) =>
     choices.find((choice) => choice.provider === provider && choice.agent === agent)
   const own = args.agent === undefined && provider === parent.provider
-  return find(args.agent ?? (args.provider === undefined ? parent.agent : undefined)) ??
+  return (
+    find(args.agent ?? (args.provider === undefined ? parent.agent : undefined)) ??
     (own && parent.agent !== undefined ? find(parent.agent) : undefined)
+  )
 }
 
 /** The text names `name` as a whole word, ignoring case: "Pi" is not in "pipeline". */

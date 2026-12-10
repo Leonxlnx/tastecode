@@ -818,9 +818,10 @@ describe("sub-agents on a provider's agents", () => {
       provider: 'acp',
       agent: 'kimi',
     })
-    await expect(f.broker.start(caller, { provider: 'acp', task: 'Two.' })).resolves.toMatchObject(
-      { provider: 'acp', agent: 'kimi' },
-    )
+    await expect(f.broker.start(caller, { provider: 'acp', task: 'Two.' })).resolves.toMatchObject({
+      provider: 'acp',
+      agent: 'kimi',
+    })
     await settle()
     expect(f.created.map((spec) => spec.agent)).toEqual(['kimi', 'kimi'])
     await expect(f.broker.listModels(caller)).resolves.toMatchObject({

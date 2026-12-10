@@ -401,26 +401,30 @@ describe('sub-agents on other accounts', { timeout: 30_000 }, () => {
   })
 })
 
-describe('sub-agents on a provider whose active account is not the default', { timeout: 30_000 }, () => {
-  it('offers the provider the model picker listed for that account', async () => {
-    activeClaude = 'work'
-    const h = harness()
-    h.store.setSubagentOtherProviders(true)
-    // The window lists a provider's models for its active account only.
-    await h.orchestrator.listModels('claude-code', undefined, 'work')
-    const parent = await h.orchestrator.startThread('codex', h.directory, { approval: 'full' })
-    const options = h.started.at(-1)!.options
-    h.sessions.at(-1)!.emit({
-      type: 'turn.started',
-      turn: { id: 'parent-turn', threadId: parent.id, status: 'running', createdAt: Date.now() },
+describe(
+  'sub-agents on a provider whose active account is not the default',
+  { timeout: 30_000 },
+  () => {
+    it('offers the provider the model picker listed for that account', async () => {
+      activeClaude = 'work'
+      const h = harness()
+      h.store.setSubagentOtherProviders(true)
+      // The window lists a provider's models for its active account only.
+      await h.orchestrator.listModels('claude-code', undefined, 'work')
+      const parent = await h.orchestrator.startThread('codex', h.directory, { approval: 'full' })
+      const options = h.started.at(-1)!.options
+      h.sessions.at(-1)!.emit({
+        type: 'turn.started',
+        turn: { id: 'parent-turn', threadId: parent.id, status: 'running', createdAt: Date.now() },
+      })
+      await expect(callTool(options, 'list_agent_models', {})).resolves.toMatchObject({
+        providers: [{ provider: 'claude-code', models: [{ id: 'opus' }] }],
+      })
+      const before = h.started.length
+      await expect(
+        callTool(options, 'start_agent', { provider: 'claude-code', task: 'Review src/a.ts' }),
+      ).resolves.toMatchObject({ status: 'running', provider: 'claude-code' })
+      await until(() => h.sessions[before]?.sent.length === 1)
     })
-    await expect(callTool(options, 'list_agent_models', {})).resolves.toMatchObject({
-      providers: [{ provider: 'claude-code', models: [{ id: 'opus' }] }],
-    })
-    const before = h.started.length
-    await expect(
-      callTool(options, 'start_agent', { provider: 'claude-code', task: 'Review src/a.ts' }),
-    ).resolves.toMatchObject({ status: 'running', provider: 'claude-code' })
-    await until(() => h.sessions[before]?.sent.length === 1)
-  })
-})
+  },
+)
