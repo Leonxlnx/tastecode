@@ -11,6 +11,7 @@ import {
   BrowserWindow,
   clipboard,
   dialog,
+  globalShortcut,
   ipcMain,
   Menu,
   MessageChannelMain,
@@ -32,6 +33,7 @@ import {
 } from 'electron'
 import type { PreviewCaptureRequest } from '@harness/contracts'
 import { PRODUCT_NAME, PRODUCT_OS_NAME } from '@harness/contracts/product'
+import { COMPUTER_USE_STOP_LABEL, ComputerUseOverlay } from './computer-use-overlay.js'
 import { applyDesktopPath, desktopPath } from '@harness/proc/desktop-path'
 import { killTree } from '@harness/proc/kill'
 import {
@@ -374,6 +376,58 @@ function hideUpdateWindow(): void {
 let runningAgents = 0
 /** Holds off system sleep while the page reports chats whose agent works. */
 const keepAwake = createKeepAwake(powerSaveBlocker)
+/** Over every app while an agent uses the computer, with the key that stops it. */
+const computerUseOverlay = new ComputerUseOverlay({
+  words: `${PRODUCT_NAME} is using your computer · ${COMPUTER_USE_STOP_LABEL} stops it`,
+  workArea: () => screen.getPrimaryDisplay().workArea,
+  createWindow: (bounds, page) => {
+    const window = new BrowserWindow({
+      ...bounds,
+      show: false,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      focusable: false,
+      hasShadow: false,
+      alwaysOnTop: true,
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        javascript: false,
+        spellcheck: false,
+        devTools: false,
+      },
+    })
+    window.setAlwaysOnTop(true, 'screen-saver')
+    // The agent's clicks go to the app under it, and its screenshots do not show it.
+    window.setIgnoreMouseEvents(true)
+    window.setContentProtection(true)
+    if (process.platform === 'darwin')
+      window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    window.webContents.on('will-navigate', (event) => event.preventDefault())
+    void window.loadURL(page)
+    return window
+  },
+  registerKey: (accelerator, onPress) => {
+    try {
+      return globalShortcut.register(accelerator, onPress)
+    } catch {
+      return false
+    }
+  },
+  unregisterKey: (accelerator) => globalShortcut.unregister(accelerator),
+  onStop: () => {
+    const window = mainWindow
+    if (window && !window.isDestroyed()) window.webContents.send('harness:stopComputerUse')
+  },
+})
 let waitingForUpdateCleanup = false
 let waitingForServerShutdown = false
 let mainWindowStatePersistence: MainWindowStatePersistence | undefined
@@ -751,7 +805,11 @@ function createWindow(): void {
     window.hide()
   })
   window.on('closed', () => {
-    if (mainWindow === window) mainWindow = undefined
+    if (mainWindow === window) {
+      mainWindow = undefined
+      // Nothing can stop it from here any more, and nothing will say when it ends.
+      computerUseOverlay.update(false)
+    }
   })
   window.on('focus', () => {
     restoreMainWindowPresence(process.platform, app, window)
@@ -1323,6 +1381,12 @@ ipcMain.on('harness:runningAgents', (event, value: unknown) => {
   if (count !== undefined) runningAgents = count
 })
 
+// Whether an agent uses the computer, after every change: the overlay and its key.
+ipcMain.on('harness:computerUse', (event, value: unknown) => {
+  if (!isOwnRenderer(event.sender) || event.sender !== mainWindow?.webContents) return
+  computerUseOverlay.update(value === true)
+})
+
 // Chats whose agent works (not those waiting on the user), after every change
 // and repeated every few minutes while above zero.
 ipcMain.on('harness:workingAgents', (event, value: unknown) => {
@@ -1711,6 +1775,7 @@ if (ownsSingleInstance) {
     updateProgressWindow = undefined
     macOSHaptics.stop()
     keepAwake.dispose()
+    computerUseOverlay.dispose()
     void serverSupervisor?.stop()
     serverSupervisor = undefined
     void luneriHost?.stop()

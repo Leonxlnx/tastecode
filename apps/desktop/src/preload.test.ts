@@ -83,3 +83,20 @@ describe('preload dropped files', () => {
     )
   })
 })
+
+describe('preload computer use', () => {
+  beforeEach(() => {
+    send.mockReset()
+  })
+
+  it('tells main whether an agent uses the computer, as a plain yes or no', () => {
+    api.reportComputerUse(true)
+    api.reportComputerUse('yes' as unknown as boolean)
+    api.reportComputerUse(false)
+    expect(send.mock.calls).toEqual([
+      ['harness:computerUse', true],
+      ['harness:computerUse', false],
+      ['harness:computerUse', false],
+    ])
+  })
+})
