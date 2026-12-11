@@ -40,7 +40,6 @@ import { runningLook } from '../chats'
 import { Tip } from '../Tip'
 import { FindBar } from './FindBar'
 import { followEnd, type Follower } from './follow'
-import { Markdown } from './Markdown'
 import { Folds, imageNumber, Notice, Question, Steps, Turn, UserMessage, WrapBox } from './items'
 import { chatflow } from './chatflow'
 import { useQueue, type Queue } from './Queued'
@@ -64,6 +63,7 @@ import '../styles/chat.css'
 import { ContinueRow } from './ErrorActions'
 import { rowsOf, type Row } from './rows'
 import { useTurnWindow } from './window'
+import { SayRow } from './smooth'
 import { phaseOf, useThinkingWord } from './words'
 import { REVEAL } from '../system'
 
@@ -252,11 +252,7 @@ const ChatRow = memo(function ChatRow({
         />
       )
     case 'text':
-      return (
-        <div className="yl-say" data-item={item.id} data-live={item.live || undefined}>
-          <Markdown text={item.text} chat={id} />
-        </div>
-      )
+      return <SayRow item={item} chat={id} />
     case 'question':
       return <Question chat={id} item={item} />
     case 'notice':

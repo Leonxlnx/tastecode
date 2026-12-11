@@ -1,0 +1,21 @@
+/* TasteCode's (chat/smooth.tsx, chat/reveal-clock.ts): an answer that is still arriving is laid
+   out as it lands; the part not shown yet is painted in transparent ink, so its line breaks are
+   already final when it appears. */
+::highlight(yl-veil) {
+  color: transparent;
+  text-decoration-color: transparent;
+}
+
+/* A code chip whose text is still veiled would show as an empty box, and a list item's bullet
+   or task box ahead of its words: they wait for their first character. */
+.yl-say [data-reveal-pending] {
+  background-color: transparent;
+}
+
+.yl-say li[data-reveal-pending]::marker {
+  color: transparent;
+}
+
+.yl-say li[data-reveal-pending] > .yl-md__box {
+  opacity: 0;
+}
