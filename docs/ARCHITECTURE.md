@@ -1127,6 +1127,11 @@ same behaviour (`apps/server/src/computer-use/`).
   and only where a driver exists. Each chat then asks before its first action, whatever its
   access level, through the same server-owned `permissions` approval that sub-agent starts use:
   approve holds for the turn, approve-session for the chat. Sub-agents and side chats cannot use it.
+- **Only the computer allows it.** The server refuses (`forbidden`) an approve or
+  approve-session for a computer-use ask that arrives over a phone link, the only kind of client
+  that is not this computer's own window; a phone may still deny or stop the turn, and the ask
+  stays open for the window. A prompt, steer or answer a phone sends into a chat takes back that
+  chat's computer-use permission, so a desktop "Always" never covers what a phone asked for.
 - **Control.** One chat controls the computer at a time and one action runs at a time. A chat
   controls it from its first allowed action until its turn ends (`computerUse.changed` tells
   windows). `computerUse.stop` ends the action under way, takes the permission back and stops
