@@ -156,7 +156,9 @@ describe.runIf(ON_CI_RUNNER)('Windows computer use on a CI runner', () => {
     const reported = next('TEXT:')
     await driver.click({ x: boxX, y: boxY }, 'left', 1, signal)
     await driver.type('replace me', signal)
-    await driver.key({ modifiers: ['ctrl'], key: 'a' }, signal)
+    // A WinForms text box has no Ctrl+A; Home, then Shift+End, selects its text (a held key).
+    await driver.key({ modifiers: [], key: 'home' }, signal)
+    await driver.key({ modifiers: ['shift'], key: 'end' }, signal)
     await driver.type('Grüße 123 ✓', signal)
     await driver.scroll({ x: fillX, y: fillY }, 0, 2, signal)
     await driver.key({ modifiers: [], key: 'enter' }, signal)
