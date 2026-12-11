@@ -143,12 +143,18 @@ export function createBrowserProfile(options: {
         return { extensions: await extensions.remove(folder) }
       })
 
-      // Signs out of every site: cookies, storage and cache of the Browser's session only.
+      // Signs out of every site: cookies, storage, service workers and cache of the Browser's
+      // session only. The extensions keep their own data and background service workers
+      // (clearing those stopped an extension's background until the next start).
       ipcMain.handle('harness:clearBrowserData', async (event) => {
         own(event)
         const browser = browserSession()
-        await browser.clearStorageData()
-        await browser.clearCache()
+        const extensionOrigins = browser.extensions
+          .getAllExtensions()
+          .map((extension) => `chrome-extension://${extension.id}`)
+        await browser.clearData(
+          extensionOrigins.length > 0 ? { excludeOrigins: extensionOrigins } : {},
+        )
       })
 
       ipcMain.handle('harness:browserSitePermissions', (event) => {
