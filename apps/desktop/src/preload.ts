@@ -2,6 +2,11 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'ele
 import type { PreviewCaptureRequest, PreviewCaptureResult } from '@harness/contracts'
 import type { AppUpdateState } from './app-updater.js'
 import type { UpdateWindowState } from './update-window.js'
+import {
+  isBrowserDownloadMessage,
+  type BrowserDownloadAction,
+  type BrowserDownloadMessage,
+} from './browser-download-message.js'
 import { isBrowserShortcutMessage, type BrowserShortcutAction } from './browser-shortcuts.js'
 import { clipboardText } from './clipboard-text.js'
 import { isNativeMenuActionMessage, type NativeMenuActionSource } from './menu-contract.js'
@@ -161,6 +166,30 @@ const api = {
     ipcRenderer.on('harness:browserShortcut', handler)
     return () => ipcRenderer.removeListener('harness:browserShortcut', handler)
   },
+  /** Downloads from in-app Browser pages: each goes to the Downloads folder, and how it goes. */
+  onBrowserDownload: (listener: (download: BrowserDownloadMessage) => void): (() => void) => {
+    const handler = (_event: IpcRendererEvent, message: unknown) => {
+      if (isBrowserDownloadMessage(message)) listener(message)
+    }
+    ipcRenderer.on('harness:browserDownload', handler)
+    return () => ipcRenderer.removeListener('harness:browserDownload', handler)
+  },
+  browserDownloadAction: (id: string, action: BrowserDownloadAction): Promise<void> =>
+    ipcRenderer.invoke('harness:browserDownloadAction', id, action),
+  /** The in-app Browser's extensions; adding one opens a folder picker in the shell. */
+  browserExtensions: (): Promise<unknown> => ipcRenderer.invoke('harness:browserExtensions'),
+  addBrowserExtension: (): Promise<unknown> => ipcRenderer.invoke('harness:addBrowserExtension'),
+  setBrowserExtensionEnabled: (folder: string, enabled: boolean): Promise<unknown> =>
+    ipcRenderer.invoke('harness:setBrowserExtensionEnabled', folder, enabled),
+  removeBrowserExtension: (folder: string): Promise<unknown> =>
+    ipcRenderer.invoke('harness:removeBrowserExtension', folder),
+  /** What sites in the in-app Browser were allowed or blocked; forgetting null forgets all. */
+  browserSitePermissions: (): Promise<unknown> =>
+    ipcRenderer.invoke('harness:browserSitePermissions'),
+  forgetBrowserSite: (site: string | null): Promise<unknown> =>
+    ipcRenderer.invoke('harness:forgetBrowserSite', site),
+  /** Signs out of every site in the in-app Browser and clears their data. */
+  clearBrowserData: (): Promise<void> => ipcRenderer.invoke('harness:clearBrowserData'),
   /** The chats that are not at rest; the shell decides what to notify. */
   reportChatAttention: (report: unknown): void => ipcRenderer.send('harness:chatAttention', report),
   /** A chat notification was clicked: open that chat. */
