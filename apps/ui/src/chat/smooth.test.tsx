@@ -113,14 +113,14 @@ describe('a text row while its answer arrives', () => {
   })
 
   it('holds a code chip the veil has not reached, and lets it go with its first character', async () => {
-    await draw('')
-    await draw('Then run `pnpm test` now.')
+    await draw('So ')
+    await draw('So then run `pnpm test` now.')
     const chip = row().querySelector('code')!
     expect(chip.hasAttribute(REVEAL_PENDING_ATTRIBUTE)).toBe(true)
     for (let i = 0; i < 60 && chip.hasAttribute(REVEAL_PENDING_ATTRIBUTE); i++) frames(1)
     expect(chip.hasAttribute(REVEAL_PENDING_ATTRIBUTE)).toBe(false)
-    expect(shown().length).toBeGreaterThan('Then run '.length)
-    expect(shown().length).toBeLessThanOrEqual('Then run p'.length + 6)
+    expect(shown().length).toBeGreaterThan('So then run '.length)
+    expect(shown().length).toBeLessThanOrEqual('So then run p'.length + 6)
   })
 
   it('does not hold a chip that is already shown', async () => {
@@ -130,12 +130,12 @@ describe('a text row while its answer arrives', () => {
   })
 
   it('keeps the veil where it was when the row changes without being drawn again', async () => {
-    await draw('')
-    await draw(prose)
+    await draw('So ')
+    await draw('So ' + prose)
     frames(4)
     const before = shown()
-    expect(before.length).toBeGreaterThan(0)
-    expect(before.length).toBeLessThan(prose.length)
+    expect(before.length).toBeGreaterThan('So '.length)
+    expect(before.length).toBeLessThan('So '.length + prose.length)
     // What a code block's painting does: the text node is replaced by an equal one.
     const paragraph = row().querySelector('p')!
     await act(async () => {
@@ -145,7 +145,19 @@ describe('a text row while its answer arrives', () => {
     expect(veil.startContainer.isConnected).toBe(true)
     expect(shown()).toBe(before)
     frames(60)
+    expect(shown()).toBe('So ' + prose)
+  })
+
+  it('shows the first words at once when the row began with markup alone', async () => {
+    // A heading's "## " draws nothing: the row holds no text yet.
+    await draw('')
+    await draw(prose)
     expect(shown()).toBe(prose)
+    // What comes after them is paced again.
+    await draw(prose + 'More words follow.')
+    expect(shown()).toBe(prose)
+    frames(60)
+    expect(shown()).toBe(prose + 'More words follow.')
   })
 
   it('lets out paragraph after paragraph, counting only the ones that changed', async () => {

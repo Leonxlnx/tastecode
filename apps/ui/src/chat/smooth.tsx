@@ -13,6 +13,8 @@
  * batch of text, a code block painted), the blocks that changed are counted again, before the
  * browser paints (a MutationObserver: a code block repaints itself without the row). Blocks that
  * didn't change keep their count, so a long answer costs no more per batch than a short one.
+ * The first words show at once: what the row holds when it's drawn, or, when it began with markup
+ * alone (a heading's `## `), the first text that shows anything.
  *
  * Code chips and list bullets the veil hasn't reached wait for their first character
  * (`holdBox`), so no empty chip or lone bullet shows ahead of its text; a code block's card and
@@ -40,6 +42,8 @@ type Reveal = {
   watch: MutationObserver
   /** Each block's text when last counted (the Markdown's children). */
   blocks: Map<Element, number>
+  /** The row has shown text; until then it held markup alone (a heading's `## `). */
+  started: boolean
   drained: boolean
 }
 
@@ -86,6 +90,15 @@ function sync(el: HTMLElement, r: Reveal, records: MutationRecord[]) {
     }
   }
   const { length, fresh } = count(el, r, changed)
+  if (!r.started) {
+    // Nothing showed yet: the first words show at once, as they do when they come with the row.
+    r.length = length
+    if (length > 0) {
+      r.started = true
+      r.cursor.reset()
+    }
+    return
+  }
   // First the clock (it finds its place again if React replaced its text), then the boxes, which
   // it holds only past that place; all before the browser paints.
   // A count that went down (a bold's stars gone) goes to the clock too; no change, no arrival.
@@ -138,10 +151,12 @@ export function SayRow({ item, chat }: { item: Said; chat: string }) {
         held: new WeakSet(),
         watch,
         blocks: new Map(),
+        started: false,
         drained: false,
       }
       r = reveal.current = made
       r.length = count(el, r, null).length
+      r.started = r.length > 0
       r.cursor.reset()
       watch.observe(el, { childList: true, characterData: true, subtree: true })
       return
@@ -151,6 +166,7 @@ export function SayRow({ item, chat }: { item: Said; chat: string }) {
       r.watch.takeRecords()
       r.cursor.reset()
       r.length = count(el, r, null).length
+      r.started = r.length > 0
     } else if (!live) {
       // The last text and the end can come in one render: count it before finishing.
       const records = r.watch.takeRecords()
