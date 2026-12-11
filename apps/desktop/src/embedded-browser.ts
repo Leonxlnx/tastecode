@@ -7,12 +7,53 @@ import type { BrowserPermissions } from './browser-permissions.js'
  * which runs in the default session.
  */
 export const BROWSER_PARTITION = 'persist:harness-browser'
-const configuredSessions = new WeakSet<Session>()
-let lastConfigured: Session | undefined
 
-/** The Browser's session once anything made it: the one whose cookies a quit writes out. */
+/**
+ * The session of every page an agent opens or drives: in memory only (empty at every start),
+ * separate from the user's, so it never holds the user's sign-ins, site data, extensions or
+ * permissions. Agent tabs are refused every permission and every download.
+ */
+export const AGENT_BROWSER_PARTITION = 'harness-agent-browser'
+
+/**
+ * What a <webview> asks for in its partition attribute to run in the agent's session. Main
+ * decides: only this exact value gives the agent session, anything else the user's.
+ */
+export const AGENT_BROWSER_REQUEST = 'agent'
+
+/** Which of the two Browser sessions a session is. */
+export type BrowserSessionKind = 'user' | 'agent'
+
+const configuredSessions = new WeakMap<Session, BrowserSessionKind>()
+let userSession: Session | undefined
+
+/** The user's Browser session once anything made it: the one whose cookies a quit writes out. */
 export function configuredBrowserSession(): Session | undefined {
-  return lastConfigured
+  return userSession
+}
+
+/** The kind of a configured Browser session; undefined for any other session. */
+export function browserSessionKind(value: Session | undefined): BrowserSessionKind | undefined {
+  return value ? configuredSessions.get(value) : undefined
+}
+
+/**
+ * A page an agent may read or drive: a <webview> guest whose session is the agent's. Everything
+ * else (a tab in the user's session, the app's own window, a capture window) is refused.
+ */
+export function isAgentSessionGuest(
+  contents: Pick<WebContents, 'getType' | 'session'> | undefined | null,
+): boolean {
+  return (
+    !!contents &&
+    contents.getType() === 'webview' &&
+    browserSessionKind(contents.session) === 'agent'
+  )
+}
+
+/** The partition main gives a guest for what its <webview> asked. */
+export function guestPartition(requested: unknown): string {
+  return requested === AGENT_BROWSER_REQUEST ? AGENT_BROWSER_PARTITION : BROWSER_PARTITION
 }
 
 /** What the Browser's session does beyond refusing: asking for permissions, saving downloads. */
@@ -20,6 +61,8 @@ export type BrowserSessionServices = {
   permissions?: BrowserPermissions
   /** A download the user's own tab started; `embedder` is the window that shows the tab. */
   download?: (item: DownloadItem, embedder: WebContents | undefined) => void
+  /** The agent's session (made from AGENT_BROWSER_PARTITION), to tell a guest's session apart. */
+  agentSession?: () => Session
 }
 /** Guests an agent drives now, by webContents id: a download they start is cancelled. */
 const agentDrivenGuests = new Set<number>()
@@ -59,6 +102,8 @@ export function configureEmbeddedBrowser(
   services: BrowserSessionServices = {},
 ): void {
   owner.on('will-attach-webview', (event, webPreferences, params) => {
+    // Read before anything below overwrites it: the renderer's partition attribute.
+    const requested = webPreferences.partition ?? params['partition']
     delete webPreferences.preload
     webPreferences.allowRunningInsecureContent = false
     // Guest pages are arbitrary sites and dev servers. Like a background tab,
@@ -71,7 +116,7 @@ export function configureEmbeddedBrowser(
     webPreferences.nodeIntegration = false
     webPreferences.nodeIntegrationInSubFrames = false
     webPreferences.nodeIntegrationInWorker = false
-    webPreferences.partition = BROWSER_PARTITION
+    webPreferences.partition = guestPartition(requested)
     webPreferences.plugins = false
     webPreferences.sandbox = true
     webPreferences.spellcheck = false
@@ -84,7 +129,12 @@ export function configureEmbeddedBrowser(
   })
 
   owner.on('did-attach-webview', (_event, guest) => {
-    configureBrowserSession(guest.session, services)
+    const agent = services.agentSession?.()
+    configureBrowserSession(
+      guest.session,
+      services,
+      agent !== undefined && guest.session === agent ? 'agent' : 'user',
+    )
     guest.setUserAgent(browserUserAgent(guest.getUserAgent()))
 
     guest.setWindowOpenHandler(({ url, postBody, referrer }) => {
@@ -167,15 +217,18 @@ export function browserUserAgent(value: string): string {
 /**
  * Hardens the Browser's session once. Main configures it at start when extensions need it
  * early; otherwise the first guest that attaches does. Every permission is refused except what
- * `services.permissions` asks the user for, and never for a tab an agent drives.
+ * `services.permissions` asks the user for, and never for a tab an agent drives. The agent's
+ * session (`kind` 'agent') gets the same request guard, refuses every permission without asking
+ * and drops every download. A session keeps the kind it was first configured with.
  */
 export function configureBrowserSession(
   browserSession: Session,
   services: BrowserSessionServices = {},
+  kind: BrowserSessionKind = 'user',
 ): void {
   if (configuredSessions.has(browserSession)) return
-  configuredSessions.add(browserSession)
-  lastConfigured = browserSession
+  configuredSessions.set(browserSession, kind)
+  if (kind === 'user') userSession = browserSession
   // Programmatic loadURL/src changes skip will-navigate. Cancel through the
   // request API: stopping inside did-start-navigation can crash Chromium.
   browserSession.webRequest.onBeforeRequest((details, callback) => {
@@ -186,6 +239,14 @@ export function configureBrowserSession(
         !isExtensionBackground(details.url, details.webContents),
     })
   })
+  if (kind === 'agent') {
+    browserSession.setPermissionCheckHandler(() => false)
+    browserSession.setPermissionRequestHandler((_contents, _permission, callback) =>
+      callback(false),
+    )
+    browserSession.on('will-download', (event) => event.preventDefault())
+    return
+  }
   const permissions = services.permissions
   browserSession.setPermissionCheckHandler((contents, permission, origin, details) =>
     permissions

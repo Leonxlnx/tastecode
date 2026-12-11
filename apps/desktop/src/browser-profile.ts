@@ -21,6 +21,7 @@ import {
   type SitePermission,
 } from './browser-permissions.js'
 import {
+  AGENT_BROWSER_PARTITION,
   BROWSER_PARTITION,
   configureBrowserSession,
   configuredBrowserSession,
@@ -65,11 +66,18 @@ export function createBrowserProfile(options: {
       usable: macMicrophone,
     }),
     download: (item, embedder) => downloads.start(item, embedder),
+    agentSession: () => agentSession(),
   }
 
   const browserSession = () => {
     const made = session.fromPartition(BROWSER_PARTITION)
     configureBrowserSession(made, services)
+    return made
+  }
+  // The agent's: in memory, so it starts empty at every launch; no extensions are loaded into it.
+  const agentSession = () => {
+    const made = session.fromPartition(AGENT_BROWSER_PARTITION)
+    configureBrowserSession(made, services, 'agent')
     return made
   }
   const flush = async () => {
@@ -144,10 +152,12 @@ export function createBrowserProfile(options: {
       })
 
       // Signs out of every site: cookies, storage, service workers and cache of the Browser's
-      // session only. The extensions keep their own data and background service workers
-      // (clearing those stopped an extension's background until the next start).
+      // two sessions (the user's and the agent's) only. The extensions keep their own data and
+      // background service workers (clearing those stopped an extension's background until the
+      // next start).
       ipcMain.handle('harness:clearBrowserData', async (event) => {
         own(event)
+        await agentSession().clearData()
         const browser = browserSession()
         const extensionOrigins = browser.extensions
           .getAllExtensions()

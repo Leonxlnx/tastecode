@@ -1,9 +1,16 @@
 import type { Event, WebContents, WebPreferences } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  AGENT_BROWSER_PARTITION,
+  AGENT_BROWSER_REQUEST,
+  BROWSER_PARTITION,
   browserGuestUrl,
+  browserSessionKind,
+  configureBrowserSession,
   browserUserAgent,
   configureEmbeddedBrowser,
+  guestPartition,
+  isAgentSessionGuest,
   setAgentDrivenGuest,
 } from './embedded-browser.js'
 
@@ -300,6 +307,134 @@ describe('embedded browser guest', () => {
     beforeRequest({ resourceType: 'image', url: 'https://example.com/image.png' }, subresource)
     expect(subresource).toHaveBeenCalledWith({ cancel: false })
     expect(guestListeners.has('did-start-navigation')).toBe(false)
+  })
+
+  it('gives the agent session only for the exact agent request, the user session otherwise', () => {
+    expect(guestPartition(AGENT_BROWSER_REQUEST)).toBe(AGENT_BROWSER_PARTITION)
+    for (const other of [
+      undefined,
+      '',
+      'persist:yolren-browser',
+      'Agent',
+      'persist:agent',
+      'harness-agent-browser',
+    ])
+      expect(guestPartition(other)).toBe(BROWSER_PARTITION)
+    expect(AGENT_BROWSER_PARTITION.startsWith('persist:')).toBe(false)
+
+    const owner = ownerHarness()
+    configureEmbeddedBrowser(owner.contents)
+    const willAttach = owner.listener('will-attach-webview')
+    const agentPreferences: WebPreferences = { partition: AGENT_BROWSER_REQUEST }
+    willAttach({ preventDefault: vi.fn() }, agentPreferences, { src: 'https://a.test/' })
+    expect(agentPreferences.partition).toBe(AGENT_BROWSER_PARTITION)
+    // Read from the element's params when Electron leaves it out of the preferences.
+    const fromParams: WebPreferences = {}
+    willAttach({ preventDefault: vi.fn() }, fromParams, {
+      src: 'https://a.test/',
+      partition: AGENT_BROWSER_REQUEST,
+    })
+    expect(fromParams.partition).toBe(AGENT_BROWSER_PARTITION)
+    // A page can't pick the agent's partition name itself, or any other.
+    const named: WebPreferences = { partition: AGENT_BROWSER_PARTITION }
+    willAttach({ preventDefault: vi.fn() }, named, { src: 'https://a.test/' })
+    expect(named.partition).toBe(BROWSER_PARTITION)
+    const user: WebPreferences = { partition: 'persist:yolren-browser' }
+    willAttach({ preventDefault: vi.fn() }, user, { src: 'https://a.test/' })
+    expect(user.partition).toBe(BROWSER_PARTITION)
+  })
+
+  it('runs agent tabs in a session with the same guard, no permissions and no downloads', () => {
+    const owner = ownerHarness()
+    const permissions = { check: vi.fn(() => true), request: vi.fn(async () => true) }
+    const download = vi.fn()
+    const newSession = () => ({
+      webRequest: { onBeforeRequest: vi.fn() },
+      setPermissionCheckHandler: vi.fn(),
+      setPermissionRequestHandler: vi.fn(),
+      on: vi.fn(),
+    })
+    const agentSession = newSession()
+    const userSession = newSession()
+    configureEmbeddedBrowser(owner.contents, {
+      permissions,
+      download,
+      agentSession: () => agentSession as never,
+    })
+    const attach = (session: ReturnType<typeof newSession>) => {
+      const guest = {
+        getType: () => 'webview',
+        getUserAgent: () => '',
+        setUserAgent: vi.fn(),
+        on: vi.fn(),
+        loadURL: vi.fn(async () => undefined),
+        setWindowOpenHandler: vi.fn(),
+        session,
+      }
+      owner.listener('did-attach-webview')({}, guest)
+      return guest
+    }
+    const agentTab = attach(agentSession)
+    const userTab = attach(userSession)
+    expect(browserSessionKind(agentSession as never)).toBe('agent')
+    expect(browserSessionKind(userSession as never)).toBe('user')
+    expect(isAgentSessionGuest(agentTab as never)).toBe(true)
+    expect(isAgentSessionGuest(userTab as never)).toBe(false)
+    expect(isAgentSessionGuest({ getType: () => 'window', session: agentSession } as never)).toBe(
+      false,
+    )
+
+    // The same request guard as the user's tabs.
+    const beforeRequest = agentSession.webRequest.onBeforeRequest.mock.calls[0]![0]
+    for (const [url, cancel] of [
+      ['file:///C:/x.html', true],
+      ['http://192.168.1.1/', true],
+      ['chrome-extension://abc/options.html', true],
+      ['https://a.test/', false],
+      ['http://127.0.0.1:4690/', false],
+    ] as const) {
+      const callback = vi.fn()
+      beforeRequest(
+        { resourceType: 'mainFrame', url, webContents: { getType: () => 'webview' } },
+        callback,
+      )
+      expect(callback).toHaveBeenCalledWith({ cancel })
+    }
+    // Every permission refused without asking the user.
+    const check = agentSession.setPermissionCheckHandler.mock.calls[0]![0]
+    expect(check({ id: 1 }, 'notifications', 'https://a.test', {})).toBe(false)
+    const request = agentSession.setPermissionRequestHandler.mock.calls[0]![0]
+    const answered = vi.fn()
+    request({ id: 1, getURL: () => 'https://a.test/' }, 'media', answered, {
+      mediaTypes: ['audio'],
+    })
+    expect(answered).toHaveBeenCalledWith(false)
+    expect(permissions.check).not.toHaveBeenCalled()
+    expect(permissions.request).not.toHaveBeenCalled()
+    // Every download dropped, never handed to the profile.
+    const willDownload = agentSession.on.mock.calls.find(([name]) => name === 'will-download')![1]
+    const event = { preventDefault: vi.fn() }
+    willDownload(event, {}, { id: 1 })
+    expect(event.preventDefault).toHaveBeenCalledOnce()
+    expect(download).not.toHaveBeenCalled()
+    // The same window-open and navigation rules.
+    expect(agentTab.setWindowOpenHandler).toHaveBeenCalledOnce()
+    expect(agentTab.on.mock.calls.map(([name]) => name)).toEqual(
+      userTab.on.mock.calls.map(([name]) => name),
+    )
+  })
+
+  it('keeps the kind a session was first configured with', () => {
+    const session = {
+      webRequest: { onBeforeRequest: vi.fn() },
+      setPermissionCheckHandler: vi.fn(),
+      setPermissionRequestHandler: vi.fn(),
+      on: vi.fn(),
+    }
+    configureBrowserSession(session as never, {}, 'agent')
+    configureBrowserSession(session as never, {}, 'user')
+    expect(browserSessionKind(session as never)).toBe('agent')
+    expect(session.setPermissionCheckHandler).toHaveBeenCalledOnce()
   })
 
   it.each([
