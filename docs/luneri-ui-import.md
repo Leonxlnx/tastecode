@@ -431,6 +431,17 @@ empty space as tall as those turns were when last drawn (`chat/window.ts`, ours,
   `rowsAfter`. Why: a turn's rows are no longer all siblings in the column.
 - `chat/rows.ts` (ours): `rowsOf` also says where each turn's rows start (`starts`).
 
+### `apps/ui/src`: a streamed answer revealed at an even pace (speed, 2026-12-11)
+
+The classic interface's reveal clock, brought over (`chat/reveal-clock.ts`, ours, with its test and
+fixture; `chat/smooth.tsx` and `styles/features/stream.css`, ours, say how it is used here).
+
+- `chat/ChatView.tsx`: the text row is drawn by `SayRow` (`chat/smooth.tsx`), which draws the same
+  `div.yl-say` with his `Markdown` and, while the answer is live, veils the text not shown yet;
+  his `Markdown` import moved there. Why: agents' text arrives in bursts and was drawn as it
+  came, a line ahead and then nothing; the classic interface (v0.5.1) revealed it 100-180 ms
+  behind the agent at an even pace.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
