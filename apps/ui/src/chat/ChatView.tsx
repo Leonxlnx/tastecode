@@ -96,7 +96,9 @@ const sizeOf = (item: ChatItem | undefined) => {
   }
 }
 
-function Stuck({ since }: { since: number }) {
+/** Drawn anew (`key`) with everything that comes from the agent: quiet since it was drawn. */
+function Stuck() {
+  const [since] = useState(() => Date.now())
   const [now, setNow] = useState(() => Date.now())
   const late = now - since >= STUCK_MS
   useEffect(() => {
@@ -318,8 +320,6 @@ export function ChatView({
   const look = runningLook(id)
   const last = data.items[data.items.length - 1]
   const pulse = `${data.items.length}:${last?.id ?? ''}:${sizeOf(last)}:${info?.doing ?? ''}:${summary?.state ?? ''}`
-  const [quietSince, setQuietSince] = useState(() => Date.now())
-  useEffect(() => setQuietSince(Date.now()), [pulse])
   const goal = useGoal(id)
   const tasks = info?.tasks ?? []
   const tasksKey = JSON.stringify(tasks)
@@ -656,7 +656,7 @@ export function ChatView({
                 {waiting ? 'Waiting for you' : info?.doing ? info.doing : <SwapText text={word} />}
               </span>
               {info?.since ? <Clock since={info.since} /> : null}
-              {!waiting && <Stuck key={quietSince} since={quietSince} />}
+              {!waiting && <Stuck key={pulse} />}
               <span className="yl-thread__gap" />
               <button className="yl-now__stop yl-hov" onClick={() => stopChat(id)}>
                 <kbd>esc</kbd> to stop
