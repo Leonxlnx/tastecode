@@ -37,6 +37,7 @@ import {
 import { accountPool } from './account-pool.js'
 import { accountRead, type AccountIdentity } from './account-identity.js'
 import { checkpointLabel } from './slice-code-units.js'
+import { checkoutFiles, ownOnly, RECOVERY_CHECKPOINT_LABEL, writtenPaths } from './restore-scope.js'
 import { canonicalCheckoutRoot, CheckoutAccess } from './checkout-access.js'
 import {
   ProviderControls,
@@ -5425,19 +5426,43 @@ export class Orchestrator {
         threadId,
         repoPath,
         checkpoint.commit,
+        this.#restoredFiles(threadId, checkpoint),
       )
 
       // Rolling the files back without this would leave the transcript
       // describing work that no longer exists on disk.
       try {
         this.#dropInboxProjection(threadId)
-        const undo = this.#store.saveRestoreUndo(threadId, checkpoint.seq, replaced.commit)
+        const undo = this.#store.saveRestoreUndo(
+          threadId,
+          checkpoint.seq,
+          replaced.commit,
+          replaced.files,
+        )
         return { undo }
       } catch (error) {
-        await restoreSnapshot(repoPath, replaced.commit)
+        await restoreSnapshot(repoPath, replaced.commit, undefined, replaced.files)
         throw error
       }
     })
+  }
+
+  /**
+   * The files going back to a checkpoint touches: the ones this chat changed
+   * since, as git names them in its checkout. Other chats, the user, an editor
+   * or a generator may have changed files in the same folder meanwhile; theirs
+   * stay. What the chat changed is what its agent, and the sub-agents it
+   * started, said they wrote after the checkpoint (see restore-scope.ts).
+   *
+   * Undefined (the whole folder) for the checkpoint a failed restore leaves:
+   * it holds the folder as it was before, and is there to bring all of it back.
+   */
+  #restoredFiles(threadId: string, checkpoint: StoredCheckpoint): string[] | undefined {
+    if (checkpoint.label === RECOVERY_CHECKPOINT_LABEL) return undefined
+    const written = [threadId, ...this.#store.ownedThreadIds(threadId)].flatMap((id) =>
+      writtenPaths(this.#store.writesAfter(id, checkpoint.seq)),
+    )
+    return checkoutFiles(this.#repoPath(threadId), written)
   }
 
   /** Reverse the latest restore, including both files and conversation. */
@@ -5448,12 +5473,18 @@ export class Orchestrator {
       if (!stored || !undo) throw new Error('restore can no longer be undone')
 
       const repoPath = this.#repoPath(threadId)
-      const replaced = await this.#restoreSnapshotWithRecovery(threadId, repoPath, undo.commit)
+      // The files the restore put back, and no others.
+      const replaced = await this.#restoreSnapshotWithRecovery(
+        threadId,
+        repoPath,
+        undo.commit,
+        undo.files,
+      )
       try {
         this.#store.applyRestoreUndo(threadId, token)
         this.#dropInboxProjection(threadId)
       } catch (error) {
-        await restoreSnapshot(repoPath, replaced.commit)
+        await restoreSnapshot(repoPath, replaced.commit, undefined, replaced.files)
         throw error
       }
     })
@@ -5586,9 +5617,14 @@ export class Orchestrator {
     )
   }
 
-  async #restoreSnapshotWithRecovery(threadId: string, repoPath: string, commit: string) {
+  async #restoreSnapshotWithRecovery(
+    threadId: string,
+    repoPath: string,
+    commit: string,
+    files: readonly string[] | undefined,
+  ) {
     try {
-      return await restoreSnapshot(repoPath, commit, this.#store.checkpointNamespace)
+      return await restoreSnapshot(repoPath, commit, this.#store.checkpointNamespace, files)
     } catch (error) {
       if (error instanceof RestoreSnapshotError) {
         try {
@@ -5596,7 +5632,7 @@ export class Orchestrator {
             threadId,
             seq: this.#store.lastSeq(threadId),
             commit: error.snapshot.commit,
-            label: 'Recovery: original files before failed restore',
+            label: RECOVERY_CHECKPOINT_LABEL,
           })
         } catch {
           // The original message still names the commit holding the files.
@@ -5611,14 +5647,19 @@ export class Orchestrator {
     }
   }
 
-  /** What the agent has changed since a checkpoint, so a restore is informed. */
+  /**
+   * What going back to a checkpoint would put back, so a restore is informed:
+   * the files that changed since, of those this chat changed itself.
+   */
   async changedSinceCheckpoint(threadId: string, checkpointId: number): Promise<string[]> {
     const stored = this.#store.thread(threadId)
     const checkpoint = this.#store.checkpoint(checkpointId)
     if (!stored || !checkpoint || checkpoint.threadId !== threadId) {
       throw new Error('no such checkpoint')
     }
-    return changedSince(this.#repoPath(threadId), checkpoint.commit)
+    const changed = await changedSince(this.#repoPath(threadId), checkpoint.commit)
+    const own = this.#restoredFiles(threadId, checkpoint)
+    return own === undefined ? changed : ownOnly(changed, own)
   }
 
   /** Upgrade saved checkpoints from versions that did not create Git refs. */
