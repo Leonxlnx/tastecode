@@ -64,7 +64,8 @@ import {
   switchedTo,
 } from './words'
 
-/** What happens in a chat goes to the window together, this often (the host's `FLUSH_MS`). */
+/** What happens in a chat goes to the window together, this often at most (the host's
+    `FLUSH_MS`); a window that draws frames gets it on its next frame (`schedule`). */
 export const FLUSH_MS = 24
 /** How many of a chat's newest turns come when it's opened, and how many more per ask. */
 export const NEWEST_TURNS = 30
@@ -135,6 +136,8 @@ type Open = {
   /** The window asked for it (`chat.open`). */
   wanted: boolean
   timer: ReturnType<typeof setTimeout> | undefined
+  /** The frame a flush waits for (`schedule`). */
+  frame: number | undefined
   /** Where its earlier turns start, when not all of them are here. */
   older: string | null
   /** Earlier turns are being read. */
@@ -305,6 +308,7 @@ export function createChatService(deps: {
       sent: false,
       wanted: false,
       timer: undefined,
+      frame: undefined,
       older: null,
       paging: false,
       source: setup.agent,
@@ -331,9 +335,16 @@ export function createChatService(deps: {
 
   /* ---------- Telling the window ---------- */
 
-  function sendHistory(chat: Open) {
+  /** Calls off a flush that's waiting. */
+  function unschedule(chat: Open) {
     clearTimeout(chat.timer)
     chat.timer = undefined
+    if (chat.frame !== undefined) cancelAnimationFrame(chat.frame)
+    chat.frame = undefined
+  }
+
+  function sendHistory(chat: Open) {
+    unschedule(chat)
     // What's queued is in the history itself.
     chat.mirror.drain()
     chat.sent = true
@@ -341,8 +352,7 @@ export function createChatService(deps: {
   }
 
   function flush(chat: Open) {
-    clearTimeout(chat.timer)
-    chat.timer = undefined
+    unschedule(chat)
     // Not shown yet: what's queued goes with the history when it does.
     if (!chat.sent || chat.loading) return
     const { events, reset } = chat.mirror.drain()
@@ -350,8 +360,15 @@ export function createChatService(deps: {
     else if (events.length > 0) emit({ type: 'chat.events', chat: chat.ui, events })
   }
 
+  // On the window's next frame: what came in is drawn in that frame, and two batches never go
+  // into one frame. A streamed answer comes in hundreds of pieces a second; on a timer of its
+  // own a batch waited up to FLUSH_MS and then up to a frame more, and the frames it landed in
+  // were uneven. The timer stays for a window that draws no frames (hidden, or a test).
   const schedule = (chat: Open) => {
-    chat.timer ??= setTimeout(() => flush(chat), FLUSH_MS)
+    if (chat.timer !== undefined) return
+    chat.timer = setTimeout(() => flush(chat), FLUSH_MS)
+    if (typeof requestAnimationFrame === 'function')
+      chat.frame = requestAnimationFrame(() => flush(chat))
   }
 
   const note = (chat: Open, text: string) => {
@@ -662,7 +679,7 @@ export function createChatService(deps: {
   }
 
   function forget(chat: Open) {
-    clearTimeout(chat.timer)
+    unschedule(chat)
     chats.delete(chat.ui)
     if (chat.thread) threads.delete(chat.thread)
   }

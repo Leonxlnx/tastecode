@@ -347,6 +347,62 @@ describe('chat.open', () => {
     expect(batches[0]?.events.at(-1)).toEqual({ add: 'm2', text: 'abc' })
   })
 
+  it('tells a window that draws frames on its next frame, once', async () => {
+    const frames = new Map<number, FrameRequestCallback>()
+    let made = 0
+    vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => {
+      frames.set(++made, fn)
+      return made
+    })
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id))
+    const frame = () => {
+      const due = [...frames.values()]
+      frames.clear()
+      for (const fn of due) fn(0)
+    }
+    try {
+      const { service, of, transport } = engine({
+        'thread.history': () => ({
+          events: [{ seq: 1, event: started() }],
+          running: true,
+          approval: 'auto',
+          page: { olderCursor: null, snapshotSeq: 1 },
+        }),
+      })
+      await wait()
+      service.handle({ type: 'chat.open', chat: 'th-1' })
+      await wait()
+      expect(of('chat.history')).toHaveLength(1)
+      transport.emit('thread.event', { threadId: 'th-1', event: text('m2', '', 'started'), seq: 2 })
+      for (const [index, piece] of ['a', 'b'].entries())
+        transport.emit('thread.event', {
+          threadId: 'th-1',
+          event: { type: 'item.delta', turnId: 't1', itemId: 'm2', textDelta: piece },
+          seq: 3 + index,
+        })
+      expect(of('chat.events')).toEqual([])
+      // The frame comes before the timer would: everything so far goes in it.
+      frame()
+      expect(of('chat.events')).toHaveLength(1)
+      expect(of('chat.events')[0]?.events.at(-1)).toEqual({ add: 'm2', text: 'ab' })
+      // The timer it no longer needs sends nothing more.
+      await wait(FLUSH_MS)
+      expect(of('chat.events')).toHaveLength(1)
+      // A window that draws no frames (hidden) still gets the next batch on the timer.
+      transport.emit('thread.event', {
+        threadId: 'th-1',
+        event: { type: 'item.delta', turnId: 't1', itemId: 'm2', textDelta: 'c' },
+        seq: 5,
+      })
+      await wait(FLUSH_MS)
+      expect(of('chat.events')).toHaveLength(2)
+      expect(of('chat.events')[1]?.events).toEqual([{ add: 'm2', text: 'c' }])
+      expect(frames.size).toBe(0)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('takes events that came while the history was read, once', async () => {
     let answer: (value: unknown) => void = () => {}
     const { service, of, transport } = engine({
