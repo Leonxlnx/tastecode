@@ -1,0 +1,285 @@
+/**
+ * The Windows helper behind computer use: a Windows PowerShell 5.1 script (part of every
+ * Windows 10 and 11) that compiles a small C# class once and then answers one JSON request per
+ * line on stdin with one JSON line on stdout. It reads the screen with GDI (CopyFromScreen) and
+ * moves the pointer and presses keys with SendInput, the same input path a person's mouse and
+ * keyboard take, so it works with every app the user could click themselves (not with apps
+ * running as administrator, which Windows shields from a normal process, nor on a locked screen).
+ *
+ * It is a script rather than a native module so no binary ships or needs building per
+ * architecture; the server writes it into its own data folder and starts it with -File.
+ *
+ * Requests: {"id":n,"op":"screen"} | {"id":n,"op":"screenshot","width":w,"height":h}
+ *   | {"id":n,"op":"click","x":x,"y":y,"button":"left","count":1}
+ *   | {"id":n,"op":"type","text":"..."} | {"id":n,"op":"key","modifiers":["ctrl"],"key":"c"}
+ *   | {"id":n,"op":"scroll","x":x,"y":y,"dx":0,"dy":3}
+ * Answers: {"id":n,"ok":true,...} or {"id":n,"ok":false,"error":"..."}; first {"ready":true}.
+ * Coordinates are physical pixels of the main display: the process declares itself DPI aware.
+ */
+
+const CSHARP = String.raw`
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+public static class TasteCodeComputer {
+  [StructLayout(LayoutKind.Sequential)]
+  struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+  [StructLayout(LayoutKind.Sequential)]
+  struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+  [StructLayout(LayoutKind.Explicit)]
+  struct INPUTUNION { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+  [StructLayout(LayoutKind.Sequential)]
+  struct INPUT { public uint type; public INPUTUNION u; }
+
+  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, INPUT[] inputs, int size);
+  [DllImport("user32.dll")] static extern short VkKeyScan(char ch);
+  [DllImport("user32.dll")] static extern uint GetDoubleClickTime();
+
+  const uint INPUT_MOUSE = 0;
+  const uint INPUT_KEYBOARD = 1;
+  const uint KEYEVENTF_EXTENDEDKEY = 0x1;
+  const uint KEYEVENTF_KEYUP = 0x2;
+  const uint KEYEVENTF_UNICODE = 0x4;
+  const uint MOUSEEVENTF_LEFTDOWN = 0x2;
+  const uint MOUSEEVENTF_LEFTUP = 0x4;
+  const uint MOUSEEVENTF_RIGHTDOWN = 0x8;
+  const uint MOUSEEVENTF_RIGHTUP = 0x10;
+  const uint MOUSEEVENTF_MIDDLEDOWN = 0x20;
+  const uint MOUSEEVENTF_MIDDLEUP = 0x40;
+  const uint MOUSEEVENTF_WHEEL = 0x800;
+  const uint MOUSEEVENTF_HWHEEL = 0x1000;
+  const int WHEEL_DELTA = 120;
+
+  public static void Init() { SetProcessDPIAware(); }
+
+  static int Width() { return GetSystemMetrics(0); }
+  static int Height() { return GetSystemMetrics(1); }
+
+  public static string Screen() {
+    return ",\"width\":" + Width() + ",\"height\":" + Height();
+  }
+
+  public static string Screenshot(int width, int height) {
+    int sw = Width(), sh = Height();
+    if (width < 1 || height < 1 || width > sw || height > sh) throw new Exception("bad picture size");
+    using (Bitmap full = new Bitmap(sw, sh, PixelFormat.Format24bppRgb)) {
+      try {
+        using (Graphics g = Graphics.FromImage(full)) {
+          g.CopyFromScreen(0, 0, 0, 0, new Size(sw, sh), CopyPixelOperation.SourceCopy);
+        }
+      } catch (Exception) {
+        throw new Exception("The screen could not be read: it may be locked, or another desktop (such as a sign-in or UAC prompt) is shown.");
+      }
+      Bitmap picture = full;
+      if (width != sw || height != sh) {
+        picture = new Bitmap(width, height, PixelFormat.Format24bppRgb);
+        using (Graphics g = Graphics.FromImage(picture)) {
+          g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+          g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+          g.CompositingQuality = CompositingQuality.HighQuality;
+          g.DrawImage(full, 0, 0, width, height);
+        }
+      }
+      try {
+        using (MemoryStream stream = new MemoryStream()) {
+          picture.Save(stream, ImageFormat.Png);
+          return ",\"screenWidth\":" + sw + ",\"screenHeight\":" + sh + ",\"png\":\"" + Convert.ToBase64String(stream.ToArray()) + "\"";
+        }
+      } finally {
+        if (picture != full) picture.Dispose();
+      }
+    }
+  }
+
+  static void Send(INPUT[] inputs) {
+    if (inputs.Length == 0) return;
+    uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+    if (sent != inputs.Length) {
+      throw new Exception("Windows blocked the input: the window under the pointer may belong to an app running as administrator, or the screen is locked.");
+    }
+  }
+
+  static INPUT Mouse(uint flags, int data) {
+    INPUT input = new INPUT();
+    input.type = INPUT_MOUSE;
+    input.u.mi.dwFlags = flags;
+    input.u.mi.mouseData = unchecked((uint)data);
+    return input;
+  }
+
+  static INPUT Key(ushort vk, bool up, bool extended) {
+    INPUT input = new INPUT();
+    input.type = INPUT_KEYBOARD;
+    input.u.ki.wVk = vk;
+    input.u.ki.dwFlags = (up ? KEYEVENTF_KEYUP : 0) | (extended ? KEYEVENTF_EXTENDEDKEY : 0);
+    return input;
+  }
+
+  static INPUT Unicode(char ch, bool up) {
+    INPUT input = new INPUT();
+    input.type = INPUT_KEYBOARD;
+    input.u.ki.wScan = ch;
+    input.u.ki.dwFlags = KEYEVENTF_UNICODE | (up ? KEYEVENTF_KEYUP : 0);
+    return input;
+  }
+
+  static void MoveTo(int x, int y) {
+    int sw = Width(), sh = Height();
+    if (x < 0 || y < 0 || x >= sw || y >= sh) throw new Exception("The point is outside the screen.");
+    if (!SetCursorPos(x, y)) throw new Exception("Windows did not move the pointer.");
+    Thread.Sleep(30);
+  }
+
+  public static void Click(int x, int y, string button, int count) {
+    uint down = MOUSEEVENTF_LEFTDOWN, up = MOUSEEVENTF_LEFTUP;
+    if (button == "right") { down = MOUSEEVENTF_RIGHTDOWN; up = MOUSEEVENTF_RIGHTUP; }
+    else if (button == "middle") { down = MOUSEEVENTF_MIDDLEDOWN; up = MOUSEEVENTF_MIDDLEUP; }
+    MoveTo(x, y);
+    int gap = (int)Math.Min(60, GetDoubleClickTime() / 4);
+    for (int i = 0; i < count; i++) {
+      Send(new INPUT[] { Mouse(down, 0), Mouse(up, 0) });
+      if (i + 1 < count) Thread.Sleep(gap);
+    }
+  }
+
+  public static void Scroll(int x, int y, int dx, int dy) {
+    MoveTo(x, y);
+    for (int i = 0; i < Math.Abs(dy); i++) {
+      Send(new INPUT[] { Mouse(MOUSEEVENTF_WHEEL, dy > 0 ? -WHEEL_DELTA : WHEEL_DELTA) });
+      Thread.Sleep(15);
+    }
+    for (int i = 0; i < Math.Abs(dx); i++) {
+      Send(new INPUT[] { Mouse(MOUSEEVENTF_HWHEEL, dx > 0 ? WHEEL_DELTA : -WHEEL_DELTA) });
+      Thread.Sleep(15);
+    }
+  }
+
+  public static void Type(string text) {
+    foreach (char ch in text) {
+      if (ch == '\r') continue;
+      if (ch == '\n') Send(new INPUT[] { Key(0x0D, false, false), Key(0x0D, true, false) });
+      else if (ch == '\t') Send(new INPUT[] { Key(0x09, false, false), Key(0x09, true, false) });
+      else Send(new INPUT[] { Unicode(ch, false), Unicode(ch, true) });
+      Thread.Sleep(4);
+    }
+  }
+
+  static ushort VirtualKey(string name, out bool extended) {
+    extended = false;
+    switch (name) {
+      case "ctrl": return 0x11;
+      case "shift": return 0x10;
+      case "alt": return 0x12;
+      case "meta": extended = true; return 0x5B;
+      case "enter": return 0x0D;
+      case "tab": return 0x09;
+      case "escape": return 0x1B;
+      case "backspace": return 0x08;
+      case "space": return 0x20;
+      case "capslock": return 0x14;
+      case "printscreen": return 0x2C;
+      case "delete": extended = true; return 0x2E;
+      case "insert": extended = true; return 0x2D;
+      case "up": extended = true; return 0x26;
+      case "down": extended = true; return 0x28;
+      case "left": extended = true; return 0x25;
+      case "right": extended = true; return 0x27;
+      case "home": extended = true; return 0x24;
+      case "end": extended = true; return 0x23;
+      case "pageup": extended = true; return 0x21;
+      case "pagedown": extended = true; return 0x22;
+      case "contextmenu": extended = true; return 0x5D;
+    }
+    if (name.Length >= 2 && name[0] == 'f') {
+      int n;
+      if (int.TryParse(name.Substring(1), out n) && n >= 1 && n <= 24) return (ushort)(0x70 + n - 1);
+    }
+    if (name.Length == 1) {
+      char ch = name[0];
+      if (ch >= 'a' && ch <= 'z') return (ushort)(0x41 + ch - 'a');
+      if (ch >= '0' && ch <= '9') return (ushort)ch;
+      short scan = VkKeyScan(ch);
+      if (scan != -1 && (scan & 0xFF) != 0xFF) return (ushort)(scan & 0xFF);
+    }
+    throw new Exception("This keyboard has no key for \"" + name + "\".");
+  }
+
+  public static void Press(string[] modifiers, string key) {
+    bool extended;
+    ushort[] held = new ushort[modifiers.Length];
+    bool[] heldExtended = new bool[modifiers.Length];
+    for (int i = 0; i < modifiers.Length; i++) {
+      held[i] = VirtualKey(modifiers[i], out extended);
+      heldExtended[i] = extended;
+    }
+    ushort main = VirtualKey(key, out extended);
+    INPUT[] inputs = new INPUT[held.Length * 2 + 2];
+    int at = 0;
+    for (int i = 0; i < held.Length; i++) inputs[at++] = Key(held[i], false, heldExtended[i]);
+    inputs[at++] = Key(main, false, extended);
+    inputs[at++] = Key(main, true, extended);
+    for (int i = held.Length - 1; i >= 0; i--) inputs[at++] = Key(held[i], true, heldExtended[i]);
+    Send(inputs);
+  }
+
+  public static string Json(string text) {
+    StringBuilder builder = new StringBuilder("\"");
+    foreach (char ch in text) {
+      if (ch == '"') builder.Append("\\\"");
+      else if (ch == '\\') builder.Append("\\\\");
+      else if (ch < 0x20 || ch > 0x7E) builder.Append("\\u").Append(((int)ch).ToString("x4"));
+      else builder.Append(ch);
+    }
+    return builder.Append('"').ToString();
+  }
+}
+`
+
+const POWERSHELL = String.raw`
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+Add-Type -TypeDefinition $source -ReferencedAssemblies System.Drawing
+[TasteCodeComputer]::Init()
+[Console]::Out.WriteLine('{"ready":true}')
+[Console]::Out.Flush()
+while ($true) {
+  $line = [Console]::In.ReadLine()
+  if ($null -eq $line) { break }
+  $id = 0
+  try {
+    $request = ConvertFrom-Json $line
+    $id = [int]$request.id
+    $out = ''
+    switch ([string]$request.op) {
+      'screen' { $out = [TasteCodeComputer]::Screen() }
+      'screenshot' { $out = [TasteCodeComputer]::Screenshot([int]$request.width, [int]$request.height) }
+      'click' { [TasteCodeComputer]::Click([int]$request.x, [int]$request.y, [string]$request.button, [int]$request.count) }
+      'scroll' { [TasteCodeComputer]::Scroll([int]$request.x, [int]$request.y, [int]$request.dx, [int]$request.dy) }
+      'type' { [TasteCodeComputer]::Type([string]$request.text) }
+      'key' { [TasteCodeComputer]::Press([string[]]@($request.modifiers | Where-Object { $_ }), [string]$request.key) }
+      default { throw "unknown request" }
+    }
+    [Console]::Out.WriteLine('{"id":' + $id + ',"ok":true' + $out + '}')
+  } catch {
+    $message = $_.Exception.Message
+    if ($_.Exception.InnerException) { $message = $_.Exception.InnerException.Message }
+    [Console]::Out.WriteLine('{"id":' + $id + ',"ok":false,"error":' + [TasteCodeComputer]::Json([string]$message) + '}')
+  }
+  [Console]::Out.Flush()
+}
+`
+
+/** The script file's text: the C# in a here-string, then the loop. */
+export const WINDOWS_HELPER_SCRIPT = `$source = @'
+${CSHARP.trim()}
+'@
+${POWERSHELL.trimStart()}`
