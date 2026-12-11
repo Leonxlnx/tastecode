@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { ChatImportJobSchema, ChatImportScanSchema } from './chat-import.js'
+import { ComputerUseStatusSchema } from './computer.js'
 import {
   ModelConnectionListSchema,
   ModelConnectionModelsSchema,
@@ -2642,6 +2643,25 @@ export const methods = {
     params: z.object({ deviceId: z.string().min(1) }),
     result: PhoneAccessStatusSchema,
   },
+  /** Whether computer use is available here, turned on, and which chats control the computer. */
+  'computerUse.status': {
+    params: z.object({}),
+    result: ComputerUseStatusSchema,
+  },
+  /** Turning computer use off also ends every chat's control at once. */
+  'computerUse.setEnabled': {
+    params: z.object({ enabled: z.boolean() }),
+    result: ComputerUseStatusSchema,
+  },
+  /**
+   * End a chat's control of the computer: the action under way is cancelled,
+   * the chat's turn stops, and its next action asks the user again. Without
+   * `threadId`, every chat's.
+   */
+  'computerUse.stop': {
+    params: z.object({ threadId: z.string().min(1).optional() }),
+    result: ComputerUseStatusSchema,
+  },
   'sidebar.updateSettings': {
     params: SidebarSettingsSchema.partial(),
     result: SidebarSettingsSchema,
@@ -2931,6 +2951,8 @@ export const channels = {
   'projects.changed': z.object({}),
   /** Phone access changed: turned on or off, a phone paired, connected or left. */
   'phone.changed': PhoneAccessStatusSchema,
+  /** Computer use was turned on or off, or a chat began or ended controlling the computer. */
+  'computerUse.changed': ComputerUseStatusSchema,
   'terminal.output': z.object({
     terminalId: TerminalIdSchema,
     data: z.string(),
