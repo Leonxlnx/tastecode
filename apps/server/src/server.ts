@@ -34,6 +34,7 @@ import { PushBus } from './push-bus.js'
 import { storeLocation } from './data-location.js'
 import { acquireDataLease } from './data-lease.js'
 import { BrowserCommandCoordinator } from './browser-commands.js'
+import { WindowsComputerDriver } from './computer-use/windows-driver.js'
 import { PreviewCaptureCoordinator } from './preview-capture.js'
 import type { CheckoutPullRequests } from './checkout-pull-request.js'
 import type { PullRequestService } from './pull-requests.js'
@@ -420,6 +421,15 @@ export function startServer(
     browserTools: {
       run: (caller, request, signal) => browserCommands.run(caller.threadId, request, signal),
     },
+    // Computer use drives this machine's screen: Windows for now (macOS needs its own driver).
+    ...(process.platform === 'win32'
+      ? {
+          computerDriver: new WindowsComputerDriver({
+            helperDir: path.join(simulatorDataRoot, 'computer-use'),
+          }),
+        }
+      : {}),
+    onComputerUseChanged: (status) => push.broadcast('computerUse.changed', status),
     simulatorAgent: {
       serverId: SIMULATOR_MCP_SERVER_ID,
       instructions: SIMULATOR_AGENT_INSTRUCTIONS,
@@ -2188,6 +2198,15 @@ export function startServer(
 
       case 'phone.removeDevice':
         return phoneAccess.removeDevice(parseParams(method, params).deviceId)
+
+      case 'computerUse.status':
+        return orchestrator.computerUseStatus()
+
+      case 'computerUse.setEnabled':
+        return orchestrator.setComputerUseEnabled(parseParams(method, params).enabled)
+
+      case 'computerUse.stop':
+        return orchestrator.stopComputerUse(parseParams(method, params).threadId)
 
       case 'sidebar.updateSettings': {
         const update = parseParams(method, params)
