@@ -196,7 +196,11 @@ export class ComputerUseBroker {
     await this.#permission(threadId, turnId, signal)
     const release = await this.#lock(signal)
     try {
-      // While it waited, the user may have pressed Stop, or another chat may have taken over.
+      // While it waited, the turn may have ended, the user may have pressed Stop, or another
+      // chat may have taken over.
+      if (!this.#stillTurn(threadId, turnId)) {
+        throw new AgentToolError('The turn ended. Continue without computer use.')
+      }
       if (!this.#isAllowed(threadId, turnId)) {
         throw new AgentToolError('The user stopped computer use. Continue without it.')
       }
@@ -325,6 +329,14 @@ export class ComputerUseBroker {
     throw new AgentToolError(
       'The user did not allow computer use for this task. Continue without it.',
     )
+  }
+
+  #stillTurn(threadId: string, turnId: string): boolean {
+    try {
+      return this.#host.turnOf(threadId) === turnId
+    } catch {
+      return false
+    }
   }
 
   #isAllowed(threadId: string, turnId: string): boolean {
