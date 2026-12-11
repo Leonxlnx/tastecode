@@ -2547,6 +2547,33 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Pull request status and Fix CI in Changes
+                <span
+                  class="ui ui-yes"
+                  title="Under the branch row of the Changes foot: checks running, passed or which job failed, the review decision, and Fix CI (draft PR, base dev)."
+                  >new UI</span
+                >
+                <span class="d"
+                  >under the branch and its PR chip, while the pull request is open: Checks running,
+                  Checks passed, or the failed job by name ("X and 2 more failed", from the desktop
+                  host's prs.detail, asked only while checks fail and at most every 5 min), and the
+                  review decision (Approved, Changes asked, Review required;
+                  pullRequests.forCheckout reviewDecision). Read again while Changes is up and the
+                  window visible: every 60 s while checks run, every 5 min while open, never once
+                  merged or closed, and when the chat's turn starts or ends; nothing on the
+                  streaming path. Fix CI (the chat working in that folder, idle) reads the end of
+                  the failed GitHub Actions job's log through the desktop host (prs.log: gh api
+                  repos/O/R/actions/jobs/J/logs, last 60 lines up to the last error, timestamps and
+                  colours out) and sends the chat's agent one plain-text message: the job, its
+                  workflow, the pull request, the job page, the log, and "fix it on this branch and
+                  push"; any provider</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Per-hunk and per-file accept or reject
                 <span class="ui ui-gap">UI removed, gap 33</span>
                 <span class="d"
