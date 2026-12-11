@@ -9,8 +9,9 @@
  * final the moment text appears and nothing below it moves later; the part not shown yet is
  * painted in transparent ink (`::highlight(yl-veil)`, styles/features/stream.css), and the clock
  * moves the veil's start a few characters every frame, about 100-180 ms behind the agent. Per
- * frame that's no React render, no DOM change and no layout; per batch of text (FLUSH_MS), one
- * walk over the row's text nodes to count them.
+ * frame that's no React render, no DOM change and no layout; per change of the row's DOM (a
+ * batch of text, a code block painted), one walk over its text nodes to count them, before the
+ * browser paints (a MutationObserver: a code block repaints itself without the row).
  *
  * Code chips and list bullets the veil hasn't reached wait for their first character
  * (`holdBox`), so no empty box shows ahead of its text. A row drawn finished (history, a chat
@@ -34,6 +35,21 @@ type Reveal = {
   length: number
   source: string
   held: WeakSet<Element>
+  watch: MutationObserver
+}
+
+/** After any change of the row's DOM: boxes past the veil wait, more text is revealed. */
+function sync(el: HTMLElement, r: Reveal) {
+  const length = textLength(el)
+  for (const box of el.querySelectorAll(BOXES)) {
+    if (r.held.has(box)) continue
+    r.held.add(box)
+    r.cursor.holdBox(box)
+  }
+  // Markdown that closes (a bold's stars) can count a few characters less than before.
+  if (length > r.length) r.cursor.appended(length - r.length)
+  else r.cursor.changed()
+  r.length = length
 }
 
 export function SayRow({ item, chat }: { item: Said; chat: string }) {
@@ -42,7 +58,7 @@ export function SayRow({ item, chat }: { item: Said; chat: string }) {
   const live = Boolean(item.live)
   const text = item.text
 
-  // After every render: what more the row holds is revealed over the next frames.
+  // After every render: a live row gets a cursor; what's new reaches it through the observer.
   useLayoutEffect(() => {
     const el = root.current
     if (!el) return
@@ -50,33 +66,31 @@ export function SayRow({ item, chat }: { item: Said; chat: string }) {
     if (!r) {
       // Only text that arrives while the row is drawn: what's there now shows.
       if (!live) return
+      const watch = new MutationObserver(() => {
+        if (reveal.current) sync(el, reveal.current)
+      })
       r = reveal.current = {
-        cursor: revealClock().attach(el),
+        cursor: revealClock().attach(el, { onDrained: () => watch.disconnect() }),
         length: textLength(el),
         source: text,
         held: new WeakSet(),
+        watch,
       }
       r.cursor.reset()
+      watch.observe(el, { childList: true, characterData: true, subtree: true })
       return
     }
-    const length = textLength(el)
-    if (!text.startsWith(r.source)) r.cursor.reset()
-    else {
-      for (const box of el.querySelectorAll(BOXES)) {
-        if (r.held.has(box)) continue
-        r.held.add(box)
-        r.cursor.holdBox(box)
-      }
-      // Markdown that closes (a bold's stars) can count a few characters less than before.
-      r.cursor.appended(Math.max(0, length - r.length))
+    if (!text.startsWith(r.source)) {
+      r.cursor.reset()
+      r.length = textLength(el)
     }
-    r.length = length
     r.source = text
     if (!live) r.cursor.finish()
   })
 
   useLayoutEffect(
     () => () => {
+      reveal.current?.watch.disconnect()
       reveal.current?.cursor.dispose()
       reveal.current = null
     },

@@ -214,6 +214,11 @@ export interface RevealCursor {
    * every live update, with 0 when the provider only sent held-back markup.
    */
   appended(characters: number): void
+  /**
+   * The root's DOM changed without new text at its end (a code block painted, Markdown drawn
+   * again): positions that lost their place find it again, and the veil follows.
+   */
+  changed(): void
   /** Shows everything the root holds now, at once (an initial or replaced document). */
   reset(): void
   /** No more text will arrive: the rest drains quickly, then onDrained is called once. */
@@ -308,9 +313,10 @@ class TextPosition {
     this.count = 0
   }
 
-  /** Whether the node it stands in has left the root (React drew that part again). */
+  /** Whether the node it stands in has left the root or got shorter than its offset (React
+      drew that part again, or changed its text in place). */
   get lost(): boolean {
-    return this.node !== null && !this.root.contains(this.node)
+    return this.node !== null && (!this.root.contains(this.node) || this.offset > this.node.length)
   }
 
   /** Finds its place again by its count, from the root's start. */
@@ -432,12 +438,7 @@ class Cursor implements RevealCursor {
 
   appended(characters: number): void {
     if (this.disposed) return
-    // The interface draws a reply with React, which replaces a text node when the Markdown
-    // around it changes (a closed bold, a paragraph that became a list): find the places again.
-    if (this.edge.lost || this.trail.some((position) => position.lost)) {
-      this.edge.refind()
-      for (const position of this.trail) position.refind()
-    }
+    this.refind()
     this.pace.arrive(characters, this.clock.env.now())
     if (!this.clock.env.motionAllowed()) {
       this.showAll()
@@ -450,6 +451,24 @@ class Cursor implements RevealCursor {
     // already covered, and nothing is replaced for it.
     this.paint()
     if (this.edge.count < this.pace.total) this.clock.wake(this)
+  }
+
+  changed(): void {
+    if (this.disposed) return
+    this.refind()
+    this.paint()
+  }
+
+  /**
+   * The interface draws a reply with React, which replaces a text node when the Markdown
+   * around it changes (a closed bold, a paragraph that became a list, a painted code block)
+   * or changes its text in place: positions that lost their place find it again by count.
+   */
+  private refind(): void {
+    if (this.edge.lost || this.trail.some((position) => position.lost)) {
+      this.edge.refind()
+      for (const position of this.trail) position.refind()
+    }
   }
 
   reset(): void {
@@ -666,6 +685,7 @@ class InertCursor implements RevealCursor {
   private drained = false
   constructor(private readonly onDrained: (() => void) | undefined) {}
   appended(): void {}
+  changed(): void {}
   holdBox(): void {}
   reset(): void {}
   finish(): void {

@@ -127,6 +127,25 @@ describe('a text row while its answer arrives', () => {
     expect(row().querySelector('code')!.hasAttribute(REVEAL_PENDING_ATTRIBUTE)).toBe(false)
   })
 
+  it('keeps the veil where it was when the row changes without being drawn again', async () => {
+    await draw('')
+    await draw(prose)
+    frames(4)
+    const before = shown()
+    expect(before.length).toBeGreaterThan(0)
+    expect(before.length).toBeLessThan(prose.length)
+    // What a code block's painting does: the text node is replaced by an equal one.
+    const paragraph = row().querySelector('p')!
+    await act(async () => {
+      paragraph.replaceChildren(document.createTextNode(paragraph.textContent!))
+    })
+    const veil = fake.ranges()[0]!
+    expect(veil.startContainer.isConnected).toBe(true)
+    expect(shown()).toBe(before)
+    frames(60)
+    expect(shown()).toBe(prose)
+  })
+
   it('shows text that does not carry on from what was there at once', async () => {
     await draw('')
     await draw('First words of an answer.')
