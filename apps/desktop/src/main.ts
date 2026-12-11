@@ -54,6 +54,7 @@ import { badgeBitmap, badgeDescription } from './attention-badge.js'
 import { ChatNotifier, type ShownNotification } from './chat-notifier.js'
 import { clipboardText } from './clipboard-text.js'
 import { droppedFolderPaths, MAX_DROPPED_PROJECT_PATHS } from './dropped-folder-paths.js'
+import { createBrowserProfile } from './browser-profile.js'
 import { forwardBrowserShortcuts } from './browser-shortcuts.js'
 import {
   configureEmbeddedBrowser,
@@ -176,6 +177,16 @@ const productDataPath = process.env['HARNESS_DESKTOP_DATA_DIR']
   ? path.resolve(process.env['HARNESS_DESKTOP_DATA_DIR'])
   : path.join(app.getPath('appData'), 'TasteCode')
 const mainWindowStatePath = path.join(productDataPath, 'window-state.json')
+// The in-app Browser's profile lives with the rest of this data folder. Test runs may point its
+// downloads elsewhere, so they never write into the user's own Downloads folder.
+const browserProfile = createBrowserProfile({
+  dataDirectory: productDataPath,
+  downloadsDirectory: () =>
+    process.env['HARNESS_DESKTOP_DOWNLOADS_DIR']
+      ? path.resolve(process.env['HARNESS_DESKTOP_DOWNLOADS_DIR'])
+      : app.getPath('downloads'),
+  appName: PRODUCT_NAME,
+})
 const windowChromePath = path.join(productDataPath, 'window-chrome.json')
 /** What window-chrome.json holds, so an unchanged report does not rewrite it. */
 let savedWindowChrome: string | undefined
@@ -711,7 +722,7 @@ function createWindow(): void {
   // A page that is gone cannot report its chats ending, so it stops holding off sleep.
   window.webContents.on('render-process-gone', () => keepAwake.pageGone())
   window.on('closed', () => keepAwake.pageGone())
-  configureEmbeddedBrowser(window.webContents)
+  configureEmbeddedBrowser(window.webContents, browserProfile.services)
   configureImageContextMenu(window.webContents, window)
   window.webContents.on('did-attach-webview', (_event, guest) => {
     configureImageContextMenu(guest, window)
@@ -929,7 +940,7 @@ function openSideChatWindow(from: BrowserWindow | null): void {
   })
   sideChatWindow = side
   configureLuneriWindow(side)
-  configureEmbeddedBrowser(side.webContents)
+  configureEmbeddedBrowser(side.webContents, browserProfile.services)
   side.once('ready-to-show', () => side.show())
   side.on('closed', () => {
     if (sideChatWindow === side) sideChatWindow = undefined
@@ -1564,6 +1575,9 @@ ipcMain.handle('harness:previewViewedImage', async (event, reference: unknown) =
   return attachment.mediaType ? attachment : undefined
 })
 
+// The in-app Browser's downloads, extensions and site permissions.
+browserProfile.handleIpc(requireOwnRenderer)
+
 // The in-app browser tab an agent drives: its downloads are dropped while it does.
 ipcMain.handle('harness:agentBrowserGuest', (event, webContentsId: unknown, driven: unknown) => {
   requireOwnRenderer(event.sender)
@@ -1777,6 +1791,7 @@ if (ownsSingleInstance) {
     setInterval(() => void sweepStaleCaptures(), CAPTURE_SWEEP_INTERVAL_MS).unref()
     createWindow()
     logStartupMilestone('window-created')
+    browserProfile.start()
     installApplicationMenu()
     createBackgroundTray()
     app.on('activate', showMainWindow)
