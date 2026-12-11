@@ -141,6 +141,13 @@ class RevealPace {
     return this.revealRate
   }
 
+  /** `characters` fewer than counted (Markdown that closed, a bold's stars): no backlog that
+      isn't there. */
+  shrink(characters: number): void {
+    this.total = Math.max(this.shown, this.total - characters)
+    for (const arrival of this.arrivals) arrival[1] = Math.min(arrival[1], this.total)
+  }
+
   /** Counts `total` characters, all of them shown. */
   settle(total: number): void {
     this.total = total
@@ -211,7 +218,8 @@ export interface RevealOptions {
 export interface RevealCursor {
   /**
    * `characters` more text was appended at the end of the root. Called after
-   * every live update, with 0 when the provider only sent held-back markup.
+   * every live update, with 0 when the provider only sent held-back markup, and
+   * with less than 0 when the root's text got shorter (Markdown that closed).
    */
   appended(characters: number): void
   /**
@@ -439,7 +447,8 @@ class Cursor implements RevealCursor {
   appended(characters: number): void {
     if (this.disposed) return
     this.refind()
-    this.pace.arrive(characters, this.clock.env.now())
+    if (characters < 0) this.pace.shrink(-characters)
+    this.pace.arrive(Math.max(0, characters), this.clock.env.now())
     if (!this.clock.env.motionAllowed()) {
       this.showAll()
       return
@@ -744,6 +753,13 @@ export function createRevealClock(env: RevealEnvironment): RevealClock {
   }
 }
 
+/**
+ * Whether the soft leading edge is drawn: its three bands need `::highlight(yl-fresh-*)` rules,
+ * which this interface doesn't have (a look for the owner and the designer to choose). Off, the
+ * bands go to highlights the browser never sees, so it doesn't redraw them every frame.
+ */
+const SOFT_EDGE = false
+
 function browserEnvironment(): RevealEnvironment {
   const supported =
     typeof CSS !== 'undefined' &&
@@ -762,6 +778,8 @@ function browserEnvironment(): RevealEnvironment {
     clearTimer: (handle) => window.clearTimeout(handle),
     highlight(name) {
       if (!supported) return undefined
+      if (!SOFT_EDGE && (REVEAL_FRESH as readonly string[]).includes(name))
+        return { add: () => {}, delete: () => {} }
       const existing = CSS.highlights.get(name)
       if (existing) return existing
       const highlight = new Highlight()

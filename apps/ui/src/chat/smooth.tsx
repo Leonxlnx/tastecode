@@ -10,13 +10,15 @@
  * painted in transparent ink (`::highlight(yl-veil)`, styles/features/stream.css), and the clock
  * moves the veil's start a few characters every frame, about 100-180 ms behind the agent. Per
  * frame that's no React render, no DOM change and no layout; per change of the row's DOM (a
- * batch of text, a code block painted), one walk over its text nodes to count them, before the
- * browser paints (a MutationObserver: a code block repaints itself without the row).
+ * batch of text, a code block painted), the blocks that changed are counted again, before the
+ * browser paints (a MutationObserver: a code block repaints itself without the row). Blocks that
+ * didn't change keep their count, so a long answer costs no more per batch than a short one.
  *
  * Code chips and list bullets the veil hasn't reached wait for their first character
- * (`holdBox`), so no empty box shows ahead of its text. A row drawn finished (history, a chat
+ * (`holdBox`), so no empty chip or lone bullet shows ahead of its text; a code block's card and
+ * a table's lines show first, as in the classic interface. A row drawn finished (history, a chat
  * opened), text that doesn't carry on from what's there, a hidden window, reduced motion and a
- * browser without the Highlight API show text as it lands.
+ * browser without the Highlight API show text as it lands, with nothing watched or counted.
  */
 import { useLayoutEffect, useRef } from 'react'
 import type { ChatItem } from '@yolren/contracts'
@@ -31,25 +33,71 @@ const BOXES = ':not(pre) > code, li'
 
 type Reveal = {
   cursor: RevealCursor
-  /** The row's text when last counted (textLength), and its source. */
+  /** The row's text when last counted, and its source. */
   length: number
   source: string
   held: WeakSet<Element>
   watch: MutationObserver
+  /** Each block's text when last counted (the Markdown's children). */
+  blocks: Map<Element, number>
+  drained: boolean
 }
 
-/** After any change of the row's DOM: boxes past the veil wait, more text is revealed. */
-function sync(el: HTMLElement, r: Reveal) {
-  const length = textLength(el)
-  for (const box of el.querySelectorAll(BOXES)) {
-    if (r.held.has(box)) continue
-    r.held.add(box)
-    r.cursor.holdBox(box)
+/** The block of the Markdown (`.yl-md`'s child) a node is in, or null for the row itself. */
+function blockOf(el: HTMLElement, node: Node): Element | null {
+  for (let at: Node | null = node; at && at !== el; at = at.parentNode)
+    if (at.parentElement?.classList.contains('yl-md')) return at as Element
+  return null
+}
+
+/** The row's text, counting again only the blocks that changed (all of them when `all`). */
+function count(el: HTMLElement, r: Reveal, changed: Set<Element> | null) {
+  const md = el.querySelector('.yl-md')
+  if (!md) return { length: textLength(el), fresh: [el] as Element[] }
+  let length = 0
+  const fresh: Element[] = []
+  const seen = new Map<Element, number>()
+  for (const block of md.children) {
+    let n = r.blocks.get(block)
+    if (n === undefined || !changed || changed.has(block)) {
+      n = textLength(block as HTMLElement)
+      fresh.push(block)
+    }
+    seen.set(block, n)
+    length += n
   }
-  // Markdown that closes (a bold's stars) can count a few characters less than before.
-  if (length > r.length) r.cursor.appended(length - r.length)
+  r.blocks = seen
+  return { length, fresh }
+}
+
+/** After a change of the row's DOM: more text is revealed, boxes past the veil wait. */
+function sync(el: HTMLElement, r: Reveal, records: MutationRecord[]) {
+  let changed: Set<Element> | null = new Set()
+  const md = el.querySelector('.yl-md')
+  for (const record of records) {
+    // Blocks that came are counted anyway (they have no count yet); those that went drop out.
+    if (record.target === md) continue
+    const block = blockOf(el, record.target)
+    if (block) changed.add(block)
+    else {
+      // Something around the Markdown changed: count everything again.
+      changed = null
+      break
+    }
+  }
+  const { length, fresh } = count(el, r, changed)
+  // First the clock (it finds its place again if React replaced its text), then the boxes, which
+  // it holds only past that place; all before the browser paints.
+  // A count that went down (a bold's stars gone) goes to the clock too; no change, no arrival.
+  if (length !== r.length) r.cursor.appended(length - r.length)
   else r.cursor.changed()
   r.length = length
+  for (const block of fresh)
+    for (const box of [block, ...block.querySelectorAll(BOXES)]) {
+      if (!box.matches(BOXES) || r.held.has(box)) continue
+      r.held.add(box)
+      r.cursor.holdBox(box)
+    }
 }
 
 export function SayRow({ item, chat }: { item: Said; chat: string }) {
@@ -63,26 +111,50 @@ export function SayRow({ item, chat }: { item: Said; chat: string }) {
     const el = root.current
     if (!el) return
     let r = reveal.current
+    // A row that drained and goes live again (a turn carried on) starts over.
+    if (r?.drained && live) {
+      r.cursor.dispose()
+      r = reveal.current = null
+    }
     if (!r) {
-      // Only text that arrives while the row is drawn: what's there now shows.
-      if (!live) return
-      const watch = new MutationObserver(() => {
-        if (reveal.current) sync(el, reveal.current)
+      // Only text that arrives while the row is drawn: what's there now shows. Nothing to watch
+      // where nothing is ever veiled (no Highlight API, reduced motion, a hidden window).
+      if (!live || !revealClock().enabled()) return
+      const watch = new MutationObserver((records) => {
+        const now = reveal.current
+        if (now && !now.drained) sync(el, now, records)
       })
-      r = reveal.current = {
-        cursor: revealClock().attach(el, { onDrained: () => watch.disconnect() }),
-        length: textLength(el),
+      const made: Reveal = {
+        cursor: revealClock().attach(el, {
+          onDrained: () => {
+            made.drained = true
+            watch.disconnect()
+            // Off the clock's frame: it is iterating its cursors.
+            queueMicrotask(() => made.cursor.dispose())
+          },
+        }),
+        length: 0,
         source: text,
         held: new WeakSet(),
         watch,
+        blocks: new Map(),
+        drained: false,
       }
+      r = reveal.current = made
+      r.length = count(el, r, null).length
       r.cursor.reset()
       watch.observe(el, { childList: true, characterData: true, subtree: true })
       return
     }
+    if (r.drained) return
     if (!text.startsWith(r.source)) {
+      r.watch.takeRecords()
       r.cursor.reset()
-      r.length = textLength(el)
+      r.length = count(el, r, null).length
+    } else if (!live) {
+      // The last text and the end can come in one render: count it before finishing.
+      const records = r.watch.takeRecords()
+      if (records.length) sync(el, r, records)
     }
     r.source = text
     if (!live) r.cursor.finish()

@@ -9,22 +9,24 @@ import { fakeRevealEnvironment, visibleText } from './reveal-clock.fixture'
 // React's act() outside a test renderer.
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-// Markdown as React draws it, small: `code` becomes a chip, so a closing backtick changes the
-// paragraph's nodes the way a closing bold or link does.
+// Markdown as React draws it, small: a blank line starts a paragraph, `code` becomes a chip, so
+// a closing backtick changes the paragraph's nodes the way a closing bold or link does.
 vi.mock('./Markdown', () => ({
   Markdown: ({ text }: { text: string }) => (
     <div className="yl-md">
-      <p>
-        {text
-          .split(/(`[^`]+`)/)
-          .map((part, i) =>
-            part.startsWith('`') && part.endsWith('`') && part.length > 1 ? (
-              <code key={i}>{part.slice(1, -1)}</code>
-            ) : (
-              part
-            ),
-          )}
-      </p>
+      {text.split('\n\n').map((paragraph, p) => (
+        <p key={p}>
+          {paragraph
+            .split(/(`[^`]+`)/)
+            .map((part, i) =>
+              part.startsWith('`') && part.endsWith('`') && part.length > 1 ? (
+                <code key={i}>{part.slice(1, -1)}</code>
+              ) : (
+                part
+              ),
+            )}
+        </p>
+      ))}
     </div>
   ),
 }))
@@ -144,6 +146,67 @@ describe('a text row while its answer arrives', () => {
     expect(shown()).toBe(before)
     frames(60)
     expect(shown()).toBe(prose)
+  })
+
+  it('lets out paragraph after paragraph, counting only the ones that changed', async () => {
+    await draw('')
+    let text = ''
+    for (let p = 0; p < 6; p++) {
+      for (const piece of prose.match(/\S+\s*/g)!) {
+        text += piece
+        await draw(text)
+        frames(1)
+      }
+      text += '\n\n'
+    }
+    await draw(text.trimEnd(), false)
+    frames(80)
+    expect(row().querySelectorAll('p')).toHaveLength(6)
+    expect(shown()).toBe(prose.repeat(6).replace(/ $/, ''))
+    expect(fake.ranges()).toHaveLength(0)
+  })
+
+  it('lets the last piece out over frames when it comes with the end', async () => {
+    await draw('')
+    await draw('First words. ')
+    frames(30)
+    await draw('First words. ' + prose, false)
+    // Not all at once, though the answer ended in the same render.
+    expect(shown().length).toBeLessThan(('First words. ' + prose).length)
+    frames(30)
+    expect(shown()).toBe('First words. ' + prose)
+  })
+
+  it('does not let new text out early when Markdown closing makes the count go down', async () => {
+    await draw('')
+    await draw('Run `pnpm test')
+    frames(40)
+    expect(shown()).toBe('Run `pnpm test')
+    // The chip closes (two backticks fewer) and more words come in the same render.
+    await draw('Run `pnpm test` and then the build, which takes a while.')
+    expect(shown().length).toBeLessThanOrEqual('Run pnpm test'.length + 2)
+    frames(60)
+    expect(shown()).toBe('Run pnpm test and then the build, which takes a while.')
+  })
+
+  it('watches nothing and veils nothing when motion is not wanted', async () => {
+    fake.setMotion(false)
+    await draw('')
+    await draw(prose)
+    expect(shown()).toBe(prose)
+    expect(fake.ranges()).toHaveLength(0)
+  })
+
+  it('starts over when an answer that ended goes live again', async () => {
+    await draw('')
+    await draw('Done here.', false)
+    frames(30)
+    expect(fake.ranges()).toHaveLength(0)
+    await draw('Done here.')
+    await draw('Done here. ' + prose)
+    expect(shown()).toBe('Done here.')
+    frames(60)
+    expect(shown()).toBe('Done here. ' + prose)
   })
 
   it('shows text that does not carry on from what was there at once', async () => {
