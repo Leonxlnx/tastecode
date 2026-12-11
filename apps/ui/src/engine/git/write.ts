@@ -44,6 +44,16 @@ const GITHUB: Partial<Record<string, RepoState['github']>> = {
   failed: 'failed',
 }
 
+/** GitHub's review decision in the window's words. */
+const REVIEW: Record<
+  NonNullable<CheckoutPullRequest['reviewDecision']>,
+  NonNullable<RepoPullRequest['review']>
+> = {
+  APPROVED: 'approved',
+  CHANGES_REQUESTED: 'changes',
+  REVIEW_REQUIRED: 'required',
+}
+
 function pullRequestOf(pr: CheckoutPullRequest): RepoPullRequest {
   const state =
     pr.state === 'MERGED'
@@ -53,8 +63,10 @@ function pullRequestOf(pr: CheckoutPullRequest): RepoPullRequest {
         : pr.isDraft
           ? 'draft'
           : 'open'
-  // A merged or closed one's checks no longer decide anything.
-  const checks = state === 'open' || state === 'draft' ? pr.checks : undefined
+  // A merged or closed one's checks and review no longer decide anything.
+  const open = state === 'open' || state === 'draft'
+  const checks = open ? pr.checks : undefined
+  const review = open && pr.reviewDecision ? REVIEW[pr.reviewDecision] : undefined
   return {
     repo: pr.repository,
     number: pr.number,
@@ -62,6 +74,7 @@ function pullRequestOf(pr: CheckoutPullRequest): RepoPullRequest {
     url: pr.url,
     state,
     checks: checks && checks !== 'none' ? checks : '',
+    ...(review ? { review } : {}),
     branch: pr.headRefName,
     ...(pr.baseRefName ? { base: pr.baseRefName } : {}),
   }

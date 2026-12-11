@@ -10,6 +10,7 @@ import {
   type PullRequestCreateResult,
 } from '@harness/contracts'
 import { z } from 'zod'
+import { gitEnvironment } from './git-environment.js'
 import {
   checkState,
   githubRepositoryFromRemote,
@@ -398,7 +399,13 @@ export const runGit: GitRunner = (cwd, args) =>
     execFile(
       'git',
       args,
-      { cwd, windowsHide: true, timeout: GIT_TIMEOUT_MS, maxBuffer: 1024 * 1024 },
+      {
+        cwd,
+        env: gitEnvironment(),
+        windowsHide: true,
+        timeout: GIT_TIMEOUT_MS,
+        maxBuffer: 1024 * 1024,
+      },
       (error, stdout) => {
         if (!error) resolve({ code: 0, stdout })
         else resolve({ code: typeof error.code === 'number' ? error.code : -1, stdout: '' })

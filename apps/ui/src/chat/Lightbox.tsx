@@ -40,6 +40,12 @@ const KEEP = 24
 
 /** Pictures read from the server, by chat and path. */
 const pictures = new Map<string, Promise<string | null>>()
+/** The same once they came: drawn again at once (a turn of a long chat that comes back into
+    the page, window.ts) instead of its name until the server answers. */
+const came = new Map<string, string>()
+
+/** A picture already read, or undefined. */
+export const pictureNow = (chat: string, path: string) => came.get(`${chat}\n${path}`)
 
 /** A picture one of a chat's messages attached, in full, as a data URL; null if it can't be
     read (gone from the disk, or no server). */
@@ -53,10 +59,12 @@ export function pictureOf(chat: string, path: string): Promise<string | null> {
   pictures.set(key, asked)
   void asked.then((url) => {
     if (!url) pictures.delete(key)
+    else if (pictures.get(key) === asked) came.set(key, url)
   })
   for (const old of pictures.keys()) {
     if (pictures.size <= KEEP) break
     pictures.delete(old)
+    came.delete(old)
   }
   return asked
 }

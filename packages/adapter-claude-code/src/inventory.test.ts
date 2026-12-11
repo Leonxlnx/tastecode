@@ -162,6 +162,7 @@ describe('Claude Code MCP servers', () => {
       description: 'Plugin acme-docs',
       version: '0.5.0',
       scope: 'global',
+      origin: 'plugin',
       enabled: true,
       auth: { status: 'not_required' },
       startup: { state: 'ready' },
@@ -206,6 +207,24 @@ describe('Claude Code MCP servers', () => {
       state: 'failed',
       message: 'MCP server failed to start',
     })
+  })
+
+  it('says where Claude loads each server from, so a project .mcp.json one is not every project’s', () => {
+    const base = { name: 'docs', status: 'connected' as const }
+    const origin = (scope: string | undefined, name = 'docs') =>
+      mapClaudeMcpServer({ ...base, name, ...(scope ? { scope } : {}) }).origin
+    expect(origin('project')).toBe('project')
+    expect(origin('user')).toBe('user')
+    expect(origin('local')).toBe('local')
+    expect(origin('claudeai', 'claude.ai Gmail')).toBe('connector')
+    expect(origin('managed')).toBe('managed')
+    expect(origin('enterprise')).toBe('managed')
+    expect(origin('dynamic', 'plugin:acme:docs')).toBe('plugin')
+    expect(origin('user', 'plugin:acme:docs')).toBe('plugin')
+    // TasteCode's own servers, passed to the SDK, and scopes Claude has not named.
+    expect(mapClaudeMcpServer({ ...base, scope: 'dynamic' })).not.toHaveProperty('origin')
+    expect(mapClaudeMcpServer(base)).not.toHaveProperty('origin')
+    expect(mapClaudeMcpServer({ ...base, scope: 'future-scope' })).not.toHaveProperty('origin')
   })
 
   it('marks the servers Claude signs in to and the ones it can remove', () => {

@@ -602,8 +602,14 @@ global state. Read-only inventory may still be exposed when the provider support
 
 Grok's one-shot print mode has no session-scoped MCP input, so a Grok session with enabled
 project servers starts through the same installed binary's ACP stdio mode and passes those
-servers in `session/new`. Sessions without a project server keep the captured streaming-JSON
-path. This preserves Grok's inherited user configuration without writing `~/.grok/config.toml`
+servers in `session/new`. Print mode is also headless: it cannot ask the user, so under Ask
+first or Auto-approve Grok refuses what it would ask about. A session at one of those access
+levels therefore runs over ACP too, where Grok's permission requests reach the user. This
+includes a sub-agent, which gets no agent tools. Only full-access sessions without a project
+server, and the product's one-shot background runs, keep the captured streaming-JSON path.
+Under Auto-approve the ACP client answers an edit itself only when every file the request names
+is inside the workspace and none is inside a git directory, where a written hook or
+`core.fsmonitor` would run a command at the next git call. This preserves Grok's inherited user configuration without writing `~/.grok/config.toml`
 or a repository `.grok/config.toml` on the user's behalf.
 
 Claude Code receives enabled project definitions on both start and resume through the Agent
@@ -663,6 +669,14 @@ size or modification time changes.
 **Checkpoints are git**, captured on turn start and completion. Correct, inspectable with
 tools users already trust, identical across every engine. Non-git directories fall back to a
 content-addressed snapshot of touched files only.
+
+Every git command the server starts carries `safe.bareRepository=explicit` (`gitEnvironment`,
+through `GIT_CONFIG_COUNT`). An agent that writes files without asking could otherwise turn a
+project folder that is not a repository into an implicit bare repository (`HEAD`, `objects/`,
+`refs/`, a `config` naming `core.fsmonitor`), and the checkpoint at the next turn start would
+run that command. With `explicit`, git refuses such a folder; checkouts, linked worktrees and
+submodules are found through `.git` and are unaffected. It is not set process-wide, so agents
+and terminals keep their own git behaviour.
 
 A snapshot stages the working tree into a temporary index seeded from a copy of the
 checkout's own index, reset to HEAD with `read-tree --reset -i`, so `add -A` re-reads only

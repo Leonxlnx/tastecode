@@ -1,14 +1,3 @@
-/**
- * The sidebar's modules: select one with a click, reorder them by dragging (or ⌥↑ / ⌥↓ on a
- * focused row). The order is remembered on this device.
- *
- * Selecting: one card (.yl-nav__card) moves to the row you're on at once, no glide.
- * Dragging: text only. Past a few pixels the selection card fades out and the row's icon
- * and label follow the pointer while the rows they pass glide aside; let go and the row
- * settles into its slot, then the new order is committed (by then every row already
- * stands where the new order puts it, so nothing jumps) and the card fades back in on the
- * selected row, wherever it now is. Styles: desktop.css.
- */
 import {
   useLayoutEffect,
   useRef,
@@ -22,7 +11,6 @@ import { NewChatIcon } from './pages/NewChatIcon'
 
 type Module = { id: string; label: string; Icon: ComponentType<{ size?: number }> }
 
-/** The modules, in their default order, with the lab's animated icons. */
 const MODULES: Module[] = [
   { id: 'new-chat', label: 'New chat', Icon: NewChatIcon },
   { id: 'new-project', label: 'New project', Icon: NewProjectIcon },
@@ -30,11 +18,8 @@ const MODULES: Module[] = [
 ]
 
 const ORDER_KEY = 'yolren.modules.order'
-/** One row's step: its 28px height and the 2px gap after it. */
 const SLOT = 30
-/** How far the pointer moves before a press becomes a drag. */
 const DRAG_FROM = 4
-/** How long a dropped row takes to settle into its slot (desktop.css matches). */
 const SETTLE_MS = 180
 
 function loadOrder(): string[] {
@@ -48,18 +33,14 @@ function loadOrder(): string[] {
     ) {
       return saved.filter((id): id is string => typeof id === 'string')
     }
-  } catch {
-    // Unreadable or unavailable: the default order.
-  }
+  } catch {}
   return ids
 }
 
 function saveOrder(order: string[]) {
   try {
     localStorage.setItem(ORDER_KEY, JSON.stringify(order))
-  } catch {
-    // Storage unavailable: the order lasts until the app closes.
-  }
+  } catch {}
 }
 
 function moved(order: string[], from: number, to: number): string[] {
@@ -69,7 +50,6 @@ function moved(order: string[], from: number, to: number): string[] {
   return next
 }
 
-/** A drag in progress: which row, where it started and would land, and how far it's moved. */
 type Drag = { id: string; from: number; to: number; dy: number; settling: boolean }
 
 export function ModuleNav({
@@ -85,14 +65,10 @@ export function ModuleNav({
   const placedOrder = useRef(order)
   const suppressClick = useRef(false)
 
-  // The card is placed on the row you're on (the stylesheet doesn't animate the move).
-  // After a reorder (it was faded out for the drag, and the rows already stand in their
-  // new places) it's placed on the selected row and fades back in there.
   useLayoutEffect(() => {
     const el = card.current
     const row = el?.parentElement?.querySelector<HTMLElement>('[aria-current="page"]')
     if (!el) return
-    // On a chat instead (ChatList.tsx): no card here.
     el.style.visibility = row ? '' : 'hidden'
     if (!row) return
     const first = el.dataset['ready'] === undefined
@@ -103,7 +79,6 @@ export function ModuleNav({
     el.style.height = `${row.offsetHeight}px`
     if (jump) {
       void el.offsetHeight
-      // Back to the stylesheet's transition once the fade has had its time.
       window.setTimeout(() => (el.style.transition = ''), 200)
     }
     el.dataset['ready'] = ''
@@ -114,7 +89,6 @@ export function ModuleNav({
     saveOrder(next)
   }
 
-  /** Where a row stands while a drag is on: the dragged one with the pointer, the rest aside. */
   const shift = (index: number): number => {
     if (!drag) return 0
     if (index === drag.from) return drag.dy
@@ -134,7 +108,6 @@ export function ModuleNav({
       const dy = ev.clientY - startY
       if (!dragging && Math.abs(dy) < DRAG_FROM) return
       dragging = true
-      // Kept within the list, with a few pixels of give at either end.
       const held = Math.max(-from * SLOT - 6, Math.min((last - from) * SLOT + 6, dy))
       const to = Math.max(0, Math.min(last, Math.round(from + held / SLOT)))
       current = { id, from, to, dy: held, settling: false }
@@ -146,8 +119,6 @@ export function ModuleNav({
       window.removeEventListener('pointerup', onUp)
       window.removeEventListener('pointercancel', onUp)
       if (!dragging || !current) return
-      // The click that ends a drag doesn't select. (If the pointer ended up off the row,
-      // no click comes at all, so the flag clears itself.)
       suppressClick.current = true
       window.setTimeout(() => (suppressClick.current = false), 0)
       const { from: start, to } = current

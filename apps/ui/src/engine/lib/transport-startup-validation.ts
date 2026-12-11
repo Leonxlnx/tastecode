@@ -126,6 +126,9 @@ const isCapabilities = objectValidator<Capabilities>({
   runtimes: optional(
     (value) => Array.isArray(value) && value.length > 0 && value.every(isRuntimeOption),
   ),
+  plan: optional(
+    enumValidator<NonNullable<Capabilities['plan']>>({ native: true, instructed: true }),
+  ),
 })
 const isSetup = objectValidator<ProviderSetup>({
   installUrl: isUrl,

@@ -30,9 +30,7 @@ export type Model = {
   effort?: string
   default?: boolean
 }
-/** `logo`: an image used only for its shape, painted in the text's colour. */
 export type Provider = { id: AgentId; name: string; logo: string; models: Model[] }
-/** A model with its provider, for lists that mix providers (recent, search). */
 export type Entry = Model & { provider: Provider }
 
 /** The picker's key for an agent's model (dev's `modelChoiceKey`). */
@@ -220,7 +218,6 @@ export function versionOf(name: string) {
   return name.match(/\d+(?:\.\d+)?/)?.[0] ?? ''
 }
 
-/** How many recent models the picker shows. */
 const RECENT_MAX = 3
 const RECENT_KEY = 'yolren.models.recent'
 
@@ -239,46 +236,35 @@ function savedRecent(): string[] {
       return saved
         .filter((id): id is string => typeof id === 'string' && !!parseModelKey(id))
         .slice(0, RECENT_MAX)
-  } catch {
-    // Unreadable: start afresh.
-  }
+  } catch {}
   return []
 }
 
 const PINNED_KEY = 'yolren.models.pinned'
 
-/** The models you pinned, in the order you pinned them. */
 export function loadPinned(): string[] {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(PINNED_KEY) ?? '[]')
     if (Array.isArray(saved))
       return saved.filter((id): id is string => typeof id === 'string' && !!parseModelKey(id))
-  } catch {
-    // Unreadable: none pinned.
-  }
+  } catch {}
   return []
 }
 
-/** Pins a model (at the end) or unpins it, and returns the new list. */
 export function pinModel(id: string, on: boolean) {
   const rest = loadPinned().filter((other) => other !== id)
   const next = on ? [...rest, id] : rest
   try {
     localStorage.setItem(PINNED_KEY, JSON.stringify(next))
-  } catch {
-    // Not saved: it's only a convenience.
-  }
+  } catch {}
   return next
 }
 
-/** Puts a model at the front of the recent ones, and returns the new list. */
 export function rememberModel(id: string) {
   const next = [id, ...loadRecent().filter((other) => other !== id && other)].slice(0, RECENT_MAX)
   try {
     localStorage.setItem(RECENT_KEY, JSON.stringify(next))
-  } catch {
-    // Not saved: it's only a convenience.
-  }
+  } catch {}
   return next
 }
 

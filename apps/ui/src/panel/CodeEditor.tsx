@@ -1,18 +1,3 @@
-/**
- * Files' code editor: CodeMirror, loaded the first time a file opens (lazy() in Files.tsx),
- * in the panel's light look. Its language comes from the file's name, loaded when needed.
- * ⌘S saves (the viewer does the writing), ⌘F finds, ⌃G goes to a line.
- *
- * Under the code, a status bar: where the caret is (pressed, Go to line), what's selected,
- * the indentation (found from the file, and used when you type), the language and the
- * line ends.
- *
- * Select some lines and a small "Edit ⌘K" sits over them; that, or ⌘K, opens the agent
- * box in the code under them, those lines shaded while it's open: a field to say what to
- * change, the lines pushed down to make room. It's a block widget whose box is drawn by
- * React into the widget's element (a portal). Agents aren't wired up yet, so what's sent
- * is kept in the box with a note saying so.
- */
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import {
@@ -66,14 +51,10 @@ import { baseName, relativeTo } from '../paths'
 import { Tip } from '../Tip'
 
 const MAC = /Mac|iP/.test(navigator.platform)
-/** Go to line's keys: ⌃G everywhere (⌘G is Find next on a Mac). */
-const GOTO_KEYS = MAC ? '⌃G' : 'Ctrl+G'
-/** Go to line fading away before it's taken out (desktop.css: yl-dd-out). */
+const GOTO_KEYS = MAC ? '⌃G' : 'Ctrl G'
 const GOTO_CLOSE_MS = 100
-/** How long the line you went to stays lit (panel.css: yl-line-flash). */
 const FLASH_MS = 1100
 
-/** The file's indentation: tabs, or spaces and how many (the step most lines take). */
 function detectIndent(text: string): { tabs: boolean; size: number } {
   let tabbed = 0
   let spaced = 0
@@ -88,7 +69,6 @@ function detectIndent(text: string): { tabs: boolean; size: number } {
     const width = /^ */.exec(line)![0].length
     if (width) spaced++
     const step = Math.abs(width - last)
-    // One space is a comment's star or alignment, not a level.
     if (step > 1 && step <= 8) steps.set(step, (steps.get(step) ?? 0) + 1)
     last = width
   }
@@ -99,7 +79,6 @@ function detectIndent(text: string): { tabs: boolean; size: number } {
   return { tabs: false, size }
 }
 
-/** Where the caret is, and what's selected. */
 type Caret = { line: number; col: number; chars: number; ranges: number }
 
 function caretOf(state: State): Caret {
@@ -113,10 +92,6 @@ function caretOf(state: State): Caret {
   }
 }
 
-/* ---------- The line you went to, lit a moment ---------- */
-
-/** Lines lit a moment: the one Go to line went to, or what the agent just changed (start of
-    the first line to the start of the last). */
 type Lit = { from: number; to: number; changed?: boolean }
 const setFlash = StateEffect.define<Lit | null>()
 const flash = StateField.define<Lit | null>({
@@ -144,7 +119,6 @@ const flash = StateField.define<Lit | null>({
     }),
 })
 
-/** Go to line: a small card over the code's top right. "12" or "12:5"; Enter goes. */
 function GoToLine({
   lines,
   closing,
@@ -211,23 +185,12 @@ function GoToLine({
   )
 }
 
-/** The agent box opening out, and folding away before it's taken out. */
 const ASK_OPEN_MS = 300
 const ASK_CLOSE_MS = 200
-/** The find bar folding away. */
 const FIND_CLOSE_MS = 180
-/** The card growing or shrinking to what's in it (a line typed, an ask sent). */
 const ASK_MORPH_MS = 260
 const glideEase = bezier(0.25, 1, 0.5, 1)
 
-/**
- * Glides an element's height (the agent box's fold), with the code below and its line
- * numbers moving as one. CodeMirror places the line numbers from its own measure, a frame
- * callback; driven in CSS they trailed the code by a frame. So each frame here asks for
- * the next one first, then sets the height and asks CodeMirror to measure: its callback,
- * asked for after this one, runs after it in the same frame and sees the new height.
- * `measure` also tells CodeMirror its content changed (it measures its lines only then).
- */
 function glideHeight(
   el: HTMLElement,
   from: number,
@@ -250,33 +213,21 @@ function glideHeight(
   return () => cancelAnimationFrame(frame)
 }
 
-/** What the viewer can ask of the editor. */
-/** What the agent box needs to have an agent change the file (Files.tsx gives it). */
 export type EditorAgent = {
-  /** The project the file is in: where the agent works. */
   root: string
-  /** Saves what's typed, so the agent sees it; false if that failed. */
   save(): Promise<boolean>
-  /** Reads the file again after the agent changed it, into the editor; its text, or null. */
   reload(): Promise<string | null>
-  /** Writes back what it was before the agent's change, into the editor too. */
   restore(text: string): Promise<boolean>
 }
 
 export type EditorHandle = {
   text(): string
-  /** The text now on disk: changes are counted from it. */
   saved(text: string): void
-  /** Replaces everything (the file read again), as saved. */
   load(text: string): void
-  /** Opens the agent box on the selected lines, or the caret's. */
   ask(): void
   focus(): void
 }
 
-/* ---------- The agent box's place in the code ---------- */
-
-/** The lines asked about, start of the first to end of the last. */
 type Asked = { from: number; to: number }
 const setAsked = StateEffect.define<Asked | null>()
 const asked = StateField.define<Asked | null>({
@@ -289,7 +240,6 @@ const asked = StateField.define<Asked | null>({
   },
 })
 
-/** The box under the lines: one element per editor, React draws into it. */
 class AskWidget extends WidgetType {
   constructor(readonly el: HTMLElement) {
     super()
@@ -300,12 +250,9 @@ class AskWidget extends WidgetType {
   toDOM() {
     return this.el
   }
-  // It opens from nothing: CodeMirror's guess of a line's height put the line numbers
-  // a line low for its first frame.
   override get estimatedHeight() {
     return 0
   }
-  // Its own field takes its keys and clicks, not the editor.
   override ignoreEvent() {
     return true
   }
@@ -328,8 +275,6 @@ const askDecorations = (el: HTMLElement) =>
     return Decoration.set(marks, true)
   })
 
-/** The lines to ask about: the selection's (a selection ending at a line's very start
-    leaves that line out), or the caret's. */
 function linesOf(state: State): Asked {
   const { from, to } = state.selection.main
   const start = state.doc.lineAt(from)
@@ -338,8 +283,6 @@ function linesOf(state: State): Asked {
     end = state.doc.line(end.number - 1)
   return { from: start.from, to: end.to }
 }
-
-/* ---------- "Edit ⌘K" over a selection ---------- */
 
 const setPressing = StateEffect.define<boolean>()
 const pressing = StateField.define<boolean>({
@@ -350,7 +293,6 @@ const pressing = StateField.define<boolean>({
   },
 })
 
-/** While the pointer is down (a selection being drawn) the hint keeps out of the way. */
 const watchPressing = EditorView.domEventHandlers({
   mousedown(_event, view) {
     view.dispatch({ effects: setPressing.of(true) })
@@ -366,15 +308,12 @@ const watchPressing = EditorView.domEventHandlers({
 })
 
 function editHint(open: (view: EditorView) => void) {
-  // One `create` for every showing: CodeMirror keeps a tooltip's element while its create
-  // stays the same, so the pill comes in once and then just moves with the selection.
   const create = (view: EditorView) => {
     const dom = document.createElement('button')
     dom.className = 'cm-yl-hint'
     dom.type = 'button'
     dom.innerHTML = 'Edit <kbd>⌘K</kbd>'
     if (!/Mac|iP/.test(navigator.platform)) dom.innerHTML = 'Edit <kbd>Ctrl K</kbd>'
-    // Pressed, it mustn't take the selection away first.
     dom.addEventListener('mousedown', (event) => {
       event.preventDefault()
       open(view)
@@ -382,9 +321,6 @@ function editHint(open: (view: EditorView) => void) {
     return {
       dom,
       offset: { x: 0, y: 4 },
-      // CodeMirror places it to a fraction of a pixel, and the layer its entrance runs on
-      // snapped to the pixel grid as it ended, a small jump: it's put on whole device pixels.
-      // Its entrance starts only now, once it knows which side of the selection it's on.
       positioned() {
         const snap = (px: string) =>
           `${Math.round(parseFloat(px) * devicePixelRatio) / devicePixelRatio}px`
@@ -397,14 +333,8 @@ function editHint(open: (view: EditorView) => void) {
   const tips = (state: State): readonly Tooltip[] => {
     const range = state.selection.main
     const box = state.field(asked)
-    // While a box is open it shows only for a selection outside its lines (pressed, that
-    // box folds away and one opens here).
     const inOpen = box && range.from >= box.from && range.to <= box.to
     if (range.empty || state.field(pressing) || inOpen || state.readOnly) return []
-    // At the end the selection was drawn to, which is in sight (its start may be scrolled
-    // off, or be the top line with no room over it): under it when drawn downwards, over
-    // it when drawn upwards. Drawn down to a line's start (a whole line, its break too),
-    // under the line before.
     const down = range.head > range.anchor
     let at = range.head
     if (down && at > range.from && state.doc.lineAt(at).from === at) at -= 1
@@ -426,11 +356,6 @@ function editHint(open: (view: EditorView) => void) {
   })
 }
 
-/* ---------- Find ---------- */
-
-/** The find bar folding away as it closes. CodeMirror takes it out at once (opening, it
-    grows from nothing: panel.css), so it's put back as a still copy and folded to nothing,
-    the code below rising with it. */
 const findBarLeaves = ViewPlugin.fromClass(
   class {
     bar: HTMLElement | null = null
@@ -468,8 +393,6 @@ function foldAway(view: EditorView, bar: HTMLElement) {
     )
     .finished.then(gone, gone)
 }
-
-/* ---------- Look ---------- */
 
 const look = EditorView.theme({
   '&': {
@@ -513,10 +436,8 @@ const look = EditorView.theme({
     borderRadius: '2px',
   },
   '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: 'rgb(17 17 17 / 18%)' },
-  // Over the active line's rules, which clear it once the box's field has focus.
   '&.cm-editor .cm-line.cm-yl-asked': { backgroundColor: '#f3f4f6' },
   '.cm-tooltip': { border: 'none', backgroundColor: 'transparent' },
-  // Find: a quiet bar over the code.
   '.cm-panels': {
     backgroundColor: 'var(--nd-main-bg)',
     color: 'var(--nd-text)',
@@ -569,7 +490,6 @@ const look = EditorView.theme({
   },
 })
 
-/** Syntax in a few quiet inks: no orange, nothing loud. */
 const colours = HighlightStyle.define([
   { tag: [t.keyword, t.controlKeyword, t.moduleKeyword, t.operatorKeyword], color: '#7a3eb1' },
   { tag: [t.definitionKeyword, t.modifier, t.self], color: '#7a3eb1' },
@@ -599,33 +519,30 @@ const colours = HighlightStyle.define([
   { tag: [t.deleted], color: '#c42b1c' },
 ])
 
-/* ---------- The editor ---------- */
-
 export default function CodeEditor({
   ref,
   path,
   text,
   readOnly,
-  autoFocus = false,
+  autoFocus: autoFocusIn,
   onDirty,
   onSave,
   agent,
+  place,
 }: {
   ref: Ref<EditorHandle>
-  /** For its language (the component is keyed by it: a new file, a new editor). */
   path: string
-  /** What it opens with. */
   text: string
   readOnly: boolean
-  /** Takes the keys as it opens. */
   autoFocus?: boolean
   onDirty: (dirty: boolean) => void
   onSave: () => void
-  /** Where the agent box's asks go; without it the box says agents aren't here. */
   agent?: EditorAgent
+  /** A line to show, as Go to line shows one (a file opened from a link in a chat). */
+  place?: { line: number; col?: number } | undefined
 }) {
+  const autoFocus = autoFocusIn ?? false
   const box = useRef<HTMLDivElement>(null)
-  // Found once from what it opens with.
   const [indent] = useState(() => detectIndent(text))
   const [crlf] = useState(() => text.includes('\r\n'))
   const [caret, setCaret] = useState<Caret>({ line: 1, col: 1, chars: 0, ranges: 1 })
@@ -635,26 +552,20 @@ export default function CodeEditor({
   const view = useRef<EditorView | null>(null)
   const saved = useRef<Text | null>(null)
   const latest = useRef({ onDirty, onSave, closeAsk: () => {}, openGoto: () => {} })
-  // The agent box's element in the code, and the lines it's about (1-based) while open.
   const [askEl] = useState(() => {
     const el = document.createElement('div')
     el.className = 'cm-yl-ask'
     return el
   })
-  // `run`: one per opening, so a box opened right after another folded is a fresh one.
   const [lines, setLines] = useState<{ first: number; last: number; run: number } | null>(null)
   const runs = useRef(0)
-  // Asked about other lines while a box is open: it folds away first, then this opens.
   const afterFold = useRef<(() => void) | null>(null)
-  // Folding away (it, and the lines' grey), then gone.
   const [closing, setClosing] = useState(false)
-  // The box's height glide under way (opening or folding), to stop.
   const gliding = useRef<(() => void) | null>(null)
   const folding = useRef(false)
 
-  /** Tells CodeMirror the box's height changed, and has it measure. */
   const remeasure = (editor: EditorView) => {
-    askEl.dataset['h'] = String(askEl.getBoundingClientRect().height)
+    askEl.setAttribute('data-h', String(askEl.getBoundingClientRect().height))
     editor.requestMeasure()
   }
 
@@ -694,7 +605,6 @@ export default function CodeEditor({
     )
   }
 
-  // Opening: from nothing to its height, then left to size itself (it grows as you write).
   const run = lines?.run ?? 0
   useLayoutEffect(() => {
     const editor = view.current
@@ -751,8 +661,6 @@ export default function CodeEditor({
     const head = editor.state.selection.main.head
     const show = () => editor.dispatch({ effects: setAsked.of(range), selection: { anchor: head } })
     const open = editor.state.field(asked)
-    // Other lines than the open box's: it folds away (or goes on folding), then this one
-    // opens out under its lines.
     if (open && (open.from !== range.from || open.to !== range.to) && !reducedMotion()) {
       afterFold.current = show
       if (!folding.current) closeAsk()
@@ -783,10 +691,8 @@ export default function CodeEditor({
           highlightSelectionMatches(),
           search({ top: true }),
           findBarLeaves,
-          // Typing indents as the file does.
           indentUnit.of(indent.tabs ? '\t' : ' '.repeat(indent.size)),
           EditorState.tabSize.of(indent.size),
-          // A file with Windows line ends keeps them when it's saved.
           crlf ? EditorState.lineSeparator.of('\r\n') : [],
           flash,
           EditorState.readOnly.of(readOnly),
@@ -799,8 +705,6 @@ export default function CodeEditor({
           pressing,
           watchPressing,
           editHint(openAsk),
-          // Tooltips stay in the code's box: with no room on their side they turn to the
-          // other, rather than hang out past the editor's edge and be cut off.
           tooltips({ tooltipSpace: (target) => target.scrollDOM.getBoundingClientRect() }),
           keymap.of([
             {
@@ -828,7 +732,6 @@ export default function CodeEditor({
                 return true
               },
             },
-            // Before the search keys, where Ctrl-G is Find next off a Mac.
             {
               key: 'Ctrl-g',
               preventDefault: true,
@@ -877,7 +780,6 @@ export default function CodeEditor({
     view.current = editor
     saved.current = editor.state.doc
     if (autoFocus) editor.focus()
-    // Its language, once loaded.
     const name = baseName(path)
     const found = LanguageDescription.matchFilename(languages, name)
     let alive = true
@@ -885,18 +787,11 @@ export default function CodeEditor({
       void found.load().then((support) => {
         if (alive) editor.dispatch({ effects: language.reconfigure(support) })
       })
-    // The box spans what shows of the code, not the longest line, and stays in view when
-    // the code is scrolled sideways (sticky past the gutter); it grows as things are sent
-    // in it, so the editor measures again.
     const gutters = editor.dom.querySelector<HTMLElement>('.cm-gutters')
     const watch = new ResizeObserver(() => {
       const left = gutters?.offsetWidth ?? 0
       editor.dom.style.setProperty('--yl-ask-left', `${left}px`)
       editor.dom.style.setProperty('--yl-ask-w', `${editor.scrollDOM.clientWidth - left}px`)
-      // CodeMirror measures its lines again (and moves the line numbers) only when its
-      // content's height changes, which on a short file it doesn't: the content is held at
-      // the editor's height. A change in the content tells it to, frame by frame as the box
-      // opens and folds.
       remeasure(editor)
     })
     watch.observe(askEl)
@@ -910,8 +805,11 @@ export default function CodeEditor({
       editor.destroy()
       view.current = null
     }
-    // Made once per file (keyed by path); later text comes through load().
   }, [])
+
+  useEffect(() => {
+    if (place) goToLine(place.line, place.col ?? 1)
+  }, [place])
 
   useImperativeHandle(ref, () => ({
     text: () => view.current?.state.doc.toString() ?? '',
@@ -925,8 +823,6 @@ export default function CodeEditor({
     load(now) {
       const editor = view.current
       if (!editor) return
-      // Only what changed is replaced, so the agent box, the caret and the scroll keep to
-      // their lines.
       const was = editor.state.doc.toString()
       if (was !== now) {
         let head = 0
@@ -1024,11 +920,8 @@ export default function CodeEditor({
   )
 }
 
-/** How long what the agent changed stays lit. */
 const CHANGE_FLASH_MS = 1800
 
-/** Lights the lines the agent changed (the first to the last that differ), and brings them
-    into sight. */
 function lightChange(editor: EditorView, before: string, after: string) {
   const a = before.split('\n')
   const b = after.split('\n')
@@ -1057,7 +950,6 @@ function lightChange(editor: EditorView, before: string, after: string) {
   }, CHANGE_FLASH_MS)
 }
 
-/** What the agent's told about an ask: the lines, as they read now, and the ask. */
 function promptOf(file: string, where: string, said: string, lines: string) {
   const shown = lines.split('\n').slice(0, 80).join('\n')
   return [
@@ -1072,21 +964,14 @@ function promptOf(file: string, where: string, said: string, lines: string) {
   ].join('\n')
 }
 
-/** An ask in the box and how it went. */
 type Ask = {
   text: string
-  /** The file before the agent changed it, to undo. */
   before: string
   state: 'working' | 'done' | 'same' | 'kept' | 'undone' | 'failed'
   reply?: string
   error?: string
 }
 
-/** The agent box: what to change about these lines. A white card for the ask, resting on
-    a grey tray that names the lines and holds the keys (the model picker's info card is
-    built the same way). An ask goes to an agent of its own (a chat of the `inline` kind,
-    kept out of the sidebar), which edits the file; the file is read again, what changed is
-    lit, and the card offers Undo or Keep. Asks after it go to the same agent. */
 function AskBox({
   lines,
   path,
@@ -1101,14 +986,10 @@ function AskBox({
   lines: { first: number; last: number }
   path: string
   agent: EditorAgent | undefined
-  /** The file as it is in the editor. */
   text: () => string
-  /** Whether it has unsaved changes. */
   dirty: () => boolean
-  /** The agent changed the file: from `before` to `after`. */
   onChanged: (before: string, after: string) => void
   closing: boolean
-  /** Its height changed mid-glide: the code below is placed again. */
   onResize: () => void
   onClose: () => void
 }) {
@@ -1121,8 +1002,6 @@ function AskBox({
   const [problem, setProblem] = useState('')
   const field = useRef<HTMLTextAreaElement>(null)
   const card = useRef<HTMLDivElement>(null)
-  // The card's height as last drawn (mid-glide too), where it's going, the asks it had,
-  // and its glide.
   const drawn = useRef(0)
   const target = useRef(0)
   const asked = useRef(0)
@@ -1147,7 +1026,6 @@ function AskBox({
     if (chat) openChat(chat)
   }, [chat])
 
-  // A turn ended: the file is read again, and the ask says how it went.
   useEffect(() => {
     const at = asks.length - 1
     const ask = asks[at]
@@ -1181,11 +1059,6 @@ function AskBox({
     })
   })
 
-  // A line typed (or taken out), an ask sent or answered: the card morphs from the height
-  // it had to the one it needs, the tray, the code below and its line numbers going along.
-  // A line typed is uncovered at the card's foot as it grows, the text above it still; an
-  // ask sent comes in over the field, which rides down on the card's foot (data-anchor).
-  // Send sits on the foot either way.
   const shape = `${asks.map((ask) => `${ask.state}${ask.reply?.length ?? 0}`).join()}|${asking?.id ?? ''}|${problem}`
   useLayoutEffect(() => {
     const box = card.current
@@ -1196,7 +1069,6 @@ function AskBox({
     const held = box.style.height
     box.style.height = ''
     const now = box.getBoundingClientRect().height
-    // A letter typed that doesn't change where it's going: the glide carries on.
     if (morphing.current && Math.abs(now - target.current) < 0.5) {
       box.style.height = held
       return
@@ -1252,7 +1124,6 @@ function AskBox({
       ? sendMessage(chat, [{ text: words }], setup.current)
       : sendMessage(null, [{ text: words }], setup.current, agent.root, undefined, 'inline')
     setChat(id)
-    // What's still offered on the last change is kept as it is.
     setAsks((all) => [
       ...all.map((ask) => (ask.state === 'done' ? { ...ask, state: 'kept' as const } : ask)),
       { text: said, before, state: 'working' },

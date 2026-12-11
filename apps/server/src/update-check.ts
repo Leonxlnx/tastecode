@@ -3,6 +3,7 @@ import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { ResultOf } from '@harness/contracts'
 import { z } from 'zod'
+import { gitEnvironment } from './git-environment.js'
 
 /**
  * Compare the running checkout against the GitHub default branch.
@@ -40,7 +41,12 @@ const REAL_PROBE: Probe = {
       execFile(
         'git',
         ['rev-parse', 'HEAD'],
-        { windowsHide: true, timeout: 10_000, cwd: dirname(fileURLToPath(import.meta.url)) },
+        {
+          env: gitEnvironment(),
+          windowsHide: true,
+          timeout: 10_000,
+          cwd: dirname(fileURLToPath(import.meta.url)),
+        },
         (error, stdout) => resolve(error ? undefined : stdout.trim() || undefined),
       )
     }),
@@ -79,7 +85,12 @@ function lsRemoteHead(): Promise<
       // is a code-execution primitive (ext::, core.gitProxy, insteadOf).
       // protocol.ext.allow=never refuses the worst of those outright.
       ['-c', 'protocol.ext.allow=never', 'ls-remote', 'origin', 'refs/heads/main'],
-      { windowsHide: true, timeout: 10_000, cwd: dirname(fileURLToPath(import.meta.url)) },
+      {
+        env: gitEnvironment(),
+        windowsHide: true,
+        timeout: 10_000,
+        cwd: dirname(fileURLToPath(import.meta.url)),
+      },
       (error, stdout) => {
         const sha = stdout?.split(/\s/)[0]
         if (error || !sha) resolve({ error: 'Could not reach GitHub.' })

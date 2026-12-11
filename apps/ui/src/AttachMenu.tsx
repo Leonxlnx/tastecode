@@ -36,13 +36,9 @@ const ACTIONS: { id: Action; label: string; key?: string; icon: ComponentType }[
   { id: 'servers', label: 'MCP servers', key: '@', icon: PlugIcon },
 ]
 
-/** How long the fade-out takes before it's removed (desktop.css matches). */
 const EXIT_MS = 100
-/** The sheet's width: the profile menu's. */
 const WIDTH = 216
-/** From the sheet's left edge to the middle of its icons: its padding, 10px, half an icon. */
 const ICON_MID = 4 + 10 + 8
-/** The gap between the + and the sheet, and the least room kept to the window's edges. */
 const GAP = 6
 const EDGE = 8
 
@@ -58,13 +54,9 @@ export function AttachMenu({
   onClose,
 }: {
   open: boolean
-  /** Opened from the keyboard: the first row starts lit. */
   fromKeys: boolean
-  /** The + button: the menu hangs from it and ignores clicks on it. */
   anchor: RefObject<HTMLElement | null>
-  /** Open the system's file picker. */
   onFiles: () => void
-  /** Start a slash command in the message field. */
   onSlash: () => void
   /** Start picking a skill (`$`) or an MCP server (`@`) in the message field; without it,
       those two rows aren't there. */
@@ -82,7 +74,6 @@ export function AttachMenu({
   const highlight = useRef<HTMLSpanElement>(null)
   const actions = onResource ? ACTIONS : ACTIONS.slice(0, 2)
 
-  // Mounted while open; on close it fades out, then goes. Each opening starts afresh.
   useEffect(() => {
     if (open) {
       setShown(true)
@@ -99,14 +90,10 @@ export function AttachMenu({
     return () => window.clearTimeout(fade)
   }, [open, fromKeys])
 
-  // Inside the app's shell, so its tokens apply.
   useLayoutEffect(() => {
     if (shown) setHost(anchor.current?.closest<HTMLElement>('.nd') ?? null)
   }, [shown, anchor])
 
-  // Once it's drawn (unseen), measure it and hang it from the +, before paint: below if
-  // it fits, else above (held by its bottom edge). In a window too short for either, it
-  // hangs below and slides up just enough to stay in it.
   useLayoutEffect(() => {
     if (!shown || !host || place) return
     const plus = anchor.current?.getBoundingClientRect()
@@ -126,12 +113,10 @@ export function AttachMenu({
     }
   })
 
-  // Focus goes to the sheet once it's placed, so the keys work straight away.
   useEffect(() => {
     if (open && place) sheet.current?.focus({ preventScroll: true })
   }, [open, place])
 
-  // A click elsewhere, or the window losing focus or resizing, closes it.
   useEffect(() => {
     if (!open) return
     const onPointerDown = (e: PointerEvent) => {
@@ -150,7 +135,6 @@ export function AttachMenu({
     }
   }, [open, anchor, onClose])
 
-  // The highlight sits on the row you're on, placed there at once (no slide).
   useLayoutEffect(() => {
     light(
       highlight.current,
@@ -159,7 +143,6 @@ export function AttachMenu({
   })
 
   const pick = (action: Action) => {
-    // Closed first: the file picker opens in the same press, so the browser lets it.
     onClose(false)
     if (action === 'files') onFiles()
     else if (action === 'slash') onSlash()

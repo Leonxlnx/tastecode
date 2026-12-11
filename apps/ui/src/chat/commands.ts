@@ -1,13 +1,6 @@
-/**
- * Slash commands: Claude Code's, as it lists them for a folder (store.ts: useCommands), and
- * a few of Yolren's own, which do what Claude Code's would do in its terminal but here: a
- * new chat, a fork, the chat's name, model and effort. Claude Code's that only make sense in
- * its own terminal (pickers, colours, its settings screen) aren't offered.
- */
 import type { ChatCommand } from '@yolren/contracts'
 import { PRODUCT_NAME } from '../product'
 
-/** Yolren's own, done in the window instead of being sent. `chat`: only in a chat. */
 export const OWN: (ChatCommand & { chat?: boolean })[] = [
   { name: 'clear', description: 'Start a new chat in this tab', own: true },
   { name: 'fork', description: 'Fork this chat into a new tab', own: true, chat: true },
@@ -15,6 +8,19 @@ export const OWN: (ChatCommand & { chat?: boolean })[] = [
   { name: 'model', description: 'Switch the model', hint: '<model>', own: true },
   { name: 'effort', description: 'Set how hard it thinks', hint: '<level>', own: true },
   { name: 'feedback', description: `Send feedback to the ${PRODUCT_NAME} team`, own: true },
+  {
+    name: 'status',
+    description: 'Show the account this chat runs on, its limits and the setup',
+    own: true,
+  },
+  {
+    name: 'goal',
+    description: 'Pin a goal over the chat and tell the agent once',
+    hint: '<goal> | clear',
+    own: true,
+  },
+  // TasteCode's plan mode (chat/plan.ts), where the agent in use can plan.
+  { name: 'plan', description: 'Turn plan mode on or off', own: true },
 ]
 
 /** What the chat box knows about where it runs, for the commands it offers: whether its chat
@@ -22,6 +28,8 @@ export const OWN: (ChatCommand & { chat?: boolean })[] = [
     hints of /model and /effort). Absent: as before (fork offered, generic hints). */
 export type CommandContext = {
   fork?: boolean
+  /** The agent in use can plan first: /plan is offered. */
+  plan?: boolean
   models?: readonly string[]
   efforts?: readonly string[]
 }
@@ -37,6 +45,7 @@ function ownFor(inChat: boolean, context: CommandContext = {}) {
     (command) =>
       (inChat || !command.chat) &&
       !(command.name === 'fork' && context.fork === false) &&
+      !(command.name === 'plan' && context.plan !== true) &&
       !(command.name === 'effort' && efforts !== undefined && efforts.length < 2),
   ).map((command) => {
     if (command.name === 'model' && models?.length)
@@ -51,12 +60,13 @@ function ownFor(inChat: boolean, context: CommandContext = {}) {
   })
 }
 
-/** Other names for Yolren's own, as Claude Code and other apps call them. */
 const ALIASES: Record<string, string> = { new: 'clear', reset: 'clear' }
 
-/** Claude Code's that are its terminal's own screens, or Yolren's own above. */
 const HIDDEN = new Set([
   'clear',
+  'plan',
+  'status',
+  'goal',
   'rename',
   'model',
   'effort',
@@ -73,7 +83,38 @@ const HIDDEN = new Set([
   'workflow-launch-exec',
   'reload-plugins',
   'reload-skills',
+  'login',
+  'logout',
+  'permissions',
+  'hooks',
+  'resume',
+  'ide',
+  'terminal-setup',
+  'vim',
+  'theme',
+  'exit',
+  'quit',
+  'statusline',
+  'plugin',
+  'plugins',
+  'install-github-app',
+  'install-slack-app',
+  'privacy-settings',
+  'upgrade',
+  'doctor',
+  'add-dir',
+  'export',
+  'rewind',
+  'tasks',
+  'bashes',
+  'todos',
 ])
+
+/** Yolren's own that also work mid-message, after other words. */
+const MID = new Set(['status', 'model', 'effort', 'rename'])
+
+export const midCommands = (inChat: boolean, context?: CommandContext) =>
+  ownFor(inChat, context).filter((command) => MID.has(command.name))
 
 /** Every command the box offers: Yolren's, then the folder's and yours, then Claude
     Code's built-in ones and skills. */
@@ -93,7 +134,6 @@ export function commandsFor(
   ]
 }
 
-/** A message that is one of Yolren's own commands: its name and what follows. */
 export function ownCommand(text: string, inChat: boolean, context?: CommandContext) {
   const found = /^\/([\w-]+)(?:\s+([\s\S]*))?$/.exec(text.trim())
   if (!found) return null

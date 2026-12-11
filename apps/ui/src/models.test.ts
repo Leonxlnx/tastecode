@@ -1,9 +1,19 @@
 // @vitest-environment happy-dom
 import type { Agent } from '@yolren/contracts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { commandsFor, ownCommand } from './chat/commands'
 import { canRun, carryEffort, effortName, findModel, modelKey, parseModelKey } from './models'
 import type { Model } from './models'
+
+// models.ts reads the agents store, and that store (through the chat store) starts the
+// designer's demo chats when there is no host, with timers that start at once. This file ends
+// within milliseconds, so those timers could fire after its environment is torn down
+// ("window is not defined" from chat/demo.ts on a slow CI runner). The functions tested here
+// take their agent as an argument, so the store is left out.
+vi.mock('./agents', () => ({
+  agentsNow: () => ({ known: false, complete: false, agents: [] }),
+  logoFor: () => '',
+}))
 
 const scale = (efforts: string[], effort?: string): Model => ({
   id: 'x',
