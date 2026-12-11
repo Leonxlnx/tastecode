@@ -219,7 +219,10 @@ export function grokContextEnvironment(
     : undefined
 }
 
-export type GrokTurnOptions = Pick<GrokStartOptions, 'model' | 'effort'>
+export type GrokTurnOptions = Pick<GrokStartOptions, 'model' | 'effort'> & {
+  /** The turn only plans, in Grok's own plan permission mode. */
+  plan?: boolean | undefined
+}
 
 function applyGrokTurnOptions(current: GrokStartOptions, next: GrokTurnOptions): GrokStartOptions {
   if (Object.keys(next).length === 0) return current
@@ -253,6 +256,7 @@ export function grokTurnArgs(
   promptFile: string,
   options: GrokStartOptions,
   session: GrokNativeSession | undefined,
+  plan = false,
 ): string[] {
   return [
     '--prompt-file',
@@ -264,10 +268,12 @@ export function grokTurnArgs(
     // One model reply, no tool loop: background titles must not wait on a TTY
     // permission prompt in an empty temp workspace.
     ...(options.ephemeral ? ['--max-turns', '1'] : []),
-    // ask -> the CLI's default permission behavior; auto -> accept edits but
-    // not commands; full -> the CLI's own skip-everything mode.
-    ...(options.approval === 'auto' ? ['--permission-mode', 'acceptEdits'] : []),
-    ...(options.approval === 'full' ? ['--permission-mode', 'bypassPermissions'] : []),
+    // A plan turn runs in Grok's plan mode whatever the access level: it may write only its
+    // plan file (1.0.106). Otherwise ask -> the CLI's default permission behavior; auto ->
+    // accept edits but not commands; full -> the CLI's own skip-everything mode.
+    ...(plan ? ['--permission-mode', 'plan'] : []),
+    ...(!plan && options.approval === 'auto' ? ['--permission-mode', 'acceptEdits'] : []),
+    ...(!plan && options.approval === 'full' ? ['--permission-mode', 'bypassPermissions'] : []),
     // Long flags: `-r` takes an optional value, so a bare `-r` can swallow the
     // next switch or resume the wrong session. `--session-id` creates; it
     // cannot resume an existing UUID.
@@ -513,7 +519,8 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
           mode: this.#nativeSessionCreated ? ('resume' as const) : ('create' as const),
         }
       : undefined
-    const args = grokTurnArgs(promptFile, this.#options, session)
+    const plan = options.plan === true
+    const args = grokTurnArgs(promptFile, this.#options, session, plan)
     const environment = {
       ...grokAccountEnvironment(this.#accountHome),
       ...grokContextEnvironment(this.#options.context),
@@ -571,6 +578,14 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
     let reasoningCounter = 1
     let reasoning = new StreamedItem(`${turnId}-reasoning-${reasoningCounter}`)
     let toolCounter = 0
+    /**
+     * A plan turn's exit_plan_mode call carries no plan: its result tells Grok to "reply with
+     * the full plan and stop" (1.0.106), so the text after it is the plan. The call itself
+     * says nothing the plan does not, and stays out of the transcript.
+     */
+    let planFollows = false
+    const exitPlanCalls = new Set<string>()
+    const textType = () => (planFollows ? ('plan' as const) : ('message' as const))
     const closeReasoning = (status: 'completed' | 'failed' = 'completed') => {
       reasoning.complete(turnId, 'reasoning', this, status)
       reasoning = new StreamedItem(`${turnId}-reasoning-${++reasoningCounter}`)
@@ -655,7 +670,7 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
         }
         if (frame.type === 'text' && frame.data !== undefined) {
           closeReasoning()
-          message.push(frame.data, turnId, 'message', this)
+          message.push(frame.data, turnId, textType(), this)
           return
         }
         if (frame.type === 'tool_call' && frame.toolCallId) {
@@ -663,6 +678,11 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
           message.complete(turnId, 'message', this, 'completed', 'commentary')
           message = new StreamedItem(`${turnId}-message-${++messageCounter}`)
           const name = frame.toolName ?? frame.title ?? 'tool'
+          if (plan && name === GROK_PLAN_TOOL) {
+            planFollows = true
+            exitPlanCalls.add(frame.toolCallId)
+            return
+          }
           const itemType =
             name === 'write' || name === 'search_replace'
               ? 'file_change'
@@ -723,6 +743,7 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
           return
         }
         if (frame.type === 'tool_call_update' && frame.toolCallId && frame.status) {
+          if (exitPlanCalls.has(frame.toolCallId)) return
           const entry = tools.get(frame.toolCallId)
           if (!entry) return
           subagents.answered(frame.toolCallId, entry.toolName, frame)
@@ -1130,10 +1151,18 @@ export async function signOutGrok(target: GrokAccountTarget = {}): Promise<void>
 
 /** One streamed text item (message or reasoning): started lazily on the
  *  first delta, completed once, with the accumulated text. */
+/** The call a plan turn makes when its plan is ready (grok 1.0.106). */
+const GROK_PLAN_TOOL = 'exit_plan_mode'
+
+/** What a stream of Grok text becomes: the plan, after a plan turn left plan mode. */
+type StreamedType = 'message' | 'reasoning' | 'plan'
+
 class StreamedItem {
   readonly #id: string
   #text = ''
   #started = false
+  /** Set by the first piece: the item keeps it to the end. */
+  #type: StreamedType | undefined
   #completed = false
   #startedAt = 0
 
@@ -1144,12 +1173,13 @@ class StreamedItem {
   push(
     delta: string,
     turnId: string,
-    type: 'message' | 'reasoning',
+    type: StreamedType,
     emitter: EventEmitter<GrokAdapterEvents>,
   ): boolean {
     if (!delta) return false
     if (!this.#started) {
       this.#started = true
+      this.#type = type
       this.#startedAt = Date.now()
       emitter.emit('event', {
         type: 'item.started',
@@ -1171,13 +1201,14 @@ class StreamedItem {
 
   complete(
     turnId: string,
-    type: 'message' | 'reasoning',
+    asked: StreamedType,
     emitter: EventEmitter<GrokAdapterEvents>,
     status: 'completed' | 'failed' = 'completed',
     phase?: AssistantPhase,
   ): void {
     if (!this.#started || this.#completed) return
     this.#completed = true
+    const type = this.#type ?? asked
     const createdAt = this.#startedAt || Date.now()
     emitter.emit('event', {
       type: 'item.completed',

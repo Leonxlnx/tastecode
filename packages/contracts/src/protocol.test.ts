@@ -1389,6 +1389,62 @@ describe('protocol envelopes', () => {
     })
   })
 
+  it('says where an inherited server is loaded from, and reads servers that do not say', () => {
+    const server = {
+      id: 'shared-docs',
+      scope: 'global',
+      enabled: true,
+      tools: [],
+      resources: [],
+      resourceTemplates: [],
+    }
+    expect(McpServerSchema.parse(server)).not.toHaveProperty('origin')
+    for (const origin of ['user', 'project', 'local', 'plugin', 'connector', 'managed'] as const)
+      expect(McpServerSchema.parse({ ...server, origin }).origin).toBe(origin)
+    expect(McpServerSchema.safeParse({ ...server, origin: 'workspace' }).success).toBe(false)
+    expect(McpServerSchema.safeParse({ ...server, origin: '' }).success).toBe(false)
+  })
+
+  it("names the account whose MCP servers are listed and changed, and keeps older calls the default's", () => {
+    const project = { provider: 'codex', projectPath: 'D:\\project' } as const
+    expect(methods['mcp.list'].params.parse(project)).toEqual(project)
+    expect(methods['mcp.list'].params.parse({ ...project, accountId: 'work-2' })).toEqual({
+      ...project,
+      accountId: 'work-2',
+    })
+    for (const method of [
+      'mcp.startOAuth',
+      'mcp.signOut',
+      'mcp.reconnect',
+      'mcp.removeInherited',
+    ] as const) {
+      const call = { ...project, serverId: 'docs' }
+      expect(methods[method].params.parse(call)).not.toHaveProperty('accountId')
+      expect(methods[method].params.parse({ ...call, accountId: 'work-2' }).accountId).toBe(
+        'work-2',
+      )
+      expect(methods[method].params.safeParse({ ...call, accountId: 'Work 2' }).success).toBe(false)
+    }
+    // TasteCode's own project servers reach chats on every account, so these name none.
+    expect(
+      methods['mcp.add'].params.parse({
+        ...project,
+        server: { id: 'docs', enabled: false },
+        accountId: 'work-2',
+      }),
+    ).not.toHaveProperty('accountId')
+    expect(methods['mcp.list'].params.safeParse({ ...project, accountId: '' }).success).toBe(false)
+
+    const oauth = { ...project, serverId: 'docs', loginId: 'l1', success: true, error: null }
+    expect(channels['mcp.oauth'].parse(oauth)).not.toHaveProperty('accountId')
+    expect(channels['mcp.oauth'].parse({ ...oauth, accountId: 'work-2' }).accountId).toBe('work-2')
+    expect(channels['mcp.changed'].parse({ ...project, accountId: 'work-2' })).toEqual({
+      ...project,
+      accountId: 'work-2',
+    })
+    expect(channels['mcp.changed'].parse(project)).toEqual(project)
+  })
+
   it('validates provider-neutral Agent Skills inventory and mutations', () => {
     const skill = SkillSchema.parse({
       id: 'project-design',
@@ -1449,6 +1505,28 @@ describe('protocol envelopes', () => {
         enabled: true,
       }),
     ).toThrow()
+  })
+
+  it("names the account whose skills are listed and switched, and keeps older calls the default's", () => {
+    const project = { provider: 'codex', projectPath: 'D:\\project' } as const
+    const calls = [
+      ['skills.list', project],
+      ['skills.setEnabled', { ...project, skillId: 'design', enabled: false }],
+      ['skills.installFromFolder', { ...project, folderPath: 'D:\\downloads\\design' }],
+    ] as const
+    for (const [method, call] of calls) {
+      expect(methods[method].params.parse(call)).toEqual(call)
+      expect(methods[method].params.parse({ ...call, accountId: 'work-2' })).toEqual({
+        ...call,
+        accountId: 'work-2',
+      })
+      expect(methods[method].params.safeParse({ ...call, accountId: 'Work 2' }).success).toBe(false)
+    }
+    expect(channels['skills.changed'].parse(project)).toEqual(project)
+    expect(channels['skills.changed'].parse({ ...project, accountId: 'work-2' })).toEqual({
+      ...project,
+      accountId: 'work-2',
+    })
   })
 
   it('bounds normalized voice clips at the protocol boundary', () => {
@@ -2015,6 +2093,18 @@ describe('provider command contracts', () => {
         targets: ['skills', 'mcp', 'commands'],
       }).targets,
     ).toEqual(['skills', 'mcp', 'commands'])
+  })
+
+  it("watches an account's own skills and servers, and the default account's without one", () => {
+    const watch = { provider: 'codex', projectPath: '/repo', targets: ['skills', 'mcp'] }
+    expect(methods['providers.watch'].params.parse(watch)).toEqual(watch)
+    expect(methods['providers.watch'].params.parse({ ...watch, accountId: 'work-2' })).toEqual({
+      ...watch,
+      accountId: 'work-2',
+    })
+    expect(
+      methods['providers.watch'].params.safeParse({ ...watch, accountId: 'Work 2' }).success,
+    ).toBe(false)
   })
 })
 

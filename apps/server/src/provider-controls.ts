@@ -246,7 +246,8 @@ export type ProviderControlsOptions = {
    * of waiting seconds for a vendor process.
    */
   limitSnapshot?: { read: () => string | undefined; write: (value: string) => void }
-  createCodex?: () => CodexControlAdapter | Promise<CodexControlAdapter>
+  /** Makes the Codex control process; `accountHome` is the folder it runs in (absent: the default). */
+  createCodex?: (accountHome?: string) => CodexControlAdapter | Promise<CodexControlAdapter>
   services?: Partial<Record<ProviderId, ProviderServices>>
   /**
    * The config folder of the provider account these controls run as; absent,
@@ -1785,7 +1786,7 @@ export class ProviderControls {
       this.#assertOpen(generation)
       const home = this.#options.accountHome
       return this.#options.createCodex
-        ? this.#options.createCodex()
+        ? this.#options.createCodex(home)
         : new (await loadCodex()).CodexAdapter(home === undefined ? {} : { accountHome: home })
     })
     const entry: ProcessEntry = {
