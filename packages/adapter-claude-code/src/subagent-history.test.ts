@@ -233,7 +233,11 @@ describe('Claude subagent history', () => {
     expect(await f.read()).toEqual(await oracle())
     await write(rows.slice(0, 3))
     expect(await f.read()).toEqual(await oracle())
-  })
+    // 33 real transcript reads, 12 of them oracles that replay the whole file from a fresh
+    // source: 0.25 s alone, but 3.4-5.1 s in a whole-suite run on a busy machine. Splitting
+    // it would start each later phase from a fresh read instead of the reader state the
+    // earlier phases built, which is part of what this test checks.
+  }, 15_000)
 
   it('replaces inline images and files with short placeholders', async () => {
     const f = await fixture()
