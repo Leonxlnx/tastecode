@@ -50,6 +50,10 @@ export type ShellBridge = {
   reportChatAttention?: (report: ChatAttentionReport) => void
   /** A chat's notification was pressed. */
   onOpenChat?: (listener: (chatId: string) => void) => Off
+  /** Whether an agent uses the computer: the shell says so over every app. */
+  reportComputerUse?: (using: boolean) => void
+  /** The shell's key that stops computer use was pressed. */
+  onStopComputerUse?: (listener: () => void) => Off
 }
 
 /** The bridge, if this page runs in the desktop app. */

@@ -10,6 +10,7 @@
 import { useSyncExternalStore } from 'react'
 import type { ComputerUseState } from '@yolren/contracts'
 import { host } from '../../host'
+import { shellBridge } from '../../shell'
 
 // Holds the window's state: a hot update would start it over empty and never ask again.
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
@@ -20,10 +21,22 @@ let state: ComputerUseState = host.engine ? NOTHING : { ...NOTHING, known: true 
 let watching = false
 const listeners = new Set<() => void>()
 
+/** The desktop shell shows over every app that an agent uses the computer, and has a key
+    that stops it: told after every change, from the start. */
+const shell = host.engine ? shellBridge() : undefined
+let told: boolean | undefined
+const tellShell = () => {
+  const using = state.using.length > 0
+  if (using === told) return
+  told = using
+  shell?.reportComputerUse?.(using)
+}
+
 if (host.engine) {
   host.on((message) => {
     if (message.type !== 'computer.state') return
     state = message.computer
+    tellShell()
     for (const listener of listeners) listener()
   })
 }
@@ -38,6 +51,13 @@ const subscribe = (listener: () => void) => {
 }
 
 export const useComputerUse = () => useSyncExternalStore(subscribe, () => state)
+
+if (shell?.reportComputerUse) {
+  tellShell()
+  shell.onStopComputerUse?.(() => stopAllComputerUse())
+  // Heard from the start, so the shell knows even before anything on screen reads it.
+  subscribe(() => {})
+}
 
 /** Whether this chat uses the computer right now. */
 export const useUsingComputer = (chat: string | null) =>
