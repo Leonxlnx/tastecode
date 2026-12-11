@@ -27,7 +27,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
-public static class TasteCodeComputer {
+public static class HarnessComputer {
   [StructLayout(LayoutKind.Sequential)]
   struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
   [StructLayout(LayoutKind.Sequential)]
@@ -248,7 +248,7 @@ const POWERSHELL = String.raw`
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Add-Type -TypeDefinition $source -ReferencedAssemblies System.Drawing
-[TasteCodeComputer]::Init()
+[HarnessComputer]::Init()
 [Console]::Out.WriteLine('{"ready":true}')
 [Console]::Out.Flush()
 while ($true) {
@@ -260,19 +260,19 @@ while ($true) {
     $id = [int]$request.id
     $out = ''
     switch ([string]$request.op) {
-      'screen' { $out = [TasteCodeComputer]::Screen() }
-      'screenshot' { $out = [TasteCodeComputer]::Screenshot([int]$request.width, [int]$request.height) }
-      'click' { [TasteCodeComputer]::Click([int]$request.x, [int]$request.y, [string]$request.button, [int]$request.count) }
-      'scroll' { [TasteCodeComputer]::Scroll([int]$request.x, [int]$request.y, [int]$request.dx, [int]$request.dy) }
-      'type' { [TasteCodeComputer]::Type([string]$request.text) }
-      'key' { [TasteCodeComputer]::Press([string[]]@($request.modifiers | Where-Object { $_ }), [string]$request.key) }
+      'screen' { $out = [HarnessComputer]::Screen() }
+      'screenshot' { $out = [HarnessComputer]::Screenshot([int]$request.width, [int]$request.height) }
+      'click' { [HarnessComputer]::Click([int]$request.x, [int]$request.y, [string]$request.button, [int]$request.count) }
+      'scroll' { [HarnessComputer]::Scroll([int]$request.x, [int]$request.y, [int]$request.dx, [int]$request.dy) }
+      'type' { [HarnessComputer]::Type([string]$request.text) }
+      'key' { [HarnessComputer]::Press([string[]]@($request.modifiers | Where-Object { $_ }), [string]$request.key) }
       default { throw "unknown request" }
     }
     [Console]::Out.WriteLine('{"id":' + $id + ',"ok":true' + $out + '}')
   } catch {
     $message = $_.Exception.Message
     if ($_.Exception.InnerException) { $message = $_.Exception.InnerException.Message }
-    [Console]::Out.WriteLine('{"id":' + $id + ',"ok":false,"error":' + [TasteCodeComputer]::Json([string]$message) + '}')
+    [Console]::Out.WriteLine('{"id":' + $id + ',"ok":false,"error":' + [HarnessComputer]::Json([string]$message) + '}')
   }
   [Console]::Out.Flush()
 }
