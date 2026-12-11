@@ -283,6 +283,185 @@ describe('durable history ownership', () => {
     }
   })
 
+  describe('retiring a changed imported entry', () => {
+    function imported(store: Store, root: string) {
+      store.saveProviderHistory('codex', 'thread', {
+        id: 'native',
+        workspacePath: root,
+        title: 'Native',
+        createdAt: 1,
+        updatedAt: 2,
+        revision: 'r0',
+      })
+      const merge = (revision: string, entries: Array<[string, string]>) =>
+        store.mergeProviderHistory(
+          'thread',
+          revision,
+          entries.map(([key, text]) => ({ key, event: message(text) })),
+        )
+      return merge
+    }
+    const links = (location: string) => {
+      const raw = new DatabaseSync(location)
+      try {
+        return raw
+          .prepare('SELECT event_key, event_seq, active FROM provider_history_events ORDER BY 2')
+          .all()
+          .map(({ event_key, active }) => `${String(event_key)}:${String(active)}`)
+      } finally {
+        raw.close()
+      }
+    }
+
+    it('retires a changed entry by primary key instead of reading every link of the chat', () => {
+      const { store, root, location } = setup()
+      const merge = imported(store, root)
+      merge(
+        'r1',
+        Array.from({ length: 40 }, (_, index): [string, string] => [`k${index}`, `v${index}`]),
+      )
+      const probe = new DatabaseSync(':memory:')
+      const prototype = Object.getPrototypeOf(probe.prepare('SELECT 1')) as {
+        run: (...args: unknown[]) => unknown
+      }
+      probe.close()
+      const run = vi.spyOn(prototype, 'run')
+      let sources: string[]
+      try {
+        merge(
+          'r2',
+          Array.from({ length: 40 }, (_, index): [string, string] => [
+            `k${index}`,
+            index === 7 ? 'changed' : `v${index}`,
+          ]),
+        )
+        sources = run.mock.contexts.map((context) => (context as { sourceSQL: string }).sourceSQL)
+      } finally {
+        run.mockRestore()
+      }
+      // The write already reads every link of the chat, so it knows the rows to retire.
+      expect(sources.filter((sql) => /AND event_key = \?/.test(sql))).toEqual([])
+      const retire = sources.find((sql) =>
+        /SET active = 0 WHERE thread_id = \? AND event_seq = \?/.test(sql),
+      )
+      expect(retire).toBeDefined()
+      const raw = new DatabaseSync(location)
+      try {
+        const plan = (
+          raw.prepare(`EXPLAIN QUERY PLAN ${retire!}`).all() as Array<{ detail: string }>
+        )
+          .map(({ detail }) => detail)
+          .join(' | ')
+        expect(plan).toContain('(thread_id=? AND event_seq=?)')
+      } finally {
+        raw.close()
+      }
+      expect(links(location).filter((link) => link.startsWith('k7:'))).toEqual(['k7:0', 'k7:1'])
+    })
+
+    it('retires every active link of a changed key, not only its newest', () => {
+      // Writes keep one active link per key; a database that has two anyway
+      // must not keep the older one showing next to the change.
+      const { store, root, location } = setup()
+      const merge = imported(store, root)
+      merge('r1', [['a', 'a1']])
+      const raw = new DatabaseSync(location)
+      try {
+        const seq = raw
+          .prepare("INSERT INTO events (thread_id, at, payload) VALUES ('thread', 1, ?)")
+          .run(JSON.stringify(message('a duplicate'))).lastInsertRowid
+        raw
+          .prepare(
+            "INSERT INTO provider_history_events (thread_id, event_key, event_seq) VALUES ('thread', 'a', ?)",
+          )
+          .run(seq)
+      } finally {
+        raw.close()
+      }
+      expect(merge('r2', [['a', 'a2']])).toBe(true)
+      expect(links(location)).toEqual(['a:0', 'a:0', 'a:1'])
+      expect(store.history('thread').map(({ event }) => event)).toEqual([message('a2')])
+    })
+
+    it('drops the key index an earlier build of this change created', () => {
+      // A secondary index costs disk for every imported link; a database that
+      // got it from a build of this branch gives that space back on the next open.
+      const { store, root, location } = setup()
+      imported(store, root)('r1', [['a', 'a1']])
+      store.close()
+      stores.splice(stores.indexOf(store), 1)
+      const indexed = new DatabaseSync(location)
+      try {
+        indexed.exec(
+          'CREATE INDEX IF NOT EXISTS provider_history_events_by_key ON provider_history_events (event_key, thread_id)',
+        )
+      } finally {
+        indexed.close()
+      }
+      const reopened = new Store(location)
+      stores.push(reopened)
+      expect(reopened.history('thread').map(({ event }) => event)).toEqual([message('a1')])
+      const inspect = new DatabaseSync(location)
+      try {
+        expect(
+          inspect
+            .prepare("SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = ?")
+            .get('provider_history_events_by_key'),
+        ).toBeUndefined()
+      } finally {
+        inspect.close()
+      }
+    })
+
+    it('keeps the same active links through revisions, repeats, retirement and return', () => {
+      const { store, root, location } = setup()
+      const merge = imported(store, root)
+      expect(
+        merge('r1', [
+          ['a', 'a1'],
+          ['b', 'b1'],
+          ['c', 'c1'],
+        ]),
+      ).toBe(true)
+      // The same entries again change nothing.
+      expect(
+        merge('r1', [
+          ['a', 'a1'],
+          ['b', 'b1'],
+          ['c', 'c1'],
+        ]),
+      ).toBe(false)
+      // a revised twice across refreshes, b dropped, c unchanged.
+      expect(
+        merge('r2', [
+          ['a', 'a2'],
+          ['c', 'c1'],
+        ]),
+      ).toBe(true)
+      expect(
+        merge('r3', [
+          ['a', 'a3'],
+          ['c', 'c1'],
+        ]),
+      ).toBe(true)
+      // b comes back; one input names c twice with different content.
+      expect(
+        merge('r4', [
+          ['a', 'a3'],
+          ['b', 'b2'],
+          ['c', 'c2'],
+          ['c', 'c3'],
+        ]),
+      ).toBe(true)
+      expect(links(location)).toEqual(['a:0', 'b:0', 'c:0', 'a:0', 'a:1', 'b:1', 'c:0', 'c:1'])
+      expect(store.history('thread').map(({ event }) => event)).toEqual([
+        message('a3'),
+        message('b2'),
+        message('c3'),
+      ])
+    })
+  })
+
   it('keeps provider listing metadata across reopening, also in a database that predates it', () => {
     const { store, root, location } = setup()
     store.close()
@@ -327,6 +506,70 @@ describe('durable history ownership', () => {
     expect(again.providerHistoryMetadata('codex')).toEqual(new Map())
   })
 
+  it('reads usage indexed before usage rows named their provider', () => {
+    const { store, location } = setup()
+    store.append('thread', {
+      type: 'usage.updated',
+      usage: {
+        inputTokens: 5,
+        cachedInputTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+        totalTokens: 5,
+      },
+    })
+    store.close()
+    stores.splice(stores.indexOf(store), 1)
+    // An older build's table: the row names no provider or account.
+    const raw = new DatabaseSync(location)
+    try {
+      raw.exec('UPDATE usage_events SET provider = NULL, account_id = NULL')
+    } finally {
+      raw.close()
+    }
+    const reopened = new Store(location)
+    stores.push(reopened)
+    expect(reopened.usageEvents()).toMatchObject([{ provider: 'codex', usage: { totalTokens: 5 } }])
+    reopened.append('thread', {
+      type: 'usage.updated',
+      usage: {
+        inputTokens: 6,
+        cachedInputTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+        totalTokens: 6,
+      },
+    })
+    expect(reopened.usageEvents()).toHaveLength(2)
+  })
+
+  it('keeps the provider a usage row recorded when the usage index is rebuilt', () => {
+    const { store, location } = setup()
+    store.append('thread', {
+      type: 'usage.updated',
+      usage: {
+        inputTokens: 5,
+        cachedInputTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+        totalTokens: 5,
+      },
+    })
+    store.close()
+    stores.splice(stores.indexOf(store), 1)
+    // The chat moved to another provider since; then the derived usage index is rebuilt.
+    const raw = new DatabaseSync(location)
+    try {
+      raw.exec(`UPDATE threads SET provider = 'claude-code'`)
+      raw.exec(`DELETE FROM schema_migrations WHERE name = 'usage_events_v1'`)
+    } finally {
+      raw.close()
+    }
+    const reopened = new Store(location)
+    stores.push(reopened)
+    expect(reopened.usageEvents()).toMatchObject([{ provider: 'codex', usage: { totalTokens: 5 } }])
+  })
+
   it('archives provider import metadata and active membership before pruning', () => {
     const { store, root } = setup()
     store.saveProviderHistory('codex', 'thread', {
@@ -359,6 +602,56 @@ describe('durable history ownership', () => {
     ).toEqual([0, 1])
     // Provider identities remain tombstones after local deletion.
     expect(store.providerHistories()).toHaveLength(1)
+  })
+
+  it("archives a pruned chat's sub-agent runs before deleting them", () => {
+    const { store, root } = setup()
+    // A declined run never started a chat; its full task is only in this row.
+    store.subagents.add({
+      itemId: 'declined-run',
+      parentThreadId: 'thread',
+      shortId: 'a1',
+      turnId: 'turn',
+      provider: 'codex',
+      task: 'The whole task, which the transcript card shortens',
+      state: 'declined',
+      snapshot: { id: 'a1', state: 'declined', provider: 'codex' },
+      createdAt: 1,
+    } as Parameters<typeof store.subagents.add>[0])
+    store.closeThread('thread')
+    const archive = path.join(root, 'archive.ndjson')
+    expect(store.pruneHistory(Date.now() + 1_000, archive)).toBe(1)
+
+    const runs = readFileSync(archive, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+      .filter((entry) => entry.table === 'subagent_runs')
+    expect(runs).toEqual([
+      expect.objectContaining({
+        row: expect.objectContaining({
+          item_id: 'declined-run',
+          task: 'The whole task, which the transcript card shortens',
+        }),
+      }),
+    ])
+    expect(store.subagents.get('declined-run')).toBeUndefined()
+  })
+
+  it("keeps a pruned chat's provider session out of provider history", () => {
+    const { store, root } = setup()
+    store.addThread({
+      id: 'grok-chat',
+      projectPath: root,
+      provider: 'grok',
+      title: 'Pruned',
+      providerSessionId: 'native-session',
+    } as Parameters<typeof store.addThread>[0])
+    store.closeThread('grok-chat')
+    expect(store.pruneHistory(Date.now() + 1_000, path.join(root, 'archive.ndjson'))).toBe(1)
+
+    expect(store.leftProviderSessions('grok')).toEqual(['native-session'])
+    expect(store.leftProviderSessions('codex')).toEqual([])
   })
 
   it('retains checkpoints and undo tails for providers absent from this build', () => {
@@ -450,5 +743,79 @@ describe('checkpoint reference order', () => {
     expect(
       reopened.checkpointReferences().map((entry) => [entry.threadId, [...entry.commits]]),
     ).toEqual(expected)
+  })
+})
+
+describe('keeping a chat active', () => {
+  function failKeepActiveWrites(location: string) {
+    const raw = new DatabaseSync(location)
+    try {
+      raw.exec(`CREATE TRIGGER fail_keep_active BEFORE UPDATE OF keep_active ON threads
+        WHEN NEW.keep_active <> OLD.keep_active
+        BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`)
+    } finally {
+      raw.close()
+    }
+  }
+
+  it('leaves a settled chat settled when its keep-active write fails', () => {
+    const { store, location } = setup()
+    const settled = store.settleThread('thread', 'manual', 10)
+    failKeepActiveWrites(location)
+
+    expect(() => store.setThreadKeepActive('thread', true, 20)).toThrow('database or disk is full')
+    expect(store.thread('thread')?.lifecycle).toEqual(settled)
+    expect(store.sidebarThreads().find((thread) => thread.id === 'thread')?.lifecycle).toEqual(
+      settled,
+    )
+    store.close()
+    stores.splice(stores.indexOf(store), 1)
+    const reopened = new Store(location)
+    stores.push(reopened)
+    expect(reopened.thread('thread')?.lifecycle).toEqual(settled)
+  })
+
+  it('wakes every earlier state and records the requested flag in the same write', () => {
+    const { store, root, location } = setup()
+    for (const id of ['active', 'settled', 'snoozed']) {
+      store.addThread({ id, projectPath: root, provider: 'codex', title: id })
+    }
+    store.touchThread('active', false, 5)
+    store.settleThread('settled', 'manual', 10)
+    store.snoozeThread('snoozed', 100, 10)
+
+    expect(store.setThreadKeepActive('active', true, 20)).toEqual({
+      state: 'active',
+      keepActive: true,
+    })
+    expect(store.setThreadKeepActive('settled', true, 20)).toEqual({
+      state: 'active',
+      keepActive: true,
+      wokeAt: 20,
+    })
+    expect(store.setThreadKeepActive('snoozed', false, 30)).toEqual({
+      state: 'active',
+      keepActive: false,
+      wokeAt: 30,
+    })
+    expect(store.setThreadKeepActive('settled', false, 40)).toEqual({
+      state: 'active',
+      keepActive: false,
+      wokeAt: 20,
+    })
+    expect(() => store.setThreadKeepActive('missing', true, 50)).toThrow('thread not found')
+    const expected = ['active', 'settled', 'snoozed'].map((id) => store.thread(id)?.lifecycle)
+    expect(
+      ['active', 'settled', 'snoozed'].map(
+        (id) => store.sidebarThreads().find((thread) => thread.id === id)?.lifecycle,
+      ),
+    ).toEqual(expected)
+    store.close()
+    stores.splice(stores.indexOf(store), 1)
+    const reopened = new Store(location)
+    stores.push(reopened)
+    expect(['active', 'settled', 'snoozed'].map((id) => reopened.thread(id)?.lifecycle)).toEqual(
+      expected,
+    )
   })
 })

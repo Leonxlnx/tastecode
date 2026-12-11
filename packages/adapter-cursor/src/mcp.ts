@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { McpConfigValue, McpServerConfig } from '@harness/contracts'
 import { createHttpMcpBridgeLaunch } from '@harness/proc/mcp-stdio-bridge'
+import { PRODUCT_NAME } from '@harness/contracts'
 
 export type CursorMcpPlugin = {
   readonly dir: string
@@ -31,11 +32,24 @@ function resolveMcpValue(value: McpConfigValue, credentials: Record<string, stri
 }
 
 /**
+ * A `${env:NAME}` reference in the plugin's `.mcp.json`. cursor-agent starts a
+ * stdio server with only the server's own `env` on top of a short allowlist
+ * (PATH, TEMP, USERPROFILE, ...), never with its whole environment, so a value
+ * that is only in cursor-agent's environment never reaches the server. It does
+ * resolve these references from its own environment when it loads the plugin
+ * (captured from cursor-agent 2026.10.22), which keeps the value off disk.
+ */
+function envReference(name: string): string {
+  return `\${env:${name}}`
+}
+
+/**
  * Materializes a temporary `--plugin-dir` bundle for `cursor-agent`.
  *
  * Credentials never touch disk: HTTP servers run through the shared
- * stdio-to-HTTP bridge with URL and headers in child env, and stdio server
- * credentials are passed through the spawned process's inherited env.
+ * stdio-to-HTTP bridge, and every value a server needs from TasteCode (the
+ * bridge's URL and headers, `ELECTRON_RUN_AS_NODE`, stdio server credentials)
+ * is set on the spawned cursor-agent and named in `.mcp.json` by reference.
  */
 export function prepareCursorMcpPlugin(
   servers: readonly McpServerConfig[],
@@ -49,6 +63,7 @@ export function prepareCursorMcpPlugin(
     { command: string; args?: string[]; cwd?: string; env?: Record<string, string> }
   > = {}
   const env: Record<string, string> = {}
+  let credentialCount = 0
 
   for (const server of enabled) {
     validateCursorMcpServer(server)
@@ -59,23 +74,31 @@ export function prepareCursorMcpPlugin(
         headers[name] = resolveMcpValue(value, credentials)
       }
       const bridge = createHttpMcpBridgeLaunch({ url: transport.url, headers })
-      mcpServers[server.id] = { command: bridge.command, args: bridge.args }
+      mcpServers[server.id] = {
+        command: bridge.command,
+        args: bridge.args,
+        env: Object.fromEntries(Object.keys(bridge.env).map((name) => [name, envReference(name)])),
+      }
       Object.assign(env, bridge.env)
       continue
     }
-    const literalEnv: Record<string, string> = {}
+    const serverEnv: Record<string, string> = {}
     for (const [name, value] of Object.entries(transport.environment ?? {})) {
       if (value.source === 'literal') {
-        literalEnv[name] = value.value
+        serverEnv[name] = value.value
       } else {
-        env[name] = resolveMcpValue(value, credentials)
+        // Its own name in cursor-agent's environment, so two servers that use
+        // the same variable name with different credentials cannot collide.
+        const carrier = `TASTECODE_MCP_CREDENTIAL_${++credentialCount}`
+        env[carrier] = resolveMcpValue(value, credentials)
+        serverEnv[name] = envReference(carrier)
       }
     }
     mcpServers[server.id] = {
       command: transport.command,
       ...(transport.args?.length ? { args: transport.args } : {}),
       ...(transport.cwd ? { cwd: transport.cwd } : {}),
-      ...(Object.keys(literalEnv).length > 0 ? { env: literalEnv } : {}),
+      ...(Object.keys(serverEnv).length > 0 ? { env: serverEnv } : {}),
     }
   }
 
@@ -87,7 +110,7 @@ export function prepareCursorMcpPlugin(
       JSON.stringify({
         name: 'tastecode',
         version: '0.0.1',
-        description: 'TasteCode managed MCP servers',
+        description: `${PRODUCT_NAME} managed MCP servers`,
         mcpServers: './.mcp.json',
       }),
       { encoding: 'utf8', mode: 0o600 },

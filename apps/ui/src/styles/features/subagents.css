@@ -1,0 +1,199 @@
+/* ---------- Helpers (features/subagents, panel/Agents.tsx) ----------
+   The agents a chat's agent starts for part of the work. Two places:
+
+   - In the chat, the row of the call that started one says, after what it was asked to do,
+     whether it went to the background, whether it waits for you, its name, its work and its
+     time (ticking while it runs): quiet text at the row's end, as a step's line counts are.
+   - In the right panel, the Helpers tool lists them, running ones first, each a two-line
+     row in Background tasks' shape (its mark, its name over what it was asked, how it
+     stands at the end); pressing one opens its conversation, drawn as the side chat draws
+     one, under a header with Back and, for one that can be stopped, Stop.
+
+   His tokens and values only; his own classes (yl-set__tag, yl-side__*, yl-msg) where the
+   look is his. */
+
+/* In the chat: the end of an Agent row. */
+.f-subagents-meta {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--nd-text-3);
+  font: 400 12px / 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.f-subagents-needs,
+.f-subagents-when[data-high] {
+  color: #b77f00;
+}
+
+.f-subagents-clock {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- The list ---------- */
+.f-subagents-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 8px 16px;
+}
+
+/* With no header over it (nothing running), the list keeps clear of the tab strip. */
+.yl-pane__body:first-child > .f-subagents-list {
+  padding-top: 10px;
+}
+
+.f-subagents-group {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 12px 10px 5px;
+  color: var(--nd-text-3);
+  font: 500 12px / 16px var(--font-ui);
+}
+
+.f-subagents-group:first-child {
+  padding-top: 4px;
+}
+
+.f-subagents-count {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.f-subagents-row {
+  /* Its hover card (yl-hov) grows in as a task row's does. */
+  --yl-hover-from: 0.965 0.9;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  text-align: left;
+}
+
+.f-subagents-row:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: -1px;
+}
+
+.f-subagents-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--nd-text-2);
+}
+
+.f-subagents-row[data-state='running'] .f-subagents-mark {
+  color: var(--nd-text);
+}
+
+.f-subagents-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.f-subagents-head,
+.f-subagents-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.f-subagents-name {
+  flex: none;
+  max-width: 70%;
+  overflow: hidden;
+  color: var(--nd-text);
+  font: 500 12.5px / 16px var(--font-ui);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.f-subagents-row:is([data-state='done'], [data-state='stopped']) .f-subagents-name {
+  color: var(--nd-text-2);
+}
+
+.f-subagents-work,
+.f-subagents-line {
+  color: var(--nd-text-3);
+  font: 400 12px / 15px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.f-subagents-work,
+.f-subagents-task {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.f-subagents-when {
+  flex: none;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- One helper ---------- */
+.f-subagents-crumb {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.f-subagents-talk {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 2px 18px 16px;
+}
+
+.f-subagents-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--nd-text-3);
+  font: 400 12px / 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.f-subagents-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.f-subagents-label {
+  margin: 0;
+  color: var(--nd-text-3);
+  font: 500 12px / 16px var(--font-ui);
+}
+
+.f-subagents-words {
+  margin: 0;
+  color: var(--nd-text);
+  font: 400 13px / 18px var(--font-ui);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.f-subagents-note {
+  margin: 0;
+  color: var(--nd-text-3);
+  font: 400 12.5px / 18px var(--font-ui);
+}

@@ -10,7 +10,11 @@ import { compactHistoryReplay } from './history-replay.js'
 import { McpConfigStore } from './mcp-config.js'
 import { Orchestrator } from './orchestrator.js'
 import { importedEvents } from './provider-history.js'
-import { CONTINUE_CONTEXT_NOTICE, HANDOVER_CONTEXT_NOTICE } from './provider-session.js'
+import {
+  CONTINUE_CONTEXT_NOTICE,
+  HANDOVER_CONTEXT_NOTICE,
+  lostTasksNotice,
+} from './provider-session.js'
 import { withoutContinuationContext } from './side-chat.js'
 import { Store } from './store.js'
 
@@ -55,6 +59,7 @@ function setup(
     startGate?: Promise<void>
     /** How many times the first session refuses to stop before it does. */
     stopFailures?: number
+    lostOnDispose?: string[]
     /** Context sizes an engine knows per model, as OpenCode lists them. */
     modelWindows?: Partial<Record<ProviderId, Record<string, number>>>
     /** An engine whose model lookup never answers. */
@@ -71,6 +76,7 @@ function setup(
   let opened = 0
   const open = (provider: ProviderId): FakeSession => {
     const listeners: Array<(event: DomainEvent) => void> = []
+    let reportLost: ((tasks: readonly string[]) => void) | undefined
     let running: string | undefined
     const emit = (event: DomainEvent) => {
       for (const listener of listeners) listener(event)
@@ -132,11 +138,16 @@ function setup(
       },
       interrupt: async () => {},
       respondToApproval: () => {},
+      onBackgroundTasksLost: (listener) => {
+        reportLost = listener
+      },
       dispose: () => {
         if (sessions[0] === created && (behaviour.stopFailures ?? 0) > 0) {
           behaviour.stopFailures! -= 1
           throw new Error('kill EPERM')
         }
+        if (sessions[0] === created && behaviour.lostOnDispose)
+          reportLost?.(behaviour.lostOnDispose)
         created.disposed = true
       },
       on: (event: 'event' | 'log', listener: (value: never) => void) => {
@@ -623,6 +634,21 @@ describe('another account of the same provider', () => {
     await send(orchestrator, chat.id, 'Now update the tests')
     expect(sessions[1]!.sent).toEqual(['Now update the tests'])
     await orchestrator.disposeAll()
+  })
+
+  it('carries lost background tasks to the new account under the original chat ID', async () => {
+    const tasks = ['Check types']
+    const { orchestrator, sessions, chat } = await chatWithAnswer({
+      forks: ['codex'],
+      lostOnDispose: tasks,
+    })
+    try {
+      await orchestrator.changeProvider(chat.id, { provider: 'codex', accountId: 'work' })
+      await send(orchestrator, chat.id, 'Continue')
+      expect(sessions[1]!.sent).toEqual([lostTasksNotice(tasks) + 'Continue'])
+    } finally {
+      await orchestrator.disposeAll()
+    }
   })
 
   it('hands the conversation over when the provider cannot carry its session on', async () => {

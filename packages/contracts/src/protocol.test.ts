@@ -115,30 +115,6 @@ describe('agent browser tools', () => {
   })
 })
 
-describe('workspace listing', () => {
-  it('names the folder its relative paths belong to, and still reads older servers', () => {
-    const listing = {
-      path: 'src',
-      root: 'C:\\projects\\site\\.worktrees\\chat-1',
-      entries: [
-        {
-          name: 'app.ts',
-          path: 'src/app.ts',
-          kind: 'file',
-          size: 12,
-          modifiedAt: 1,
-          restricted: false,
-        },
-      ],
-    }
-    const result = methods['workspace.listDirectory'].result
-    expect(result.parse(listing)).toEqual(listing)
-    const { root: _root, ...older } = listing
-    expect(result.parse(older)).toEqual(older)
-    expect(result.safeParse({ ...listing, root: '' }).success).toBe(false)
-  })
-})
-
 describe('audit recovery contracts', () => {
   it('preserves a named base branch and rejects empty or excessive refs', () => {
     const start = {
@@ -1413,6 +1389,62 @@ describe('protocol envelopes', () => {
     })
   })
 
+  it('says where an inherited server is loaded from, and reads servers that do not say', () => {
+    const server = {
+      id: 'shared-docs',
+      scope: 'global',
+      enabled: true,
+      tools: [],
+      resources: [],
+      resourceTemplates: [],
+    }
+    expect(McpServerSchema.parse(server)).not.toHaveProperty('origin')
+    for (const origin of ['user', 'project', 'local', 'plugin', 'connector', 'managed'] as const)
+      expect(McpServerSchema.parse({ ...server, origin }).origin).toBe(origin)
+    expect(McpServerSchema.safeParse({ ...server, origin: 'workspace' }).success).toBe(false)
+    expect(McpServerSchema.safeParse({ ...server, origin: '' }).success).toBe(false)
+  })
+
+  it("names the account whose MCP servers are listed and changed, and keeps older calls the default's", () => {
+    const project = { provider: 'codex', projectPath: 'D:\\project' } as const
+    expect(methods['mcp.list'].params.parse(project)).toEqual(project)
+    expect(methods['mcp.list'].params.parse({ ...project, accountId: 'work-2' })).toEqual({
+      ...project,
+      accountId: 'work-2',
+    })
+    for (const method of [
+      'mcp.startOAuth',
+      'mcp.signOut',
+      'mcp.reconnect',
+      'mcp.removeInherited',
+    ] as const) {
+      const call = { ...project, serverId: 'docs' }
+      expect(methods[method].params.parse(call)).not.toHaveProperty('accountId')
+      expect(methods[method].params.parse({ ...call, accountId: 'work-2' }).accountId).toBe(
+        'work-2',
+      )
+      expect(methods[method].params.safeParse({ ...call, accountId: 'Work 2' }).success).toBe(false)
+    }
+    // TasteCode's own project servers reach chats on every account, so these name none.
+    expect(
+      methods['mcp.add'].params.parse({
+        ...project,
+        server: { id: 'docs', enabled: false },
+        accountId: 'work-2',
+      }),
+    ).not.toHaveProperty('accountId')
+    expect(methods['mcp.list'].params.safeParse({ ...project, accountId: '' }).success).toBe(false)
+
+    const oauth = { ...project, serverId: 'docs', loginId: 'l1', success: true, error: null }
+    expect(channels['mcp.oauth'].parse(oauth)).not.toHaveProperty('accountId')
+    expect(channels['mcp.oauth'].parse({ ...oauth, accountId: 'work-2' }).accountId).toBe('work-2')
+    expect(channels['mcp.changed'].parse({ ...project, accountId: 'work-2' })).toEqual({
+      ...project,
+      accountId: 'work-2',
+    })
+    expect(channels['mcp.changed'].parse(project)).toEqual(project)
+  })
+
   it('validates provider-neutral Agent Skills inventory and mutations', () => {
     const skill = SkillSchema.parse({
       id: 'project-design',
@@ -1473,6 +1505,28 @@ describe('protocol envelopes', () => {
         enabled: true,
       }),
     ).toThrow()
+  })
+
+  it("names the account whose skills are listed and switched, and keeps older calls the default's", () => {
+    const project = { provider: 'codex', projectPath: 'D:\\project' } as const
+    const calls = [
+      ['skills.list', project],
+      ['skills.setEnabled', { ...project, skillId: 'design', enabled: false }],
+      ['skills.installFromFolder', { ...project, folderPath: 'D:\\downloads\\design' }],
+    ] as const
+    for (const [method, call] of calls) {
+      expect(methods[method].params.parse(call)).toEqual(call)
+      expect(methods[method].params.parse({ ...call, accountId: 'work-2' })).toEqual({
+        ...call,
+        accountId: 'work-2',
+      })
+      expect(methods[method].params.safeParse({ ...call, accountId: 'Work 2' }).success).toBe(false)
+    }
+    expect(channels['skills.changed'].parse(project)).toEqual(project)
+    expect(channels['skills.changed'].parse({ ...project, accountId: 'work-2' })).toEqual({
+      ...project,
+      accountId: 'work-2',
+    })
   })
 
   it('bounds normalized voice clips at the protocol boundary', () => {
@@ -1782,6 +1836,17 @@ describe('backward history page contract', () => {
       params.parse({ threadId: 'fixture', page: { before: 'opaque-cursor', turnLimit: 50 } }),
     ).toMatchObject({ page: { before: 'opaque-cursor', turnLimit: 50 } })
   })
+  it('asks to read without marking the chat read only when the client says so', () => {
+    expect(params.parse({ threadId: 'fixture' })).not.toHaveProperty('peek')
+    expect(params.parse({ threadId: 'fixture', peek: true })).toEqual({
+      threadId: 'fixture',
+      peek: true,
+    })
+    expect(
+      params.parse({ threadId: 'fixture', peek: true, page: { turnLimit: 20 } }),
+    ).toMatchObject({ peek: true, page: { turnLimit: 20 } })
+    expect(params.safeParse({ threadId: 'fixture', peek: 'yes' }).success).toBe(false)
+  })
   it.each([
     { page: { turnLimit: 0 } },
     { page: { turnLimit: 101 } },
@@ -2028,6 +2093,18 @@ describe('provider command contracts', () => {
         targets: ['skills', 'mcp', 'commands'],
       }).targets,
     ).toEqual(['skills', 'mcp', 'commands'])
+  })
+
+  it("watches an account's own skills and servers, and the default account's without one", () => {
+    const watch = { provider: 'codex', projectPath: '/repo', targets: ['skills', 'mcp'] }
+    expect(methods['providers.watch'].params.parse(watch)).toEqual(watch)
+    expect(methods['providers.watch'].params.parse({ ...watch, accountId: 'work-2' })).toEqual({
+      ...watch,
+      accountId: 'work-2',
+    })
+    expect(
+      methods['providers.watch'].params.safeParse({ ...watch, accountId: 'Work 2' }).success,
+    ).toBe(false)
   })
 })
 
@@ -2295,12 +2372,31 @@ describe('subagent contracts', () => {
       ).toBe(attention)
   })
 
+  it('carries the account a TasteCode sub-agent runs as, and still reads snapshots without it', () => {
+    const onAccount = { ...subagent, threadId: 'claude-child-1', provider: 'claude-code' }
+    expect(
+      ItemSchema.parse({ ...call, subagent: { ...onAccount, accountId: 'work-2' } }).subagent,
+    ).toEqual({ ...onAccount, accountId: 'work-2' })
+    expect(ItemSchema.parse({ ...call, subagent: onAccount }).subagent).not.toHaveProperty(
+      'accountId',
+    )
+    expect(
+      methods['thread.subagents'].result.parse({
+        subagents: [
+          { itemId: 'subagent-1', createdAt: 1, subagent: { id: 'a1', state: 'running' } },
+        ],
+      }).subagents[0]!.subagent,
+    ).not.toHaveProperty('accountId')
+  })
+
   it.each([
     ['empty thread id', { threadId: '' }],
     ['unknown provider', { provider: 'gemini-web' }],
     ['empty model', { model: '' }],
     ['empty agent', { agent: '' }],
     ['unknown attention', { attention: 'review' }],
+    ['empty account', { accountId: '' }],
+    ['account id that is not one', { accountId: 'Work Account' }],
   ])('rejects a TasteCode sub-agent with %s', (_name, change) => {
     expect(ItemSchema.safeParse({ ...call, subagent: { ...subagent, ...change } }).success).toBe(
       false,
@@ -2757,6 +2853,24 @@ describe('subagents.settings', () => {
     expect(update.params.parse({ otherProviders: false })).toEqual({ otherProviders: false })
     expect(update.params.safeParse({}).success).toBe(false)
     expect(update.params.safeParse({ otherProviders: 'yes' }).success).toBe(false)
+  })
+
+  it('leaves the account choice absent, which counts as spread, until the user sets it', () => {
+    const settings = methods['subagents.settings'].result
+    expect(settings.parse({ otherProviders: false })).not.toHaveProperty('accounts')
+    for (const accounts of ['same', 'spread'] as const)
+      expect(settings.parse({ accounts })).toEqual({ accounts })
+    expect(settings.safeParse({ accounts: 'any' }).success).toBe(false)
+
+    const update = methods['subagents.updateSettings']
+    // An older client changes only other providers and leaves the account choice alone.
+    expect(update.params.parse({ otherProviders: true })).not.toHaveProperty('accounts')
+    expect(update.params.parse({ otherProviders: true, accounts: 'same' })).toEqual({
+      otherProviders: true,
+      accounts: 'same',
+    })
+    expect(update.params.safeParse({ accounts: 'same' }).success).toBe(false)
+    expect(update.params.safeParse({ otherProviders: true, accounts: 'other' }).success).toBe(false)
   })
 })
 

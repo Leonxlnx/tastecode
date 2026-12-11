@@ -1,0 +1,579 @@
+import { useSyncExternalStore } from 'react'
+import type {
+  ChatCommand,
+  ChatEvent,
+  ChatHit,
+  ChatKind,
+  ChatInfo,
+  ChatItem,
+  ChatPart,
+  ChatSetup,
+  ChatSummary,
+  ChatWhere,
+  ClientMessage,
+  HostMessage,
+} from '@yolren/contracts'
+import { host, request } from '../host'
+import { PRODUCT_NAME } from '../product'
+
+if (import.meta.hot) import.meta.hot.accept(() => location.reload())
+
+type ChatData = {
+  items: ChatItem[]
+  info: ChatInfo | null
+  loaded: boolean
+  missing?: boolean
+}
+
+type State = {
+  known: boolean
+  chats: ChatSummary[]
+  main: ChatSummary[]
+  side: ChatSummary[]
+  open: Record<string, ChatData>
+  current: string | null
+  commands: Record<string, ChatCommand[]>
+}
+
+let state: State = {
+  known: false,
+  chats: [],
+  main: [],
+  side: [],
+  open: {},
+  current: null,
+  commands: {},
+}
+const listeners = new Set<() => void>()
+
+const before = new Set<() => void>()
+export function beforeChatsChange(listener: () => void) {
+  before.add(listener)
+  return () => {
+    before.delete(listener)
+  }
+}
+
+function set(change: Partial<State>) {
+  if (change.chats) {
+    const chats = change.chats
+    const main = chats.filter((chat) => !chat.kind)
+    const same =
+      main.length === state.main.length && main.every((chat, i) => chat === state.main[i])
+    if (!same) for (const listener of before) listener()
+    change = {
+      ...change,
+      main: same ? state.main : main,
+      side: chats.filter((chat) => chat.kind === 'side'),
+    }
+  }
+  state = { ...state, ...change }
+  for (const listener of listeners) listener()
+}
+
+const subscribe = (listener: () => void) => {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
+const BLANK: ChatData = { items: [], info: null, loaded: false }
+
+function apply(data: ChatData, events: ChatEvent[]): ChatData {
+  let items = data.items
+  let info = data.info
+  const own = () => (items === data.items ? (items = [...items]) : items)
+  for (const event of events) {
+    if ('item' in event) {
+      const at = items.findIndex((item) => item.id === event.item.id)
+      if (at < 0) own().push(event.item)
+      else own()[at] = event.item
+    } else if ('add' in event) {
+      const at = items.findIndex((item) => item.id === event.add)
+      const item = items[at]
+      if (item?.kind === 'text') own()[at] = { ...item, text: item.text + event.text }
+    } else if (info) {
+      info = { ...info, ...event.info }
+    }
+  }
+  return { ...data, items, info }
+}
+
+const pending = new Set<string>()
+
+const standIns = new Map<string, { item: Said; replaces: string }>()
+const stillOnes = new Set<string>()
+export const arrivesQuietly = (id: string) => stillOnes.has(id)
+
+export type NotifyLevel = 'all' | 'needs-you' | 'off'
+const NOTIFY_KEY = 'yolren.notify'
+export function notifyLevel(): NotifyLevel {
+  const saved = localStorage.getItem(NOTIFY_KEY)
+  return saved === 'needs-you' || saved === 'off' ? saved : 'all'
+}
+export function setNotifyLevel(level: NotifyLevel) {
+  localStorage.setItem(NOTIFY_KEY, level)
+}
+
+const FORMAT_KEY = 'yolren.chat.bullets'
+let formatting = localStorage.getItem(FORMAT_KEY) !== 'off'
+const formatListeners = new Set<() => void>()
+export const useBullets = () =>
+  useSyncExternalStore(
+    (listener) => {
+      formatListeners.add(listener)
+      return () => void formatListeners.delete(listener)
+    },
+    () => formatting,
+  )
+export function setBullets(on: boolean) {
+  formatting = on
+  localStorage.setItem(FORMAT_KEY, on ? 'on' : 'off')
+  for (const listener of formatListeners) listener()
+}
+addEventListener('storage', (e) => {
+  if (e.key !== FORMAT_KEY) return
+  formatting = e.newValue !== 'off'
+  for (const listener of formatListeners) listener()
+})
+
+export type WhileWorking = 'queue' | 'now'
+const WHILE_KEY = 'yolren.chat.whileWorking'
+export const whileWorking = (): WhileWorking =>
+  localStorage.getItem(WHILE_KEY) === 'now' ? 'now' : 'queue'
+export function setWhileWorking(how: WhileWorking) {
+  localStorage.setItem(WHILE_KEY, how)
+}
+
+const notified = new Set<(chat: string) => void>()
+export function onNotified(listener: (chat: string) => void) {
+  notified.add(listener)
+  return () => void notified.delete(listener)
+}
+const pressed = (tag: string) => {
+  window.focus()
+  if (tag) for (const listener of notified) listener(tag)
+}
+window.yolren?.onNotificationClick?.((tag) => pressed(tag))
+
+export function showNotification(title: string, body: string, tag: string) {
+  if (window.yolren?.notify) {
+    window.yolren.notify({ title, body, tag })
+    return true
+  }
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false
+  const shown = new Notification(title, { body, tag })
+  shown.onclick = () => pressed(tag)
+  return true
+}
+
+export async function testNotification() {
+  if (
+    !window.yolren &&
+    typeof Notification !== 'undefined' &&
+    Notification.permission === 'default'
+  )
+    await Notification.requestPermission()
+  return showNotification(
+    PRODUCT_NAME,
+    'Notifications are on. A chat that needs you shows here.',
+    '',
+  )
+}
+
+function notify(was: ChatSummary[], now: ChatSummary[]) {
+  if (!state.known || document.hasFocus()) return
+  const level = notifyLevel()
+  if (level === 'off') return
+  for (const chat of now) {
+    if (chat.kind) continue
+    const before = was.find((one) => one.id === chat.id)
+    if (before?.state !== 'running' || chat.state === 'running') continue
+    if (level === 'needs-you' && chat.state !== 'waiting') continue
+    const body =
+      chat.state === 'waiting'
+        ? 'Needs you'
+        : chat.state === 'failed'
+          ? 'Stopped on an error'
+          : 'Finished'
+    showNotification(chat.title || 'New chat', body, chat.id)
+  }
+}
+
+function hear(message: HostMessage) {
+  if (message.type === 'chat.list') {
+    notify(state.chats, message.chats)
+    const theirs = new Set(message.chats.map((chat) => chat.id))
+    for (const id of pending) if (theirs.has(id)) pending.delete(id)
+    const mine = state.chats.filter((chat) => pending.has(chat.id))
+    set({ known: true, chats: mine.length ? [...mine, ...message.chats] : message.chats })
+    seen()
+  } else if (message.type === 'chat.history') {
+    if (message.missing && pending.delete(message.chat))
+      set({ chats: state.chats.filter((chat) => chat.id !== message.chat) })
+    const standIn = standIns.get(message.chat)
+    if (standIn && message.items.some((item) => item.id === standIn.replaces))
+      standIns.delete(message.chat)
+    const keeps = standIns.has(message.chat)
+    set({
+      open: {
+        ...state.open,
+        [message.chat]: {
+          items: keeps && standIn ? [...message.items, standIn.item] : message.items,
+          info: message.missing ? null : message.info,
+          loaded: true,
+          ...(message.missing ? { missing: true } : {}),
+        },
+      },
+    })
+  } else if (message.type === 'chat.commands') {
+    set({ commands: { ...state.commands, [message.cwd]: message.commands } })
+  } else if (message.type === 'chat.events') {
+    let data = state.open[message.chat]
+    const standIn = standIns.get(message.chat)
+    const theirs = message.events.find(
+      (event) => 'item' in event && event.item.kind === 'user' && !event.item.queued,
+    )
+    if (standIn && data && theirs && 'item' in theirs) {
+      standIns.delete(message.chat)
+      stillOnes.add(theirs.item.id)
+      data = { ...data, items: data.items.filter((item) => item !== standIn.item) }
+    }
+    if (data?.loaded) set({ open: { ...state.open, [message.chat]: apply(data, message.events) } })
+  }
+}
+
+let send: (message: ClientMessage) => void = (message) => host.send(message)
+
+if (host.available || host.engine) {
+  host.on(hear)
+  host.send({ type: 'chat.watch' })
+} else {
+  const waiting: ClientMessage[] = []
+  send = (message) => waiting.push(message)
+  void import('./demo').then(({ startDemo }) => {
+    send = startDemo(hear)
+    waiting.forEach(send)
+  })
+}
+
+function seen() {
+  const chat = state.chats.find((one) => one.id === state.current)
+  if (chat?.unread && document.hasFocus()) send({ type: 'chat.read', chat: chat.id, unread: false })
+}
+window.addEventListener('focus', seen)
+
+export const useChats = () => useSyncExternalStore(subscribe, () => state.main)
+export const useSideChats = () => useSyncExternalStore(subscribe, () => state.side)
+export const useChatsKnown = () => useSyncExternalStore(subscribe, () => state.known)
+export const useCurrentChat = () => useSyncExternalStore(subscribe, () => state.current)
+
+export async function searchMessages(query: string): Promise<ChatHit[]> {
+  if (!host.available && !host.engine) {
+    const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
+    return Object.entries(state.open).flatMap(([chat, data]) =>
+      data.items.flatMap((item): ChatHit[] => {
+        const text =
+          item.kind === 'user'
+            ? item.parts.map((part) => ('text' in part ? part.text : '')).join(' ')
+            : item.kind === 'text'
+              ? item.text
+              : ''
+        const lower = text.toLowerCase()
+        if (!text || !terms.every((term) => lower.includes(term))) return []
+        return [{ chat, item: item.id, who: item.kind === 'user' ? 'you' : 'agent', text }]
+      }),
+    )
+  }
+  const { hits } = await request((id) => ({ type: 'chat.search', id, query }), 'chat.found')
+  return hits
+}
+
+type FindAsk = { chat: string; query: string; item: string; run: number }
+let findAsk: FindAsk | null = null
+let findRuns = 0
+const findListeners = new Set<() => void>()
+export function askFind(chat: string, query: string, item: string) {
+  findAsk = { chat, query, item, run: ++findRuns }
+  for (const listener of findListeners) listener()
+}
+export function doneFind(run: number) {
+  if (findAsk?.run !== run) return
+  findAsk = null
+  for (const listener of findListeners) listener()
+}
+export const useFindAsk = (chat: string) =>
+  useSyncExternalStore(
+    (listener) => {
+      findListeners.add(listener)
+      return () => findListeners.delete(listener)
+    },
+    () => (findAsk?.chat === chat ? findAsk : null),
+  )
+export const useChat = (id: string | null) =>
+  useSyncExternalStore(subscribe, () => (id ? (state.open[id] ?? BLANK) : BLANK))
+export const useSummary = (id: string | null) =>
+  useSyncExternalStore(subscribe, () => state.chats.find((chat) => chat.id === id) ?? null)
+
+const NO_COMMANDS: ChatCommand[] = []
+export const useCommands = (cwd: string | null) =>
+  useSyncExternalStore(subscribe, () =>
+    cwd === null ? NO_COMMANDS : (state.commands[cwd] ?? NO_COMMANDS),
+  )
+const askedAt = new Map<string, number>()
+export function askCommands(cwd: string) {
+  if (Date.now() - (askedAt.get(cwd) ?? -Infinity) < 60_000) return
+  askedAt.set(cwd, Date.now())
+  send({ type: 'chat.commands', cwd })
+}
+
+export function openChat(id: string) {
+  if (state.open[id]) return
+  set({ open: { ...state.open, [id]: BLANK } })
+  send({ type: 'chat.open', chat: id })
+}
+
+export function setCurrentChat(id: string | null) {
+  if (state.current === id) return
+  set({ current: id })
+  if (id) openChat(id)
+  seen()
+}
+
+export function sendMessage(
+  chat: string | null,
+  parts: ChatPart[],
+  setup: ChatSetup,
+  cwd?: string,
+  edit?: string,
+  kind?: ChatKind,
+  /** Where a new chat works: its folder, or a private checkout of it (features/git). */
+  where?: ChatWhere,
+  /** Sent while a turn runs: to the agent now (TasteCode's, chat/Queued.tsx). */
+  steer?: boolean,
+  /** A new chat that carries on this earlier one (its conversation goes along). */
+  from?: string,
+  /** The account a new chat runs as (TasteCode's, chat/accountRoom.ts). */
+  account?: string,
+): string {
+  const id = chat ?? crypto.randomUUID()
+  const quiet = kind ?? state.chats.find((one) => one.id === chat)?.kind
+  if (!quiet && parts.every((part) => 'text' in part))
+    lastSent = parts.map((part) => ('text' in part ? part.text : '')).join('')
+  if (chat && edit) {
+    const data = state.open[chat]
+    const at = data?.items.findIndex((item) => item.id === edit) ?? -1
+    if (data && at >= 0) {
+      const item: Said = {
+        id: `edit:${edit}`,
+        kind: 'user',
+        at: Date.now(),
+        parts: parts.flatMap((part) => ('text' in part ? [{ text: part.text }] : [])),
+      }
+      standIns.set(chat, { item, replaces: edit })
+      stillOnes.add(item.id)
+      set({
+        open: { ...state.open, [chat]: { ...data, items: [...data.items.slice(0, at), item] } },
+      })
+    }
+  }
+  if (!chat) {
+    pending.add(id)
+    const now = Date.now()
+    const words = parts.map((part) => ('text' in part ? part.text : '')).join(' ')
+    const title = words.replace(/\s+/g, ' ').trim().slice(0, 64) || 'New chat'
+    set({
+      chats: [
+        {
+          id,
+          title,
+          cwd: cwd ?? '',
+          agent: setup.agent,
+          created: now,
+          updated: now,
+          state: 'running',
+          unread: false,
+          ...(kind ? { kind } : {}),
+        },
+        ...state.chats,
+      ],
+    })
+  }
+  send({
+    type: 'chat.send',
+    chat: id,
+    parts,
+    setup,
+    ...(cwd === undefined ? {} : { cwd }),
+    ...(chat && edit ? { edit } : {}),
+    ...(!chat && kind ? { kind } : {}),
+    ...(!chat && where ? { where } : {}),
+    ...(chat && steer ? { steer: true } : {}),
+    ...(!chat && from ? { from } : {}),
+    ...(!chat && account ? { account } : {}),
+  })
+  if (!state.open[id]?.loaded) {
+    set({ open: { ...state.open, [id]: BLANK } })
+    send({ type: 'chat.open', chat: id })
+  }
+  return id
+}
+
+type Said = Extract<ChatItem, { kind: 'user' }>
+
+export function wordsOf(item: Said) {
+  let images = 0
+  return item.parts
+    .map((part) =>
+      'text' in part ? part.text : 'image' in part ? `[Image ${++images}]` : `[File: ${part.file}]`,
+    )
+    .join('')
+}
+
+export function rewindable(items: ChatItem[], at: number) {
+  for (let i = at - 1; i >= 0; i--) {
+    const item = items[i]!
+    if (item.kind === 'notice' || item.kind === 'wrap') continue
+    return item.kind === 'turn' && item.state === 'done' && Boolean(item.point)
+  }
+  return true
+}
+
+let lastSent = ''
+
+export function lastSaid(chat: string | null) {
+  if (!chat) return lastSent
+  const items = state.open[chat]?.items ?? []
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]!
+    if (item.kind === 'user') return item.parts.every((part) => 'text' in part) ? wordsOf(item) : ''
+  }
+  return ''
+}
+
+const drafts = new Map<string, string>()
+export function takeDraft(chat: string) {
+  const draft = drafts.get(chat)
+  drafts.delete(chat)
+  return draft
+}
+
+export function forkChat(chat: string, at: { before: string } | { after: string }) {
+  const from = state.chats.find((one) => one.id === chat)
+  if (!from) return null
+  // Its agent can't be forked where it runs: there's no copy to make.
+  if (state.open[chat]?.info?.can?.fork === false) return null
+  const id = crypto.randomUUID()
+  pending.add(id)
+  const now = Date.now()
+  if ('before' in at) {
+    const said = state.open[chat]?.items.find((item) => item.id === at.before)
+    const words =
+      said?.kind === 'user' ? said.parts.map((part) => ('text' in part ? part.text : '')) : []
+    if (words.join('').trim()) drafts.set(id, words.join('').trim())
+  }
+  set({
+    chats: [
+      {
+        ...from,
+        id,
+        title: from.title.startsWith('Fork: ') ? from.title : `Fork: ${from.title}`,
+        created: now,
+        updated: now,
+        state: 'idle',
+        unread: false,
+      },
+      ...state.chats,
+    ],
+  })
+  send({ type: 'chat.fork', chat, to: id, ...at })
+  return id
+}
+
+/** Asks for more of a long chat's earlier turns (`ChatInfo.older`), or with `all` every one. */
+export const olderChat = (chat: string, all = false) =>
+  send({ type: 'chat.older', chat, ...(all ? { all } : {}) })
+
+/** How long `wholeChat` waits for a long chat's earlier turns before it gives what came. */
+const WHOLE_WAIT_MS = 15_000
+
+/**
+ * A chat that's open here, with all of its earlier turns: a long one asks the host for the
+ * rest first (`chat.older` with `all`). Null for a chat that isn't open here or hasn't loaded;
+ * after WHOLE_WAIT_MS, what has come so far. For Copy as Markdown (chat/copy-markdown.ts).
+ */
+export function wholeChat(id: string): Promise<ChatData | null> {
+  const data = state.open[id]
+  if (!data?.loaded) return Promise.resolve(null)
+  if (!data.info?.older) return Promise.resolve(data)
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer)
+      stop()
+      resolve(state.open[id] ?? null)
+    }
+    const timer = setTimeout(done, WHOLE_WAIT_MS)
+    const stop = subscribe(() => {
+      if (!state.open[id]?.info?.older) done()
+    })
+    olderChat(id, true)
+  })
+}
+
+export const stopChat = (chat: string) => send({ type: 'chat.stop', chat })
+export const sendQueuedNow = (chat: string, item: string) =>
+  send({ type: 'chat.queued', chat, item })
+export const answerAsk = (
+  chat: string,
+  item: string,
+  allow: boolean,
+  more: { always?: boolean; answers?: Record<string, string> } = {},
+) => send({ type: 'chat.answer', chat, item, allow, ...more })
+export const setChatSetup = (chat: string, setup: Partial<ChatSetup>) =>
+  send({ type: 'chat.setup', chat, setup })
+export const dismissWrap = (chat: string, item: string) =>
+  send({ type: 'chat.dismiss', chat, item })
+const change = (id: string, to: Partial<ChatSummary>) =>
+  set({ chats: state.chats.map((one) => (one.id === id ? { ...one, ...to } : one)) })
+export function renameChat(chat: string, title: string) {
+  change(chat, { title })
+  send({ type: 'chat.rename', chat, title })
+}
+export function markChat(chat: string, unread: boolean) {
+  change(chat, { unread })
+  send({ type: 'chat.read', chat, unread })
+}
+export function deleteChat(chat: string) {
+  const { [chat]: _gone, ...open } = state.open
+  set({ chats: state.chats.filter((one) => one.id !== chat), open })
+  send({ type: 'chat.delete', chat })
+}
+
+/** Opens a link from a chat in your browser (https only). */
+export function openLink(url: string) {
+  if (!/^https:\/\//i.test(url)) return
+  if (host.available) send({ type: 'link.open', url })
+  else window.open(url, '_blank', 'noopener,noreferrer')
+}
+
+/* ---------- Words shared by the chat's views ---------- */
+
+export const COMMIT = 'Commit these changes with a clear message. Don’t push.'
+export const PULL_REQUEST =
+  'Open a pull request for this work: commit what isn’t committed yet (on a new branch if this is the default branch), push it, and open the pull request with gh. Give me its URL.'
+
+export function took(ms: number) {
+  const seconds = Math.max(1, Math.round(ms / 1000))
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+}
+
+export function count(n: number) {
+  if (n < 1000) return String(n)
+  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0).replace(/\.0$/, '')}k`
+  return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
+}
+
+export const folderOf = (path: string) =>
+  path ? (path.split(/[\\/]/).filter(Boolean).pop() ?? path) : 'No folder'

@@ -4,6 +4,7 @@ import {
   type McpServer,
   type Model,
   type ProviderCommand,
+  type ProviderId,
   type ProviderLimit,
   type Skill,
 } from '@harness/contracts'
@@ -650,6 +651,128 @@ describe('shared control lifetime', () => {
     expect(adapter.dispose).toHaveBeenCalledOnce()
   })
 
+  it('replaces the process after an MCP change once the reads still running on it are done', async () => {
+    const first = new FakeCodex()
+    const models = deferred<Model[]>()
+    first.listModels.mockReturnValueOnce(models.promise)
+    // A stopped process ends the requests it has not answered.
+    first.dispose.mockImplementation(async () => {
+      models.reject(new Error('Codex control process exited'))
+    })
+    const second = new FakeCodex()
+    const created = [first, second]
+    const createCodex = vi.fn(() => created.shift()!)
+    const { registry, codex } = setup({ createCodex })
+    const reading = codex.listModels!()
+    await flush()
+    expect(first.listModels).toHaveBeenCalledOnce()
+
+    // A Codex MCP server was signed out of while Settings loaded the models.
+    registry.providerMcpChanged('codex', '/project')
+    await flush()
+    expect(first.dispose).not.toHaveBeenCalled()
+    // A read from now on sees the new settings.
+    await codex.account()
+    expect(createCodex).toHaveBeenCalledTimes(2)
+    expect(second.account).toHaveBeenCalledOnce()
+
+    models.resolve([])
+    await expect(reading).resolves.toEqual([])
+    await flush()
+    expect(first.dispose).toHaveBeenCalledOnce()
+  })
+
+  it('stops an unused process at once after an MCP change, and only for Codex', async () => {
+    const { registry, codex, adapters, createCodex } = setup()
+    codex.watch('/project', ['mcp'])
+    await codex.listModels!()
+    registry.providerMcpChanged('claude-code', '/project')
+    await flush()
+    expect(adapters[0]!.dispose).not.toHaveBeenCalled()
+    registry.providerMcpChanged('codex', '/project')
+    await flush()
+    expect(adapters[0]!.dispose).toHaveBeenCalledOnce()
+    await codex.listModels!()
+    expect(createCodex).toHaveBeenCalledTimes(2)
+  })
+
+  it('stops a replaced process whose read never answers after a while', async () => {
+    const first = new FakeCodex()
+    first.listModels.mockReturnValueOnce(new Promise<Model[]>(() => {}))
+    const second = new FakeCodex()
+    const created = [first, second]
+    const createCodex = vi.fn(() => created.shift()!)
+    const { registry, codex } = setup({ createCodex })
+    void codex.listModels!().catch(() => undefined)
+    await flush()
+    expect(first.listModels).toHaveBeenCalledOnce()
+
+    registry.providerMcpChanged('codex', '/project')
+    await vi.advanceTimersByTimeAsync(29_000)
+    expect(first.dispose).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(first.dispose).toHaveBeenCalledOnce()
+    // The fresh process is unaffected.
+    await codex.account()
+    expect(second.account).toHaveBeenCalledOnce()
+    expect(second.dispose).not.toHaveBeenCalled()
+  })
+
+  it('fails a sign-in still starting when an MCP change retires its process, so the next one starts fresh', async () => {
+    const first = new FakeCodex()
+    const started = deferred<{ loginId: string; authUrl: string }>()
+    first.startLogin.mockReturnValueOnce(started.promise)
+    first.dispose.mockImplementation(async () => {
+      started.reject(new Error('Codex control process exited'))
+    })
+    const second = new FakeCodex()
+    const created = [first, second]
+    const createCodex = vi.fn(() => created.shift()!)
+    const { registry, codex } = setup({ createCodex })
+    const signingIn = codex.startLogin!()
+    void signingIn.catch(() => undefined)
+    await flush()
+    expect(first.startLogin).toHaveBeenCalledOnce()
+
+    registry.providerMcpChanged('codex', '/project')
+    // The start answers once the change has been handled.
+    await flush()
+    started.resolve({ loginId: 'login-1', authUrl: 'https://example.test/login' })
+    await expect(signingIn).rejects.toThrow()
+    await flush()
+    expect(first.dispose).toHaveBeenCalledOnce()
+
+    await expect(codex.startLogin!()).resolves.toEqual({
+      loginId: 'login-1',
+      authUrl: 'https://example.test/login',
+    })
+    expect(second.startLogin).toHaveBeenCalledOnce()
+  })
+
+  it('fails a browser sign-in when an MCP change retires its process, so the next one can start', async () => {
+    const { registry, codex, adapters, hooks } = setup()
+    await codex.startLogin!()
+    // The retired process is gone: nothing is left to cancel the login on.
+    adapters[0]!.cancelLogin.mockRejectedValue(new Error('adapter not started'))
+
+    registry.providerMcpChanged('codex', '/project')
+    expect(hooks.onLogin).toHaveBeenCalledExactlyOnceWith('codex', {
+      loginId: 'login-1',
+      success: false,
+      error: 'Codex sign-in stopped because its helper process exited.',
+    })
+    await flush()
+    expect(adapters[0]!.dispose).toHaveBeenCalledOnce()
+
+    await expect(codex.startLogin!()).resolves.toEqual({
+      loginId: 'login-1',
+      authUrl: 'https://example.test/login',
+    })
+    expect(adapters).toHaveLength(2)
+    expect(adapters[1]!.startLogin).toHaveBeenCalledOnce()
+    expect(adapters[0]!.cancelLogin).not.toHaveBeenCalled()
+  })
+
   it('reopens after idle cleanup and does not retain one-shot skills or MCP reads', async () => {
     const { codex, adapters, createCodex } = setup()
     await expect(codex.listSkills!('/project')).resolves.toEqual({
@@ -935,6 +1058,18 @@ describe('cached account reads', () => {
     expect(account).toHaveBeenCalledTimes(2)
   })
 
+  it('holds who the last read named, for a caller that must not start a read', async () => {
+    const account = vi.fn().mockResolvedValueOnce({ signedIn: false }).mockResolvedValue(signedIn)
+    const { registry } = setup({ services: { 'claude-code': { account } } })
+    const claude = registry.forProvider('claude-code')
+    expect(claude.heldAccount?.()).toBeUndefined()
+    await claude.account()
+    expect(claude.heldAccount?.()).toEqual({ signedIn: false })
+    await claude.account()
+    expect(claude.heldAccount?.()).toEqual(signedIn)
+    expect(account).toHaveBeenCalledTimes(2)
+  })
+
   it('reads a signed-out account again so a CLI sign-in shows at once', async () => {
     const account = vi.fn().mockResolvedValueOnce({ signedIn: false }).mockResolvedValue(signedIn)
     const { registry } = setup({ services: { 'claude-code': { account } } })
@@ -1000,6 +1135,163 @@ describe('cached account reads', () => {
     account.mockRejectedValue(new Error('fixture-account-failed'))
     // Neither the old sign-in nor the stale read survives as a fallback.
     await expect(grok.account()).rejects.toThrow('fixture-account-failed')
+  })
+
+  describe('the first read after a launch', () => {
+    /** What the last launch's reads left: who was signed in, per provider. */
+    const lastLaunch = (
+      identities: Array<[ProviderId, typeof signedIn | { signedIn: false }]>,
+    ) => ({
+      read: () => serializeLimitSnapshot(new Map(), new Map(), new Map(identities)),
+      write: vi.fn<(value: string) => void>(),
+    })
+
+    it('answers at once with the last launch’s sign-in and reads behind it', async () => {
+      const answer = deferred<typeof signedIn>()
+      const account = vi.fn(() => answer.promise)
+      const { registry, hooks } = setup({
+        limitSnapshot: lastLaunch([['grok', signedIn]]),
+        services: { grok: { account } },
+      })
+      const grok = registry.forProvider('grok')
+      await expect(grok.account()).resolves.toEqual(signedIn)
+      // The read starts once the answer is out (it loads the adapter and starts the CLI).
+      expect(account).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(0)
+      // Every caller gets that answer until the read behind it ends.
+      await expect(grok.account()).resolves.toEqual(signedIn)
+      expect(account).toHaveBeenCalledOnce()
+      answer.resolve(signedIn)
+      await flush()
+      expect(hooks.onLogin).not.toHaveBeenCalled()
+      await expect(grok.account()).resolves.toEqual(signedIn)
+      expect(account).toHaveBeenCalledOnce()
+    })
+
+    it('reports a sign-in that ended since, and a send waits for that read', async () => {
+      const answer = deferred<{ signedIn: boolean }>()
+      const account = vi
+        .fn()
+        .mockReturnValueOnce(answer.promise)
+        .mockResolvedValue({ signedIn: false })
+      const { registry, hooks } = setup({
+        limitSnapshot: lastLaunch([['claude-code', signedIn]]),
+        services: { 'claude-code': { account } },
+      })
+      const claude = registry.forProvider('claude-code')
+      await expect(claude.account()).resolves.toEqual(signedIn)
+      const confirmed = registry.launchSignIn('claude-code')
+      answer.resolve({ signedIn: false })
+      await vi.advanceTimersByTimeAsync(0)
+      await expect(confirmed).resolves.toBe(false)
+      expect(hooks.onLogin).toHaveBeenCalledWith('claude-code', {
+        loginId: null,
+        success: false,
+        error: null,
+      })
+      // Read again on request, as any signed-out answer is.
+      await expect(claude.account()).resolves.toEqual({ signedIn: false })
+      expect(account).toHaveBeenCalledTimes(2)
+      // Nothing is left to wait for.
+      expect(registry.launchSignIn('claude-code')).toBeUndefined()
+    })
+
+    it('reports a sign-in made since the last launch', async () => {
+      const account = vi.fn(async () => signedIn)
+      const { registry, hooks } = setup({
+        limitSnapshot: lastLaunch([['cursor', { signedIn: false }]]),
+        services: { cursor: { account } },
+      })
+      await expect(registry.forProvider('cursor').account()).resolves.toEqual({ signedIn: false })
+      await vi.advanceTimersByTimeAsync(0)
+      await flush()
+      expect(hooks.onLogin).toHaveBeenCalledWith('cursor', {
+        loginId: null,
+        success: true,
+        error: null,
+      })
+      await expect(registry.forProvider('cursor').account()).resolves.toEqual(signedIn)
+      expect(account).toHaveBeenCalledOnce()
+    })
+
+    it('lets a send through when the read behind it fails, and has clients read again', async () => {
+      const account = vi.fn(async (): Promise<typeof signedIn> => {
+        throw new Error('fixture-account-failed')
+      })
+      const { registry, hooks } = setup({
+        limitSnapshot: lastLaunch([['grok', signedIn]]),
+        services: { grok: { account } },
+      })
+      await expect(registry.forProvider('grok').account()).resolves.toEqual(signedIn)
+      const confirmed = registry.launchSignIn('grok')
+      await vi.advanceTimersByTimeAsync(0)
+      // A send is let through: no answer says signed out.
+      expect(await confirmed).toBeUndefined()
+      // The answer given no longer holds: clients read again and get the failure.
+      expect(hooks.onLogin).toHaveBeenCalledWith('grok', {
+        loginId: null,
+        success: false,
+        error: null,
+      })
+      // Only the first read of a launch answers from the last one.
+      await expect(registry.forProvider('grok').account()).rejects.toThrow('fixture-account-failed')
+    })
+
+    it('has clients read again when the CLI fails behind a saved sign-out (QA bug 29)', async () => {
+      // Codex refusing to start: the window showed the last launch's "Signed out" and never
+      // the reason, because nothing told it the answer it had was not this launch's.
+      const reason = 'Codex exited (code 1): CODEX_HOME points to "x", but that path does not exist'
+      const account = vi.fn(async (): Promise<typeof signedIn> => {
+        throw new Error(reason)
+      })
+      const { registry, hooks } = setup({
+        limitSnapshot: lastLaunch([['grok', { signedIn: false }]]),
+        services: { grok: { account } },
+      })
+      await expect(registry.forProvider('grok').account()).resolves.toEqual({ signedIn: false })
+      await vi.advanceTimersByTimeAsync(0)
+      await flush()
+      expect(hooks.onLogin).toHaveBeenCalledWith('grok', {
+        loginId: null,
+        success: false,
+        error: null,
+      })
+      await expect(registry.forProvider('grok').account()).rejects.toThrow(reason)
+    })
+
+    it('reads as before without a saved sign-in, or after a sign-out in this launch', async () => {
+      const answer = deferred<{ signedIn: boolean }>()
+      const account = vi
+        .fn()
+        .mockReturnValueOnce(answer.promise)
+        .mockResolvedValue({ signedIn: false })
+      const signOut = vi.fn(async () => {})
+      const { registry } = setup({
+        limitSnapshot: lastLaunch([['grok', signedIn]]),
+        services: { grok: { account, signOut }, cursor: { account } },
+      })
+      // Cursor has nothing saved: its read is waited for.
+      const cursor = registry.forProvider('cursor').account()
+      expect(registry.launchSignIn('cursor')).toBeUndefined()
+      answer.resolve({ signedIn: false })
+      await expect(cursor).resolves.toEqual({ signedIn: false })
+      // Grok was signed out before its first read: the saved sign-in no longer applies.
+      await registry.forProvider('grok').signOut()
+      await expect(registry.forProvider('grok').account()).resolves.toEqual({ signedIn: false })
+    })
+
+    it('never answers an agent’s read from the provider’s saved sign-in', async () => {
+      const answer = deferred<{ signedIn: boolean }>()
+      const account = vi.fn(() => answer.promise)
+      const { registry } = setup({
+        limitSnapshot: lastLaunch([['acp', signedIn]]),
+        services: { acp: { account } },
+      })
+      const reading = registry.forProvider('acp').account('kimi')
+      await flush()
+      answer.resolve({ signedIn: false })
+      await expect(reading).resolves.toEqual({ signedIn: false })
+    })
   })
 
   it('forgets the account after a sign-in completes and after a reset', async () => {
@@ -2631,7 +2923,11 @@ describe('a failed limit read from the last session', () => {
       )
       // Until the CLI says who is signed in, the saved values are the best guess.
       expect(after.claude.heldLimitSource('visible')).toMatchObject({ stale: true })
-      await after.claude.account()
+      // The launch's first read answers with the last launch's sign-in at once; the read
+      // behind it is what names the new account.
+      await expect(after.claude.account()).resolves.toEqual(first)
+      await vi.advanceTimersByTimeAsync(0)
+      await flush()
       expect(after.claude.heldLimitSource('visible')).toBeUndefined()
       const saved = snapshot.read()
       expect(parseLimitFailures(saved).has('claude-code')).toBe(false)
@@ -2647,8 +2943,10 @@ describe('a failed limit read from the last session', () => {
     it('keeps them while the same account is signed in', async () => {
       const snapshot = lastSession('claude-code')
       await launch(snapshot, first).claude.account()
+      await vi.advanceTimersByTimeAsync(0)
       const after = launch(snapshot, first)
       await after.claude.account()
+      await vi.advanceTimersByTimeAsync(0)
       expect(after.claude.heldLimitSource('visible')).toEqual({ ...failed, retryAt: 5 * 60_000 })
       await expect(after.claude.usageLimitSource('visible')).rejects.toThrow(NOT_REPORTED)
       expect(after.usageLimitSource).not.toHaveBeenCalled()

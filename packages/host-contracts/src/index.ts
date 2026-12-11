@@ -1,0 +1,653 @@
+/**
+ * Messages between the window and the host process. They cross a MessagePort as structured
+ * clones, and both ends are ours, so there is no runtime schema check on this hot path.
+ */
+import type { AgentExtras, AgentsStateExtras } from './agents-extra'
+import type { ChatDraftMessage, ChatQuestionExtras } from './answers-extra'
+import type { AgentsSetupClientMessage, AgentsSetupHostMessage } from './agentset-extra'
+import type { ChatCan, ChatSendExtras, ChatSetupExtras, ChatTextExtras } from './chat-extra'
+import type { ImageClientMessage, ImageHostMessage } from './image-extra'
+import type { PhoneClientMessage, PhoneHostMessage } from './phone-extra'
+import type { RepoClientMessage, RepoHostMessage } from './git-extra'
+import type { McpExtraClientMessage, McpExtraHostMessage } from './mcp-extra'
+import type { ChatHelper, HelpersClientMessage, HelpersHostMessage } from './helpers-extra'
+import type { PrClientMessage, PrHostMessage } from './pr-extra'
+import type { ChecksClientMessage, ChecksHostMessage } from './checks-extra'
+import type { ChatWhere, WorkspaceClientMessage, WorkspaceHostMessage } from './workspace-extra'
+import type { QueueClientMessage, QueueHostMessage } from './queue-extra'
+import type { RestoreClientMessage, RestoreHostMessage } from './restore-extra'
+import type {
+  ChatPlacesClientMessage,
+  ChatSummaryPlaces,
+  PlacesClientMessage,
+  PlacesHostMessage,
+} from './places-extra'
+import type { AgentBrowserClientMessage, AgentBrowserHostMessage } from './browser-extra'
+import type { DevicesClientMessage, DevicesHostMessage } from './devices-extra'
+import type { ChatActivity, ShellClientMessage, ShellHostMessage } from './shell-extra'
+import type { FeedbackClientMessage, FeedbackHostMessage } from './feedback-extra'
+import type { UsageClientMessage, UsageHostMessage } from './usage-extra'
+import type { ComposerClientMessage, ComposerHostMessage } from './composer-extra'
+
+export * from './agents-extra'
+export * from './agentset-extra'
+export * from './answers-extra'
+export * from './browser-extra'
+export * from './chat-extra'
+export * from './image-extra'
+export * from './phone-extra'
+export * from './git-extra'
+export * from './mcp-extra'
+export * from './helpers-extra'
+export * from './pr-extra'
+export * from './checks-extra'
+export * from './workspace-extra'
+export * from './queue-extra'
+export * from './restore-extra'
+export * from './places-extra'
+export * from './devices-extra'
+export * from './shell-extra'
+export * from './feedback-extra'
+export * from './usage-extra'
+export * from './composer-extra'
+
+/** Window → host. */
+export type ClientMessage =
+  | { type: 'pty.open'; id: string; cols: number; rows: number; cwd?: string }
+  | { type: 'pty.input'; id: string; data: string }
+  | { type: 'pty.resize'; id: string; cols: number; rows: number }
+  | { type: 'pty.close'; id: string }
+  | { type: 'git.read'; id: string; path: string }
+  | { type: 'fs.list'; id: string; path: string }
+  | { type: 'fs.files'; id: string; path: string }
+  | { type: 'fs.read'; id: string; path: string }
+  | { type: 'fs.write'; id: string; path: string; text: string; mtime?: number }
+  | { type: 'fs.create'; id: string; path: string; dir: boolean }
+  | { type: 'fs.rename'; id: string; from: string; to: string }
+  | { type: 'fs.copy'; id: string; from: string; to: string }
+  | { type: 'git.status'; id: string; path: string }
+  | { type: 'git.diff'; id: string; root: string; change: Change }
+  | { type: 'ports.list'; id: string }
+  | { type: 'sim.list'; id: string }
+  | { type: 'sim.power'; id: string; udid: string; on: boolean }
+  | { type: 'sim.create'; id: string; deviceType: string; name: string }
+  | { type: 'sim.open'; udid: string }
+  | { type: 'sim.watch'; udid: string | null }
+  | { type: 'sim.do'; id: string; udid: string; name: string; action: SimAction }
+  | { type: 'sim.settings'; id: string; udid: string }
+  | { type: 'sim.input'; udid: string; input: SimInput }
+  | { type: 'agents.watch' }
+  | { type: 'agents.refresh'; now?: boolean }
+  | { type: 'agents.add'; agent: AgentId }
+  | { type: 'agents.remove'; agent: AgentId; account: string }
+  | { type: 'agents.use'; agent: AgentId; account: string }
+  | { type: 'agents.signIn'; agent: AgentId; account: string }
+  | { type: 'agents.cancelSignIn'; agent: AgentId; account: string }
+  | { type: 'agents.signOut'; agent: AgentId; account: string }
+  | { type: 'chat.watch' }
+  | { type: 'chat.open'; chat: string }
+  /** More of a long chat's earlier turns (`ChatInfo.older`), or with `all` every one of them
+      (to find in them): answered with `chat.history`, the chat with those turns before what
+      was there. */
+  | { type: 'chat.older'; chat: string; all?: boolean }
+  /** A message for a chat's agent. A chat the host doesn't know yet is made (the window
+      names it, so it can show it at once): `cwd` is the folder it works in, or empty for a
+      chat with no folder, which the host gives one of its own. Sent while a turn is under
+      way, it waits its turn. With `edit` (an earlier message of yours, by its id) it takes
+      that message's place: the chat goes back to just before it and carries on from there
+      with this one. Only while nothing is under way, and where the agent can go back to
+      (the chat's start, or the end of a turn that has a `point`); refused, the chat is
+      sent again as it stands (`chat.history`). */
+  | ({
+      type: 'chat.send'
+      chat: string
+      parts: ChatPart[]
+      setup: ChatSetup
+      cwd?: string
+      edit?: string
+      kind?: ChatKind
+      /** Where a new chat works: its folder, or a private checkout of it. */
+      where?: ChatWhere
+      /** Sent while a turn runs: handed to the agent now, into that turn, where the chat
+          can (`chat.queue`'s `steer`); else it waits its turn. */
+      steer?: boolean
+      /** A new chat that carries on an earlier one (its id): the earlier chat's conversation
+          goes along as context, and the earlier chat stays as it was. */
+      from?: string
+    } & ChatSendExtras)
+  /** A new chat (`to`: its id, which the window names so it can show it at once) that
+      starts as a copy of `chat` up to a point: just `before` one of your messages, or just
+      `after` a turn's end. It works in the same folder, on a copy of the agent's
+      conversation up to there, and what's said in it stays out of the original. */
+  | { type: 'chat.fork'; chat: string; to: string; before?: string; after?: string }
+  | { type: 'chat.stop'; chat: string }
+  /** Sends a waiting message (`item`) now: the turn under way stops and it goes first. */
+  | { type: 'chat.queued'; chat: string; item: string }
+  /** Your answer to what the agent asked (`item`: the tool call's or the question's id):
+      may it use the tool (`always`: and not ask again for this kind of thing in this
+      chat), or the options you picked, by question. */
+  | {
+      type: 'chat.answer'
+      chat: string
+      item: string
+      allow: boolean
+      always?: boolean
+      answers?: Record<string, string>
+    }
+  | { type: 'chat.setup'; chat: string; setup: Partial<ChatSetup> }
+  | { type: 'chat.dismiss'; chat: string; item: string }
+  | { type: 'chat.rename'; chat: string; title: string }
+  | { type: 'chat.read'; chat: string; unread: boolean }
+  | { type: 'chat.delete'; chat: string }
+  | { type: 'chat.commands'; cwd: string }
+  | { type: 'chat.search'; id: string; query: string }
+  /** Opens a page (https only) in your browser: a link in a chat. */
+  | { type: 'link.open'; url: string }
+  /** The MCP servers Claude Code connects to in a folder (empty: none of its own), with how
+      each is doing: answered with `mcp.list`. */
+  | { type: 'mcp.list'; cwd: string }
+  | {
+      type: 'mcp.add'
+      id: string
+      cwd: string
+      name: string
+      scope: McpScope
+      transport: 'stdio' | 'http'
+      target: string
+    }
+  | { type: 'mcp.remove'; id: string; cwd: string; name: string; scope: McpScope }
+  | { type: 'skills.list'; cwd: string }
+  | {
+      type: 'skills.create'
+      id: string
+      cwd: string
+      where: 'user' | 'project'
+      name: string
+      description: string
+    }
+  | { type: 'prs.list'; folders: string[] }
+  | { type: 'prs.checkout'; id: string; cwd: string; repo: string; number: number }
+  | { type: 'prs.detail'; id: string; repo: string; number: number }
+  | { type: 'github.status' }
+  | { type: 'github.signin' }
+  | { type: 'github.cancel' }
+  | { type: 'github.switch'; id: string; login: string }
+  | { type: 'project.where' }
+  | { type: 'project.create'; id: string; parent: string; name: string; git: boolean }
+  | { type: 'project.clone'; id: string; parent: string; url: string; name?: string }
+  | ImageClientMessage
+  | PhoneClientMessage
+  | RepoClientMessage
+  | McpExtraClientMessage
+  | WorkspaceClientMessage
+  | PrClientMessage
+  | ChecksClientMessage
+  | QueueClientMessage
+  | RestoreClientMessage
+  | PlacesClientMessage
+  | ChatPlacesClientMessage
+  | ShellClientMessage
+  | HelpersClientMessage
+  | UsageClientMessage
+  | FeedbackClientMessage
+  | ComposerClientMessage
+  | AgentsSetupClientMessage
+  | AgentBrowserClientMessage
+  | DevicesClientMessage
+
+export type HostMessage =
+  | { type: 'ready'; platform: string; shell: string }
+  | { type: 'pty.data'; id: string; data: string }
+  | { type: 'pty.exit'; id: string; code: number }
+  | {
+      type: 'git.info'
+      id: string
+      path: string
+      display: string
+      branch: string | null
+      branches: string[]
+    }
+  | { type: 'fs.entries'; id: string; path: string; entries: FileEntry[]; error?: string }
+  | { type: 'fs.all'; id: string; path: string; files: string[]; truncated?: boolean }
+  | {
+      type: 'fs.file'
+      id: string
+      path: string
+      kind: 'text' | 'image' | 'binary' | 'missing'
+      size: number
+      text?: string
+      truncated?: boolean
+      data?: Uint8Array
+      mime?: string
+      mtime?: number
+    }
+  | { type: 'fs.done'; id: string; ok: boolean; error?: string; mtime?: number }
+  | {
+      type: 'git.changes'
+      id: string
+      repo: boolean
+      root: string
+      branch: string | null
+      files: Change[]
+    }
+  | { type: 'git.patch'; id: string; patch: string | null; truncated?: boolean }
+  | { type: 'ports.info'; id: string; ports: { port: number; command: string }[] }
+  | {
+      type: 'sim.devices'
+      id: string
+      available: boolean
+      devices: SimDevice[]
+      addable?: { id: string; name: string }[]
+      xcode?: string
+    }
+  | {
+      type: 'sim.done'
+      id: string
+      ok: boolean
+      error?: string
+      udid?: string
+      path?: string
+      data?: Uint8Array
+    }
+  | ({ type: 'sim.state'; id: string } & SimSettings)
+  | { type: 'sim.frame'; udid: string; data: Uint8Array; mime: string }
+  | { type: 'sim.inputs'; udid: string; ok: boolean; error?: string }
+  | ({ type: 'agents.state'; agents: Agent[] } & AgentsStateExtras)
+  | { type: 'chat.list'; chats: ChatSummary[] }
+  | { type: 'chat.found'; id: string; hits: ChatHit[] }
+  | { type: 'chat.commands'; cwd: string; commands: ChatCommand[] }
+  | { type: 'chat.history'; chat: string; items: ChatItem[]; info: ChatInfo; missing?: boolean }
+  | { type: 'chat.events'; chat: string; events: ChatEvent[] }
+  | ChatDraftMessage
+  | { type: 'mcp.list'; cwd: string; servers: McpServer[]; error?: string }
+  | { type: 'mcp.done'; id: string; ok: boolean; error?: string }
+  | { type: 'skills.list'; cwd: string; skills: Skill[] }
+  | { type: 'skills.created'; id: string; path?: string; error?: string }
+  | {
+      type: 'prs.list'
+      state: 'ok' | 'no-gh' | 'signed-out' | 'failed'
+      prs: PullRequest[]
+      login?: string
+      error?: string
+    }
+  | { type: 'prs.done'; id: string; ok: boolean; error?: string }
+  | { type: 'prs.detail'; id: string; detail?: PullRequestDetail; error?: string }
+  | ({ type: 'github.status' } & GitHubStatus)
+  | {
+      type: 'github.signin'
+      step: 'starting' | 'code' | 'done' | 'failed'
+      code?: string
+      url?: string
+      error?: string
+    }
+  | { type: 'github.done'; id: string; ok: boolean; error?: string }
+  | { type: 'project.where'; path: string }
+  | { type: 'project.made'; id: string; path?: string; error?: string }
+  | ImageHostMessage
+  | PhoneHostMessage
+  | RepoHostMessage
+  | McpExtraHostMessage
+  | WorkspaceHostMessage
+  | PrHostMessage
+  | ChecksHostMessage
+  | QueueHostMessage
+  | RestoreHostMessage
+  | PlacesHostMessage
+  | ShellHostMessage
+  | HelpersHostMessage
+  | UsageHostMessage
+  | FeedbackHostMessage
+  | ComposerHostMessage
+  | AgentsSetupHostMessage
+  | AgentBrowserHostMessage
+  | DevicesHostMessage
+
+/** The coding agents Yolren connects: each is a command-line tool with its own sign-in. On
+    TasteCode's server it names a source: a provider (`codex`, `claude-code`), one of a
+    provider's agents (`acp:<agent>`) or an API connection (`api:<connection>`). */
+export type AgentId = string
+
+export type AgentLimit = {
+  id: string
+  label: string
+  percent: number
+  resetsAt?: number
+  kind: 'session' | 'week' | 'model' | 'other'
+}
+
+export type AgentStanding = 'ready' | 'held' | 'spent' | 'unknown' | 'off'
+
+export type AgentAccount = {
+  id: string
+  builtIn: boolean
+  signedIn: boolean | null
+  email?: string
+  plan?: string
+  org?: string
+  metered?: boolean
+  limits: AgentLimit[]
+  readAt?: number
+  standing: AgentStanding
+  until?: number
+  signingIn?: 'starting' | 'browser'
+  problem?: string
+}
+
+export type Agent = {
+  id: AgentId
+  name: string
+  installed: boolean | null
+  version?: string
+  active: string
+  chosen: string
+  accounts: AgentAccount[]
+  moved?: {
+    at: number
+    from: string
+    to: string
+    why: 'signedOut'
+  }
+} & AgentExtras
+
+/* ---------- Chats ---------- */
+
+/** What the agent may do without asking: ask before edits and runs, edit without asking,
+    have a reviewer decide, or never ask. */
+export type ChatMode = 'ask' | 'auto' | 'review' | 'full'
+/** One of the levels the chat's model offers (`AgentModel.efforts`); empty: its default. */
+export type ChatEffort = string
+
+export type ChatSetup = {
+  agent: AgentId
+  model: string
+  effort: ChatEffort
+  mode: ChatMode
+  questions?: boolean
+  /** The tier the model is served on (one of its `AgentModel.tiers`); none: its own. */
+  tier?: string
+  /** The account of its agent a new chat starts on, or a chat moves to (an id in
+      `agents.state`). None: the agent's account in use. */
+  account?: string
+} & ChatSetupExtras
+
+export type ChatPart =
+  | { text: string }
+  | { image: { name: string; mime: string; data: string; thumb?: string } }
+  | { file: { name: string; path?: string; text?: string } }
+
+export type ChatCommand = { name: string; description: string; hint?: string; own?: boolean }
+
+export type ChatState = 'idle' | 'running' | 'waiting' | 'failed'
+
+export type ChatKind = 'side' | 'inline'
+
+export type ChatSummary = {
+  id: string
+  title: string
+  cwd: string
+  branch?: string
+  agent: AgentId
+  created: number
+  updated: number
+  state: ChatState
+  unread: boolean
+  kind?: ChatKind
+  /** What it's doing, finer than `state`, for the desktop shell's signals. */
+  activity?: ChatActivity
+  work?: string
+} & ChatSummaryPlaces
+
+export type ChatHit = { chat: string; item: string; who: 'you' | 'agent'; text: string }
+
+export type McpScope = 'user' | 'project' | 'local'
+
+export type McpServer = {
+  name: string
+  scope: McpScope | 'plugin' | 'claude.ai' | 'managed' | 'other'
+  status: 'connected' | 'failed' | 'needs-auth' | 'pending' | 'disabled'
+  transport?: 'stdio' | 'http' | 'sse' | 'other'
+  detail?: string
+  error?: string
+  tools?: number
+}
+
+export type Skill = {
+  name: string
+  description: string
+  path: string
+  where: 'user' | 'project'
+  kind: 'skill' | 'command'
+}
+
+export type PullRequest = {
+  url: string
+  number: number
+  title: string
+  repo: string
+  author: string
+  state: 'open' | 'draft' | 'merged' | 'closed'
+  updated: number
+  branch: string
+  base: string
+  added: number
+  removed: number
+  review: 'approved' | 'changes' | 'required' | ''
+  checks: 'passing' | 'failing' | 'pending' | ''
+  mine: boolean
+  reviewing: boolean
+  folder?: string
+  avatar?: string
+}
+
+export type PullRequestCheck = {
+  name: string
+  workflow?: string
+  state: 'passing' | 'failing' | 'pending' | 'skipped'
+  url?: string
+  took?: number
+}
+
+export type PullRequestDetail = {
+  url: string
+  body: string
+  created: number
+  commits: number
+  comments: number
+  changed: number
+  files: {
+    path: string
+    added: number
+    removed: number
+    kind: 'added' | 'removed' | 'renamed' | 'changed'
+  }[]
+  labels: string[]
+  mergeable: 'yes' | 'conflicts' | 'unknown'
+  checks: PullRequestCheck[]
+  reviews: {
+    who: string
+    avatar?: string
+    state: 'approved' | 'changes' | 'commented' | 'requested' | 'dismissed'
+  }[]
+}
+
+export type GitHubAccount = { login: string; active: boolean; ok: boolean }
+
+export type GitHubStatus = {
+  state: 'ok' | 'no-gh' | 'signed-out' | 'failed'
+  version?: string
+  accounts: GitHubAccount[]
+  name?: string
+  avatar?: string
+  error?: string
+}
+
+export type ChatFile = { path: string; added: number; removed: number; created?: boolean }
+export type ChatHunk = { oldStart: number; newStart: number; lines: string[] }
+export type ChatTask = { text: string; state: 'pending' | 'running' | 'done' }
+export type ChatToolKind = 'read' | 'edit' | 'run' | 'search' | 'web' | 'agent' | 'other'
+
+export type ChatQuestion = {
+  question: string
+  header?: string
+  multi: boolean
+  options: { label: string; detail?: string }[]
+} & ChatQuestionExtras
+
+export type ChatItem =
+  | {
+      id: string
+      kind: 'user'
+      at: number
+      /** An image's `path`: where it was saved on the computer the chat runs on, which
+          `chat.image` reads it from. */
+      parts: (
+        { text: string } | { image: string; thumb?: string; path?: string } | { file: string }
+      )[]
+      /** Sent while a turn was under way: it goes to the agent when that ends. */
+      queued?: boolean
+    }
+  | ({ id: string; kind: 'text'; text: string; live?: boolean } & ChatTextExtras)
+  | { id: string; kind: 'thinking'; live?: boolean; ms?: number }
+  | {
+      id: string
+      kind: 'tool'
+      tool: ChatToolKind
+      name: string
+      title: string
+      detail?: string
+      state: 'running' | 'asking' | 'done' | 'failed' | 'denied'
+      always?: string
+      output?: string
+      cut?: boolean
+      file?: ChatFile
+      hunks?: ChatHunk[]
+      parent?: string
+      /** A helper agent's call: the helper, as it stands. */
+      helper?: ChatHelper
+    }
+  | {
+      id: string
+      kind: 'question'
+      questions: ChatQuestion[]
+      state: 'open' | 'answered' | 'skipped'
+      answers?: Record<string, string>
+    }
+  | { id: string; kind: 'notice'; text: string; tone?: 'warn' }
+  | { id: string; kind: 'wrap'; recap: string; ask?: string; replies?: string[]; closed?: boolean }
+  | {
+      id: string
+      kind: 'turn'
+      state: 'done' | 'stopped' | 'failed'
+      ms: number
+      tokens?: number
+      files: ChatFile[]
+      error?: string
+      point?: string
+      /** Cut off by the app closing mid-turn (ended as it started again): the newest such
+          turn offers to go on. */
+      cut?: boolean
+      /** Stopped by the account reaching a usage limit: the newest such turn says so, and when
+          it's back. */
+      limit?: boolean
+    }
+
+export type ChatInfo = {
+  setup: ChatSetup
+  account?: string
+  session?: string
+  model?: string
+  doing?: string
+  since?: number
+  tasks: ChatTask[]
+  files: ChatFile[]
+  turns: number
+  worked: number
+  tokens: { in: number; out: number; cached: number }
+  cost: number
+  context?: { used: number; max: number }
+  pr?: { url: string; number: number }
+  /** What this chat's agent can't do here, so the controls for it stay away. */
+  can?: ChatCan
+  /** The chat has earlier turns that aren't here yet (a long chat comes newest turns
+      first): `chat.older` asks for more of them. */
+  older?: boolean
+}
+
+export type ChatEvent =
+  { item: ChatItem } | { add: string; text: string } | { info: Partial<ChatInfo> }
+
+export type SimAction =
+  | { kind: 'screenshot' }
+  | { kind: 'record'; on: boolean }
+  | { kind: 'appearance'; value: 'light' | 'dark' }
+  | { kind: 'contrast'; on: boolean }
+  | { kind: 'textSize'; value: string }
+  | { kind: 'statusBar'; clean: boolean }
+  | { kind: 'location'; at: { lat: number; lon: number } | null }
+  | { kind: 'openUrl'; url: string }
+  | { kind: 'addMedia'; paths: string[] }
+  | { kind: 'erase' }
+
+export type SimInput =
+  | {
+      kind: 'touch'
+      phase: 'down' | 'move' | 'up'
+      x: number
+      y: number
+      edge?: 'top' | 'left' | 'bottom' | 'right'
+    }
+  | { kind: 'key'; usage: number; mods?: number }
+  | { kind: 'text'; text: string }
+  | { kind: 'paste'; text: string }
+  | { kind: 'button'; name: 'home' | 'lock' }
+  | { kind: 'warm' }
+
+export type SimSettings = {
+  appearance: 'light' | 'dark' | null
+  contrast: boolean | null
+  textSize: string | null
+  cleanStatusBar: boolean
+  recording: boolean
+}
+
+export type FileEntry = { name: string; dir: boolean; ignored: boolean }
+
+export type ChangeStatus = 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked'
+
+export type Change = {
+  file: string
+  from?: string
+  status: ChangeStatus
+  added: number
+  removed: number
+  binary?: boolean
+}
+
+export type SimDevice = { udid: string; name: string; runtime: string; state: string }
+
+export type WindowMaterial = 'glass' | 'vibrancy' | 'acrylic' | 'none'
+
+export type DesktopBridge = {
+  platform: string
+  material: WindowMaterial
+  connect(): void
+  openFolder(): Promise<string | null>
+  onFullScreen(listener: (full: boolean) => void): void
+  trash(path: string): Promise<boolean>
+  reveal(path: string): void
+  pathForFile(file: File): string
+  popOut(): void
+  setPinned(pinned: boolean): void
+  notify(note: { title: string; body: string; tag: string }): void
+  onNotificationClick(listener: (tag: string) => void): void
+  frame: {
+    minimize(): void
+    toggleMaximize(): void
+    close(): void
+    onMaximized(listener: (maximized: boolean) => void): () => void
+  }
+  zoom: {
+    get(): number
+    set(factor: number): void
+  }
+}

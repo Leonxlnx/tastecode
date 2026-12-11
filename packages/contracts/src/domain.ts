@@ -88,19 +88,40 @@ export const SubagentSchema = z.object({
   agent: z.string().min(1).optional(),
   /** The model it runs on, as the provider names it. */
   model: z.string().min(1).optional(),
+  /**
+   * The provider account a TasteCode sub-agent runs as, which can differ from
+   * its parent's (see `SubagentSettings.accounts`). Absent means the default
+   * account, and on snapshots from servers that did not record it.
+   */
+  accountId: AccountIdSchema.optional(),
   /** It waits for the user: an approval, or an answer to a question. */
   attention: z.enum(['approval', 'input']).optional(),
 })
 export type Subagent = z.infer<typeof SubagentSchema>
 
 /**
- * Whether a chat's agent may start sub-agents on providers other than the
- * chat's own. `otherProviders` is absent until the user answers, and absent
+ * Which of a provider's accounts a sub-agent TasteCode starts runs as, when
+ * the provider has several. `same`: the chat's own account, or on another
+ * provider that provider's active account. `spread`: the server picks. It
+ * keeps the chat's account unless that account is close to a limit or several
+ * sub-agents run at once, never picks an account that is at or nearly at a
+ * limit or signed out, and keeps a sub-agent that needs a project MCP sign-in
+ * on the chat's account. A sub-agent the engine runs itself always runs where
+ * its chat runs.
+ */
+export const SubagentAccountsSchema = z.enum(['same', 'spread'])
+export type SubagentAccounts = z.infer<typeof SubagentAccountsSchema>
+
+/**
+ * Where a chat's agent may start sub-agents. `otherProviders`: on providers
+ * other than the chat's own. It is absent until the user answers, and absent
  * counts as not allowed: then only a sub-agent on another provider that the
- * user's own prompt asks for may start.
+ * user's own prompt asks for may start. `accounts`: see
+ * `SubagentAccountsSchema`; absent counts as `spread`.
  */
 export const SubagentSettingsSchema = z.object({
   otherProviders: z.boolean().optional(),
+  accounts: SubagentAccountsSchema.optional(),
 })
 export type SubagentSettings = z.infer<typeof SubagentSettingsSchema>
 
@@ -167,11 +188,25 @@ export const ItemSchema = z.object({
 })
 export type Item = z.infer<typeof ItemSchema>
 
+/**
+ * How an engine runs a turn that plans before anything is built. `native`: the engine's own
+ * plan mode keeps the agent from changing files, and the agent hands its plan back as such
+ * (a `plan` item). `instructed`: the engine has no plan mode; the turn runs read-only and the
+ * agent is told to only plan, so its plan is its last message, not marked by the engine.
+ */
+export const PlanModeSchema = z.enum(['native', 'instructed'])
+export type PlanMode = z.infer<typeof PlanModeSchema>
+
 export const TurnSchema = z.object({
   id: z.string(),
   threadId: z.string(),
   status: z.enum(['running', 'completed', 'interrupted', 'failed']),
   createdAt: z.number(),
+  /**
+   * The turn only planned (`thread.sendTurn` with `plan`), and how its engine ran it. Set by
+   * the server, not by adapters. Absent: an ordinary turn.
+   */
+  plan: PlanModeSchema.optional(),
 })
 export type Turn = z.infer<typeof TurnSchema>
 
@@ -202,10 +237,6 @@ export const ThreadSchema = z
   })
 export type Thread = z.infer<typeof ThreadSchema>
 
-/**
- * What an adapter emits. The server persists these to the event log and pushes
- * them to clients; adapters never talk to the UI directly.
- */
 /**
  * The agent asking permission before it does something.
  *
@@ -296,6 +327,10 @@ export const UsageSchema = z.object({
 })
 export type Usage = z.infer<typeof UsageSchema>
 
+/**
+ * What an adapter emits. The server persists these to the event log and pushes
+ * them to clients; adapters never talk to the UI directly.
+ */
 export const DomainEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('thread.started'), thread: ThreadSchema }),
   z.object({ type: z.literal('turn.started'), turn: TurnSchema }),
@@ -417,6 +452,11 @@ export const CapabilitiesSchema = z.object({
   multipleAccounts: z.boolean().optional(),
   /** The ways the engine can be run, its default first. Absent: one way, nothing to choose. */
   runtimes: z.array(ProviderRuntimeOptionSchema).min(1).optional(),
+  /**
+   * Can run a turn that explores and writes a plan but changes no files (`thread.sendTurn`
+   * with `plan`), and how (see `PlanModeSchema`). Absent: it cannot.
+   */
+  plan: PlanModeSchema.optional(),
 })
 export type Capabilities = z.infer<typeof CapabilitiesSchema>
 

@@ -1,5 +1,6 @@
 // Stands in for history-worker.js in tests: answers by the session title, so a test can
 // see where the read ran, what reached the worker, and how failures come back.
+import { writeFileSync } from 'node:fs'
 import { parentPort, workerData } from 'node:worker_threads'
 
 const { locator, session } = workerData
@@ -22,6 +23,8 @@ if (session.title === 'busy') {
 } else if (session.title === 'failing') {
   parentPort.postMessage({ error: 'Transcript could not be read' })
 } else {
-  // Never answers, like a read that is still running.
+  // Never answers, like a read that is still running. The marker tells a test that the read
+  // got past its transcript check and this worker runs, so it can stop the read right then.
+  writeFileSync(`${locator}.parked`, '')
   setInterval(() => undefined, 1000)
 }

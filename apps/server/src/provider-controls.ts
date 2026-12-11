@@ -174,6 +174,12 @@ export type ProviderControl = {
    * gets the last session's full read until then, which the next read replaces.
    */
   heldLimitSource(intent?: UsageReadIntent): ProviderLimitSource | undefined
+  /**
+   * Who the last account read named, without reading: from this launch's reads,
+   * else the last launch's. Undefined until one named anyone, and after a sign-in
+   * or sign-out until the next read.
+   */
+  heldAccount?(): AccountIdentity | undefined
   signOut(agent?: string): Promise<void>
   watch(projectPath: string, targets: WatchTarget[]): { expiresInMs: number }
   listModels?: (agent?: string, read?: ModelListRead) => Promise<Model[]>
@@ -240,7 +246,8 @@ export type ProviderControlsOptions = {
    * of waiting seconds for a vendor process.
    */
   limitSnapshot?: { read: () => string | undefined; write: (value: string) => void }
-  createCodex?: () => CodexControlAdapter | Promise<CodexControlAdapter>
+  /** Makes the Codex control process; `accountHome` is the folder it runs in (absent: the default). */
+  createCodex?: (accountHome?: string) => CodexControlAdapter | Promise<CodexControlAdapter>
   services?: Partial<Record<ProviderId, ProviderServices>>
   /**
    * The config folder of the provider account these controls run as; absent,
@@ -266,6 +273,12 @@ type ProcessEntry = {
   closing: boolean
   stopped: boolean
   stopping?: Promise<void> | undefined
+  /** Reads using this process right now. */
+  users: number
+  /** Replaced by a fresh process; stops once its last read is done. */
+  retired: boolean
+  /** Stops a replaced process whose reads take too long. */
+  retiredTimer?: ReturnType<typeof setTimeout> | undefined
 }
 type LoginEntry = {
   loginId?: string
@@ -396,6 +409,9 @@ function failedLimits(provider: ProviderId, failure: LimitFailure): ProviderLimi
   }
 }
 
+/** How long a replaced control process may keep serving the reads still running on it. */
+const RETIRED_PROCESS_STOP_MS = 30_000
+
 /** Failed reads wait 5, 10 and 20 minutes, then every 30 minutes. */
 const LIMIT_RETRY_MIN_MS = 5 * 60_000
 const LIMIT_RETRY_MAX_MS = 30 * 60_000
@@ -432,6 +448,11 @@ type AccountEntry = {
   value?: Account | undefined
   at: number
   reading?: Promise<Account> | undefined
+  /**
+   * The sign-in the last launch's read left, answered while this launch's
+   * first read runs. Cleared when that read ends.
+   */
+  launch?: Account | undefined
 }
 
 /** Only a runtime Claude Code declared reaches it; anything else runs its default. */
@@ -670,6 +691,8 @@ export class ProviderControls {
   readonly #accountFallbackMs: number
   /** Keyed by provider and agent; an auth change deletes the provider's entries. */
   readonly #accounts = new Map<string, AccountEntry>()
+  /** Accounts read in this launch, whose next read never answers from the last launch. */
+  readonly #accountsAsked = new Set<string>()
   readonly #projectInventories = new Map<ProviderId, ProjectInventoryCache>()
   #shared: ProcessEntry | undefined
   #users = 0
@@ -735,9 +758,9 @@ export class ProviderControls {
 
   /**
    * The provider's own MCP configuration or a stored sign-in changed outside a
-   * chat: what the project's list holds is stale. Codex's control process read
-   * its configuration and tokens when it started, so the next read starts a
-   * fresh one.
+   * chat: what the project's list holds is stale. A control process that read
+   * its configuration and tokens when it started (Codex's) is replaced: the next
+   * read starts a fresh one, and reads still running on the old one finish first.
    */
   providerMcpChanged(
     provider: ProviderId,
@@ -747,10 +770,34 @@ export class ProviderControls {
     const inventory = this.#projectInventories.get(provider)
     inventory?.forgetLiveServers(projectPath)
     inventory?.outdateServers(projectPath, options?.removedServerId)
-    if (provider !== 'codex' || !this.#shared) return
+    if (!PROVIDER_CAPABILITIES[provider].mcpSettingsReadAtStart || !this.#shared) return
     const shared = this.#shared
     this.#shared = undefined
-    void this.#stop(shared).catch(() => undefined)
+    // The browser sign-in listens on the retired process, whose events are no
+    // longer heard and which stops once its reads are done: fail it now, as
+    // disposeAll does, so the next sign-in starts on the fresh process. A start
+    // still in flight rejects when it lands.
+    const login = this.#logins.get('codex')
+    if (login) {
+      login.expired = true
+      this.#releaseLogin('codex', login)
+      if (login.loginId !== undefined)
+        this.#emitLogin('codex', {
+          loginId: login.loginId,
+          success: false,
+          error: 'Codex sign-in stopped because its helper process exited.',
+        })
+    }
+    shared.retired = true
+    if (shared.users === 0) void this.#stop(shared).catch(() => undefined)
+    else {
+      // A read that never answers would keep the replaced process alive for good.
+      shared.retiredTimer = setTimeout(
+        () => void this.#stop(shared).catch(() => undefined),
+        RETIRED_PROCESS_STOP_MS,
+      )
+      shared.retiredTimer.unref?.()
+    }
   }
 
   /**
@@ -933,6 +980,7 @@ export class ProviderControls {
             )
           : this.#read(async () => ({ provider, status: 'unavailable' })),
       heldLimitSource: (intent) => this.#heldLimits(provider, intent),
+      heldAccount: () => this.#limitEntry(provider).account,
       signOut: (agent) =>
         this.#auth(provider, async (generation) => {
           const login = this.#logins.get(provider)
@@ -1498,6 +1546,13 @@ export class ProviderControls {
    * for a short while, and a failed read falls back to the last sign-in it
    * confirmed. A signed-out answer is never reused, so a sign-in finished in
    * the provider's own terminal shows at the next read.
+   *
+   * A launch's first read of a provider's own account answers at once with
+   * what the last launch's read left (the saved identity), so the app does not
+   * wait seconds for every CLI before it can show who is signed in. The read
+   * itself runs behind that answer; when it tells otherwise, `onLogin` reports
+   * the change (no login id) and clients read again. A send waits for that
+   * read meanwhile (`launchSignIn`).
    */
   #cachedAccount(
     provider: ProviderId,
@@ -1511,24 +1566,45 @@ export class ProviderControls {
       entry = { at: 0 }
       this.#accounts.set(key, entry)
     }
+    if (entry.launch) return Promise.resolve(entry.launch)
     if (entry.reading) return entry.reading
     if (entry.value?.signedIn && Date.now() - entry.at < this.#accountCacheMs) {
       return Promise.resolve(entry.value)
     }
+    const launch = this.#launchAccount(provider, agent)
     const current = entry
     // An auth change or reset deletes the entry; a read that began before it
     // still answers its own caller but cannot answer anyone after the change.
     const owned = () => this.#accounts.get(key) === current
-    const reading = read()
+    const settleLaunch = (account: Account | undefined) => {
+      if (launch === undefined || current.launch !== launch) return
+      current.launch = undefined
+      if (account === undefined) {
+        // The read failed (a CLI that refuses to start): the last launch's answer no
+        // longer holds, so clients read again and get the failure with its reason.
+        if (owned())
+          this.#options.onLogin?.(provider, { loginId: null, success: false, error: null })
+        return
+      }
+      if (!owned() || !accountRead(launch, account).switched) return
+      this.#accountRead(provider, account)
+      this.#options.onLogin?.(provider, { loginId: null, success: account.signedIn, error: null })
+    }
+    // Answered from the last launch, the answer goes out first: the read loads
+    // the provider's adapter and starts its CLI on this turn otherwise (20-60 ms
+    // on Windows), ahead of this answer and of every request queued behind it.
+    const reading = (launch === undefined ? read() : nextTurn().then(read))
       .then(
         (account) => {
           if (owned()) {
             current.value = account
             current.at = Date.now()
           }
+          settleLaunch(account)
           return account
         },
         (error: unknown) => {
+          settleLaunch(undefined)
           const known = current.value
           if (!owned() || !known?.signedIn || Date.now() - current.at >= this.#accountFallbackMs) {
             throw error
@@ -1545,11 +1621,51 @@ export class ProviderControls {
         if (current.reading === reading) current.reading = undefined
       })
     current.reading = reading
-    return reading
+    if (launch === undefined) return reading
+    // Nobody may wait for this read but a send (`launchSignIn`).
+    reading.catch(() => undefined)
+    current.launch = launch
+    return Promise.resolve(launch)
+  }
+
+  /**
+   * What the last launch's read of a provider's own account said, for this
+   * launch's first read of it only; never after a sign-in, sign-out or reset
+   * in this launch, which read the account afresh.
+   */
+  #launchAccount(provider: ProviderId, agent: string | undefined): Account | undefined {
+    if (agent !== undefined || !this.#options.limitSnapshot) return undefined
+    const key = accountKey(provider, undefined)
+    if (this.#accountsAsked.has(key)) return undefined
+    this.#accountsAsked.add(key)
+    const saved = this.#saved().identities.get(provider)
+    if (!saved) return undefined
+    return {
+      signedIn: saved.signedIn,
+      ...(saved.email !== undefined ? { email: saved.email } : {}),
+      ...(saved.plan !== undefined ? { plan: saved.plan } : {}),
+    }
+  }
+
+  /**
+   * The provider's own sign-in as this launch's first read of it tells, while
+   * what was answered so far is the last launch's: a chat about to send waits
+   * for it instead of trusting a sign-in that may have ended since. Nothing to
+   * wait for (undefined) when no such read runs; the read's answer is undefined
+   * when it fails.
+   */
+  launchSignIn(provider: ProviderId): Promise<boolean | undefined> | undefined {
+    const entry = this.#accounts.get(accountKey(provider, undefined))
+    if (!entry?.launch || !entry.reading) return undefined
+    return entry.reading.then(
+      (account) => account.signedIn,
+      () => undefined,
+    )
   }
 
   #forgetAccounts(provider: ProviderId): void {
     const prefix = accountKey(provider, undefined)
+    this.#accountsAsked.add(prefix)
     // Deleting the entry being visited is safe while iterating a Map.
     for (const key of this.#accounts.keys()) {
       if (key === prefix || key.startsWith(`${prefix}\u0000`)) this.#accounts.delete(key)
@@ -1670,7 +1786,7 @@ export class ProviderControls {
       this.#assertOpen(generation)
       const home = this.#options.accountHome
       return this.#options.createCodex
-        ? this.#options.createCodex()
+        ? this.#options.createCodex(home)
         : new (await loadCodex()).CodexAdapter(home === undefined ? {} : { accountHome: home })
     })
     const entry: ProcessEntry = {
@@ -1678,6 +1794,8 @@ export class ProviderControls {
       ready: creating,
       closing: false,
       stopped: false,
+      users: 0,
+      retired: false,
     }
     this.#owned.add(entry)
     entry.ready = creating
@@ -1739,15 +1857,17 @@ export class ProviderControls {
     })
   }
 
-  async #sharedAdapter(): Promise<CodexControlAdapter> {
+  /** The shared process, counted as in use from the moment it is chosen. */
+  async #sharedEntry(): Promise<ProcessEntry> {
     const generation = this.#generation
     this.#assertOpen()
     for (const entry of this.#owned) {
       if (entry.closing) await this.#stop(entry)
     }
     this.#assertOpen(generation)
-    this.#shared ??= this.#newProcess(true)
-    return this.#shared.ready
+    const entry = (this.#shared ??= this.#newProcess(true))
+    entry.users += 1
+    return entry
   }
 
   async #withShared<T>(operation: (adapter: CodexControlAdapter) => Promise<T>): Promise<T> {
@@ -1755,13 +1875,19 @@ export class ProviderControls {
     this.#assertOpen()
     clearTimeout(this.#idleTimer)
     this.#users += 1
+    let entry: ProcessEntry | undefined
     try {
-      const adapter = await this.#sharedAdapter()
+      entry = await this.#sharedEntry()
+      const adapter = await entry.ready
       this.#assertOpen(generation)
       const result = await operation(adapter)
       this.#assertOpen(generation)
       return result
     } finally {
+      if (entry) {
+        entry.users -= 1
+        if (entry.retired && entry.users === 0) void this.#stop(entry).catch(() => undefined)
+      }
       if (generation === this.#generation) {
         this.#users -= 1
         this.#scheduleIdle()
@@ -1818,6 +1944,7 @@ export class ProviderControls {
   }
 
   #stop(entry: ProcessEntry): Promise<void> {
+    clearTimeout(entry.retiredTimer)
     if (entry.stopped) return Promise.resolve()
     if (entry.stopping) return entry.stopping
     entry.closing = true
@@ -2067,6 +2194,14 @@ export class ProviderControls {
 
 function accountKey(provider: ProviderId, agent: string | undefined): string {
   return agent === undefined ? provider : `${provider}\u0000${agent}`
+}
+
+/**
+ * Settles on the event loop's next turn, after the requests that arrived with
+ * this one: an immediate set while immediates run waits for the next turn.
+ */
+function nextTurn(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve))
 }
 
 function duration(value: number | undefined, fallback: number, minimum: number): number {

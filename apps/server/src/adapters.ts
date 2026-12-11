@@ -25,6 +25,7 @@ import {
   resolveCustomHarnessLaunch,
   runCustomHarness,
 } from './custom-harness-launch.js'
+import { PRODUCT_NAME } from '@harness/contracts'
 import type { ModelListRead } from './model-list-cache.js'
 import { retryableLazy } from './retryable-lazy.js'
 import { mapProviderSession, StartupCleanupError } from './provider-session.js'
@@ -84,7 +85,14 @@ export type StartOptions = {
   skillPlugin?: string | undefined
 }
 
-export type TurnOptions = Pick<StartOptions, 'model' | 'serviceTier' | 'effort'>
+export type TurnOptions = Pick<StartOptions, 'model' | 'serviceTier' | 'effort'> & {
+  /**
+   * Plan first: the agent explores and writes a plan but changes no files. Sent only to a
+   * session whose capabilities declare `plan`. An `instructed` one runs the turn read-only;
+   * its prompt already carries the plan-only instruction. A turn without it leaves plan mode.
+   */
+  plan?: boolean | undefined
+}
 
 export interface AgentSession {
   /** Credential-free adapter state persisted at completed-turn boundaries, never per delta. */
@@ -101,6 +109,8 @@ export interface AgentSession {
    * model rather than declaring one window in its capabilities.
    */
   modelContextWindow?(model: string | undefined): Promise<number | undefined>
+  /** Apply settings that may end the current process before the owner composes a prompt. */
+  prepareTurn?(threadId: string, options: TurnOptions): void | Promise<void>
   sendTurn(
     threadId: string,
     text: string,
@@ -156,6 +166,8 @@ export interface AgentSession {
   hasBackgroundWork?(): boolean
   /** The answer of `hasBackgroundWork` may have changed. */
   onBackgroundWorkChanged?(listener: () => void): (() => void) | void
+  /** Final task descriptions from a process that ended, including during dispose or reconfiguration. */
+  onBackgroundTasksLost?(listener: (tasks: readonly string[]) => void): void
   /** The session cannot accept more work; its terminal events have already been emitted. */
   onDisconnected?(listener: () => void): () => void
   /** Provider reported or rotated the opaque identity needed after a restart. */
@@ -428,7 +440,7 @@ async function probeCustomHarnessProtocol(
         label,
         status: advertisesStreaming ? 'passed' : 'warning',
         detail: advertisesStreaming
-          ? 'The CLI advertises the stream-json transport TasteCode uses.'
+          ? `The CLI advertises the stream-json transport ${PRODUCT_NAME} uses.`
           : 'The CLI runs, but its help does not advertise stream-json; the first turn may still fail.',
       }
     }
@@ -481,7 +493,7 @@ function modelProbeCheck(
     : {
         label,
         status: 'warning',
-        detail: `${success}, but no models were reported. TasteCode will use the provider default.`,
+        detail: `${success}, but no models were reported. ${PRODUCT_NAME} will use the provider default.`,
       }
 }
 
@@ -558,6 +570,9 @@ function grokRuntime(
       ],
       settings: { model: options.model, effort: options.effort },
       provider: 'grok',
+      // `grok agent` has no plan mode (1.0.106: no session modes, no --permission-mode), but
+      // it asks before every write over ACP, so a plan turn can run read-only.
+      plan: 'instructed',
       mcpServers: prepareAcpMcpServers(options.mcpServers ?? [], options.mcpCredentials ?? {}),
       env: {
         ...(harness ? {} : grokAccountEnvironment(accountHome)),
@@ -591,7 +606,14 @@ function grokRuntime(
     async start(workspacePath, options) {
       const harness = harnessFor('grok', options.agent, resolveHarness)
       const projectMcp = options.mcpServers?.some((server) => server.enabled) ?? false
-      if (projectMcp) {
+      // Print mode is headless: under Ask first or Auto-approve, Grok refuses
+      // every action it would have to ask about ("a headless run cannot ask for
+      // approval") and the turn ends cancelled. ACP can ask, so a session that
+      // may need a question runs there; a sub-agent, which gets no agent tools
+      // and so no MCP server, is the session this reaches.
+      const mayAsk =
+        !options.ephemeral && (options.approval === 'ask' || options.approval === 'auto')
+      if (projectMcp || mayAsk) {
         const adapter = await acpAdapterFor(harness, options)
         adapter.on('log', onLog)
         return startedSession(adapter, async () => {
@@ -644,7 +666,7 @@ function grokRuntime(
       }
       if (!options.providerSessionId) {
         throw new Error(
-          'This Grok chat cannot resume because TasteCode restarted before Grok returned a native session id. Start a new Grok chat; the local history of this chat is still available.',
+          `This Grok chat cannot resume because ${PRODUCT_NAME} restarted before Grok returned a native session id. Start a new Grok chat; the local history of this chat is still available.`,
         )
       }
       const { GrokAdapter } = await loadGrokAdapter()
@@ -665,10 +687,12 @@ function grokRuntime(
       )
       return { thread, session: printSessionFor(adapter) }
     },
-    async listModels(agent) {
+    async listModels(agent, read) {
       const harness = harnessFor('grok', agent, resolveHarness)
       const { GrokAdapter } = await loadGrokAdapter()
-      return new GrokAdapter(grokAdapterOptions(harness)).listModels()
+      return new GrokAdapter(grokAdapterOptions(harness)).listModels({
+        refresh: read?.refresh === true,
+      })
     },
   }
 }
@@ -1058,6 +1082,7 @@ function claudeRuntime(
   // A custom harness may run another account, whose limit windows are not the default account's.
   const sessionFor = (adapter: ClaudeCodeAdapter, agent: string | undefined): AgentSession => ({
     capabilities: adapter.capabilities,
+    prepareTurn: (threadId, options) => adapter.prepareTurn(threadId, options),
     sendTurn: (threadId, text, attachments, turnOptions) =>
       adapter.sendTurn(threadId, text, attachments, turnOptions),
     steer: (threadId, text, attachments) => adapter.steer(threadId, text, attachments),
@@ -1082,6 +1107,7 @@ function claudeRuntime(
       return () => adapter.off('commandsChanged', listener)
     },
     hasBackgroundWork: () => adapter.hasBackgroundWork(),
+    onBackgroundTasksLost: (listener) => adapter.on('backgroundTasksLost', listener),
     onBackgroundWorkChanged: (listener) => {
       adapter.on('backgroundWorkChanged', listener)
       return () => adapter.off('backgroundWorkChanged', listener)

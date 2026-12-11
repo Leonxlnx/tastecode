@@ -463,6 +463,51 @@ describe('durable queued turns', () => {
     expect(store.queuedThreadIds()).toEqual(new Set())
   })
 
+  it('forgets the queue of a deleted chat and its sub-agent chats', () => {
+    store.addProject('/repo')
+    for (const id of ['thread-1', 'other']) {
+      store.addThread({ id, projectPath: '/repo', provider: 'codex', title: id })
+    }
+    for (const [id, owner] of [
+      ['child', 'thread-1'],
+      ['staged-child', 'other'],
+    ] as const) {
+      store.addThread({
+        id,
+        projectPath: '/repo',
+        provider: 'codex',
+        title: id,
+        ownerThreadId: owner,
+      })
+    }
+    for (const threadId of ['child', 'staged-child']) {
+      store.enqueueQueuedTurn({ ...queued('submission-a'), threadId })
+    }
+    expect(store.queuedThreadIds()).toEqual(new Set(['child', 'staged-child']))
+
+    store.closeThread('thread-1')
+    expect(store.queuedThreadIds()).toEqual(new Set(['child', 'staged-child']))
+    store.deleteThread('thread-1')
+    expect(store.queuedThreadIds()).toEqual(new Set(['staged-child']))
+    store.closeThread('other')
+    expect(store.queuedThreadIds()).toEqual(new Set(['staged-child']))
+    store.beginThreadDelete('other')
+    expect(store.queuedThreadIds()).toEqual(new Set())
+  })
+
+  it('keeps the queued chat ids when a chat without a queue is deleted', () => {
+    store.addProject('/repo')
+    for (const id of ['thread-1', 'plain', 'staged']) {
+      store.addThread({ id, projectPath: '/repo', provider: 'codex', title: id })
+    }
+    store.enqueueQueuedTurn(queued('submission-a'))
+    const present = store.queuedThreadIds()
+    store.deleteThread('plain')
+    store.beginThreadDelete('staged')
+    expect(store.queuedThreadIds()).toBe(present)
+    expect([...present]).toEqual(['thread-1'])
+  })
+
   it('replays exact records and mutations in order after a restart', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-queued-turns-'))
     const file = path.join(dir, 'harness.db')
@@ -671,6 +716,7 @@ describe('recovering interrupted turns', () => {
         type: 'turn.completed',
         turnId: 'turn-1',
         status: 'interrupted',
+        completedAt: expect.any(Number),
       })
       expect(
         recovered.filter(
@@ -683,6 +729,7 @@ describe('recovering interrupted turns', () => {
         type: 'turn.completed',
         turnId: 'design-turn',
         status: 'interrupted',
+        completedAt: expect.any(Number),
       })
       expect(designEvents).toContainEqual({ type: 'user_input.resolved', id: 'design-input' })
       expect(designEvents.some((event) => event.type === 'thread.error')).toBe(true)
@@ -693,6 +740,47 @@ describe('recovering interrupted turns', () => {
       expect(restarted.history('thread-1')).toHaveLength(recoveredLength)
     } finally {
       restarted.close()
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('ends an interrupted turn when its chat was last written to, not at the restart', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-interrupted-time-'))
+    const file = path.join(dir, 'harness.db')
+    try {
+      vi.setSystemTime(10_000)
+      const seeded = new Store(file)
+      seeded.addProject('/repo')
+      seedThread(seeded, 'thread-1', 'turn-1')
+      vi.setSystemTime(11_000)
+      seeded.append('thread-1', lifecycleItem('answer', 'turn-1', 'message'))
+      // The answer streamed until the app quit, 9 s into the turn.
+      vi.setSystemTime(19_000)
+      seeded.append('thread-1', {
+        type: 'item.delta',
+        turnId: 'turn-1',
+        itemId: 'answer',
+        textDelta: 'still writing',
+      })
+      seeded.close()
+
+      // The next launch comes 12 s later.
+      vi.setSystemTime(31_000)
+      const restarted = new Store(file)
+      try {
+        expect(restarted.recoverInterruptedThreads()).toEqual(['thread-1'])
+        expect(restarted.history('thread-1').map(({ event }) => event)).toContainEqual({
+          type: 'turn.completed',
+          turnId: 'turn-1',
+          status: 'interrupted',
+          completedAt: 19_000,
+        })
+      } finally {
+        restarted.close()
+      }
+    } finally {
+      vi.useRealTimers()
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   })
@@ -1073,6 +1161,10 @@ describe('a database written by a newer build', () => {
 
     const raw = new DatabaseSync(file)
     raw.prepare(`UPDATE threads SET provider = ? WHERE id = ?`).run('provider-warned-once', 'alien')
+    // The build with that provider names it on the chat's usage rows too.
+    raw
+      .prepare(`UPDATE usage_events SET provider = ? WHERE thread_id = ?`)
+      .run('provider-warned-once', 'alien')
     raw.close()
 
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
@@ -1090,6 +1182,27 @@ describe('a database written by a newer build', () => {
       warn.mockRestore()
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
+  })
+
+  it('keeps usage with the provider and account that spent it after the chat moves', () => {
+    store.addProject('/repo')
+    store.addThread({ id: 'one', projectPath: '/repo', provider: 'codex', title: 'One' })
+    store.append('one', usage(100))
+    store.moveThreadToProvider('one', {
+      provider: 'claude-code',
+      accountId: 'work',
+      providerSessionId: 'moved-session',
+    })
+    store.append('one', usage(40))
+
+    expect(
+      store
+        .usageEvents()
+        .map(({ provider, accountId, usage }) => [provider, accountId, usage.totalTokens]),
+    ).toEqual([
+      ['codex', undefined, 100],
+      ['claude-code', 'work', 40],
+    ])
   })
 
   it('degrades rows a schema-divergent build could leave behind', () => {
@@ -1507,6 +1620,34 @@ describe('threads', () => {
       providerSessionId: 'claude-two',
     })
     expect(store.leftProviderSessions('codex')).toEqual(['codex-chat'])
+  })
+
+  it('links a chat to the new session it went on in and leaves the one before', () => {
+    store.addThread({ id: 'chat', projectPath: '/repo', provider: 'claude-code', title: 'One' })
+    const session = (id: string) => ({
+      id,
+      workspacePath: '/repo',
+      title: 'One',
+      createdAt: 1,
+      updatedAt: 1,
+      revision: 'r1',
+    })
+    store.saveProviderHistory('claude-code', 'chat', session('first'))
+    // Before the fix this second link threw: UNIQUE constraint failed: provider_history.thread_id.
+    expect(store.linkProviderHistory('claude-code', 'chat', session('second'))).toEqual(['first'])
+    expect(store.providerHistories().map((row) => [row.threadId, row.session.id])).toEqual([
+      ['chat', 'second'],
+    ])
+    expect(store.leftProviderSessions('claude-code')).toEqual(['first'])
+
+    // The same session under the provider's other spelling is relinked, not left.
+    const resolve = (id: string) => (id.startsWith('claude-') ? id.slice(7) : id)
+    store.linkProviderHistory('claude-code', 'chat', session('claude-third'))
+    expect(store.linkProviderHistory('claude-code', 'chat', session('third'), resolve)).toEqual([])
+    expect(store.providerHistories().map((row) => [row.threadId, row.session.id])).toEqual([
+      ['chat', 'third'],
+    ])
+    expect(store.leftProviderSessions('claude-code').sort()).toEqual(['first', 'second'])
   })
 
   it('refuses to delete an isolated checkout before it is discarded', () => {
@@ -1985,6 +2126,70 @@ describe('events', () => {
       expect(reopened.replaySnapshotAt('t1', seq)).toBeUndefined()
       reopened.close()
     } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('leaves a saved replay of another sequence unread when asked for an older page', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-replay-at-other-'))
+    const file = path.join(dir, 'replay.db')
+    let open: Store | undefined
+    const close = () => {
+      open?.close()
+      open = undefined
+    }
+    const reopen = () => {
+      close()
+      open = new Store(file)
+      return open
+    }
+    try {
+      const seeded = reopen()
+      seeded.addProject('/repo', 'Repo')
+      seeded.addThread({ id: 't1', projectPath: '/repo', provider: 'codex', title: 'T' })
+      seeded.addThread({ id: 't2', projectPath: '/repo', provider: 'codex', title: 'T2' })
+      const seq = seeded.append('t1', message('one'))
+      const snapshot = [{ seq, event: message('x'.repeat(4096)) }]
+      seeded.saveReplaySnapshot('t1', seq, snapshot)
+      const malformedSeq = seeded.append('t2', message('two'))
+      close()
+      const raw = new DatabaseSync(file)
+      raw
+        .prepare('INSERT INTO thread_replay_snapshots (thread_id, seq, payload) VALUES (?, ?, ?)')
+        .run('t2', malformedSeq, '{not json')
+      raw.close()
+
+      const reopened = reopen()
+      const probe = new DatabaseSync(':memory:')
+      const statement = Object.getPrototypeOf(probe.prepare('SELECT 1')) as {
+        get: (...args: unknown[]) => unknown
+      }
+      probe.close()
+      const get = vi.spyOn(statement, 'get')
+      let missed: unknown
+      let readRows: unknown[]
+      try {
+        missed = reopened.replaySnapshotAt('t1', seq - 1)
+        readRows = get.mock.results.map((result) => result.value)
+      } finally {
+        get.mockRestore()
+      }
+      expect(missed).toBeUndefined()
+      // No saved payload crossed into JavaScript for a sequence it cannot serve.
+      const payloadCharacters = readRows.flatMap((row) =>
+        typeof row === 'object' && row && 'payload' in row ? [String(row.payload).length] : [],
+      )
+      expect(payloadCharacters).toEqual([])
+      expect(reopened.replaySnapshotAt('t1', seq + 1)).toBeUndefined()
+      expect(reopened.replaySnapshotAt('missing', seq)).toBeUndefined()
+      expect(reopened.replaySnapshotAt('t2', malformedSeq)).toBeUndefined()
+      // The exact sequence still reads, and the base still takes any saved sequence.
+      expect(reopened.replaySnapshotAt('t1', seq)).toEqual(snapshot)
+      const again = reopen()
+      expect(again.replaySnapshotAt('t1', seq - 1)).toBeUndefined()
+      expect(again.replaySnapshotBase('t1')).toEqual({ seq, entries: snapshot })
+    } finally {
+      close()
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   })
@@ -3091,6 +3296,36 @@ describe('diff review decisions', () => {
 })
 
 describe('usage totals', () => {
+  it('carries the last context reading from before a page when later usage has none', () => {
+    store.addProject('/repo')
+    store.addThread({ id: 'one', projectPath: '/repo', provider: 'acp', title: 'One' })
+    const reading = store.append('one', {
+      type: 'usage.updated',
+      usage: { ...usage(40_000).usage, contextWindow: 200_000 },
+    } as DomainEvent)
+    store.append('one', usage(12))
+    const page = store.append('one', usage(13))
+
+    const carry = store.historyCarryBefore('one', page + 1)
+    expect(carry.usage?.event).toMatchObject({ usage: { totalTokens: 13 } })
+    expect(carry.contextUsage?.seq).toBe(reading)
+  })
+
+  it('carries the context reading when it is the latest usage before a page', () => {
+    store.addProject('/repo')
+    store.addThread({ id: 'one', projectPath: '/repo', provider: 'acp', title: 'One' })
+    store.append('one', usage(12))
+    const reading = store.append('one', {
+      type: 'usage.updated',
+      usage: { ...usage(40_000).usage, contextWindow: 200_000 },
+    } as DomainEvent)
+
+    const carry = store.historyCarryBefore('one', reading + 1)
+    expect(carry.usage?.seq).toBe(reading)
+    // The page's own usage may have no window; the reading must still reach it.
+    expect(carry.contextUsage?.seq).toBe(reading)
+  })
+
   it('turns cumulative Codex updates into session and daily increments', () => {
     vi.useFakeTimers()
     try {
@@ -3110,6 +3345,19 @@ describe('usage totals', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('keeps a running cost across a running total that reports none', () => {
+    store.addProject('/repo')
+    store.addThread({ id: 'one', projectPath: '/repo', provider: 'acp', title: 'One' })
+    store.append('one', usage(0, 0.1, true))
+    // ACP's context-only update: a running total without a cost.
+    store.append('one', usage(0, undefined, true))
+    store.append('one', usage(0, 0.15, true))
+
+    const summary = store.usageSummary('one', 0)
+    expect(summary.session.costUsd).toBeCloseTo(0.15, 8)
+    expect(summary.today.costUsd).toBeCloseTo(0.15, 8)
   })
 
   it('counts no context reading and seeds the day from the last cumulative update', () => {

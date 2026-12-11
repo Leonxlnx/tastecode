@@ -5,7 +5,7 @@ import type {
   ParsedJsonRpcRequestOptions,
   ServerRequestHandler,
 } from '@harness/proc'
-import { spawnCli } from '@harness/proc'
+import { JsonRpcError, spawnCli } from '@harness/proc'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -171,11 +171,11 @@ function activeRpc(): FakeAcpRpc {
   return rpc
 }
 
-async function startedAdapter(approval: 'ask' | 'auto' | 'full') {
+async function startedAdapter(approval: 'ask' | 'auto' | 'full', workspacePath = 'C:\\repo') {
   const current = adapter()
   const events: DomainEvent[] = []
   current.on('event', (event) => events.push(event))
-  await current.startThread('C:\\repo', { approval })
+  await current.startThread(workspacePath, { approval })
   const threadId = 'acp-grok-sess-1'
   const turnId = await current.sendTurn(threadId, 'go')
   return { adapter: current, events, turnId }
@@ -191,6 +191,33 @@ describe('ACP approval lifecycle', () => {
     expect(events).toContainEqual({ type: 'approval.resolved', id: 'tc-1' })
     expect(events).toContainEqual({ type: 'turn.completed', turnId, status: 'failed' })
     await expect(adapter.sendTurn('acp-grok-sess-1', 'retry')).resolves.toBeTypeOf('string')
+    await adapter.dispose()
+  })
+
+  it('says the agent is not signed in when only the prompt is refused for a login', async () => {
+    // kimi-code 0.29.1 accepts session/new on one sign-in check and refuses
+    // the prompt with auth_required when its model provider has no login.
+    const { adapter, events, turnId } = await startedAdapter('ask')
+    activeRpc().rejectPrompt(new JsonRpcError(-32000, 'Authentication required'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(events).toContainEqual({
+      type: 'thread.error',
+      threadId: 'acp-grok-sess-1',
+      message: expect.stringMatching(/^Grok is not signed in\. .*`grok`/),
+    })
+    expect(events).toContainEqual({ type: 'turn.completed', turnId, status: 'failed' })
+    await adapter.dispose()
+  })
+
+  it('keeps the words of other refused prompts, including other agent errors', async () => {
+    const { adapter, events } = await startedAdapter('ask')
+    activeRpc().rejectPrompt(new JsonRpcError(-32603, 'Internal error: OAuth server unreachable'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(events).toContainEqual({
+      type: 'thread.error',
+      threadId: 'acp-grok-sess-1',
+      message: 'Internal error: OAuth server unreachable',
+    })
     await adapter.dispose()
   })
 
@@ -402,7 +429,7 @@ describe('ACP approval lifecycle', () => {
     ])
   })
 
-  it('auto mode only waves through reads — mutations stay questions', async () => {
+  it('auto mode waves through reads — mutations naming no project file stay questions', async () => {
     const { events } = await startedAdapter('auto')
 
     const read = activeRpc().requestPermission('read')
@@ -416,6 +443,118 @@ describe('ACP approval lifecycle', () => {
     }
     const asked = events.filter((event) => event.type === 'approval.requested')
     expect(asked).toHaveLength(5)
+  })
+
+  describe('an edit under auto mode', () => {
+    const project = () => mkdtempSync(join(tmpdir(), 'acp-auto-edit-'))
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+    it('allows an edit of a project file without asking', async () => {
+      const workspace = project()
+      try {
+        const { adapter, events } = await startedAdapter('auto', workspace)
+        const answer = activeRpc().requestPermission('edit', {
+          title: 'notes.txt',
+          rawInput: { file_path: join(workspace, 'notes.txt'), content: 'one more line\n' },
+          locations: [{ path: join(workspace, 'notes.txt') }],
+          content: [
+            { type: 'diff', path: join(workspace, 'notes.txt'), oldText: 'a\n', newText: 'b\n' },
+          ],
+        })
+        await expect(answer).resolves.toEqual({
+          outcome: { outcome: 'selected', optionId: 'allow' },
+        })
+        expect(events.some((event) => event.type === 'approval.requested')).toBe(false)
+        await adapter.dispose()
+      } finally {
+        rmSync(workspace, { recursive: true, force: true })
+      }
+    })
+
+    it('allows a new file named relative to the project', async () => {
+      const workspace = project()
+      try {
+        const { adapter } = await startedAdapter('auto', workspace)
+        await expect(
+          activeRpc().requestPermission('edit', { rawInput: { path: 'src/new.ts' } }),
+        ).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } })
+        await adapter.dispose()
+      } finally {
+        rmSync(workspace, { recursive: true, force: true })
+      }
+    })
+
+    it.each([
+      [
+        'outside the project',
+        (workspace: string) => ({ rawInput: { file_path: join(workspace, '..', 'other.txt') } }),
+      ],
+      [
+        'partly outside the project',
+        (workspace: string) => ({
+          locations: [{ path: join(workspace, 'notes.txt') }],
+          content: [
+            { type: 'diff', path: join(tmpdir(), 'elsewhere.txt'), oldText: null, newText: 'x' },
+          ],
+        }),
+      ],
+      ['without naming a file', () => ({ title: 'Edit' })],
+      // A written core.fsmonitor or hook would run a command with no question.
+      [
+        'of .git/config',
+        (workspace: string) => ({ rawInput: { file_path: join(workspace, '.git', 'config') } }),
+      ],
+      [
+        'of .git/hooks/pre-commit',
+        (workspace: string) => ({
+          locations: [{ path: join(workspace, '.git', 'hooks', 'pre-commit') }],
+        }),
+      ],
+    ])('still asks about an edit %s', async (_case, fields) => {
+      const workspace = project()
+      try {
+        const { adapter, events } = await startedAdapter('auto', workspace)
+        void activeRpc().requestPermission('edit', fields(workspace))
+        await settled()
+        expect(events.filter((event) => event.type === 'approval.requested')).toHaveLength(1)
+        await adapter.dispose()
+      } finally {
+        rmSync(workspace, { recursive: true, force: true })
+      }
+    })
+
+    it('still asks about a project edit when the chat asks first', async () => {
+      const workspace = project()
+      try {
+        const { adapter, events } = await startedAdapter('ask', workspace)
+        void activeRpc().requestPermission('edit', {
+          rawInput: { file_path: join(workspace, 'notes.txt') },
+        })
+        await settled()
+        expect(events.filter((event) => event.type === 'approval.requested')).toHaveLength(1)
+        await adapter.dispose()
+      } finally {
+        rmSync(workspace, { recursive: true, force: true })
+      }
+    })
+
+    it.each(['delete', 'move'] as const)(
+      'still asks about a %s inside the project',
+      async (kind) => {
+        const workspace = project()
+        try {
+          const { adapter, events } = await startedAdapter('auto', workspace)
+          void activeRpc().requestPermission(kind, {
+            locations: [{ path: join(workspace, 'notes.txt') }],
+          })
+          await settled()
+          expect(events.filter((event) => event.type === 'approval.requested')).toHaveLength(1)
+          await adapter.dispose()
+        } finally {
+          rmSync(workspace, { recursive: true, force: true })
+        }
+      },
+    )
   })
 })
 

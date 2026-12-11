@@ -15,6 +15,7 @@ import {
   type PhoneDevice,
   type PhonePairing,
   type PhonePairingPayload,
+  PRODUCT_NAME,
 } from '@harness/contracts'
 import {
   generateNoiseKeyPair,
@@ -99,6 +100,8 @@ export const PHONE_METHODS: ReadonlySet<MethodName> = new Set<MethodName>([
 
 /** Pushes a phone never receives: its own pairing state and desktop-only previews/simulators. */
 const PHONE_HIDDEN_PUSH = /^\{"channel":"(?:phone|preview|simulator)\./
+/** The same rule by channel name, asked by the push bus before it numbers a push. */
+const PHONE_HIDDEN_CHANNEL = /^(?:phone|preview|simulator)\./
 
 const StoredDeviceSchema = z.object({
   id: z.string().min(1),
@@ -166,6 +169,10 @@ export class PhoneLinkSocket implements PushSocket {
 
   get bufferedAmount(): number {
     return this.#socket.bufferedAmount
+  }
+
+  accepts(channel: string): boolean {
+    return !PHONE_HIDDEN_CHANNEL.test(channel)
   }
 
   send(frame: string, callback?: (error?: Error) => void): void {
@@ -508,7 +515,15 @@ export class PhoneAccess {
       return false
     }
     const remote = request.socket.remoteAddress ?? ''
-    const path = new URL(request.url ?? '/', 'ws://phone.local').pathname
+    // The request target is whatever the client sent, and some targets ("//")
+    // do not parse. This runs before the handshake, in an event listener: a
+    // throw here would be an uncaught exception that takes the server down.
+    let path: string | undefined
+    try {
+      path = new URL(request.url ?? '/', 'ws://phone.local').pathname
+    } catch {
+      path = undefined
+    }
     // A browser always sends Origin; the phone app never does. No page may
     // reach this listener, whatever it guesses about the protocol.
     if (path !== PHONE_LINK_PATH || request.headers.origin !== undefined) return refuse(403)
@@ -691,7 +706,7 @@ export function computerName(hostname = os.hostname()): string {
     .replace(/\.local$/i, '')
     .replace(/[-_]+/g, ' ')
     .trim()
-  return name.slice(0, 120) || 'TasteCode computer'
+  return name.slice(0, 120) || `${PRODUCT_NAME} computer`
 }
 
 function ipv4Number(address: string): number {

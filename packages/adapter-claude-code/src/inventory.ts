@@ -1,5 +1,11 @@
 import type { McpServerStatus, SlashCommand } from '@anthropic-ai/claude-agent-sdk'
-import type { McpServer, McpStartupStatus, ProviderCommand } from '@harness/contracts'
+import type {
+  McpServer,
+  McpServerOrigin,
+  McpStartupStatus,
+  ProviderCommand,
+} from '@harness/contracts'
+import { PRODUCT_NAME } from '@harness/contracts'
 
 /**
  * Built-ins that change state TasteCode owns (the chat, model, effort, settings
@@ -132,13 +138,34 @@ function sourceLabel(scope: string | undefined, plugin: string | undefined): str
       return 'Local project settings'
     case 'dynamic':
       // TasteCode passes its project servers to the SDK; plugins add the rest.
-      return plugin ? `Plugin ${plugin}` : 'Added by TasteCode'
+      return plugin ? `Plugin ${plugin}` : `Added by ${PRODUCT_NAME}`
     case 'claudeai':
       return 'claude.ai connector'
     case 'managed':
     case 'enterprise':
       return 'Managed'
     default:
+      return undefined
+  }
+}
+
+/** Where Claude loads a server from, in the protocol's words. */
+function originOf(scope: string | undefined, plugin: boolean): McpServerOrigin | undefined {
+  if (plugin) return 'plugin'
+  switch (scope) {
+    case 'user':
+    case 'project':
+    case 'local':
+      return scope
+    case 'plugin':
+      return 'plugin'
+    case 'claudeai':
+      return 'connector'
+    case 'managed':
+    case 'enterprise':
+      return 'managed'
+    default:
+      // `dynamic` without a plugin is TasteCode's own, passed to the SDK.
       return undefined
   }
 }
@@ -205,12 +232,14 @@ export function mapClaudeMcpServer(
       : undefined
   const description = sourceLabel(status.scope, plugin?.[1])
   const version = status.serverInfo?.version
+  const origin = originOf(status.scope, plugin !== null)
   return {
     id: status.name,
     ...(displayName ? { displayName } : {}),
     ...(description ? { description } : {}),
     ...(version ? { version } : {}),
     scope: 'global',
+    ...(origin ? { origin } : {}),
     enabled: status.status !== 'disabled',
     auth:
       status.status === 'needs-auth'

@@ -1,0 +1,743 @@
+import type { ChatEvent, ChatItem } from '@yolren/contracts'
+import { describe, expect, it } from 'vitest'
+import type { DomainEvent, Item } from '../core/dev'
+import { ChatMirror, type Entry } from './mirror'
+import { ALWAYS } from './words'
+
+const SETUP = { agent: 'codex', model: '', effort: '', mode: 'ask' as const }
+const mirror = (now = () => 5000) => new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now })
+
+const started = (id = 't1', createdAt = 1000): DomainEvent => ({
+  type: 'turn.started',
+  turn: { id, threadId: 'th', status: 'running', createdAt },
+})
+const completed = (
+  turnId = 't1',
+  status: 'completed' | 'interrupted' | 'failed' = 'completed',
+  completedAt: number | undefined = 4000,
+): DomainEvent => ({
+  type: 'turn.completed',
+  turnId,
+  status,
+  ...(completedAt === undefined ? {} : { completedAt }),
+})
+const item = (over: Partial<Item> & Pick<Item, 'id' | 'type'>): Item => ({
+  turnId: 't1',
+  status: 'completed',
+  createdAt: 1000,
+  ...over,
+})
+const begin = (over: Partial<Item> & Pick<Item, 'id' | 'type'>): DomainEvent => ({
+  type: 'item.started',
+  item: item({ status: 'started', ...over }),
+})
+const end = (over: Partial<Item> & Pick<Item, 'id' | 'type'>): DomainEvent => ({
+  type: 'item.completed',
+  item: item(over),
+})
+const delta = (itemId: string, textDelta: string, turnId = 't1'): DomainEvent => ({
+  type: 'item.delta',
+  turnId,
+  itemId,
+  textDelta,
+})
+const log = (events: DomainEvent[], from = 1): Entry[] =>
+  events.map((event, index) => ({ seq: from + index, event }))
+
+/** What the window ends up with after applying events to what it had. */
+function applied(items: ChatItem[], events: ChatEvent[]): ChatItem[] {
+  const next = [...items]
+  for (const event of events) {
+    if ('item' in event) {
+      const at = next.findIndex((one) => one.id === event.item.id)
+      if (at < 0) next.push(event.item)
+      else next[at] = event.item
+    } else if ('add' in event) {
+      const at = next.findIndex((one) => one.id === event.add)
+      const one = next[at]
+      if (one?.kind === 'text') next[at] = { ...one, text: one.text + event.text }
+    }
+  }
+  return next
+}
+
+const run = (events: DomainEvent[]) => {
+  const chat = mirror()
+  for (const [index, event] of events.entries()) chat.apply(event, index + 1)
+  return chat
+}
+
+describe('a turn', () => {
+  const events: DomainEvent[] = [
+    started(),
+    end({ id: 'u1', type: 'message', role: 'user', text: 'hello' }),
+    begin({ id: 'r1', type: 'reasoning' }),
+    end({ id: 'r1', type: 'reasoning', durationMs: 1200 }),
+    begin({ id: 'm1', type: 'message', role: 'assistant' }),
+    delta('m1', 'Hi '),
+    delta('m1', 'there'),
+    end({ id: 'm1', type: 'message', role: 'assistant', text: 'Hi there' }),
+    completed(),
+  ]
+
+  it('becomes your message, thinking, the answer and a turn row', () => {
+    expect(run(events).history().items).toEqual([
+      { id: 'u1', kind: 'user', at: 1000, parts: [{ text: 'hello' }] },
+      { id: 'r1', kind: 'thinking', ms: 1200 },
+      { id: 'm1', kind: 'text', text: 'Hi there' },
+      { id: 'turn:t1', kind: 'turn', state: 'done', ms: 3000, files: [] },
+    ])
+  })
+
+  it('reads the same from its log as it did live', () => {
+    const replayed = mirror()
+    replayed.replay(log(events))
+    expect(replayed.history().items).toEqual(run(events).history().items)
+    expect(replayed.cursor).toBe(events.length)
+  })
+
+  it('tells the window what, applied in order, gives the same chat', () => {
+    const chat = mirror()
+    let shown: ChatItem[] = []
+    for (const [index, event] of events.entries()) {
+      chat.apply(event, index + 1)
+      const { events: out, reset } = chat.drain()
+      expect(reset).toBe(false)
+      shown = applied(shown, out)
+    }
+    expect(shown).toEqual(chat.history().items)
+  })
+
+  it('counts the turn and its time', () => {
+    const { info } = run(events).history()
+    expect(info.turns).toBe(1)
+    expect(info.worked).toBe(3000)
+    expect(info.since).toBe(0)
+  })
+})
+
+describe('streamed text', () => {
+  it('goes as one piece per breath, however many came', () => {
+    const chat = run([started(), begin({ id: 'm1', type: 'message', role: 'assistant' })])
+    chat.drain()
+    const before = chat.items
+    for (let index = 0; index < 10_000; index += 1) chat.delta('m1', 't1', 'x', 100 + index)
+    const { events } = chat.drain()
+    expect(events).toHaveLength(1)
+    expect(events[0]).toEqual({ add: 'm1', text: 'x'.repeat(10_000) })
+    // Nothing was copied to take them in.
+    expect(chat.items).toBe(before)
+  })
+
+  it('never hands the window an item it later changes', () => {
+    const chat = run([started(), begin({ id: 'm1', type: 'message', role: 'assistant' })])
+    const first = chat.drain().events[1]
+    chat.delta('m1', 't1', 'more', 9)
+    expect(first).toEqual({ item: { id: 'm1', kind: 'text', text: '', live: true } })
+  })
+
+  it('starts an answer for text whose item was not announced', () => {
+    const chat = run([started(), delta('early', 'Hel'), delta('early', 'lo')])
+    expect(chat.history().items).toEqual([{ id: 'early', kind: 'text', text: 'Hello', live: true }])
+  })
+
+  it('ignores a late piece of another turn', () => {
+    const chat = run([started('t2'), delta('old', 'late', 't1')])
+    expect(chat.history().items).toEqual([])
+  })
+
+  it('keeps what streamed when the end carries no text', () => {
+    const chat = run([
+      started(),
+      begin({ id: 'm1', type: 'message', role: 'assistant' }),
+      delta('m1', 'kept'),
+      end({ id: 'm1', type: 'message', role: 'assistant' }),
+    ])
+    expect(chat.history().items).toEqual([{ id: 'm1', kind: 'text', text: 'kept' }])
+  })
+
+  it('has no text for thinking', () => {
+    const chat = run([started(), begin({ id: 'r1', type: 'reasoning' })])
+    chat.drain()
+    chat.delta('r1', 't1', 'a thought', 9)
+    expect(chat.drain().events).toEqual([])
+  })
+
+  it("streams a command's output onto its row", () => {
+    const chat = run([started(), begin({ id: 'c1', type: 'command', command: 'pnpm test' })])
+    chat.drain()
+    chat.delta('c1', 't1', 'line 1\n', 9)
+    chat.delta('c1', 't1', 'line 2\n', 10)
+    const { events } = chat.drain()
+    expect(events).toEqual([
+      {
+        item: {
+          id: 'c1',
+          kind: 'tool',
+          tool: 'run',
+          name: 'shell',
+          title: 'Run',
+          detail: 'pnpm test',
+          state: 'running',
+          output: 'line 1\nline 2',
+        },
+      },
+    ])
+  })
+})
+
+describe('events seen twice', () => {
+  it('drops what is at or before its place in the log', () => {
+    const chat = mirror()
+    chat.replay(log([started(), end({ id: 'm1', type: 'message', role: 'assistant', text: 'a' })]))
+    chat.apply(end({ id: 'm1', type: 'message', role: 'assistant', text: 'changed' }), 2)
+    expect(chat.history().items).toEqual([{ id: 'm1', kind: 'text', text: 'a' }])
+  })
+
+  it('ignores a start that arrives after the end', () => {
+    const chat = run([
+      started(),
+      end({ id: 'm1', type: 'message', role: 'assistant', text: 'done' }),
+      begin({ id: 'm1', type: 'message', role: 'assistant' }),
+    ])
+    expect(chat.history().items).toEqual([{ id: 'm1', kind: 'text', text: 'done' }])
+  })
+
+  it('keeps every turn of a log the server ordered by time, not by place', () => {
+    // A chat whose provider's own turns were found later (places 50 on) and put among the
+    // earlier ones by when they ran; the import's thread.started leads (bug 4 of the QA run).
+    const user = (id: string, turnId: string, text: string) =>
+      end({ id, turnId, type: 'message', role: 'user', text })
+    const said = (id: string, turnId: string, text: string) =>
+      end({ id, turnId, type: 'message', role: 'assistant', text })
+    const entries: Entry[] = [
+      {
+        seq: 50,
+        event: { type: 'thread.started', thread: { id: 'th' } } as unknown as DomainEvent,
+      },
+      { seq: 1, event: started('t1', 1000) },
+      { seq: 2, event: user('local:u1', 't1', 'A one-page website') },
+      { seq: 3, event: said('a1', 't1', 'first') },
+      { seq: 4, event: completed('t1') },
+      { seq: 51, event: started('import:t2', 2000) },
+      { seq: 52, event: said('import:a2', 'import:t2', 'second') },
+      { seq: 53, event: completed('import:t2') },
+      { seq: 10, event: started('t3', 3000) },
+      { seq: 11, event: said('a3', 't3', 'third') },
+      { seq: 12, event: completed('t3') },
+      { seq: 60, event: completed('t3') },
+    ]
+    const chat = mirror()
+    chat.replay(entries)
+    const texts = chat
+      .history()
+      .items.flatMap((one) =>
+        one.kind === 'text' ? [one.text] : one.kind === 'user' ? ['you'] : [],
+      )
+    expect(texts).toEqual(['you', 'first', 'second', 'third'])
+    expect(chat.cursor).toBe(60)
+    // Live events after the log still count once.
+    chat.apply(started('t4', 4000), 61)
+    chat.apply(said('a4', 't4', 'fourth'), 62)
+    chat.apply(said('a3', 't3', 'changed'), 12)
+    const after = chat.history().items.flatMap((one) => (one.kind === 'text' ? [one.text] : []))
+    expect(after).toEqual(['first', 'second', 'third', 'fourth'])
+  })
+
+  it('replays only what is after the place read before', () => {
+    const chat = mirror()
+    chat.replay(log([started(), end({ id: 'm1', type: 'message', role: 'assistant', text: 'a' })]))
+    chat.replay([
+      { seq: 2, event: end({ id: 'm1', type: 'message', role: 'assistant', text: 'old' }) },
+      { seq: 3, event: end({ id: 'm2', type: 'message', role: 'assistant', text: 'b' }) },
+    ])
+    expect(chat.history().items).toEqual([
+      { id: 'm1', kind: 'text', text: 'a' },
+      { id: 'm2', kind: 'text', text: 'b' },
+    ])
+  })
+
+  it('notes an event with no place in the log', () => {
+    const chat = mirror()
+    chat.apply(started())
+    expect(chat.lost).toBe(true)
+  })
+})
+
+describe('tools', () => {
+  it('shows a command with its output, failed on a non-zero exit', () => {
+    const chat = run([
+      started(),
+      end({ id: 'c1', type: 'command', command: 'pnpm test', text: 'FAIL', exitCode: 1 }),
+    ])
+    expect(chat.history().items[0]).toMatchObject({ tool: 'run', state: 'failed', output: 'FAIL' })
+  })
+
+  it('shows a file change with its counts and hunks, by its path in the folder', () => {
+    const diff = [
+      'diff --git a/src/a.ts b/src/a.ts',
+      '--- a/src/a.ts',
+      '+++ b/src/a.ts',
+      '@@ -1,2 +1,2 @@',
+      ' keep',
+      '-old',
+      '+new',
+    ].join('\n')
+    const chat = run([
+      started(),
+      end({ id: 'f1', type: 'file_change', path: 'E:\\work\\app\\src\\a.ts', text: diff }),
+      completed(),
+    ])
+    const [row, turn] = chat.history().items
+    expect(row).toEqual({
+      id: 'f1',
+      kind: 'tool',
+      tool: 'edit',
+      name: 'edit',
+      title: 'Edit',
+      detail: 'src/a.ts',
+      state: 'done',
+      file: { path: 'src/a.ts', added: 1, removed: 1 },
+      hunks: [{ oldStart: 1, newStart: 1, lines: [' keep', '-old', '+new'] }],
+    })
+    expect(turn).toMatchObject({
+      kind: 'turn',
+      files: [{ path: 'src/a.ts', added: 1, removed: 1 }],
+    })
+    expect(chat.info.files).toEqual([{ path: 'src/a.ts', added: 1, removed: 1 }])
+  })
+
+  it('calls a new file a write', () => {
+    const diff = ['--- /dev/null', '+++ b/new.txt', '@@ -0,0 +1,1 @@', '+hi'].join('\n')
+    const chat = run([
+      started(),
+      end({ id: 'f1', type: 'file_change', path: 'new.txt', text: diff }),
+    ])
+    expect(chat.history().items[0]).toMatchObject({
+      title: 'Write',
+      file: { path: 'new.txt', added: 1, removed: 0, created: true },
+    })
+  })
+
+  it('reads a tool call by its name and arguments', () => {
+    const chat = run([
+      started(),
+      end({
+        id: 'x1',
+        type: 'tool_call',
+        text: 'Grep\n{"pattern":"TODO"}\nsrc/a.ts:3: TODO',
+      }),
+    ])
+    expect(chat.history().items[0]).toEqual({
+      id: 'x1',
+      kind: 'tool',
+      tool: 'search',
+      name: 'Grep',
+      title: 'Search',
+      detail: 'TODO',
+      state: 'done',
+      output: 'src/a.ts:3: TODO',
+    })
+  })
+
+  it('still shows what it has no row for', () => {
+    const chat = run([started(), end({ id: 'z1', type: 'unknown', text: 'raw frame' })])
+    expect(chat.history().items[0]).toMatchObject({
+      kind: 'tool',
+      tool: 'other',
+      output: 'raw frame',
+    })
+  })
+
+  it('closes what a turn left running', () => {
+    const chat = run([
+      started(),
+      begin({ id: 'c1', type: 'command', command: 'sleep 99' }),
+      begin({ id: 'm1', type: 'message', role: 'assistant' }),
+      completed('t1', 'interrupted'),
+    ])
+    const [command, text, turn] = chat.history().items
+    expect(command).toMatchObject({ state: 'failed' })
+    expect(text).toEqual({ id: 'm1', kind: 'text', text: '' })
+    expect(turn).toMatchObject({ state: 'stopped' })
+  })
+})
+
+describe('asks', () => {
+  const request = { id: 'a1', kind: 'command' as const, command: 'rm -rf dist', createdAt: 1 }
+
+  it('puts an ask on the row of the running step it is about', () => {
+    const chat = run([
+      started(),
+      begin({ id: 'c1', type: 'command', command: 'rm -rf dist' }),
+      { type: 'approval.requested', request },
+    ])
+    expect(chat.history().items).toEqual([
+      expect.objectContaining({ id: 'c1', state: 'asking', always: ALWAYS }),
+    ])
+    expect(chat.approvalOf('c1')).toBe('a1')
+    chat.settleApproval('c1', true)
+    expect(chat.history().items[0]).toMatchObject({ id: 'c1', state: 'running' })
+    expect(chat.history().items[0]).not.toHaveProperty('always')
+  })
+
+  it('gives an ask a row of its own, which the step then takes over', () => {
+    const chat = run([started(), { type: 'approval.requested', request }])
+    expect(chat.history().items).toEqual([
+      {
+        id: 'ask:a1',
+        kind: 'tool',
+        tool: 'run',
+        name: 'command',
+        title: 'Run',
+        detail: 'rm -rf dist',
+        state: 'asking',
+        always: ALWAYS,
+      },
+    ])
+    chat.settleApproval('ask:a1', true)
+    chat.apply({ type: 'approval.resolved', id: 'a1' }, 10)
+    chat.apply(begin({ id: 'c1', type: 'command', command: 'rm -rf dist' }), 11)
+    chat.apply(end({ id: 'c1', type: 'command', command: 'rm -rf dist', text: 'ok' }), 12)
+    expect(chat.history().items).toEqual([
+      expect.objectContaining({ id: 'ask:a1', state: 'done', output: 'ok', name: 'shell' }),
+    ])
+  })
+
+  it('marks a refused ask denied', () => {
+    const chat = run([started(), { type: 'approval.requested', request }])
+    chat.settleApproval('ask:a1', false)
+    chat.apply({ type: 'approval.resolved', id: 'a1' }, 10)
+    expect(chat.history().items[0]).toMatchObject({ state: 'denied' })
+  })
+
+  it('puts an ask back when the answer did not go', () => {
+    const chat = run([started(), { type: 'approval.requested', request }])
+    chat.settleApproval('ask:a1', true)
+    chat.settleApproval('ask:a1', null)
+    expect(chat.history().items[0]).toMatchObject({ state: 'asking', always: ALWAYS })
+    expect(chat.approvalOf('ask:a1')).toBe('a1')
+  })
+
+  it('denies an ask nobody answered when its turn ends', () => {
+    const chat = run([started(), { type: 'approval.requested', request }, completed()])
+    expect(chat.history().items[0]).toMatchObject({ id: 'ask:a1', state: 'denied' })
+  })
+
+  it('shows no row for an ask a log says was answered long ago', () => {
+    const chat = mirror()
+    chat.replay(
+      log([
+        started(),
+        { type: 'approval.requested', request },
+        { type: 'approval.resolved', id: 'a1' },
+        end({ id: 'c1', type: 'command', command: 'rm -rf dist' }),
+        completed(),
+      ]),
+    )
+    expect(chat.history().items.map((one) => one.id)).toEqual(['c1', 'turn:t1'])
+  })
+
+  it('shows an ask still open when a log ends', () => {
+    const chat = mirror()
+    chat.replay(log([started(), { type: 'approval.requested', request }]))
+    expect(chat.history().items).toEqual([
+      expect.objectContaining({ id: 'ask:a1', state: 'asking' }),
+    ])
+    expect(chat.approvalOf('ask:a1')).toBe('a1')
+  })
+})
+
+describe('questions', () => {
+  const request = {
+    id: 'q1',
+    turnId: 't1',
+    autoResolutionMs: null,
+    createdAt: 1,
+    questions: [
+      {
+        id: 'which',
+        header: 'Approach',
+        question: 'Which way?',
+        allowOther: false,
+        secret: false,
+        options: [
+          { label: 'A', description: 'the first' },
+          { label: 'B', description: 'the second' },
+        ],
+      },
+    ],
+  }
+
+  it('shows a question and what was picked', () => {
+    const chat = run([started(), { type: 'user_input.requested', request }])
+    expect(chat.history().items).toEqual([
+      {
+        id: 'q:q1',
+        kind: 'question',
+        state: 'open',
+        questions: [
+          {
+            question: 'Which way?',
+            header: 'Approach',
+            multi: false,
+            options: [
+              { label: 'A', detail: 'the first' },
+              { label: 'B', detail: 'the second' },
+            ],
+          },
+        ],
+      },
+    ])
+    expect(chat.questionOf('q:q1')?.id).toBe('q1')
+    chat.settleQuestion('q:q1', { 'Which way?': 'B' })
+    chat.apply({ type: 'user_input.resolved', id: 'q1' }, 9)
+    expect(chat.history().items[0]).toMatchObject({
+      state: 'answered',
+      answers: { 'Which way?': 'B' },
+    })
+  })
+
+  it('says which questions take words of your own, and which are typed hidden', () => {
+    const typed = {
+      ...request,
+      questions: [
+        { ...request.questions[0]!, allowOther: true },
+        { ...request.questions[0]!, id: 'key', question: 'Your key?', options: null, secret: true },
+      ],
+    }
+    const chat = run([started(), { type: 'user_input.requested', request: typed }])
+    const items = chat.history().items
+    // The card takes the words itself: no notice that it can't.
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      kind: 'question',
+      questions: [
+        { question: 'Which way?', other: true, options: [{ label: 'A' }, { label: 'B' }] },
+        { question: 'Your key?', other: true, secret: true, options: [] },
+      ],
+    })
+    expect(chat.history().items[0]).not.toHaveProperty('questions.0.secret')
+  })
+
+  it('outlives its turn', () => {
+    const chat = run([started(), { type: 'user_input.requested', request }, completed()])
+    expect(chat.history().items[0]).toMatchObject({ kind: 'question', state: 'open' })
+    expect(chat.questionOf('q:q1')).toBeDefined()
+  })
+})
+
+describe('a failure', () => {
+  it('says so and ends the turn on it', () => {
+    const chat = run([
+      started(),
+      begin({ id: 'c1', type: 'command', command: 'x' }),
+      { type: 'thread.error', threadId: 'th', message: 'The agent stopped answering' },
+      completed('t1', 'failed'),
+    ])
+    expect(chat.history().items).toEqual([
+      expect.objectContaining({ id: 'c1', state: 'failed' }),
+      { id: 'error:1', kind: 'notice', text: 'The agent stopped answering', tone: 'warn' },
+      expect.objectContaining({
+        id: 'turn:t1',
+        state: 'failed',
+        error: 'The agent stopped answering',
+      }),
+    ])
+    expect(chat.info.turns).toBe(1)
+  })
+})
+
+describe('a turn the app closed on', () => {
+  const restart = {
+    type: 'thread.error' as const,
+    threadId: 'th',
+    message: 'Turn interrupted: TasteCode restarted. Send a new message to continue.',
+  }
+
+  it('is marked cut off, in place of the restart notice', () => {
+    const chat = run([
+      started(),
+      begin({ id: 'c1', type: 'command', command: 'x' }),
+      end({ id: 'c1', type: 'command', command: 'x', status: 'failed' }),
+      completed('t1', 'interrupted', 9000),
+      restart,
+    ])
+    expect(chat.history().items).toEqual([
+      expect.objectContaining({ id: 'c1' }),
+      expect.objectContaining({ id: 'turn:t1', state: 'stopped', ms: 8000, cut: true }),
+    ])
+  })
+
+  it('is only the turn that ended just before the notice', () => {
+    const chat = run([started(), completed('t1', 'interrupted'), started('t2', 5000), restart])
+    expect(chat.history().items).toEqual([
+      expect.not.objectContaining({ cut: true }),
+      { id: 'error:1', kind: 'notice', text: restart.message, tone: 'warn' },
+      expect.objectContaining({ id: 'turn:t2', state: 'failed' }),
+    ])
+  })
+})
+
+describe('what is known beside the items', () => {
+  it('keeps the plan as tasks, and empties it with a new turn', () => {
+    const chat = run([
+      started(),
+      {
+        type: 'plan.updated',
+        turnId: 't1',
+        steps: [
+          { text: 'read', status: 'done' },
+          { text: 'write', status: 'running' },
+        ],
+      },
+    ])
+    expect(chat.info.tasks).toEqual([
+      { text: 'read', state: 'done' },
+      { text: 'write', state: 'running' },
+    ])
+    chat.apply(completed(), 8)
+    chat.apply(started('t2'), 9)
+    expect(chat.info.tasks).toEqual([])
+  })
+
+  it('reads a report with a window as the context, and running totals as spend', () => {
+    const usage = {
+      inputTokens: 0,
+      cachedInputTokens: 0,
+      outputTokens: 0,
+      reasoningTokens: 0,
+      totalTokens: 50_000,
+      contextWindow: 200_000,
+    }
+    const chat = run([
+      started(),
+      { type: 'usage.updated', usage },
+      {
+        type: 'usage.updated',
+        usage: {
+          inputTokens: 900,
+          cachedInputTokens: 100,
+          outputTokens: 300,
+          reasoningTokens: 0,
+          totalTokens: 1200,
+          cumulative: true,
+          model: 'gpt-x',
+        },
+      },
+      completed(),
+    ])
+    expect(chat.info.context).toEqual({ used: 50_000, max: 200_000 })
+    expect(chat.info.tokens).toEqual({ in: 900, out: 300, cached: 100 })
+    expect(chat.info.model).toBe('gpt-x')
+    expect(chat.history().items.at(-1)).toMatchObject({ kind: 'turn', tokens: 300 })
+  })
+})
+
+describe('your own messages', () => {
+  it('keeps a sent message in place when the server says it, its picture by its saved path', () => {
+    const chat = mirror()
+    chat.addUser(
+      'local:1',
+      [{ text: 'do it' }, { image: 'shot.png', thumb: 'data:image/png;x' }],
+      10,
+      false,
+    )
+    chat.apply(started(), 1)
+    chat.apply(
+      end({
+        id: 'local:1',
+        type: 'message',
+        role: 'user',
+        text: 'do it',
+        attachments: ['C:/t/shot.png'],
+      }),
+      2,
+    )
+    expect(chat.history().items).toEqual([
+      {
+        id: 'local:1',
+        kind: 'user',
+        at: 1000,
+        parts: [
+          { text: 'do it' },
+          { image: 'shot.png', thumb: 'data:image/png;x', path: 'C:/t/shot.png' },
+        ],
+      },
+    ])
+    expect(chat.confirmed('local:1')).toBe(true)
+  })
+
+  it('shows a message read back after a relaunch with its picture in front of its words', () => {
+    const chat = run([
+      started(),
+      end({
+        id: 'local:1',
+        type: 'message',
+        role: 'user',
+        text: 'Which two colours?',
+        attachments: ['C:/t/shot.png'],
+      }),
+    ])
+    expect(chat.history().items[0]).toMatchObject({
+      id: 'local:1',
+      kind: 'user',
+      parts: [{ image: 'shot.png', path: 'C:/t/shot.png' }, { text: 'Which two colours?' }],
+    })
+  })
+
+  it('shows waiting messages from the queue, and says which left it', () => {
+    const chat = run([started()])
+    chat.addUser('local:1', [{ text: 'next' }], 10, true)
+    expect(
+      chat.setQueue([{ id: 'local:1', text: 'next', attachments: [], createdAt: 10 }]),
+    ).toEqual([])
+    expect(
+      chat.setQueue([
+        { id: 'local:1', text: 'next', attachments: [], createdAt: 10 },
+        { id: 'other', text: 'from elsewhere', attachments: [], createdAt: 11 },
+      ]),
+    ).toEqual([])
+    expect(chat.history().items.at(-1)).toEqual({
+      id: 'other',
+      kind: 'user',
+      at: 11,
+      parts: [{ text: 'from elsewhere' }],
+      queued: true,
+    })
+    expect(chat.setQueue([])).toEqual(['local:1', 'other'])
+  })
+
+  it('takes a row out by sending the chat whole', () => {
+    const chat = mirror()
+    chat.addUser('local:1', [{ text: 'x' }], 10, false)
+    chat.drain()
+    chat.removeItem('local:1')
+    expect(chat.drain()).toEqual({ events: [], reset: true })
+    expect(chat.history().items).toEqual([])
+  })
+})
+
+describe('earlier turns', () => {
+  it('go before what is there, with what they add up to', () => {
+    const chat = run([
+      started('t2', 9000),
+      end({ id: 'm2', type: 'message', role: 'assistant', text: 'later', turnId: 't2' }),
+      completed('t2', 'completed', 9500),
+    ])
+    const part = mirror()
+    part.replay(
+      log([
+        started('t1'),
+        end({ id: 'm1', type: 'message', role: 'assistant', text: 'earlier' }),
+        completed(),
+      ]),
+    )
+    chat.drain()
+    chat.prepend(part.history().items, part.info)
+    expect(chat.drain().reset).toBe(true)
+    expect(chat.history().items.map((one) => one.id)).toEqual(['m1', 'turn:t1', 'm2', 'turn:t2'])
+    expect(chat.info.turns).toBe(2)
+    expect(chat.info.worked).toBe(3500)
+  })
+})

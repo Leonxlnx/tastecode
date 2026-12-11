@@ -96,22 +96,69 @@ describe('Cursor managed MCP plugin', () => {
       mcpServers: Record<string, { command: string; args?: string[]; env?: Record<string, string> }>
     }
     expect(parsed.mcpServers['tastecode']?.command).toBe(process.execPath)
-    expect(parsed.mcpServers['local']).toEqual({
-      command: 'npx',
-      args: ['my-mcp'],
-      env: { MODE: 'test' },
-    })
+    expect(parsed.mcpServers['local']).toMatchObject({ command: 'npx', args: ['my-mcp'] })
 
-    expect(capturedEnv?.['API_KEY']).toBe(stdioSecret)
-    expect(Object.values(capturedEnv ?? {})).toEqual(
+    // What the server process gets: cursor-agent passes a stdio server only
+    // its configured `env` (plus PATH, TEMP and the like), resolving
+    // `${env:NAME}` from its own environment. Values that are only in
+    // cursor-agent's environment are lost.
+    const serverEnv = (id: string) =>
+      Object.fromEntries(
+        Object.entries(parsed.mcpServers[id]?.env ?? {}).map(([name, value]) => [
+          name,
+          value.replace(/\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, ref: string) => {
+            const resolved = capturedEnv?.[ref]
+            if (resolved === undefined) throw new Error(`unresolved reference ${ref}`)
+            return resolved
+          }),
+        ]),
+      )
+    const bridge = serverEnv('tastecode')
+    expect(bridge['ELECTRON_RUN_AS_NODE']).toBe('1')
+    expect(Object.values(bridge)).toEqual(
       expect.arrayContaining([
-        '1',
         'http://127.0.0.1:4123/agents/xyz',
         JSON.stringify({ Authorization: secret }),
       ]),
     )
+    expect(serverEnv('local')).toEqual({ MODE: 'test', API_KEY: stdioSecret })
 
     await adapter.dispose()
     expect(existsSync(pluginDir)).toBe(false)
+  })
+
+  it('keeps two servers that use the same variable name for different credentials apart', async () => {
+    const servers: McpServerConfig[] = ['one', 'two'].map((id) => ({
+      id,
+      enabled: true,
+      transport: {
+        type: 'stdio',
+        command: 'npx',
+        args: [id],
+        environment: { API_KEY: { source: 'credential', credentialRef: id } },
+      },
+    }))
+    let capturedArgs: string[] = []
+    let capturedEnv: Record<string, string | undefined> | undefined
+    const adapter = new CursorAdapter({
+      spawn: ((_cmd: string, args: string[], options?: { env?: Record<string, string> }) => {
+        capturedArgs = args
+        capturedEnv = options?.env
+        return new FakeChild()
+      }) as never,
+      mcpServers: servers,
+      mcpCredentials: { one: 'secret-one', two: 'secret-two' },
+    })
+    const thread = await adapter.startThread('/repo')
+    await adapter.sendTurn(thread.id, 'hello')
+    const pluginDir = capturedArgs[capturedArgs.indexOf('--plugin-dir') + 1]!
+    const parsed = JSON.parse(readFileSync(path.join(pluginDir, '.mcp.json'), 'utf8')) as {
+      mcpServers: Record<string, { env: Record<string, string> }>
+    }
+    const resolve = (id: string) =>
+      capturedEnv?.[/^\$\{env:([A-Za-z0-9_]+)\}$/.exec(parsed.mcpServers[id]!.env['API_KEY']!)![1]!]
+    expect(resolve('one')).toBe('secret-one')
+    expect(resolve('two')).toBe('secret-two')
+    await adapter.dispose()
   })
 })

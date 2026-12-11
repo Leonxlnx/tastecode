@@ -1,0 +1,331 @@
+.nd {
+  --nd-effort-track: #f4f4f4;
+  --nd-effort-line: rgb(0 0 0 / 9%);
+  --nd-effort-level: #999999;
+  --nd-effort-version: #111111;
+  --nd-effort-tick: rgb(0 0 0 / 17%);
+  --nd-effort-tick-fill: rgb(0 0 0 / 20%);
+  --nd-effort-tick-thumb: rgb(0 0 0 / 46%);
+  --nd-effort-fill-a: color-mix(in srgb, var(--nd-accent), #ffffff 9%);
+  --nd-effort-fill-b: color-mix(in srgb, var(--nd-accent), #000000 7%);
+  --nd-effort-thumb-shadow: 0 1px 2.5px rgb(0 0 0 / 26%), 0 0 0 0.5px rgb(0 0 0 / 7%);
+}
+
+:root[data-theme='dark'] .nd {
+  --nd-effort-track: #262626;
+  --nd-effort-line: transparent;
+  --nd-effort-level: #8a8a8a;
+  --nd-effort-version: #ffffff;
+  --nd-effort-tick: rgb(255 255 255 / 24%);
+  --nd-effort-tick-fill: rgb(255 255 255 / 30%);
+  --nd-effort-tick-thumb: rgb(0 0 0 / 48%);
+  --nd-effort-fill-a: color-mix(in srgb, var(--nd-accent), #ffffff 6%);
+  --nd-effort-fill-b: color-mix(in srgb, var(--nd-accent), #000000 9%);
+  --nd-effort-thumb-shadow: none;
+}
+
+.nd-effort-trigger {
+  padding: 0 7px 0 9px;
+}
+
+.nd-model > * {
+  transition:
+    opacity 260ms ease,
+    background-color var(--dur-hover) ease,
+    color var(--dur-hover) ease;
+}
+
+.nd-model:has(.nd-effort-trigger[data-covered]) > * {
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: 140ms;
+}
+
+.nd-effort {
+  position: fixed;
+  z-index: 60;
+  user-select: none;
+}
+
+.nd-effort__measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  white-space: nowrap;
+  pointer-events: none;
+  font: 450 11px / 20px var(--font-ui);
+}
+
+.nd-effort__measure > * {
+  display: inline-block;
+}
+
+.nd-effort__measure b {
+  font-weight: 600;
+}
+
+.nd-effort__slider {
+  position: relative;
+  height: 32px;
+}
+
+.nd-effort__bed {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--nd-effort-track);
+  box-shadow: inset 0 0 0 0.5px var(--nd-effort-line);
+  pointer-events: none;
+}
+
+.nd-effort__track {
+  position: absolute;
+  inset: 0;
+  border-radius: 16px;
+  cursor: pointer;
+  outline: none;
+  touch-action: none;
+}
+
+.nd-effort__track:focus-visible {
+  outline: 2px solid var(--nd-accent);
+  outline-offset: 2px;
+}
+
+.nd-effort__slider[data-dragging] .nd-effort__track,
+.nd-effort__slider[data-dragging] .nd-effort__thumb {
+  cursor: grabbing;
+}
+
+.nd-effort__tick {
+  position: absolute;
+  top: 50%;
+  width: 1.5px;
+  border-radius: 1px;
+  background: var(--nd-effort-tick);
+  translate: -50% -50%;
+  pointer-events: none;
+}
+
+.nd-effort__tick[data-on] {
+  background: var(--nd-accent);
+}
+
+.nd-effort__fill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 32px;
+  overflow: hidden;
+  border-radius: 16px;
+  background: linear-gradient(90deg, var(--nd-effort-fill-a), var(--nd-effort-fill-b));
+  pointer-events: none;
+}
+
+.nd-effort__fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow:
+    inset 0 1px 1.5px rgb(255 255 255 / 30%),
+    inset 0 -1px 1px rgb(0 0 0 / 14%);
+}
+
+.nd-effort__fill .nd-effort__tick {
+  background: var(--nd-effort-tick-fill);
+}
+
+.nd-effort__thumb {
+  position: absolute;
+  top: 3px;
+  left: 0;
+  height: 26px;
+  overflow: hidden;
+  border-radius: 13px;
+  background: linear-gradient(#ffffff, #f5f5f5);
+  box-shadow: var(--nd-effort-thumb-shadow);
+  cursor: grab;
+}
+
+.nd-effort__thumb-ticks {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  height: 32px;
+}
+
+.nd-effort__thumb .nd-effort__tick {
+  background: var(--nd-effort-tick-thumb);
+}
+
+.nd-effort__tab {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.nd-effort__tab-fill {
+  fill: var(--nd-effort-track);
+}
+
+.nd-effort__tab-line {
+  fill: none;
+  stroke: var(--nd-effort-line);
+  stroke-width: 0.5;
+}
+
+.nd-effort__label-clip {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  width: 100%;
+  height: 26px;
+  pointer-events: none;
+}
+
+.nd-effort__label {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 20px;
+  color: var(--nd-effort-level);
+  font: 450 11px / 20px var(--font-ui);
+  white-space: nowrap;
+  opacity: 0;
+  filter: blur(4px);
+  pointer-events: none;
+  transition:
+    opacity 130ms ease,
+    filter 130ms ease;
+}
+
+.nd-effort__slider[data-tab] .nd-effort__label {
+  opacity: 1;
+  filter: blur(0);
+  transition:
+    opacity 140ms ease 30ms,
+    filter 140ms ease 30ms;
+}
+
+.nd-effort__label b {
+  color: var(--nd-effort-version);
+  font-weight: 600;
+}
+
+.nd-effort__label .nd-roll__item {
+  justify-self: start;
+}
+
+.nd-effort__label .nd-roll__item[data-dir='1'] {
+  animation: nd-effort-level-in-up 280ms var(--nd-glide) both;
+}
+
+.nd-effort__label .nd-roll__item[data-dir='-1'] {
+  animation: nd-effort-level-in-down 280ms var(--nd-glide) both;
+}
+
+.nd-effort__label .nd-roll__item[data-out][data-dir='1'] {
+  animation: nd-effort-level-out-up 200ms var(--nd-glide) both;
+}
+
+.nd-effort__label .nd-roll__item[data-out][data-dir='-1'] {
+  animation: nd-effort-level-out-down 200ms var(--nd-glide) both;
+}
+
+@keyframes nd-effort-level-in-up {
+  from {
+    opacity: 0;
+    translate: 0 45%;
+    filter: blur(3px);
+  }
+}
+
+@keyframes nd-effort-level-in-down {
+  from {
+    opacity: 0;
+    translate: 0 -45%;
+    filter: blur(3px);
+  }
+}
+
+@keyframes nd-effort-level-out-up {
+  to {
+    opacity: 0;
+    translate: 0 -45%;
+    filter: blur(3px);
+  }
+}
+
+@keyframes nd-effort-level-out-down {
+  to {
+    opacity: 0;
+    translate: 0 45%;
+    filter: blur(3px);
+  }
+}
+
+.nd-roll {
+  display: inline-grid;
+}
+
+.nd-roll__item {
+  grid-area: 1 / 1;
+  justify-self: center;
+}
+
+.nd-roll__item[data-dir='1'] {
+  animation: nd-roll-in-up 260ms var(--nd-glide) both;
+}
+
+.nd-roll__item[data-dir='-1'] {
+  animation: nd-roll-in-down 260ms var(--nd-glide) both;
+}
+
+.nd-roll__item[data-out][data-dir='1'] {
+  animation: nd-roll-out-up 200ms var(--nd-glide) both;
+}
+
+.nd-roll__item[data-out][data-dir='-1'] {
+  animation: nd-roll-out-down 200ms var(--nd-glide) both;
+}
+
+@keyframes nd-roll-in-up {
+  from {
+    opacity: 0;
+    translate: 0 55%;
+  }
+}
+
+@keyframes nd-roll-in-down {
+  from {
+    opacity: 0;
+    translate: 0 -55%;
+  }
+}
+
+@keyframes nd-roll-out-up {
+  to {
+    opacity: 0;
+    translate: 0 -55%;
+  }
+}
+
+@keyframes nd-roll-out-down {
+  to {
+    opacity: 0;
+    translate: 0 55%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nd-roll__item,
+  .nd-effort__label .nd-roll__item {
+    animation: none;
+  }
+}

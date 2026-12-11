@@ -14,6 +14,7 @@ import {
   type ProviderId,
   type ProviderStatus,
   type ThreadSettings,
+  PRODUCT_NAME,
 } from '@harness/contracts'
 import { applyDesktopPath } from '@harness/proc/desktop-path'
 import { cliProbe, invalidateCliProbes } from './cli-probe.js'
@@ -60,11 +61,6 @@ import type { UsageHistoryService } from './usage-history.js'
 import { usageSummaryWithLimits } from './usage-summary.js'
 import { listWorkspaceBranches, readWorkspace } from './workspace.js'
 import { commitCheckout, pushCheckout } from './workspace-git.js'
-import {
-  listWorkspaceDirectory,
-  readWorkspaceTextFile,
-  searchWorkspaceFiles,
-} from './workspace-files.js'
 import { LifecycleScheduler } from './lifecycle-scheduler.js'
 import { parseFrequentMethodParams, parseRequestEnvelope } from './request-envelope.js'
 import { createHistoryResponseProjector } from './history-response.js'
@@ -84,7 +80,7 @@ import { HistoryRefreshSchedule } from './history-refresh-schedule.js'
 import { STREAM_QUIET_BACKGROUND_WAIT_MS, StreamQuiet } from './stream-quiet.js'
 
 const SERVER_VERSION = '0.0.0'
-const DEFAULT_RENDERER_ORIGIN = 'http://127.0.0.1:5183'
+const DEFAULT_RENDERER_ORIGIN = 'http://127.0.0.1:5184'
 /** When no client has asked for its projects by then, background work starts anyway. */
 const BACKGROUND_WORK_DELAY_MS = 1_500
 /**
@@ -133,6 +129,16 @@ const LIST_CHANGES: ReadonlySet<MethodName> = new Set<MethodName>([
 ])
 /** A connection the server answers: a renderer's WebSocket or a paired phone's link. */
 type ClientSocket = PushSocket
+
+export function sideViewScope(requestId: string): string | undefined {
+  return /^(side-view:[\w-]+)\/\d+$/.exec(requestId)?.[1]
+}
+
+/** The view a reconnected window re-attaches. Such a request never starts a Side chat. */
+export function sideReclaimScope(requestId: string): string | undefined {
+  const view = /^side-reclaim:([\w-]+)\/\d+$/.exec(requestId)?.[1]
+  return view ? `side-view:${view}` : undefined
+}
 export { DEFAULT_PORT } from './server-config.js'
 
 const startupStartedAt = Number(process.env['HARNESS_STARTUP_STARTED_AT'])
@@ -273,7 +279,20 @@ export function startServer(
     setupTerminals.add(terminalId)
     return terminalId
   }
-  const providerService = import('./providers.js')
+  // The launch scan answers from what the last launch read while it reads again.
+  const providerService = import('./providers.js').then((providers) => {
+    providers.keepScanIn({
+      versions: {
+        read: () => store.cliVersionSnapshot(),
+        write: (value) => store.setCliVersionSnapshot(value),
+      },
+      signIns: {
+        read: () => store.installSignInSnapshot(),
+        write: (value) => store.setInstallSignInSnapshot(value),
+      },
+    })
+    return providers
+  })
   let updatesService: Promise<import('./provider-updates.js').ProviderUpdateService> | undefined
   const providerUpdates = () =>
     (updatesService ??= import('./provider-updates.js').then(
@@ -296,7 +315,7 @@ export function startServer(
   wss.on('error', (error: NodeJS.ErrnoException) => {
     if (error.code === 'EADDRINUSE') {
       console.error(
-        `[server] port ${port} is already in use — another TasteCode server is ` +
+        `[server] port ${port} is already in use — another ${PRODUCT_NAME} server is ` +
           `probably still running. Stop it, or set HARNESS_PORT to a free port.`,
       )
       process.exit(1)
@@ -306,7 +325,12 @@ export function startServer(
   })
 
   reportStartupMilestone('server-store-ready')
-  store.recoverInterruptedThreads()
+  // Chats TasteCode ran a turn in that ended before the history service existed, a restart
+  // first: their saved sessions may still show that turn as under way.
+  const ownTurnsBeforeHistory = new Set<string>(store.recoverInterruptedThreads())
+  let ownTurnEnded = (threadId: string) => {
+    ownTurnsBeforeHistory.add(threadId)
+  }
   reportStartupMilestone('server-recovery-ready')
   let pullRequests: Promise<PullRequestService> | undefined
   const pullRequestService = () =>
@@ -365,6 +389,7 @@ export function startServer(
       if (event.type === 'item.delta') streamQuiet.noteDelta()
       else if (event.type === 'turn.completed') {
         turnEndedInCheckout(threadId)
+        ownTurnEnded(threadId)
         // A stopped or finished turn ends its browser commands and clears the window's bar.
         browserCommands.cancelThread(threadId)
         if (orchestrator.awaitsProviderTitle(threadId)) void nameUnnamedChat(threadId)
@@ -417,12 +442,21 @@ export function startServer(
           .catch(() => undefined)
       }
     },
-    onMcpOAuth: (provider, projectPath, result) =>
-      push.broadcast('mcp.oauth', { provider, projectPath, ...result }),
-    onMcpChanged: (provider, projectPath) =>
-      push.broadcast('mcp.changed', { provider, projectPath }),
-    onSkillsChanged: (provider, projectPath) =>
-      push.broadcast('skills.changed', { provider, projectPath }),
+    onMcpOAuth: (provider, projectPath, result, accountId) =>
+      push.broadcast('mcp.oauth', {
+        provider,
+        projectPath,
+        ...result,
+        ...(accountId ? { accountId } : {}),
+      }),
+    onMcpChanged: (provider, projectPath, accountId) =>
+      push.broadcast('mcp.changed', { provider, projectPath, ...(accountId ? { accountId } : {}) }),
+    onSkillsChanged: (provider, projectPath, accountId) =>
+      push.broadcast('skills.changed', {
+        provider,
+        projectPath,
+        ...(accountId ? { accountId } : {}),
+      }),
     onCommandsChanged: (provider, projectPath) =>
       push.broadcast('commands.changed', { provider, projectPath }),
     onUsageChanged: (provider, accountId) =>
@@ -586,12 +620,17 @@ export function startServer(
           }),
           {
             isBusy: (threadId) => orchestrator.isTurnRunning(threadId),
+            worksInBackground: (threadId) => orchestrator.hasBackgroundWork(threadId),
             canImport: () => historySessionStarts === 0,
             changed: (threadIds) => {
               if (!historyClosing) {
                 lifecycleScheduler.changed()
                 push.broadcast('providerHistory.changed', { threadIds })
               }
+            },
+            // An open chat reads what its running session saved since; the others wait.
+            grew: (threadIds) => {
+              if (!historyClosing) push.broadcast('providerHistory.changed', { threadIds })
             },
             log: (message) => console.log(`[history] ${message}`),
             accountHome: (threadId) => {
@@ -663,6 +702,9 @@ export function startServer(
     // before adapter revisions and ownership have been refreshed.
     const initial = service.then(async (history) => {
       providerHistoryReady = history
+      history.ranHere(ownTurnsBeforeHistory)
+      ownTurnsBeforeHistory.clear()
+      ownTurnEnded = (threadId) => history.ranHere([threadId])
       await history.refresh()
       return history
     })
@@ -817,7 +859,7 @@ export function startServer(
     }
     // Another TasteCode's window, whose own server could not take the port.
     if (ownWindow && socket.protocol !== ownWindow) {
-      socket.close(1008, 'Another TasteCode window')
+      socket.close(1008, `Another ${PRODUCT_NAME} window`)
       return
     }
     acceptConnection(socket, (message, closed) => {
@@ -921,6 +963,7 @@ export function startServer(
     const removeSocket = () => {
       previewCapture.remove(socket)
       browserCommands.remove(socket)
+      orchestrator.disconnectSideChatViews(socket)
       push.remove(socket)
     }
     listen(
@@ -964,7 +1007,7 @@ export function startServer(
     const createsSession = method === 'thread.start' || method === 'sideChat.start'
     if (createsSession) historySessionStarts += 1
     try {
-      const result = await route(socket, method, params)
+      const result = await route(socket, method, params, id)
       if (LIST_CHANGES.has(method) || titleApplied(method, result)) announceListChange()
       if (socket.readyState === socket.OPEN) {
         push.reply(socket, serializeSuccessResponse(id, result))
@@ -1000,6 +1043,7 @@ export function startServer(
     socket: ClientSocket,
     method: MethodName,
     params: unknown,
+    requestId: string,
   ): Promise<unknown> {
     switch (method) {
       case 'client.capabilities': {
@@ -1267,7 +1311,7 @@ export function startServer(
 
       case 'mcp.list': {
         const p = parseParams(method, params)
-        return orchestrator.listMcpServers(p.provider, p.projectPath)
+        return orchestrator.listMcpServers(p.provider, p.projectPath, p.accountId)
       }
 
       case 'commands.list': {
@@ -1301,7 +1345,7 @@ export function startServer(
 
       case 'mcp.startOAuth': {
         const p = parseParams(method, params)
-        return orchestrator.startMcpOAuth(p.provider, p.projectPath, p.serverId)
+        return orchestrator.startMcpOAuth(p.provider, p.projectPath, p.serverId, p.accountId)
       }
 
       case 'mcp.cancelOAuth': {
@@ -1311,25 +1355,30 @@ export function startServer(
 
       case 'mcp.signOut': {
         const p = parseParams(method, params)
-        await orchestrator.signOutMcpServer(p.provider, p.projectPath, p.serverId)
+        await orchestrator.signOutMcpServer(p.provider, p.projectPath, p.serverId, p.accountId)
         return {}
       }
 
       case 'mcp.reconnect': {
         const p = parseParams(method, params)
-        await orchestrator.reconnectMcpServer(p.provider, p.projectPath, p.serverId)
+        await orchestrator.reconnectMcpServer(p.provider, p.projectPath, p.serverId, p.accountId)
         return {}
       }
 
       case 'mcp.removeInherited': {
         const p = parseParams(method, params)
-        await orchestrator.removeInheritedMcpServer(p.provider, p.projectPath, p.serverId)
+        await orchestrator.removeInheritedMcpServer(
+          p.provider,
+          p.projectPath,
+          p.serverId,
+          p.accountId,
+        )
         return {}
       }
 
       case 'skills.list': {
         const p = parseParams(method, params)
-        return orchestrator.listSkills(p.provider, p.projectPath)
+        return orchestrator.listSkills(p.provider, p.projectPath, p.accountId)
       }
 
       case 'skills.setEnabled': {
@@ -1340,6 +1389,7 @@ export function startServer(
             p.projectPath,
             p.skillId,
             p.enabled,
+            p.accountId,
           ),
         }
       }
@@ -1347,7 +1397,12 @@ export function startServer(
       case 'skills.installFromFolder': {
         const p = parseParams(method, params)
         return {
-          skill: await orchestrator.installSkillFromFolder(p.provider, p.projectPath, p.folderPath),
+          skill: await orchestrator.installSkillFromFolder(
+            p.provider,
+            p.projectPath,
+            p.folderPath,
+            p.accountId,
+          ),
         }
       }
 
@@ -1468,21 +1523,6 @@ export function startServer(
           // New commits on a pull request's head restart its checks.
           checkoutChanged(checkout)
         }
-      }
-
-      case 'workspace.listDirectory': {
-        const p = parseParams(method, params)
-        return listWorkspaceDirectory(workspaceForRequest(store, p), p.directory)
-      }
-
-      case 'workspace.searchFiles': {
-        const p = parseParams(method, params)
-        return searchWorkspaceFiles(workspaceForRequest(store, p), p.query, p.limit)
-      }
-
-      case 'workspace.readFile': {
-        const p = parseParams(method, params)
-        return readWorkspaceTextFile(workspaceForRequest(store, p), p.path)
       }
 
       case 'models.list': {
@@ -1645,7 +1685,7 @@ export function startServer(
 
       case 'providers.watch': {
         const p = parseParams(method, params)
-        return orchestrator.watchProvider(p.provider, p.projectPath, p.targets)
+        return orchestrator.watchProvider(p.provider, p.projectPath, p.targets, p.accountId)
       }
 
       case 'terminal.resize': {
@@ -1894,19 +1934,28 @@ export function startServer(
 
       case 'sideChat.start': {
         const p = parseParams(method, params)
-        const thread = await orchestrator.startSideThread(p.parentThreadId, {
-          model: p.model,
-          serviceTier: p.serviceTier,
-          effort: p.effort,
-          approval: p.approval,
-        })
+        const reclaim = sideReclaimScope(requestId)
+        // A renderer can release its start claim even when the thread ID reply was lost.
+        const thread = reclaim
+          ? await orchestrator.reclaimSideThread(p.parentThreadId, reclaim, socket)
+          : await orchestrator.startSideThread(
+              p.parentThreadId,
+              {
+                model: p.model,
+                serviceTier: p.serviceTier,
+                effort: p.effort,
+                approval: p.approval,
+              },
+              sideViewScope(requestId),
+              socket,
+            )
         store.markThreadThisRun(thread.id, 'started')
         return { threadId: thread.id }
       }
 
       case 'sideChat.close': {
         const p = parseParams(method, params)
-        await orchestrator.closeSideThread(p.threadId)
+        await orchestrator.closeSideThread(p.threadId, sideViewScope(requestId))
         return {}
       }
 
@@ -2016,6 +2065,7 @@ export function startServer(
               model: p.model,
               effort: p.effort,
               serviceTier: p.serviceTier,
+              ...(p.plan ? { plan: true } : {}),
             },
             p.clientSubmissionId,
           )
@@ -2137,8 +2187,13 @@ export function startServer(
       case 'subagents.settings':
         return store.subagentSettings()
 
-      case 'subagents.updateSettings':
-        return store.setSubagentOtherProviders(parseParams(method, params).otherProviders)
+      case 'subagents.updateSettings': {
+        const p = parseParams(method, params)
+        store.setSubagentOtherProviders(p.otherProviders)
+        return p.accounts === undefined
+          ? store.subagentSettings()
+          : store.setSubagentAccounts(p.accounts)
+      }
 
       case 'phone.status':
         return phoneAccess.status()
@@ -2309,7 +2364,7 @@ function titleApplied(method: MethodName, result: unknown): boolean {
  * Browsers always send Origin on an upgrade; an empty or opaque one is not
  * equivalent to the missing header of a non-browser client.
  *
- * The dev renderer defaults to http://127.0.0.1:5183. HARNESS_RENDERER_ORIGIN
+ * The dev renderer defaults to http://127.0.0.1:5184. HARNESS_RENDERER_ORIGIN
  * replaces it for a custom renderer port; desktop-owned servers set file://
  * so a packaged app does not trust an unrelated HTTP server on the dev port.
  *
@@ -2440,7 +2495,7 @@ export function hasAccess(requestUrl: string | undefined, expected: string | und
  * The subprotocol that proves a window and the desktop-owned server belong
  * together. The window offers `tastecode` first: a server without this check,
  * such as an older build that holds the port, selects that one, and the window
- * refuses it. Mirrored in apps/web/src/transport.ts.
+ * refuses it. Mirrored in apps/ui/src/engine/lib/transport.ts.
  */
 export function instanceProtocol(token: string): string {
   return `tastecode.${token}`

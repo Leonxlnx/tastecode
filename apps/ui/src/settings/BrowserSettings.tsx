@@ -1,0 +1,266 @@
+/**
+ * Settings › Browser: the in-app Browser's extensions and what sites may use. Built from
+ * Settings' own sheets, rows and switches, as Skills is:
+ *
+ * - Extensions: each unpacked Chrome extension a row with its switch; the row opens to Remove
+ *   (asked first in place). "Add unpacked extension" picks a folder in the shell, which copies
+ *   it into the app's data folder and loads it into the Browser's session only.
+ * - Sites: each site that asked for the camera, microphone or notifications, with what it was
+ *   given, and Forget, so it asks again.
+ *
+ * Desktop app only: the shell keeps both (apps/desktop browser-profile.ts).
+ */
+import { useEffect, useState } from 'react'
+import { GlobeIcon, PlusIcon, RunningIcon, ToolIcon, TrashIcon } from '../icons'
+import { ChevronIcon } from '../pages/NavIcons'
+import {
+  browserShell,
+  type BrowserExtension,
+  type ExtensionsAnswer,
+  type SitePermissionEntry,
+} from '../features/browser/shell'
+import { Heading } from '../Settings'
+import '../styles/features/browser-page.css'
+
+const KIND_WORDS = { camera: 'Camera', microphone: 'Microphone', notifications: 'Notifications' }
+
+function ExtensionRow({
+  extension,
+  onAnswer,
+}: {
+  extension: BrowserExtension
+  onAnswer: (answer: Promise<ExtensionsAnswer> | undefined) => void
+}) {
+  const shell = browserShell()
+  const [open, setOpen] = useState(false)
+  const [removing, setRemoving] = useState(false)
+  const about = extension.error
+    ? `Didn’t load: ${extension.error}`
+    : [extension.version && `Version ${extension.version}`, extension.description]
+        .filter(Boolean)
+        .join(' · ')
+  return (
+    <div className="yl-set__account" data-open={open || undefined}>
+      <div className="yl-set__line">
+        <button
+          className="yl-set__row yl-set__row--two"
+          aria-expanded={open}
+          onClick={() => {
+            setOpen(!open)
+            setRemoving(false)
+          }}
+        >
+          <span className="yl-set__icon">
+            <ToolIcon />
+          </span>
+          <span className="yl-set__words">
+            <span className="yl-set__name">{extension.name}</span>
+            {about && <span className="yl-set__about">{about}</span>}
+          </span>
+          <ChevronIcon className="yl-dd__chevron" />
+        </button>
+        <button
+          className="f-bpage-switch"
+          role="switch"
+          aria-checked={extension.enabled}
+          aria-label={`${extension.name} on`}
+          onClick={() =>
+            onAnswer(shell.setBrowserExtensionEnabled?.(extension.folder, !extension.enabled))
+          }
+        >
+          <span className="yl-switch" data-on={extension.enabled ? '' : undefined} aria-hidden />
+        </button>
+      </div>
+      <div className="yl-acc" data-open={open || undefined} inert={!open}>
+        <div className="yl-acc__inner">
+          <div className="yl-set__detail">
+            {removing ? (
+              <div className="yl-set__ask">
+                <span>Remove {extension.name}?</span>
+                <button className="yl-set__btn" onClick={() => setRemoving(false)}>
+                  Cancel
+                </button>
+                <button
+                  className="yl-set__btn"
+                  data-ink=""
+                  onClick={() => onAnswer(shell.removeBrowserExtension?.(extension.folder))}
+                >
+                  Remove
+                </button>
+              </div>
+            ) : (
+              <div className="yl-set__ask">
+                <button className="yl-set__btn" onClick={() => setRemoving(true)}>
+                  Remove
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function siteWords(entry: SitePermissionEntry): string {
+  return (Object.keys(KIND_WORDS) as (keyof typeof KIND_WORDS)[])
+    .filter((kind) => entry.permissions[kind])
+    .map(
+      (kind) =>
+        `${KIND_WORDS[kind]} ${entry.permissions[kind] === 'allow' ? 'allowed' : 'blocked'}`,
+    )
+    .join(' · ')
+}
+
+export function BrowserSettings() {
+  const shell = browserShell()
+  const [extensions, setExtensions] = useState<BrowserExtension[] | null>(null)
+  const [sites, setSites] = useState<SitePermissionEntry[] | null>(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [clearing, setClearing] = useState<'ask' | 'done' | null>(null)
+
+  useEffect(() => {
+    let live = true
+    const shell = browserShell()
+    void shell
+      .browserExtensions?.()
+      .then((answer) => live && setExtensions(answer.extensions))
+      .catch(() => live && setExtensions([]))
+    void shell
+      .browserSitePermissions?.()
+      .then((list) => live && setSites(list))
+      .catch(() => live && setSites([]))
+    return () => {
+      live = false
+    }
+  }, [])
+
+  const take = (answer: Promise<ExtensionsAnswer> | undefined) => {
+    if (!answer) return
+    setBusy(true)
+    void answer
+      .then((next) => {
+        setExtensions(next.extensions)
+        setError(next.error ?? '')
+      })
+      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
+      .finally(() => setBusy(false))
+  }
+
+  return (
+    <>
+      <Heading title="Extensions" />
+      <p className="yl-set__hint">
+        Unpacked Chrome extensions for the Browser tool. Content scripts and background work run;
+        toolbar buttons and their pop-ups don’t show.
+      </p>
+      <div className="yl-set__sheet">
+        <div className="yl-set__card">
+          {extensions === null ? (
+            <p className="yl-set__loading">
+              <RunningIcon kind="chase" />
+              Reading them…
+            </p>
+          ) : extensions.length === 0 ? (
+            <p className="yl-set__loading">None yet.</p>
+          ) : (
+            extensions.map((extension) => (
+              <ExtensionRow key={extension.folder} extension={extension} onAnswer={take} />
+            ))
+          )}
+        </div>
+        {error && <p className="yl-set__note">{error}</p>}
+        <button
+          className="yl-set__add"
+          aria-busy={busy || undefined}
+          disabled={busy}
+          onClick={() => take(shell.addBrowserExtension?.())}
+        >
+          <span className="yl-set__icon yl-set__plus">
+            <PlusIcon />
+          </span>
+          Add unpacked extension
+        </button>
+      </div>
+      <Heading title="Site permissions" />
+      <div className="yl-set__sheet">
+        <div className="yl-set__card">
+          {sites === null ? (
+            <p className="yl-set__loading">
+              <RunningIcon kind="chase" />
+              Reading them…
+            </p>
+          ) : sites.length === 0 ? (
+            <p className="yl-set__loading">
+              No site has asked for the camera, microphone or notifications.
+            </p>
+          ) : (
+            sites.map((entry) => (
+              <div key={entry.site} className="yl-set__line">
+                <span className="yl-set__row yl-set__row--two">
+                  <span className="yl-set__icon">
+                    <GlobeIcon />
+                  </span>
+                  <span className="yl-set__words">
+                    <span className="yl-set__name">{entry.site.replace(/^https:\/\//, '')}</span>
+                    <span className="yl-set__about">{siteWords(entry)}</span>
+                  </span>
+                </span>
+                <button
+                  className="yl-set__btn"
+                  onClick={() =>
+                    void shell
+                      .forgetBrowserSite?.(entry.site)
+                      .then(setSites)
+                      .catch(() => {})
+                  }
+                >
+                  Forget
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+      <Heading title="Browsing data" />
+      <p className="yl-set__hint">
+        Sign-ins, cookies and site data of pages in the Browser tool stay after a restart.
+      </p>
+      <div className="yl-set__sheet">
+        {clearing === 'ask' ? (
+          <div className="yl-set__card">
+            <div className="yl-set__detail">
+              <div className="yl-set__ask">
+                <span>Sign out of every site and clear their data?</span>
+                <button className="yl-set__btn" onClick={() => setClearing(null)}>
+                  Cancel
+                </button>
+                <button
+                  className="yl-set__btn"
+                  data-ink=""
+                  onClick={() =>
+                    void shell
+                      .clearBrowserData?.()
+                      .then(() => setClearing('done'))
+                      .catch(() => setClearing(null))
+                  }
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <button className="yl-set__add" onClick={() => setClearing('ask')}>
+            <span className="yl-set__icon">
+              <TrashIcon />
+            </span>
+            Clear browsing data
+            {clearing === 'done' && <span className="yl-set__end">Cleared</span>}
+          </button>
+        )}
+      </div>
+    </>
+  )
+}

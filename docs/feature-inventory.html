@@ -144,6 +144,37 @@
         margin-left: 6px;
         vertical-align: middle;
       }
+      /* New-UI status markers (2026-12-08) */
+      .ui {
+        font-weight: 500;
+        font-size: 0.72rem;
+        color: var(--text-3);
+        background: var(--grey-dim);
+        border-radius: 99px;
+        padding: 1px 8px;
+        margin-left: 6px;
+        white-space: nowrap;
+        vertical-align: 1px;
+      }
+      .ui[title] {
+        cursor: help;
+      }
+      .ui-yes {
+        color: var(--green);
+        background: var(--green-dim);
+      }
+      .ui-part {
+        color: var(--blue);
+        background: var(--blue-dim);
+      }
+      .ui-gap {
+        color: var(--red);
+        background: var(--red-dim);
+      }
+      .ui-new {
+        color: var(--text-2);
+        background: var(--surface-3);
+      }
       h3 {
         font-size: 0.85rem;
         font-weight: 600;
@@ -225,12 +256,15 @@
       <div class="topbar-inner">
         <h1>Feature Inventory</h1>
         <span class="total" id="total">0 checked</span>
-        <span class="meta">2026-11-06 dev ece034cc · includes main dd8f4264</span>
+        <span class="meta">2026-12-10 dev a6d5e7f22</span>
       </div>
     </div>
 
     <div class="wrap">
       <p class="intro">
+        Since 2026-12-08 dev runs the designer's interface (<code>apps/ui</code>) and the classic
+        client (<code>apps/web</code>) is deleted: the lines below were written against the classic
+        client, and each now carries a marker for the new interface (legend below).
         <a href="./CLAUDE-HANDOFF.md">October 9 Claude handoff</a>: current source, branches,
         references and verification limits. This source is dev (branch model since 2026-10-25: dev →
         nightly → main). It includes main through 41c61109 and the October 16 improvement round,
@@ -240,13 +274,34 @@
         are separate from the source features listed below.
       </p>
       <p class="intro">
-        Every feature the app has today, as concrete as it gets. This is the working checklist for
-        deciding the first release scope: tick a box to mark a feature as keep. Ticks are saved in
-        this browser only. Checklist entries describe implemented features; pending notes are
-        explicitly marked and are not shipped. Providers marked dev builds only are in this source
-        but left out of release builds: a release build offers Claude Code, Codex, Grok, Cursor and
-        Antigravity, a dev build every provider (see Provider management and dashboard.html). main,
-        the public beta 0.1.1, has only Codex, Claude Code and Grok in its code.
+        Every feature the app had with its classic client, as concrete as it gets. This is the
+        working checklist for deciding the first release scope: tick a box to mark a feature as
+        keep. Ticks are saved in this browser only. Checklist entries describe implemented features;
+        pending notes are explicitly marked and are not shipped. Providers marked dev builds only
+        are in this source but left out of release builds: a release build offers Claude Code,
+        Codex, Grok, Cursor and Antigravity, a dev build every provider (see Provider management and
+        dashboard.html). main, the public beta 0.1.1, has only Codex, Claude Code and Grok in its
+        code.
+      </p>
+      <p class="intro">
+        Markers, 2026-12-10. Each line compares the classic feature with the designer's interface on
+        dev a6d5e7f22: the luneri-ui base (<code>feat/luneri-ui-base</code> 26f261e61), the twelve
+        redesign packages (#2713 to #2723, #2725) with #2726 and the night's fixes (#2731 to #2752),
+        which PR #2754 brought to dev (<code>integrate/night-fixes</code> 49a5fa469, merged as
+        25ef165b8), then the second batch of fixes (#2768, #2772), single features (#2801: #2729,
+        #2750, #2753, #2756, #2757 and fixes) and 24 of the designer's PRs #2773 to #2800 (#2805;
+        #2786, #2793, #2796 and #2798 are not in it), then the evening's fixes #2807, #2810 to #2822
+        and #2824. Its engine runs chats on every provider the server offers.
+        <span class="ui ui-yes">new UI</span> the feature exists in the new interface;
+        <span class="ui ui-part">new UI: partial, gap N</span> it exists in part or in another form;
+        <span class="ui ui-gap">UI removed, gap N</span> its UI went with the classic client and is
+        not in the new interface yet; <span class="ui">server or adapter</span> provider, server or
+        shell behaviour with no surface of its own, or <span class="ui">not compared</span> a look
+        or motion detail nobody compared. "gap N" is row N of the coordination GAP-LIST (86 rows),
+        which is kept outside the repository. Hover a marker for its notes and the pull request that
+        brought the feature back. The markers come from reading the code and the agents' reports,
+        not from a full run of the app: a marker says what exists in code, not that it was tested.
+        What QA ran on the packaged build of 49a5fa469 is on dashboard.html.
       </p>
 
       <div class="toc">
@@ -262,6 +317,7 @@
         <a href="#settings">Settings</a>
         <a href="#phone">Phone</a>
         <a href="#shell">Desktop shell and security</a>
+        <a href="#new-ui">New in the designer's interface</a>
       </div>
 
       <section id="providers">
@@ -276,6 +332,11 @@
             <label
               ><input type="checkbox" /><span
                 >Sign in with real ChatGPT OAuth, shows email and plan in Settings
+                <span
+                  class="ui ui-yes"
+                  title="Sign-in and account through the server in Settings › Agents."
+                  >new UI</span
+                >
                 <span class="d"
                   >codex login runs in the expanded setup terminal card; Pro plans show their real
                   x5 or x20 multiplier without a duplicate subscription label</span
@@ -287,6 +348,11 @@
             <label
               ><input type="checkbox" /><span
                 >Live model list from the provider
+                <span
+                  class="ui ui-yes"
+                  title="Live list from the server; models hidden in Settings › Models stay out of the picker, also under another name (#2723, #2731)."
+                  >new UI</span
+                >
                 <span class="d"
                   >only models the installed CLI still ships, newest generation of each tier first
                   in tier order (Astra, Sol, Terra, Luna), then older generations newest first, with
@@ -303,6 +369,11 @@
             <label
               ><input type="checkbox" /><span
                 >Reasoning effort per model, service tier toggle
+                <span
+                  class="ui ui-yes"
+                  title="Effort levels per model; the picker’s Fast switch where the model declares a faster tier, one choice for every model, kept on this computer (#2723)."
+                  >new UI</span
+                >
                 <span class="d"
                   >Priority routing; GPT-6-Astra, GPT-5.6 Sol and Terra list Ultra above Max, while
                   GPT-5.6 Luna stops at Max, and the chosen level is sent to Codex unchanged</span
@@ -313,7 +384,12 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Steer and interrupt the exact active turn, fork a thread, streamed reasoning</span
+                >Steer and interrupt the exact active turn, fork a thread, streamed reasoning
+                <span
+                  class="ui ui-part"
+                  title="Interrupt works; Ctrl/Cmd+Enter steers where the server allows it (#2722); Send now on a waiting message stops the turn and sends it first (#2788); fork is hidden because the server cannot fork; reasoning is not drawn."
+                  >new UI: partial, gap 26</span
+                ></span
               ></label
             >
           </li>
@@ -322,6 +398,11 @@
               ><input type="checkbox" /><span
                 >Approval cards answered mid-turn, auto-review mode, agent questions back to the
                 user
+                <span
+                  class="ui ui-yes"
+                  title="Approval and question cards; typed answers are in the base (gap 22)."
+                  >new UI</span
+                >
                 <span class="d"
                   >permission-profile requests show the requested access and answer with Codex's
                   grant-and-scope wire shape; MCP tool approvals show the tool and its arguments and
@@ -335,12 +416,21 @@
             >
           </li>
           <li>
-            <label><input type="checkbox" /><span>Image attachments in the prompt</span></label>
+            <label
+              ><input type="checkbox" /><span
+                >Image attachments in the prompt <span class="ui ui-yes">new UI</span></span
+              ></label
+            >
           </li>
           <li>
             <label
               ><input type="checkbox" /><span
                 >Rate limit windows in the account popup
+                <span
+                  class="ui ui-yes"
+                  title="Limits where the server reports them: profile menu Usage card and Settings › Agents."
+                  >new UI</span
+                >
                 <span class="d"
                   >space separates provider groups without splitting their windows; a provider opens
                   closed, as its heading (name, chevron, status) and one line for the window with
@@ -371,6 +461,11 @@
             <label
               ><input type="checkbox" /><span
                 >Subagents report their progress
+                <span
+                  class="ui ui-yes"
+                  title="Helper rows in the chat (tools, tokens, a live clock or how it ended) and the Helpers tool, which opens each one (#2714)."
+                  >new UI</span
+                >
                 <span class="d"
                   >a subagent's own thread stays out of the chat; the spawning item reports its
                   name, tool count, newest tool, tokens, duration, answer and end state; a wait that
@@ -383,6 +478,11 @@
             <label
               ><input type="checkbox" /><span
                 >Voice dictation in the composer
+                <span
+                  class="ui ui-yes"
+                  title="Dictation beside Send where the server says the account can dictate (Codex only), with a recorder bar, Discard and Stop (#2715)."
+                  >new UI</span
+                >
                 <span class="d"
                   >Codex account dictation beside Send, with a flat idle button, a smooth voice
                   curve, morphing Tabler icons, a starting state, and Escape to cancel. Ask first
@@ -402,6 +502,7 @@
               ><input type="checkbox" /><span
                 >Runtime choice in Settings, separate for each account: the Agent SDK (default) or
                 claude -p, with the same features through either
+                <span class="ui ui-gap">UI removed, gap 63</span>
                 <span class="d"
                   >claude -p runs with stream-json on stdin and stdout and TasteCode speaks the
                   protocol the SDK speaks: the same launch flags, initialize request, control
@@ -420,6 +521,11 @@
             <label
               ><input type="checkbox" /><span
                 >CLI sign-in, redacted account email and plan, sign out from Settings
+                <span
+                  class="ui ui-yes"
+                  title="Sign-in, account rows and sign-out through the server in Settings › Agents."
+                  >new UI</span
+                >
                 <span class="d"
                   >claude auth login runs in the expanded setup terminal card; SDK initialization
                   fills account details without sending a prompt; null email and subscription
@@ -435,6 +541,11 @@
               ><input type="checkbox" /><span
                 >Versioned SDK models without the synthetic Default row, merged with the full
                 catalog
+                <span
+                  class="ui ui-yes"
+                  title="Live list from the server; models hidden in Settings › Models stay out of the picker, also under another name (#2723, #2731)."
+                  >new UI</span
+                >
                 <span class="d"
                   >the current lineup leads in tier order: Fable 5.1, Opus 5.5 (default), Sonnet 5.5
                   and Haiku 5.5, then older generations newest first; a release the catalog does not
@@ -455,6 +566,9 @@
             <label
               ><input type="checkbox" /><span
                 >Effort slider per the documented table
+                <span class="ui ui-yes" title="Effort picker lists the model’s own levels."
+                  >new UI</span
+                >
                 <span class="d"
                   >low to max, Haiku 5.5 included, Haiku 4.5 has none, Opus 4.7 defaults xhigh;
                   Ultracode follows Max on every model with xhigh while Claude Code reports it
@@ -469,6 +583,11 @@
             <label
               ><input type="checkbox" /><span
                 >Steer, interrupt, streamed text and reasoning, durable session resume
+                <span
+                  class="ui ui-part"
+                  title="Interrupt, streaming and resume work; Ctrl/Cmd+Enter steers where the server allows it (#2722); Send now on a waiting message stops the turn and sends it first (#2788); reasoning is not drawn."
+                  >new UI: partial, gap 26</span
+                >
                 <span class="d"
                   >one long-lived prompt stream carries follow-up turns while SDK controls change
                   the model and stop active work without replacing the process; incomplete text,
@@ -489,6 +608,9 @@
             <label
               ><input type="checkbox" /><span
                 >SDK permissions and structured questions use TasteCode-native cards
+                <span class="ui ui-yes" title="Typed answers are in the base (gap 22)."
+                  >new UI</span
+                >
                 <span class="d"
                   >ask, accept edits, automatic review, bypass, and AskUserQuestion, including
                   multi-select questions; MCP and other tool cards name the tool and show its
@@ -501,6 +623,7 @@
             <label
               ><input type="checkbox" /><span
                 >Provider-owned subscription-limit source
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >the short-lived Agent SDK usage control (SDK 0.3.296) reports session, weekly,
                   model, and extra-usage windows without exposing provider credentials;
@@ -523,6 +646,11 @@
             <label
               ><input type="checkbox" /><span
                 >Subagents report their progress
+                <span
+                  class="ui ui-yes"
+                  title="Helper rows in the chat (tools, tokens, a live clock or how it ended) and the Helpers tool, which opens each one (#2714)."
+                  >new UI</span
+                >
                 <span class="d"
                   >the Agent call reports the subagent's type, task, background flag, tool and token
                   counts, duration, newest tool, current step and result; background agents settle
@@ -535,12 +663,16 @@
             <label
               ><input type="checkbox" /><span
                 >Background work carries a chat on by itself
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >while a shell command, agent, monitor or workflow a turn started in the
                   background still runs (Claude Code's live task list, housekeeping tasks left out),
                   the idle release and the warm-runtime limit leave its process alone; when the work
                   ends, the turn Claude starts to report it shows once, without a prompt, and Stop
-                  ends it like any other turn; the idle window starts again when the work ends</span
+                  ends it like any other turn. The idle window starts again when the work ends. If
+                  the process ends first, the chat’s next ordinary prompt in this server session
+                  tells the agent which tasks lost their completion reports. The note lists up to
+                  ten task names and stays out of the chat history</span
                 ></span
               ></label
             >
@@ -553,6 +685,7 @@
             <label
               ><input type="checkbox" /><span
                 >Forty-plus wire variants collapsed to base models, effort on the slider
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >a frame that fails its schema or a listener that throws is logged and the stream
                   keeps reading; only an oversized frame ends the turn; a turn the CLI refuses (exit
@@ -574,7 +707,12 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Fast twin as a service tier toggle instead of separate models</span
+                >Fast twin as a service tier toggle instead of separate models
+                <span
+                  class="ui ui-yes"
+                  title="The picker’s Fast switch where the model declares a faster tier (#2723)."
+                  >new UI</span
+                ></span
               ></label
             >
           </li>
@@ -582,6 +720,7 @@
             <label
               ><input type="checkbox" /><span
                 >Sign-in detection via CLI probe, app-side login flow
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >the CLI's status counts any stored sign-in as logged in, so when it cannot fetch
                   the user a local model-list check decides: an expired sign-in reads as signed out
@@ -601,6 +740,11 @@
             <label
               ><input type="checkbox" /><span
                 >Plan limits in the account popup and the Usage page
+                <span
+                  class="ui ui-yes"
+                  title="Plan limits in the profile menu and Settings › Agents; Settings › Usage by agent and model (#2716)."
+                  >new UI</span
+                >
                 <span class="d"
                   >cursor-agent's /usage is a TUI screen that print mode does not answer, so the
                   server makes the one request that screen makes
@@ -625,6 +769,7 @@
             <label
               ><input type="checkbox" /><span
                 >Live model catalog from the providers connected in OpenCode
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >only models of providers connected in OpenCode (from /config/providers),
                   deprecated ones dropped, newest first; models declare lab, family, generation and
@@ -644,6 +789,7 @@
             <label
               ><input type="checkbox" /><span
                 >Own MCP servers, credentials, and retry-safe approval flow
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >approval replies remain visible until OpenCode confirms them; failed auto and
                   manual replies cannot strand an inert permission card; automatic Full access
@@ -657,6 +803,7 @@
             <label
               ><input type="checkbox" /><span
                 >Speaks the protocol the server runs turns on, and answers its questions
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >v1 whenever the server answers it (OpenCode 1.18 still answers v2's health check
                   but never runs a v2 prompt), v2 only for a server without v1; on v1 replies stream
@@ -672,6 +819,7 @@
             <label
               ><input type="checkbox" /><span
                 >Disconnected streams release the runtime for a fresh resume
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >a stream that ends during session opening rejects the start; late disconnect
                   listeners still receive the failure, so the next attempt cannot retain a dead
@@ -687,6 +835,11 @@
             <label
               ><input type="checkbox" /><span
                 >Sign in through its own CLI in the guided card
+                <span
+                  class="ui ui-part"
+                  title="CLI sign-in runs in a server terminal and its first link opens; no guided card."
+                  >new UI: partial, gap 55</span
+                >
                 <span class="d"
                   >signed in when opencode auth list shows a stored credential or a provider key in
                   the environment (60 s limit); Sign out explains where to sign out (opencode auth
@@ -703,6 +856,7 @@
             <label
               ><input type="checkbox" /><span
                 >Per-effort slugs collapsed to agy's own model names
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >such as Gemini 4 Argon, Gemini 3.8 Flash, Claude Sonnet 4.6 (Thinking), Claude
                   Opus 4.6 (Thinking) and GPT-OSS 120B; the agy-demo alias slugs fold into their
@@ -716,6 +870,7 @@
             <label
               ><input type="checkbox" /><span
                 >Effort resolves back to the real slug from the captured listing
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d">efforts run on the slug that spells the model's name</span></span
               ></label
             >
@@ -724,6 +879,7 @@
             <label
               ><input type="checkbox" /><span
                 >Real sign-in state from agy's own model listing
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >agy models decides it, so Settings and the composer show Signed in or Not signed
                   in instead of always signed out; the sign-in check and the model list share one
@@ -739,6 +895,7 @@
             <label
               ><input type="checkbox" /><span
                 >Plan limits from agy's own /usage
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >agy -p "/usage" --output-format json answers without a turn, quota or saved
                   conversation since agy 1.1.11, so the read checks agy --version first and never
@@ -757,6 +914,7 @@
               ><input type="checkbox" /><span
                 >ACP sessions: resume, live approvals, reasoning items, native images and managed
                 MCP
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >runs agy acp over stdio JSON-RPC with session/load resume, live permission
                   requests, model/thought_level/mode config options, native image blocks, direct
@@ -775,12 +933,17 @@
             <label
               ><input type="checkbox" /><span
                 >Full turn streaming with reasoning items, file changes, and commands
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >the live catalog exposes Grok 4.7, 4.6, and 4.5; when grok exits after an error
                   frame, the chat error carries Grok's own reason, such as a model it no longer
                   lists, instead of the bare exit code; turns start the first native grok on the
                   desktop PATH, the same binary detection and the version check found, and fall back
-                  to ~/.grok/bin</span
+                  to ~/.grok/bin; under Auto-approve a Grok session runs over ACP and an edit of
+                  files inside the project goes through without a question, while edits outside it
+                  or in a git directory, deletes, moves and commands still ask, and a Grok helper
+                  can ask too (#2813); a skill picked with $ goes to Grok as the skill command it
+                  runs (#2814)</span
                 ></span
               ></label
             >
@@ -789,6 +952,7 @@
             <label
               ><input type="checkbox" /><span
                 >Effort low to max, restart-safe session resume, interrupt
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >print-mode chooses Grok's native UUID at thread start and creates with
                   --session-id, so a follow-up after Stop still --resume rather than opening a new
@@ -810,6 +974,7 @@
               ><input type="checkbox" /><span
                 >Signed-in detection through the CLI itself, redacted account email and plan, sign
                 out runs grok logout
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >grok models decides sign-in; Grok's own ACP auth extension then supplies the
                   email and its subscription tier as the plan, such as X Premium, without reading
@@ -826,6 +991,7 @@
             <label
               ><input type="checkbox" /><span
                 >Provider-reported billing limits over ACP
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >weekly/reset, prepaid, and pay-as-you-go rows appear only when reported; signed
                   out is unavailable and provider failures remain errors; a billing JSON-RPC error
@@ -839,6 +1005,11 @@
             <label
               ><input type="checkbox" /><span
                 >Subagents report their progress
+                <span
+                  class="ui ui-yes"
+                  title="Helper rows in the chat (tools, tokens, a live clock or how it ended) and the Helpers tool, which opens each one (#2714)."
+                  >new UI</span
+                >
                 <span class="d"
                   >a spawn_subagent call reports the subagent's type, task, background flag, tool
                   count, newest tool, duration and result; its own steps stay out of the chat;
@@ -855,6 +1026,7 @@
             <label
               ><input type="checkbox" /><span
                 >Native Pi discovery, model listing, streaming, steering, and interrupt
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >starts the installed pi command without requiring a custom harness; optional
                   custom commands retain launch validation and bounded startup; unreadable frames
@@ -871,6 +1043,11 @@
             <label
               ><input type="checkbox" /><span
                 >Providers and ACP agents are added, never there by default
+                <span
+                  class="ui ui-part"
+                  title="The + menu of Settings › Agents lists or unlists each agent the server can run, ACP agents included, kept in the server’s roster (#2723); until a roster is saved every provider shows (engine/agents/setup.ts)."
+                  >new UI: partial, gap 54</span
+                >
                 <span class="d"
                   >Settings › Providers lists only what was added, in the order it was added, each
                   row with a minus in the margin that takes it off again; the plus at the end opens
@@ -894,6 +1071,7 @@
             <label
               ><input type="checkbox" /><span
                 >Sign-in state from the agent itself
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >the CLI's status command (Devin), the file a login leaves behind (Kimi), or a
                   session started without a prompt, which an agent that is not signed in refuses
@@ -907,6 +1085,7 @@
             <label
               ><input type="checkbox" /><span
                 >Models from the agent's session
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >the model select a new session names (or the draft models list) becomes the
                   picker's list, and a chat applies its model through that select; Kimi keeps its
@@ -920,6 +1099,7 @@
             <label
               ><input type="checkbox" /><span
                 >Full agent loop through the shared ACP adapter
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >turns, reasoning, tool calls, approvals, usage and commands; a model switch in a
                   running chat is sent through the agent's session config option before the next
@@ -936,6 +1116,11 @@
             <label
               ><input type="checkbox" /><span
                 >Each build offers the providers of its edition
+                <span
+                  class="ui ui-na"
+                  title="The roster comes from the server, which applies the edition."
+                  >server or adapter</span
+                >
                 <span class="d"
                   >a release build offers exactly Claude Code, Codex, Grok, Cursor and Antigravity;
                   a dev build offers every provider, OpenCode, Pi and the ACP agents included. pnpm
@@ -959,6 +1144,11 @@
             <label
               ><input type="checkbox" /><span
                 >One fixed setup and account row grammar
+                <span
+                  class="ui ui-na"
+                  title="The classic Settings row design; his Settings › Agents has its own rows."
+                  >not compared</span
+                >
                 <span class="d"
                   >Claude Code, Codex, Grok, Cursor, OpenCode, Antigravity, and Pi, in that order,
                   keep mark, identity, status, issue, and actions in stable slots across loading,
@@ -992,6 +1182,7 @@
             <label
               ><input type="checkbox" /><span
                 >Executable path for each added CLI provider and ACP agent
+                <span class="ui ui-gap">UI removed, gap 63</span>
                 <span class="d"
                   >Under the provider's settings, Executable path takes an absolute path to the CLI,
                   for one installed somewhere automatic discovery cannot see or a build other than
@@ -1010,6 +1201,11 @@
             <label
               ><input type="checkbox" /><span
                 >Auto-detect installed CLIs with version check and mismatch warning
+                <span
+                  class="ui ui-part"
+                  title="Install state, version and the server’s problem line in Settings › Agents; a mismatch warning was not checked."
+                  >new UI: partial</span
+                >
                 <span class="d"
                   >Windows discovery, provider launch and terminal environments preserve mixed-case
                   Path entries and emit one PATH key. Missing program errors no longer claim that
@@ -1035,6 +1231,7 @@
             <label
               ><input type="checkbox" /><span
                 >Account reads are shared and remembered
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >callers share one read; a signed-in answer is reused for 60 s; when a re-check
                   fails, the last sign-in confirmed within 30 minutes is kept and the server logs
@@ -1047,6 +1244,11 @@
             <label
               ><input type="checkbox" /><span
                 >Provider update buttons and release notifications
+                <span
+                  class="ui ui-part"
+                  title="An agent with a newer release says so in its Settings › Agents sheet, with Update run by the server (#2723); no update toast."
+                  >new UI: partial, gap 55</span
+                >
                 <span class="d"
                   >background checks for Codex, Claude Code, and Grok; a compact Providers footer
                   reopens available updates. The toast lists each release as installed → new version
@@ -1069,6 +1271,11 @@
                 >Guided install per provider in the expanded workspace terminal card; since 0.1.1,
                 Codex uses the official standalone installer without npm. Packaged macOS setup with
                 npm and Node excluded from PATH passed
+                <span
+                  class="ui ui-part"
+                  title="Install in an agent’s sheet runs the server’s install command; the sheet shows its last line and how it ended (#2723); no terminal card."
+                  >new UI: partial, gap 55</span
+                >
                 <span class="d"
                   >Install runs the vendor's official installer for Codex, Claude Code (native
                   installer, no Node or npm), Grok, Cursor and Antigravity; OpenCode and ACP agents
@@ -1082,6 +1289,11 @@
             <label
               ><input type="checkbox" /><span
                 >Custom protocol-compatible harness executables
+                <span
+                  class="ui ui-part"
+                  title="Harnesses listed as sources; cannot be added or edited."
+                  >new UI: partial, gap 64</span
+                >
                 <span class="d"
                   >separate model-picker source, desktop-safe PATH resolution, fixed argv without
                   shell parsing, optional cwd/environment, protocol-aware verification, bounded
@@ -1095,6 +1307,11 @@
             <label
               ><input type="checkbox" /><span
                 >Expanded setup terminal card
+                <span
+                  class="ui ui-part"
+                  title="Installs and updates show their last line in the agent’s sheet (#2723); CLI sign-in runs in a server terminal; no setup card."
+                  >new UI: partial, gap 55</span
+                >
                 <span class="d"
                   >provider installs and sign-ins plus GitHub CLI install and login share one live
                   workspace terminal; codes are entered directly in the CLI. Sign-ins can be
@@ -1115,14 +1332,24 @@
               ><input type="checkbox" /><span
                 >Provider errors use a plain icon next to the status with details on hover or focus;
                 chat, model, account, connection, attachment, and voice errors share a dismissible
-                bar above the composer; contextual dialogs retain their local feedback</span
+                bar above the composer; contextual dialogs retain their local feedback
+                <span
+                  class="ui ui-part"
+                  title="Errors show as notices in the chat; after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); no shared error bar."
+                  >new UI: partial, gap 11</span
+                ></span
               ></label
             >
           </li>
           <li>
             <label
               ><input type="checkbox" /><span
-                >Email masked for privacy, full address on hover</span
+                >Email masked for privacy, full address on hover
+                <span
+                  class="ui ui-gap"
+                  title="No masking found in apps/ui (grep); the GAP-LIST had not compared it."
+                  >UI removed, gap 67</span
+                ></span
               ></label
             >
           </li>
@@ -1130,6 +1357,11 @@
             <label
               ><input type="checkbox" /><span
                 >Honest rows for what does not exist
+                <span
+                  class="ui ui-part"
+                  title="Agent names and logos in the picker, Settings and the usage menu; chat rows have no agent mark."
+                  >new UI: partial, gap 52</span
+                >
                 <span class="d"
                   >canonical source names and marks across the picker, inbox, search, Profile, and
                   Usage; the shared source label keeps the edges of its first and last letter at
@@ -1142,6 +1374,7 @@
             <label
               ><input type="checkbox" /><span
                 >Provider-neutral subscription-limit source and refresh signal
+                <span class="ui ui-yes">new UI</span>
                 <span class="d"
                   >adapters own ready, unavailable, and error truth; the server returns one
                   authoritative source with an exact legacy flatten, while change notifications
@@ -1183,6 +1416,11 @@
             <label
               ><input type="checkbox" /><span
                 >Plan-limit freshness
+                <span
+                  class="ui ui-gap"
+                  title="A Read limits again button; no freshness line found (grep)."
+                  >UI removed, gap 67</span
+                >
                 <span class="d"
                   >a failed refresh shows Last known · &lt;age&gt; ago with the reason on hover;
                   values older than 10 minutes show Updated &lt;age&gt; ago; times are read when the
@@ -1200,6 +1438,9 @@
             <label
               ><input type="checkbox" /><span
                 >Even-pace marker on limit bars
+                <span class="ui ui-gap" title="No pace marker found (grep)."
+                  >UI removed, gap 67</span
+                >
                 <span class="d"
                   >a hairline tick where even spending would be, for rows with a window length and
                   reset time; hover says At an even pace, N% would be left now.</span
@@ -1211,6 +1452,11 @@
             <label
               ><input type="checkbox" /><span
                 >Multiple accounts per provider
+                <span
+                  class="ui ui-part"
+                  title="Add, use, remove, sign in and out; folders another tool signed in from are offered under Found on this computer (#2723); no rename on screen, no recommended account. Continue on another account in the failed-turn row (#2756): offered only when the held limits say the chat&#8217;s account is full and another signed-in account of the agent has room. A chat&#8217;s account is picked on the chat box, and Use this account in the profile menu sets the account in use (#2799)."
+                  >new UI: partial, gap 59</span
+                >
                 <span class="d"
                   >nightly, Codex, Claude Code and Grok (providers that declare multipleAccounts;
                   Cursor, Antigravity and the others run as their one account, since their CLIs keep
@@ -1253,59 +1499,64 @@
                   one account leaves the others alone in the picker; a failed list keeps its section
                   with the reason and Retry; a choice made before accounts had their own switches
                   still holds for a further account until it gets its own. An account's Model row
-                  offers that account's models. A project's MCP list and MCP sign-in come from a
-                  default-account chat only. Removing an account drops it before its processes stop
-                  and deletes a managed folder last. Plan limits, reset credits, model lists and
-                  usage are read per account: the current provider's active account is read at
-                  launch, its other signed-in accounts when the popup or Usage shows limits; the
-                  popup names the provider once and gives each account a line that opens to its full
-                  limits (the account new chats start on first and open; a closed line shows the %
-                  left of each window, such as Session and Weekly, a row each on a short gauge under
-                  the account name; a failed read says Unavailable with Retry on its line, one still
-                  loading says Checking…), the card's figure is each provider's active account, and
-                  a Usage sheet sums its accounts and lists each one with its tokens and limits.
-                  Above a provider's account lines the popup sums them into one pool (All accounts,
-                  worked out in the client from the limits it holds until the server sends one): per
-                  window, Session and Weekly told apart by their length (only overall windows count,
-                  not a limit on one model, and an account that reports two of one kind counts the
-                  more used one), the % left of the pool, its size in the provider's cheapest plan
-                  (Weekly · 16× Pro), how much of it is left, how many accounts it counts and which
-                  account resets next, over a bar with a segment per account, as long as its plan is
-                  big and the soonest reset first. Plan sizes: Claude Pro 1, Max 5, Ultra (Max x20)
-                  10 a week and no session window, Team (Standard) 1.25 and Team Premium 6.25 per
-                  session; Codex Plus, Team and Business 1, Pro x5 5 and Pro x20 20 a week with no
-                  session window; an account on any other plan stays out of the sum. The account
-                  whose weekly window resets soonest and that is not at a limit is marked
-                  Recommended, and a new chat starts on it until the user picks an account for new
-                  chats (model picker or Set active, remembered per provider in this app; a further
-                  account the server keeps active counts as picked); the app names that account when
-                  the chat starts, so the server's own recommendation (accounts.pool) never replaces
-                  a pick. Profile &gt; Accounts lists further accounts (Codex · Work, plan or Signed
-                  out, never an email). When a turn fails while the chat's account is at a plan
-                  limit (a window at 100% that has not reset) and another account of the provider is
-                  signed in, the error offers Continue on Work (a menu, Continue on another account,
-                  when there are several); never automatic. It starts a new chat pinned to that
-                  account in the same project (an isolated chat's branch as base, in a checkout of
-                  its own that gets the earlier checkout's uncommitted changes copied in; when they
-                  cannot be copied, the first prompt and the new chat's note say which folder still
-                  holds them), with the failed request in its composer. Claude Code and Codex carry
-                  the earlier chat's own session on in the new account's folder (Claude Code a copy
-                  of its transcript under a new id, Codex a fork of its rollout copied with the
-                  rollouts it was forked from), so tool results and reasoning come along and the
-                  first prompt is just the request; a carried session whose first turn fails before
-                  any answer gives way to a fresh one that gets the conversation as a handover.
-                  Where the session cannot be carried on, or lacks part of the conversation, the
-                  first prompt carries the earlier chat's conversation as untrusted context (its
-                  first request, the latest exchange, every other user message and the assistant's
-                  messages newest first, then tool steps cut to their command line, exit code or
-                  file paths in what is left of 64,000 characters, preceded by any chat it continued
-                  itself up to where it was continued; kept in the provider's own session), the
-                  transcript shows only the user's words, and until its first message the new chat
-                  says Continues "title" on Work in a neutral note with Open (for an isolated chat,
-                  also that its uncommitted changes are already in this chat's checkout, or where
-                  they still are). The earlier chat is left as it was; its failed turn's row then
-                  reads Continued on Work and opens the new chat. Not yet: per-account Sign out,
-                  MCP/skills inventory and history import per account</span
+                  offers that account's models. An agent's own skills and MCP servers are read and
+                  changed per account: $ and @ in a chat list the chat's account's (New chat: the
+                  account picked, else the one new chats start on), Settings &gt; Connections and
+                  Skills show the account new chats start on, and toggles, MCP sign-in and sign-out,
+                  reconnect and removing one of the agent's own servers act in that account's folder
+                  and its chats; TasteCode's own project servers stay every account's. Removing an
+                  account drops it before its processes stop and deletes a managed folder last. Plan
+                  limits, reset credits, model lists and usage are read per account: the current
+                  provider's active account is read at launch, its other signed-in accounts when the
+                  popup or Usage shows limits; the popup names the provider once and gives each
+                  account a line that opens to its full limits (the account new chats start on first
+                  and open; a closed line shows the % left of each window, such as Session and
+                  Weekly, a row each on a short gauge under the account name; a failed read says
+                  Unavailable with Retry on its line, one still loading says Checking…), the card's
+                  figure is each provider's active account, and a Usage sheet sums its accounts and
+                  lists each one with its tokens and limits. Above a provider's account lines the
+                  popup sums them into one pool (All accounts, worked out in the client from the
+                  limits it holds until the server sends one): per window, Session and Weekly told
+                  apart by their length (only overall windows count, not a limit on one model, and
+                  an account that reports two of one kind counts the more used one), the % left of
+                  the pool, its size in the provider's cheapest plan (Weekly · 16× Pro), how much of
+                  it is left, how many accounts it counts and which account resets next, over a bar
+                  with a segment per account, as long as its plan is big and the soonest reset
+                  first. Plan sizes: Claude Pro 1, Max 5, Ultra (Max x20) 10 a week and no session
+                  window, Team (Standard) 1.25 and Team Premium 6.25 per session; Codex Plus, Team
+                  and Business 1, Pro x5 5 and Pro x20 20 a week with no session window; an account
+                  on any other plan stays out of the sum. The account whose weekly window resets
+                  soonest and that is not at a limit is marked Recommended, and a new chat starts on
+                  it until the user picks an account for new chats (model picker or Set active,
+                  remembered per provider in this app; a further account the server keeps active
+                  counts as picked); the app names that account when the chat starts, so the
+                  server's own recommendation (accounts.pool) never replaces a pick. Profile &gt;
+                  Accounts lists further accounts (Codex · Work, plan or Signed out, never an
+                  email). When a turn fails while the chat's account is at a plan limit (a window at
+                  100% that has not reset) and another account of the provider is signed in, the
+                  error offers Continue on Work (a menu, Continue on another account, when there are
+                  several); never automatic. It starts a new chat pinned to that account in the same
+                  project (an isolated chat's branch as base, in a checkout of its own that gets the
+                  earlier checkout's uncommitted changes copied in; when they cannot be copied, the
+                  first prompt and the new chat's note say which folder still holds them), with the
+                  failed request in its composer. Claude Code and Codex carry the earlier chat's own
+                  session on in the new account's folder (Claude Code a copy of its transcript under
+                  a new id, Codex a fork of its rollout copied with the rollouts it was forked
+                  from), so tool results and reasoning come along and the first prompt is just the
+                  request; a carried session whose first turn fails before any answer gives way to a
+                  fresh one that gets the conversation as a handover. Where the session cannot be
+                  carried on, or lacks part of the conversation, the first prompt carries the
+                  earlier chat's conversation as untrusted context (its first request, the latest
+                  exchange, every other user message and the assistant's messages newest first, then
+                  tool steps cut to their command line, exit code or file paths in what is left of
+                  64,000 characters, preceded by any chat it continued itself up to where it was
+                  continued; kept in the provider's own session), the transcript shows only the
+                  user's words, and until its first message the new chat says Continues "title" on
+                  Work in a neutral note with Open (for an isolated chat, also that its uncommitted
+                  changes are already in this chat's checkout, or where they still are). The earlier
+                  chat is left as it was; its failed turn's row then reads Continued on Work and
+                  opens the new chat. Not yet: per-account Sign out, history import per account, and
+                  an account picker on Settings &gt; Connections and Skills</span
                 ></span
               ></label
             >
@@ -1314,6 +1565,11 @@
             <label
               ><input type="checkbox" /><span
                 >Resume at usage reset
+                <span
+                  class="ui ui-gap"
+                  title="No resume at the reset in apps/ui (grep); after a failed turn it offers to carry the chat on in another agent, or on another account of it (#2756). A notification says when an account runs out of a limit (#2800); its limit card is in the code but no turn shows it yet, since nothing sets a turn&#8217;s limit (chat/items.tsx)."
+                  >UI removed, gaps 11, 62</span
+                >
                 <span class="d"
                   >In review,
                   <a href="https://github.com/Leonxlnx/tastecode/pull/2239">PR #2239</a>: a failed
@@ -1369,7 +1625,12 @@
                 to switch with the failed request in the composer and sends nothing. A model on
                 another provider comes back at the effort it was last used with (in a chat on Opus
                 at xhigh, GPT-5.6 Sol comes back at its last high); another model or account of the
-                same provider keeps the current effort</span
+                same provider keeps the current effort
+                <span
+                  class="ui ui-part"
+                  title="Picking another agent’s model moves the chat with its next message; an old chat stays on its own agent when that agent lists no model for it (#2736); other accounts are not sources in the model picker, but a chat&#8217;s account is picked on the chat box and a chat at rest moves there (#2799); with no account picked, a new chat starts on a signed-in account of its agent, not on a signed-out active one (#2815)."
+                  >new UI: partial, gap 59</span
+                ></span
               ></label
             >
           </li>
@@ -1388,6 +1649,11 @@
                 >Chat and provider errors appear in a compact red shelf above the project and branch
                 shelf, with a plain icon, a recovery action where available, and a dismiss button;
                 dismissal preserves the draft and send guards, and new failures appear again
+                <span
+                  class="ui ui-part"
+                  title="A refused send hands the draft back (gap 10), also a refused new chat&#8217;s to New chat&#8217;s box (#2820); after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); no red shelf with a dismiss button."
+                  >new UI: partial, gap 11</span
+                >
                 <span class="d"
                   >Send stays available when an account cannot be confirmed: the notice reads Could
                   not confirm this account, but you can still send, with Retry instead of Check
@@ -1407,6 +1673,7 @@
             <label
               ><input type="checkbox" /><span
                 >Auto-growing prompt field with ordered optimistic queued sends while a turn runs
+                <span class="ui ui-yes">new UI</span>
                 <span class="d"
                   >Thread, New chat, and composer controls respond to their pane width rather than
                   the whole window, remaining usable beside workspace tools down to 332 px;
@@ -1437,7 +1704,28 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Copy a chat as Markdown
+                <span class="ui ui-new">new in his UI</span>
+                <span class="d"
+                  >one more entry in a chat's sidebar menu, for a chat whose messages are open in
+                  the window: the title, agent, model and folder, then what you and the agent wrote,
+                  its questions with your answers, notes, and per turn its commands, changed files
+                  with line counts, helpers and the rest counted; a long chat's earlier turns are
+                  read first; thinking and tool output stay out
+                  (<code>chat/copy-markdown.ts</code>)</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Queued prompts are editable and reorderable by drag handle before they fire
+                <span
+                  class="ui ui-part"
+                  title="Waiting messages stand in a card over the chat box with Send now on each and Send next now, which stop the turn and send that message first (#2788); Edit, Move up, Move down and Remove (#2722) are in the code but drawn nowhere, since waiting messages left the thread; no drag handle. After a Stop they wait until you send again (#2751)."
+                  >new UI: partial, gap 8</span
+                >
                 <span class="d"
                   >a prompt taken back for editing returns to its chat's draft even when another
                   chat or draft took over the composer before the delete finished; after a Stop,
@@ -1453,6 +1741,11 @@
               ><input type="checkbox" /><span
                 >Slash commands, skills and MCP servers from /, $, or @ with keyboard navigation, a
                 compact resource picker, and picks that sit inline in the message as chips
+                <span
+                  class="ui ui-part"
+                  title="/ commands, $ skills and @ MCP servers with keyboard navigation (#2715); a pick goes in as text ($name, @server), not as a chip; fewer app commands (gap 19); /status and /goal joined, and the menu also opens mid-message (#2795). A $ skill reaches Grok as the skill command it runs (#2814); the $ list does not show Grok&#8217;s project skills yet. @ lists MCP servers only, not project files (after launch). Each chat’s unsent text is kept, also over a restart, and /clear leaves no draft in the old chat&#8217;s box (#2817); New chat keeps one draft, not one per project (#2752)."
+                  >new UI: partial, gap 19</span
+                >
                 <span class="d"
                   >/ at the start of a message lists TasteCode commands (/new and its alias /clear
                   start a new chat and /model opens the model picker for every provider,
@@ -1472,36 +1765,37 @@
                   prompt shows the same chips in the transcript; skills share the Skills screen
                   icon, MCP servers the MCP screen icon, and built-in commands such as /goal, /init,
                   /review and /compact have their own; Enter on an exactly typed command without
-                  arguments sends it at once; @ lists MCP servers; $ lists skills; the provider list
-                  comes from commands.list: Claude Code from an open chat or, for a project without
-                  one, the cached background probe, with the built-ins that change state TasteCode
-                  owns and terminal-only commands hidden (only Claude's own rows: a custom, plugin
-                  or MCP command of another name stays, and each Claude row says whether it is
-                  built-in, custom, plugin or MCP; /advisor is listed and runs through the SDK);
-                  Codex from a fixed list of the app-server actions /goal, /compact and /review,
-                  which its chats send as thread/goal/*, thread/compact/start and review/start
-                  requests instead of text (a goal answer shows as a short assistant turn; checked
-                  against a fake app-server only; a review is one turn that ends when Codex ends it
-                  and answers with the review, not the reviewer's inner turn and messages; checked
-                  on a Codex 0.166 capture only), plus /init, which sends TasteCode's own prompt to
-                  create or improve AGENTS.md as a normal turn (Codex's TUI does the same with its
-                  own prompt; checked against a fake app-server only); Grok, OpenCode and other ACP
-                  agents from a live chat or a probe (a Grok or ACP chat sends a leading /name
-                  without the first prompt's session instructions, which wait for the next prompt,
-                  because the agent runs a command only at the start of a prompt; Grok's print-mode
-                  chats hand the prompt to the same agent session, read from the grok binary,
-                  checked against fakes only; an OpenCode chat sends a leading /name it lists to its
-                  session command route with the rest as arguments; v1 servers only, checked against
-                  a fake server); Cursor from the custom command folders (.cursor/commands and
-                  .claude/commands in the project and home) and skill folders its print-mode turns
-                  expand, read from disk without a process (team, global and plugin commands are not
-                  listed; checked against temp folders only); Antigravity from the read-only
-                  commands agy's print mode answers itself (/quota, /credits, /effort, /hooks,
-                  /help, /changelog, plus /usage, /model, /skills, /permissions and /config with an
-                  argument), run with JSON output and shown as a reply without touching the chat's
-                  conversation, and the skills in .agents/skills, _agents/skills and
-                  ~/.gemini/config/skills, which a leading /name expands (a command goes without the
-                  first prompt's session instructions; checked against fakes and agy 1.4.7's
+                  arguments sends it at once; @ lists MCP servers; $ lists skills (both the chat's
+                  account's, on New chat the account picked or the one new chats start on); the
+                  provider list comes from commands.list: Claude Code from an open chat or, for a
+                  project without one, the cached background probe, with the built-ins that change
+                  state TasteCode owns and terminal-only commands hidden (only Claude's own rows: a
+                  custom, plugin or MCP command of another name stays, and each Claude row says
+                  whether it is built-in, custom, plugin or MCP; /advisor is listed and runs through
+                  the SDK); Codex from a fixed list of the app-server actions /goal, /compact and
+                  /review, which its chats send as thread/goal/*, thread/compact/start and
+                  review/start requests instead of text (a goal answer shows as a short assistant
+                  turn; checked against a fake app-server only; a review is one turn that ends when
+                  Codex ends it and answers with the review, not the reviewer's inner turn and
+                  messages; checked on a Codex 0.166 capture only), plus /init, which sends
+                  TasteCode's own prompt to create or improve AGENTS.md as a normal turn (Codex's
+                  TUI does the same with its own prompt; checked against a fake app-server only);
+                  Grok, OpenCode and other ACP agents from a live chat or a probe (a Grok or ACP
+                  chat sends a leading /name without the first prompt's session instructions, which
+                  wait for the next prompt, because the agent runs a command only at the start of a
+                  prompt; Grok's print-mode chats hand the prompt to the same agent session, read
+                  from the grok binary, checked against fakes only; an OpenCode chat sends a leading
+                  /name it lists to its session command route with the rest as arguments; v1 servers
+                  only, checked against a fake server); Cursor from the custom command folders
+                  (.cursor/commands and .claude/commands in the project and home) and skill folders
+                  its print-mode turns expand, read from disk without a process (team, global and
+                  plugin commands are not listed; checked against temp folders only); Antigravity
+                  from the read-only commands agy's print mode answers itself (/quota, /credits,
+                  /effort, /hooks, /help, /changelog, plus /usage, /model, /skills, /permissions and
+                  /config with an argument), run with JSON output and shown as a reply without
+                  touching the chat's conversation, and the skills in .agents/skills, _agents/skills
+                  and ~/.gemini/config/skills, which a leading /name expands (a command goes without
+                  the first prompt's session instructions; checked against fakes and agy 1.4.7's
                   captured /usage output only); when the probe failed, the menu says "Couldn't load
                   commands." and asks again the next time it opens; after skill and MCP server chips
                   / still opens the menu and puts the picked command in front of them, since
@@ -1511,7 +1805,8 @@
                   and the pull request view's Chat button adds its prompt behind an unsent draft
                   instead of replacing it; when browser storage is full, the drafts that fit keep
                   saving, a saved draft is never cut back, and a New chat draft stays with its
-                  project</span
+                  project, also after the project is removed and added again; removing the project
+                  on screen hands its draft to the next only when that one has none of its own</span
                 ></span
               ></label
             >
@@ -1520,6 +1815,11 @@
             <label
               ><input type="checkbox" /><span
                 >Steer mid-turn where the engine supports it
+                <span
+                  class="ui ui-yes"
+                  title="Send now on a waiting message, or Ctrl/Cmd+Enter in the box, hands it to the running turn where the server allows it (#2722)."
+                  >new UI</span
+                >
                 <span class="d"
                   >Enter queues while an agent runs; Ctrl/Command+Enter and the visible Steer
                   control redirect the current turn; every queued row can also steer immediately,
@@ -1557,6 +1857,11 @@
                 deprecated; GPT 6.1 Sol, Astra, Luna, Daybreak, Fable 5.1 and the Claude 5.5 lineup
                 including Haiku 5.5 stay enabled when discovered; new models start enabled unless
                 they are an older generation
+                <span
+                  class="ui ui-yes"
+                  title="His picker lists every agent’s live models; models hidden in Settings › Models stay out (#2723, #2731); the classic layout details were not compared."
+                  >new UI</span
+                >
                 <span class="d"
                   >visibility stores only explicit choices (harness.modelVisibility.v2): defaults
                   follow the catalog, a newer generation hides the older one per source in the same
@@ -1587,6 +1892,11 @@
               ><input type="checkbox" /><span
                 >Per-model effort slider and Fast toggle only when declared by the model;
                 unsupported control regions are omitted
+                <span
+                  class="ui ui-yes"
+                  title="Effort levels per model; the Fast switch only where the model declares a faster tier (#2723)."
+                  >new UI</span
+                >
                 <span class="d"
                   >the composer model button shows the level by name only (High, Extra High), with
                   no dot row; its short model name keeps the GPT family and version (GPT-6 Astra,
@@ -1599,6 +1909,11 @@
             <label
               ><input type="checkbox" /><span
                 >Model, effort, speed, Creatify, and permissions remembered per chat
+                <span
+                  class="ui ui-part"
+                  title="Model, effort, mode and Creatify kept per chat (#2715); Fast is one choice for every chat, kept on this computer (#2723)."
+                  >new UI: partial, gap 12</span
+                >
                 <span class="d"
                   >chat switches, catalog failures, hidden models, late discovery, and restart
                   preserve the last valid same-source choice; cross-provider overrides never reach a
@@ -1615,9 +1930,40 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Plan mode: the agent plans first and changes no files; the plan comes back as a
+                card with Build it and Revise
+                <span
+                  class="ui ui-yes"
+                  title="Plan row in the Mode menu and /plan, where the agent can plan (#2825, #2832)."
+                  >new UI</span
+                >
+                <span class="d"
+                  >Claude Code runs a plan turn in its plan permission mode and hands the plan over
+                  through ExitPlanMode, which the turn refuses so the user decides; Codex runs its
+                  Plan collaboration mode in a read-only sandbox and returns a plan item; Grok in
+                  print mode (Full access) runs --permission-mode plan. Grok over ACP (Ask first,
+                  Auto-approve) has no plan mode: the server tells it to only plan and the turn runs
+                  read-only (edits refused, commands asked), and the card calls it a plain plan.
+                  Engines that declare no plan capability do not offer it, and the server refuses a
+                  plan turn for them. Build it leaves plan mode and tells the agent to go ahead;
+                  Revise keeps plan mode on and focuses the chat box. A chat whose newest turn
+                  planned opens in plan mode; a waiting prompt keeps its mode and is never handed
+                  into a running turn of the other kind.</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Include or exclude individual catalog models in Settings while every catalog choice
                 remains visible; each source has All and None, applied as one change; a source with
-                more than 20 models notes how many of them the model picker shows</span
+                more than 20 models notes how many of them the model picker shows
+                <span
+                  class="ui ui-yes"
+                  title="Settings › Models: a switch per model, Show all and Hide all per agent, how many show, kept on the server (#2723)."
+                  >new UI</span
+                ></span
               ></label
             >
           </li>
@@ -1625,6 +1971,11 @@
             <label
               ><input type="checkbox" /><span
                 >Stored custom model ids remain selectable and are still sent unchanged
+                <span
+                  class="ui ui-gap"
+                  title="No custom model ids in apps/ui (grep), also with #2723."
+                  >UI removed, gap 57</span
+                >
                 <span class="d">new custom-model management is parked in beta Settings</span></span
               ></label
             >
@@ -1632,7 +1983,12 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Context chip with git branch and live diff stats</span
+                >Context chip with git branch and live diff stats
+                <span
+                  class="ui ui-part"
+                  title="The chip shows the branch, and picking one switches the folder’s branch on the server (#2718); what is uncommitted shows as +N −M in a menu row, not on the chip."
+                  >new UI: partial, gap 13</span
+                ></span
               ></label
             >
           </li>
@@ -1641,6 +1997,11 @@
               ><input type="checkbox" /><span
                 >Context window usage shown beside the picker only when the source supplies a
                 compatible current-context numerator
+                <span
+                  class="ui ui-part"
+                  title="Context usage is in Chat info, not beside the picker."
+                  >new UI: partial</span
+                >
                 <span class="d"
                   >Codex and Claude Code send a separate context reading after each request (the
                   latest request's tokens over the model's window), so their chats show the ring
@@ -1657,6 +2018,7 @@
             <label
               ><input type="checkbox" /><span
                 >Permission mode selector
+                <span class="ui ui-yes">new UI</span>
                 <span class="d"
                   >ask, auto, auto-review, and full; each provider remembers its own last choice;
                   Auto-review says a reviewer checks elevated actions without naming a
@@ -1681,14 +2043,24 @@
                 mode no longer accepts then fails an image; attachments can send without typed text
                 and name a new session from their filenames, while rejected sends restore the
                 original draft and attachment set; in the web build a drop or a paste says by name
-                that it needs the desktop app</span
+                that it needs the desktop app
+                <span
+                  class="ui ui-part"
+                  title="Images and files, paste and drop; pictures open in a full-window viewer (#2713); a picture in the chat box shows a bigger preview on hover (#2792); a reloaded message shows its attachments before its words (#2747); capability gating, PDF and video in part (gap 21)."
+                  >new UI: partial, gap 21</span
+                ></span
               ></label
             >
           </li>
           <li>
             <label
               ><input type="checkbox" /><span
-                >Voice dictation with a recorder bar and explicit local discard</span
+                >Voice dictation with a recorder bar and explicit local discard
+                <span
+                  class="ui ui-yes"
+                  title="A recorder bar with Discard, the level, the time and Stop (#2715)."
+                  >new UI</span
+                ></span
               ></label
             >
           </li>
@@ -1696,6 +2068,11 @@
             <label
               ><input type="checkbox" /><span
                 >Creatify in the prompt bar: the agent uses the bundled creative skill that fits
+                <span
+                  class="ui ui-yes"
+                  title="The Creatify switch in the chat box, kept per chat (#2715)."
+                  >new UI</span
+                >
                 <span class="d"
                   >replaces the Design button; a prompt sent with it on gets a short note in front
                   that lists the creative skills shipped with TasteCode and where each SKILL.md is,
@@ -1711,6 +2088,7 @@
             <label
               ><input type="checkbox" /><span
                 >Prompts and chats from the removed Design workflow behave as ordinary ones
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >the server's multi-phase Design workflow was removed on 2026-11-22; a prompt that
                   still carries the old Design marker (an old client or queued prompt) is an
@@ -1740,6 +2118,11 @@
             <label
               ><input type="checkbox" /><span
                 >Streaming markdown with syntax highlighting
+                <span
+                  class="ui ui-yes"
+                  title="Markdown streams; code blocks are highlighted, while streaming at most every few hundred milliseconds (#2713); a streamed answer is laid out as it arrives and revealed a few characters a frame, 100-180 ms behind the agent, by the classic interface's clock, without its fading edge (#2841)."
+                  >new UI</span
+                >
                 <span class="d"
                   >the visible live tail applies each versioned suffix once through the bounded
                   incremental parser; while a reply streams, a table shows each row once its line is
@@ -1779,7 +2162,32 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Links and file names in replies open inside the app
+                <span class="ui ui-new">new in his UI</span>
+                <span class="d"
+                  >a web address in a reply opens in the right panel's Browser, and Ctrl+click
+                  (⌘+click on a Mac) opens it in the system's browser; http to another machine and
+                  mailto always go to the system (http, https and mailto only); a file the chat's
+                  folder has, named in inline code, a Markdown link or the text (src/a.ts,
+                  src/a.ts:12:5, #L12, an absolute path inside the folder, a/ and b/ diff prefixes,
+                  a bare name the folder has once), opens in the panel's Files at its line, and
+                  Shift+click shows it in Explorer or Finder; only files inside the chat's folder
+                  become links, looked up once a reply has settled (never while it streams), all of
+                  a moment's names against the folder's file list, with a folder-by-folder walk for
+                  files git ignores (<code>features/links/</code>)</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Code blocks and tables with their own header row
+                <span
+                  class="ui ui-part"
+                  title="Code blocks show the language, Wrap, Download and Copy under the pointer (#2713); a text block reads Plain text and downloads as .txt (#2818); tables have no header row or actions."
+                  >new UI: partial, gap 25</span
+                >
                 <span class="d"
                   >the language label sits on the block's left edge and Wrap, Download and Copy on
                   its right edge, leaving no gap above the code; a fence without a language shows a
@@ -1799,6 +2207,7 @@
             <label
               ><input type="checkbox" /><span
                 >The transcript lines up with the prompt text
+                <span class="ui ui-na">not compared</span>
                 <span class="d"
                   >prose, code, tables, file cards and the right edge of user bubbles sit 17 px
                   inside the prompt bar's edges at every width, in the main chat, the side chat and
@@ -1814,6 +2223,7 @@
             <label
               ><input type="checkbox" /><span
                 >Safe project-file actions in completed replies
+                <span class="ui ui-gap">UI removed, gap 31</span>
                 <span class="d"
                   >Desktop reveals validated files inside the selected project; outside-project and
                   network paths stay grey with their blocked reason in the hover tooltip and for
@@ -1826,6 +2236,9 @@
             <label
               ><input type="checkbox" /><span
                 >Every item type first class
+                <span class="ui ui-part" title="Reasoning is not drawn."
+                  >new UI: partial, gap 26</span
+                >
                 <span class="d"
                   >message, reasoning, plan, command, file change, tool call, subagent activity,
                   error; completed narration stays visible while tool output remains ordered and
@@ -1842,6 +2255,11 @@
             <label
               ><input type="checkbox" /><span
                 >Subagent rows for Claude Code, Codex and Grok
+                <span
+                  class="ui ui-yes"
+                  title="Helper rows with name, task, tools, tokens, a live clock or how it ended; each opens in the Helpers tool (#2714)."
+                  >new UI</span
+                >
                 <span class="d"
                   >name, task, Running, Failed or Stopped, tool and token counts, live time or
                   duration, and a Background tag; a row opens to the task, newest tool and report;
@@ -1857,6 +2275,11 @@
             <label
               ><input type="checkbox" /><span
                 >Virtualized list with folded deltas once per frame
+                <span
+                  class="ui ui-part"
+                  title="Deltas reach the page in 24 ms batches; a long chat keeps only the turns near the screen and its newest two in the page, the others an empty space as tall as they were when last drawn (#2812, turn windows, not a row-level virtual list); it opens on its newest 30 turns."
+                  >new UI: partial</span
+                >
                 <span class="d"
                   >completed replay rebuilds 10,000 items linearly, while active-tail search stays
                   bounded independently of transcript length; fresh opens discard superseded deltas
@@ -1877,6 +2300,9 @@
             <label
               ><input type="checkbox" /><span
                 >Long chats open with their newest turns and load earlier ones while scrolling up
+                <span class="ui ui-yes" title="Newest 30 turns first, earlier ones near the top."
+                  >new UI</span
+                >
                 <span class="d"
                   >a cold open shows the newest ten whole turns and fetches twenty more as the
                   reader nears the top, keeping the row being read in place; a quiet pill says when
@@ -1895,6 +2321,7 @@
               ><input type="checkbox" /><span
                 >Working for status above the reply throughout active turns, with a live elapsed
                 time that becomes Worked for when the reply ends
+                <span class="ui ui-yes">new UI</span>
                 <span class="d"
                   >the timer reserves space above live messages and tool rows, counts from the turn
                   start, and stops at completion; completed tool details remain in the work summary;
@@ -1911,6 +2338,7 @@
             <label
               ><input type="checkbox" /><span
                 >Completed work in one collapsible summary
+                <span class="ui ui-yes">new UI</span>
                 <span class="d"
                   >each completed model reply folds thoughts, work notes, and tool activity into one
                   closed disclosure while the final answer stays visible; the summary can be opened
@@ -1934,6 +2362,7 @@
             <label
               ><input type="checkbox" /><span
                 >Turn navigation, jump between turns
+                <span class="ui ui-gap" title="Jump to latest only.">UI removed, gap 32</span>
                 <span class="d"
                   >saved chats open at the bottom and stay there as content loads or changes size;
                   Jump to latest chases the end of an answer that is still growing, lands there and
@@ -1951,10 +2380,18 @@
             >
           </li>
           <li>
-            <label><input type="checkbox" /><span>In-thread search</span></label>
+            <label
+              ><input type="checkbox" /><span
+                >In-thread search <span class="ui ui-yes" title="Find bar.">new UI</span></span
+              ></label
+            >
           </li>
           <li>
-            <label><input type="checkbox" /><span>Interrupt a running turn</span></label>
+            <label
+              ><input type="checkbox" /><span
+                >Interrupt a running turn <span class="ui ui-yes">new UI</span></span
+              ></label
+            >
           </li>
           <li>
             <label
@@ -1963,7 +2400,12 @@
                 prompt, and Revert on user messages without layout movement; a draft that Edit as
                 new prompt replaces comes back with Ctrl/Command+Z or the notice's Restore; restore
                 buttons draw a history clock and say what they restore, to before this prompt or
-                this turn</span
+                this turn
+                <span
+                  class="ui ui-yes"
+                  title="Copy; Edit as a new message puts the words in the box, whose undo brings back what was there (#2713); Restore to before a message or turn, with Undo (#2722); Fork stays hidden."
+                  >new UI</span
+                ></span
               ></label
             >
           </li>
@@ -1971,6 +2413,7 @@
             <label
               ><input type="checkbox" /><span
                 >Immediate optimistic first message before the provider responds
+                <span class="ui ui-yes">new UI</span>
                 <span class="d"
                   >new tasks show the user row plus exactly one stable Working and Stop surface
                   before the next paint; a reopened 1,513-event Desktop trace captured the same
@@ -1996,21 +2439,30 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Live token spend, command duration and exit codes on command items</span
+                >Live token spend, command duration and exit codes on command items
+                <span class="ui ui-na" title="Not compared field by field (GAP-LIST, Unsure)."
+                  >not compared</span
+                ></span
               ></label
             >
           </li>
           <li>
             <label
               ><input type="checkbox" /><span
-                >The agent's plan for the turn rendered as its own item</span
+                >The agent's plan for the turn rendered as its own item
+                <span class="ui ui-yes">new UI</span></span
               ></label
             >
           </li>
           <li>
             <label
               ><input type="checkbox" /><span
-                >Image viewer overlay for attached and produced images</span
+                >Image viewer overlay for attached and produced images
+                <span
+                  class="ui ui-yes"
+                  title="Pictures attached or shown in replies open over the window, with zoom and Download (#2713)."
+                  >new UI</span
+                ></span
               ></label
             >
           </li>
@@ -2025,13 +2477,23 @@
         <ul class="check">
           <li>
             <label
-              ><input type="checkbox" /><span>Turn-level diff, expandable per file</span></label
+              ><input type="checkbox" /><span
+                >Turn-level diff, expandable per file
+                <span class="ui ui-yes" title="Changed-files card with a diff per file."
+                  >new UI</span
+                ></span
+              ></label
             >
           </li>
           <li>
             <label
               ><input type="checkbox" /><span
                 >Dedicated Review workspace with exact old and new line numbers
+                <span
+                  class="ui ui-part"
+                  title="His Changes tool lists uncommitted files with a diff per file."
+                  >new UI: partial, gap 42</span
+                >
                 <span class="d"
                   >current checkout against HEAD, including staged, unstaged and untracked files;
                   structured hunks, collapsed unchanged ranges, changed-file tree and live
@@ -2046,6 +2508,11 @@
             <label
               ><input type="checkbox" /><span
                 >Commit, push and create a pull request from Review
+                <span
+                  class="ui ui-yes"
+                  title="The foot of Changes commits with a written or drafted message, pushes or publishes the branch, and opens a pull request (#2720)."
+                  >new UI</span
+                >
                 <span class="d"
                   >Commit: an editable message, Draft from the background model, Copy and
                   Ctrl/Cmd+Enter; it commits what Review shows, untracked files included, and waits
@@ -2063,7 +2530,52 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Comment on lines in Changes and send them to the chat as one message
+                <span class="ui ui-new" title="#2827">new in his UI</span>
+                <span class="d"
+                  >a line's number in a file's diff opens a box under it (drag over the numbers or
+                  Shift for a range; Enter keeps, Shift+Enter a new line, Esc cancels); kept
+                  comments sit under their lines with Edit and Remove; a row over the commit box
+                  counts the pending review, Discard asks in place, Send puts one plain-text message
+                  in the chat (file:line, the quoted lines with their diff sign, the comment) and
+                  clears it; kept per chat like an unsent draft, so it survives switching chats and
+                  a relaunch; only with a chat on the card (<code>features/review</code>)</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Pull request status and Fix CI in Changes
+                <span
+                  class="ui ui-yes"
+                  title="Under the branch row of the Changes foot: checks running, passed or which job failed, the review decision, and Fix CI (#2844)."
+                  >new UI</span
+                >
+                <span class="d"
+                  >under the branch and its PR chip, while the pull request is open: Checks running,
+                  Checks passed, or the failed job by name ("X and 2 more failed", from the desktop
+                  host's prs.detail, asked only while checks fail and at most every 5 min), and the
+                  review decision (Approved, Changes asked, Review required;
+                  pullRequests.forCheckout reviewDecision). Read again while Changes is up and the
+                  window visible: every 60 s while checks run, every 5 min while open, never once
+                  merged or closed, and when the chat's turn starts or ends; nothing on the
+                  streaming path. Fix CI (the chat working in that folder, idle) reads the end of
+                  the failed GitHub Actions job's log through the desktop host (prs.log: gh api
+                  repos/O/R/actions/jobs/J/logs, last 60 lines up to the last error, timestamps and
+                  colours out) and sends the chat's agent one plain-text message: the job, its
+                  workflow, the pull request, the job page, the log, and "fix it on this branch and
+                  push"; any provider</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Per-hunk and per-file accept or reject
+                <span class="ui ui-gap">UI removed, gap 33</span>
                 <span class="d"
                   >isolated chats only; Review in a Local chat shows the turn's patch, since its
                   edits share the user's own checkout</span
@@ -2075,6 +2587,9 @@
             <label
               ><input type="checkbox" /><span
                 >One-click Undo on a completed edited-files block
+                <span class="ui ui-part" title="Undo on the newest turn’s files card only (#2722)."
+                  >new UI: partial, gap 24</span
+                >
                 <span class="d"
                   >reverses only that block's exact patch, keeps the conversation and unrelated
                   work, and fails closed when a file changed afterwards</span
@@ -2087,7 +2602,10 @@
               ><input type="checkbox" /><span
                 >Approval cards with command and working directory, answerable mid-turn; Allow once
                 is the only primary button, beside secondary Deny, Stop the turn and Always this
-                session</span
+                session
+                <span class="ui ui-part" title="Once, session and deny; no Stop the turn."
+                  >new UI: partial, gap 34</span
+                ></span
               ></label
             >
           </li>
@@ -2095,7 +2613,12 @@
             <label
               ><input type="checkbox" /><span
                 >Auto-review by default where supported; Full access otherwise. Saved choices take
-                priority.</span
+                priority.
+                <span
+                  class="ui ui-part"
+                  title="A new chat starts in Ask until another mode is picked (chat/outgoing.ts); saved choices are kept; after an upgrade a window with no choices of its own takes the server’s composer defaults once (#2733)."
+                  >new UI: partial</span
+                ></span
               ></label
             >
           </li>
@@ -2103,6 +2626,11 @@
             <label
               ><input type="checkbox" /><span
                 >Checkpoint every turn, reversible rollback with changed-file inspection
+                <span
+                  class="ui ui-yes"
+                  title="Restore to before a message lists what goes and the files changed since, with Undo (#2722); the Restored line with its Undo stays after the restore and over a relaunch (#2810)."
+                  >new UI</span
+                >
                 <span class="d"
                   >Git refs protect saved states; shared-checkout guards wait for active and
                   stopping agents; nested project restore stays in scope. Filesystem-native Git
@@ -2116,8 +2644,12 @@
                   recedes everything below it, names the files that go back, and moves the cut with
                   a click or the Up and Down keys. A checkout that matches HEAD is checkpointed from
                   one status instead of rebuilding its tree (5 git runs instead of 11 before the
-                  agent gets the turn), and a turn's two checkpoint refs are written in one git
-                  run</span
+                  agent gets the turn), and a turn's two checkpoint refs are written in one git run.
+                  A restore puts back only the files the chat changed since that checkpoint (what
+                  its agent and the sub-agents it started reported writing: file changes and turn
+                  diffs); files other chats, the user, editors or generators changed stay as they
+                  are, the confirmation lists only the chat's files, and Undo puts back the same
+                  files</span
                 ></span
               ></label
             >
@@ -2125,7 +2657,8 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Permission mode visible at all times in the composer</span
+                >Permission mode visible at all times in the composer
+                <span class="ui ui-yes">new UI</span></span
               ></label
             >
           </li>
@@ -2142,6 +2675,7 @@
             <label
               ><input type="checkbox" /><span
                 >Project and Files tab paths open their folder
+                <span class="ui ui-yes">new UI</span>
                 <span class="d"
                   >in the desktop app the project name and the open file's path in the Files tab
                   toolbar are buttons that show them in Explorer or Finder, a right-click or the
@@ -2157,6 +2691,11 @@
             <label
               ><input type="checkbox" /><span
                 >Show outside Codex, Claude Code, and Grok chats in projects added in TasteCode
+                <span
+                  class="ui ui-na"
+                  title="The server lists them, so they should appear; not checked (GAP-LIST, Unsure)."
+                  >not compared</span
+                >
                 <span class="d"
                   >Local chat history keeps its rich formatting and refreshes in the background.
                   Provider scans never add projects; the TasteCode project list controls imports.
@@ -2182,6 +2721,7 @@
             <label
               ><input type="checkbox" /><span
                 >Import chats from other apps
+                <span class="ui ui-gap">UI removed, gap 66</span>
                 <span class="d"
                   >Settings, Import chats lists what Codex, Claude Code, Grok, T3 Code and OpenCode
                   saved on this computer, wherever it ran: an app filter with a count per app, one
@@ -2204,6 +2744,7 @@
             <label
               ><input type="checkbox" /><span
                 >Provider history import reads only what changed
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >the refresh runs every 15 s while chats change or the app is used and backs off
                   to 2 minutes while idle; what a source listed per transcript is kept in the app
@@ -2226,6 +2767,9 @@
               ><input type="checkbox" /><span
                 >History size report, NDJSON export, previewed cleanup with an archive, and database
                 space reclamation
+                <span class="ui ui-na" title="The GAP-LIST found no classic UI for it."
+                  >not compared</span
+                >
                 <span class="d"
                   >explicit local maintenance; active tasks and private checkouts remain; compact
                   folds streamed text fragments already represented by completed items while
@@ -2238,6 +2782,9 @@
             <label
               ><input type="checkbox" /><span
                 >Add project by folder, multiple projects at once
+                <span class="ui ui-part" title="Open folder and New project; no folder drop."
+                  >new UI: partial, gap 47</span
+                >
                 <span class="d"
                   >project loading and failures remain explicit; Retry remains available and a
                   reconnect recovers automatically; the no-project action uses the existing folder
@@ -2264,6 +2811,7 @@
             <label
               ><input type="checkbox" /><span
                 >Multiple concurrent sessions per project with live status
+                <span class="ui ui-yes">new UI</span>
                 <span class="d"
                   >conversation loading is distinct from a true zero-turn thread, whose composer
                   remains available; a chat whose transcript read fails says it could not be loaded,
@@ -2278,6 +2826,9 @@
             <label
               ><input type="checkbox" /><span
                 >Public-beta sessions survive restart, backed by the server-owned SQLite event log
+                <span class="ui ui-yes" title="Chats are read from the server’s store."
+                  >new UI</span
+                >
                 <span class="d"
                   >unreadable stored events are retained and skipped without blocking readable
                   history, imported local history or startup; SQL JSON filters tolerate malformed
@@ -2298,6 +2849,11 @@
             <label
               ><input type="checkbox" /><span
                 >Private git worktree per session, requested and managed from the UI
+                <span
+                  class="ui ui-yes"
+                  title="Where it runs: Local or a private checkout (Worktree) for a new chat, made by the server (#2718)."
+                  >new UI</span
+                >
                 <span class="d"
                   >when a chat's nested project folder is deleted, uncommitted work at the checkout
                   root still asks before discard, and the checkout is not dropped</span
@@ -2308,14 +2864,24 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Worktree branch shown as a tag on the session row</span
+                >Worktree branch shown as a tag on the session row
+                <span
+                  class="ui ui-part"
+                  title="An isolated chat shows its branch in its chat box; no tag on the row."
+                  >new UI: partial, gap 14</span
+                ></span
               ></label
             >
           </li>
           <li>
             <label
               ><input type="checkbox" /><span
-                >Checkout discard dialog before destructive switches</span
+                >Checkout discard dialog before destructive switches
+                <span
+                  class="ui ui-yes"
+                  title="A chat whose private checkout holds uncommitted work is deleted only after you say to discard it (#2718)."
+                  >new UI</span
+                ></span
               ></label
             >
           </li>
@@ -2323,6 +2889,11 @@
             <label
               ><input type="checkbox" /><span
                 >Git branch and diff stats detected live for the context chip
+                <span
+                  class="ui ui-part"
+                  title="The chip shows the branch, and picking one switches the folder’s branch on the server (#2718); what is uncommitted shows as +N −M in a menu row, not on the chip."
+                  >new UI: partial, gap 13</span
+                >
                 <span class="d"
                   >agent turns refresh them only after the project becomes idle; new chats default
                   to main and remember the last branch picked for each project; workspace branches
@@ -2340,6 +2911,9 @@
               ><input type="checkbox" /><span
                 >Pull-request library for authored, review-requested, and reviewed PRs across every
                 state for the signed-in GitHub account
+                <span class="ui ui-part" title="Yours, reviewing and closed; no filters."
+                  >new UI: partial, gap 41</span
+                >
                 <span class="d"
                   >composable state, review, merge, repository, author, and base-branch filters with
                   search and cached lazy loading; missing or signed-out GitHub CLI setup opens the
@@ -2352,6 +2926,11 @@
             <label
               ><input type="checkbox" /><span
                 >Full pull-request management from summary, files, and activity views
+                <span
+                  class="ui ui-part"
+                  title="Merge and auto-merge bound to the head read, review (Comment, Approve, Request changes), close and reopen, draft, update branch, rerun checks, reviewers, assignees, labels, milestone and base (#2718); no inline threads; files without the classic diff review."
+                  >new UI: partial, gaps 39, 40</span
+                >
                 <span class="d"
                   >inline base, reviewer, assignee, label, milestone and status controls; checks,
                   Diffs-powered file review, inline threads, comments, reviews, branch updates,
@@ -2369,6 +2948,11 @@
             <label
               ><input type="checkbox" /><span
                 >Persistent per-session and per-day usage accounting
+                <span
+                  class="ui ui-yes"
+                  title="Per-chat tokens and cost in Chat info; Settings › Usage shows tokens a day per agent (#2716)."
+                  >new UI</span
+                >
                 <span class="d"
                   >provider-neutral server-owned totals feed the live session and today summaries;
                   malformed or parser-stale generated caches trigger a cold rebuild; failed
@@ -2400,6 +2984,11 @@
             <label
               ><input type="checkbox" /><span
                 >Model prices as cited data
+                <span
+                  class="ui ui-yes"
+                  title="Settings › Usage values tokens at the server’s list prices; ≈ marks a model priced from a sibling (#2716)."
+                  >new UI</span
+                >
                 <span class="d"
                   >each price row in apps/server/src/model-prices.ts names its official pricing page
                   and check date (Anthropic, OpenAI, xAI and Google, checked 2026-10-17); ids match
@@ -2414,6 +3003,11 @@
             <label
               ><input type="checkbox" /><span
                 >Honest Usage cost headline
+                <span
+                  class="ui ui-yes"
+                  title="Settings › Usage says the values are list prices, not what plans bill, and when the total is a partial estimate (#2716)."
+                  >new UI</span
+                >
                 <span class="d"
                   >below 95% priced tokens the dollar value is muted and captioned Partial estimate
                   · N% of tokens priced; estimated model prices are badged approximate</span
@@ -2434,6 +3028,9 @@
             <label
               ><input type="checkbox" /><span
                 >Split view: two chats side by side
+                <span class="ui ui-gap" title="Page tabs show one chat at a time."
+                  >UI removed, gap 50</span
+                >
                 <span class="d"
                   >Open beside in a chat's sidebar menu, or Alt+click the chat, shows it in a second
                   pane to the right with its own header, transcript and composer, for every
@@ -2459,6 +3056,9 @@
             <label
               ><input type="checkbox" /><span
                 >Resizable bottom and right tool panels
+                <span class="ui ui-part" title="Resizable right panel; no bottom panel."
+                  >new UI: partial, gap 86</span
+                >
                 <span class="d"
                   >compact picker for Review, Terminal, Browser, Files, Simulator, Temporary chat,
                   and Agents that stacks into one column in a narrow right panel. Each panel has
@@ -2513,6 +3113,7 @@
             <label
               ><input type="checkbox" /><span
                 >Hiding the right panel fades it out over the chat
+                <span class="ui ui-na">not compared</span>
                 <span class="d"
                   >its column goes at once, but the panel keeps its last open width while it fades
                   and slides out in 260 ms instead of vanishing with the column; its first open
@@ -2525,6 +3126,11 @@
             <label
               ><input type="checkbox" /><span
                 >Interactive iOS Simulator &amp; Android Emulator panel with opt-in agent control
+                <span
+                  class="ui ui-part"
+                  title="iOS Simulator on macOS as before; off macOS the Devices tool lists, starts and shuts down simulators and emulators and attaches a started one to the chat for its agent (#2725); no screen view or input there."
+                  >new UI: partial, gap 79</span
+                >
                 <span class="d"
                   >on-demand setup for pinned expo-device-hub and optional agent-device in the right
                   workspace panel and Settings › Simulator; discovers, creates, boots, and removes
@@ -2545,6 +3151,11 @@
             <label
               ><input type="checkbox" /><span
                 >Ephemeral Temporary chat seeded from the active conversation
+                <span
+                  class="ui ui-part"
+                  title="His Side chat is a separate chat, not seeded from the conversation."
+                  >new UI: partial, gaps 19, 85</span
+                >
                 <span class="d"
                   >normal Thread presentation and matching composer without duplicate parent-status
                   chrome or a full-panel startup spinner; Codex-compatible /side and /btw commands,
@@ -2562,15 +3173,24 @@
             <label
               ><input type="checkbox" /><span
                 >Start subagents on another provider
+                <span
+                  class="ui ui-na"
+                  title="The server gives agents the tools; the Agents tab is gap 30."
+                  >server or adapter</span
+                >
                 <span class="d"
                   >a chat on any active provider (Claude Code, Codex, OpenCode, Antigravity, Grok,
                   Cursor, Pi, or ACP) gets TasteCode's agent tools from a local MCP endpoint
                   (127.0.0.1, a token per chat — direct HTTP, shared stdio-to-HTTP bridge for
                   stdio-only ACP and Cursor --plugin-dir, or Pi's -e RPC extension) and can start
-                  subagents on other providers and wait for them; a subagent starts like a Side
-                  chat, in the chat's checkout at its access level with the project's MCP servers,
-                  and only one level deep (Side chats, ephemeral chats and subagents get no agent
-                  tools); a subagent's events stay out of the chat's stream</span
+                  subagents on other providers and wait for them; start_agent without a provider
+                  runs it on the chat's own provider (and agent); a subagent can also run on an ACP
+                  agent in the roster or a custom harness (start_agent agent), with its own sign-in;
+                  list_agent_models offers every provider and agent whose models the app listed, a
+                  provider's from its active account first; a subagent starts like a Side chat, in
+                  the chat's checkout at its access level with the project's MCP servers, and only
+                  one level deep (Side chats, ephemeral chats and subagents get no agent tools); a
+                  subagent's events stay out of the chat's stream</span
                 ></span
               ></label
             >
@@ -2579,6 +3199,11 @@
             <label
               ><input type="checkbox" /><span
                 >Subagents on other providers only with the user's word
+                <span
+                  class="ui ui-yes"
+                  title="Settings › Agents › Sub-agents and the welcome sheet set whether sub-agents may run on other agents (#2723); the server’s rule applies."
+                  >new UI</span
+                >
                 <span class="d"
                   >the server refuses a subagent on a provider other than the chat's own unless
                   Settings › Models › Sub-agents allows other providers, or the user's newest prompt
@@ -2592,7 +3217,53 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Subagents on other accounts
+                <span
+                  class="ui ui-yes"
+                  title="The Helpers row ends with the account&#8217;s address when a helper runs on the chat&#8217;s agent as another account, and on another agent with two or more accounts whichever it runs as; Settings &gt; Agents &gt; Sub-agents has a switch for it, shown when an agent has two or more accounts (#2729, #2757, feat/helpers-overview). Wording undecided."
+                  >new UI</span
+                >
+                <span class="d"
+                  >a subagent TasteCode starts runs on the chat's own account while it has room and
+                  moves to another account of the same agent when the chat's is near a limit or
+                  several subagents run at once; never on a full, nearly full or signed-out account,
+                  and one that needs a project MCP sign-in stays on the chat's account; no account
+                  with room refuses the start at once and says when one has room again; one that
+                  fails on its account before it changed a file starts again once on another;
+                  list_agent_models tells the agent each account's room; subagents.updateSettings
+                  accounts same keeps them on the chat's account; an engine's own subagents stay
+                  where the engine runs them</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Agent reads plan limits (usage_limits)
+                <span class="ui ui-na" title="An agent tool; nothing in the interface."
+                  >server or adapter</span
+                >
+                <span class="d"
+                  >a read-only agent tool on TasteCode's own agent tools: which account the chat
+                  runs on, each account's held limit windows of the chat's provider and of the
+                  providers subagents can use (share used, window length, reset, how old the reading
+                  is, stale), its room, and the account the pool would start new work on when it has
+                  room and is signed in; answers from held readings only and never asks a vendor;
+                  names accounts by their label, never by id, folder or email</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Agents tab lists the chat's subagents
+                <span
+                  class="ui ui-yes"
+                  title="The Helpers tool lists the chat’s helpers, running ones first (#2714)."
+                  >new UI</span
+                >
                 <span class="d"
                   >the engine's own subagents and the ones TasteCode started on another provider, a
                   Running group above a Finished group, newest first; each row shows its name, the
@@ -2608,6 +3279,11 @@
             <label
               ><input type="checkbox" /><span
                 >Open a subagent from the Agents tab
+                <span
+                  class="ui ui-yes"
+                  title="Pressing a helper in the Helpers tool opens what it was asked and its conversation (#2714)."
+                  >new UI</span
+                >
                 <span class="d"
                   >a row opens its detail in the tab: one TasteCode started shows its own chat
                   read-only and live, with its approvals and questions answerable and a Stop button;
@@ -2632,6 +3308,11 @@
             <label
               ><input type="checkbox" /><span
                 >Subagents on another provider follow their chat
+                <span
+                  class="ui ui-yes"
+                  title="The server stops, ends and deletes them with their chat and asks through the approval card; the Helpers tool shows them, and Stop ends one TasteCode started (#2714)."
+                  >new UI</span
+                >
                 <span class="d"
                   >a chat in Ask mode asks once per start (Allow once, Always this session, Deny,
                   Stop the turn), and an unanswered start ends with its turn; stopping the chat
@@ -2646,6 +3327,11 @@
             <label
               ><input type="checkbox" /><span
                 >Two versions switchable in Settings
+                <span
+                  class="ui ui-part"
+                  title="His organizing modes (Projects, Activity, Timeline, All) replace the two sidebars; Settings › General sets whether chats go to Archived only when you archive them or after some days (#2719)."
+                  >new UI: partial, gaps 44, 76</span
+                >
                 <span class="d"
                   >Classic and Inbox; Inbox settles untouched chats after N days (new profiles start
                   on Classic with three-day settling enabled), while Classic leaves those chats in
@@ -2658,6 +3344,9 @@
             <label
               ><input type="checkbox" /><span
                 >Projects with sessions, both renameable inline
+                <span class="ui ui-yes" title="Chats and projects rename in place (#2719)."
+                  >new UI</span
+                >
                 <span class="d"
                   >open and closed groups use the same chevron-free 28 px row rhythm; scrolling the
                   list reveals a strong divider below the fixed New chat, New project, and Pull
@@ -2681,7 +3370,12 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Pin projects and pin sessions, pinned float to the top</span
+                >Pin projects and pin sessions, pinned float to the top
+                <span
+                  class="ui ui-yes"
+                  title="Chats and projects pin on the server; pinned ones come first (#2719)."
+                  >new UI</span
+                ></span
               ></label
             >
           </li>
@@ -2689,6 +3383,7 @@
             <label
               ><input type="checkbox" /><span
                 >Chats without a project
+                <span class="ui ui-yes">new UI</span>
                 <span class="d"
                   >the new-chat project picker ends with No project ("Gets a folder of its own"),
                   and the palette offers New thread without a project; the first message asks the
@@ -2708,6 +3403,7 @@
             <label
               ><input type="checkbox" /><span
                 >"Needs you" band above Pinned in Classic
+                <span class="ui ui-yes" title="His Activity organizing mode.">new UI</span>
                 <span class="d"
                   >shown only while a chat is blocked on an approval or a question, or failed and
                   unread; blocked chats first, then failures, each the longest wait first; the open
@@ -2725,6 +3421,11 @@
             <label
               ><input type="checkbox" /><span
                 >Archive chats from the Classic sidebar
+                <span
+                  class="ui ui-yes"
+                  title="Archive in the chat menu and an Archived shelf (#2719); no snooze or keep active (gap 44)."
+                  >new UI</span
+                >
                 <span class="d"
                   >Archive is the row's one hover action and takes the time's place, never a spinner
                   or a status dot; running and waiting chats cannot be archived. Rename, Archive and
@@ -2741,6 +3442,7 @@
             <label
               ><input type="checkbox" /><span
                 >Undo recently deleted chats
+                <span class="ui ui-gap">UI removed, gap 46</span>
                 <span class="d"
                   >sidebar delete actions show a top toast with a white Undo button. The toast
                   closes after 5 seconds, pausing on hover or focus within the 10-second undo
@@ -2762,6 +3464,7 @@
                 >Drag to reorder projects and sessions with matching inset drop lines, with the
                 chosen order restored on reload; undragged projects stay newest first, and chats
                 imported later from another provider slot in by date
+                <span class="ui ui-part" title="Pins reorder.">new UI: partial, gap 48</span>
                 <span class="d"
                   >in Classic a project lists its chats by group: done and unread first, then the
                   ones that need you, then working or queued, then read and idle, each group in the
@@ -2776,6 +3479,7 @@
             <label
               ><input type="checkbox" /><span
                 >A project's chats open and close in one motion
+                <span class="ui ui-na">not compared</span>
                 <span class="d"
                   >the drawer's height, fade and the list's own spacing share one 260 ms curve, so
                   the projects below move once instead of jumping 10 px on the first frame and then
@@ -2787,9 +3491,10 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Drag the edge to resize <span class="d">240 to 420 px</span>, with
-                velocity-adaptive macOS detents only while the rail tracks the pointer; drag past
-                the minimum to collapse with a distinct stop</span
+                >Drag the edge to resize <span class="ui ui-gap">UI removed, gap 49</span>
+                <span class="d">240 to 420 px</span>, with velocity-adaptive macOS detents only
+                while the rail tracks the pointer; drag past the minimum to collapse with a distinct
+                stop</span
               ></label
             >
           </li>
@@ -2797,6 +3502,7 @@
             <label
               ><input type="checkbox" /><span
                 >Collapsed rail reveals on edge hover
+                <span class="ui ui-yes">new UI</span>
                 <span class="d"
                   >the same fixed-width surface translates open and closed in 260 ms without
                   clipping its contents</span
@@ -2808,6 +3514,7 @@
             <label
               ><input type="checkbox" /><span
                 >Folding the rail or showing the right panel carries the chat with it
+                <span class="ui ui-na">not compared</span>
                 <span class="d"
                   >the chat pane rides the rail's edge and its centred column slides to its new
                   centre on the rail's 260 ms curve, by transform only, instead of jumping on the
@@ -2821,6 +3528,11 @@
             <label
               ><input type="checkbox" /><span
                 >Spinner for running sessions, unread markers, elapsed status labels
+                <span
+                  class="ui ui-part"
+                  title="Running, unread and waiting marks; no agent mark on the row."
+                  >new UI: partial, gap 52</span
+                >
                 <span class="d"
                   >Classic rows show a 12 px provider mark before the title and a quiet relative
                   time on the right (5m, 3h, 2w); a working spinner or a green finished, yellow
@@ -2837,6 +3549,11 @@
             <label
               ><input type="checkbox" /><span
                 >Canonical provider or agent identity in Classic and Inbox session rows
+                <span
+                  class="ui ui-gap"
+                  title="No agent mark in his chat rows (ChatList.tsx, grep); the GAP-LIST had not checked it."
+                  >UI removed, gap 52</span
+                >
                 <span class="d"
                   >same mark, included in accessible names and bounded beside touch actions; Inbox
                   rows show the source label beside it, while Classic rows keep the provider name in
@@ -2850,6 +3567,11 @@
               ><input type="checkbox" /><span
                 >Delete all of a project's chats after a centered confirmation; project removal uses
                 its own confirmation and never deletes its folder or chats
+                <span
+                  class="ui ui-yes"
+                  title="Delete chats and Remove from sidebar in the project’s menu, each asked first in the menu (#2719); a removed project is no longer New chat&#8217;s or Settings&#8217; project, also over a relaunch (#2811)."
+                  >new UI</span
+                >
                 <span class="d"
                   >both name the project, its folder path and chat count; removal says how to bring
                   the chats back, warns when running chats will stop and is not styled as
@@ -2863,6 +3585,7 @@
               ><input type="checkbox" /><span
                 >Menus and selects open from their trigger and retain their panel through a short
                 exit
+                <span class="ui ui-na">not compared</span>
                 <span class="d"
                   >rapid reopening reverses the same surface; all buttons and popup triggers share
                   one 120 ms colour-only hover fade without press flashes or scaling; open popup
@@ -2879,6 +3602,11 @@
             <label
               ><input type="checkbox" /><span
                 >Account popup exactly as wide as its button
+                <span
+                  class="ui ui-na"
+                  title="Gap 75 cites it; his profile menu replaces the account popup."
+                  >not compared</span
+                >
                 <span class="d"
                   >the rail ends in one raised, rounded identity card with a 32 px avatar (the
                   photo, or the generated seal struck from the profile coin's seed), the name, a 3
@@ -2895,6 +3623,7 @@
             <label
               ><input type="checkbox" /><span
                 >Frosted glass over the app backdrop
+                <span class="ui ui-na">not compared</span>
                 <span class="d">blur 26 px, saturation boost, inset highlights</span></span
               ></label
             >
@@ -2912,6 +3641,7 @@
             <label
               ><input type="checkbox" /><span
                 >Command palette with readable result spacing and reachable keybind settings
+                <span class="ui ui-yes">new UI</span>
                 <span class="d"
                   >the arrow keys move the selection, and only a moving pointer changes it, so a row
                   that scrolls under a resting pointer does not take the selection from the
@@ -2924,6 +3654,11 @@
             <label
               ><input type="checkbox" /><span
                 >Send feedback and Report on errors, to the team's Trecko inbox
+                <span
+                  class="ui ui-part"
+                  title="Help › Send feedback opens the feedback sheet where the server can send feedback, otherwise a new public GitHub issue (#2716); no report from a failed turn (gap 35)."
+                  >new UI: partial, gap 35</span
+                >
                 <span class="d"
                   >the account menu, the command palette, /feedback [text] in the composer and
                   Report on failed turns, action, provider and model errors open one dialog; nothing
@@ -2940,6 +3675,9 @@
             <label
               ><input type="checkbox" /><span
                 >Cross-session title and full-text search with project and agent filters
+                <span class="ui ui-part" title="Titles and messages; no project or agent filters."
+                  >new UI: partial, gap 53</span
+                >
                 <span class="d"
                   >520 px panel with a clear search field, guided empty state, aligned dates, and
                   responsive filter controls; prefix ranking, highlighted snippets, keyboard
@@ -2957,6 +3695,11 @@
             <label
               ><input type="checkbox" /><span
                 >Custom keybinds with hints rendered in the UI
+                <span
+                  class="ui ui-part"
+                  title="A fixed, read-only list; off macOS every shortcut label reads Ctrl with the keys apart, such as Ctrl G (#2816, #2824)."
+                  >new UI: partial, gap 73</span
+                >
                 <span class="d"
                   >22 app, chat, project, and workspace actions; searchable editor where each action
                   is one line of its section's card with its keys as a chip at the far end; a dashed
@@ -2996,6 +3739,11 @@
               ><input type="checkbox" /><span
                 >MCP servers: empty project view until explicitly added, then enable and disable,
                 inspect, per-project scope
+                <span
+                  class="ui ui-yes"
+                  title="Every agent’s MCP servers for the project, added here or loaded from its own settings, switched on or off (#2721); an added server cannot be edited, only removed and added again."
+                  >new UI</span
+                >
                 <span class="d"
                   >a provider selector manages separate Codex, Claude Code, and Grok project
                   definitions; below them a read-only From &lt;provider&gt; settings section lists
@@ -3006,13 +3754,17 @@
                   the list. Claude Code: the servers Claude loads (plugins, user settings, claude.ai
                   connectors) with state and tools, from an open Claude chat or, for a project
                   without one, a cached background probe (about 10-15 s, one at a time, 10-minute
-                  cache, refreshed when Claude or project config files change). Grok: the servers
-                  its configuration loads, including the Claude settings it reads, with state and
-                  tool names, from a cached probe (about 3-6 s, no prompt, session closed
-                  afterwards, one at a time, 10-minute cache, refreshed on Grok config and skill
-                  folder changes). OpenCode: the servers its config loads, with state but no tool
-                  names, from the chat's server or a probe, and an inherited server can be turned
-                  off for a project. Hiding inherited servers follows the provider's declared
+                  cache, refreshed when Claude or project config files change); in Settings &gt;
+                  Connections each is tagged with where Claude loads it from (Project for the
+                  project's .mcp.json, Just you here for local settings, Plugin, Connector, Your
+                  organization; Claude Code's own for its user settings), and its row and Remove say
+                  where it applies (a project server: shared with the project, not every project).
+                  Grok: the servers its configuration loads, including the Claude settings it reads,
+                  with state and tool names, from a cached probe (about 3-6 s, no prompt, session
+                  closed afterwards, one at a time, 10-minute cache, refreshed on Grok config and
+                  skill folder changes). OpenCode: the servers its config loads, with state but no
+                  tool names, from the chat's server or a probe, and an inherited server can be
+                  turned off for a project. Hiding inherited servers follows the provider's declared
                   hideInherited capability, with the legacy rule when it is absent, and a server's
                   tool list renders only when its row is expanded; open Codex chats resume with
                   saved changes, Grok receives selected servers through ACP, other ACP agents
@@ -3029,6 +3781,11 @@
             <label
               ><input type="checkbox" /><span
                 >MCP servers page in the Settings layout
+                <span
+                  class="ui ui-yes"
+                  title="Settings › Connections lists every agent’s servers, one agent at a time (#2721)."
+                  >new UI</span
+                >
                 <span class="d"
                   >title MCP servers, like its nav label, with &lt;provider&gt; · &lt;project&gt; as
                   the description; the provider picker, Hide server by ID and Add server are page
@@ -3048,6 +3805,9 @@
             <label
               ><input type="checkbox" /><span
                 >MCP OAuth sign-in handled by the server, credentials in the OS store
+                <span class="ui ui-yes" title="Sign in on the server’s page in the browser (#2721)."
+                  >new UI</span
+                >
                 <span class="d"
                   >pending until the matching completion event; a provider TasteCode cannot start
                   MCP sign-in for shows no Sign in button but a line saying to sign in through that
@@ -3060,6 +3820,11 @@
             <label
               ><input type="checkbox" /><span
                 >Per-server MCP actions: sign in again, reconnect, sign out, remove
+                <span
+                  class="ui ui-yes"
+                  title="Sign in again or out, reconnect, switch off and remove, where the agent can (#2721)."
+                  >new UI</span
+                >
                 <span class="d"
                   >each server's … menu (labelled &lt;server&gt; actions) lists only what its
                   provider declares (signOut, reconnect, removeInherited, startOAuth); Sign in stays
@@ -3086,6 +3851,11 @@
             <label
               ><input type="checkbox" /><span
                 >Saved MCP changes reach open chats
+                <span
+                  class="ui ui-na"
+                  title="His Connections section edits Claude Code’s own MCP config through his host, not the server’s (gap 68)."
+                  >not compared</span
+                >
                 <span class="d"
                   >an idle chat resumes with them, a working chat once its current and queued
                   messages finish; a Temporary chat says it keeps the servers it started with</span
@@ -3098,6 +3868,11 @@
               ><input type="checkbox" /><span
                 >Skills: empty project view until explicitly imported, then browse, enable per
                 project, progressive loading
+                <span
+                  class="ui ui-yes"
+                  title="Every agent’s skills for the project, switched on or off, installed from a folder (#2721); progressive loading not compared."
+                  >new UI</span
+                >
                 <span class="d"
                   >stale refreshes cannot replace confirmed project state; the page title is Skills,
                   like its nav label, with &lt;provider&gt; · &lt;project&gt; as the description in
@@ -3118,6 +3893,7 @@
             <label
               ><input type="checkbox" /><span
                 >One reply style for every provider
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >every chat, Side chats included, starts with the same short reply instructions:
                   plain, specific language, no em dashes, risks and verification results always
@@ -3131,8 +3907,25 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Every provider is told the visual format
+                <span class="ui ui-na">server or adapter</span>
+                <span class="d"
+                  >chats, Side chats and resumed chats (not sub-agents) start with one short
+                  paragraph on the ```visual fence the chat draws: one JSON object, the eleven core
+                  kinds and their item shapes, and an example; an agent adds one when the user asks
+                  for a visual or chart, or when a few numbers, steps or a comparison read clearly
+                  better drawn. There is no Visuals setting yet, so every chat gets the same
+                  level</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Default skills: cinetic, taste-skill (design-taste-frontend), cook and earshot ship
                 with TasteCode for every provider
+                <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >earshot (sound effects made in code) ships as its instructions; its tool is a
                   Python package the skill tells the agent to install when it is missing; all are
@@ -3159,6 +3952,11 @@
             <label
               ><input type="checkbox" /><span
                 >General section: each setting chosen by picture
+                <span
+                  class="ui ui-part"
+                  title="His General has notification levels; the pictured choices are replaced by his design."
+                  >new UI: partial, gap 76</span
+                >
                 <span class="d"
                   >Sidebar, Terminal and Model picker each show their two choices as the window they
                   make, painted in the app's surfaces with the changed part in ink and the chosen
@@ -3186,6 +3984,7 @@
             <label
               ><input type="checkbox" /><span
                 >Empty states share one quiet look
+                <span class="ui ui-na">not compared</span>
                 <span class="d"
                   >the workspace tools, Settings lists, the pull request list, detail and error
                   states, and Review when the changes cannot be read (such as a folder without git,
@@ -3201,6 +4000,11 @@
             <label
               ><input type="checkbox" /><span
                 >Notices share one look in three tones
+                <span
+                  class="ui ui-na"
+                  title="The GAP-LIST also cites it under gap 51, server-state notices."
+                  >not compared</span
+                >
                 <span class="d"
                   >the corner notices (reconnecting, action errors, confirmations), the deleted-chat
                   and update toasts, Settings page notices and the composer shelf rows use one
@@ -3215,6 +4019,7 @@
             <label
               ><input type="checkbox" /><span
                 >Theme preview: System, Light, Dark
+                <span class="ui ui-gap" title="Light theme only.">UI removed, gap 71</span>
                 <span class="d"
                   >Three previews starting at the column edge, each a miniature TasteCode window
                   (sidebar, reply, prompt bar) painted in that mode's chosen background and accent,
@@ -3228,6 +4033,7 @@
             <label
               ><input type="checkbox" /><span
                 >Installed interface font selector
+                <span class="ui ui-gap">UI removed, gap 72</span>
                 <span class="d"
                   >New profiles use the native system font: San Francisco on macOS, Segoe UI on
                   Windows, and the desktop system font on Linux. Saved font choices are preserved.
@@ -3246,6 +4052,7 @@
             <label
               ><input type="checkbox" /><span
                 >Code font selector
+                <span class="ui ui-gap">UI removed, gap 72</span>
                 <span class="d"
                   >Appearance's Text section lets users choose the monospace font for code blocks,
                   inline code, diffs, and operational output — built-in Geist Mono and System
@@ -3259,6 +4066,9 @@
             <label
               ><input type="checkbox" /><span
                 >Interface font size selector
+                <span class="ui ui-part" title="Whole-window zoom only."
+                  >new UI: partial, gap 72</span
+                >
                 <span class="d"
                   >Appearance includes a Text section with a custom pixel Font size control (10–24
                   px, default 14.5 px, with step buttons, direct typing, and Reset size) saved in
@@ -3272,6 +4082,7 @@
             <label
               ><input type="checkbox" /><span
                 >Appearance rows
+                <span class="ui ui-gap">UI removed, gap 72</span>
                 <span class="d"
                   >Light mode and Dark mode each list independently saved accent, background,
                   installed font, and sidebar translucency as one card of rows, each name with its
@@ -3292,6 +4103,7 @@
             <label
               ><input type="checkbox" /><span
                 >Seven accents and custom colors
+                <span class="ui ui-gap">UI removed, gap 72</span>
                 <span class="d"
                   ><i class="swatch" style="background: #4c9dff"></i>Neutral
                   <i class="swatch" style="background: #65b8ff"></i>Ocean
@@ -3308,6 +4120,7 @@
             <label
               ><input type="checkbox" /><span
                 >Six backdrops and custom colors
+                <span class="ui ui-gap">UI removed, gap 72</span>
                 <span class="d">Graphite, Slate, Mocha, Forest, Midnight, Plum</span></span
               ></label
             >
@@ -3316,6 +4129,7 @@
             <label
               ><input type="checkbox" /><span
                 >Sidebar translucency in four steps
+                <span class="ui ui-gap">UI removed, gap 72</span>
                 <span class="d"
                   >Off, Subtle, Medium, Strong, default Medium; previews use flat tones without
                   decorative gradients; the drawer a narrow window opens over the chat stays
@@ -3328,6 +4142,7 @@
             <label
               ><input type="checkbox" /><span
                 >Window background: None, Transparent, Image, Effect
+                <span class="ui ui-gap">UI removed, gap 72</span>
                 <span class="d"
                   >One choice for light and dark. Transparent shows the OS backdrop (Acrylic or Mica
                   on Windows 11, vibrancy on macOS); the window itself is see-through only for
@@ -3347,7 +4162,31 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Animated background behind New chat, from Sable
+                <span
+                  class="ui ui-yes"
+                  title="#2839. Off by default. Not ported: Sable's image source and effect, the band behind a chat's composer, beats on send and done, the per-agent colours."
+                  >new UI</span
+                >
+                <span class="d"
+                  >Settings › Appearance › Animated background (off by default) draws Sable's light
+                  field over the New chat page's white card: Streaks, Tubes, Tiles or Aurora as
+                  Dither, ASCII, Halftone or Soft, in Ember, Iris, Mint, Forest, Spectrum, Mono or a
+                  custom hue, with Amount, Reach, Detail, Speed and Angle steppers, a live miniature
+                  whose focus point can be dragged, and Sable's eight presets as live swatches. It
+                  draws in a worker on an OffscreenCanvas, holds still while the window is hidden or
+                  out of focus, its page tab is in the background or the wide panel covers it, rests
+                  after 20 s without input, is one still frame with reduced motion, and lowers its
+                  own quality when the machine is busy; the light can follow the pointer</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Color only ever means something
+                <span class="ui ui-na">not compared</span>
                 <span class="d">running, error, success, attention, never decoration</span></span
               ></label
             >
@@ -3355,7 +4194,8 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >macOS font smoothing toggle where relevant</span
+                >macOS font smoothing toggle where relevant
+                <span class="ui ui-gap">UI removed, gap 72</span></span
               ></label
             >
           </li>
@@ -3363,7 +4203,8 @@
             <label
               ><input type="checkbox" /><span
                 >macOS trackpad haptics for sidebar, workspace and terminal resizing, reasoning
-                effort stops, and chat drag placement, with one global toggle</span
+                effort stops, and chat drag placement, with one global toggle
+                <span class="ui ui-gap">UI removed, gap 72</span></span
               ></label
             >
           </li>
@@ -3371,6 +4212,7 @@
             <label
               ><input type="checkbox" /><span
                 >Design tokens throughout, no raw values downstream
+                <span class="ui ui-na">not compared</span>
                 <span class="d"
                   >flat controls with 5 px corners and 8 px cards and menus across chat, search,
                   Settings, workspace tools, and pull requests; prompt controls keep their 32 px
@@ -3396,6 +4238,11 @@
             <label
               ><input type="checkbox" /><span
                 >Twelve compact sections with flat selection states
+                <span
+                  class="ui ui-part"
+                  title="Ten sections: General, Agents, Models, Usage (with the server), Connections, GitHub, Phone (with phone access), Skills, Keyboard shortcuts, About."
+                  >new UI: partial</span
+                >
                 <span class="d"
                   >General, Profile, Appearance, and Keybinds first, then Providers, Models, MCP
                   servers, Skills, Usage, Import chats, Data &amp; privacy, About; Settings opens on
@@ -3414,6 +4261,7 @@
             <label
               ><input type="checkbox" /><span
                 >Search across every category
+                <span class="ui ui-gap">UI removed, gap 74</span>
                 <span class="d"
                   >The field above the categories finds a category by name and individual controls
                   by label, description or related word, including keyboard shortcuts and provider
@@ -3429,6 +4277,7 @@
             <label
               ><input type="checkbox" /><span
                 >Profile: one coin, its two faces the two pictures
+                <span class="ui ui-gap">UI removed, gap 75</span>
                 <span class="d"
                   >The seal on one face is read letter by letter from the renderer-local name, or
                   from any word kept with Strike from a word (typed or rolled with the die,
@@ -3456,6 +4305,7 @@
             <label
               ><input type="checkbox" /><span
                 >Profile accounts and local activity
+                <span class="ui ui-gap">UI removed, gap 75</span>
                 <span class="d"
                   >Accounts lists each installed provider that signs in with its plan (Cursor's from
                   cursor-agent about), Signed in, Signed out or Unavailable, opens on the last known
@@ -3475,6 +4325,7 @@
                 >Settings layout in the app's own surfaces: the sidebar's rows in the rail, a framed
                 stage, and on every tab one centred column that opens on the page's title over soft
                 cards of rows
+                <span class="ui ui-na">not compared</span>
                 <span class="d"
                   >the rail's rows, heading and search are the sidebar's (14 px, 26 px rows); the
                   stage has the chat pane's hairline frame and rounded corner; a page is one column
@@ -3504,6 +4355,11 @@
                 >Providers: each signed-in provider sets its own New chat model, effort, and access
                 default, plus its context window and compaction point, and its runtime where it
                 declares more than one
+                <span
+                  class="ui ui-part"
+                  title="The last effort and mode are remembered in the page; a window that has chosen nothing yet (the first start after an upgrade) starts new chats on the server’s composer defaults once (#2733); no per-provider defaults, context window, compaction or runtime."
+                  >new UI: partial, gaps 20, 63</span
+                >
                 <span class="d"
                   >the context ruler offers only what the provider declares (Codex 272K or 872K and
                   compaction no later than 90%, Claude Code 200K or 1M and no later than 93% or Off,
@@ -3526,6 +4382,11 @@
                 >Models: every catalog model keeps its own visibility switch, with All and None for
                 each source; a source with more than 20 models is grouped by creator lab and
                 searchable
+                <span
+                  class="ui ui-part"
+                  title="A switch per model with Show all and Hide all per agent (#2723); a large source is not grouped by lab and has no search."
+                  >new UI: partial, gap 57</span
+                >
                 <span class="d"
                   >Background work is a section with inline selects and the shared error notice;
                   each source is a section (identity heading, All and None, a card of 34 px rows
@@ -3547,6 +4408,11 @@
               ><input type="checkbox" /><span
                 >Background writing: generated session titles and commit-message drafts use the
                 newest Haiku at medium effort through a signed-in Claude Code
+                <span
+                  class="ui ui-part"
+                  title="Titles are generated, and Changes drafts a commit message through the server (#2720); no setting for which source writes them."
+                  >new UI: partial, gap 65</span
+                >
                 <span class="d"
                   >Claude Code and Grok chats on the default account get no generated title: the
                   name their provider gives the chat replaces the first prompt's title, unless the
@@ -3571,6 +4437,11 @@
             <label
               ><input type="checkbox" /><span
                 >Usage: one sheet per provider
+                <span
+                  class="ui ui-yes"
+                  title="Settings › Usage: a period menu, refresh, then a sheet per agent with its tokens a day, its sign-ins and its models (#2716)."
+                  >new UI</span
+                >
                 <span class="d"
                   >a native period menu drawn as text (7 days, 30 days, 90 days, 1 year and All,
                   default 30 days) and an icon refresh on the title's line, the period's tokens,
@@ -3599,6 +4470,11 @@
             <label
               ><input type="checkbox" /><span
                 >Usage › Plan limits in each provider's sheet
+                <span
+                  class="ui ui-yes"
+                  title="Plan limits per agent in the profile menu’s Usage card and Settings › Agents; the Usage sheet is gap 61."
+                  >new UI</span
+                >
                 <span class="d"
                   >every window with the share left on a meter and the reset countdown, from the
                   same owner as the account popup, which opening the page asks to read sources it
@@ -3616,6 +4492,11 @@
             <label
               ><input type="checkbox" /><span
                 >Usage › Models and the close
+                <span
+                  class="ui ui-yes"
+                  title="Each sheet lists its models with N more models; the close says what caching saved, what the values mean and when the index was built (#2716)."
+                  >new UI</span
+                >
                 <span class="d"
                   >each sheet's models table lists its top three models by value under Models,
                   Tokens and At API prices headings, ≈ for a model priced from a sibling, not
@@ -3632,6 +4513,7 @@
             <label
               ><input type="checkbox" /><span
                 >Data: project count and confirmed renderer-preference reset
+                <span class="ui ui-gap">UI removed, gap 77</span>
                 <span class="d"
                   >Data &amp; privacy, About and Debug use the shared rows; the reset row is titled
                   Reset app preferences, with a note on what is cleared and what stays, and a Reset…
@@ -3667,7 +4549,12 @@
                 bypass-permissions mode inside a fresh temp folder holding a scrubbed crash report
                 and a one-line prompt to explain and fix the crash; a failing full-window surface
                 shows the same card with Try again and Back to app.
-                <a href="./evidence/recovery-agent-picker-dark-20261010.jpg">evidence</a></span
+                <a href="./evidence/recovery-agent-picker-dark-20261010.jpg">evidence</a>
+                <span
+                  class="ui ui-part"
+                  title="A render error shows a Recover view with Reload; no Copy diagnostics, no agent hand-off."
+                  >new UI: partial, gap 6</span
+                ></span
               ></label
             >
           </li>
@@ -3716,8 +4603,12 @@
                 as before; closing the question stops nothing. A release build installs a ready
                 update on quit only when no chat ran as the quit began (on Windows; macOS applies a
                 ready update after exit either way). A dev build offers updates the same way but
-                never installs one on quit, only after Update (not yet run in a packaged
-                build)</span
+                never installs one on quit, only after Update (not yet run in a packaged build)
+                <span
+                  class="ui ui-yes"
+                  title="Settings › About and the update button in the sidebar (gap 2, in the base)."
+                  >new UI</span
+                ></span
               ></label
             >
           </li>
@@ -3725,6 +4616,7 @@
             <label
               ><input type="checkbox" /><span
                 >Full keyboard dialog behavior
+                <span class="ui ui-na">not compared</span>
                 <span class="d"
                   >focus trapped, nested controls retain handled keys, and Escape or Back closes
                   before restoring the opener</span
@@ -3735,7 +4627,8 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Settings navigation remains scrollable in short desktop windows</span
+                >Settings navigation remains scrollable in short desktop windows
+                <span class="ui ui-na">not compared</span></span
               ></label
             >
           </li>
@@ -3752,6 +4645,11 @@
             <label
               ><input type="checkbox" /><span
                 >Phone access only in builds started with HARNESS_PHONE_ACCESS=1
+                <span
+                  class="ui ui-yes"
+                  title="Settings › Phone shows only when the server has phone access (#2717)."
+                  >new UI</span
+                >
                 <span class="d"
                   >pnpm dev sets it; every other build hides Settings › Phone and never opens the
                   phone port, even when an earlier dev build left access on, and refuses turning it
@@ -3767,6 +4665,11 @@
             <label
               ><input type="checkbox" /><span
                 >Pair a phone from Settings › Phone with a one-time code
+                <span
+                  class="ui ui-yes"
+                  title="Pair a phone shows a QR code, Copy link and the time left (#2717)."
+                  >new UI</span
+                >
                 <span class="d"
                   >the code is a tastecode://pair link drawn as a QR code: the computer's X25519
                   key, port, local name, Wi-Fi and Tailscale addresses and a secret that expires
@@ -3784,6 +4687,9 @@
             <label
               ><input type="checkbox" /><span
                 >End-to-end encrypted link on the local network or a tailnet
+                <span class="ui ui-na" title="Already paired phones keep working; pairing is gap 1."
+                  >server or adapter</span
+                >
                 <span class="d"
                   >Noise IK (X25519, ChaCha20-Poly1305, SHA-256) pinned to the computer's key, which
                   lives in the OS credential store per data folder; the listener answers only
@@ -3799,6 +4705,11 @@
             <label
               ><input type="checkbox" /><span
                 >Paired phones listed with live state, removable
+                <span
+                  class="ui ui-yes"
+                  title="Each paired phone with Connected or when it was last seen, removable after a question (#2717)."
+                  >new UI</span
+                >
                 <span class="d"
                   >name, paired date, Connected or last seen; Remove forgets the phone's key and
                   closes its links</span
@@ -3810,6 +4721,9 @@
             <label
               ><input type="checkbox" /><span
                 >A phone may only read and drive chats
+                <span class="ui ui-na" title="The server’s allowlist; pairing is gap 1."
+                  >server or adapter</span
+                >
                 <span class="d"
                   >phones get a method allowlist: chats, models, access levels, folders, images,
                   change review; terminals, installs, credentials, MCP and pairing stay on the
@@ -3822,6 +4736,7 @@
             <label
               ><input type="checkbox" /><span
                 >Chats started, renamed or moved anywhere show up everywhere
+                <span class="ui ui-na">phone app, unaffected</span>
                 <span class="d"
                   >projects.changed tells every client after a list change; the desktop reloads its
                   sidebar once per burst</span
@@ -3833,6 +4748,7 @@
             <label
               ><input type="checkbox" /><span
                 >iPhone app: chats, live status, search, archive and pin
+                <span class="ui ui-na">phone app, unaffected</span>
                 <span class="d"
                   >Expo with every screen in UIKit (Swift, Liquid Glass), with the desktop's Tabler
                   icons; pinned chats on top, then the chats that need you (a failed chat until it
@@ -3856,6 +4772,7 @@
             <label
               ><input type="checkbox" /><span
                 >iPhone app: continue any chat and start new ones
+                <span class="ui ui-na">phone app, unaffected</span>
                 <span class="d"
                   >native Markdown replies with copyable code blocks and the screenshots they show,
                   a long press on a message to copy it or select any part of it, plan; a turn's work
@@ -3878,6 +4795,7 @@
             <label
               ><input type="checkbox" /><span
                 >iPhone app: add projects from the computer's folders, review changes
+                <span class="ui ui-na">phone app, unaffected</span>
                 <span class="d"
                   >browses the home folder, other drives and mounted volumes without hidden folders,
                   files or links; git repositories show an Add button; search filters the open
@@ -3898,6 +4816,7 @@
             <label
               ><input type="checkbox" /><span
                 >Hardened Electron shell, renderer never spawns processes or reads the filesystem
+                <span class="ui ui-na">shell or server</span>
                 <span class="d"
                   >server replacement and watchdog recovery are generation-safe; a server run as a
                   legacy Node child shuts down cleanly when the main process dies, instead of
@@ -3931,6 +4850,11 @@
             <label
               ><input type="checkbox" /><span
                 >One local WebSocket server with typed zod contracts
+                <span
+                  class="ui ui-yes"
+                  title="The engine talks to the server through this transport; a line at the sidebar’s foot says when the connection is lost or held by another app (#2719)."
+                  >new UI</span
+                >
                 <span class="d"
                   >127.0.0.1:4311; the renderer transport isolates each connection-state listener,
                   so one that throws cannot stop reconnects, the handshake, or later listeners; a
@@ -3949,6 +4873,11 @@
             <label
               ><input type="checkbox" /><span
                 >Background work stays out of startup and streaming
+                <span
+                  class="ui ui-na"
+                  title="The new UI reads every installed source’s models when the window starts (agents report)."
+                  >server or adapter</span
+                >
                 <span class="d"
                   >the server answers the first project list before its background work: provider
                   prewarm with the registry PATH read, the provider history scan and worktree
@@ -3965,6 +4894,7 @@
             <label
               ><input type="checkbox" /><span
                 >Exact origin gate on every connection
+                <span class="ui ui-na">shell or server</span>
                 <span class="d"
                   >accepts no Origin, the packaged <code>file://</code> renderer, and one renderer
                   origin (<code>http://127.0.0.1:5183</code> or
@@ -3976,14 +4906,16 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Secrets only in Windows Credential Manager or macOS Keychain</span
+                >Secrets only in Windows Credential Manager or macOS Keychain
+                <span class="ui ui-na">shell or server</span></span
               ></label
             >
           </li>
           <li>
             <label
               ><input type="checkbox" /><span
-                >Credential files never read, existence checks only</span
+                >Credential files never read, existence checks only
+                <span class="ui ui-na">shell or server</span></span
               ></label
             >
           </li>
@@ -3991,6 +4923,9 @@
             <label
               ><input type="checkbox" /><span
                 >Windows title bar via the real Window Controls Overlay
+                <span class="ui ui-na" title="His frameless window draws its own buttons."
+                  >not applicable</span
+                >
                 <span class="d"
                   >TasteCode icon in the window, taskbar, tray, macOS Dock, package, and README; the
                   caption buttons take the colour the app paints beside them, live in light and
@@ -4004,6 +4939,11 @@
             <label
               ><input type="checkbox" /><span
                 >Chat notifications and a badge while the window is away
+                <span
+                  class="ui ui-yes"
+                  title="Dock or taskbar badge and open-chat through the shell (gap 4, in the base)."
+                  >new UI</span
+                >
                 <span class="d"
                   >when the window is not focused, minimized or hidden, a chat that starts waiting
                   on an approval or a question, or fails, shows one OS notification (chat title,
@@ -4023,6 +4963,11 @@
             <label
               ><input type="checkbox" /><span
                 >Real PTY terminal sessions server-side
+                <span
+                  class="ui ui-part"
+                  title="His Terminal tool runs on the desktop host’s terminals."
+                  >new UI: partial, gap 86</span
+                >
                 <span class="d"
                   >installs, sign-ins, session and registered-project terminals; shutdown waits for
                   native PTY exit before worktree cleanup, including Windows ConPTY; bounded 4 ms /
@@ -4037,6 +4982,7 @@
             <label
               ><input type="checkbox" /><span
                 >Browser element annotations
+                <span class="ui ui-gap">UI removed, gap 83</span>
                 <span class="d"
                   >Desktop-only toolbar mode highlights elements and saves up to 20 numbered
                   comments per round. Pins follow scrolling and resizing; comments can be edited or
@@ -4063,6 +5009,11 @@
             <label
               ><input type="checkbox" /><span
                 >The agent's browser
+                <span
+                  class="ui ui-yes"
+                  title="The Browser tool answers the agent’s browser commands for the chat on screen (#2725); its first page waits for the page id (#2741). QA saw Grok and Cursor turns use it in a packaged build; Claude Code and Codex were not tried."
+                  >new UI</span
+                >
                 <span class="d"
                   >a chat with TasteCode's agent tools gets browser tools (open, navigate,
                   screenshot, click, type, scroll, read text, console) that run in the chat's own
@@ -4080,9 +5031,15 @@
             <label
               ><input type="checkbox" /><span
                 >Sandboxed in-app browser previews through Electron &lt;webview&gt; guests
+                <span
+                  class="ui ui-part"
+                  title="Sandboxed browser with a start page of local dev servers; no recent pages."
+                  >new UI: partial, gap 84</span
+                >
                 <span class="d"
                   >dedicated persistent site session, top-level HTTPS and loopback HTTP navigation,
-                  programmatic navigation checked before its request proceeds, denied permissions,
+                  programmatic navigation checked before its request proceeds, every permission
+                  refused except the camera, microphone and notifications the user is asked for,
                   sandboxing with Node disabled, back and forward history, browser shortcuts from
                   the toolbar and from inside the page (Alt+Left/Right, Ctrl/Command+R or F5,
                   Ctrl/Command+L, Ctrl/Command+W closes the Browser tab, Esc restores an edited
@@ -4109,15 +5066,50 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Windows and macOS supported; affected-platform verification is required before
-                release</span
+                >The Browser's profile, extensions and everyday tools
+                <span
+                  class="ui ui-yes"
+                  title="Desktop app only (#2834). Unit-tested; Electron run: see the PR."
+                  >new UI</span
+                >
+                <span class="d"
+                  >sign-ins, cookies and site data of Browser pages kept across restarts in the
+                  Browser's own session under the app's data folder (one per data folder, never the
+                  app window's session), cookies written out on quit; the camera, microphone and
+                  notifications asked per site in a native dialog and remembered (macOS camera
+                  refused until the app declares a camera use), never for a tab an agent drives;
+                  downloads saved straight to Downloads under a free name and listed at the
+                  Browser's foot with progress, Cancel and Show in folder; find in page
+                  (Ctrl/Command+F, Enter and Shift+Enter, match count, Esc); the page's own zoom
+                  (Ctrl/Command +, -, 0 while the page has focus) with its level shown in the
+                  address until reset; the browser keys pressed inside a page work again in the new
+                  interface; Settings › Browser adds unpacked Chrome extensions (copied into the
+                  data folder, loaded into the Browser's session only), turns them on and off and
+                  removes them, forgets a site's permissions, and clears browsing data. Extensions
+                  get what Electron supports: content scripts, background scripts, runtime
+                  messaging, storage, scripting, parts of tabs; no toolbar buttons or pop-ups,
+                  context menus, declarativeNetRequest, Web Store or .crx</span
+                ></span
               ></label
             >
           </li>
           <li>
             <label
               ><input type="checkbox" /><span
-                >Vendor sign-in and setup live in Settings, never a launch gate</span
+                >Windows and macOS supported; affected-platform verification is required before
+                release <span class="ui ui-yes">new UI</span></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Vendor sign-in and setup live in Settings, never a launch gate
+                <span
+                  class="ui ui-yes"
+                  title="Sign-in in Settings › Agents; with no agent signed in, a first run shows the welcome sheet over New chat until Done, and the page scrolls to it (#2723, #2749)."
+                  >new UI</span
+                ></span
               ></label
             >
           </li>
@@ -4125,6 +5117,11 @@
             <label
               ><input type="checkbox" /><span
                 >The computer stays awake while an agent works
+                <span
+                  class="ui ui-yes"
+                  title="Working count reported to the shell (gap 3, in the base)."
+                  >new UI</span
+                >
                 <span class="d"
                   >the screen can still turn off. Chats waiting for your approval or an answer don't
                   count. TasteCode releases <code>prevent-app-suspension</code> one minute after the
@@ -4165,13 +5162,243 @@
         server.
       </p>
 
+      <section id="new-ui">
+        <header>
+          <h2>New in the designer's interface</h2>
+          <span class="count"></span>
+        </header>
+
+        <ul class="check">
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Page tabs over the main card
+                <span class="ui ui-new">new in his UI</span>
+                <span class="d"
+                  >chats, Pull requests and Settings each in a tab; reorder by drag, Ctrl/Cmd+T, W
+                  and 1-9; each tab keeps its own right panel; tabs that don't fit fold into an N
+                  more button (#2780) (<code>PageTabs.tsx</code>, <code>tabs.ts</code>,
+                  <code>MoreTabs.tsx</code>)</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >A code editor in Files
+                <span class="ui ui-new">new in his UI</span>
+                <span class="d"
+                  >CodeMirror: edit, save, create, rename, copy and trash files
+                  (<code>panel/CodeEditor.tsx</code>); the classic Files tab was read-only</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Go to file
+                <span class="ui ui-new">new in his UI</span>
+                <span class="d">Ctrl/Cmd+P (<code>panel/QuickOpen.tsx</code>)</span></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >New project: make a folder with git init, or clone a repository
+                <span class="ui ui-new">new in his UI</span>
+                <span class="d"><code>NewProject.tsx</code></span></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Side chat that pops out into its own small window
+                <span class="ui ui-new">new in his UI</span>
+                <span class="d"
+                  >pinnable above other apps, with a searchable history
+                  (<code>panel/SideChat.tsx</code>, <code>SideChatWindow.tsx</code>)</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Chat info tool
+                <span class="ui ui-new">new in his UI</span>
+                <span class="d"
+                  >agent, account and its tightest limit, folder, branch, context, tokens, cost,
+                  tasks and files in one place (<code>panel/Info.tsx</code>)</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Chat list organizing modes: Projects, Activity, Timeline, All
+                <span class="ui ui-new">new in his UI</span>
+                <span class="d"
+                  >sort by activity or creation; Mark as unread, kept in the page
+                  (<code>ChatList.tsx</code>)</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Browser start page that lists the local dev servers that are listening
+                <span class="ui ui-new">new in his UI</span>
+                <span class="d"><code>ports.list</code> through his desktop host</span></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >GitHub sign-in inside the app with the device code shown, and account switch
+                <span class="ui ui-new">new in his UI</span>
+                <span class="d"><code>GitHubSignIn.tsx</code>, Settings › GitHub</span></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Notification level with Send a test
+                <span class="ui ui-new">new in his UI</span>
+                <span class="d">Settings › General</span></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Skills: create a SKILL.md from Settings
+                <span class="ui ui-new">new in his UI</span>
+                <span class="d"><code>skills.create</code> through his desktop host</span></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >macOS: the iOS Simulator tool has recordings, location and appearance controls
+                <span class="ui ui-new">new in his UI</span></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Ask the agent about a selection in a file
+                <span class="ui ui-new">new in his UI</span>
+                <span class="d"
+                  >Ctrl/Cmd+K in Files; it runs on the agent in use
+                  (<code>chat/editSetup.ts</code>)</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Hide the chat
+                <span class="ui ui-new">new in his UI</span>
+                <span class="d">Alt+E</span></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Fork a chat at any point; edit an earlier message with a conversation rewind
+                <span class="ui ui-na">hidden: the server cannot do it yet</span>
+                <span class="d"
+                  >his interface has both, but the engine refuses them and hides the buttons because
+                  the server cannot fork or rewind a chat</span
+                ></span
+              ></label
+            >
+          </li>
+        </ul>
+
+        <h3>Carried over on an upgrade from 0.5.1 (#2754)</h3>
+        <ul class="check">
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Unsent chat box text kept per chat, also over a restart
+                <span class="ui ui-yes">new UI</span>
+                <span class="d"
+                  >each chat and New chat, the words only (no attachments), up to 100 chats; 0.5.1's
+                  saved drafts (<code>harness.composerDrafts.v1</code>) are taken over once and left
+                  as they were (<code>features/drafts/kept.ts</code>, #2752); while the app runs, a
+                  box that leaves its page comes back with its attachments too (#2789)</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >The server's projects in New chat's project menu
+                <span class="ui ui-yes">new UI</span>
+                <span class="d"
+                  >after the folders opened in this interface, kept in memory only; a chosen
+                  project's git state is read then (<code>workspace.ts</code>, #2745); the pick is
+                  not kept over a relaunch</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Classic settings with the same meaning taken over once
+                <span class="ui ui-yes">new UI</span>
+                <span class="d"
+                  >code wrap, and the notification level when it is off or needs-you; the classic
+                  keys are left as they were and a setting chosen here is never overwritten
+                  (<code>features/upgrade/classic-settings.ts</code>, #2746); settings with no exact
+                  match (needs you or finished, theme, fonts) are not taken over</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >A new chat starts on the server's composer defaults
+                <span class="ui ui-yes">new UI</span>
+                <span class="d"
+                  >model, effort, permissions and Fast, once, while the window has chosen nothing of
+                  its own (<code>features/defaults/choices.ts</code>, #2733)</span
+                ></span
+              ></label
+            >
+          </li>
+        </ul>
+      </section>
+
       <footer>
-        Companion to docs/dashboard.html. Nightly retains its full provider roster and usage history
-        alongside main 0ad74ec3, synchronized on 2026-10-16. The October 16 improvement round landed
-        through <a href="https://github.com/Leonxlnx/tastecode/pull/1841">PR #1841</a> (merge
-        54ee3536, tree identical to the tested integration tip ed488891): the four gates passed
-        locally on Windows apart from the pre-existing test failures listed in that PR, and the
-        Electron shell was checked on a copy of real data at 1440 and 800 px.
+        The luneri-ui base (<code>feat/luneri-ui-base</code> 26f261e61, landing on dev on
+        2026-12-08) puts the designer's interface in <code>apps/ui</code> and deletes
+        <code>apps/web</code>; since 2026-12-10 the markers compare each line with dev a6d5e7f22:
+        that base, the redesign packages and the night's fixes from PR #2754 (integrate/night-fixes
+        49a5fa469), the later integrations #2768, #2772, #2801 and #2805, and the evening's fixes
+        #2807, #2810 to #2822 and #2824. Companion to docs/dashboard.html. Nightly retains its full
+        provider roster and usage history alongside main 0ad74ec3, synchronized on 2026-10-16. The
+        October 16 improvement round landed through
+        <a href="https://github.com/Leonxlnx/tastecode/pull/1841">PR #1841</a> (merge 54ee3536, tree
+        identical to the tested integration tip ed488891): the four gates passed locally on Windows
+        apart from the pre-existing test failures listed in that PR, and the Electron shell was
+        checked on a copy of real data at 1440 and 800 px.
         <a href="https://github.com/Leonxlnx/tastecode/pull/1392">Synchronization PR #1392</a>
         merged into nightly at 17aa22a3; dashboard support is integrated on nightly through
         <a href="https://github.com/Leonxlnx/tastecode/pull/1393">PR #1393</a>, not a public

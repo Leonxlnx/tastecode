@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { allowedOrigin, assertSafeBind, clientErrorMessage, hasAccess } from './server.js'
+import {
+  allowedOrigin,
+  assertSafeBind,
+  clientErrorMessage,
+  hasAccess,
+  sideReclaimScope,
+  sideViewScope,
+} from './server.js'
 
 describe('client error messages', () => {
   it('does not describe a missing program as a missing project folder', () => {
@@ -21,25 +28,37 @@ describe('client error messages', () => {
   })
 })
 
+describe('Side chat request scopes', () => {
+  it('reads a view claim and a reconnect reclaim of the same view', () => {
+    expect(sideViewScope('side-view:a1-b2/7')).toBe('side-view:a1-b2')
+    expect(sideReclaimScope('side-view:a1-b2/7')).toBeUndefined()
+    expect(sideReclaimScope('side-reclaim:a1-b2/8')).toBe('side-view:a1-b2')
+    expect(sideViewScope('side-reclaim:a1-b2/8')).toBeUndefined()
+    expect(sideReclaimScope('8')).toBeUndefined()
+  })
+})
+
 describe('websocket origin gate', () => {
   it('admits our own surfaces, including non-browser clients', () => {
     // No Origin at all: the CLI and other non-browser clients.
     expect(allowedOrigin(undefined)).toBe(true)
     // The packaged Electron renderer loads from file:.
     expect(allowedOrigin('file://')).toBe(true)
-    // The dev server and the web UI.
-    expect(allowedOrigin('http://127.0.0.1:5183')).toBe(true)
+    // The interface's dev server.
+    expect(allowedOrigin('http://127.0.0.1:5184')).toBe(true)
   })
 
   it.each([
     'http://127.0.0.1:3000',
     'http://127.0.0.1:4311',
-    'http://localhost:5183',
-    'http://[::1]:5183',
-    'http://127.0.0.2:5183',
-    'https://127.0.0.1:5183',
-    'http://127.0.0.1:5183/preview',
-    'ws://127.0.0.1:5183',
+    // The classic renderer's old dev port: a tab left open on it is not ours any more.
+    'http://127.0.0.1:5183',
+    'http://localhost:5184',
+    'http://[::1]:5184',
+    'http://127.0.0.2:5184',
+    'https://127.0.0.1:5184',
+    'http://127.0.0.1:5184/preview',
+    'ws://127.0.0.1:5184',
     '',
   ])('refuses an origin other than the renderer: %s', (origin) => {
     expect(allowedOrigin(origin)).toBe(false)
@@ -48,8 +67,8 @@ describe('websocket origin gate', () => {
   it('replaces the default HTTP origin when the renderer is explicitly configured', () => {
     const rendererOrigin = 'http://127.0.0.1:6100'
     expect(allowedOrigin(rendererOrigin, undefined, rendererOrigin)).toBe(true)
-    expect(allowedOrigin('http://127.0.0.1:5183', undefined, rendererOrigin)).toBe(false)
-    expect(allowedOrigin('http://127.0.0.1:5183', undefined, 'file://')).toBe(false)
+    expect(allowedOrigin('http://127.0.0.1:5184', undefined, rendererOrigin)).toBe(false)
+    expect(allowedOrigin('http://127.0.0.1:5184', undefined, 'file://')).toBe(false)
     expect(allowedOrigin('file://', undefined, 'file://')).toBe(true)
     expect(allowedOrigin(undefined, undefined, 'file://')).toBe(true)
   })

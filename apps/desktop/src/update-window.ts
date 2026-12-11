@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { BrowserWindow, nativeTheme, screen, type Rectangle } from 'electron'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 import type { AppUpdateState } from './app-updater.js'
 
-export const UPDATE_WINDOW_APP_NAME = 'TasteCode'
+export const UPDATE_WINDOW_APP_NAME = PRODUCT_NAME
 export const UPDATE_WINDOW_WIDTH = 400
 export const UPDATE_WINDOW_BODY_HEIGHT = 88
 export const UPDATE_WINDOW_MAC_TITLEBAR_HEIGHT = 36

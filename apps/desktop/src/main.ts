@@ -13,6 +13,7 @@ import {
   dialog,
   ipcMain,
   Menu,
+  MessageChannelMain,
   nativeImage,
   nativeTheme,
   Notification,
@@ -30,6 +31,7 @@ import {
   type WebContents,
 } from 'electron'
 import type { PreviewCaptureRequest } from '@harness/contracts'
+import { PRODUCT_NAME, PRODUCT_OS_NAME } from '@harness/contracts/product'
 import { applyDesktopPath, desktopPath } from '@harness/proc/desktop-path'
 import { killTree } from '@harness/proc/kill'
 import {
@@ -52,9 +54,9 @@ import { badgeBitmap, badgeDescription } from './attention-badge.js'
 import { ChatNotifier, type ShownNotification } from './chat-notifier.js'
 import { clipboardText } from './clipboard-text.js'
 import { droppedFolderPaths, MAX_DROPPED_PROJECT_PATHS } from './dropped-folder-paths.js'
+import { createBrowserProfile } from './browser-profile.js'
 import { forwardBrowserShortcuts } from './browser-shortcuts.js'
 import {
-  browserGuestUrl,
   configureEmbeddedBrowser,
   isAgentDrivenGuest,
   setAgentDrivenGuest,
@@ -69,13 +71,18 @@ import {
   isOwnRendererPermission,
 } from './media-permissions.js'
 import {
+  NATIVE_MENU_ACTIONS,
   parseNativeMenuShortcuts,
   type NativeMenuAction,
-  type NativeMenuActionSource,
   type NativeMenuShortcuts,
 } from './menu-contract.js'
 import { NativeMenuDispatch } from './native-menu-dispatch.js'
-import { isRendererFileUrl, rendererFileUrl } from './own-renderer.js'
+import {
+  devServerUrl,
+  isOwnRendererReload,
+  isRendererFileUrl,
+  rendererFileUrl,
+} from './own-renderer.js'
 import { configurePreviewNavigation } from './preview-navigation.js'
 import { savePastedFile } from './pasted-file.js'
 import {
@@ -89,6 +96,7 @@ import {
 } from './owned-server-env.js'
 import { revealablePath } from './reveal-path.js'
 import { projectFilePath } from './project-file-path.js'
+import { externalLinkUrl } from './external-link.js'
 import { PreviewCaptureOwner } from './preview-capture.js'
 import { configureRendererLifecycle } from './renderer-lifecycle.js'
 import { ServerSupervisor, type SupervisedServerProcess } from './server-supervisor.js'
@@ -99,7 +107,6 @@ import { startVisibilityWatchdog } from './window-visibility-watchdog.js'
 import {
   loadMainWindowState,
   persistMainWindowState,
-  restoreMainWindowState,
   saveMainWindowState,
   type MainWindowStatePersistence,
 } from './window-state.js'
@@ -111,21 +118,45 @@ import {
   windowThemeOptions,
   windowThemeSource,
 } from './window-theme.js'
+import { windowBackgroundColor, windowMaterialSupport } from './window-material.js'
 import {
-  windowBackdropOptions,
-  windowBackgroundColor,
-  windowMaterialSupport,
-} from './window-material.js'
-import {
-  DEFAULT_ZOOM_FACTOR,
   isZoomAction,
   nextZoomFactor,
+  startupZoomFactor,
   type ZoomAction,
-  zoomShortcut,
 } from './zoom-shortcuts.js'
 import { nativeAttachment, PickedImagePaths, viewedImagePath } from './viewed-image-path.js'
+import { LUNERI_ARGUMENT } from './interface-mode.js'
+import { LUNERI_CHANNELS } from './luneri-channels.js'
+import { LuneriHost } from './luneri-host-supervisor.js'
+import {
+  isAllowedLuneriSender,
+  registerLuneriIpc,
+  reportLuneriFrame,
+  type LuneriNote,
+} from './luneri-ipc.js'
+import { luneriRouteFor, LUNERI_ZOOM_KEYS, unroutedLuneriActions } from './luneri-menu.js'
+import {
+  LUNERI_BACKGROUND,
+  LUNERI_MIN_SIZE,
+  luneriInitialState,
+  luneriTitleBarOptions,
+  SIDE_CHAT_MIN_SIZE,
+  sideChatBounds,
+} from './luneri-window.js'
 
 applyDesktopPath()
+
+/**
+ * Test runs only: the window opens off screen and is never focused, so an automated check
+ * can run the real app on a machine someone is using.
+ */
+const offscreen = process.env['HARNESS_DESKTOP_OFFSCREEN'] === '1'
+if (process.platform !== 'darwin') {
+  // The designer's look assumes greyscale text: ClearType's coloured fringes appear only
+  // on layers that sit still, so every motion ended with its text snapping to colour.
+  app.commandLine.appendSwitch('disable-lcd-text')
+}
 
 /**
  * Electron shell. Deliberately thin: it opens a window and nothing else.
@@ -138,7 +169,7 @@ applyDesktopPath()
 const here = path.dirname(fileURLToPath(import.meta.url))
 const require = createRequire(import.meta.url)
 const productIconPath = path.join(here, '../assets/tastecode-app-icon.png')
-const nativeAppName = 'Taste Code'
+const nativeAppName = PRODUCT_OS_NAME
 // Performance runs must never read or rewrite the user's real window and
 // Chromium state. Keep the override opt-in so normal installs stay on the
 // long-standing TasteCode path.
@@ -146,13 +177,21 @@ const productDataPath = process.env['HARNESS_DESKTOP_DATA_DIR']
   ? path.resolve(process.env['HARNESS_DESKTOP_DATA_DIR'])
   : path.join(app.getPath('appData'), 'TasteCode')
 const mainWindowStatePath = path.join(productDataPath, 'window-state.json')
+// The in-app Browser's profile lives with the rest of this data folder. Test runs may point its
+// downloads elsewhere, so they never write into the user's own Downloads folder.
+const browserProfile = createBrowserProfile({
+  dataDirectory: productDataPath,
+  downloadsDirectory: () =>
+    process.env['HARNESS_DESKTOP_DOWNLOADS_DIR']
+      ? path.resolve(process.env['HARNESS_DESKTOP_DOWNLOADS_DIR'])
+      : app.getPath('downloads'),
+  appName: PRODUCT_NAME,
+})
 const windowChromePath = path.join(productDataPath, 'window-chrome.json')
 /** What window-chrome.json holds, so an unchanged report does not rewrite it. */
 let savedWindowChrome: string | undefined
 /** The colour each window was last given, so an unchanged report repaints nothing. */
 const windowBackgrounds = new WeakMap<BrowserWindow, string>()
-const defaultMainWindowSize = { width: 1180, height: 820 }
-const minimumMainWindowSize = { width: 720, height: 520 }
 const startupStartedAt = Number(process.env['HARNESS_STARTUP_STARTED_AT'])
 const startupSettledMetricsDelayMs = startupSettleDelay(process.env['HARNESS_STARTUP_SETTLE_MS'])
 const startupRendererPath =
@@ -173,14 +212,6 @@ logStartupMilestone('main-module')
 app.setPath('userData', productDataPath)
 app.setPath('sessionData', productDataPath)
 
-function isWebUrl(value: string): boolean {
-  try {
-    const url = new URL(value)
-    return url.protocol === 'https:' || url.protocol === 'http:'
-  } catch {
-    return false
-  }
-}
 function sameOrigin(url: string, base: string): boolean {
   try {
     return new URL(url).origin === new URL(base).origin
@@ -188,7 +219,8 @@ function sameOrigin(url: string, base: string): boolean {
     return false
   }
 }
-const devServer = process.env['HARNESS_DEV_SERVER']
+// Only `pnpm dev` (unpackaged) may point the window at another renderer; see devServerUrl.
+const devServer = devServerUrl(process.env, app.isPackaged)
 let startupWindowReady = false
 let startupServerReady = Boolean(devServer)
 let startupRendererReady = false
@@ -356,6 +388,11 @@ const keepAwake = createKeepAwake(powerSaveBlocker)
 let waitingForUpdateCleanup = false
 let waitingForServerShutdown = false
 let mainWindowStatePersistence: MainWindowStatePersistence | undefined
+let waitingForHostShutdown = false
+/** The interface's side chat, popped out of its right panel. One at a time. */
+let sideChatWindow: BrowserWindow | undefined
+/** The designer's host process (terminals, files, git, GitHub, MCP, simulator). */
+let luneriHost: LuneriHost | undefined
 
 /** OS notifications and the badge for chats that need the user while the window is away. */
 const chatNotifier = new ChatNotifier({
@@ -598,7 +635,7 @@ function launchUtilityServer(
     // Background provider probes must start in app storage, not that directory.
     cwd: productDataPath,
     env: { ...serverEnv, PWD: productDataPath },
-    serviceName: 'Taste Code Core Server',
+    serviceName: `${PRODUCT_OS_NAME} Core Server`,
     stdio: 'pipe',
   })
   // What killTree needs to know about the server: its pid, whether it is gone.
@@ -653,71 +690,39 @@ function createWindow(): void {
     materialSupport,
   )
   const savedWindowState = loadMainWindowState(mainWindowStatePath)
-  const restoredWindowState = restoreMainWindowState(
+  const savedWorkArea = savedWindowState
+    ? screen.getDisplayMatching(savedWindowState.bounds).workArea
+    : undefined
+  const restoredWindowState = luneriInitialState(
+    process.platform,
     savedWindowState,
-    savedWindowState ? screen.getDisplayMatching(savedWindowState.bounds).workArea : undefined,
-    defaultMainWindowSize,
-    minimumMainWindowSize,
+    screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea,
+    savedWorkArea,
   )
   const window = new BrowserWindow({
     icon: productIconPath,
     title: nativeAppName,
     ...restoredWindowState.bounds,
-    ...(restoredWindowState.fullScreen ? { fullscreen: true } : {}),
-    minWidth: minimumMainWindowSize.width,
-    minHeight: minimumMainWindowSize.height,
-    focusable: true,
-    movable: true,
-    skipTaskbar: false,
-    // Opaque unless the page shows what is behind the window: Electron makes
-    // this the page's base colour too, and an opaque one hides the material.
-    backgroundColor: initialBackground,
-    // Real glass: the OS draws its blur material behind the window (macOS
-    // under-window vibrancy, Windows 11 acrylic) and shows it wherever the
-    // page and the window colour above are transparent. CSS backdrop-filter
-    // cannot do this — inside the page there is nothing behind it to blur.
-    // Never a transparent window (Electron's `transparent` option); see
-    // windowBackdropOptions.
-    ...windowBackdropOptions(process.platform, materialSupport),
-    // Draw our own top bar, but keep native window controls on Windows.
-    titleBarStyle: 'hidden',
-    // Height and colour must match --titlebar-h and --titlebar-bg in the renderer's
-    // tokens. Windows sizes the caption buttons from this number, so if the two
-    // drift the buttons stand taller than the bar they sit in — which is
-    // invisible until someone screenshots it.
-    titleBarOverlay: initialTheme.titleBarOverlay,
+    ...(offscreen ? { x: -32_000, y: -32_000 } : {}),
+    ...(restoredWindowState.fullScreen && !offscreen ? { fullscreen: true } : {}),
+    minWidth: LUNERI_MIN_SIZE.width,
+    minHeight: LUNERI_MIN_SIZE.height,
+    backgroundColor: LUNERI_BACKGROUND,
+    ...luneriTitleBarOptions(process.platform),
     show: false,
-    webPreferences: {
-      // Hardened from the first commit, not "later". The renderer gets no
-      // general native access; its small preload bridge exposes only native
-      // UI and tightly validated clipboard operations.
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      webSecurity: true,
-      webviewTag: true,
-      // Defaults to on, which loads Chromium's spellcheck service and
-      // downloads Hunspell dictionaries at first run — the only network
-      // traffic the app would ever do outside the renderer's own CSP.
-      spellcheck: false,
-      preload: path.join(here, 'preload.cjs'),
-      // The edition startOwnedServer hands this build's server, so setup's
-      // placeholder has the shape of the server's provider list from the start.
-      ...(app.isPackaged && !devServer
-        ? { additionalArguments: [editionArgument(readPackagedEdition())] }
-        : {}),
-    },
+    webPreferences: luneriWebPreferences(),
   })
   mainWindow = window
   windowBackgrounds.set(window, initialBackground)
-  window.webContents.once('did-finish-load', () =>
-    window.webContents.setZoomFactor(DEFAULT_ZOOM_FACTOR),
-  )
+  window.webContents.once('did-finish-load', () => {
+    const factor = startupZoomFactor(window.webContents.getZoomFactor())
+    if (factor !== undefined) window.webContents.setZoomFactor(factor)
+  })
   window.webContents.on('render-process-gone', () => nativeMenuDispatch.reset(window.webContents))
   // A page that is gone cannot report its chats ending, so it stops holding off sleep.
   window.webContents.on('render-process-gone', () => keepAwake.pageGone())
   window.on('closed', () => keepAwake.pageGone())
-  configureEmbeddedBrowser(window.webContents)
+  configureEmbeddedBrowser(window.webContents, browserProfile.services)
   configureImageContextMenu(window.webContents, window)
   window.webContents.on('did-attach-webview', (_event, guest) => {
     configureImageContextMenu(guest, window)
@@ -740,7 +745,16 @@ function createWindow(): void {
     }
   })
 
-  if (restoredWindowState.maximized && !restoredWindowState.fullScreen) window.maximize()
+  if (restoredWindowState.maximized && !restoredWindowState.fullScreen && !offscreen)
+    window.maximize()
+  configureLuneriWindow(window)
+  // Closing (or hiding) the main window takes the side chat with it.
+  const closeSideChat = () => {
+    const side = sideChatWindow
+    if (side && !side.isDestroyed()) side.close()
+  }
+  window.on('hide', closeSideChat)
+  window.on('closed', closeSideChat)
 
   window.on('close', (event) => {
     if (!shouldHideWindowOnClose(process.platform, appIsQuitting)) return
@@ -811,39 +825,10 @@ function createWindow(): void {
       finishStartupBenchmarkIfReady()
       return
     }
-    showMainWindow()
+    if (offscreen) window.showInactive()
+    else showMainWindow()
     // The server may have given up while no window existed (macOS keeps running).
     showServerFailureNotice()
-  })
-
-  // Nothing in this app should ever open a second window, and any external
-  // link belongs in the user's browser, not in a chromeless Electron window.
-  // Web links only: renderer content includes agent- and vendor-authored
-  // URLs, and handing a file:/smb:/ms-*: URL to the OS is code execution.
-  window.webContents.setWindowOpenHandler(({ url }) => {
-    if (isWebUrl(url)) void shell.openExternal(url)
-    return { action: 'deny' }
-  })
-
-  const restrictWindowNavigation = (event: ElectronEvent, url: string) => {
-    // Origin comparison, not a prefix check — "http://localhost:5173.evil.example"
-    // starts with the dev server string but is not it. will-navigate does not
-    // fire for server-side redirects, so will-redirect applies the same policy.
-    const allowed = devServer !== undefined && sameOrigin(url, devServer)
-    if (!allowed) {
-      event.preventDefault()
-      if (isWebUrl(url)) void shell.openExternal(url)
-    }
-  }
-  window.webContents.on('will-navigate', restrictWindowNavigation)
-  window.webContents.on('will-redirect', restrictWindowNavigation)
-
-  window.webContents.on('before-input-event', (event, input) => {
-    if (input.type !== 'keyDown') return
-    const action = zoomShortcut(input)
-    if (!action) return
-    event.preventDefault()
-    applyZoom(window, action)
   })
 
   // If the user closes the last real window while a hidden capture is in
@@ -854,21 +839,267 @@ function createWindow(): void {
     }
   })
 
-  if (devServer) {
-    void window.loadURL(devServer)
-  } else {
-    void window.loadURL(rendererFileUrl(rendererIndexPath()))
-  }
+  loadRenderer(window)
 }
 
 function rendererIndexPath(): string {
   return (
     startupRendererPath ??
     (app.isPackaged
-      ? path.join(process.resourcesPath, 'web', 'index.html')
-      : path.join(here, '../../web/dist/index.html'))
+      ? path.join(process.resourcesPath, 'ui', 'index.html')
+      : path.join(here, '../../ui/dist/index.html'))
   )
 }
+
+/** Loads the interface, at a route of its own (`side-chat`) for a window that is not the main one. */
+function loadRenderer(window: BrowserWindow, hash = ''): void {
+  const url = devServer ?? rendererFileUrl(rendererIndexPath())
+  void window.loadURL(hash ? `${url}#${hash}` : url)
+}
+
+/** What every window of the designer's interface runs with: dev's hardened page, both bridges. */
+function luneriWebPreferences(): Electron.WebPreferences {
+  return {
+    contextIsolation: true,
+    nodeIntegration: false,
+    sandbox: true,
+    webSecurity: true,
+    // The right panel's Browser is a <webview>, hardened by configureEmbeddedBrowser.
+    webviewTag: true,
+    spellcheck: false,
+    preload: path.join(here, 'preload.cjs'),
+    additionalArguments: [
+      LUNERI_ARGUMENT,
+      ...(app.isPackaged && !devServer ? [editionArgument(readPackagedEdition())] : []),
+    ],
+  }
+}
+
+/**
+ * Guards every window of the designer's interface: it never opens another window or
+ * navigates away (https links go to the user's browser, nothing else leaves the app), its
+ * Browser panel's webviews are hardened, its title stays the app's, and its drawn window
+ * buttons hear about maximise and full screen.
+ */
+function configureLuneriWindow(window: BrowserWindow): void {
+  const contents = window.webContents
+  const openHttps = (url: string) => {
+    if (isHttpsUrl(url)) void shell.openExternal(url)
+  }
+  contents.setWindowOpenHandler(({ url }) => {
+    openHttps(url)
+    return { action: 'deny' }
+  })
+  const restrict = (event: ElectronEvent, url: string) => {
+    if (devServer !== undefined && sameOrigin(url, devServer)) return
+    // The recovery screen's Reload (location.reload()) is a navigation the page starts.
+    if (isOwnRendererReload(url, contents.getURL(), rendererIndexPath())) return
+    event.preventDefault()
+    openHttps(url)
+  }
+  contents.on('will-navigate', restrict)
+  contents.on('will-redirect', restrict)
+  window.on('page-title-updated', (event) => event.preventDefault())
+  reportLuneriFrame(window)
+  nativeTheme.themeSource = 'light'
+}
+
+function isHttpsUrl(value: string): boolean {
+  try {
+    return new URL(value).protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+/** Opens the interface's side chat in a small window of its own, or brings it up. */
+function openSideChatWindow(from: BrowserWindow | null): void {
+  const existing = sideChatWindow
+  if (existing && !existing.isDestroyed()) {
+    if (existing.isMinimized()) existing.restore()
+    existing.show()
+    existing.focus()
+    return
+  }
+  const anchor = from ?? mainWindow ?? null
+  const fromBounds = anchor && !anchor.isDestroyed() ? anchor.getBounds() : undefined
+  const workArea = screen.getDisplayMatching(
+    fromBounds ?? screen.getPrimaryDisplay().workArea,
+  ).workArea
+  const side = new BrowserWindow({
+    ...sideChatBounds(fromBounds, workArea),
+    minWidth: SIDE_CHAT_MIN_SIZE.width,
+    minHeight: SIDE_CHAT_MIN_SIZE.height,
+    title: 'Side chat',
+    icon: productIconPath,
+    show: false,
+    fullscreenable: false,
+    backgroundColor: LUNERI_BACKGROUND,
+    ...luneriTitleBarOptions(process.platform, 14),
+    webPreferences: luneriWebPreferences(),
+  })
+  sideChatWindow = side
+  configureLuneriWindow(side)
+  configureEmbeddedBrowser(side.webContents, browserProfile.services)
+  side.once('ready-to-show', () => side.show())
+  side.on('closed', () => {
+    if (sideChatWindow === side) sideChatWindow = undefined
+  })
+  loadRenderer(side, 'side-chat')
+}
+
+/** The interface's own windows: the main one and the side chat. */
+function isLuneriWindow(window: BrowserWindow | null): boolean {
+  if (!window || window.isDestroyed()) return false
+  return window === mainWindow || window === sideChatWindow
+}
+
+function startLuneriHost(): void {
+  if (luneriHost) return
+  luneriHost = new LuneriHost({
+    launch: launchLuneriHost,
+    createChannel: () => new MessageChannelMain(),
+    killTree: (pid) =>
+      killTree(
+        hostProcesses.get(pid) ?? { pid, exitCode: null, signalCode: null, kill: () => true },
+      ),
+    onLog: (line) => console.warn('[host]', line),
+    onGaveUp: () => void diagnostics?.record('host', 'The host process keeps exiting'),
+  })
+  luneriHost.start()
+}
+
+/** Each host process by pid, as killTree needs it: whether it is gone. */
+const hostProcesses = new Map<number, Parameters<typeof killTree>[0]>()
+
+function launchLuneriHost() {
+  const child = utilityProcess.fork(path.join(here, 'host.cjs'), [], {
+    cwd: productDataPath,
+    env: { ...process.env, PWD: productDataPath },
+    serviceName: `${PRODUCT_OS_NAME} Host`,
+    stdio: 'pipe',
+  })
+  const killable = {
+    get pid() {
+      return child.pid
+    },
+    exitCode: null as number | null,
+    signalCode: null,
+    kill: () => child.kill(),
+  }
+  child.once('spawn', () => {
+    if (child.pid !== undefined) hostProcesses.set(child.pid, killable)
+  })
+  child.once('exit', (code) => {
+    killable.exitCode = code
+    // Kept briefly so a stop racing the exit still sees it gone.
+    setTimeout(() => {
+      if (child.pid !== undefined) hostProcesses.delete(child.pid)
+    }, 10_000).unref()
+  })
+  const forward = (stream: NodeJS.ReadableStream | null, write: (line: string) => void) => {
+    let rest = ''
+    stream?.setEncoding('utf8')
+    stream?.on('data', (chunk: string) => {
+      const lines = (rest + chunk).split(/\r?\n/)
+      rest = lines.pop() ?? ''
+      for (const line of lines) if (line) write(line)
+    })
+  }
+  forward(child.stdout, (line) => console.log('[host]', line))
+  forward(child.stderr, (line) => console.warn('[host]', line))
+  return {
+    get pid() {
+      return child.pid
+    },
+    postMessage: (message: unknown, transfer?: unknown[]) =>
+      child.postMessage(message, transfer as Electron.MessagePortMain[] | undefined),
+    kill: () => child.kill(),
+    onExit: (listener: (code: number) => void) => {
+      child.on('exit', listener)
+    },
+  }
+}
+
+function showLuneriNotification(note: LuneriNote, sender: WebContents): void {
+  const asking = BrowserWindow.fromWebContents(sender)
+  if (process.platform === 'win32' && asking && !asking.isDestroyed() && !asking.isFocused()) {
+    asking.flashFrame(true)
+    asking.once('focus', () => asking.flashFrame(false))
+  }
+  if (!Notification.isSupported()) return
+  const shown = new Notification({ title: note.title, body: note.body })
+  luneriNotes.add(shown)
+  const forget = () => luneriNotes.delete(shown)
+  shown.on('click', () => {
+    forget()
+    const window = BrowserWindow.fromWebContents(sender)
+    if (!window || window.isDestroyed()) return
+    if (window.isMinimized()) window.restore()
+    window.show()
+    window.focus()
+    sender.send(LUNERI_CHANNELS.notificationClick, note.tag)
+  })
+  shown.on('close', forget)
+  shown.on('failed', forget)
+  shown.show()
+}
+/** Shown notifications, kept so they are not collected before they are pressed. */
+const luneriNotes = new Set<Notification>()
+
+registerLuneriIpc({
+  ipcMain,
+  isAllowedSender: (event) => {
+    const sender = event.sender
+    const frame = event.senderFrame
+    let ownFrameUrl = false
+    try {
+      ownFrameUrl = frame ? isOwnRendererUrl(frame.url) : false
+    } catch {
+      ownFrameUrl = false
+    }
+    return isAllowedLuneriSender({
+      ownPage: isOwnRenderer(sender),
+      mainFrame: frame !== null && frame === sender.mainFrame,
+      ownFrameUrl,
+      type: sender.getType(),
+      knownWindow: isLuneriWindow(BrowserWindow.fromWebContents(sender)),
+    })
+  },
+  windowOf: (contents) => BrowserWindow.fromWebContents(contents),
+  connectHost: (contents) => {
+    startLuneriHost()
+    luneriHost?.connect({
+      id: contents.id,
+      isDestroyed: () => contents.isDestroyed(),
+      postMessage: (channel, message, transfer) =>
+        contents.postMessage(channel, message, transfer as Electron.MessagePortMain[]),
+      once: (event, listener) => contents.once(event, listener),
+    })
+  },
+  pickFolder: async (window) => {
+    const options = {
+      title: 'Open folder',
+      buttonLabel: 'Open',
+      properties: ['openDirectory' as const, 'createDirectory' as const],
+    }
+    const result = window
+      ? await dialog.showOpenDialog(window, options)
+      : await dialog.showOpenDialog(options)
+    return result.canceled ? null : (result.filePaths[0] ?? null)
+  },
+  trash: (target) =>
+    shell.trashItem(target).then(
+      () => true,
+      () => false,
+    ),
+  reveal: (target) => shell.showItemInFolder(target),
+  protectedDirectory: productDataPath,
+  homeDirectory: os.homedir(),
+  popOut: openSideChatWindow,
+  isSideChatWindow: (window) => window === sideChatWindow,
+  notify: showLuneriNotification,
+})
 
 function appWindows(): BrowserWindow[] {
   const updaterWin = updateProgressWindow?.window()
@@ -918,19 +1149,27 @@ function installApplicationMenu(): void {
         onAction: sendNativeMenuAction,
         onZoom: (action) => {
           const window = mainWindow
-          if (window && !window.isDestroyed()) applyZoom(window, action)
+          if (!window || window.isDestroyed()) return
+          window.webContents.send(LUNERI_CHANNELS.key, LUNERI_ZOOM_KEYS[action])
         },
+        pageOwnsKeys: true,
+        // Items for commands the designer's interface doesn't have are left out.
+        hiddenActions: new Set(unroutedLuneriActions(NATIVE_MENU_ACTIONS)),
         onOpenDiagnostics: () => void openDiagnosticsDirectory(),
       }),
     ),
   )
 }
 
-function sendNativeMenuAction(action: NativeMenuAction, source: NativeMenuActionSource): void {
+function sendNativeMenuAction(action: NativeMenuAction): void {
   showMainWindow()
   const window = mainWindow
-  if (window && !window.isDestroyed())
-    nativeMenuDispatch.send(window.webContents, { action, source })
+  if (!window || window.isDestroyed()) return
+  // The designer's page has no menu listener: the item arrives as the key it listens for,
+  // or, for a command it has with no key, as a page command.
+  const route = luneriRouteFor(action)
+  if (route?.key) window.webContents.send(LUNERI_CHANNELS.key, route.key)
+  else if (route?.command) window.webContents.send(LUNERI_CHANNELS.command, route.command)
 }
 
 // The preload asks once, before the page connects; only this app's own page learns it.
@@ -1059,7 +1298,7 @@ ipcMain.handle('harness:installUpdate', (event) => {
   updateWindowDismissed = false
   showUpdateWindow({
     ...(current?.version ? { version: current.version } : {}),
-    status: 'Restarting TasteCode…',
+    status: `Restarting ${PRODUCT_NAME}…`,
     progress: 82,
   })
   const started = appUpdater?.install() ?? false
@@ -1131,9 +1370,6 @@ ipcMain.handle('harness:setWindowChrome', (event, value: unknown) => {
     windowBackgrounds.set(window, background)
     window.setBackgroundColor(background)
   }
-  if (process.platform === 'win32' || process.platform === 'linux') {
-    window.setTitleBarOverlay(options.titleBarOverlay)
-  }
   const serialized = JSON.stringify(chrome)
   if (serialized === savedWindowChrome) return
   savedWindowChrome = serialized
@@ -1190,7 +1426,7 @@ ipcMain.handle('harness:cancelPreviewCapture', (event, value: unknown) => {
 
 ipcMain.handle('harness:openExternal', async (event, url: unknown) => {
   requireOwnRenderer(event.sender)
-  await shell.openExternal(browserGuestUrl(url))
+  await shell.openExternal(externalLinkUrl(url))
 })
 
 function applyZoom(window: BrowserWindow, action: ZoomAction): void {
@@ -1339,6 +1575,9 @@ ipcMain.handle('harness:previewViewedImage', async (event, reference: unknown) =
   return attachment.mediaType ? attachment : undefined
 })
 
+// The in-app Browser's downloads, extensions and site permissions.
+browserProfile.handleIpc(requireOwnRenderer)
+
 // The in-app browser tab an agent drives: its downloads are dropped while it does.
 ipcMain.handle('harness:agentBrowserGuest', (event, webContentsId: unknown, driven: unknown) => {
   requireOwnRenderer(event.sender)
@@ -1389,7 +1628,7 @@ ipcMain.handle('harness:savePastedFile', async (event, payload: unknown) => {
 if (ownsSingleInstance) {
   app.on('second-instance', showMainWindow)
   app.on('before-quit', (event) => {
-    if (waitingForUpdateCleanup || waitingForServerShutdown) {
+    if (waitingForUpdateCleanup || waitingForServerShutdown || waitingForHostShutdown) {
       event.preventDefault()
       return
     }
@@ -1422,13 +1661,16 @@ if (ownsSingleInstance) {
       previewCaptures.cancelAll()
       const supervisor = serverSupervisor
       serverSupervisor = undefined
+      const host = luneriHost
       const finishQuit = () => {
         waitingForServerShutdown = false
         app.quit()
       }
-      void Promise.resolve()
-        .then(() => supervisor.stop())
-        .then(finishQuit, finishQuit)
+      // The host's terminals end while the server stops.
+      void Promise.all([
+        Promise.resolve().then(() => supervisor.stop()),
+        Promise.resolve().then(() => host?.stop()),
+      ]).then(finishQuit, finishQuit)
       // The window goes first: stopping the server can take seconds, and a
       // window left up drops to "Reconnecting" meanwhile. Its state is read
       // while it is still on screen; the final quit's save is then a no-op.
@@ -1445,6 +1687,23 @@ if (ownsSingleInstance) {
       } catch (error) {
         console.warn('[desktop] could not hide the window before quitting', error)
       }
+      return
+    }
+    // No server of our own (pnpm dev): the host's terminals still end before the app does.
+    const host = luneriHost
+    if (host?.running) {
+      event.preventDefault()
+      waitingForHostShutdown = true
+      appIsQuitting = true
+      previewCaptures.cancelAll()
+      const finishQuit = () => {
+        waitingForHostShutdown = false
+        luneriHost = undefined
+        app.quit()
+      }
+      void Promise.resolve()
+        .then(() => host.stop())
+        .then(finishQuit, finishQuit)
       return
     }
     appIsQuitting = true
@@ -1468,6 +1727,7 @@ if (ownsSingleInstance) {
     keepAwake.dispose()
     void serverSupervisor?.stop()
     serverSupervisor = undefined
+    void luneriHost?.stop()
     tray?.destroy()
     tray = undefined
   })
@@ -1523,12 +1783,15 @@ if (ownsSingleInstance) {
     appUpdater.start()
     powerMonitor.on('resume', () => appUpdater?.resume())
     if (!startOwnedServer()) return
+    // The interface's host boots while the window loads, not after.
+    startLuneriHost()
     configureAttachmentPreviews()
     configureRendererPermissions()
     void sweepStaleCaptures()
     setInterval(() => void sweepStaleCaptures(), CAPTURE_SWEEP_INTERVAL_MS).unref()
     createWindow()
     logStartupMilestone('window-created')
+    browserProfile.start()
     installApplicationMenu()
     createBackgroundTray()
     app.on('activate', showMainWindow)
@@ -1715,7 +1978,10 @@ function requireOwnRenderer(webContents: WebContents): void {
 }
 
 function isOwnRenderer(webContents: WebContents): boolean {
-  const url = webContents.getURL()
+  return isOwnRendererUrl(webContents.getURL())
+}
+
+function isOwnRendererUrl(url: string): boolean {
   if (devServer) return sameOrigin(url, devServer)
   // Only the file the app itself loaded is our renderer — a bare scheme check
   // would trust any file: page that ever reaches this session.

@@ -1,0 +1,1348 @@
+import type { ChatInfo, HostMessage } from '@yolren/contracts'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+// The classic client's fake transport: it checks every answer and push against the real
+// protocol, so what these tests feed the engine is what the server could send.
+import { TestTransport, type TestRequestResolver } from '../lib/test-transport.js'
+import { createConnection } from '../core/connection'
+import type { DomainEvent, MethodName, ResultOf } from '../core/dev'
+import { createProjectsStore } from '../core/projects'
+import type { Kept, RosterStore, Source } from '../core/types'
+import { createChatService, FLUSH_MS, picks } from './service'
+
+type Projects = ResultOf<'projects.list'>['projects']
+
+const session = (over: Partial<Projects[number]['sessions'][number]> & { id: string }) => ({
+  title: 'A chat',
+  provider: 'codex' as const,
+  createdAt: 100,
+  running: false,
+  ...over,
+})
+
+const PROJECTS: Projects = [
+  {
+    path: 'E:/work/app',
+    name: 'app',
+    pinned: false,
+    createdAt: 1,
+    sessions: [
+      session({ id: 'th-1', title: 'First', lastActiveAt: 300, status: 'idle' }),
+      session({ id: 'th-2', title: 'Second', lastActiveAt: 200, status: 'working', running: true }),
+      session({
+        id: 'th-old',
+        title: 'Put away',
+        lifecycle: { state: 'settled', settledAt: 5, reason: 'manual' },
+      }),
+    ],
+  },
+  {
+    path: 'E:/data/chats/2026-12-08-quiet-fox',
+    name: 'quiet fox',
+    pinned: false,
+    createdAt: 2,
+    chat: true,
+    sessions: [
+      session({ id: 'th-3', title: 'No folder', provider: 'claude-code', status: 'ready' }),
+    ],
+  },
+]
+
+const SOURCES: Source[] = (['codex', 'claude-code'] as const).map((provider) => ({
+  id: provider,
+  ref: { provider },
+  name: provider === 'codex' ? 'Codex' : 'Claude Code',
+  installed: true,
+  auth: 'authenticated',
+  capabilities: {
+    steer: false,
+    fork: false,
+    interrupt: true,
+    reasoningItems: true,
+    approvals: true,
+    images: true,
+  },
+  models: [],
+  modelsState: 'ready',
+}))
+
+const roster: RosterStore = {
+  known: true,
+  sources: () => SOURCES,
+  source: (id) => SOURCES.find((one) => one.id === id),
+  defaults: () => ({ source: 'codex', model: '' }),
+  activeAccount: () => undefined,
+  subscribe: () => () => {},
+}
+
+function memory(): Kept & { all: Map<string, string> } {
+  const all = new Map<string, string>()
+  return {
+    all,
+    getItem: (key) => all.get(key) ?? null,
+    setItem: (key, value) => void all.set(key, value),
+  }
+}
+
+const started = (id = 't1'): DomainEvent => ({
+  type: 'turn.started',
+  turn: { id, threadId: 'th-1', status: 'running', createdAt: 1000 },
+})
+const text = (
+  id: string,
+  words: string,
+  status: 'started' | 'completed' = 'completed',
+): DomainEvent => ({
+  type: status === 'started' ? 'item.started' : 'item.completed',
+  item: {
+    id,
+    turnId: 't1',
+    type: 'message',
+    role: 'assistant',
+    status,
+    text: words,
+    createdAt: 1001,
+  },
+})
+
+type Answers = Partial<{ [M in MethodName]: (params: never) => unknown }>
+
+function engine(answers: Answers = {}, kept = memory()) {
+  const base: Answers = {
+    'projects.list': () => ({ projects: PROJECTS }),
+    'thread.history': () => ({
+      events: [],
+      running: false,
+      page: { olderCursor: null, snapshotSeq: 0 },
+    }),
+    'thread.settings': () => ({}),
+    'thread.queue': () => ({ items: [], canSteer: false }),
+    'thread.rename': () => ({}),
+    'backgroundModel.generateTitle': () => ({ title: 'Named', applied: true }),
+  }
+  const all = { ...base, ...answers }
+  const resolver: TestRequestResolver = (method, params) => {
+    const answer = all[method]
+    if (!answer) throw new Error(`Unhandled test request: ${method}`)
+    return answer(params as never)
+  }
+  const transport = new TestTransport(resolver)
+  const connection = createConnection(transport)
+  const projects = createProjectsStore(connection)
+  const out: HostMessage[] = []
+  const service = createChatService({
+    connection,
+    projects,
+    roster,
+    emit: (m) => out.push(m),
+    kept,
+  })
+  const of = <T extends HostMessage['type']>(type: T) =>
+    out.filter((message): message is Extract<HostMessage, { type: T }> => message.type === type)
+  const asked = (method: MethodName) =>
+    transport.requests.filter((one) => one.method === method).map((one) => one.params)
+  return { transport, service, out, of, asked, kept }
+}
+
+/** Lets what's waiting happen: answers on their way, and the timers up to `ms`. */
+const wait = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
+
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('chat.watch', () => {
+  it('lists the server’s chats, newest first, once the projects are known', async () => {
+    const { service, of } = engine()
+    service.handle({ type: 'chat.watch' })
+    expect(of('chat.list')).toEqual([])
+    await wait()
+    expect(of('chat.list').at(-1)?.chats).toEqual([
+      {
+        id: 'th-1',
+        title: 'First',
+        cwd: 'E:/work/app',
+        agent: 'codex',
+        created: 100,
+        updated: 300,
+        state: 'idle',
+        unread: false,
+        pinned: false,
+        archived: false,
+      },
+      {
+        id: 'th-2',
+        title: 'Second',
+        cwd: 'E:/work/app',
+        agent: 'codex',
+        created: 100,
+        updated: 200,
+        state: 'running',
+        activity: 'working',
+        unread: false,
+        pinned: false,
+        archived: false,
+      },
+      // Put away: listed, as archived (places.ts).
+      {
+        id: 'th-old',
+        title: 'Put away',
+        cwd: 'E:/work/app',
+        agent: 'codex',
+        created: 100,
+        updated: 100,
+        state: 'idle',
+        unread: false,
+        pinned: false,
+        archived: true,
+      },
+      {
+        id: 'th-3',
+        title: 'No folder',
+        cwd: '',
+        agent: 'claude-code',
+        created: 100,
+        updated: 100,
+        state: 'idle',
+        unread: true,
+        work: 'E:/data/chats/2026-12-08-quiet-fox',
+        pinned: false,
+        archived: false,
+      },
+    ])
+  })
+
+  it('lists a chat the server settled by itself as not put away, one you archived as archived', async () => {
+    const quiet = session({
+      id: 'th-quiet',
+      title: 'Quiet for days',
+      lifecycle: { state: 'settled', settledAt: 5, reason: 'inactivity' },
+    })
+    const { service, of } = engine({
+      'projects.list': () => ({
+        projects: [{ ...PROJECTS[0]!, sessions: [...PROJECTS[0]!.sessions, quiet] }],
+      }),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    // The sidebar keeps archived chats on their own shelf (places.ts): listed, marked archived.
+    const chats = of('chat.list').at(-1)?.chats ?? []
+    expect(chats.find((chat) => chat.id === 'th-quiet')?.archived).toBe(false)
+    expect(chats.find((chat) => chat.id === 'th-old')?.archived).toBe(true)
+  })
+
+  it('follows a chat’s events between two reads of the list', async () => {
+    const { service, of, transport } = engine()
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    const state = () =>
+      of('chat.list')
+        .at(-1)
+        ?.chats.find((chat) => chat.id === 'th-1')
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    await wait()
+    expect(state()).toMatchObject({ state: 'running' })
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'approval.requested', request: { id: 'a', kind: 'command', createdAt: 1 } },
+      seq: 2,
+    })
+    await wait()
+    expect(state()).toMatchObject({ state: 'waiting' })
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'completed' },
+      seq: 3,
+    })
+    await wait()
+    expect(state()).toMatchObject({ state: 'idle', unread: true })
+    service.handle({ type: 'chat.read', chat: 'th-1', unread: false })
+    await wait()
+    expect(state()).toMatchObject({ unread: false })
+  })
+
+  it('reads a chat whose messages only wait (held after a Stop) as at rest, not running', async () => {
+    // After a Stop the server holds what was queued until the user sends again, and its list
+    // then says `queued` for the chat: no turn runs, so there is nothing to stop.
+    let listed = PROJECTS
+    const { service, of, transport } = engine({ 'projects.list': () => ({ projects: listed }) })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    const state = () =>
+      of('chat.list')
+        .at(-1)
+        ?.chats.find((chat) => chat.id === 'th-1')
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    await wait()
+    expect(state()).toMatchObject({ state: 'running' })
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'interrupted' },
+      seq: 2,
+    })
+    await wait()
+    expect(state()).toMatchObject({ state: 'idle' })
+    listed = PROJECTS.map((project) => ({
+      ...project,
+      sessions: project.sessions.map((one) =>
+        one.id === 'th-1' ? { ...one, status: 'queued' as const } : one,
+      ),
+    }))
+    transport.emit('projects.changed', {})
+    await wait(1000)
+    expect(state()).toMatchObject({ state: 'idle', activity: 'queued' })
+  })
+})
+
+describe('chat.open', () => {
+  it('answers with the chat’s history, then its events a few at a time', async () => {
+    const { service, of, transport, asked } = engine({
+      'thread.history': () => ({
+        events: [
+          { seq: 1, event: started() },
+          { seq: 2, event: text('m1', 'Hello') },
+          {
+            seq: 3,
+            event: { type: 'turn.completed', turnId: 't1', status: 'completed', completedAt: 2000 },
+          },
+        ],
+        running: false,
+        approval: 'auto',
+        page: { olderCursor: null, snapshotSeq: 3 },
+      }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    expect(asked('thread.history')).toEqual([{ threadId: 'th-1', page: { turnLimit: 30 } }])
+    const [history] = of('chat.history')
+    expect(history?.items).toEqual([
+      { id: 'm1', kind: 'text', text: 'Hello' },
+      { id: 'turn:t1', kind: 'turn', state: 'done', ms: 1000, files: [] },
+    ])
+    expect(history?.info.setup).toEqual({ agent: 'codex', model: '', effort: '', mode: 'auto' })
+    expect(history?.info.can).toEqual({
+      edit: false,
+      fork: false,
+      stop: true,
+      questions: false,
+      images: true,
+    })
+
+    transport.emit('thread.event', { threadId: 'th-1', event: started('t2'), seq: 4 })
+    transport.emit('thread.event', { threadId: 'th-1', event: text('m2', '', 'started'), seq: 5 })
+    for (const [index, piece] of ['a', 'b', 'c'].entries())
+      transport.emit('thread.event', {
+        threadId: 'th-1',
+        event: { type: 'item.delta', turnId: 't2', itemId: 'm2', textDelta: piece },
+        seq: 6 + index,
+      })
+    expect(of('chat.events')).toEqual([])
+    await wait(FLUSH_MS)
+    const batches = of('chat.events')
+    expect(batches).toHaveLength(1)
+    // The three pieces went as one.
+    expect(batches[0]?.events.at(-1)).toEqual({ add: 'm2', text: 'abc' })
+  })
+
+  it('takes events that came while the history was read, once', async () => {
+    let answer: (value: unknown) => void = () => {}
+    const { service, of, transport } = engine({
+      'thread.history': () => new Promise((resolve) => (answer = resolve)),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    transport.emit('thread.event', { threadId: 'th-1', event: text('m1', 'old'), seq: 2 })
+    transport.emit('thread.event', { threadId: 'th-1', event: text('m2', 'new'), seq: 3 })
+    answer({
+      events: [
+        { seq: 1, event: started() },
+        { seq: 2, event: text('m1', 'from the log') },
+      ],
+      running: true,
+      page: { olderCursor: null, snapshotSeq: 2 },
+    })
+    await wait()
+    expect(of('chat.history')[0]?.items).toEqual([
+      { id: 'm1', kind: 'text', text: 'from the log' },
+      { id: 'm2', kind: 'text', text: 'new' },
+    ])
+  })
+
+  it('opens a long chat with its newest turns, and brings earlier ones when asked', async () => {
+    const turn = (n: number, seq: number) => [
+      {
+        seq,
+        event: {
+          type: 'turn.started' as const,
+          turn: { id: `t${n}`, threadId: 'th-1', status: 'running' as const, createdAt: n * 1000 },
+        },
+      },
+      {
+        seq: seq + 1,
+        event: {
+          type: 'item.completed' as const,
+          item: {
+            id: `m${n}`,
+            turnId: `t${n}`,
+            type: 'message' as const,
+            role: 'assistant' as const,
+            status: 'completed' as const,
+            text: `answer ${n}`,
+            createdAt: n * 1000,
+          },
+        },
+      },
+      {
+        seq: seq + 2,
+        event: {
+          type: 'turn.completed' as const,
+          turnId: `t${n}`,
+          status: 'completed' as const,
+          completedAt: n * 1000 + 500,
+        },
+      },
+    ]
+    const { service, of, asked } = engine({
+      'thread.history': (params: { page?: { before?: string } }) =>
+        params.page?.before === 'older-1'
+          ? { events: turn(1, 1), running: false, page: { olderCursor: null, snapshotSeq: 6 } }
+          : {
+              events: turn(2, 4),
+              running: false,
+              page: { olderCursor: 'older-1', snapshotSeq: 6 },
+            },
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const first = of('chat.history')[0]
+    expect(first?.items.map((item) => item.id)).toEqual(['m2', 'turn:t2'])
+    expect(first?.info.older).toBe(true)
+    service.handle({ type: 'chat.older', chat: 'th-1' })
+    await wait()
+    expect(asked('thread.history').at(-1)).toEqual({
+      threadId: 'th-1',
+      page: { before: 'older-1', turnLimit: 30 },
+    })
+    const whole = of('chat.history')[1]
+    expect(whole?.items.map((item) => item.id)).toEqual(['m1', 'turn:t1', 'm2', 'turn:t2'])
+    expect(whole?.info).toMatchObject({ older: false, turns: 2, worked: 1000 })
+    // The rows that were there are the same objects: only the new ones are drawn.
+    expect(whole?.items[2]).toBe(first?.items[0])
+  })
+
+  it('says a chat the server does not have is missing', async () => {
+    const { service, of } = engine()
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'nope' })
+    await wait()
+    expect(of('chat.history')[0]).toMatchObject({ chat: 'nope', missing: true, items: [] })
+  })
+
+  it('waits for the list before it calls a chat missing', async () => {
+    const { service, of } = engine()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    expect(of('chat.history')).toEqual([])
+    await wait()
+    expect(of('chat.history')[0]).toMatchObject({ chat: 'th-1' })
+    expect(of('chat.history')[0]).not.toHaveProperty('missing')
+  })
+})
+
+describe('chat.send', () => {
+  const setup = { agent: 'codex', model: '', effort: '', mode: 'auto' as const }
+
+  it('starts a chat with no folder under the window’s id', async () => {
+    const { service, of, asked, kept } = engine({
+      'projects.createChatFolder': () => ({
+        path: 'E:/data/chats/new',
+        name: 'new',
+        pinned: false,
+        createdAt: 9,
+        chat: true,
+      }),
+      'thread.start': () => ({ threadId: 'th-new' }),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'Build it' }],
+      setup,
+      cwd: '',
+    })
+    service.handle({ type: 'chat.open', chat: 'ui-1' })
+    await wait()
+    expect(asked('thread.start')).toEqual([
+      { provider: 'codex', workspacePath: 'E:/data/chats/new', approval: 'auto' },
+    ])
+    const [turn] = asked('thread.sendTurn') as { clientSubmissionId: string }[]
+    expect(turn).toMatchObject({ threadId: 'th-new', text: 'Build it' })
+    expect(turn?.clientSubmissionId).toMatch(/^local:/)
+    // Shown at once, before the server had it.
+    expect(of('chat.history')[0]).toMatchObject({
+      chat: 'ui-1',
+      items: [{ id: turn?.clientSubmissionId, kind: 'user', parts: [{ text: 'Build it' }] }],
+    })
+    expect(of('chat.list').at(-1)?.chats[0]).toMatchObject({
+      id: 'ui-1',
+      title: 'Build it',
+      cwd: '',
+      state: 'running',
+    })
+    expect(asked('thread.rename')).toEqual([{ threadId: 'th-new', title: 'Build it' }])
+    expect(JSON.parse(kept.all.get('tastecode.ui.chatAliases') ?? '[]')).toEqual([
+      ['ui-1', 'th-new'],
+    ])
+  })
+
+  it('starts a new chat on the account picked for it', async () => {
+    const { service, asked } = engine({
+      'thread.start': () => ({ threadId: 'th-new' }),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'x' }],
+      setup: { ...setup, account: 'work' },
+      cwd: 'E:/work/app',
+    })
+    await wait()
+    expect(asked('thread.start')[0]).toMatchObject({ provider: 'codex', accountId: 'work' })
+  })
+
+  it('asks for a plan turn in plan mode, and for an ordinary one out of it', async () => {
+    const { service, asked } = engine({
+      'thread.start': () => ({ threadId: 'th-new' }),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'Plan it' }],
+      setup: { ...setup, plan: true },
+      cwd: 'E:/work/app',
+    })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'Build it' }],
+      setup: { ...setup, plan: false },
+    })
+    await wait()
+    const [plan, build] = asked('thread.sendTurn') as Record<string, unknown>[]
+    expect(plan).toMatchObject({ text: 'Plan it', plan: true })
+    expect(build).toMatchObject({ text: 'Build it' })
+    expect(build).not.toHaveProperty('plan')
+  })
+
+  it('registers a folder the server does not know', async () => {
+    const { service, asked } = engine({
+      'projects.add': () => ({ path: 'E:/work/other', name: 'other', pinned: false, createdAt: 9 }),
+      'thread.start': () => ({ threadId: 'th-new' }),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'x' }],
+      setup,
+      cwd: 'E:/work/other',
+    })
+    await wait()
+    expect(asked('projects.add')).toEqual([{ path: 'E:/work/other' }])
+    expect(asked('thread.start')[0]).toMatchObject({ workspacePath: 'E:/work/other' })
+  })
+
+  it('marks a message the server queued as waiting', async () => {
+    const { service, of, asked } = engine({
+      'thread.sendTurn': (params: { clientSubmissionId: string }) => ({
+        queued: true,
+        queuedTurn: { id: params.clientSubmissionId, text: 'next', attachments: [], createdAt: 5 },
+      }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'next' }], setup })
+    await wait(FLUSH_MS)
+    expect(asked('thread.sendTurn')).toHaveLength(1)
+    const items = of('chat.events').flatMap((message) => message.events)
+    expect(items.at(-1)).toMatchObject({ item: { kind: 'user', queued: true } })
+  })
+
+  const queues = (running: boolean) =>
+    engine({
+      'thread.history': () => ({
+        events: running ? [{ seq: 1, event: started() }] : [],
+        running,
+        page: { olderCursor: null, snapshotSeq: running ? 1 : 0 },
+      }),
+      'thread.sendTurn': (params: { clientSubmissionId: string }) => ({
+        queued: true,
+        queuedTurn: { id: params.clientSubmissionId, text: 'next', attachments: [], createdAt: 5 },
+      }),
+      'thread.interrupt': () => ({}),
+      'thread.steerQueuedTurn': () => ({}),
+    })
+
+  it('sends a waiting message now: stops the turn, then sends that one first', async () => {
+    const { service, asked, transport } = queues(true)
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'next' }], setup })
+    await wait()
+    const [turn] = asked('thread.sendTurn') as { clientSubmissionId: string }[]
+    service.handle({ type: 'chat.queued', chat: 'th-1', item: turn!.clientSubmissionId })
+    await wait()
+    const order = transport.requests
+      .map((one) => one.method)
+      .filter((method) => method === 'thread.interrupt' || method === 'thread.steerQueuedTurn')
+    expect(order).toEqual(['thread.interrupt', 'thread.steerQueuedTurn'])
+    expect(asked('thread.steerQueuedTurn')).toEqual([
+      { threadId: 'th-1', queuedTurnId: turn!.clientSubmissionId },
+    ])
+  })
+
+  it('sends a message a Stop held without stopping anything', async () => {
+    const { service, asked } = queues(false)
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'next' }], setup })
+    await wait()
+    const [turn] = asked('thread.sendTurn') as { clientSubmissionId: string }[]
+    service.handle({ type: 'chat.queued', chat: 'th-1', item: turn!.clientSubmissionId })
+    await wait()
+    expect(asked('thread.interrupt')).toEqual([])
+    expect(asked('thread.steerQueuedTurn')).toEqual([
+      { threadId: 'th-1', queuedTurnId: turn!.clientSubmissionId },
+    ])
+  })
+
+  it('sends nothing for a message that is no longer waiting', async () => {
+    const { service, asked } = queues(true)
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.queued', chat: 'th-1', item: 'gone' })
+    await wait()
+    expect(asked('thread.interrupt')).toEqual([])
+    expect(asked('thread.steerQueuedTurn')).toEqual([])
+  })
+
+  it('takes a refused message out again, says why, and hands it back to its box', async () => {
+    const { service, of } = engine({
+      'attachments.saveImage': () => ({ path: 'E:/data/att/1.png' }),
+      'thread.sendTurn': () => {
+        throw new Error('This chat is moving to another provider.')
+      },
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const parts = [
+      { text: 'Look at ' },
+      { image: { name: 'shot.png', mime: 'image/png', data: 'AAAA' } },
+      { text: ' and ' },
+      { file: { name: 'a.ts', path: 'E:/work/app/a.ts' } },
+    ]
+    service.handle({ type: 'chat.send', chat: 'th-1', parts, setup })
+    await wait(FLUSH_MS)
+    const last = of('chat.history').at(-1)
+    expect(last?.items).toEqual([
+      expect.objectContaining({
+        kind: 'notice',
+        text: "That message wasn't sent: This chat is moving to another provider.",
+      }),
+    ])
+    // Everything that was written, attachments and all, in order.
+    expect(of('chat.draft')).toEqual([
+      {
+        type: 'chat.draft',
+        chat: 'th-1',
+        parts,
+        why: "That message wasn't sent: This chat is moving to another provider.",
+      },
+    ])
+  })
+
+  it('saves an image on the server and attaches it by its path', async () => {
+    const { service, asked } = engine({
+      'attachments.saveImage': () => ({ path: 'E:/data/att/1.png' }),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-1',
+      parts: [
+        { text: 'Look: ' },
+        { image: { name: 'shot.png', mime: 'image/png', data: 'AAAA' } },
+        { file: { name: 'a.ts', path: 'E:/work/app/a.ts' } },
+      ],
+      setup,
+    })
+    await wait()
+    expect(asked('attachments.saveImage')).toEqual([{ mimeType: 'image/png', data: 'AAAA' }])
+    expect(asked('thread.sendTurn')[0]).toMatchObject({
+      text: 'Look: ',
+      attachments: ['E:/data/att/1.png', 'E:/work/app/a.ts'],
+    })
+  })
+
+  it('refuses to change an earlier message, and shows the chat as it stands', async () => {
+    const { service, of, asked } = engine()
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'x' }], setup, edit: 'u1' })
+    await wait()
+    expect(asked('thread.sendTurn')).toEqual([])
+    expect(of('chat.history')).toHaveLength(2)
+  })
+
+  it('does not move a chat for the interface’s old agent name', async () => {
+    const { service, asked } = engine({
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-1',
+      parts: [{ text: 'x' }],
+      setup: { agent: 'claude', model: 'opus', effort: 'high', mode: 'ask' },
+    })
+    await wait()
+    expect(asked('thread.changeProvider')).toEqual([])
+    expect(asked('thread.sendTurn')[0]).not.toHaveProperty('model')
+  })
+})
+
+describe('a chat being started', () => {
+  const setup = { agent: 'codex', model: '', effort: '', mode: 'ask' as const }
+  const folder = () => ({
+    path: 'E:/data/chats/new',
+    name: 'new',
+    pinned: false,
+    createdAt: 9,
+    chat: true as const,
+  })
+
+  it('starts with the setup chosen meanwhile, and stops as soon as the server has it', async () => {
+    let made: (value: unknown) => void = () => {}
+    const { service, asked } = engine({
+      'projects.createChatFolder': () => new Promise((resolve) => (made = resolve)),
+      'thread.start': () => ({ threadId: 'th-new' }),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+      'thread.interrupt': () => ({}),
+    })
+    await wait()
+    service.handle({ type: 'chat.send', chat: 'ui-1', parts: [{ text: 'go' }], setup, cwd: '' })
+    service.handle({ type: 'chat.setup', chat: 'ui-1', setup: { mode: 'full' } })
+    service.handle({ type: 'chat.stop', chat: 'ui-1' })
+    await wait()
+    expect(asked('thread.start')).toEqual([])
+    made(folder())
+    await wait()
+    expect(asked('thread.start')).toEqual([
+      { provider: 'codex', workspacePath: 'E:/data/chats/new', approval: 'full' },
+    ])
+    expect(asked('thread.sendTurn')).toHaveLength(1)
+    expect(asked('thread.interrupt')).toEqual([{ threadId: 'th-new' }])
+  })
+
+  /** What the window knows about a chat beside its items: its history's, then every change. */
+  const infoOf = (out: HostMessage[], chat: string) => {
+    let info: Partial<ChatInfo> = {}
+    for (const message of out) {
+      if (message.type === 'chat.history' && message.chat === chat) info = { ...message.info }
+      if (message.type === 'chat.events' && message.chat === chat)
+        for (const event of message.events) if ('info' in event) info = { ...info, ...event.info }
+    }
+    return info
+  }
+
+  it('starts a chat that carries another on as the account the window names', async () => {
+    const { service, out, asked } = engine({
+      'projects.createChatFolder': folder,
+      'thread.start': () => ({ threadId: 'th-new' }),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'go on' }],
+      setup,
+      cwd: '',
+      from: 'th-1',
+      account: 'work',
+    })
+    service.handle({ type: 'chat.open', chat: 'ui-1' })
+    await wait()
+    expect(asked('thread.start')).toEqual([
+      {
+        provider: 'codex',
+        accountId: 'work',
+        workspacePath: 'E:/data/chats/new',
+        approval: 'ask',
+        continueFrom: 'th-1',
+      },
+    ])
+    await wait(FLUSH_MS)
+    expect(infoOf(out, 'ui-1').account).toBe('work')
+  })
+
+  it('records the account the server started a chat on, not a guess', async () => {
+    let listed = PROJECTS
+    const { service, out, asked } = engine({
+      'projects.list': () => ({ projects: listed }),
+      'projects.createChatFolder': folder,
+      'thread.start': () => {
+        listed = [
+          ...PROJECTS,
+          {
+            ...folder(),
+            sessions: [session({ id: 'th-new', accountId: 'spare', status: 'working' })],
+          },
+        ]
+        return { threadId: 'th-new' }
+      },
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    service.handle({ type: 'chat.send', chat: 'ui-1', parts: [{ text: 'go' }], setup, cwd: '' })
+    service.handle({ type: 'chat.open', chat: 'ui-1' })
+    await wait(FLUSH_MS)
+    expect(asked('thread.start')[0]).not.toHaveProperty('accountId')
+    expect(infoOf(out, 'ui-1').account).toBe('spare')
+  })
+
+  it('takes a chat the server could not start out of the window again', async () => {
+    const { service, of, out } = engine({
+      'projects.createChatFolder': folder,
+      'thread.start': () => {
+        throw new Error('Codex is not installed.')
+      },
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    service.handle({ type: 'chat.send', chat: 'ui-1', parts: [{ text: 'go' }], setup, cwd: '' })
+    service.handle({ type: 'chat.open', chat: 'ui-1' })
+    await wait()
+    expect(of('chat.history').at(-1)).toMatchObject({ chat: 'ui-1', missing: true })
+    // What was written goes back to New chat's box, before the chat goes, with why.
+    expect(of('chat.draft')).toEqual([
+      {
+        type: 'chat.draft',
+        chat: 'ui-1',
+        parts: [{ text: 'go' }],
+        why: "That message wasn't sent: Codex is not installed.",
+        gone: true,
+      },
+    ])
+    expect(out.findIndex((message) => message.type === 'chat.draft')).toBeLessThan(
+      out.findLastIndex((message) => message.type === 'chat.history'),
+    )
+    expect(
+      of('chat.list')
+        .at(-1)
+        ?.chats.some((chat) => chat.id === 'ui-1'),
+    ).toBe(false)
+  })
+})
+
+describe('what the server says about a chat', () => {
+  it('follows the chat’s settings when another client changes them', async () => {
+    const { service, of, transport } = engine()
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    transport.emit('thread.settings', {
+      threadId: 'th-1',
+      settings: { model: 'gpt-b', effort: 'high', approval: 'full' },
+    })
+    await wait(FLUSH_MS)
+    expect(of('chat.events').at(-1)?.events).toEqual([
+      { info: { setup: { agent: 'codex', model: 'gpt-b', effort: 'high', mode: 'full' } } },
+    ])
+  })
+
+  it('words a move to another provider as the classic client does', async () => {
+    const { service, of } = engine({
+      'thread.history': () => ({
+        events: [
+          {
+            seq: 1,
+            event: {
+              type: 'item.completed',
+              item: {
+                id: 'n1',
+                turnId: '',
+                type: 'notice',
+                status: 'completed',
+                createdAt: 5,
+                notice: { kind: 'provider', provider: 'claude-code', model: 'opus-5' },
+              },
+            },
+          },
+        ],
+        running: false,
+        page: { olderCursor: null, snapshotSeq: 1 },
+      }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    expect(of('chat.history')[0]?.items).toEqual([
+      { id: 'n1', kind: 'notice', text: 'Switched to Claude Code · opus-5' },
+    ])
+  })
+
+  it('reads a chat again when the server says its log changed under it', async () => {
+    let calls = 0
+    const { service, of, transport, asked } = engine({
+      'thread.history': (params: { afterSeq?: number }) => {
+        calls += 1
+        if (params.afterSeq !== undefined) return { events: [], running: false, reset: true }
+        return {
+          events: [
+            { seq: 1, event: text(calls === 1 ? 'm1' : 'm9', calls === 1 ? 'before' : 'after') },
+          ],
+          running: false,
+          page: { olderCursor: null, snapshotSeq: 1 },
+        }
+      },
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    transport.emitState('reconnecting')
+    transport.emitState('open')
+    await wait(FLUSH_MS)
+    expect(asked('thread.history').map((params) => Object.keys(params as object).sort())).toEqual([
+      ['page', 'threadId'],
+      ['afterSeq', 'threadId'],
+      ['page', 'threadId'],
+    ])
+    expect(of('chat.history').at(-1)?.items).toEqual([{ id: 'm9', kind: 'text', text: 'after' }])
+  })
+})
+
+describe('what else the window asks', () => {
+  it('stops a turn', async () => {
+    const { service, asked } = engine({ 'thread.interrupt': () => ({}) })
+    await wait()
+    service.handle({ type: 'chat.stop', chat: 'th-2' })
+    await wait()
+    expect(asked('thread.interrupt')).toEqual([{ threadId: 'th-2' }])
+  })
+
+  it('answers an ask: once, for good, or no', async () => {
+    const { service, transport, asked } = engine({ 'thread.respondToApproval': () => ({}) })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    for (const [index, id] of ['a', 'b', 'c'].entries())
+      transport.emit('thread.event', {
+        threadId: 'th-1',
+        event: {
+          type: 'approval.requested',
+          request: { id, kind: 'command', command: id, createdAt: 1 },
+        },
+        seq: 2 + index,
+      })
+    service.handle({ type: 'chat.answer', chat: 'th-1', item: 'ask:a', allow: true })
+    service.handle({ type: 'chat.answer', chat: 'th-1', item: 'ask:b', allow: true, always: true })
+    service.handle({ type: 'chat.answer', chat: 'th-1', item: 'ask:c', allow: false })
+    await wait()
+    expect(asked('thread.respondToApproval')).toEqual([
+      { threadId: 'th-1', approvalId: 'a', decision: 'approve' },
+      { threadId: 'th-1', approvalId: 'b', decision: 'approve-session' },
+      { threadId: 'th-1', approvalId: 'c', decision: 'deny' },
+    ])
+  })
+
+  it('answers a question by the questions’ ids, one string per pick', async () => {
+    const { service, transport, asked } = engine({ 'thread.respondToUserInput': () => ({}) })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: {
+        type: 'user_input.requested',
+        request: {
+          id: 'q1',
+          turnId: 't1',
+          autoResolutionMs: null,
+          createdAt: 1,
+          questions: [
+            {
+              id: 'colors',
+              header: 'Colors',
+              question: 'Which colors?',
+              allowOther: false,
+              secret: false,
+              multiSelect: true,
+              options: [
+                { label: 'Red', description: 'warm' },
+                { label: 'Blue, deep', description: 'cold' },
+                { label: 'Blue', description: 'cool' },
+              ],
+            },
+          ],
+        },
+      },
+      seq: 1,
+    })
+    service.handle({
+      type: 'chat.answer',
+      chat: 'th-1',
+      item: 'q:q1',
+      allow: true,
+      answers: { 'Which colors?': 'Red, Blue, deep' },
+    })
+    await wait()
+    expect(asked('thread.respondToUserInput')).toEqual([
+      { threadId: 'th-1', requestId: 'q1', answers: { colors: ['Red', 'Blue, deep'] } },
+    ])
+  })
+
+  it('skips a question with no answers at all, not with a word the agent would read', async () => {
+    const { service, transport, asked, of } = engine({ 'thread.respondToUserInput': () => ({}) })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: {
+        type: 'user_input.requested',
+        request: {
+          id: 'q3',
+          turnId: 't1',
+          autoResolutionMs: null,
+          createdAt: 1,
+          questions: [
+            {
+              id: 'which',
+              header: 'Way',
+              question: 'Which way?',
+              allowOther: true,
+              secret: false,
+              options: [{ label: 'A', description: 'one' }],
+            },
+            {
+              id: 'why',
+              header: 'Why',
+              question: 'Why?',
+              allowOther: true,
+              secret: false,
+              options: null,
+            },
+          ],
+        },
+      },
+      seq: 1,
+    })
+    await wait(FLUSH_MS)
+    // Skip, and an answer with nothing in it, are the same.
+    service.handle({ type: 'chat.answer', chat: 'th-1', item: 'q:q3', allow: false })
+    await wait(FLUSH_MS)
+    expect(asked('thread.respondToUserInput')).toEqual([
+      { threadId: 'th-1', requestId: 'q3', answers: {} },
+    ])
+    const shown = of('chat.events')
+      .flatMap((message) => message.events)
+      .flatMap((event) => ('item' in event && event.item.id === 'q:q3' ? [event.item] : []))
+      .at(-1)
+    expect(shown).toMatchObject({ kind: 'question', state: 'skipped' })
+  })
+
+  it('answers typed words: a single choice whole, words alone, a hidden one never shown', async () => {
+    const { service, transport, asked, of } = engine({ 'thread.respondToUserInput': () => ({}) })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: {
+        type: 'user_input.requested',
+        request: {
+          id: 'q2',
+          turnId: 't1',
+          autoResolutionMs: null,
+          createdAt: 1,
+          questions: [
+            {
+              id: 'Which way?',
+              header: 'Way',
+              question: 'Which way?',
+              allowOther: true,
+              secret: false,
+              options: [
+                { label: 'A', description: 'one' },
+                { label: 'B', description: 'two' },
+              ],
+            },
+            {
+              id: 'name',
+              header: 'Name',
+              question: 'What should it be called?',
+              allowOther: false,
+              secret: false,
+              options: null,
+            },
+            {
+              id: 'key',
+              header: 'Key',
+              question: 'Your API key?',
+              allowOther: false,
+              secret: true,
+              options: null,
+            },
+          ],
+        },
+      },
+      seq: 1,
+    })
+    await wait(FLUSH_MS)
+    service.handle({
+      type: 'chat.answer',
+      chat: 'th-1',
+      item: 'q:q2',
+      allow: true,
+      answers: {
+        // Your own words for a single choice, holding the options' labels and a comma.
+        'Which way?': 'A, B',
+        'What should it be called?': '  north star  ',
+        'Your API key?': 'sk-hidden',
+      },
+    })
+    await wait(FLUSH_MS)
+    expect(asked('thread.respondToUserInput')).toEqual([
+      {
+        threadId: 'th-1',
+        requestId: 'q2',
+        answers: { 'Which way?': ['A, B'], name: ['north star'], key: ['sk-hidden'] },
+      },
+    ])
+    const shown = of('chat.events')
+      .flatMap((message) => message.events)
+      .flatMap((event) => ('item' in event && event.item.id === 'q:q2' ? [event.item] : []))
+      .at(-1)
+    expect(shown).toMatchObject({
+      state: 'answered',
+      answers: {
+        'Which way?': 'A, B',
+        'What should it be called?': 'north star',
+        'Your API key?': '••••••',
+      },
+    })
+    expect(JSON.stringify(of('chat.events'))).not.toContain('sk-hidden')
+  })
+
+  it('changes the permissions at once and sends all of a chat’s settings together', async () => {
+    const { service, asked } = engine({
+      'thread.settings': () => ({ model: 'gpt-a', effort: 'low', serviceTier: 'fast' }),
+      'thread.setApproval': () => ({}),
+      'thread.setSettings': (params: object) => params,
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: { mode: 'full' } })
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: { effort: 'high' } })
+    await wait()
+    expect(asked('thread.setApproval')).toEqual([{ threadId: 'th-1', approval: 'full' }])
+    expect(asked('thread.setSettings')).toEqual([
+      { threadId: 'th-1', model: 'gpt-a', effort: 'high', serviceTier: 'fast' },
+    ])
+  })
+
+  it('moves a chat at rest to another account of its agent', async () => {
+    const { service, asked } = engine({ 'thread.changeProvider': () => ({}) })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: { account: 'default' } })
+    await wait()
+    expect(asked('thread.changeProvider')).toEqual([])
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: { account: 'work' } })
+    await wait()
+    expect(asked('thread.changeProvider')).toEqual([
+      expect.objectContaining({ threadId: 'th-1', provider: 'codex', accountId: 'work' }),
+    ])
+  })
+
+  it('keeps a working chat on its account', async () => {
+    const { service, asked } = engine({
+      'thread.history': () => ({
+        events: [{ seq: 1, event: started() }],
+        running: true,
+        page: { olderCursor: null, snapshotSeq: 1 },
+      }),
+      'thread.changeProvider': () => ({}),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: { account: 'work' } })
+    await wait()
+    expect(asked('thread.changeProvider')).toEqual([])
+  })
+
+  it('renames, and deletes a chat only when no work would be lost', async () => {
+    const { service, asked, of } = engine({
+      'thread.unsavedWork': (params: { threadId: string }) => ({
+        isolated: params.threadId === 'th-2',
+        uncommitted: params.threadId === 'th-2',
+      }),
+      'thread.delete': () => ({}),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    service.handle({ type: 'chat.rename', chat: 'th-1', title: '  New   name ' })
+    await wait()
+    expect(asked('thread.rename')).toEqual([{ threadId: 'th-1', title: 'New name' }])
+    expect(of('chat.list').at(-1)?.chats[0]).toMatchObject({ id: 'th-1', title: 'New name' })
+    service.handle({ type: 'chat.delete', chat: 'th-1' })
+    service.handle({ type: 'chat.delete', chat: 'th-2' })
+    await wait()
+    expect(asked('thread.delete')).toEqual([{ threadId: 'th-1' }])
+    expect(asked('thread.discardWorktree')).toEqual([])
+    // The one the server didn't let go is listed again.
+    const ids = of('chat.list')
+      .at(-1)
+      ?.chats.map((chat) => chat.id)
+    expect(ids).toContain('th-2')
+    expect(ids).not.toContain('th-1')
+  })
+
+  it('searches every chat, three hits a chat', async () => {
+    const hit = (threadId: string, words: string) => ({
+      projectPath: 'E:/work/app',
+      projectName: 'app',
+      threadId,
+      threadTitle: 'x',
+      turnId: 't',
+      provider: 'codex' as const,
+      createdAt: 1,
+      snippet: [{ text: words, highlighted: false }],
+    })
+    const { service, of, asked } = engine({
+      'search.sessions': () => ({
+        results: [
+          hit('th-1', 'one'),
+          hit('th-1', 'two'),
+          hit('th-1', 'three'),
+          hit('th-1', 'four'),
+          hit('th-2', 'five'),
+        ],
+        nextCursor: null,
+      }),
+    })
+    await wait()
+    service.handle({ type: 'chat.search', id: 'ask-1', query: ' needle ' })
+    service.handle({ type: 'chat.search', id: 'ask-2', query: 'x' })
+    await wait()
+    expect(asked('search.sessions')).toEqual([{ query: 'needle', limit: 100 }])
+    const found = of('chat.found')
+    expect(found.find((one) => one.id === 'ask-1')?.hits.map((one) => one.text)).toEqual([
+      'one',
+      'two',
+      'three',
+      'five',
+    ])
+    expect(found.find((one) => one.id === 'ask-2')?.hits).toEqual([])
+  })
+
+  it('lists a folder’s commands from the newest chat’s agent', async () => {
+    const { service, of, asked } = engine({
+      'commands.list': () => ({
+        commands: [
+          { name: 'review', description: 'Review', source: 'custom', argumentHint: '[target]' },
+          { name: 'compact', description: 'Compact', source: 'builtin' },
+        ],
+        loading: false,
+      }),
+    })
+    await wait()
+    service.handle({ type: 'chat.commands', cwd: 'E:/work/app' })
+    service.handle({ type: 'chat.commands', cwd: '' })
+    await wait()
+    expect(asked('commands.list')).toEqual([{ provider: 'codex', projectPath: 'E:/work/app' }])
+    expect(of('chat.commands')).toEqual([
+      { type: 'chat.commands', cwd: '', commands: [] },
+      {
+        type: 'chat.commands',
+        cwd: 'E:/work/app',
+        commands: [
+          { name: 'review', description: 'Review', hint: '[target]', own: true },
+          { name: 'compact', description: 'Compact' },
+        ],
+      },
+    ])
+  })
+
+  it('refuses a fork by taking the listed copy out again', () => {
+    const { service, of } = engine()
+    service.handle({ type: 'chat.fork', chat: 'th-1', to: 'copy', after: 'turn:t1' })
+    expect(of('chat.history')[0]).toMatchObject({ chat: 'copy', missing: true })
+  })
+})
+
+describe('after a reconnect', () => {
+  it('asks for what an open chat missed, from where it was', async () => {
+    let calls = 0
+    const { service, of, transport, asked } = engine({
+      'thread.history': () =>
+        ++calls === 1
+          ? {
+              events: [{ seq: 1, event: started() }],
+              running: true,
+              page: { olderCursor: null, snapshotSeq: 1 },
+            }
+          : { events: [{ seq: 2, event: text('m1', 'missed') }], running: true },
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    transport.emitState('reconnecting')
+    transport.emitState('open')
+    await wait(FLUSH_MS)
+    expect(asked('thread.history').at(-1)).toEqual({ threadId: 'th-1', afterSeq: 1 })
+    expect(of('chat.events').flatMap((message) => message.events)).toContainEqual({
+      item: { id: 'm1', kind: 'text', text: 'missed' },
+    })
+  })
+})
+
+describe('picks', () => {
+  it('takes joined picks apart by the options’ labels', () => {
+    expect(picks('A, B', ['A', 'B', 'C'])).toEqual(['A', 'B'])
+    expect(picks('Blue, deep, Red', ['Red', 'Blue, deep', 'Blue'])).toEqual(['Red', 'Blue, deep'])
+    expect(picks('A, something else', ['A', 'B'])).toEqual(['A', 'something else'])
+    expect(picks('free words', [])).toEqual(['free words'])
+  })
+})

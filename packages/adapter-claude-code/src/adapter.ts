@@ -28,6 +28,7 @@ import type {
 } from '@harness/contracts'
 import { JsonRpcValueSchema, killTree, spawnCli } from '@harness/proc'
 import { z } from 'zod'
+import { PRODUCT_NAME } from '@harness/contracts'
 import { CLAUDE_ACCOUNT_HOME, withClaudeAccount } from './account-home.js'
 import { withAttachedFilePaths } from './attached-files.js'
 import { CLAUDE_CAPABILITIES, type ClaudeRuntime } from './capabilities.js'
@@ -41,6 +42,7 @@ import {
   contextTokens,
   contextUsage,
   modelContextWindow,
+  PLAN_TOOL,
   toDomainEvents,
   toolUseItemFields,
   toUsage,
@@ -387,6 +389,22 @@ function withClaudeTodoTools(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
   return { ...environment, CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' }
 }
 
+/**
+ * claude 2.1.332 sends MCP HTTP requests through HTTPS_PROXY or HTTP_PROXY,
+ * loopback included, unless NO_PROXY names the host, so a proxy answered for
+ * the MCP servers TasteCode serves on 127.0.0.1 and they could not start.
+ * Also set without a proxy here: Claude Code's own settings can add one.
+ */
+function withLoopbackOutsideProxy(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  // Windows has one variable whatever its case; macOS and Linux may have both.
+  const keys = Object.keys(environment).filter((key) => key.toLowerCase() === 'no_proxy')
+  const hosts = keys.flatMap((key) => (environment[key] ?? '').toLowerCase().split(/[,\s]+/))
+  if (hosts.includes('*') || hosts.includes('127.0.0.1')) return environment
+  const key = keys[0] ?? 'NO_PROXY'
+  const current = environment[key]
+  return { ...environment, [key]: current ? `${current},127.0.0.1` : '127.0.0.1' }
+}
+
 const UserInputSchema = z.object({
   questions: z.array(
     z.object({
@@ -543,10 +561,11 @@ export type ClaudeAdapterEvents = {
   commandsChanged: []
   /** Whether work the session started still runs in the background changed. */
   backgroundWorkChanged: []
+  /** The process ended before its last reported tasks delivered their results. */
+  backgroundTasksLost: [readonly string[]]
 }
 
-const CLAUDE_MCP_CONTROL_UNSUPPORTED =
-  'This Claude Code version cannot manage MCP servers from TasteCode. Update Claude Code.'
+const CLAUDE_MCP_CONTROL_UNSUPPORTED = `This Claude Code version cannot manage MCP servers from ${PRODUCT_NAME}. Update Claude Code.`
 /** Claude starts MCP servers in the background; this long is a server still worth waiting for. */
 const MCP_SETTLE_MS = 30_000
 const MCP_SETTLE_POLL_MS = 1_000
@@ -585,7 +604,17 @@ export function claudeContextEnvironment(context: ProviderContextSettings | unde
   }
 }
 
-export type ClaudeTurnOptions = Pick<ClaudeStartOptions, 'model' | 'effort'>
+export type ClaudeTurnOptions = Pick<ClaudeStartOptions, 'model' | 'effort'> & {
+  /** The turn only plans, in Claude Code's plan permission mode. Absent: plan mode ends. */
+  plan?: boolean | undefined
+}
+
+/**
+ * The answer to the plan's ExitPlanMode call in a plan turn. Plan mode stays on and the turn
+ * ends: the user reads the plan and builds it or asks for changes with their next prompt.
+ */
+export const PLAN_HANDED_OVER =
+  'The user reads this plan and answers in their next message, to build it or to ask for changes. Stay in plan mode and end your turn now in one short sentence, without repeating the plan.'
 
 function applyClaudeTurnOptions(
   current: ClaudeStartOptions,
@@ -607,6 +636,23 @@ function isMissingClaudeConversation(error: unknown): boolean {
   return /No conversation found with session ID/i.test(
     error instanceof Error ? error.message : String(error),
   )
+}
+
+/**
+ * Claude Code fails `--resume` of a session started in its experimental Code
+ * Mode while that mode is off, and names `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`
+ * in the env block of `--settings` as the way to resume it (#2656).
+ */
+function isClaudeCodeModeSession(error: unknown): boolean {
+  return /started in Code Mode.*off in this run/i.test(
+    error instanceof Error ? error.message : String(error),
+  )
+}
+
+type ClaudeSettings = Exclude<ClaudeQueryOptions['settings'], string | undefined>
+
+function withClaudeCodeMode(settings: ClaudeSettings | undefined): ClaudeSettings {
+  return { ...settings, env: { ...settings?.env, CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: '1' } }
 }
 
 function sameNames(
@@ -732,6 +778,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #reportedModel: string | undefined
   #sessionId: string | undefined
   #resumeOnRestart = false
+  /** Resumed only with Code Mode on, which new sessions never get. */
+  #codeModeSession = false
   #query: ClaudeQueryRuntime | undefined
   #queryAbort: AbortController | undefined
   #bootstrapReady: ReturnType<typeof createClaudeMcpBootstrap> | undefined
@@ -747,6 +795,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #activeTurnId: string | undefined
   /** The latest turn, running or not: a question asked between turns belongs to it. */
   #lastTurnId: string | undefined
+  /** The live query runs in plan mode: set by a plan turn, until a turn without it. */
+  #planMode = false
   #interruptRequested = false
   /**
    * The events of an API error message (see #onMessage), held until the turn shows whether
@@ -805,7 +855,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #mcpPending = false
   readonly #subagents = new ClaudeSubagents((event) => this.emit('event', event))
   /** The process still runs background work that reports by starting a turn of its own. */
-  #backgroundWork = false
+  #backgroundTasks: Array<string | undefined> = []
   /**
    * Wake-ups the agent scheduled in this process (`loop`, `cron:<id>`), by epoch ms. Claude
    * Code keeps them in the process: an in-memory cron "dies when this Claude session ends".
@@ -928,6 +978,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     }
   }
 
+  /** Let the owner collect losses from an effort restart before it composes this prompt. */
+  prepareTurn(threadId: string, options: ClaudeTurnOptions): Promise<void> | undefined {
+    if (!('effort' in options) || options.effort === this.#options.effort) return
+    return this.#configure(() => this.#applyTurnOptions(threadId, options))
+  }
+
   async sendTurn(
     threadId: string,
     text: string,
@@ -947,6 +1003,17 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     options: ClaudeTurnOptions,
     interruptCount: number,
   ): Promise<string> {
+    await this.#applyTurnOptions(threadId, options)
+    const queue = this.#requirePromptQueue()
+    const message = await claudeUserMessage(text, attachments, this.#sessionId)
+    this.#assertThread(threadId)
+    if (queue !== this.#promptQueue || interruptCount !== this.#interruptCount)
+      throw new Error('Claude prompt preparation was interrupted')
+    queue.push(message)
+    return this.#startTurn()
+  }
+
+  async #applyTurnOptions(threadId: string, options: ClaudeTurnOptions): Promise<void> {
     this.#assertThread(threadId)
     if (this.#activeTurnId) throw new Error('Claude already has a running turn')
 
@@ -961,14 +1028,17 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     }
     this.#assertThread(threadId)
     this.#options = next
-
-    const queue = this.#requirePromptQueue()
-    const message = await claudeUserMessage(text, attachments, this.#sessionId)
-    this.#assertThread(threadId)
-    if (queue !== this.#promptQueue || interruptCount !== this.#interruptCount)
-      throw new Error('Claude prompt preparation was interrupted')
-    queue.push(message)
-    return this.#startTurn()
+    // Plan mode is a permission mode of its own: a plan turn enters it, the next turn without
+    // `plan` goes back to the chat's access level.
+    const plan = options.plan === true
+    if (plan !== this.#planMode) {
+      const query = this.#requireQuery()
+      await query.setPermissionMode(plan ? 'plan' : PERMISSION_MODE[next.approval ?? 'ask'])
+      if (query !== this.#query)
+        throw new Error('Claude session changed during plan mode selection')
+      this.#assertThread(threadId)
+      this.#planMode = plan
+    }
   }
 
   #startTurn(): string {
@@ -1140,9 +1210,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     return this.#configure(async () => {
       this.#assertThread(this.#threadId)
       const query = this.#requireQuery()
-      await query.setPermissionMode(PERMISSION_MODE[approval])
-      if (query !== this.#query)
-        throw new Error('Claude session changed during permission selection')
+      // In plan mode the access level waits: it applies once a turn leaves plan mode.
+      if (!this.#planMode) {
+        await query.setPermissionMode(PERMISSION_MODE[approval])
+        if (query !== this.#query)
+          throw new Error('Claude session changed during permission selection')
+      }
       this.#assertThread(this.#threadId)
       this.#options = { ...this.#options, approval }
     })
@@ -1369,25 +1442,21 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
    * now would lose both; `backgroundWorkChanged` follows each change.
    */
   hasBackgroundWork(): boolean {
-    return this.#backgroundWork || this.#wakeHeld
-  }
-
-  #setBackgroundWork(running: boolean): void {
-    this.#changeBackgroundWork(() => {
-      this.#backgroundWork = running
-    })
+    return this.#backgroundTasks.length > 0 || this.#wakeHeld
   }
 
   /** The process ended, and with it its background work and the wake-ups it scheduled. */
   #endBackgroundWork(): void {
+    const lost = this.#backgroundTasks.filter((label) => label !== undefined)
     this.#changeBackgroundWork(() => {
-      this.#backgroundWork = false
+      this.#backgroundTasks = []
       this.#wakes.clear()
       this.#cronRepeats.clear()
       clearTimeout(this.#wakeTimer)
       this.#wakeTimer = undefined
       this.#wakeHeld = false
     })
+    if (lost.length) this.emit('backgroundTasksLost', lost)
   }
 
   #changeBackgroundWork(change: () => void): void {
@@ -1552,10 +1621,25 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#lastTurnId = undefined
     this.#sessionId = sessionId
     this.#resumeOnRestart = resume !== false
+    this.#codeModeSession = false
     this.#workspacePath = workspacePath
     this.#options = options
     this.#reportedModel = options.model
     const starting = this.#startQuery(resume ? sessionId : undefined)
+      .catch(async (error: unknown) => {
+        if (resume === false || this.#disposed || !isClaudeCodeModeSession(error)) throw error
+        this.#log(
+          `Claude session ${sessionId} was started in Code Mode; resuming it with Code Mode on`,
+        )
+        // A new generation keeps the failed query's late end from reporting a disconnect.
+        this.#queryGeneration += 1
+        this.#promptQueue?.close()
+        this.#query?.close()
+        this.#promptQueue = undefined
+        this.#query = undefined
+        this.#codeModeSession = true
+        await this.#startQuery(sessionId)
+      })
       .catch(async (error: unknown) => {
         if (resume !== true || this.#disposed || !isMissingClaudeConversation(error)) throw error
         // A session whose first prompt never reached the CLI has no transcript,
@@ -1595,6 +1679,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     const abort = new AbortController()
     this.#queryAbort = abort
     const effortOptions = claudeEffortOptions(options.effort)
+    const codeModeOptions =
+      this.#codeModeSession && typeof effortOptions.settings !== 'string'
+        ? { settings: withClaudeCodeMode(effortOptions.settings) }
+        : {}
     let bootstrap: Awaited<ReturnType<typeof createClaudeMcpBootstrap>> | undefined
     let bootstrapReady: ReturnType<typeof createClaudeMcpBootstrap> | undefined
     // One budget covers the whole start; the message names the step that stalled.
@@ -1618,6 +1706,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
                 ...(bootstrap ? { mcpServers: bootstrap.servers } : {}),
                 ...(options.model ? { model: options.model } : {}),
                 ...effortOptions,
+                ...codeModeOptions,
                 systemPrompt: {
                   type: 'preset',
                   preset: 'claude_code',
@@ -1650,6 +1739,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
           const generation = ++this.#queryGeneration
           this.#promptQueue = promptQueue
           this.#query = query
+          // A new process starts in the access level's mode; a plan turn enters plan mode again.
+          this.#planMode = false
           this.#queryCostUsd = resume ? lastClaudeSessionCosts.get(resume) : 0
           void this.#consume(query, generation)
           await query.initializationResult()
@@ -1709,7 +1800,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       ),
       ...overrides,
     }
-    options.env = withClaudeTodoTools(options.env ?? {})
+    options.env = withClaudeTodoTools(withLoopbackOutsideProxy(options.env ?? {}))
     return options
   }
 
@@ -1931,9 +2022,11 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       // Usage tokens are per turn, but the cost is the query's running total: report only
       // this turn's share so the store can sum turns. A drop means the SDK started over.
       // A zeroed total (a crash or startup error) says nothing about the running total.
+      // Where this turn's share is unknown, the cost is left out rather than reported as $0.
       const total = message.total_cost_usd
       const base = this.#queryCostUsd
-      const costUsd = !(total > 0) || base === undefined ? 0 : total < base ? total : total - base
+      const costUsd =
+        !(total > 0) || base === undefined ? undefined : total < base ? total : total - base
       if (total > 0) {
         this.#queryCostUsd = total
         if (this.#sessionId) rememberClaudeSessionCost(this.#sessionId, total)
@@ -1956,18 +2049,43 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
           usage: contextUsage(this.#contextTokens, contextWindow, this.#reportedModel),
         })
       }
-      if (message.is_error && 'errors' in message && message.errors.length > 0) {
-        const errors = this.#redactor.redact(message.errors.join('\n'))
-        // A stopped turn ends as an error result carrying "[ede_diagnostic]" lines; that is
-        // the expected outcome of Stop, not something to show as an error.
-        if (this.#interruptRequested) this.#log(`Claude stopped turn: ${errors}`)
-        else this.emit('event', { type: 'thread.error', threadId: this.#threadId, message: errors })
+      // Claude Code puts an "[ede_diagnostic]" line first in the errors of a run that ended
+      // without an answer (claude 2.1.333): Stop, a run cut short, or a reply that never
+      // came. It is its own telemetry, which its own clients never show.
+      const errors = ('errors' in message ? message.errors : undefined) ?? []
+      const shown = errors.filter(
+        (error) => typeof error !== 'string' || !error.startsWith('[ede_diagnostic]'),
+      )
+      const cutShort =
+        message.is_error &&
+        errors.length > 0 &&
+        shown.length === 0 &&
+        (message.terminal_reason === 'aborted_streaming' ||
+          message.terminal_reason === 'aborted_tools')
+      if (message.is_error && errors.length > 0) {
+        const text = this.#redactor.redact(errors.join('\n'))
+        if (this.#interruptRequested) this.#log(`Claude stopped turn: ${text}`)
+        else if (shown.length === 0) {
+          this.#log(`Claude ended the turn (${message.terminal_reason ?? 'no reason'}): ${text}`)
+          if (!cutShort)
+            this.emit('event', {
+              type: 'thread.error',
+              threadId: this.#threadId,
+              message: 'Claude Code ended the turn without an answer.',
+            })
+        } else
+          this.emit('event', {
+            type: 'thread.error',
+            threadId: this.#threadId,
+            message: this.#redactor.redact(shown.join('\n')),
+          })
       }
-      const status = this.#interruptRequested
-        ? 'interrupted'
-        : message.is_error
-          ? 'failed'
-          : 'completed'
+      const status =
+        this.#interruptRequested || cutShort
+          ? 'interrupted'
+          : message.is_error
+            ? 'failed'
+            : 'completed'
       this.#completeStreamingItems(status === 'completed' ? 'completed' : 'failed', status)
       // A steer cuts the run it steers short, and the CLI starts it as a run of its own, Stop
       // or not. Until every steer has started, a result ends only one run of the turn.
@@ -2031,9 +2149,22 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       // nothing when a process starts (SDKBackgroundTasksChangedMessage, sent by claude
       // 2.1.296). When one ends, the CLI reports it in a turn of its own, prompted by a
       // <task-notification>. Ambient tasks are housekeeping and never activity.
-      this.#setBackgroundWork(
-        Array.isArray(message.tasks) && message.tasks.some((task) => task.ambient !== true),
-      )
+      this.#changeBackgroundWork(() => {
+        this.#backgroundTasks = Array.isArray(message.tasks)
+          ? message.tasks
+              .filter((task) => task && typeof task === 'object' && task.ambient !== true)
+              .map((task) => {
+                const description =
+                  typeof task.description === 'string' ? task.description : undefined
+                const id = typeof task.task_id === 'string' ? task.task_id : undefined
+                // An unnamed task still holds the runtime, but gives the next agent no label.
+                if (description === undefined && id === undefined) return undefined
+                return this.#redactor.redact(
+                  description?.trim() || id?.trim() || 'a background task',
+                )
+              })
+          : []
+      })
       return
     }
 
@@ -2261,6 +2392,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #canUseTool: CanUseTool = async (toolName, input, options) => {
     const parsedInput = ToolInputSchema.parse(input)
     if (toolName === 'AskUserQuestion') return this.#requestUserInput(parsedInput, options)
+    // A plan turn hands its plan over here, and the call already shows it (a `plan` item).
+    // Allowing it would leave plan mode and build at once; the user decides that.
+    if (toolName === PLAN_TOOL && this.#planMode && options.agentID === undefined) {
+      this.#handPlanOver(options.toolUseID, parsedInput['plan'])
+      return { behavior: 'deny', message: PLAN_HANDED_OVER, toolUseID: options.toolUseID }
+    }
     if ((this.#options.approval ?? 'ask') === 'full') {
       return { behavior: 'allow', updatedInput: parsedInput, toolUseID: options.toolUseID }
     }
@@ -2295,6 +2432,27 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       options.signal.addEventListener('abort', onAbort, { once: true })
       this.emit('event', { type: 'approval.requested', request })
     })
+  }
+
+  /**
+   * The plan as ExitPlanMode's permission request carries it. The call's own input in the
+   * stream can come without it (claude 2.1.332 through the SDK sent `{}` there, and the
+   * request `{ plan, planFilePath }`), so the plan item takes its words from here, and so
+   * does its result, which keeps what the call carried.
+   */
+  #handPlanOver(toolUseId: string, plan: unknown): void {
+    if (typeof plan !== 'string' || !plan.trim()) return
+    const call = this.#toolCalls.get(toolUseId)
+    const turnId = call?.turnId ?? this.#activeTurnId
+    if (!turnId) return
+    const item: Item = {
+      ...(call ?? { id: `${toolUseId}-call`, turnId, createdAt: Date.now() }),
+      type: 'plan',
+      status: 'started',
+      text: plan,
+    }
+    if (call) this.#toolCalls.set(toolUseId, item)
+    this.emit('event', { type: 'item.completed', item })
   }
 
   #requestUserInput(

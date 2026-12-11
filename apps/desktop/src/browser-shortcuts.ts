@@ -2,9 +2,8 @@
  * Browser keys for the in-app Browser tab while focus is inside its page.
  *
  * A focused <webview> guest receives every key press itself, so the
- * renderer's own handler for these keys (browserShortcut in
- * apps/web/src/ui/workspace/browser-shortcuts.ts, which this mirrors) never
- * sees them. The guest's before-input-event takes them first, keeps them from
+ * renderer's own handler for these keys (the classic client's browserShortcut,
+ * which this mirrored) never sees them. The guest's before-input-event takes them first, keeps them from
  * the page and from the window menu, and tells the window which guest asked.
  */
 export const BROWSER_SHORTCUT_ACTIONS = [
@@ -14,6 +13,10 @@ export const BROWSER_SHORTCUT_ACTIONS = [
   'hardReload',
   'address',
   'close',
+  'find',
+  'zoomIn',
+  'zoomOut',
+  'zoomReset',
 ] as const
 
 export type BrowserShortcutAction = (typeof BROWSER_SHORTCUT_ACTIONS)[number]
@@ -33,8 +36,10 @@ export type BrowserShortcutInput = {
 
 /**
  * Back Alt+Left, forward Alt+Right, reload Ctrl+R or F5, reload past the cache
- * Ctrl+Shift+R or Ctrl+F5, address Ctrl+L and close tab Ctrl+W. macOS uses Cmd: Cmd+[ and Cmd+] for history, because
- * Option+Left and Cmd+Left move the caret in a text field there.
+ * Ctrl+Shift+R or Ctrl+F5, address Ctrl+L, close tab Ctrl+W, find Ctrl+F and the page's zoom
+ * Ctrl+= / Ctrl++ / Ctrl+- / Ctrl+0. macOS uses Cmd: Cmd+[ and Cmd+] for history, because
+ * Option+Left and Cmd+Left move the caret in a text field there. While the page has focus its
+ * zoom keys zoom the page, as in a browser; elsewhere they still zoom the app.
  */
 export function browserShortcut(
   input: BrowserShortcutInput,
@@ -43,6 +48,8 @@ export function browserShortcut(
   const mac = platform === 'darwin'
   const key = input.key.toLowerCase()
   const primary = mac ? input.meta && !input.control : input.control && !input.meta
+  // Ctrl++ is Ctrl+Shift+= on a US keyboard; the + key itself on many others.
+  if (primary && !input.alt && key === '+') return 'zoomIn'
   // As in browsers: a reload that bypasses the cache, for a stylesheet a server cached.
   if (input.shift) return primary && !input.alt && key === 'r' ? 'hardReload' : undefined
   if (!mac && input.control && !input.meta && !input.alt && input.key === 'F5') return 'hardReload'
@@ -50,6 +57,10 @@ export function browserShortcut(
     if (key === 'r') return 'reload'
     if (key === 'l') return 'address'
     if (key === 'w') return 'close'
+    if (key === 'f') return 'find'
+    if (key === '=') return 'zoomIn'
+    if (key === '-') return 'zoomOut'
+    if (key === '0') return 'zoomReset'
     if (mac && (key === '[' || input.code === 'BracketLeft')) return 'back'
     if (mac && (key === ']' || input.code === 'BracketRight')) return 'forward'
     return undefined

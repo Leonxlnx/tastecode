@@ -1,0 +1,139 @@
+/* ---------- Git: branches, private checkouts, pull request actions (TasteCode's) ----------
+   Built from his parts: the chat box's note above the box, the pull request page's sections
+   (.yl-prd__section, .yl-prd__box, .yl-prd__statusrow), his buttons (.yl-np__btn, .yl-chip,
+   .yl-cm__btn) and his segmented control. What's here only places them, plus the review
+   field, which his page has no part for. Light theme only; his tokens and raw values only. */
+
+/* A branch switch that didn't go through: git's reason, above the box, in the error red. */
+.nd .f-git-error {
+  color: #c4372b;
+}
+
+/* Merge and Review on a pull request's page. */
+.f-git-pr .yl-prd__heading {
+  padding-right: 4px;
+}
+
+/* More, at the heading's end: his tool button, set into the 24px heading. */
+.f-git-pr-more {
+  margin: -2px 0 -2px auto;
+}
+
+/* The line's controls: the way to merge, then the verb. */
+.f-git-pr .yl-prd__statusrow {
+  gap: 11px;
+}
+
+.f-git-pr .yl-chip {
+  flex: none;
+  max-width: 220px;
+}
+
+.f-git-pr .yl-chip:disabled {
+  opacity: 0.5;
+}
+
+.f-git-pr-go {
+  flex: none;
+}
+
+.f-git-pr-quiet {
+  background: #fff;
+  box-shadow: var(--yl-card-edge);
+  --yl-hover: rgb(0 0 0 / 4%);
+}
+
+.f-git-pr-quiet:disabled {
+  opacity: 0.6;
+}
+
+/* The merge's question, under its line, at the line's words (12 + 28 + 11). */
+.f-git-pr-ask {
+  padding: 0 12px 10px 51px;
+}
+
+/* Why it didn't work: a line under the card. */
+.f-git-pr-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0 14px;
+  color: #c4372b;
+  font: 400 12.5px / 18px var(--font-ui);
+  text-wrap: pretty;
+}
+
+/* Review: a field, then what kind of review it is and the verb. */
+.f-git-review {
+  gap: 4px;
+}
+
+.f-git-review-field {
+  display: block;
+  width: 100%;
+  min-height: 76px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: calc(var(--yl-r-panel) - 5px);
+  corner-shape: squircle;
+  background: var(--yl-menu-hover);
+  color: var(--nd-text);
+  font: 400 13px / 18px var(--font-ui);
+  resize: vertical;
+  outline: none;
+}
+
+.f-git-review-field:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--yl-chat-edge);
+}
+
+.f-git-review-field::placeholder {
+  color: var(--nd-text-3);
+}
+
+.f-git-review-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 2px;
+}
+
+.f-git-review-foot .yl-seg {
+  margin-right: auto;
+}
+
+/* The verb and, busy, the running mark share one place, so the button keeps its width. */
+.f-git-review-send {
+  display: grid;
+  place-items: center;
+}
+
+.f-git-review-send > * {
+  grid-area: 1 / 1;
+}
+
+.f-git-review-verb[data-busy] {
+  visibility: hidden;
+}
+
+/* Details: a row per field, its name in a column of its own and the value after it, the
+   chevron (his) showing under the pointer. A field with nothing in it says None, quieter. */
+.f-git-detail .f-git-detail-label {
+  flex: none;
+  width: 88px;
+  color: var(--nd-text-2);
+}
+
+.f-git-detail-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-git-detail-value[data-none] {
+  color: var(--nd-text-3);
+}

@@ -1,0 +1,772 @@
+/**
+ * A chat, on the dashboard card: its title over a column of what was said and done (your
+ * messages, the agent's steps and answers, the files a turn changed, the end-of-turn box:
+ * items.tsx), and at the foot what's going on now (the step under way and how long it's
+ * been, the agent's task list) over the chat box, which replies.
+ *
+ * The column follows what's new while you're at its end; scrolled away it keeps still, and
+ * a button brings the latest back. Escape stops the agent. The state is the chat store's
+ * (store.ts), which the host keeps current. Styles: chat.css.
+ *
+ * What's opened in it (a step, a folded run, a changed file) is kept here (`Folds`), and
+ * once a few are open the header offers Collapse all, the Files tool's button.
+ *
+ * After the title, where it runs: its folder and its branch, a chip each with its icon
+ * (pressed, the folder shows in Finder and the branch opens the panel's Changes), or
+ * No folder.
+ */
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { ChatHunk, ChatInfo, ChatItem, ChatTask } from '@yolren/contracts'
+import { Composer } from '../Composer'
+import { FilesRoot } from '../features/links/ChatLinks'
+import { GoalCard, keepGoal, useGoal } from '../OverCards'
+import { host, revealEntry } from '../host'
+import {
+  BranchIcon,
+  CollapseIcon,
+  InfoIcon,
+  NoFolderIcon,
+  RunningIcon,
+  SearchIcon,
+  TaskDoneIcon,
+  TaskOpenIcon,
+  WaitingIcon,
+  WarningIcon,
+  HistoryIcon,
+} from '../icons'
+import { ChevronIcon, FolderIcon } from '../pages/NavIcons'
+import { SwapText } from '../pages/SwapText'
+import { Tool as HeadTool, ToolFold } from '../panel/parts'
+import { runningLook } from '../chats'
+import { Tip } from '../Tip'
+import { FindBar } from './FindBar'
+import { followEnd, type Follower } from './follow'
+import { Folds, imageNumber, Notice, Question, Steps, Turn, UserMessage, WrapBox } from './items'
+import { PlanCard } from './PlanCard'
+import { chatflow } from './chatflow'
+import { useQueue, type Queue } from './Queued'
+import { Restored, useCheckpoints, type Points } from './Restore'
+import {
+  folderOf,
+  doneFind,
+  forkChat,
+  olderChat,
+  rewindable,
+  sendMessage,
+  sendQueuedNow,
+  stopChat,
+  took,
+  useChat,
+  useChatsKnown,
+  useFindAsk,
+  useSummary,
+} from './store'
+import '../styles/chat.css'
+import { ContinueRow } from './ErrorActions'
+import { rowsOf, type Row } from './rows'
+import { useTurnWindow } from './window'
+import { SayRow } from './smooth'
+import { phaseOf, useThinkingWord } from './words'
+import { REVEAL } from '../system'
+
+function Clock({ since }: { since: number }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  return <span className="yl-now__time">{took(Math.max(0, now - since))}</span>
+}
+
+const STUCK_MS = 60_000
+
+const sizeOf = (item: ChatItem | undefined) => {
+  if (!item) return 0
+  switch (item.kind) {
+    case 'text':
+      return item.text.length
+    case 'tool':
+      return (item.output?.length ?? 0) + (item.detail?.length ?? 0) + item.state.length
+    case 'thinking':
+      return item.ms ?? 0
+    case 'question':
+      return item.state.length
+    case 'turn':
+      return item.ms
+    default:
+      return 0
+  }
+}
+
+function Stuck({ since }: { since: number }) {
+  const [now, setNow] = useState(() => Date.now())
+  const late = now - since >= STUCK_MS
+  useEffect(() => {
+    if (late) {
+      const timer = window.setInterval(() => setNow(Date.now()), 5000)
+      return () => clearInterval(timer)
+    }
+    const timer = window.setTimeout(
+      () => setNow(Date.now()),
+      Math.max(0, STUCK_MS - (Date.now() - since)) + 20,
+    )
+    return () => clearTimeout(timer)
+  }, [late, since])
+  const quiet = now - since
+  if (!late) return null
+  return (
+    <span
+      className="yl-now__stuck"
+      title="Nothing has come from the agent for a while. It may be stuck."
+    >
+      <WarningIcon size={14} />
+      Quiet for {took(quiet)}
+    </span>
+  )
+}
+
+const TASKS_KEY = 'yolren.chat.tasks'
+const MAC = navigator.userAgent.includes('Mac')
+const INFO_KEYS = MAC ? '⌘I' : 'Ctrl I'
+const CHANGES_KEYS = MAC ? '⇧⌘D' : 'Ctrl Shift D'
+const FIND_KEYS = MAC ? '⌘F' : 'Ctrl F'
+/** How near a long chat's top (in px) its earlier turns are asked for. */
+const OLDER_NEAR = 600
+
+function Tasks({ tasks }: { tasks: ChatTask[] }) {
+  const [open, setOpen] = useState(() => localStorage.getItem(TASKS_KEY) !== 'folded')
+  const done = tasks.filter((task) => task.state === 'done').length
+  const current = tasks.find((task) => task.state === 'running')
+  return (
+    <section className="yl-plan" aria-label="Tasks">
+      <button
+        className="yl-plan__head yl-hov"
+        aria-expanded={open}
+        onClick={() => {
+          localStorage.setItem(TASKS_KEY, open ? 'folded' : 'open')
+          setOpen(!open)
+        }}
+      >
+        <span className="yl-plan__title">Tasks</span>
+        <span className="yl-plan__count">
+          {done} of {tasks.length}
+        </span>
+        <span className="yl-plan__current" data-shown={(!open && current) || undefined}>
+          {current?.text}
+        </span>
+        <ChevronIcon className="yl-tl__chev" size={14} />
+      </button>
+      <div className="yl-acc" data-open={open || undefined} inert={!open}>
+        <div className="yl-acc__inner">
+          <ol className="yl-plan__list">
+            {tasks.map((task, i) => (
+              <li key={i} className="yl-plan__task" data-state={task.state}>
+                <span className="yl-plan__mark">
+                  <span key={task.state} className="yl-plan__pop">
+                    {task.state === 'done' ? (
+                      <TaskDoneIcon />
+                    ) : task.state === 'running' ? (
+                      <RunningIcon kind="chase" />
+                    ) : (
+                      <TaskOpenIcon />
+                    )}
+                  </span>
+                </span>
+                <span className="yl-plan__text">{task.text}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+const rowKey = (row: Row) => (row.kind === 'steps' ? row.id : row.item.id)
+
+/**
+ * One row of the column, drawn again only when what it shows changed: while an answer
+ * streams, a batch redraws the row it went into, not every row of a long chat (a 430-turn
+ * chat drawn whole spent most of a stream redrawing rows that hadn't changed). It gets only
+ * what stays the same while nothing about it changes: the chat's own values (Restore's and
+ * the queue's state, not the flow made from them, which would be new each time) and, worked
+ * out from the whole chat, what it needs for itself (`back`, `last`, …).
+ */
+const ChatRow = memo(function ChatRow({
+  row,
+  id,
+  working,
+  info,
+  queue,
+  points,
+  say,
+  fork,
+  onChanges,
+  live,
+  back,
+  last,
+  forkable,
+  patches,
+  said,
+  early,
+}: {
+  row: Row
+  id: string
+  working: boolean
+  info: ChatInfo | null
+  queue: Queue
+  points: Points
+  say: (text: string) => void
+  fork: (at: { before: string } | { after: string }) => void
+  onChanges: () => void
+  /** A run of steps: the one the agent is in now. */
+  live: boolean
+  /** A message of yours: one the agent can go back to before. */
+  back: boolean
+  /** A turn: the chat's newest. */
+  last: boolean
+  /** A turn: the chat can be forked from its end. */
+  forkable: boolean
+  /** A turn: its changes, by file. */
+  patches: Map<string, ChatHunk[]> | undefined
+  /** A turn: what the agent wrote in it. */
+  said: string | undefined
+  /** A wrap-up box: you've said something since. A plan: not the one to build now. */
+  early: boolean
+}) {
+  const flow = chatflow({ chat: id, working, queue, points })
+  if (row.kind === 'steps') return <Steps chat={id} items={row.items} live={live} />
+  const item = row.item
+  switch (item.kind) {
+    case 'user':
+      return (
+        <UserMessage
+          chat={id}
+          item={item}
+          canEdit={back && !working && Boolean(info) && info?.can?.edit !== false}
+          canFork={back && info?.can?.fork !== false}
+          onEdit={(text) => {
+            if (info) sendMessage(id, [{ text }], info.setup, undefined, item.id)
+          }}
+          onFork={() => fork({ before: item.id })}
+          more={flow.more(item.id, 'message')}
+          waits={flow.waits(item)}
+        />
+      )
+    case 'text':
+      // TasteCode's: a plan from plan mode, to build or change (PlanCard.tsx).
+      if (item.plan)
+        return <PlanCard chat={id} item={item} info={info} ready={!early && !working} />
+      return <SayRow item={item} chat={id} />
+    case 'question':
+      return <Question chat={id} item={item} />
+    case 'notice':
+      return <Notice item={item} />
+    case 'turn':
+      return (
+        <Turn
+          agent={info?.setup.agent}
+          account={info?.account}
+          item={item}
+          patches={patches ?? new Map()}
+          last={last}
+          busy={working}
+          pr={info?.pr}
+          said={said ?? ''}
+          onFork={forkable ? () => fork({ after: item.id }) : null}
+          onChanges={onChanges}
+          onSay={say}
+          more={flow.more(item.id, 'turn')}
+          undo={flow.undo(item.id)}
+        />
+      )
+    case 'wrap':
+      // The newest one only, until it's put away or you've said something since.
+      return item.closed || working || early ? null : <WrapBox chat={id} item={item} onSay={say} />
+  }
+})
+
+export function ChatView({
+  id,
+  onInfo,
+  onChanges,
+  onNew,
+  onFork,
+}: {
+  id: string
+  onInfo: () => void
+  onChanges: () => void
+  onNew: () => void
+  onFork: (fork: string) => void
+}) {
+  const known = useChatsKnown()
+  const summary = useSummary(id)
+  const data = useChat(id)
+  const info = data.info
+  const working = summary?.state === 'running' || summary?.state === 'waiting'
+  const { rows, patches, said, starts } = rowsOf(
+    data.items.filter((item) => !(item.kind === 'user' && item.queued)),
+  )
+  const queued = data.items.filter((item) => item.kind === 'user' && item.queued)
+  // TasteCode's: where the chat can go back to (Restore.tsx). Its waiting-messages queue (Queued.tsx:
+  // Edit, Move, Remove in the thread) stays wired but draws nothing while the designer's card over
+  // the chat box shows them (an open choice, see docs/luneri-ui-import.md).
+  const queue = useQueue(id)
+  const points = useCheckpoints(id, working, data.items[0]?.id)
+  const lastTurn = data.items.findLast((item) => item.kind === 'turn')?.id
+  const lastUser = data.items.findLast((item) => item.kind === 'user')?.id
+  const lastUserAt = data.items.findLastIndex((item) => item.kind === 'user')
+  const look = runningLook(id)
+  const last = data.items[data.items.length - 1]
+  const pulse = `${data.items.length}:${last?.id ?? ''}:${sizeOf(last)}:${info?.doing ?? ''}:${summary?.state ?? ''}`
+  const [quietSince, setQuietSince] = useState(() => Date.now())
+  useEffect(() => setQuietSince(Date.now()), [pulse])
+  const goal = useGoal(id)
+  const tasks = info?.tasks ?? []
+  const tasksKey = JSON.stringify(tasks)
+  const [turnTasks, setTurnTasks] = useState({ working, key: tasksKey, touched: false })
+  if (turnTasks.working !== working || turnTasks.key !== tasksKey)
+    setTurnTasks({
+      working,
+      key: tasksKey,
+      touched: !working
+        ? turnTasks.touched
+        : turnTasks.working
+          ? turnTasks.touched || turnTasks.key !== tasksKey
+          : turnTasks.key !== tasksKey,
+    })
+  const fresh = tasks.length > 0 && turnTasks.touched
+  const [lingering, setLingering] = useState(false)
+  const [planShown, setPlanShown] = useState(working && fresh)
+  if (planShown !== (working && fresh)) {
+    setPlanShown(working && fresh)
+    setLingering(!working && fresh)
+  }
+  useEffect(() => {
+    if (!lingering) return
+    const timer = setTimeout(() => setLingering(false), 1600)
+    return () => clearTimeout(timer)
+  }, [lingering])
+  const plan = (working && fresh) || lingering
+  const word = useThinkingWord(id, phaseOf(data.items))
+
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set())
+  const [length, setLength] = useState(data.items.length)
+  if (length !== data.items.length) {
+    setLength(data.items.length)
+    if (data.items.length < length && opened.size) setOpened(new Set())
+  }
+  const folds = {
+    opened,
+    set: (key: string, open: boolean) =>
+      setOpened((was) => {
+        if (was.has(key) === open) return was
+        const next = new Set(was)
+        if (open) next.add(key)
+        else next.delete(key)
+        return next
+      }),
+  }
+
+  const [finding, setFinding] = useState(false)
+  const findAsk = useFindAsk(id)
+  const [askSeen, setAskSeen] = useState(0)
+  if (findAsk && findAsk.run !== askSeen) {
+    setAskSeen(findAsk.run)
+    setFinding(true)
+  }
+  const scroller = useRef<HTMLDivElement>(null)
+  const column = useRef<HTMLDivElement>(null)
+  const [away, setAway] = useState(false)
+  const follower = useRef<Follower | null>(null)
+  useEffect(() => {
+    const box = scroller.current
+    const inner = column.current
+    if (!box || !inner) return
+    const following = followEnd(box, inner, (far) => setAway(far > 280))
+    follower.current = following
+    return () => {
+      following.stop()
+      follower.current = null
+    }
+  }, [id, data.loaded])
+  useLayoutEffect(() => {
+    if (lastUser) follower.current?.toEnd(true)
+  }, [lastUser])
+  // A long chat's turns are drawn near where you are only (window.ts); after the follower,
+  // so a chat opening is already at its end when the window looks where you are.
+  const keyOf = (turn: number) => rowKey(rows[starts[turn]!]!)
+  const span = useTurnWindow({ count: starts.length, keyOf, finding, scroller, column })
+  const atTop = span.from === 0
+  // A long chat comes with its newest turns only (TasteCode's chats can be very long, and
+  // every item here is drawn): the earlier ones are asked for as you near its top. They go in
+  // above, so what you were reading is put back where it was.
+  const more = info?.older === true
+  const count = data.items.length
+  useEffect(() => {
+    const box = scroller.current
+    if (!box || !more || !atTop) return
+    const near = () => {
+      if (box.scrollTop < OLDER_NEAR) olderChat(id)
+    }
+    box.addEventListener('scroll', near, { passive: true })
+    // A chat too short to scroll has no top to near: more comes at once.
+    near()
+    return () => box.removeEventListener('scroll', near)
+  }, [id, more, count, atTop])
+  const first = data.items[0]?.id
+  const top = useRef({ chat: id, first, height: 0 })
+  useLayoutEffect(() => {
+    const box = scroller.current
+    if (!box) return
+    const was = top.current
+    if (was.chat === id && was.first && was.first !== first && box.scrollHeight > was.height)
+      box.scrollTop += box.scrollHeight - was.height
+    top.current = { chat: id, first, height: box.scrollHeight }
+  })
+  useEffect(() => {
+    if (findAsk) doneFind(findAsk.run)
+  }, [findAsk])
+  // Find looks through what's in the column: with the bar up, all of a long chat is there.
+  useEffect(() => {
+    if (finding && more) olderChat(id, true)
+  }, [finding, more, id])
+  useEffect(() => {
+    const box = scroller.current
+    if (!box || !info) return
+    const take = (e: Event) => {
+      const text = (e as CustomEvent<string>).detail
+      if (text) sendMessage(id, [{ text }], info.setup)
+    }
+    box.addEventListener('yl-visual-reply', take)
+    return () => box.removeEventListener('yl-visual-reply', take)
+  })
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.altKey || e.shiftKey) return
+      if (!(MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey) || e.key.toLowerCase() !== 'f') return
+      const box = scroller.current
+      if (!box?.closest('.yl-page[data-on]') || box.closest('[inert]')) return
+      const focus = document.activeElement
+      if (focus && focus !== document.body && !focus.closest('.nd-main')) return
+      e.preventDefault()
+      setFinding(true)
+      box.closest('.yl-thread')?.querySelector<HTMLInputElement>('.yl-find__field')?.select()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
+
+  const toLatest = () => {
+    const box = scroller.current
+    if (box) box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' })
+  }
+
+  if (!summary) {
+    if (!known) return null
+    return (
+      <div className="yl-thread" data-empty="">
+        <div className="yl-empty">
+          <p className="yl-empty__title">{!host.demo ? 'This chat is gone' : 'An example chat'}</p>
+          <p className="yl-empty__detail">
+            {!host.demo
+              ? 'It was deleted, here or in another window.'
+              : 'It’s here to show how the list looks. Start a new chat to work with an agent.'}
+          </p>
+          <button className="yl-button" onClick={onNew}>
+            New chat
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  const say = (text: string) => {
+    if (info) sendMessage(id, [{ text }], info.setup)
+  }
+  const fork = (at: { before: string } | { after: string }) => {
+    const made = forkChat(id, at)
+    if (made) onFork(made)
+  }
+  const placeOf = (item: ChatItem) => data.items.indexOf(item)
+  const forkable = (turn: Extract<ChatItem, { kind: 'turn' }>) =>
+    (turn.state === 'done' && Boolean(turn.point)) ||
+    (turn.id === lastTurn &&
+      !working &&
+      Boolean(info?.session) &&
+      data.items
+        .slice(placeOf(turn) + 1)
+        .every((one) => one.kind === 'notice' || one.kind === 'wrap'))
+  const waiting = summary.state === 'waiting'
+  const lastWork = rows.findLast(
+    (row) => row.kind === 'steps' || row.item.kind === 'text' || row.item.kind === 'turn',
+  )
+  const flow = chatflow({ chat: id, working, queue, points })
+  // TasteCode's: the plan that can be built or changed, the newest with nothing said since.
+  // Looked for only at rest, among the rows after your last message: nothing while it streams.
+  let readyPlan: string | undefined
+  for (let at = data.items.length - 1; !working && at > lastUserAt; at--) {
+    const one = data.items[at]!
+    if (one.kind === 'text' && one.plan) {
+      readyPlan = one.id
+      break
+    }
+  }
+
+  const drawRow = (row: Row) => {
+    const item = row.kind === 'item' ? row.item : undefined
+    const drawn = (
+      <ChatRow
+        key={rowKey(row)}
+        row={row}
+        id={id}
+        working={working}
+        info={info}
+        queue={queue}
+        points={points}
+        say={say}
+        fork={fork}
+        onChanges={onChanges}
+        live={row.kind === 'steps' && working && row === lastWork}
+        // Where the agent can go back to before it: sent again in other words (not
+        // while it works), or forked from.
+        back={item?.kind === 'user' && !item.queued && rewindable(data.items, placeOf(item))}
+        last={item?.kind === 'turn' && item.id === lastTurn}
+        forkable={item?.kind === 'turn' && forkable(item)}
+        patches={item?.kind === 'turn' ? patches.get(item.id) : undefined}
+        said={item?.kind === 'turn' ? said.get(item.id) : undefined}
+        early={
+          item?.kind === 'wrap'
+            ? data.items.indexOf(item) < lastUserAt
+            : item?.kind === 'text' && !!item.plan && item.id !== readyPlan
+        }
+      />
+    )
+    // Restore's card goes under a message of yours or a turn's line.
+    return item?.kind === 'user' || item?.kind === 'turn' ? [drawn, flow.card(item.id)] : drawn
+  }
+  // The drawn turns (window.ts), each in a box of its own that lays out as if it weren't there.
+  const drawTurn = (turn: number) => {
+    const key = keyOf(turn)
+    const at = starts[turn]!
+    return (
+      <div key={key} data-turn={key} style={{ display: 'contents' }}>
+        {rows.slice(at, starts[turn + 1] ?? rows.length).map(drawRow)}
+      </div>
+    )
+  }
+  const drawnTurns = []
+  for (let turn = span.from; turn < Math.min(span.to, starts.length); turn++)
+    drawnTurns.push(drawTurn(turn))
+  if (span.between !== null)
+    drawnTurns.push(<div key="between" data-space="between" style={{ height: span.between }} />)
+  for (let turn = Math.max(span.to, span.tail); turn < starts.length; turn++)
+    drawnTurns.push(drawTurn(turn))
+
+  return (
+    <div
+      className="yl-thread"
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || e.defaultPrevented || !working) return
+        if (document.querySelector('.yl-dd:not([data-warm]), .nd-menu')) return
+        e.preventDefault()
+        stopChat(id)
+      }}
+    >
+      <header className="yl-thread__head">
+        <h1 className="yl-thread__title">{summary.title}</h1>
+        <div className="yl-thread__where">
+          {!summary.cwd ? (
+            <span className="yl-thread__chip">
+              <NoFolderIcon size={14} />
+              <span className="yl-thread__name">No folder</span>
+            </span>
+          ) : host.available ? (
+            <button
+              className="yl-thread__chip yl-hov"
+              aria-label={`Folder: ${folderOf(summary.cwd)}`}
+              onClick={() => revealEntry(summary.cwd)}
+            >
+              <FolderIcon size={14} />
+              <span className="yl-thread__name">{folderOf(summary.cwd)}</span>
+              <Tip label={REVEAL} />
+            </button>
+          ) : (
+            <span className="yl-thread__chip">
+              <FolderIcon size={14} />
+              <span className="yl-thread__name">{folderOf(summary.cwd)}</span>
+            </span>
+          )}
+          {summary.branch && (
+            <button
+              className="yl-thread__chip yl-hov"
+              aria-label={`Branch: ${summary.branch}`}
+              onClick={onChanges}
+            >
+              <BranchIcon size={14} />
+              <span className="yl-thread__name">{summary.branch}</span>
+              <Tip label="Changes" keys={CHANGES_KEYS} />
+            </button>
+          )}
+        </div>
+        <span className="yl-thread__gap" />
+        <ToolFold shown={opened.size > 1}>
+          <HeadTool label="Collapse all" onClick={() => setOpened(new Set())}>
+            <CollapseIcon />
+          </HeadTool>
+        </ToolFold>
+        {!finding && (
+          <HeadTool label="Find in chat" keys={FIND_KEYS} onClick={() => setFinding(true)}>
+            <SearchIcon />
+          </HeadTool>
+        )}
+        {finding && (
+          <FindBar
+            column={column}
+            scroller={scroller}
+            version={data.items}
+            ask={findAsk}
+            onClose={() => {
+              setFinding(false)
+              scroller.current
+                ?.closest('.yl-thread')
+                ?.querySelector<HTMLElement>('.yl-chat__field')
+                ?.focus({ preventScroll: true })
+            }}
+          />
+        )}
+        <HeadTool label="Chat info" keys={INFO_KEYS} onClick={onInfo}>
+          <InfoIcon />
+        </HeadTool>
+      </header>
+
+      <div className="yl-thread__scroll" ref={scroller}>
+        <div className="yl-edge" aria-hidden />
+        <div className="yl-thread__col" ref={column}>
+          <Folds value={folds}>
+            <FilesRoot value={summary?.cwd || summary?.work || null}>
+              {span.above !== null && <div data-space="above" style={{ height: span.above }} />}
+              {drawnTurns}
+              <Restored chat={id} working={working} lastUser={lastUser} />
+            </FilesRoot>
+          </Folds>
+        </div>
+      </div>
+
+      <div className="yl-thread__dock">
+        <button
+          className="yl-thread__jump"
+          data-shown={away || undefined}
+          inert={!away}
+          onClick={toLatest}
+        >
+          <ChevronIcon size={14} />
+          Latest
+        </button>
+        <div className="yl-acc yl-thread__now" data-open={working || undefined} inert={!working}>
+          <div className="yl-acc__inner">
+            <div className="yl-now" role="status">
+              <span className="yl-now__mark">
+                {waiting ? <WaitingIcon /> : <RunningIcon {...look} />}
+              </span>
+              <span className="yl-now__doing">
+                {waiting ? 'Waiting for you' : info?.doing ? info.doing : <SwapText text={word} />}
+              </span>
+              {info?.since ? <Clock since={info.since} /> : null}
+              {!waiting && <Stuck key={quietSince} since={quietSince} />}
+              <span className="yl-thread__gap" />
+              <button className="yl-now__stop yl-hov" onClick={() => stopChat(id)}>
+                <kbd>esc</kbd> to stop
+              </button>
+            </div>
+          </div>
+        </div>
+        <div className="yl-acc yl-thread__goal" data-open={goal ? '' : undefined} inert={!goal}>
+          <div className="yl-acc__inner">
+            {goal && <GoalCard goal={goal} onClear={() => keepGoal(id, null)} />}
+          </div>
+        </div>
+        <div className="yl-acc yl-thread__plan" data-open={plan || undefined} inert={!plan}>
+          <div className="yl-acc__inner">
+            <Tasks tasks={tasks} />
+          </div>
+        </div>
+        <ContinueRow chat={summary} info={info} items={data.items} onOpen={onFork} />
+        <div
+          className="yl-acc yl-thread__queue"
+          data-open={queued.length > 0 || undefined}
+          inert={queued.length === 0}
+        >
+          <div className="yl-acc__inner">
+            <div className="yl-queue">
+              <div className="yl-queue__card">
+                {queued.map((item, index) =>
+                  item.kind === 'user' ? (
+                    <div key={item.id} className="yl-queue__row">
+                      <span className="yl-queue__mark">
+                        <HistoryIcon size={14} />
+                      </span>
+                      <span className="yl-queue__words">
+                        {(() => {
+                          return item.parts.map((part, i) =>
+                            'text' in part ? (
+                              <span key={i}>{part.text}</span>
+                            ) : 'image' in part ? (
+                              <span
+                                key={i}
+                                className="yl-msg__chip"
+                                title={part.image}
+                                data-peek={part.thumb}
+                              >
+                                {part.thumb && <img src={part.thumb} alt="" />}
+                                Image {imageNumber(item.parts, i)}
+                              </span>
+                            ) : (
+                              <span key={i} className="yl-msg__chip" title={part.file}>
+                                {part.file}
+                              </span>
+                            ),
+                          )
+                        })()}
+                      </span>
+                      {index > 0 && (
+                        <button
+                          className="yl-queue__one yl-hov"
+                          onClick={() => sendQueuedNow(id, item.id)}
+                        >
+                          Send now
+                        </button>
+                      )}
+                    </div>
+                  ) : null,
+                )}
+              </div>
+              <div className="yl-queue__tray">
+                <span className="yl-queue__note">
+                  {working
+                    ? `${queued.length > 1 ? `${queued.length} messages send` : 'Sends'} when the agent finishes`
+                    : `${queued.length > 1 ? `${queued.length} messages wait` : 'Waits'} until you send again`}
+                </span>
+                <button
+                  className="yl-np__btn yl-queue__now"
+                  onClick={() => queued[0] && sendQueuedNow(id, queued[0].id)}
+                >
+                  {queued.length > 1 ? 'Send next now' : 'Send now'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <Composer
+          chat={summary}
+          info={info}
+          onCommand={(name) => {
+            if (name === 'clear') return onNew()
+            const turn = data.items.findLast((item) => item.kind === 'turn')
+            if (turn?.kind === 'turn' && forkable(turn)) fork({ after: turn.id })
+          }}
+        />
+      </div>
+    </div>
+  )
+}

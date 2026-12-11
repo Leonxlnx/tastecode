@@ -52,6 +52,26 @@ describe('browser shortcuts in a guest page', () => {
     expect(browserShortcut(key('L', { control: true, shift: true }), 'win32')).toBeUndefined()
   })
 
+  it('finds in the page and zooms the page while it has focus', () => {
+    expect(browserShortcut(key('f', { control: true }), 'win32')).toBe('find')
+    expect(browserShortcut(key('f', { meta: true }), 'darwin')).toBe('find')
+    expect(browserShortcut(key('=', { control: true }), 'win32')).toBe('zoomIn')
+    // Ctrl++ on a US keyboard is Ctrl+Shift+=; on a German one the + key has no Shift.
+    expect(browserShortcut(key('+', { control: true, shift: true }), 'win32')).toBe('zoomIn')
+    expect(browserShortcut(key('+', { control: true }), 'win32')).toBe('zoomIn')
+    expect(browserShortcut(key('-', { control: true }), 'linux')).toBe('zoomOut')
+    expect(browserShortcut(key('0', { control: true }), 'win32')).toBe('zoomReset')
+    expect(browserShortcut(key('=', { meta: true }), 'darwin')).toBe('zoomIn')
+    expect(browserShortcut(key('0', { meta: true }), 'darwin')).toBe('zoomReset')
+    // Ctrl+Insert (the numpad 0 without Num Lock) still copies.
+    expect(browserShortcut(key('Insert', { control: true, code: 'Numpad0' }), 'win32')).toBe(
+      undefined,
+    )
+    expect(browserShortcut(key('f', { control: true, alt: true }), 'win32')).toBeUndefined()
+    expect(browserShortcut(key('F', { control: true, shift: true }), 'win32')).toBeUndefined()
+    expect(browserShortcut(key('f', { control: true }), 'darwin')).toBeUndefined()
+  })
+
   it('leaves every other key to the page', () => {
     for (const input of [
       key('l'),

@@ -25,6 +25,7 @@ import {
 import { captureCli, commandOverride, spawnCli } from '@harness/proc/cli'
 import { startsWithAcpCommand } from '@harness/adapter-acp/commands'
 import { z } from 'zod'
+import { PRODUCT_NAME } from '@harness/contracts'
 import { withInstructions } from './prompt-instructions.js'
 import { grokAccountEnvironment } from './account-home.js'
 import { GROK_CAPABILITIES } from './capabilities.js'
@@ -139,6 +140,63 @@ const GROK_MODEL_DETAILS = new Map<string, GrokModelDetails>([
 const GROK_BACKGROUND_MODEL = 'grok-4.6'
 const GROK_BACKGROUND_EFFORT = 'low'
 
+/**
+ * A model service that refused a sign-in. Grok prints the refusal as its ACP error, message
+ * then data, which TasteCode showed as a JSON blob: `Internal error: { "message": "Unauthorized
+ * (401) from <url>: <the service's words>\n\n  Model: …\n  Available: …\n\n<Grok's own
+ * sentence>", "http_status": 401 }` (1.0.98, #2682). The service may be one the user added to
+ * Grok (api.kilo.ai there), whose sign-in Grok cannot renew, and Grok's sentence tells apart
+ * a sign-in to renew ("Run `grok login` …") from one that recovers by itself.
+ */
+const SIGN_IN_REFUSED = /"http_status"\s*:\s*401\b/
+const SignInRefusalSchema = z.object({ message: z.string() }).passthrough()
+export const GROK_SIGN_IN_AGAIN =
+  'Sign in to Grok again under Settings › Providers, or run `grok login` in a terminal.'
+
+/**
+ * The refusing service's line and Grok's own sentence, without the JSON and the model list;
+ * TasteCode's sign-in path only when Grok asks for a login, or when xAI refused and Grok does
+ * not expect it to recover. Undefined for any other frame.
+ */
+export function grokSignInRefusal(frameMessage: string): string | undefined {
+  const start = frameMessage.indexOf('{')
+  if (!SIGN_IN_REFUSED.test(frameMessage) || start < 0) return undefined
+  let data: unknown
+  try {
+    data = JSON.parse(frameMessage.slice(start))
+  } catch {
+    return undefined
+  }
+  const parsed = SignInRefusalSchema.safeParse(data)
+  if (!parsed.success) return undefined
+  const text = parsed.data.message
+  const paragraphs = text
+    .split(/\n\s*\n/)
+    .map((paragraph) => paragraph.trim())
+    .filter(Boolean)
+  const service = paragraphs[0]
+  if (!service) return undefined
+  // Between the two sits Grok's indented diagnostics block (model, auth, version, models).
+  const last = paragraphs.at(-1)
+  const grok = paragraphs.length > 1 && last && !/^Model:/m.test(last) ? last : undefined
+  const host = serviceHost(/\bfrom (https?:\/\/\S+?):\s/.exec(service)?.[1])
+  const xai = host === 'x.ai' || host.endsWith('.x.ai')
+  const signInAgain =
+    /Run `grok login`/i.test(text) || (xai && !/will recover automatically/i.test(text))
+  return [service, grok, signInAgain ? GROK_SIGN_IN_AGAIN : undefined]
+    .filter((part) => part !== undefined)
+    .join(' ')
+}
+
+function serviceHost(url: string | undefined): string {
+  if (!url) return ''
+  try {
+    return new URL(url).hostname
+  } catch {
+    return ''
+  }
+}
+
 export type GrokStartOptions = {
   instructions?: string | undefined
   model?: string | undefined
@@ -161,7 +219,10 @@ export function grokContextEnvironment(
     : undefined
 }
 
-export type GrokTurnOptions = Pick<GrokStartOptions, 'model' | 'effort'>
+export type GrokTurnOptions = Pick<GrokStartOptions, 'model' | 'effort'> & {
+  /** The turn only plans, in Grok's own plan permission mode. */
+  plan?: boolean | undefined
+}
 
 function applyGrokTurnOptions(current: GrokStartOptions, next: GrokTurnOptions): GrokStartOptions {
   if (Object.keys(next).length === 0) return current
@@ -195,6 +256,7 @@ export function grokTurnArgs(
   promptFile: string,
   options: GrokStartOptions,
   session: GrokNativeSession | undefined,
+  plan = false,
 ): string[] {
   return [
     '--prompt-file',
@@ -206,10 +268,12 @@ export function grokTurnArgs(
     // One model reply, no tool loop: background titles must not wait on a TTY
     // permission prompt in an empty temp workspace.
     ...(options.ephemeral ? ['--max-turns', '1'] : []),
-    // ask -> the CLI's default permission behavior; auto -> accept edits but
-    // not commands; full -> the CLI's own skip-everything mode.
-    ...(options.approval === 'auto' ? ['--permission-mode', 'acceptEdits'] : []),
-    ...(options.approval === 'full' ? ['--permission-mode', 'bypassPermissions'] : []),
+    // A plan turn runs in Grok's plan mode whatever the access level: it may write only its
+    // plan file (1.0.106). Otherwise ask -> the CLI's default permission behavior; auto ->
+    // accept edits but not commands; full -> the CLI's own skip-everything mode.
+    ...(plan ? ['--permission-mode', 'plan'] : []),
+    ...(!plan && options.approval === 'auto' ? ['--permission-mode', 'acceptEdits'] : []),
+    ...(!plan && options.approval === 'full' ? ['--permission-mode', 'bypassPermissions'] : []),
     // Long flags: `-r` takes an optional value, so a bare `-r` can swallow the
     // next switch or resume the wrong session. `--session-id` creates; it
     // cannot resume an existing UUID.
@@ -396,7 +460,7 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
     if (options.approval === 'auto-review') {
       throw new Error('Grok does not support automatic approval review')
     }
-    if (!threadId) throw new Error('TasteCode thread id is required to resume Grok')
+    if (!threadId) throw new Error(`${PRODUCT_NAME} thread id is required to resume Grok`)
     if (!providerSessionId) throw new Error('Grok native session id is required to resume')
     this.#workspacePath = workspacePath
     this.#options = applyGrokBackgroundDefaults(options)
@@ -423,7 +487,7 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
   ): Promise<string> {
     if (this.#disposed) throw new Error('Grok session is closed')
     if (threadId !== this.#threadId) {
-      throw new Error(`Grok adapter is attached to a different TasteCode thread`)
+      throw new Error(`Grok adapter is attached to a different ${PRODUCT_NAME} thread`)
     }
     this.#options = applyGrokTurnOptions(this.#options, options)
     // A process restart resets in-memory counters. Random ids cannot collide
@@ -455,7 +519,8 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
           mode: this.#nativeSessionCreated ? ('resume' as const) : ('create' as const),
         }
       : undefined
-    const args = grokTurnArgs(promptFile, this.#options, session)
+    const plan = options.plan === true
+    const args = grokTurnArgs(promptFile, this.#options, session, plan)
     const environment = {
       ...grokAccountEnvironment(this.#accountHome),
       ...grokContextEnvironment(this.#options.context),
@@ -513,6 +578,14 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
     let reasoningCounter = 1
     let reasoning = new StreamedItem(`${turnId}-reasoning-${reasoningCounter}`)
     let toolCounter = 0
+    /**
+     * A plan turn's exit_plan_mode call carries no plan: its result tells Grok to "reply with
+     * the full plan and stop" (1.0.106), so the text after it is the plan. The call itself
+     * says nothing the plan does not, and stays out of the transcript.
+     */
+    let planFollows = false
+    const exitPlanCalls = new Set<string>()
+    const textType = () => (planFollows ? ('plan' as const) : ('message' as const))
     const closeReasoning = (status: 'completed' | 'failed' = 'completed') => {
       reasoning.complete(turnId, 'reasoning', this, status)
       reasoning = new StreamedItem(`${turnId}-reasoning-${++reasoningCounter}`)
@@ -582,7 +655,9 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
           this.#announceProviderSessionId(this.#providerSessionId)
         }
         if (frame.type === 'error' && frame.message) {
-          reportedError = frame.message
+          const refusal = grokSignInRefusal(frame.message)
+          if (refusal) this.emit('log', `Grok error: ${frame.message}`)
+          reportedError = refusal ?? frame.message
           return
         }
         // A subagent's own steps stay out of the transcript; its row counts them.
@@ -595,7 +670,7 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
         }
         if (frame.type === 'text' && frame.data !== undefined) {
           closeReasoning()
-          message.push(frame.data, turnId, 'message', this)
+          message.push(frame.data, turnId, textType(), this)
           return
         }
         if (frame.type === 'tool_call' && frame.toolCallId) {
@@ -603,6 +678,11 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
           message.complete(turnId, 'message', this, 'completed', 'commentary')
           message = new StreamedItem(`${turnId}-message-${++messageCounter}`)
           const name = frame.toolName ?? frame.title ?? 'tool'
+          if (plan && name === GROK_PLAN_TOOL) {
+            planFollows = true
+            exitPlanCalls.add(frame.toolCallId)
+            return
+          }
           const itemType =
             name === 'write' || name === 'search_replace'
               ? 'file_change'
@@ -663,6 +743,7 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
           return
         }
         if (frame.type === 'tool_call_update' && frame.toolCallId && frame.status) {
+          if (exitPlanCalls.has(frame.toolCallId)) return
           const entry = tools.get(frame.toolCallId)
           if (!entry) return
           subagents.answered(frame.toolCallId, entry.toolName, frame)
@@ -795,12 +876,23 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
     this.#options = { ...this.#options, approval }
   }
 
-  /** `grok models` prints a default line plus an "Available models:" list. */
-  async listModels(): Promise<Model[]> {
+  /**
+   * `grok models` prints a default line plus an "Available models:" list.
+   *
+   * Signed out, Grok lists only the models anyone may use (no Grok 4.7), not the
+   * account's. `refresh`: the caller keeps an earlier list when this read fails,
+   * so a signed-out answer fails instead of replacing that list; a sign-in the
+   * app sees drops the kept list anyway (`onAuthChanged`).
+   */
+  async listModels(read: { refresh?: boolean } = {}): Promise<Model[]> {
     // A custom harness launches its own binary, so only the built-in CLI shares a read.
     const shared =
       this.#spawn === spawnGrok ? await sharedSignInModels(this.#accountHome) : undefined
-    return parseGrokModels(shared ?? (await this.#capture(['models'])))
+    const output = shared ?? (await this.#capture(['models']))
+    if (read.refresh && !parseGrokAccount(output).signedIn) {
+      throw new Error('Grok is not signed in, so it lists only the models anyone may use.')
+    }
+    return parseGrokModels(output)
   }
 
   dispose(): Promise<void> {
@@ -1059,10 +1151,18 @@ export async function signOutGrok(target: GrokAccountTarget = {}): Promise<void>
 
 /** One streamed text item (message or reasoning): started lazily on the
  *  first delta, completed once, with the accumulated text. */
+/** The call a plan turn makes when its plan is ready (grok 1.0.106). */
+const GROK_PLAN_TOOL = 'exit_plan_mode'
+
+/** What a stream of Grok text becomes: the plan, after a plan turn left plan mode. */
+type StreamedType = 'message' | 'reasoning' | 'plan'
+
 class StreamedItem {
   readonly #id: string
   #text = ''
   #started = false
+  /** Set by the first piece: the item keeps it to the end. */
+  #type: StreamedType | undefined
   #completed = false
   #startedAt = 0
 
@@ -1073,12 +1173,13 @@ class StreamedItem {
   push(
     delta: string,
     turnId: string,
-    type: 'message' | 'reasoning',
+    type: StreamedType,
     emitter: EventEmitter<GrokAdapterEvents>,
   ): boolean {
     if (!delta) return false
     if (!this.#started) {
       this.#started = true
+      this.#type = type
       this.#startedAt = Date.now()
       emitter.emit('event', {
         type: 'item.started',
@@ -1100,13 +1201,14 @@ class StreamedItem {
 
   complete(
     turnId: string,
-    type: 'message' | 'reasoning',
+    asked: StreamedType,
     emitter: EventEmitter<GrokAdapterEvents>,
     status: 'completed' | 'failed' = 'completed',
     phase?: AssistantPhase,
   ): void {
     if (!this.#started || this.#completed) return
     this.#completed = true
+    const type = this.#type ?? asked
     const createdAt = this.#startedAt || Date.now()
     emitter.emit('event', {
       type: 'item.completed',

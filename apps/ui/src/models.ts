@@ -1,0 +1,305 @@
+/**
+ * The agents' models, for the model picker (ModelPicker.tsx) and the chat box: each agent's
+ * own list, as the agents service reports it (`Agent.models`). The picker shows only those
+ * of the agents you're signed in to (`usable`; the user's ask: no providers you have no
+ * account with). What it says about each model (its ratings, its context window) is shown
+ * only where the agent reports it. Also the models you picked lately and the ones you
+ * pinned, kept in localStorage.
+ *
+ * A model's `id` here is the picker's key for it: its agent and the agent's own id for it
+ * (`model`), since two agents can list a model by the same id.
+ */
+import type { Agent, AgentId } from '@yolren/contracts'
+import { agentsNow, logoFor } from './agents'
+import { sameSource } from './engine/core/sources'
+
+export type Model = {
+  /** The picker's key: `<agent>:<the agent's id, URI-encoded>`. */
+  id: string
+  /** The agent's own id for it, as `ChatSetup.model` carries it. */
+  model: string
+  name: string
+  /** How it rates, 1 to 5, against the others; only where the agent reports it. */
+  smarts?: number
+  speed?: number
+  /** Its context window, short ("1M", "200K"); only where the agent reports it. */
+  context?: string
+  /** How hard it can think, low to high; empty: no effort control. */
+  efforts: string[]
+  /** The level it starts on. */
+  effort?: string
+  default?: boolean
+}
+export type Provider = { id: AgentId; name: string; logo: string; models: Model[] }
+export type Entry = Model & { provider: Provider }
+
+/** The picker's key for an agent's model (dev's `modelChoiceKey`). */
+export const modelKey = (agent: AgentId, model: string) =>
+  `${agent}:${encodeURIComponent(model || 'automatic')}`
+
+/** The agent and the agent's own model id a key names. */
+export function parseModelKey(key: string): { agent: AgentId; model: string } | null {
+  const at = key.lastIndexOf(':')
+  if (at <= 0) return null
+  try {
+    const model = decodeURIComponent(key.slice(at + 1))
+    return { agent: key.slice(0, at), model: model === 'automatic' ? '' : model }
+  } catch {
+    return null
+  }
+}
+
+/** An agent as the picker lists it. */
+function providerOf(agent: Agent): Provider {
+  const provider: Provider = { id: agent.id, name: agent.name, logo: logoFor(agent), models: [] }
+  provider.models = (agent.models ?? []).map((model) => ({
+    id: modelKey(agent.id, model.id),
+    model: model.id,
+    name: model.name,
+    efforts: model.efforts,
+    ...(model.effort ? { effort: model.effort } : {}),
+    ...(model.default ? { default: true } : {}),
+  }))
+  return provider
+}
+
+/** Every agent's models, in the agents' order. */
+const providersOf = (agents: Agent[]) => agents.map(providerOf)
+
+/** Every model, with its provider. */
+const entriesOf = (providers: Provider[]): Entry[] =>
+  providers.flatMap((provider) => provider.models.map((model) => ({ ...model, provider })))
+
+/** Whether an agent can take a chat now: it's there, nothing is wrong with it, and you're
+    signed in to it. Read only once the first full roster is in (`usable`), so an account
+    whose sign-in is still unknown then is one its tool couldn't tell (or that has no sign-in
+    here): it isn't held back for good. */
+export const canRun = (agent: Agent) =>
+  agent.installed !== false &&
+  !agent.problem &&
+  agent.accounts.some((account) => account.signedIn !== false)
+
+/** Whether an agent is known to be able to take a chat before the first full roster is in:
+    it's there, nothing is wrong with it, and the account work goes to has answered that it's
+    signed in. */
+export const readyNow = (agent: Agent) =>
+  agent.installed === true &&
+  !agent.problem &&
+  (agent.accounts.find((account) => account.id === agent.active) ?? agent.accounts[0])?.signedIn ===
+    true
+
+/** The providers you can use: the agents that can run and have models to pick. Before the
+    first full roster is in (`complete` false) only those already known to be ready
+    (`readyNow`), so the picker fills in as they answer; then every one that can run
+    (`canRun`). Without the models you hid (Settings › Models). None while nothing is known;
+    with nothing signed in the picker says so. */
+export function usable(agents: Agent[], known: boolean, complete = true): Provider[] {
+  if (!known) return []
+  return providersOf(agents.filter(complete ? canRun : readyNow).map(shownOnly)).filter(
+    (provider) => provider.models.length > 0,
+  )
+}
+
+/** An agent with only the models you left in the picker (Settings › Models). */
+const shownOnly = (agent: Agent): Agent =>
+  agent.models?.some((model) => model.hidden)
+    ? { ...agent, models: agent.models.filter((model) => !model.hidden) }
+    : agent
+
+/** An agent as last heard, by any of its names (`claude` is Claude Code's older one). */
+export function agentOf(id: AgentId): Agent | undefined {
+  return agentsNow().agents.find((agent) => agent.id === id || sameSource(agent.id, id))
+}
+
+/** One of an agent's models by what you typed (`/model`): its id, its name, or a part of its
+    name or id that only it has. Case doesn't matter. */
+export function findModel(agent: Agent, typed: string) {
+  const text = typed.trim().toLowerCase()
+  if (!text) return undefined
+  const models = agent.models ?? []
+  const exact = models.find(
+    (model) => model.id.toLowerCase() === text || model.name.toLowerCase() === text,
+  )
+  if (exact) return exact
+  const partly = models.filter(
+    (model) => model.name.toLowerCase().includes(text) || model.id.toLowerCase().includes(text),
+  )
+  return partly.length === 1 ? partly[0] : undefined
+}
+
+/** The model a new chat starts on: the first usable agent's own default. */
+export function defaultModel(): string {
+  const { agents, known, complete } = agentsNow()
+  // Before the first full roster, the first to answer isn't the first in order: none yet.
+  const first = usable(agents, known && complete)[0]
+  return (first?.models.find((model) => model.default) ?? first?.models[0])?.id ?? ''
+}
+
+/** A model by its key, or the default one; with no agent listing any, a stand-in that names
+    what the key names. Until the first full roster is in, only a model of an agent already
+    known to be ready (`readyNow`); any other key gives a stand-in with no name and no agent:
+    nothing is picked yet (the box's look while nothing is known; it can't send). */
+export function modelById(id: string): Entry {
+  const { agents, known, complete } = agentsNow()
+  if (!known) return standIn(id, '', undefined)
+  if (!complete)
+    return (
+      entriesOf(usable(agents, true, false)).find((model) => model.id === id) ??
+      standIn(id, '', undefined)
+    )
+  const all = entriesOf(providersOf(agents))
+  const found = all.find((model) => model.id === id)
+  if (found) return found
+  const usableOnes = entriesOf(usable(agents, true))
+  const fallback =
+    usableOnes.find((model) => model.id === defaultModel()) ?? usableOnes[0] ?? all[0]
+  if (fallback) return fallback
+  const parsed = parseModelKey(id)
+  return standIn(
+    id,
+    parsed?.agent ?? '',
+    agents.find((one) => one.id === parsed?.agent),
+  )
+}
+
+/** A model no agent lists (yet): named by its key, under the agent given (none: no agent). */
+function standIn(id: string, agentId: AgentId, agent: Agent | undefined): Entry {
+  const parsed = agentId ? parseModelKey(id) : null
+  return {
+    id,
+    model: parsed?.model ?? '',
+    name: parsed?.model || '',
+    efforts: [],
+    provider: {
+      id: agentId,
+      name: agent?.name ?? '',
+      logo: logoFor(agent),
+      models: [],
+    },
+  }
+}
+
+/**
+ * The model a new chat's box starts on. As soon as the one you used last is known to be ready
+ * (its agent installed, signed in by its own answer, and listing that model), that one, without
+ * waiting for the other agents. Otherwise none until the first full roster is in; then the one
+ * you used last if its agent can run (that agent's default where the model is gone), else the
+ * default of the first agent that can, in the roster's order, else the one you used last (the
+ * box says why it can't run). Never another agent's because its list happened to come first.
+ */
+export function startModel({ agents, known, complete } = agentsNow()): string {
+  if (!known) return ''
+  if (!complete) {
+    const used = savedRecent()[0]
+    const early = used
+      ? entriesOf(usable(agents, true, false)).find((m) => m.id === used)
+      : undefined
+    return early?.id ?? ''
+  }
+  const ready = usable(agents, true)
+  const last = loadRecent()[0] ?? ''
+  const parsed = parseModelKey(last)
+  const own = parsed
+    ? ready.find((one) => one.id === parsed.agent || sameSource(one.id, parsed.agent))
+    : undefined
+  const pick = (provider: Provider) =>
+    (
+      provider.models.find((model) => model.id === last) ??
+      provider.models.find((model) => model.default) ??
+      provider.models[0]
+    )?.id ?? ''
+  if (own) return pick(own)
+  if (ready[0]) return pick(ready[0])
+  return last
+}
+
+/** A model's version, for the effort's tab: "Opus 5.5" gives "5.5"; none without one. */
+export function versionOf(name: string) {
+  return name.match(/\d+(?:\.\d+)?/)?.[0] ?? ''
+}
+
+const RECENT_MAX = 3
+const RECENT_KEY = 'yolren.models.recent'
+
+/** The models you picked lately, newest first (per origin, like the modules' order). Ones no
+    agent lists are left to the picker, which shows only listed models. */
+export function loadRecent(): string[] {
+  const saved = savedRecent()
+  return saved.length ? saved : [defaultModel()]
+}
+
+/** The models you picked lately as kept: none when you haven't picked any. */
+function savedRecent(): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]')
+    if (Array.isArray(saved))
+      return saved
+        .filter((id): id is string => typeof id === 'string' && !!parseModelKey(id))
+        .slice(0, RECENT_MAX)
+  } catch {}
+  return []
+}
+
+const PINNED_KEY = 'yolren.models.pinned'
+
+export function loadPinned(): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(PINNED_KEY) ?? '[]')
+    if (Array.isArray(saved))
+      return saved.filter((id): id is string => typeof id === 'string' && !!parseModelKey(id))
+  } catch {}
+  return []
+}
+
+export function pinModel(id: string, on: boolean) {
+  const rest = loadPinned().filter((other) => other !== id)
+  const next = on ? [...rest, id] : rest
+  try {
+    localStorage.setItem(PINNED_KEY, JSON.stringify(next))
+  } catch {}
+  return next
+}
+
+export function rememberModel(id: string) {
+  const next = [id, ...loadRecent().filter((other) => other !== id && other)].slice(0, RECENT_MAX)
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(next))
+  } catch {}
+  return next
+}
+
+/** What an effort level is called: the chat box's names for the levels it always had,
+    TasteCode's way of naming any other ("x" for extra), and Default for none. */
+const EFFORT_NAMES: Record<string, string> = {
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'XHigh',
+  max: 'Max',
+}
+export function effortName(effort: string) {
+  if (!effort) return 'Default'
+  return (
+    EFFORT_NAMES[effort] ??
+    effort
+      .replace(/[_-]+/g, ' ')
+      .replace(/\bx([a-z])/gi, (_, letter: string) => `extra ${letter}`)
+      .replace(/\b\w/g, (letter) => letter.toUpperCase())
+  )
+}
+
+/** The effort to carry to another model (dev's `resolveReasoningEffort`): the top stays the
+    top, a level both have stays, else the same place on the new scale, else its default. */
+export function carryEffort(effort: string, from: Model | undefined, to: Model): string {
+  const next = to.efforts
+  if (next.length === 0) return ''
+  const fallback = to.effort && next.includes(to.effort) ? to.effort : next[0]!
+  if (!effort) return fallback
+  const was = from?.efforts ?? []
+  const at = was.indexOf(effort)
+  if (was.length > 1 && at === was.length - 1) return next[next.length - 1]!
+  if (next.includes(effort)) return effort
+  if (at >= 0 && was.length > 1)
+    return next[Math.round((at / (was.length - 1)) * (next.length - 1))]!
+  return fallback
+}

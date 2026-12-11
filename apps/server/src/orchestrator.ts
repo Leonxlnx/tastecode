@@ -1,6 +1,7 @@
 import { isDesignBriefAttachment } from '@harness/design-agent/attachment'
 import { isCreatifyAttachment } from './creatify.js'
-import { DEFAULT_ACCOUNT_ID, ProviderIdSchema } from '@harness/contracts'
+import { PLAN_ONLY_INSTRUCTION, planModeFor } from './plan-mode.js'
+import { DEFAULT_ACCOUNT_ID, ProviderIdSchema, PRODUCT_NAME } from '@harness/contracts'
 import {
   providerRuntime,
   verifyCustomHarness as verifyCustomHarnessCompatibility,
@@ -36,6 +37,7 @@ import {
 import { accountPool } from './account-pool.js'
 import { accountRead, type AccountIdentity } from './account-identity.js'
 import { checkpointLabel } from './slice-code-units.js'
+import { checkoutFiles, ownOnly, RECOVERY_CHECKPOINT_LABEL, writtenPaths } from './restore-scope.js'
 import { canonicalCheckoutRoot, CheckoutAccess } from './checkout-access.js'
 import {
   ProviderControls,
@@ -58,6 +60,7 @@ import { decodeHistoryCursor, readHistoryPage, type HistoryPage } from './histor
 import { readIndexedNewestHistoryPage } from './history-tail.js'
 import {
   isProviderSessionMissing,
+  lostTasksNotice,
   mapProviderSession,
   DESIGN_FOLLOW_UP_NOTICE,
   RESTORE_CONTEXT_NOTICE,
@@ -65,6 +68,7 @@ import {
 } from './provider-session.js'
 import { handoverBudget, handoverPrompt } from './handover.js'
 import { REPLY_STYLE_INSTRUCTIONS } from './reply-style.js'
+import { VISUAL_FORMAT_INSTRUCTIONS } from './visual-format.js'
 import { LOCAL_SKILL_CAPABILITIES, listLocalSkills, mergeSkills } from './skill-inventory.js'
 import { isDefaultSkillId, loadDefaultSkills, type DefaultSkills } from './default-skills.js'
 import type { ProviderAccountSnapshotKind, Store, StoredCheckpoint } from './store.js'
@@ -94,6 +98,7 @@ import type {
   Model,
   PanicStopResult,
   ParamsOf,
+  PlanMode,
   AccountContextSettings,
   AccountRuntimeSetting,
   ProviderContextSettings,
@@ -124,6 +129,7 @@ import {
 import { McpConfigStore } from './mcp-config.js'
 import { readCredential } from './credentials.js'
 import { CustomHarnessStore } from './custom-harnesses.js'
+import { findAgentSpec } from '@harness/adapter-acp/agents'
 import { TerminalManager } from './terminal.js'
 import { insideSkillFolder, installLocalSkill, sameSkillFolder } from './skill-install.js'
 import {
@@ -143,10 +149,26 @@ import {
   SUBAGENT_INSTRUCTIONS,
   SubagentBroker,
   type AgentModelChoice,
+  type SubagentAccountFailure,
   type SubagentChildSpec,
   type SubagentOutcome,
   type SubagentParent,
+  type SubagentPlacement,
+  type SubagentPlacementRequest,
 } from './subagent-broker.js'
+import {
+  accountRoom,
+  agentAccountRoom,
+  noAccountText,
+  pickHelperAccount,
+  type AgentAccountRoom,
+  type HelperAccount,
+} from './subagent-account.js'
+import {
+  usageLimitsAnswer,
+  type UsageLimitsAnswer,
+  type UsageLimitsProvider,
+} from './usage-limits.js'
 import { IDLE_THREAD_RUNTIME_MS, idleThreadRuntimeLimit } from './runtime-retention.js'
 import {
   cleanGeneratedCommitMessage,
@@ -206,6 +228,17 @@ export type SimulatorAgentBridge = {
   onThreadClosed(threadId: string): void
 }
 
+const SIDE_CHAT_RECONNECT_GRACE_MS = 15_000
+
+type SideChatView = {
+  connection?: object | undefined
+  expiry?: ReturnType<typeof setTimeout>
+  parent: string
+  start: Promise<Thread>
+  threadId?: string
+  released: boolean
+}
+
 type HistoryEntry = { seq: number; event: DomainEvent }
 type HistoryRead = { events: HistoryEntry[]; serializedEvents?: string | undefined }
 
@@ -217,6 +250,12 @@ const MAX_CONTINUED_CHATS = 8
  * rather than holding the turn.
  */
 const MODEL_WINDOW_WAIT_MS = 2_000
+/**
+ * How long a send right after launch waits for the provider's own sign-in
+ * read when what was shown so far is the last launch's. A read that takes
+ * longer lets the send through, as a failed read does.
+ */
+const LAUNCH_SIGN_IN_WAIT_MS = 20_000
 /**
  * A turn diff built from a checkpoint is kept in the chat's log like an
  * agent's own. One that grew past this (generated files, a vendored folder)
@@ -245,7 +284,14 @@ type QueuedTurnEntry = QueuedTurn & {
   channel?: QueuedTurnChannel
 }
 type QueueState = { items: QueuedTurn[]; canSteer: boolean }
-type PendingTurnStart = { acceptedAt: number; submission?: UserSubmission }
+type PendingTurnStart = {
+  acceptedAt: number
+  submission?: UserSubmission
+  /** The turn only plans, run this way; stamped on its turn.started. */
+  plan?: PlanMode
+  /** How many Stops the chat had been asked for when this turn's prompt was sent. */
+  stopsBefore: number
+}
 type QueueDrain = { queueId: string; completedTurnId?: string }
 type TurnStartBarrier = { done: Promise<void>; release: () => void; turnCompleted?: boolean }
 /** How a prompt still on its way to its session hears a Stop; set once it starts listening. */
@@ -393,8 +439,17 @@ function onAccount(thread: Thread, accountId: string | undefined): Thread {
 /** A user's MCP server may not take the id TasteCode's agent tools use. */
 function assertUserMcpServerId(id: string): void {
   if (id === AGENT_TOOLS_SERVER_ID) {
-    throw new Error(`"${AGENT_TOOLS_SERVER_ID}" is reserved for TasteCode's own agent tools.`)
+    throw new Error(`"${AGENT_TOOLS_SERVER_ID}" is reserved for ${PRODUCT_NAME}'s own agent tools.`)
   }
+}
+
+/**
+ * A server name a provider's own MCP command (`codex mcp logout <name>`,
+ * `claude mcp remove <name>`) gets as an argument. One that starts with "-"
+ * would be read as an option of that command instead.
+ */
+function assertMcpServerArgument(id: string): void {
+  if (id.startsWith('-')) throw new Error(`"${id}" is not an MCP server name.`)
 }
 
 function errorMessage(error: unknown): string {
@@ -425,6 +480,18 @@ const PANIC_STOP_TIMEOUT_MS = 5_000
  */
 const STOP_SETTLE_TIMEOUT_MS = 30_000
 const IDLE_RUNTIME_PRUNE_RETRY_MS = 30_000
+/** How long a failed sub-agent waits for its account's sign-in check before it just fails. */
+const SUBAGENT_ACCOUNT_CHECK_MS = 15_000
+
+/** The promise's answer, or a rejection once `ms` pass without one. */
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms)
+    timer.unref?.()
+  })
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
+}
 const UNSUPPORTED_MCP_CAPABILITIES: McpCapabilities = {
   inventory: false,
   add: false,
@@ -487,6 +554,8 @@ export class Orchestrator {
    * turn of its own when it ends. Releasing one would end that work and lose the turn.
    */
   #backgroundWorkThreads = new Set<string>()
+  /** Work whose completion the next prompt can no longer expect, across runtime replacements. */
+  #lostBackgroundTasks = new Map<string, readonly string[]>()
   /**
    * Requests an agent's runtime waits on the user for, by thread. A background agent can ask
    * after its turn ended; releasing the runtime would leave a card nothing can answer.
@@ -513,6 +582,7 @@ export class Orchestrator {
   #wrappedPrompts = new Set<string>()
   #sideThreads = new Map<string, string>()
   #sideParents = new Map<string, string>()
+  #sideViews = new Map<string, SideChatView>()
   #startingSideThreads = new Map<string, Promise<Thread>>()
   #discardedSideThreads = new Map<string, symbol>()
   /** Sub-agent chats this process runs, and the chat that started each. */
@@ -529,6 +599,13 @@ export class Orchestrator {
   #agentToolGrants = new Map<string, AgentToolsGrant>()
   #activeTurns = new Set<string>()
   #activeTurnIds = new Map<string, string>()
+  /** The turn of each chat that only plans, while it runs (set by #commitRecord). */
+  #planTurnIds = new Map<string, string>()
+  /**
+   * For each chat's active turn, how many Stops had been asked for when its prompt was sent.
+   * A Stop ends only a turn whose prompt came before it.
+   */
+  #activeTurnStopsBefore = new Map<string, number>()
   #serverOwnedUserTurns = new Set<string>()
   #suppressedUserItems = new Map<string, Set<string>>()
   #inFlightSubmissionIds = new Map<string, Set<string>>()
@@ -581,7 +658,11 @@ export class Orchestrator {
     threadId: string
     stops: OperationGeneration
     stopRequests: number
+    /** The chat's Stop count when the prompt was sent; `stops` counts only while it runs. */
+    stopCount: number
   }>()
+  /** How many Stops each chat has been asked for, for as long as the chat exists. */
+  #stopCounts = new Map<string, number>()
   /** Chats whose provider session is being replaced; nothing may start a turn meanwhile. */
   #changingProvider = new Set<string>()
   /**
@@ -627,9 +708,10 @@ export class Orchestrator {
     provider: ProviderId,
     projectPath: string,
     result: { serverId: string; loginId: string; success: boolean; error: string | null },
+    accountId?: AccountId,
   ) => void
-  #onMcpChanged: (provider: ProviderId, projectPath: string) => void
-  #onSkillsChanged: (provider: ProviderId, projectPath: string) => void
+  #onMcpChanged: (provider: ProviderId, projectPath: string, accountId?: AccountId) => void
+  #onSkillsChanged: (provider: ProviderId, projectPath: string, accountId?: AccountId) => void
   #onCommandsChanged: (provider: ProviderId, projectPath: string) => void
   #onUsageChanged: (provider: ProviderId, accountId?: AccountId) => void
   #onLimitsChanged: (source: ProviderLimitSource) => void
@@ -703,13 +785,20 @@ export class Orchestrator {
         result: { loginId: string | null; success: boolean; error: string | null },
         accountId?: AccountId,
       ) => void
+      /** `accountId` is absent for the default account. */
       onMcpOAuth?: (
         provider: ProviderId,
         projectPath: string,
         result: { serverId: string; loginId: string; success: boolean; error: string | null },
+        accountId?: AccountId,
       ) => void
-      onMcpChanged?: (provider: ProviderId, projectPath: string) => void
-      onSkillsChanged?: (provider: ProviderId, projectPath: string) => void
+      /**
+       * `accountId` names the one account whose list changed; absent, every
+       * account's list for the project may have (the project's own files are
+       * every account's, and the default account's watch cannot tell them apart).
+       */
+      onMcpChanged?: (provider: ProviderId, projectPath: string, accountId?: AccountId) => void
+      onSkillsChanged?: (provider: ProviderId, projectPath: string, accountId?: AccountId) => void
       onCommandsChanged?: (provider: ProviderId, projectPath: string) => void
       /** `accountId` is absent for the default account. */
       onUsageChanged?: (provider: ProviderId, accountId?: AccountId) => void
@@ -777,6 +866,10 @@ export class Orchestrator {
       parent: (threadId) => this.#subagentParent(threadId),
       choices: () => this.#agentModelChoices(),
       otherProvidersAllowed: () => this.#store.subagentSettings().otherProviders === true,
+      placeChild: (request) => this.#placeSubagent(request),
+      accountFailure: (provider, accountId) => this.#subagentAccountFailure(provider, accountId),
+      accountRooms: (provider) => this.#subagentAccountRooms(provider),
+      usageLimits: (threadId) => this.#usageLimits(threadId),
       createChild: (spec) => this.#startSubagentThread(spec),
       // The task goes past submitTurn: it is the broker's prompt, not the user's.
       sendToChild: async (threadId, task, options) => {
@@ -937,6 +1030,12 @@ export class Orchestrator {
       onLogin: (_provider, result) => this.#onLogin(provider, result, accountId),
       onUsageChanged: () => this.#onUsageChanged(provider, accountId),
       onLimitsChanged: (_provider, source) => this.#onLimitsChanged({ ...source, accountId }),
+      // Its own skills and servers live in its folder, so their changes are its own.
+      onMcpChanged: (_provider, projectPath) =>
+        this.#onMcpChanged(provider, projectPath, accountId),
+      onSkillsChanged: (_provider, projectPath) =>
+        this.#onSkillsChanged(provider, projectPath, accountId),
+      onCommandsChanged: (_provider, projectPath) => this.#onCommandsChanged(provider, projectPath),
       onAuthChanged: () => modelLists.invalidate(provider),
       limitSnapshot: snapshot('limits'),
       chosenRuntime: () => this.#chosenRuntime(provider, accountId),
@@ -963,14 +1062,35 @@ export class Orchestrator {
     }
   }
 
+  /** Whether a chat runs as the account a call names; absent names the default account. */
+  #onAccount(thread: Pick<Thread, 'accountId'>, accountId: AccountId | undefined): boolean {
+    return (thread.accountId ?? DEFAULT_ACCOUNT_ID) === (accountId ?? DEFAULT_ACCOUNT_ID)
+  }
+
+  /** The account a push names: none for the default account, as older clients expect. */
+  #pushAccount(accountId: AccountId | undefined): AccountId | undefined {
+    return accountId === DEFAULT_ACCOUNT_ID ? undefined : accountId
+  }
+
+  /** The default account's controls for a provider, then those of its accounts in use. */
+  #everyScope(provider: ProviderId): ProviderControls[] {
+    const controls = [this.#controls]
+    for (const [key, scope] of this.#accountScopes)
+      if (key.startsWith(accountScopeKey(provider, ''))) controls.push(scope.controls)
+    return controls
+  }
+
   #voiceRequests = new Map<string, AbortController>()
 
   watchProvider(
     provider: ProviderId,
     projectPath: string,
     targets: ParamsOf<'providers.watch'>['targets'],
+    accountId?: AccountId,
   ) {
-    return this.#controls.forProvider(provider).watch(projectPath, targets)
+    return this.#scope(provider, accountId)
+      .controls.forProvider(provider)
+      .watch(projectPath, targets)
   }
 
   /**
@@ -1416,16 +1536,26 @@ export class Orchestrator {
     this.#backgroundSources.clear()
   }
 
-  async listMcpServers(provider: ProviderId, projectPath: string): Promise<McpInventory> {
-    const control = this.#controls.forProvider(provider)
+  /**
+   * The servers a project's chats on one account load: the ones the provider
+   * inherits from that account's folder, and TasteCode's own for the project,
+   * which every account's chats load.
+   */
+  async listMcpServers(
+    provider: ProviderId,
+    projectPath: string,
+    accountId?: AccountId,
+  ): Promise<McpInventory> {
+    const control = this.#scope(provider, accountId).controls.forProvider(provider)
     if (!control.capabilities.managedMcp && !control.listMcpServers) {
       return { capabilities: UNSUPPORTED_MCP_CAPABILITIES, servers: [] }
     }
-    this.watchProvider(provider, projectPath, ['mcp'])
+    this.watchProvider(provider, projectPath, ['mcp'], accountId)
     const active = this.#findProjectRuntime(
       provider,
       projectPath,
       ({ session }) => session.listMcpServers !== undefined,
+      accountId,
     )
     const inventory: McpInventory = control.listMcpServers
       ? await control.listMcpServers(
@@ -1457,8 +1587,10 @@ export class Orchestrator {
         resources: [],
         resourceTemplates: [],
       }
+      // TasteCode's entry decides it here, wherever the provider would load it from.
+      const { origin: _origin, ...own } = base
       servers.set(config.id, {
-        ...base,
+        ...own,
         scope: 'project',
         enabled: config.enabled,
         ...(!config.enabled
@@ -1537,15 +1669,17 @@ export class Orchestrator {
       : inventory
   }
 
+  /** The skills a project's chats on one account can use; absent names the default account. */
   async listSkills(
     provider: ProviderId,
     projectPath: string,
+    accountId?: AccountId,
   ): Promise<{
     capabilities: SkillCapabilities
     skills: Skill[]
     errors: SkillDiscoveryError[]
   }> {
-    const control = this.#controls.forProvider(provider)
+    const control = this.#scope(provider, accountId).controls.forProvider(provider)
     // `.agents/skills` is Codex's folder. Listing it for a CLI that never loads
     // it offered skills that did nothing when picked.
     const local = control.capabilities.agentsSkillsDir
@@ -1560,7 +1694,7 @@ export class Orchestrator {
         : { capabilities: NO_SKILL_CAPABILITIES, skills: [], errors: [] }
       return { ...own, skills: mergeSkills(own.skills, bundled) }
     }
-    this.watchProvider(provider, projectPath, ['skills'])
+    this.watchProvider(provider, projectPath, ['skills'], accountId)
     const vendor = await control.listSkills(projectPath)
     return {
       capabilities: vendor.capabilities,
@@ -1579,10 +1713,12 @@ export class Orchestrator {
   }
 
   /**
-   * The instructions a session starts with: reply style, then the default
-   * skills (as a plugin where the provider loads them itself, as a short
-   * catalog everywhere else), then any instructions of the caller. Side work
-   * that is not a chat of its own leaves the skills out.
+   * The instructions a session starts with: reply style, the format of the
+   * visuals the chat draws, then the default skills (as a plugin where the
+   * provider loads them itself, as a short catalog everywhere else), then any
+   * instructions of the caller. Side work that is not a chat of its own leaves
+   * the skills out. Sub-agents do not start here: their reply goes to the
+   * agent that started them, not to the chat.
    */
   #sessionStart(
     provider: ProviderId,
@@ -1600,7 +1736,9 @@ export class Orchestrator {
         : undefined
     return {
       instructions: composeInstructions(
-        [catalog, instructions?.trim(), simulatorInstructions].filter(Boolean).join('\n\n'),
+        [VISUAL_FORMAT_INSTRUCTIONS, catalog, instructions?.trim(), simulatorInstructions]
+          .filter(Boolean)
+          .join('\n\n'),
       ),
       ...(bundled?.skills.length && native ? { skillPlugin: bundled.root } : {}),
     }
@@ -1611,13 +1749,14 @@ export class Orchestrator {
     projectPath: string,
     skillId: string,
     enabled: boolean,
+    accountId?: AccountId,
   ): Promise<boolean> {
     if (isDefaultSkillId(skillId))
-      throw new Error('Skills included with TasteCode cannot be turned off yet.')
-    const control = this.#controls.forProvider(provider)
+      throw new Error(`Skills included with ${PRODUCT_NAME} cannot be turned off yet.`)
+    const control = this.#scope(provider, accountId).controls.forProvider(provider)
     if (!control.setSkillEnabled)
       throw new Error(`provider "${provider}" cannot configure skills yet`)
-    this.watchProvider(provider, projectPath, ['skills'])
+    this.watchProvider(provider, projectPath, ['skills'], accountId)
     return control.setSkillEnabled(projectPath, skillId, enabled)
   }
 
@@ -1625,15 +1764,16 @@ export class Orchestrator {
     provider: ProviderId,
     projectPath: string,
     folderPath: string,
+    accountId?: AccountId,
   ): Promise<Skill> {
-    const control = this.#controls.forProvider(provider)
+    const control = this.#scope(provider, accountId).controls.forProvider(provider)
     if (!control.capabilities.skillsInstall || !control.listSkills) {
       throw new Error(`provider "${provider}" cannot install skills yet`)
     }
 
     const destination = await installLocalSkill(projectPath, folderPath)
     try {
-      this.watchProvider(provider, projectPath, ['skills'])
+      this.watchProvider(provider, projectPath, ['skills'], accountId)
       const inventory = await control.listSkills(projectPath)
       const installed = inventory.skills.find(
         (skill) =>
@@ -1656,7 +1796,7 @@ export class Orchestrator {
     assertUserMcpServerId(server.id)
     this.#controls.forProvider(provider).validateMcpServer?.(server)
     this.#mcpConfig.add(provider, projectPath, server)
-    this.#controls.projectMcpConfigChanged(provider, projectPath)
+    this.#projectMcpConfigChanged(provider, projectPath)
   }
 
   updateMcpServer(provider: ProviderId, projectPath: string, server: McpServerConfig): void {
@@ -1664,13 +1804,19 @@ export class Orchestrator {
     assertUserMcpServerId(server.id)
     this.#controls.forProvider(provider).validateMcpServer?.(server)
     this.#mcpConfig.update(provider, projectPath, server)
-    this.#controls.projectMcpConfigChanged(provider, projectPath)
+    this.#projectMcpConfigChanged(provider, projectPath)
   }
 
   removeMcpServer(provider: ProviderId, projectPath: string, serverId: string): void {
     this.#requireMcpManagement(provider)
     this.#mcpConfig.remove(provider, projectPath, serverId)
-    this.#controls.projectMcpConfigChanged(provider, projectPath)
+    this.#projectMcpConfigChanged(provider, projectPath)
+  }
+
+  /** TasteCode's project servers reach every account's chats, so every account's list is stale. */
+  #projectMcpConfigChanged(provider: ProviderId, projectPath: string): void {
+    for (const controls of this.#everyScope(provider))
+      controls.projectMcpConfigChanged(provider, projectPath)
   }
 
   async reloadMcpServers(provider: ProviderId, projectPath: string): Promise<void> {
@@ -1723,20 +1869,25 @@ export class Orchestrator {
     provider: ProviderId,
     projectPath: string,
     serverId: string,
+    accountId?: AccountId,
   ): Promise<{ loginId: string; authUrl: string }> {
     this.#requireMcpManagement(provider)
     const active = this.#findProjectRuntime(
       provider,
       projectPath,
       ({ session }) => session.startMcpOAuth !== undefined,
+      accountId,
     )
     if (!active) {
       // Without a chat, a provider that can signs in from a process of its own.
-      const control = this.#controls.forProvider(provider)
+      const control = this.#scope(provider, accountId).controls.forProvider(provider)
       if (control.startMcpOAuth) {
         return control.startMcpOAuth(projectPath, serverId, (result) => {
-          this.#onMcpOAuth(provider, projectPath, result)
-          if (result.success) void this.#afterProviderMcpChange(provider, projectPath, serverId)
+          this.#onMcpOAuth(provider, projectPath, result, this.#pushAccount(accountId))
+          if (result.success)
+            void this.#afterProviderMcpChange(provider, projectPath, serverId, {
+              accountId,
+            })
         })
       }
       throw new Error(
@@ -1796,12 +1947,14 @@ export class Orchestrator {
     provider: ProviderId,
     projectPath: string,
     serverId: string,
+    accountId?: AccountId,
   ): Promise<void> {
     this.#requireMcpManagement(provider)
     const active = this.#findProjectRuntime(
       provider,
       projectPath,
       ({ session }) => session.signOutMcpServer !== undefined,
+      accountId,
     )
     if (active) {
       const [threadId, entry] = active
@@ -1809,26 +1962,33 @@ export class Orchestrator {
         entry.session.signOutMcpServer!(serverId, entry.thread.id),
       )
     } else {
-      const control = this.#controls.forProvider(provider)
+      const control = this.#scope(provider, accountId).controls.forProvider(provider)
       if (!control.signOutMcpServer) {
         throw new Error(`provider "${provider}" cannot sign out of an MCP server`)
       }
+      assertMcpServerArgument(serverId)
+      this.#requireProject(projectPath)
       await control.signOutMcpServer(projectPath, serverId)
     }
-    await this.#afterProviderMcpChange(provider, projectPath, serverId, active?.[0])
+    await this.#afterProviderMcpChange(provider, projectPath, serverId, {
+      ...(active ? { exceptThreadId: active[0] } : {}),
+      accountId,
+    })
   }
 
   /**
-   * Connects the project's chats to the server again. Without a chat there is
-   * no connection, so the project's list is read anew.
+   * Connects the project's chats on the account to the server again. Without
+   * a chat there is no connection, so the project's list is read anew.
    */
   async reconnectMcpServer(
     provider: ProviderId,
     projectPath: string,
     serverId: string,
+    accountId?: AccountId,
   ): Promise<void> {
     this.#requireMcpManagement(provider)
-    const chats = this.#projectRuntimes(provider, projectPath).filter(
+    const controls = this.#scope(provider, accountId).controls
+    const chats = this.#projectRuntimes(provider, projectPath, accountId).filter(
       ([, entry]) => entry.session.reconnectMcpServer !== undefined,
     )
     const results = await Promise.allSettled(
@@ -1838,8 +1998,8 @@ export class Orchestrator {
         ),
       ),
     )
-    this.#controls.providerMcpChanged(provider, projectPath)
-    this.#onMcpChanged(provider, projectPath)
+    controls.providerMcpChanged(provider, projectPath)
+    this.#onMcpChanged(provider, projectPath, this.#pushAccount(accountId))
     const failures = results.filter((result) => result.status === 'rejected')
     if (failures.length === 1) throw failures[0]!.reason
     if (failures.length > 1)
@@ -1859,36 +2019,40 @@ export class Orchestrator {
     provider: ProviderId,
     projectPath: string,
     serverId: string,
+    accountId?: AccountId,
   ): Promise<void> {
     this.#requireMcpManagement(provider)
     assertUserMcpServerId(serverId)
-    const control = this.#controls.forProvider(provider)
+    assertMcpServerArgument(serverId)
+    const controls = this.#scope(provider, accountId).controls
+    const control = controls.forProvider(provider)
     if (!control.removeInheritedMcpServer) {
       throw new Error(`provider "${provider}" cannot remove an MCP server from its own settings`)
     }
+    this.#requireProject(projectPath)
     await control.removeInheritedMcpServer(projectPath, serverId)
-    this.#controls.providerMcpChanged(provider, projectPath, { removedServerId: serverId })
+    controls.providerMcpChanged(provider, projectPath, { removedServerId: serverId })
     if (PROVIDER_CAPABILITIES[provider].inheritedMcp) {
       await this.reloadMcpServers(provider, projectPath).catch((error: unknown) =>
         this.#onLog(`MCP reload after removing ${serverId} failed: ${errorMessage(error)}`),
       )
     }
-    this.#onMcpChanged(provider, projectPath)
+    this.#onMcpChanged(provider, projectPath, this.#pushAccount(accountId))
   }
 
   /**
    * After a sign-in changed outside a chat's own connection: the project's
-   * chats reconnect to the server (Codex's, which cannot, reload when they
-   * next run), and its list is read anew. Failures only log; the change
-   * itself happened.
+   * chats on that account reconnect to the server (Codex's, which cannot,
+   * reload when they next run), and its list is read anew. Failures only log;
+   * the change itself happened.
    */
   async #afterProviderMcpChange(
     provider: ProviderId,
     projectPath: string,
     serverId: string,
-    exceptThreadId?: string,
+    { exceptThreadId, accountId }: { exceptThreadId?: string; accountId?: AccountId | undefined },
   ): Promise<void> {
-    const chats = this.#projectRuntimes(provider, projectPath).filter(
+    const chats = this.#projectRuntimes(provider, projectPath, accountId).filter(
       ([threadId]) => threadId !== exceptThreadId,
     )
     await Promise.all(
@@ -1911,19 +2075,24 @@ export class Orchestrator {
         this.#onLog(`MCP reload after a sign-in change failed: ${errorMessage(error)}`),
       )
     }
-    this.#controls.providerMcpChanged(provider, projectPath)
-    this.#onMcpChanged(provider, projectPath)
+    // A sign-in can end after its account was removed: then no list of it is left to renew.
+    this.#threadScope({ provider, accountId })?.controls.providerMcpChanged(provider, projectPath)
+    this.#onMcpChanged(provider, projectPath, this.#pushAccount(accountId))
   }
 
-  /** The project's chats on the default account, whose MCP sign-ins this page manages. */
+  /**
+   * The project's chats on one account (absent: the default account), whose
+   * MCP sign-ins live in that account's folder.
+   */
   #projectRuntimes(
     provider: ProviderId,
     projectPath: string,
+    accountId?: AccountId,
   ): Array<[string, AttachedThreadRuntime]> {
     const chats: Array<[string, AttachedThreadRuntime]> = []
     for (const threadId of this.#runtimeThreadIdsByProject.get(provider)?.get(projectPath) ?? []) {
       const entry = this.#threads.get(threadId)
-      if (entry && entry.thread.accountId === undefined) chats.push([threadId, entry])
+      if (entry && this.#onAccount(entry.thread, accountId)) chats.push([threadId, entry])
     }
     return chats
   }
@@ -1936,26 +2105,33 @@ export class Orchestrator {
 
   /**
    * A chat of the project that answers for the project's views (MCP servers,
-   * their sign-in, commands). Those views are the default account's, so only a
-   * chat on the default account qualifies: another account's chat keeps its
-   * own MCP tokens and commands in its own folder.
+   * their sign-in, commands) on one account (absent: the default account).
+   * Only a chat on that account qualifies: each account keeps its own MCP
+   * tokens and commands in its own folder.
    */
   #findProjectRuntime(
     provider: ProviderId,
     projectPath: string,
     accepts?: (entry: AttachedThreadRuntime) => boolean,
+    accountId?: AccountId,
   ): [string, AttachedThreadRuntime] | undefined {
     const threadIds = this.#runtimeThreadIdsByProject.get(provider)?.get(projectPath)
     if (!threadIds) return undefined
     let stale: [string, AttachedThreadRuntime] | undefined
     for (const threadId of threadIds) {
       const entry = this.#threads.get(threadId)
-      if (!entry || entry.thread.accountId !== undefined || (accepts && !accepts(entry))) continue
+      if (!entry || !this.#onAccount(entry.thread, accountId) || (accepts && !accepts(entry)))
+        continue
       // A runtime still waiting to resume does not know the saved MCP servers.
       if (this.#mcpStaleRuntimes.get(threadId) !== entry.session) return [threadId, entry]
       stale ??= [threadId, entry]
     }
     return stale
+  }
+
+  /** A provider's MCP command runs in this folder: one of TasteCode's projects, never any path. */
+  #requireProject(projectPath: string): void {
+    if (!this.#store.project(projectPath)) throw new Error('project is not registered')
   }
 
   #requireMcpManagement(provider: ProviderId): void {
@@ -2025,7 +2201,7 @@ export class Orchestrator {
     const server: McpServerConfig = {
       id: AGENT_TOOLS_SERVER_ID,
       enabled: true,
-      displayName: 'TasteCode agents',
+      displayName: `${PRODUCT_NAME} agents`,
       transport: {
         type: 'http',
         url,
@@ -2047,6 +2223,44 @@ export class Orchestrator {
   #revokeAgentTools(threadId: string): void {
     this.#agentToolGrants.get(threadId)?.revoke()
     this.#agentToolGrants.delete(threadId)
+  }
+
+  /**
+   * Right after a launch a provider's sign-in reads as the last launch left it
+   * until this launch's own read answers (ProviderControls). A chat's start or
+   * send waits for that read and is refused when it says signed out, so a
+   * sign-in that ended since never starts a turn; what was written stays with
+   * the client. Undefined, so nothing waits at all, once that read has
+   * answered or when the account's sign-in was never answered that way.
+   */
+  #launchSignInWait(
+    provider: ProviderId,
+    agent: string | undefined,
+    accountId: AccountId | undefined,
+  ): Promise<void> | undefined {
+    if (agent !== undefined) return undefined
+    // Only scopes that exist can have answered a sign-in; none is made here.
+    const scope =
+      accountId === undefined || accountId === DEFAULT_ACCOUNT_ID
+        ? this.#defaultScope
+        : this.#accountScopes.get(accountScopeKey(provider, accountId))
+    const pending = scope?.controls.launchSignIn(provider)
+    if (!pending) return undefined
+    return (async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const signedIn = await Promise.race([
+        pending,
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), LAUNCH_SIGN_IN_WAIT_MS)
+          timer.unref?.()
+        }),
+      ]).finally(() => clearTimeout(timer))
+      if (signedIn === false) {
+        throw new Error(
+          `You're not signed in to ${PROVIDER_NAMES[provider]}. Sign in, then send it again.`,
+        )
+      }
+    })()
   }
 
   async account(provider: ProviderId, agent?: string, accountId?: AccountId): Promise<Account> {
@@ -2134,6 +2348,32 @@ export class Orchestrator {
       this.#onLog(`[accounts] no recommended ${provider} account: ${errorMessage(error)}`)
       return undefined
     }
+  }
+
+  /**
+   * A new chat the user did not pin moves off an account whose last sign-in
+   * check said signed out when another account of the provider was last seen
+   * signed in, the first in the provider's order (default first). Only held
+   * readings: no sign-in check starts here, and without one the account stays.
+   * A pinned account and a custom harness keep theirs.
+   */
+  #awayFromSignedOut(
+    provider: ProviderId,
+    pinned: AccountId | undefined,
+    chosen: AccountId,
+    agent: string | undefined,
+  ): AccountId {
+    if (pinned !== undefined || agent !== undefined) return chosen
+    const accounts = this.#accounts.accounts?.(provider) ?? []
+    if (accounts.length < 2 || this.#heldSignIn(provider, chosen) !== false) return chosen
+    const signedIn = accounts.find(
+      (account) => account.id !== chosen && this.#heldSignIn(provider, account.id) === true,
+    )
+    if (!signedIn) return chosen
+    this.#onLog(
+      `[accounts] new ${provider} chat starts on ${signedIn.id}: ${chosen} was last seen signed out`,
+    )
+    return signedIn.id
   }
 
   /** Signs in as the account, in its own folder; absent, the default account. */
@@ -2236,16 +2476,15 @@ export class Orchestrator {
   }
 
   /**
-   * A chat carries on an earlier one of the same provider, whose conversation
-   * the server still has. It is checked before an agent starts.
+   * A chat carries on an earlier one whose conversation the server still has,
+   * on any provider: the conversation goes into its first prompt as text, so
+   * it does not depend on the earlier provider's session. It is checked before
+   * an agent starts.
    */
-  #assertContinuable(earlierId: string, provider: ProviderId): void {
+  #assertContinuable(earlierId: string): void {
     const earlier = this.#store.thread(earlierId)
     if (!earlier || earlier.ephemeral) {
       throw new Error('The chat to continue does not exist any more.')
-    }
-    if (earlier.provider !== provider) {
-      throw new Error('A chat can only be continued with the provider it ran on.')
     }
   }
 
@@ -2384,13 +2623,21 @@ export class Orchestrator {
       throw new Error('This chat is already moving to another provider.')
     }
     this.#assertCanChangeProvider(threadId)
-    const approvalChange = this.#approvalChanges.get(threadId)
-    if (approvalChange) await approvalChange.catch(() => undefined)
-
+    // Taken before the first wait: a second move that came in meanwhile passed the check
+    // above, then stopped this one's new session and took the chat.
     this.#changingProvider.add(threadId)
     const panicGeneration = this.#panicGeneration
     const disposeGeneration = this.#disposeGeneration
     try {
+      const approvalChange = this.#approvalChanges.get(threadId)
+      if (approvalChange) {
+        await approvalChange.catch(() => undefined)
+        // The chat may have been closed, or started a turn, while the mode changed.
+        const current = this.#store.thread(threadId)
+        if (!current || current.closedAt !== undefined)
+          throw new Error(`no such thread: ${threadId}`)
+        this.#assertCanChangeProvider(threadId)
+      }
       // A resume already under way would attach the session the chat leaves.
       await this.#resumingThreads.get(threadId)?.catch(() => undefined)
       if (stored.worktreePath && !existsSync(stored.worktreePath)) {
@@ -2643,14 +2890,24 @@ export class Orchestrator {
       generation.panic !== this.#panicGeneration ||
       generation.project.cancelled
     if (cancelled()) throw new Error('task start cancelled by shutdown or panic stop')
-    const accountId = accountForNewThread(
-      this.#accounts,
+    const accountId = this.#awayFromSignedOut(
       provider,
+      requestedAccount,
+      accountForNewThread(
+        this.#accounts,
+        provider,
+        options.agent,
+        requestedAccount ?? this.#recommendedAccount(provider, options.agent),
+      ),
       options.agent,
-      requestedAccount ?? this.#recommendedAccount(provider, options.agent),
     )
+    const signIn = this.#launchSignInWait(provider, options.agent, accountId)
+    if (signIn) {
+      await signIn
+      if (cancelled()) throw new Error('task start cancelled by shutdown or panic stop')
+    }
     const accountHome = existingAccountHome(this.#accounts, provider, accountId)
-    if (continueFrom !== undefined) this.#assertContinuable(continueFrom, provider)
+    if (continueFrom !== undefined) this.#assertContinuable(continueFrom)
     // The id has to exist before the worktree, and the worktree before the
     // agent — it is the directory the agent will be spawned in.
     const threadId = simulatorThreadKey ?? `${provider}-${crypto.randomUUID()}`
@@ -2678,9 +2935,12 @@ export class Orchestrator {
       throw new Error('task start cancelled by shutdown or panic stop')
     }
 
-    // A chat that continues another of the same provider carries its session on.
+    // A chat that continues another of the same provider carries its session on;
+    // one on another provider gets the conversation in its first prompt only.
     const saved =
-      continueFrom !== undefined && options.agent === undefined
+      continueFrom !== undefined &&
+      options.agent === undefined &&
+      this.#store.thread(continueFrom)?.provider === provider
         ? this.#savedSession(continueFrom)
         : undefined
     let started
@@ -2779,6 +3039,47 @@ export class Orchestrator {
   async startSideThread(
     parentThreadId: string,
     options: Pick<StartOptions, 'model' | 'serviceTier' | 'effort' | 'approval'> = {},
+    viewId?: string,
+    connection?: object,
+  ): Promise<Thread> {
+    const start = this.#ensureSideThread(parentThreadId, options)
+    if (!viewId) return start
+    clearTimeout(this.#sideViews.get(viewId)?.expiry)
+    const view: SideChatView = { parent: parentThreadId, start, released: false, connection }
+    this.#sideViews.set(viewId, view)
+    try {
+      const thread = await start
+      view.threadId = thread.id
+      return thread
+    } catch (error) {
+      if (this.#sideViews.get(viewId) === view) this.#sideViews.delete(viewId)
+      throw error
+    }
+  }
+
+  /**
+   * Re-attaches a reconnected window to a Side chat view this server still holds.
+   * It never starts one: after a restart, or once the view expired, the chat is gone.
+   */
+  async reclaimSideThread(
+    parentThreadId: string,
+    viewId: string,
+    connection?: object,
+  ): Promise<Thread> {
+    const view = this.#sideViews.get(viewId)
+    if (!view || view.released || view.parent !== parentThreadId)
+      throw new Error('Side chat view not found')
+    clearTimeout(view.expiry)
+    view.connection = connection
+    const thread = await view.start
+    if (this.#sideViews.get(viewId) !== view || view.released)
+      throw new Error('Side chat view not found')
+    return thread
+  }
+
+  async #ensureSideThread(
+    parentThreadId: string,
+    options: Pick<StartOptions, 'model' | 'serviceTier' | 'effort' | 'approval'>,
   ): Promise<Thread> {
     if (this.#panicStopping) throw new Error('Side chat start cancelled by panic stop')
     const existingId = this.#sideThreads.get(parentThreadId)
@@ -2918,7 +3219,8 @@ export class Orchestrator {
     if (turnId === undefined) throw new AgentToolError('Sub-agents start from a running turn.')
     return {
       provider: stored.provider,
-      providerName: PROVIDER_NAMES[stored.provider],
+      ...(stored.agent !== undefined ? { agent: stored.agent } : {}),
+      providerName: this.#sourceName(stored.provider, stored.agent),
       turnId,
       approval:
         this.#threadApprovals.get(threadId) ?? this.#store.threadApproval(threadId) ?? 'ask',
@@ -2926,24 +3228,36 @@ export class Orchestrator {
     }
   }
 
+  /** A provider's or one of its agents' name, as the app shows it. */
+  #sourceName(provider: ProviderId, agent: string | undefined): string {
+    if (agent === undefined) return PROVIDER_NAMES[provider]
+    const harness = this.#customHarnesses.find(agent)
+    if (harness?.provider === provider) return harness.displayName
+    return findAgentSpec(agent)?.name ?? agent
+  }
+
   /**
-   * Providers in the roster with a model list this launch already read, minus
-   * hidden models. Listing never starts a vendor process: a provider the app
+   * Providers in the roster, and their agents (an ACP agent in the roster, a
+   * custom harness the user added), with a model list this launch already read,
+   * minus hidden models. Listing never starts a vendor process: a source the app
    * has not listed is left out rather than probed from inside a turn.
    */
   #agentModelChoices(): AgentModelChoice[] {
     const roster = this.#store.providerRoster()
     const hidden = new Set(this.#store.hiddenModels())
     const choices: AgentModelChoice[] = []
-    for (const provider of ProviderIdSchema.options) {
-      if (roster !== null && !roster.includes(provider)) continue
-      const listed = this.#defaultScope.modelLists.peek(provider)
-      if (!listed) continue
-      const models = listed.filter((model) => !hidden.has(`${provider}:${model.id}`))
-      if (models.length === 0) continue
+    const add = (provider: ProviderId, agent: string | undefined, listed: readonly Model[]) => {
+      const key = agent === undefined ? provider : `${provider}:${agent}`
+      const models = listed.filter(
+        (model) =>
+          !hidden.has(`${key}:${model.id}`) &&
+          !hidden.has(`${key}:${encodeURIComponent(model.id)}`),
+      )
+      if (models.length === 0) return
       choices.push({
         provider,
-        name: PROVIDER_NAMES[provider],
+        ...(agent !== undefined ? { agent } : {}),
+        name: this.#sourceName(provider, agent),
         models: models.map((model) => ({
           id: model.id,
           name: model.displayName,
@@ -2952,14 +3266,256 @@ export class Orchestrator {
         })),
       })
     }
+    for (const provider of ProviderIdSchema.options) {
+      if (roster === null || roster.includes(provider)) {
+        const listed = this.#heldModelList(provider)
+        if (listed) add(provider, undefined, listed)
+      }
+      // An agent signs in by itself, so its list is the default scope's.
+      for (const { agent, models } of this.#defaultScope.modelLists.peekAgents(provider)) {
+        const harness = this.#customHarnesses.find(agent)
+        const offered =
+          harness !== undefined
+            ? harness.provider === provider
+            : roster === null || roster.includes(`${provider}:${agent}`)
+        if (offered) add(provider, agent, models)
+      }
+    }
     return choices
   }
 
   /**
+   * A provider's model list as the app last read it: its active account's, which
+   * the model picker shows, else the default account's. Never reads one, and
+   * never makes an account's scope for it.
+   */
+  #heldModelList(provider: ProviderId): readonly Model[] | undefined {
+    const active = this.#accounts.active(provider)
+    const scope =
+      active === DEFAULT_ACCOUNT_ID
+        ? undefined
+        : this.#accountScopes.get(accountScopeKey(provider, active))
+    return scope?.modelLists.peek(provider) ?? this.#defaultScope.modelLists.peek(provider)
+  }
+
+  /**
+   * The account a sub-agent runs as (see `pickHelperAccount`), from readings
+   * already held. Its home is the chat's own account on the chat's provider,
+   * else the provider's active account. A provider with one account, or a pool
+   * that cannot be read, leaves it at home.
+   */
+  #placeSubagent(request: SubagentPlacementRequest): SubagentPlacement {
+    const { provider } = request
+    // An agent runs with its own sign-in, as its chats do.
+    if (request.agent !== undefined) return { accountId: DEFAULT_ACCOUNT_ID, movable: false }
+    const parent = this.#store.thread(request.parentThreadId)
+    const home =
+      parent?.provider === provider
+        ? (parent.accountId ?? DEFAULT_ACCOUNT_ID)
+        : this.#accounts.active(provider)
+    const listed = this.#accounts.accounts?.(provider) ?? []
+    if (listed.length < 2) return { accountId: home, movable: false }
+    const label = (accountId: AccountId) =>
+      listed.find((account) => account.id === accountId)?.label
+    let pool: ResultOf<'accounts.pool'>
+    try {
+      pool = this.accountPool(provider)
+    } catch (error) {
+      this.#onLog(`[subagents] no ${provider} account pool: ${errorMessage(error)}`)
+      return { accountId: home, label: label(home), movable: false }
+    }
+    const now = Date.now()
+    const choice = pickHelperAccount({
+      accounts: this.#helperAccounts(pool, request.model, request.running),
+      home,
+      mode: this.#store.subagentSettings().accounts ?? 'spread',
+      pinned: parent !== undefined && this.#needsProjectMcpSignIn(provider, parent.projectPath),
+      tried: request.tried,
+      now,
+    })
+    if (choice.kind === 'account') {
+      return { accountId: choice.accountId, label: label(choice.accountId), movable: choice.placed }
+    }
+    return {
+      refused: noAccountText(PROVIDER_NAMES[provider], choice, {
+        now,
+        model: request.model,
+        othersWithRoom: this.#providersWithRoom(provider),
+      }),
+    }
+  }
+
+  #helperAccounts(
+    pool: ResultOf<'accounts.pool'>,
+    model: string | undefined,
+    running: ReadonlyMap<AccountId, number>,
+  ): HelperAccount[] {
+    return pool.accounts.map((entry) => ({
+      pool: entry,
+      signedIn: this.#heldSignIn(pool.provider, entry.accountId),
+      offersModel:
+        model === undefined
+          ? undefined
+          : this.#heldOffersModel(pool.provider, entry.accountId, model),
+      running: running.get(entry.accountId) ?? 0,
+    }))
+  }
+
+  /** From the account's last sign-in check; never starts one. */
+  #heldSignIn(provider: ProviderId, accountId: AccountId): boolean | undefined {
+    try {
+      return this.#scope(provider, accountId).controls.forProvider(provider).heldAccount?.()
+        ?.signedIn
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Whether the account's held model list offers the model; undefined without a list. */
+  #heldOffersModel(provider: ProviderId, accountId: AccountId, model: string): boolean | undefined {
+    try {
+      return this.#scope(provider, accountId)
+        .modelLists.peek(provider)
+        ?.some((entry) => entry.id === model)
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * Whether a chat on this provider in this project uses a project MCP server that
+   * signs in by itself: an HTTP one TasteCode passes no headers for, such as an
+   * OAuth one. That sign-in lives in an account's own folder, so another account
+   * lacks it.
+   */
+  #needsProjectMcpSignIn(provider: ProviderId, projectPath: string): boolean {
+    if (!PROVIDER_CAPABILITIES[provider].managedMcp) return false
+    return this.#mcpConfig
+      .list(provider, projectPath)
+      .some(
+        (server) =>
+          server.enabled &&
+          server.transport.type === 'http' &&
+          Object.keys(server.transport.headers ?? {}).length === 0,
+      )
+  }
+
+  /** Other providers for sub-agents with an account that has room, by name. */
+  #providersWithRoom(except: ProviderId): string[] {
+    const now = Date.now()
+    return this.#agentModelChoices().flatMap((choice) => {
+      // An agent's sign-in is its own; the provider's accounts say nothing of it.
+      if (choice.agent !== undefined || choice.provider === except) return []
+      try {
+        const room = this.accountPool(choice.provider).accounts.some(
+          (entry) =>
+            entry.status !== 'unavailable' &&
+            this.#heldSignIn(choice.provider, entry.accountId) !== false &&
+            !['full', 'nearly_full'].includes(accountRoom(entry, now)),
+        )
+        return room ? [choice.name] : []
+      } catch {
+        return []
+      }
+    })
+  }
+
+  /**
+   * Whether a sub-agent failed because of its account: a limit or a missing folder
+   * from the readings held now, else one sign-in check. A removed account stopped
+   * its chats on purpose, so that is not the account failing.
+   */
+  async #subagentAccountFailure(
+    provider: ProviderId,
+    accountId: AccountId,
+  ): Promise<SubagentAccountFailure | undefined> {
+    let entry: ResultOf<'accounts.pool'>['accounts'][number] | undefined
+    try {
+      entry = this.accountPool(provider).accounts.find((account) => account.accountId === accountId)
+    } catch {
+      return undefined
+    }
+    if (!entry) return undefined
+    if (entry.status === 'unavailable') return 'missing'
+    const room = accountRoom(entry, Date.now())
+    if (room === 'full' || room === 'nearly_full') return 'limit'
+    try {
+      const control = this.#scope(provider, accountId).controls.forProvider(provider)
+      const account = await withTimeout(control.account(), SUBAGENT_ACCOUNT_CHECK_MS)
+      return account.signedIn ? undefined : 'signed_out'
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * What `usage_limits` tells the calling chat: the chat's provider and every
+   * provider sub-agents can use, each account with the limits held for it. Only
+   * held readings: no limit read, sign-in check or model list starts here.
+   */
+  #usageLimits(threadId: string): UsageLimitsAnswer {
+    const stored = this.#store.thread(threadId)
+    if (!stored || stored.closedAt !== undefined) throw new AgentToolError('This chat is closed.')
+    const order = [
+      stored.provider,
+      ...this.#agentModelChoices()
+        .filter((choice) => choice.agent === undefined)
+        .map((choice) => choice.provider)
+        .filter((provider) => provider !== stored.provider),
+    ]
+    const providers = order.flatMap((provider): UsageLimitsProvider[] => {
+      let pool: ResultOf<'accounts.pool'>
+      try {
+        pool = this.accountPool(provider)
+      } catch (error) {
+        this.#onLog(`[agent-tools] no ${provider} account pool: ${errorMessage(error)}`)
+        return []
+      }
+      const held = new Map(
+        pool.accounts.map((entry) => {
+          let source: ProviderLimitSource | undefined
+          try {
+            source = this.heldLimitSource(provider, 'background', entry.accountId)
+          } catch {
+            source = undefined
+          }
+          // A provider that declares no plan limits will never hold a reading.
+          if (!source && !PROVIDER_CAPABILITIES[provider].usageLimits)
+            source = { provider, status: 'unavailable', reason: 'unsupported' }
+          return [
+            entry.accountId,
+            { source, signedIn: this.#heldSignIn(provider, entry.accountId) },
+          ]
+        }),
+      )
+      return [{ provider, name: PROVIDER_NAMES[provider], pool, held }]
+    })
+    return usageLimitsAnswer({
+      chat: { provider: stored.provider, accountId: stored.accountId ?? DEFAULT_ACCOUNT_ID },
+      providers,
+      now: Date.now(),
+    })
+  }
+
+  /** Each account's room, for `list_agent_models`; undefined for a provider with one. */
+  #subagentAccountRooms(provider: ProviderId): AgentAccountRoom[] | undefined {
+    if ((this.#accounts.accounts?.(provider).length ?? 0) < 2) return undefined
+    try {
+      const now = Date.now()
+      return this.accountPool(provider).accounts.map((entry) =>
+        agentAccountRoom(entry, this.#heldSignIn(provider, entry.accountId), now),
+      )
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
    * Starts a sub-agent's hidden chat in its parent's checkout, at the parent's
-   * access level and on the provider's account for new chats. Modelled on
-   * Side chat; the chat gets the project's MCP servers but never the agent
-   * tools, so sub-agents stay one level deep.
+   * access level and on the account the broker placed it on, else the
+   * provider's account for new chats. Modelled on Side chat; the chat gets the
+   * project's MCP servers but never the agent tools, so sub-agents stay one
+   * level deep.
    */
   async #startSubagentThread(spec: SubagentChildSpec): Promise<string> {
     const panicGeneration = this.#panicGeneration
@@ -2982,16 +3538,17 @@ export class Orchestrator {
       this.#threadApprovals.get(spec.parentThreadId) ??
       this.#store.threadApproval(spec.parentThreadId) ??
       'ask'
-    const accountId = accountForNewThread(this.#accounts, spec.provider, undefined, undefined)
+    const accountId = accountForNewThread(this.#accounts, spec.provider, spec.agent, spec.accountId)
     const accountHome = existingAccountHome(this.#accounts, spec.provider, accountId)
     const runtime = this.#runtimeFor(spec.provider, this.#onLog, accountHome)
     const runtimeOptions: StartOptions = {
       approval,
+      ...(spec.agent !== undefined ? { agent: spec.agent } : {}),
       ...(spec.model ? { model: spec.model } : {}),
       ...(spec.effort ? { effort: spec.effort } : {}),
       instructions: composeInstructions(SUBAGENT_INSTRUCTIONS),
       ...this.#mcpRuntimeOptions(spec.provider, storedParent.projectPath),
-      ...this.#contextRuntimeOptions(spec.provider, undefined, accountId),
+      ...this.#contextRuntimeOptions(spec.provider, spec.agent, accountId),
     }
     let started: Awaited<ReturnType<ProviderRuntime['start']>> | undefined
     try {
@@ -3008,6 +3565,7 @@ export class Orchestrator {
         id: thread.id,
         projectPath: storedParent.projectPath,
         provider: spec.provider,
+        ...(spec.agent !== undefined ? { agent: spec.agent } : {}),
         ...(thread.accountId ? { accountId: thread.accountId } : {}),
         title: spec.name ?? 'Sub-agent',
         createdAt: thread.createdAt,
@@ -3102,6 +3660,10 @@ export class Orchestrator {
       await this.#ensureThread(threadId, options)
     }
     const entry = this.#get(threadId)
+    // A plan turn runs only where the engine declared how; an `instructed` one carries the
+    // plan-only instruction in front of the user's words.
+    const planMode = planModeFor(options.plan, entry.session.capabilities.plan)
+    const instructed = planMode === 'instructed'
     // A chat that moved carries everything, a continuation and a restore included.
     const handover = this.#store.threadNeedsHandover(threadId)
     // Only a continued chat asks the store; the cached row says which ones are.
@@ -3117,6 +3679,7 @@ export class Orchestrator {
         continuation ||
         unreadSubagents ||
         creatify ||
+        instructed ||
         this.#store.threadNeedsRestoreContext(threadId)) &&
       !submission
     ) {
@@ -3128,7 +3691,7 @@ export class Orchestrator {
     if (!this.#sideParents.has(threadId) && !this.#subagentParents.has(threadId))
       this.#wakeForActivity(threadId)
     const panicGeneration = this.#panicGeneration
-    const pendingStart = this.#beginTurnStart(threadId, submission)
+    const pendingStart = this.#beginTurnStart(threadId, submission, planMode)
     this.#addSidebarStatus(this.#startingTurns, threadId)
     let releaseTurnStart: () => void = () => undefined
     const turnStartBarrier: TurnStartBarrier = {
@@ -3138,6 +3701,8 @@ export class Orchestrator {
       release: () => releaseTurnStart(),
     }
     this.#turnStartBarriers.set(threadId, turnStartBarrier)
+    const disposeGeneration = this.#disposeGeneration
+    let lostTasks: readonly string[] | undefined
     try {
       this.#checkoutAccess.beginTurn(this.#repoPath(threadId), threadId)
       // Before the agent writes, not after. A checkpoint taken afterwards would
@@ -3149,6 +3714,14 @@ export class Orchestrator {
       if (this.#threads.get(threadId) !== entry) {
         throw new Error('turn cancelled because the provider session changed')
       }
+      // Changing a turn setting can replace the process. Its lost work belongs on this prompt.
+      const preparation = entry.session.prepareTurn?.(threadId, options)
+      if (preparation) {
+        await preparation
+        if (this.#threads.get(threadId) !== entry || panicGeneration !== this.#panicGeneration) {
+          throw new Error('turn cancelled during provider configuration')
+        }
+      }
       const brief = existsSync(path.join(this.#repoPath(threadId), '.taste', 'brief.json'))
       // A provider runs its own slash command only when the prompt starts with
       // it, so a command goes as typed and whatever would go in front of it waits
@@ -3157,13 +3730,27 @@ export class Orchestrator {
         (brief ||
           handover ||
           continuation ||
+          instructed ||
+          this.#lostBackgroundTasks.has(threadId) ||
           unreadSubagents !== undefined ||
           creatify !== '' ||
           this.#store.threadNeedsRestoreContext(threadId)) &&
         (await this.#isProviderCommand(threadId, entry, text))
       const words = `${text}${creatify}`
-      const ownPrompt = brief ? `${DESIGN_FOLLOW_UP_NOTICE}${words}` : words
-      const prompt = unreadSubagents ? `${unreadSubagents.text}${ownPrompt}` : ownPrompt
+      const own = brief ? `${DESIGN_FOLLOW_UP_NOTICE}${words}` : words
+      const ownPrompt = instructed ? `${PLAN_ONLY_INSTRUCTION}${own}` : own
+      let prompt = unreadSubagents ? `${unreadSubagents.text}${ownPrompt}` : ownPrompt
+      if (!command) lostTasks = this.#lostBackgroundTasks.get(threadId)
+      if (lostTasks) {
+        this.#lostBackgroundTasks.delete(threadId)
+        prompt = lostTasksNotice(lostTasks) + prompt
+        pendingStart.submission ??= {
+          id: crypto.randomUUID(),
+          text,
+          attachments,
+          createdAt: Date.now(),
+        }
+      }
       const sent = command
         ? text
         : handover
@@ -3180,6 +3767,8 @@ export class Orchestrator {
             )
       this.#notePromptWrapping(threadId, sent !== text)
       const turnId = await entry.session.sendTurn(threadId, sent, attachments, options)
+      // Once the provider accepts the prompt, a later disconnect must not repeat its note.
+      lostTasks = undefined
       if (panicGeneration !== this.#panicGeneration) {
         await entry.session.interrupt(threadId)
         throw new Error('turn cancelled by panic stop')
@@ -3205,6 +3794,16 @@ export class Orchestrator {
       }
       return turnId
     } catch (error) {
+      if (
+        lostTasks &&
+        this.#disposeGeneration === disposeGeneration &&
+        this.#store.thread(threadId)
+      ) {
+        this.#lostBackgroundTasks.set(threadId, [
+          ...lostTasks,
+          ...(this.#lostBackgroundTasks.get(threadId) ?? []),
+        ])
+      }
       if (this.#threads.get(threadId) === entry) this.#markIdleRuntimeEligible(threadId)
       this.#forgetPendingTurnStart(threadId, pendingStart)
       throw error
@@ -3237,12 +3836,16 @@ export class Orchestrator {
   ): Promise<{ queued: false; turnId: string } | { queued: true; queuedTurn: QueuedTurn }> {
     // The user prompted a sub-agent's chat from the Agents tab: its run may reopen.
     // Read from the store, since a released child is not attached until it resumes.
-    if (this.#store.thread(threadId)?.ownerThreadId !== undefined) {
+    const thread = this.#store.thread(threadId)
+    if (thread?.ownerThreadId !== undefined) {
       this.#subagents.userPrompted(threadId, text)
     }
-    return this.trackSubmission(threadId, () =>
-      this.#submitTurn(threadId, text, attachments, options, clientSubmissionId),
-    )
+    const submit = () => this.#submitTurn(threadId, text, attachments, options, clientSubmissionId)
+    return this.trackSubmission(threadId, () => {
+      const signIn =
+        thread && this.#launchSignInWait(thread.provider, thread.agent, thread.accountId)
+      return signIn ? signIn.then(submit) : submit()
+    })
   }
 
   /**
@@ -3264,6 +3867,7 @@ export class Orchestrator {
                   threadId,
                   stops,
                   stopRequests: stops.revision,
+                  stopCount: this.#stopCounts.get(threadId) ?? 0,
                 },
                 submit,
               ),
@@ -3305,7 +3909,7 @@ export class Orchestrator {
     // A prompt that was already on its way when the Stop came is not that.
     const sentBeforeAStop =
       tracked?.threadId === threadId && tracked.stopRequests !== tracked.stops.revision
-    if (!sentBeforeAStop) this.#heldQueues.delete(threadId)
+    if (!sentBeforeAStop) this.#releaseHeldQueue(threadId)
     if (this.#changingProvider.has(threadId)) {
       throw new Error('This chat is moving to another provider. Send again once it has moved.')
     }
@@ -3373,6 +3977,8 @@ export class Orchestrator {
       throw new Error('This chat is moving to another provider. Send again once it has moved.')
     }
     if (clientSubmissionId) this.#assertFreshSubmissionId(threadId, clientSubmissionId)
+    // Refused now rather than when the queue reaches it.
+    planModeFor(options.plan, this.#threads.get(threadId)?.session.capabilities.plan)
     const submittedAt = Date.now()
     const submission = clientSubmissionId
       ? { id: clientSubmissionId, text, attachments, createdAt: submittedAt }
@@ -3429,8 +4035,27 @@ export class Orchestrator {
   }
 
   #canSteerQueue(threadId: string): boolean {
+    // A prompt a Stop held can be sent on its own, whatever the agent supports: as a turn
+    // of its own, the way steerQueuedTurn sends it.
+    if (this.#sendsHeldQueue(threadId)) return true
     const session = this.#threads.get(threadId)?.session
     return session?.capabilities.steer === true && session.steer !== undefined
+  }
+
+  #sendsHeldQueue(threadId: string): boolean {
+    return (
+      this.#heldQueues.has(threadId) &&
+      !this.#activeTurns.has(threadId) &&
+      !this.isTurnRunning(threadId)
+    )
+  }
+
+  /** Ends a Stop's hold on the queue, and tells clients what that does to its actions. */
+  #releaseHeldQueue(threadId: string): void {
+    if (!this.#heldQueues.has(threadId)) return
+    const couldSteer = this.#canSteerQueue(threadId)
+    this.#heldQueues.delete(threadId)
+    this.#notifySteerChange(threadId, couldSteer)
   }
 
   #notifySteerChange(threadId: string, previous: boolean): void {
@@ -3510,6 +4135,16 @@ export class Orchestrator {
     const activeTurnId = this.#activeTurnIds.get(threadId)
     if (queued.clientSubmissionId && !activeTurnId) {
       throw new Error('running turn identity is not available yet')
+    }
+    // A prompt joins the turn it is handed to: one for plan mode must not join a turn that
+    // builds, nor one to build a turn that only plans. It goes on its own when the turn ends.
+    const planning = activeTurnId !== undefined && this.#planTurnIds.get(threadId) === activeTurnId
+    if (Boolean(queued.options.plan) !== planning) {
+      throw new Error(
+        planning
+          ? 'This turn only plans. Your message goes when it ends.'
+          : 'This message is for plan mode. It goes when this turn ends.',
+      )
     }
     const claimed = this.#store.claimQueuedTurn(threadId, queuedTurnId, 'steer')
     if (!claimed) throw new Error('queued prompt is no longer available')
@@ -3694,8 +4329,18 @@ export class Orchestrator {
         if (matchedStart) this.#pendingTurnStarts.delete(threadId)
       }
       if (matchedStart) {
-        event = { ...event, turn: { ...event.turn, createdAt: matchedStart.acceptedAt } }
+        event = {
+          ...event,
+          turn: {
+            ...event.turn,
+            createdAt: matchedStart.acceptedAt,
+            ...(matchedStart.plan ? { plan: matchedStart.plan } : {}),
+          },
+        }
       }
+      // Which turn plans, for a prompt that would be handed to it mid-turn (steerQueuedTurn).
+      if (matchedStart?.plan) this.#planTurnIds.set(threadId, event.turn.id)
+      else this.#planTurnIds.delete(threadId)
     }
     if (event.type === 'turn.completed') {
       this.#noteTurnDiffFromCheckpoint(threadId, event.turnId)
@@ -3713,6 +4358,9 @@ export class Orchestrator {
     if (event.type === 'turn.started') {
       this.#touchThreadRuntime(threadId)
       this.#addSidebarStatus(this.#activeTurns, threadId)
+      // A turn the agent began without a prompt of ours dates from now.
+      if (this.#activeTurnIds.get(threadId) !== event.turn.id)
+        this.#activeTurnStopsBefore.set(threadId, this.#stopCounts.get(threadId) ?? 0)
       this.#activeTurnIds.set(threadId, event.turn.id)
       this.#turnWrittenPaths.delete(threadId)
     }
@@ -3731,6 +4379,8 @@ export class Orchestrator {
       const activeTurnId =
         event.type === 'turn.completed' ? event.turnId : this.#activeTurnIds.get(threadId)
       this.#activeTurnIds.delete(threadId)
+      this.#planTurnIds.delete(threadId)
+      this.#activeTurnStopsBefore.delete(threadId)
       if (activeTurnId) this.#serverOwnedUserTurns.delete(userTurnKey(threadId, activeTurnId))
       this.#suppressedUserItems.delete(threadId)
       this.#recordedTurnDiffs.delete(threadId)
@@ -3788,6 +4438,8 @@ export class Orchestrator {
       this.#recordUserSubmission(threadId, event.turn.id, matchedStart.submission)
     }
     if (event.type === 'turn.completed' && this.#hasQueuedTurns(threadId)) {
+      // A held queue does not drain; its prompts can now be sent on their own instead.
+      if (this.#sendsHeldQueue(threadId)) this.#notifySteerChange(threadId, false)
       void this.#drainQueue(threadId)
     }
     if (event.type === 'turn.completed' || event.type === 'thread.error') {
@@ -4019,6 +4671,11 @@ export class Orchestrator {
     return this.#threads.has(threadId)
   }
 
+  /** Whether the agent works on after its turn ended, such as a background sub-agent. */
+  hasBackgroundWork(threadId: string): boolean {
+    return this.#backgroundWorkThreads.has(threadId)
+  }
+
   /** Whether the agent is inside a turn, rather than merely attached to the session. */
   isTurnRunning(threadId: string): boolean {
     return (
@@ -4095,9 +4752,11 @@ export class Orchestrator {
 
   forgetDeletedThread(threadId: string): void {
     this.#forgetDeletedTurnPaths(threadId)
+    this.#lostBackgroundTasks.delete(threadId)
     this.#latestUserPrompts.delete(threadId)
     this.#wrappedPrompts.delete(threadId)
     this.#resumeStops.invalidate(threadId)
+    this.#stopCounts.delete(threadId)
     this.#runtimeGenerations.invalidate(threadId)
     this.#revokeAgentTools(threadId)
     this.#subagents.forget(threadId)
@@ -4106,12 +4765,13 @@ export class Orchestrator {
       if (parentId === threadId || childId === threadId) {
         this.#forgetDeletedTurnPaths(childId)
         this.#subagentParents.delete(childId)
+        this.#lostBackgroundTasks.delete(childId)
       }
     }
     this.#inboxProjections.delete(threadId)
     this.#staleInboxProjectionThreads.delete(threadId)
     this.#simulatorAgent?.onThreadClosed(threadId)
-    this.#heldQueues.delete(threadId)
+    this.#releaseHeldQueue(threadId)
   }
 
   #forgetDeletedTurnPaths(threadId: string): void {
@@ -4435,7 +5095,7 @@ export class Orchestrator {
     if (!this.#queueEntries(threadId).some((item) => item.id === queuedTurnId))
       throw new Error('queued prompt not found')
     if (this.#drainingQueues.has(threadId)) throw new Error('a queued prompt is already being sent')
-    this.#heldQueues.delete(threadId)
+    this.#releaseHeldQueue(threadId)
     // The agent is still ending the stopped turn: the picked prompt goes first once it has.
     const settling = this.#settlingStops.get(threadId)
     if (settling) {
@@ -4563,6 +5223,7 @@ export class Orchestrator {
       text: item.text,
       attachments: item.attachments.filter((path) => !isModeMarker(path)),
       createdAt: item.createdAt,
+      ...(item.options.plan ? { plan: true } : {}),
     }
   }
 
@@ -4756,19 +5417,43 @@ export class Orchestrator {
         threadId,
         repoPath,
         checkpoint.commit,
+        this.#restoredFiles(threadId, checkpoint),
       )
 
       // Rolling the files back without this would leave the transcript
       // describing work that no longer exists on disk.
       try {
         this.#dropInboxProjection(threadId)
-        const undo = this.#store.saveRestoreUndo(threadId, checkpoint.seq, replaced.commit)
+        const undo = this.#store.saveRestoreUndo(
+          threadId,
+          checkpoint.seq,
+          replaced.commit,
+          replaced.files,
+        )
         return { undo }
       } catch (error) {
-        await restoreSnapshot(repoPath, replaced.commit)
+        await restoreSnapshot(repoPath, replaced.commit, undefined, replaced.files)
         throw error
       }
     })
+  }
+
+  /**
+   * The files going back to a checkpoint touches: the ones this chat changed
+   * since, as git names them in its checkout. Other chats, the user, an editor
+   * or a generator may have changed files in the same folder meanwhile; theirs
+   * stay. What the chat changed is what its agent, and the sub-agents it
+   * started, said they wrote after the checkpoint (see restore-scope.ts).
+   *
+   * Undefined (the whole folder) for the checkpoint a failed restore leaves:
+   * it holds the folder as it was before, and is there to bring all of it back.
+   */
+  #restoredFiles(threadId: string, checkpoint: StoredCheckpoint): string[] | undefined {
+    if (checkpoint.label === RECOVERY_CHECKPOINT_LABEL) return undefined
+    const written = [threadId, ...this.#store.ownedThreadIds(threadId)].flatMap((id) =>
+      writtenPaths(this.#store.writesAfter(id, checkpoint.seq)),
+    )
+    return checkoutFiles(this.#repoPath(threadId), written)
   }
 
   /** Reverse the latest restore, including both files and conversation. */
@@ -4779,12 +5464,18 @@ export class Orchestrator {
       if (!stored || !undo) throw new Error('restore can no longer be undone')
 
       const repoPath = this.#repoPath(threadId)
-      const replaced = await this.#restoreSnapshotWithRecovery(threadId, repoPath, undo.commit)
+      // The files the restore put back, and no others.
+      const replaced = await this.#restoreSnapshotWithRecovery(
+        threadId,
+        repoPath,
+        undo.commit,
+        undo.files,
+      )
       try {
         this.#store.applyRestoreUndo(threadId, token)
         this.#dropInboxProjection(threadId)
       } catch (error) {
-        await restoreSnapshot(repoPath, replaced.commit)
+        await restoreSnapshot(repoPath, replaced.commit, undefined, replaced.files)
         throw error
       }
     })
@@ -4917,9 +5608,14 @@ export class Orchestrator {
     )
   }
 
-  async #restoreSnapshotWithRecovery(threadId: string, repoPath: string, commit: string) {
+  async #restoreSnapshotWithRecovery(
+    threadId: string,
+    repoPath: string,
+    commit: string,
+    files: readonly string[] | undefined,
+  ) {
     try {
-      return await restoreSnapshot(repoPath, commit, this.#store.checkpointNamespace)
+      return await restoreSnapshot(repoPath, commit, this.#store.checkpointNamespace, files)
     } catch (error) {
       if (error instanceof RestoreSnapshotError) {
         try {
@@ -4927,7 +5623,7 @@ export class Orchestrator {
             threadId,
             seq: this.#store.lastSeq(threadId),
             commit: error.snapshot.commit,
-            label: 'Recovery: original files before failed restore',
+            label: RECOVERY_CHECKPOINT_LABEL,
           })
         } catch {
           // The original message still names the commit holding the files.
@@ -4942,14 +5638,19 @@ export class Orchestrator {
     }
   }
 
-  /** What the agent has changed since a checkpoint, so a restore is informed. */
+  /**
+   * What going back to a checkpoint would put back, so a restore is informed:
+   * the files that changed since, of those this chat changed itself.
+   */
   async changedSinceCheckpoint(threadId: string, checkpointId: number): Promise<string[]> {
     const stored = this.#store.thread(threadId)
     const checkpoint = this.#store.checkpoint(checkpointId)
     if (!stored || !checkpoint || checkpoint.threadId !== threadId) {
       throw new Error('no such checkpoint')
     }
-    return changedSince(this.#repoPath(threadId), checkpoint.commit)
+    const changed = await changedSince(this.#repoPath(threadId), checkpoint.commit)
+    const own = this.#restoredFiles(threadId, checkpoint)
+    return own === undefined ? changed : ownOnly(changed, own)
   }
 
   /** Upgrade saved checkpoints from versions that did not create Git refs. */
@@ -5112,6 +5813,7 @@ export class Orchestrator {
           this.#resumeStops.invalidate(threadId)
           // Nothing goes out on its own after a Stop, queued prompts a resume was for included.
           if (this.#hasQueuedTurns(threadId)) this.#heldQueues.add(threadId)
+          if (this.#sendsHeldQueue(threadId)) this.#notifySteerChange(threadId, false)
           // The prompt is cancelled now; the resume it waits on may take seconds to end.
           this.#deleteSidebarStatus(this.#resumingForPrompt, threadId)
           const cancels = this.#resumeCancels.get(threadId) ?? []
@@ -5121,6 +5823,10 @@ export class Orchestrator {
         }
         if (incoming.length === 0) return
       }
+      // Counted only where the Stop can still reach a turn: a chat that is gone, or has
+      // nothing to stop, keeps no entry.
+      const stopsBefore = this.#stopCounts.get(threadId) ?? 0
+      this.#stopCounts.set(threadId, stopsBefore + 1)
       // An agent asked to stop before its turn exists has nothing to stop and
       // drops the request; the turn then ran to its end behind "Stopping…". A new
       // chat stopped while it starts sends its prompt and the Stop back to back,
@@ -5140,6 +5846,13 @@ export class Orchestrator {
       await barrier
       const entry = this.#threads.get(threadId)
       if (!entry) return
+      // While the Stop waited, the turn it was for may have ended and a prompt sent after the
+      // click started another. That one is not this Stop's to end.
+      if (
+        this.#activeTurnIds.has(threadId) &&
+        (this.#activeTurnStopsBefore.get(threadId) ?? 0) > stopsBefore
+      )
+        return
       // The chat shows the turn stopped now. An agent can take seconds to confirm a Stop,
       // or never do so, and the chat must not keep running behind "Stopping…" meanwhile.
       const stop = this.#settleStoppedTurn(threadId, entry)
@@ -5266,6 +5979,7 @@ export class Orchestrator {
     ) {
       void this.#drainQueue(threadId, stop.sendFirst)
     } else {
+      if (this.#sendsHeldQueue(threadId)) this.#notifySteerChange(threadId, false)
       this.#pruneIdleThreadRuntimes()
     }
   }
@@ -5478,11 +6192,38 @@ export class Orchestrator {
     ])
   }
 
-  async closeSideThread(threadId: string): Promise<void> {
+  disconnectSideChatViews(connection: object): void {
+    for (const [viewId, view] of this.#sideViews) {
+      if (view.connection !== connection) continue
+      view.connection = undefined
+      view.expiry = setTimeout(() => {
+        if (this.#sideViews.get(viewId) !== view) return
+        void this.closeSideThread(viewId).catch((error: unknown) =>
+          this.#onLog(`[side chat] could not close disconnected view: ${errorMessage(error)}`),
+        )
+      }, SIDE_CHAT_RECONNECT_GRACE_MS)
+      view.expiry.unref?.()
+    }
+  }
+
+  async closeSideThread(threadId: string, scope?: string): Promise<void> {
+    const viewId = scope ?? threadId
+    const view = this.#sideViews.get(viewId)
+    if (view) {
+      clearTimeout(view.expiry)
+      view.released = true
+      const child = await view.start.catch(() => undefined)
+      if (!child || this.#sideViews.get(viewId) !== view) return
+      if (!this.#hasSideChatView(child.id, view.parent)) await this.closeSideThread(child.id)
+      if (this.#sideViews.get(viewId) === view) this.#sideViews.delete(viewId)
+      return
+    }
     const stored = this.#store.thread(threadId)
     // A retry after a failed stop finds the row gone but the agent still owned.
     if (!stored) return this.#stopThreadProvider(threadId)
     if (!stored.ephemeral) throw new Error('thread is not a Side chat')
+    // After a restart only the child ID may survive. Another window can already own it.
+    if (scope && this.#hasSideChatView(threadId, stored.parentThreadId)) return
     this.#saveSideHistoryTombstone(
       {
         id: stored.id,
@@ -5521,6 +6262,21 @@ export class Orchestrator {
       if (writes.length) void Promise.allSettled(writes).then(retire)
       else retire()
     }
+    for (const [id, view] of this.#sideViews) {
+      if (view.threadId === threadId) {
+        clearTimeout(view.expiry)
+        this.#sideViews.delete(id)
+      }
+    }
+  }
+
+  #hasSideChatView(threadId: string, parent: string | undefined): boolean {
+    for (const view of this.#sideViews.values()) {
+      if (view.released || view.parent !== parent) continue
+      if (view.threadId === threadId) return true
+      if (!view.threadId && this.#sideThreads.get(view.parent) === threadId) return true
+    }
+    return false
   }
 
   #saveSideHistoryTombstone(thread: Thread, providerSessionId = thread.id): void {
@@ -5600,6 +6356,8 @@ export class Orchestrator {
     this.#deleteSidebarStatus(this.#activeTurns, threadId)
     const activeTurnId = this.#activeTurnIds.get(threadId)
     this.#activeTurnIds.delete(threadId)
+    this.#planTurnIds.delete(threadId)
+    this.#activeTurnStopsBefore.delete(threadId)
     if (activeTurnId) this.#serverOwnedUserTurns.delete(userTurnKey(threadId, activeTurnId))
     this.#suppressedUserItems.delete(threadId)
     this.#recordedTurnDiffs.delete(threadId)
@@ -5742,11 +6500,14 @@ export class Orchestrator {
     this.#idleRuntimeEligible.clear()
     this.#mcpStaleRuntimes.clear()
     this.#backgroundWorkThreads.clear()
+    this.#lostBackgroundTasks.clear()
     this.#openRequests.clear()
     this.#runtimeOperationCounts.clear()
     this.#mcpOAuthThreads.clear()
     this.#sideThreads.clear()
     this.#sideParents.clear()
+    for (const view of this.#sideViews.values()) clearTimeout(view.expiry)
+    this.#sideViews.clear()
     this.#subagentParents.clear()
     this.#startingSideThreads.clear()
     this.#discardedSideThreads.clear()
@@ -5920,7 +6681,9 @@ export class Orchestrator {
     const fresh = this.#store.threadNeedsHandover(threadId)
     const resume = runtime.resume
     if (!fresh && !resume) {
-      throw new Error(`${stored.provider} sessions cannot resume after TasteCode restarts yet`)
+      throw new Error(
+        `${stored.provider} sessions cannot resume after ${PRODUCT_NAME} restarts yet`,
+      )
     }
     const workspacePath = stored.worktreePath ?? resolveWorkspacePath(stored.projectPath)
     const approval = this.#threadApprovals.get(threadId) ?? this.#store.threadApproval(threadId)
@@ -6069,6 +6832,7 @@ export class Orchestrator {
     if (this.#pendingTurnStarts.get(threadId) !== pendingStart) return
     this.#pendingTurnStarts.delete(threadId)
     this.#activeTurnIds.set(threadId, turnId)
+    this.#activeTurnStopsBefore.set(threadId, pendingStart.stopsBefore)
     const starts = this.#acceptedTurnStarts.get(threadId) ?? new Map<string, PendingTurnStart>()
     starts.set(turnId, pendingStart)
     this.#acceptedTurnStarts.set(threadId, starts)
@@ -6077,12 +6841,21 @@ export class Orchestrator {
     }
   }
 
-  #beginTurnStart(threadId: string, submission?: UserSubmission): PendingTurnStart {
+  #beginTurnStart(
+    threadId: string,
+    submission?: UserSubmission,
+    plan?: PlanMode,
+  ): PendingTurnStart {
     const sentAt = this.#resumedPromptSentAt.get(threadId)
     this.#resumedPromptSentAt.delete(threadId)
+    // A prompt on its way since before a Stop counts from when it was sent.
+    const tracked = this.#submissionStops.getStore()
     const pending = {
       acceptedAt: sentAt ?? Date.now(),
       ...(submission ? { submission } : {}),
+      ...(plan ? { plan } : {}),
+      stopsBefore:
+        tracked?.threadId === threadId ? tracked.stopCount : (this.#stopCounts.get(threadId) ?? 0),
     }
     this.#pendingTurnStarts.set(threadId, pending)
     return pending
@@ -6183,6 +6956,7 @@ export class Orchestrator {
       .closeThread(projectTerminalKey(projectPath))
       .catch((error) => this.#onLog(`[terminal] project close failed: ${errorMessage(error)}`))
     this.#controls.forgetProject(projectPath)
+    for (const scope of this.#accountScopes.values()) scope.controls.forgetProject(projectPath)
   }
 
   // This map is the release-candidate LRU, not an index of every attached
@@ -6471,11 +7245,14 @@ export class Orchestrator {
     this.#touchThreadRuntime(thread.id)
     session.onMcpOAuth?.((result) => {
       if (this.#threads.get(thread.id)?.session !== session) return
-      this.#onMcpOAuth(thread.provider, projectPath, result)
+      this.#onMcpOAuth(thread.provider, projectPath, result, this.#pushAccount(thread.accountId))
       this.#finishMcpOAuth(thread.id, result.loginId)
-      // The project's other chats still hold the connection from before the sign-in.
-      if (result.success && thread.accountId === undefined) {
-        void this.#afterProviderMcpChange(thread.provider, projectPath, result.serverId, thread.id)
+      // The project's other chats on its account still hold the connection from before the sign-in.
+      if (result.success) {
+        void this.#afterProviderMcpChange(thread.provider, projectPath, result.serverId, {
+          exceptThreadId: thread.id,
+          accountId: thread.accountId,
+        })
       }
     })
     // A chat's usage and live limit windows are its account's.
@@ -6492,7 +7269,7 @@ export class Orchestrator {
     })
     session.onMcpChanged?.(() => {
       if (this.#threads.get(thread.id)?.session === session && this.#store.thread(thread.id)) {
-        this.#onMcpChanged(thread.provider, projectPath)
+        this.#onMcpChanged(thread.provider, projectPath, this.#pushAccount(thread.accountId))
       }
     })
     session.onCommandsChanged?.(() => {
@@ -6503,6 +7280,20 @@ export class Orchestrator {
     // A replaced session's background work and requests ended with its process.
     this.#backgroundWorkThreads.delete(thread.id)
     this.#openRequests.delete(thread.id)
+    // A final loss report also counts during dispose, after the runtime has been detached.
+    const disposeGeneration = this.#disposeGeneration
+    session.onBackgroundTasksLost?.((tasks) => {
+      if (
+        !tasks.length ||
+        this.#disposeGeneration !== disposeGeneration ||
+        !this.#store.thread(thread.id)
+      )
+        return
+      this.#lostBackgroundTasks.set(thread.id, [
+        ...(this.#lostBackgroundTasks.get(thread.id) ?? []),
+        ...tasks,
+      ])
+    })
     session.onBackgroundWorkChanged?.(() => {
       if (this.#threads.get(thread.id)?.session !== session) return
       if (session.hasBackgroundWork?.() === true) {

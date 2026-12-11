@@ -1,0 +1,116 @@
+/* ---------- Send feedback (Feedback.tsx) ----------
+   New project's sheet (.yl-np), holding a message instead of a project: the glyph on its grey
+   tile beside a field that grows with what's written, where it goes under it, then the email
+   as the model picker's search field, the attachments as switch rows, and the row that opens
+   to the exact text that would be sent, in the code face on the code grey. Only his tokens
+   and listed raw values. */
+.yl-dd.yl-np.f-feedback {
+  width: min(520px, calc(100vw - 48px));
+}
+
+/* The message: the glyph, then the field over where it goes. */
+.f-feedback__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 8px 8px 10px 6px;
+}
+
+.f-feedback__glyph {
+  color: var(--nd-text);
+}
+
+.f-feedback__message {
+  width: 100%;
+  min-height: 60px;
+  max-height: 220px;
+  padding: 2px 0 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--nd-text);
+  font: 400 14px / 20px var(--font-ui);
+  resize: none;
+  field-sizing: content;
+  user-select: text;
+  scrollbar-gutter: stable;
+}
+
+.f-feedback__message::placeholder {
+  color: var(--nd-text-3);
+}
+
+.f-feedback__count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The email: a soft grey field, as the model picker's search, here between rows. */
+.f-feedback__email {
+  margin: 0 0 4px;
+  border-radius: var(--yl-r-control);
+}
+
+.f-feedback__email .yl-mp__input[aria-invalid] {
+  color: #c4372b;
+}
+
+/* Rows between rows: square-ish corners all round. */
+.f-feedback__row {
+  border-radius: var(--yl-r-control);
+}
+
+.f-feedback__row .yl-dd__end {
+  margin-left: auto;
+  font-size: 12px;
+}
+
+.f-feedback__row[aria-expanded] .yl-dd__chevron {
+  margin-left: auto;
+}
+
+.f-feedback__row[aria-expanded] .yl-dd__end + .yl-dd__chevron {
+  margin-left: 0;
+}
+
+.f-feedback__row[aria-expanded='true'] .yl-dd__chevron {
+  rotate: 180deg;
+}
+
+/* What will be sent: the server's text as it is, in the code face. */
+.f-feedback__payload {
+  padding: 2px 4px 6px;
+}
+
+.f-feedback__payload pre {
+  max-height: 220px;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: calc(var(--yl-r-panel) - 8px);
+  corner-shape: squircle;
+  background: var(--yl-code-bg);
+  box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 6%);
+  color: var(--nd-text-2);
+  font: 400 11.5px / 16px var(--font-mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+  scrollbar-gutter: stable;
+}
+
+.f-feedback__payload pre:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 1px;
+}
+
+.f-feedback__payload p {
+  margin: 0;
+  padding: 6px 10px;
+  color: var(--nd-text-3);
+  font: 400 12.5px / 16px var(--font-ui);
+}
+
+.f-feedback__spacer {
+  margin-right: auto;
+}

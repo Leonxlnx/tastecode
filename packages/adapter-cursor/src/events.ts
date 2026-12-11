@@ -19,13 +19,33 @@ export const CursorEventSchema = z.object({
         .optional(),
     })
     .optional(),
-  tool_call: z
-    .record(
-      z.string(),
-      z.object({ args: JsonObjectSchema.optional(), result: JsonRpcValueSchema.optional() }),
-    )
-    .optional(),
+  /**
+   * cursor-agent's `ToolCall` message as protobuf JSON: the tool as its one
+   * `<kind>ToolCall` entry. From 2026.10.22 it is serialized with default
+   * values, so the entry comes with `hookAdditionalContexts` (an array),
+   * `toolCallId` and the int64 `startedAtMs`/`completedAtMs` as strings
+   * (read from its bundle; QA's turn logged exactly those keys). Validating
+   * every key as a tool rejected the whole frame and dropped the tool call.
+   */
+  tool_call: JsonObjectSchema.optional(),
 })
+
+const ToolEntrySchema = z.object({
+  args: JsonObjectSchema.optional(),
+  result: JsonRpcValueSchema.optional(),
+})
+
+/** The tool entry of a `tool_call`, whatever else the CLI puts beside it. */
+function toolEntry(
+  call: Record<string, JsonRpcValue>,
+): [string, z.infer<typeof ToolEntrySchema>] | undefined {
+  for (const [name, value] of Object.entries(call)) {
+    if (!name.endsWith('ToolCall')) continue
+    const entry = ToolEntrySchema.safeParse(value)
+    if (entry.success) return [name, entry.data]
+  }
+  return undefined
+}
 
 export type CursorEvent = z.infer<typeof CursorEventSchema>
 
@@ -96,7 +116,7 @@ export class CursorEventMapper {
 
   #tool(event: CursorEvent): DomainEvent[] {
     if (!event.call_id || !event.tool_call) return []
-    const [name, call] = Object.entries(event.tool_call)[0] ?? []
+    const [name, call] = toolEntry(event.tool_call) ?? []
     if (!name || !call) return []
     const id = `${this.#turnId}-${event.call_id}`
     // The text before a tool call is complete; later text is a new message.

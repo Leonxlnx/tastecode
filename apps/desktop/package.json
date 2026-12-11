@@ -9,19 +9,18 @@
   "type": "module",
   "main": "./dist/main.js",
   "scripts": {
-    "build": "tsc -b && node scripts/build-main.js",
+    "build": "tsc -b && node scripts/build-main.js && node scripts/build-host.js && node scripts/build-native.js",
     "build:main": "node scripts/build-main.js",
     "benchmark:startup": "node scripts/benchmark-startup.js",
     "benchmark:startup:compare": "node scripts/compare-startup.js",
-    "verify:performance": "node scripts/verify-performance.js",
     "verify:preview": "node scripts/verify-preview.js",
     "test:release-tools": "node --test ../../tools/scripts/release-tools.test.js",
-    "typecheck": "tsc -b",
-    "start": "tsc -b && node scripts/build-main.js && node scripts/build-preload.js && node scripts/start.js",
+    "typecheck": "tsc -b && tsc -p tsconfig.host.json",
+    "start": "tsc -b && node scripts/build-main.js && node scripts/build-preload.js && node scripts/build-host.js && node scripts/build-native.js && node scripts/start.js",
     "test": "vitest run src --passWithNoTests",
-    "dist": "pnpm -w licenses:verify && pnpm --filter @harness/default-skills sync && pnpm -w build && node scripts/build-preload.js && electron-builder -c.extraMetadata.tastecodeEdition=dev",
-    "dist:dir": "pnpm -w licenses:verify && pnpm --filter @harness/default-skills sync && pnpm -w build && node scripts/build-preload.js && electron-builder --dir -c.extraMetadata.tastecodeEdition=dev",
-    "dist:release": "pnpm -w licenses:verify && pnpm --filter @harness/default-skills sync && pnpm -w build && node scripts/build-preload.js && electron-builder",
+    "dist": "pnpm -w licenses:verify && pnpm --filter @harness/default-skills sync && pnpm -w build && node scripts/build-preload.js && node scripts/build-host.js && node scripts/build-native.js && electron-builder -c.extraMetadata.tastecodeEdition=dev",
+    "dist:dir": "pnpm -w licenses:verify && pnpm --filter @harness/default-skills sync && pnpm -w build && node scripts/build-preload.js && node scripts/build-host.js && node scripts/build-native.js && electron-builder --dir -c.extraMetadata.tastecodeEdition=dev",
+    "dist:release": "pnpm -w licenses:verify && pnpm --filter @harness/default-skills sync && pnpm -w build && node scripts/build-preload.js && node scripts/build-host.js && node scripts/build-native.js && electron-builder",
     "verify:native-bindings": "node scripts/run-native-binding-proof.js"
   },
   "dependencies": {
@@ -29,12 +28,14 @@
     "@harness/proc": "workspace:*",
     "@harness/server": "workspace:*",
     "electron-updater": "6.8.9",
+    "node-pty": "1.2.0-beta.15",
     "semver": "7.7.4",
     "zod": "4.4.3"
   },
   "devDependencies": {
     "@types/node": "^26.1.1",
     "@types/semver": "7.7.1",
+    "@yolren/contracts": "workspace:*",
     "electron": "^43.4.0",
     "electron-builder": "26.15.3",
     "esbuild": "^0.28.1",
@@ -54,10 +55,14 @@
     "npmRebuild": false,
     "asarUnpack": [
       "node_modules/**/*.node",
+      "node_modules/node-pty/prebuilds/*/spawn-helper",
+      "node_modules/node-pty/build/Release/spawn-helper",
+      "dist/sim-input",
       "node_modules/@harness/design-agent/references/library/**/*"
     ],
     "files": [
-      "dist/{main.js,preload.cjs,native-binding-proof.js}",
+      "dist/{main.js,preload.cjs,host.cjs,native-binding-proof.js}",
+      "dist/sim-input",
       "dist/chunks/*.js",
       "assets/tastecode-app-icon.png",
       "package.json",
@@ -89,8 +94,8 @@
     ],
     "extraResources": [
       {
-        "from": "../web/dist",
-        "to": "web"
+        "from": "../ui/dist",
+        "to": "ui"
       },
       {
         "from": "../../LICENSE",
@@ -147,6 +152,7 @@
       ]
     },
     "nsis": {
+      "guid": "0da4cbbd-ff4f-5a10-9bf1-241640cc5fb1",
       "oneClick": false,
       "perMachine": false,
       "allowElevation": true,

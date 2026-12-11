@@ -28,6 +28,19 @@ Why not just do it in Electron's main process:
 
 T3 Code and OpenCode independently landed on the same shape.
 
+**The desktop interface has two backends (since 2026-12-08 on `dev`).** The renderer is the
+designer's interface (`apps/ui`, imported from his app; see
+[luneri-ui-import.md](./luneri-ui-import.md)); TasteCode's classic client (`apps/web`) is
+deleted. The page sends every request through one seam, his `apps/ui/src/host.ts`.
+`chat.*`, `agents.*` and `shell.*` messages go to a renderer-side engine (`apps/ui/src/engine`,
+ours) that answers them from the local server above over the typed WebSocket protocol, so chats,
+accounts, models and limits work for every provider the server has. Every other message family
+(terminals, project files, git, GitHub and pull requests, projects, MCP servers and skills of
+his Connections page, the iOS Simulator) goes to his host process (`apps/desktop/src/host`, see
+Desktop shell). Where the two overlapped, his host keeps the feature; chats and agents stay on
+the server. Message types live in `packages/host-contracts` (`@yolren/contracts`); the
+engine's additions sit in `*-extra.ts` files there.
+
 **Protocol rules:** every payload schema-validated at the boundary, both directions. Push
 envelopes carry a monotonic `sequence` per connection so clients detect gaps and resync.
 Client transport is an explicit state machine (`connecting → open → reconnecting → closed`)
@@ -207,12 +220,30 @@ Electron's weaker security defaults are fixed in the shell: `contextIsolation: t
 deny-by-default external navigation. The renderer never spawns a process, touches the
 filesystem, or reads a credential.
 
+**The designer's host process does that work for his panels.** Main starts
+`apps/desktop/src/host` as an Electron utility process and hands each window of the interface a
+`MessagePort` of its own to it; main only introduces the two ends. The host runs terminals
+(`node-pty`), reads and writes project files, runs `git` and `gh`, and drives the iOS Simulator
+on macOS. Because that port is full machine access, main hands it out only to the interface's
+own page, in its main frame, in one of the interface's own windows (`luneri-ipc.ts`); webview
+guests, subframes and pages that navigated elsewhere get nothing. A host that exits while the app
+runs is started again with a short back-off and every page gets a fresh port; quitting asks it to
+end its terminals as process trees and exit. It starts `.cmd` shims through `@harness/proc`'s
+`spawnCli` and other tools through `spawnOwned`, never through a hand-built `cmd.exe` line.
+
 _Rejected:_ Tauri/Wails/Neutralino use divergent operating-system webviews · separate AppKit
 and WinUI clients create two permanent UI implementations · a web-only primary cannot own the
 native terminal, filesystem and credential-store surface. The Rust + GPUI rewrite is preserved
 on `archive/rust-rewrite-2026-08-15`; it is not part of `main`.
 
 ### Embedded browser previews
+
+_Status 2026-12-08 on `dev`:_ the designer's Browser tool is a `<webview>` in the desktop app
+(an iframe in a plain browser), and main hardens it with the same `configureEmbeddedBrowser`
+policy. The browser annotations, the agent-driven tab and the recently used pages described
+below were the classic client's renderer code and are not in his interface yet; the agent's
+browser returns as a draft package, and until it lands the engine does not announce browser
+tools to agents.
 
 **Page previews use a renderer-owned Electron `<webview>` guest, never an iframe or an
 operating-system webview.** Before attachment, the main process strips preload access, assigns a
@@ -355,19 +386,20 @@ updates. Channels need a real stable line first, at v1 at the earliest.
 
 ## Stack
 
-|                    |                                            |                                                                         |
-| ------------------ | ------------------------------------------ | ----------------------------------------------------------------------- |
-| Language / runtime | TypeScript 5.9.3, Node 24 LTS              | One language across the server, adapters, web client, and desktop shell |
-| Monorepo           | pnpm workspaces + Vite                     | pnpm's store keeps worktree-heavy development cheap                     |
-| Desktop            | Electron 43                                | One Chromium renderer across macOS and Windows                          |
-| UI                 | React 19                                   | Shared renderer behavior and app-owned controls                         |
-| Chat list          | TanStack Virtual, end-anchored             | Variable-height streamed rows keep stable keys and cached measurement   |
-| Markdown           | Streamdown + Shiki's JavaScript engine     | Incomplete streamed blocks stay cheap without weakening the CSP         |
-| Styling            | CSS token layer                            | Themes, geometry, density, and motion remain app-owned                  |
-| State              | React external store + event-derived views | Deltas update the live tail without rebuilding completed history        |
-| DB                 | Node SQLite, WAL, FTS5                     | Append-only events and rebuildable read models remain unchanged         |
-| PTY                | `node-pty`                                 | The shared process layer handles Unix PTYs and Windows ConPTY           |
-| Tests              | Vitest + live Electron checks              | Captured provider frames and platform runs remain the final contract    |
+|                    |                                                                      |                                                                                                                                  |
+| ------------------ | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Language / runtime | TypeScript 5.9.3, Node 24 LTS                                        | One language across the server, adapters, interface, and desktop shell                                                           |
+| Monorepo           | pnpm workspaces + Vite                                               | pnpm's store keeps worktree-heavy development cheap                                                                              |
+| Desktop            | Electron 43                                                          | One Chromium renderer across macOS and Windows                                                                                   |
+| UI                 | React 19 with the React Compiler, Vite 8 (`apps/ui`, the designer's) | Shared renderer behavior and app-owned controls                                                                                  |
+| Chat list          | The whole chat drawn; earlier turns asked for near the top           | No virtualization in the designer's interface yet (the classic client used TanStack Virtual, end-anchored)                       |
+| Markdown           | His own reader into React elements, never HTML                       | Streamed text, unclosed code blocks; no syntax highlighting yet (the classic client used Streamdown + Shiki's JavaScript engine) |
+| Code editor        | CodeMirror 6 (Files)                                                 | Edit, save, create and rename project files in the right panel                                                                   |
+| Styling            | CSS token layer (light only for now)                                 | Themes, geometry, density, and motion remain app-owned                                                                           |
+| State              | React external stores (`useSyncExternalStore`) fed by the engine     | The engine turns server events into his chat items                                                                               |
+| DB                 | Node SQLite, WAL, FTS5                                               | Append-only events and rebuildable read models remain unchanged                                                                  |
+| PTY                | `node-pty`                                                           | The shared process layer handles Unix PTYs and Windows ConPTY                                                                    |
+| Tests              | Vitest + live Electron checks                                        | Captured provider frames and platform runs remain the final contract                                                             |
 
 **On Effect-TS:** T3 Code uses it throughout and it genuinely fits this problem. We don't
 adopt it for v1 — the learning curve colors every signature and with two developers the
@@ -570,8 +602,14 @@ global state. Read-only inventory may still be exposed when the provider support
 
 Grok's one-shot print mode has no session-scoped MCP input, so a Grok session with enabled
 project servers starts through the same installed binary's ACP stdio mode and passes those
-servers in `session/new`. Sessions without a project server keep the captured streaming-JSON
-path. This preserves Grok's inherited user configuration without writing `~/.grok/config.toml`
+servers in `session/new`. Print mode is also headless: it cannot ask the user, so under Ask
+first or Auto-approve Grok refuses what it would ask about. A session at one of those access
+levels therefore runs over ACP too, where Grok's permission requests reach the user. This
+includes a sub-agent, which gets no agent tools. Only full-access sessions without a project
+server, and the product's one-shot background runs, keep the captured streaming-JSON path.
+Under Auto-approve the ACP client answers an edit itself only when every file the request names
+is inside the workspace and none is inside a git directory, where a written hook or
+`core.fsmonitor` would run a command at the next git call. This preserves Grok's inherited user configuration without writing `~/.grok/config.toml`
 or a repository `.grok/config.toml` on the user's behalf.
 
 Claude Code receives enabled project definitions on both start and resume through the Agent
@@ -631,6 +669,14 @@ size or modification time changes.
 **Checkpoints are git**, captured on turn start and completion. Correct, inspectable with
 tools users already trust, identical across every engine. Non-git directories fall back to a
 content-addressed snapshot of touched files only.
+
+Every git command the server starts carries `safe.bareRepository=explicit` (`gitEnvironment`,
+through `GIT_CONFIG_COUNT`). An agent that writes files without asking could otherwise turn a
+project folder that is not a repository into an implicit bare repository (`HEAD`, `objects/`,
+`refs/`, a `config` naming `core.fsmonitor`), and the checkpoint at the next turn start would
+run that command. With `explicit`, git refuses such a folder; checkouts, linked worktrees and
+submodules are found through `.git` and are unaffected. It is not set process-wide, so agents
+and terminals keep their own git behaviour.
 
 A snapshot stages the working tree into a temporary index seeded from a copy of the
 checkout's own index, reset to HEAD with `read-tree --reset -i`, so `add -A` re-reads only
@@ -774,8 +820,9 @@ only for the cheapest-model fallback. Automatic writing prefers Claude Code's ne
 medium effort, then a Codex subscription's newest Luna at medium, then Grok 4.6 at low. Each source's account and model read is cached for 60 seconds and
 shared with the Settings listing; a sign-in change or harness edit drops them. Reading every
 source per task was rejected: it started six vendor processes per new chat.
-`ThreadController` owns web transcript, replay, queue, submission
-and draft state, while the frame store still batches streamed deltas for React.
+The classic client's `ThreadController` (transcript, replay, queue, submission and draft state)
+was deleted with that client on 2026-12-08; in the designer's interface the engine's chat half
+(`apps/ui/src/engine/chat`) mirrors each opened chat's server events into his chat items.
 
 _Rejected:_ JSONL files (we'll _read_ Claude Code's, but no indexing/transactions/search) ·
 libsql/Turso (sync story we don't need yet) · SQLite in the renderer (source of truth in the
@@ -791,6 +838,11 @@ Removed with API connections on 2026-10-20.
 
 Threads exceed 200 messages of streamed markdown, code, diffs and tool output. This is the
 hardest problem in the client and it decides whether the app feels premium or cheap.
+
+_Status 2026-12-08 on `dev`:_ the rules below were implemented in the classic client, which is
+deleted. The designer's interface does not follow all of them yet: it draws an opened chat whole
+(no virtualization), asks for earlier turns near the top and for all of them when find opens, and
+has no syntax highlighting. The rules stay the target for it; its budgets are not measured yet.
 
 Agent chat is harder than normal chat because **rows resize hundreds of times per turn while
 streaming** — naive virtualization re-measures on every delta and the viewport walks upward.
@@ -883,9 +935,9 @@ The rules that solve it:
 Build a 1,000-message fixture thread early, keep it in the repo, run every UI PR against it.
 **A PR that regresses a budget doesn't merge.**
 
-The [local Electron gate](./PERFORMANCE-CHECKS.md) measures real visible rows, repeated
-startup and stable idle memory. Reports also keep transient memory peaks. Hosted CI stays
-manual.
+The local Electron gate that measured these on the classic client was removed with it; the
+designer's interface has no automated budget gate yet, and its budgets are to be measured
+([performance checks](./PERFORMANCE-CHECKS.md)). Hosted CI stays manual.
 
 ---
 
@@ -1064,8 +1116,10 @@ right workspace panel as a `simulator` tool tab and are configured from **Settin
 ## Layout
 
 ```
-apps/      desktop (Electron shell) · web (the UI) · server (core) · marketing
-packages/  contracts · domain · adapters-* · ui · design-agent · shared
+apps/      desktop (Electron shell + the designer's host) · ui (the designer's interface,
+           with TasteCode's engine in src/engine) · server (core) · mobile (phone app)
+packages/  contracts · host-contracts (the interface's messages) · adapter-* · proc ·
+           design-agent · default-skills
 tools/     scripts (Node, never .sh)
 ```
 
@@ -1147,3 +1201,4 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-11-23 | Switched Antigravity to `agy acp` (direct HTTP MCP, resume, live approvals, images) and wired TasteCode's agent tools MCP to every active provider via native HTTP, a shared stdio-to-HTTP bridge (stdio-only ACP & Cursor `--plugin-dir`), or Pi's `-e` RPC extension, with credentials strictly in env. |
 | 2026-11-23 | Added local iOS/Android Simulator workspace tabs, Settings › Simulator, ticketed loopback stream proxy, typed `simctl`/`adb` controls, and per-thread `/mcp` agent device tools.                                                                                                                          |
 | 2026-12-04 | Drew structural thread events once per frame instead of on arrival; the state is still reduced at once, and an answer or a status event draws early.                                                                                                                                                      |
+| 2026-12-08 | Replaced the classic client (`apps/web`, deleted) with the designer's interface (`apps/ui`) on `dev`: chats, agents and shell signals through a renderer-side engine on the server, terminals, files, git, GitHub and the simulator through his host utility process; light theme only for now.           |

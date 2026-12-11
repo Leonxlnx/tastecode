@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -482,6 +483,41 @@ describe('structured diff review', () => {
 
       expect(readFileSync(path.join(nested, 'app.txt'), 'utf8')).toBe(lines())
       expect(existsSync(path.join(nested, 'created.txt'))).toBe(false)
+    })
+
+    it('undoes a checkpoint turn diff in the project when the same path exists from the root', async () => {
+      // `nested project/nested project/twin.txt` is the agent's file. From the repository root,
+      // the same relative path names `nested project/twin.txt`, which holds the same text.
+      const inner = path.join(nested, 'nested project')
+      mkdirSync(inner)
+      writeFileSync(path.join(inner, 'twin.txt'), 'before\n')
+      writeFileSync(path.join(nested, 'twin.txt'), 'after\n')
+      const start = await takeSnapshot(nested)
+      writeFileSync(path.join(inner, 'twin.txt'), 'after\n')
+      const patch = await patchSince(nested, start.commit, ['nested project/twin.txt'])
+
+      await reverseUnifiedDiff(nested, patch!)
+
+      expect(readFileSync(path.join(inner, 'twin.txt'), 'utf8')).toBe('before\n')
+      expect(readFileSync(path.join(nested, 'twin.txt'), 'utf8')).toBe('after\n')
+    })
+
+    it('names files as written under a project folder whose path holds a non-ASCII character', async () => {
+      // Git would quote the whole header, prefix included, and escape the bytes of a folder
+      // such as C:\Users\Jörg; the turn diff card could then not shorten the path.
+      const project = path.join(repo, 'répo', 'pkg')
+      mkdirSync(path.join(project, 'src'), { recursive: true })
+      writeFileSync(path.join(project, 'src', 'app.ts'), 'start(3000)\n')
+      git('add', '--', 'répo')
+      git('commit', '-m', 'non-ASCII folder')
+      const start = await takeSnapshot(project)
+      writeFileSync(path.join(project, 'src', 'app.ts'), 'start(4311)\n')
+      const patch = await patchSince(project, start.commit, ['src/app.ts'])
+
+      const root = realpathSync(project).split(path.sep).join('/')
+      expect(patch).toContain(`+++ b/${root}/src/app.ts\n`)
+      await reverseUnifiedDiff(project, patch!)
+      expect(readFileSync(path.join(project, 'src', 'app.ts'), 'utf8')).toBe('start(3000)\n')
     })
 
     it('reverses a patch with paths relative to the repository', async () => {

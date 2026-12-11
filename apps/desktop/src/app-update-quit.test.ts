@@ -16,6 +16,7 @@ function fixture(
   runningAgents = 0,
   mainWindow?: { isDestroyed: () => boolean; hide: () => void; isFullScreen?: () => boolean },
   platform: NodeJS.Platform = 'win32',
+  luneriHost?: { running: boolean; stop: () => Promise<void> },
 ) {
   const events: Array<{ preventDefault: ReturnType<typeof vi.fn> }> = []
   const app = Object.assign(new EventEmitter(), {
@@ -35,7 +36,9 @@ function fixture(
     runningAgents,
     waitingForUpdateCleanup: false,
     waitingForServerShutdown: false,
+    waitingForHostShutdown: false,
     serverSupervisor,
+    luneriHost,
     appIsQuitting: false,
     previewCaptures: { cancelAll: vi.fn() },
     mainWindowStatePersistence: { saveAndStop: vi.fn() },
@@ -299,6 +302,54 @@ describe('quit during an app update', () => {
     expect(calls).toEqual(['update', 'hide', 'server'])
     expect(events).toHaveLength(3)
     expect(events[2]!.preventDefault).not.toHaveBeenCalled()
+  })
+})
+
+describe('quit with the interface host running', () => {
+  it('waits for the host to end its terminals when no server is owned', async () => {
+    let finish!: () => void
+    const stopped = new Promise<void>((resolve) => (finish = resolve))
+    const host = { running: true, stop: vi.fn(() => stopped) }
+    const { app, events, context } = fixture(
+      () => {},
+      'idle',
+      undefined,
+      0,
+      undefined,
+      'win32',
+      host,
+    )
+    app.quit()
+    expect(events[0]!.preventDefault).toHaveBeenCalledOnce()
+    await flush()
+    expect(host.stop).toHaveBeenCalledOnce()
+    app.quit()
+    expect(events[1]!.preventDefault).toHaveBeenCalledOnce()
+    host.running = false
+    finish()
+    await flush()
+    await flush()
+    expect(context.waitingForHostShutdown).toBe(false)
+    expect(app.quit).toHaveBeenCalledTimes(3)
+    expect(events[2]!.preventDefault).not.toHaveBeenCalled()
+  })
+
+  it('stops the host together with the owned server', async () => {
+    const host = {
+      running: true,
+      stop: vi.fn(async () => {
+        host.running = false
+      }),
+    }
+    const server = { stop: vi.fn(async () => {}) }
+    const { app, events } = fixture(() => {}, 'idle', server, 0, undefined, 'win32', host)
+    app.quit()
+    expect(server.stop).not.toHaveBeenCalled()
+    await flush()
+    expect(server.stop).toHaveBeenCalledOnce()
+    expect(host.stop).toHaveBeenCalledOnce()
+    await flush()
+    expect(events.at(-1)!.preventDefault).not.toHaveBeenCalled()
   })
 })
 

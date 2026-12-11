@@ -6,6 +6,7 @@ import type { CustomHarness } from '@harness/contracts'
 import { captureCli, spawnCli } from '@harness/proc/cli'
 import { desktopPath } from '@harness/proc/desktop-path'
 import { z } from 'zod'
+import { PRODUCT_NAME } from '@harness/contracts'
 
 type SpawnOptions = NonNullable<Parameters<typeof spawnCli>[2]>
 
@@ -178,7 +179,7 @@ function resolveExecutable(command: string, cwd: string, environment: NodeJS.Pro
     }
   }
   throw new Error(
-    `Executable "${command}" was not found in TasteCode's PATH. Shell aliases and functions are unavailable; use an absolute path or an executable shim.`,
+    `Executable "${command}" was not found in ${PRODUCT_NAME}'s PATH. Shell aliases and functions are unavailable; use an absolute path or an executable shim.`,
   )
 }
 

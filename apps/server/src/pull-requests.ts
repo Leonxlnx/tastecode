@@ -21,6 +21,7 @@ import { isInstalled, spawnCli } from '@harness/proc/cli'
 import { killTree } from '@harness/proc/kill'
 import { z } from 'zod'
 import { PullRequestImageService } from './pull-request-images.js'
+import { gitEnvironment } from './git-environment.js'
 
 const runFile = promisify(execFile)
 const DETAIL_TTL_MS = 15_000
@@ -1761,6 +1762,7 @@ export async function resolveProjectRepositories(
       try {
         const { stdout } = await runFile('git', ['config', '--get', 'remote.origin.url'], {
           cwd: projectPath,
+          env: gitEnvironment(),
           windowsHide: true,
           timeout: 5_000,
           maxBuffer: 64 * 1024,

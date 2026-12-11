@@ -1,9 +1,9 @@
-import { join } from 'node:path'
 import type { Model, ProviderSetup } from '@harness/contracts'
 import { isInstalled, spawnCli } from '@harness/proc/cli'
 import { killTree } from '@harness/proc/kill'
 import { vendorInstallCommand } from '@harness/proc/updates'
 import { z } from 'zod'
+import { kimiCredentialFile } from './kimi-auth.js'
 
 /** Set up through the agent's own CLI: install with `installCommand`, then sign in there. */
 function cliSetup(
@@ -80,12 +80,14 @@ export type AcpAgentSpec = {
    */
   retired?: boolean
   /**
-   * File whose existence marks a completed provider login, relative to the
-   * user's home directory. Existence only — the content is the provider's
-   * credential and is never read. Absent when the CLI gives us no way to
-   * tell, in which case sign-in state stays unknown.
+   * File whose existence marks a completed provider login: a path relative to
+   * the user's home directory, or a function of the home directory and the
+   * environment when the CLI's configuration decides where the login lands.
+   * Existence only — the content is the provider's credential and is never
+   * read. Absent when the CLI gives us no way to tell, in which case sign-in
+   * state stays unknown.
    */
-  credentialProbe?: string
+  credentialProbe?: string | ((home: string, env: NodeJS.ProcessEnv) => string)
   /** Who makes the agent, as the vendor names itself. Shown in the library. */
   maker?: string
   /** The CLI's own sign-in command; without one, its first interactive run signs in. */
@@ -339,10 +341,11 @@ export const ACP_AGENTS: AcpAgentSpec[] = [
     modelConfigId: 'model',
     // kimi-code 0.29.1 has no auth-status command (`kimi --help` offers only
     // login/provider/doctor), and the ACP initialize response advertises auth
-    // *methods* regardless of state. Its config.toml keys `oauth/kimi-code`
-    // into this credentials store, so the file's existence is the one signal
-    // a completed device-code login leaves behind. Captured 2026-08-07.
-    credentialProbe: join('.kimi-code', 'credentials', 'kimi-code.json'),
+    // *methods* regardless of state. The file a completed device-code login
+    // leaves in its credentials store is the one signal; which file depends on
+    // the configured endpoints (kimi-auth.ts). Captured 2026-08-07 and
+    // 2026-12-09.
+    credentialProbe: kimiCredentialFile,
     install: 'npm install -g @moonshot-ai/kimi-code',
     setup: {
       installUrl: 'https://moonshotai.github.io/kimi-code/en/guides/getting-started.html',

@@ -1,0 +1,118 @@
+import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import '../styles/swap-text.css'
+
+const LETTER_MS = 460
+const STAGGER_MS = 22
+
+export const SWAP_WIDTH_MS = 460
+
+type Item = { text: string; key: number; out: boolean; dir: number }
+
+const letters = (text: string) =>
+  [...text].map((ch, i) => (
+    <span key={i} className="nd-swap__ch" style={{ '--i': i } as CSSProperties}>
+      {ch}
+    </span>
+  ))
+
+export function SwapText({
+  // A word that isn't there (a level a picker doesn't list): no letters, not a blank window.
+  text: textIn,
+  dir: dirIn,
+  className: classNameIn,
+  still: stillIn,
+}: {
+  text: string
+  dir?: 1 | -1
+  still?: boolean
+  className?: string
+}) {
+  const text = textIn ?? ''
+  const dir = dirIn ?? 1
+  const className = classNameIn ?? ''
+  const still = stillIn ?? false
+  const [items, setItems] = useState<Item[]>([{ text, key: 0, out: false, dir: 0 }])
+  const box = useRef<HTMLSpanElement>(null)
+  const measure = useRef<HTMLSpanElement>(null)
+  const last = useRef({ text, key: 0 })
+  const timers = useRef<number[]>([])
+
+  useLayoutEffect(() => {
+    if (text === last.current.text) return
+    const was = last.current.text
+    const key = last.current.key + 1
+    last.current = { text, key }
+    const el = box.current
+    if (still) {
+      if (el) {
+        el.style.width = ''
+        delete el.dataset['easing']
+        delete el.dataset['anchor']
+        for (const name of ['--yl-swap-to', '--yl-swap-d', '--yl-swap-p'])
+          el.style.removeProperty(name)
+      }
+      setItems([{ text, key, out: false, dir: 0 }])
+      return
+    }
+    if (el) {
+      const from = el.getBoundingClientRect()
+      const to = measure.current?.getBoundingClientRect().width ?? from.width
+      el.style.transition = 'none'
+      delete el.dataset['easing']
+      el.style.width = `${to}px`
+      if (Math.abs(to - from.width) > 0.1) {
+        if (Math.abs(el.getBoundingClientRect().right - from.right) < 0.1) {
+          el.dataset['anchor'] = 'end'
+        } else delete el.dataset['anchor']
+      }
+      el.style.setProperty('--yl-swap-to', `${to}px`)
+      el.style.setProperty('--yl-swap-d', `${to - from.width}px`)
+      el.style.setProperty('--yl-swap-p', '0')
+      el.dataset['easing'] = ''
+      void el.offsetWidth
+      el.style.transition = ''
+      el.style.setProperty('--yl-swap-p', '1')
+    }
+    setItems((list) => [
+      ...list.filter((i) => !i.out).map((i) => ({ ...i, out: true, dir })),
+      { text, key, out: false, dir },
+    ])
+    const done = LETTER_MS + STAGGER_MS * Math.max(text.length, was.length, 8)
+    timers.current.push(
+      window.setTimeout(() => {
+        setItems((list) =>
+          list
+            .filter((i) => !i.out || i.key > key)
+            .map((i) => (i.key === key ? { ...i, dir: 0 } : i)),
+        )
+        if (last.current.key === key && box.current) {
+          box.current.style.width = ''
+          delete box.current.dataset['easing']
+          for (const name of ['--yl-swap-to', '--yl-swap-d', '--yl-swap-p'])
+            box.current.style.removeProperty(name)
+        }
+      }, done),
+    )
+  }, [text, dir, still])
+
+  useLayoutEffect(() => () => timers.current.forEach(clearTimeout), [])
+
+  return (
+    <span ref={box} className={`nd-swap ${className}`}>
+      <span ref={measure} className="nd-swap__measure" aria-hidden>
+        {letters(text)}
+      </span>
+      {items.map((item) => (
+        <span
+          key={item.key}
+          className="nd-swap__word"
+          data-out={item.out || undefined}
+          data-dir={item.dir || undefined}
+          aria-hidden={item.out || undefined}
+        >
+          {letters(item.text)}
+        </span>
+      ))}
+    </span>
+  )
+}

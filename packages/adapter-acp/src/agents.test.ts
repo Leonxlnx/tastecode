@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { acpAccount, acpSignOut } from './account.js'
 import { AcpAdapter, parseAcpThreadId } from './adapter.js'
 import {
@@ -38,7 +38,7 @@ describe('ACP persisted sessions', () => {
   it('reports Kimi signed in only once the login left its credential file', async () => {
     const home = mkdtempSync(join(tmpdir(), 'acp-home-'))
     try {
-      expect(await acpAccount('kimi', home)).toEqual({ signedIn: false })
+      expect(await acpAccount('kimi', home, {})).toEqual({ signedIn: false })
       mkdirSync(join(home, '.kimi-code', 'credentials'), { recursive: true })
       writeFileSync(join(home, '.kimi-code', 'credentials', 'kimi-code.json'), '{}')
       expect(await acpAccount('kimi', home)).toEqual({ signedIn: true })
@@ -52,6 +52,95 @@ describe('ACP persisted sessions', () => {
     } finally {
       rmSync(home, { recursive: true, force: true })
     }
+  })
+
+  describe('Kimi sign-in follows the file its model provider reads', () => {
+    // A login from outside China (kimi-code 0.29.1) writes these endpoints and
+    // keeps its token in the slot named by their hash, not in kimi-code.json.
+    const INTERNATIONAL = [
+      '[providers."managed:kimi-code"]',
+      'type = "kimi"',
+      'api_key = ""',
+      'base_url = "https://api.kimi.ai/coding/v1"',
+      '',
+      '[providers."managed:kimi-code".oauth]',
+      'storage = "file"',
+      'key = "oauth/kimi-code-env-0e4f99c69cc27850"',
+      'oauth_host = "https://auth.kimi.ai"',
+      '',
+    ].join('\n')
+    const SCOPED = 'kimi-code-env-0e4f99c69cc27850.json'
+    let home = ''
+    const kimi = (...parts: string[]) => join(home, '.kimi-code', ...parts)
+    const login = (name: string, root = kimi()) => {
+      mkdirSync(join(root, 'credentials'), { recursive: true })
+      writeFileSync(join(root, 'credentials', name), '{}')
+    }
+    beforeEach(() => {
+      home = mkdtempSync(join(tmpdir(), 'acp-kimi-'))
+    })
+    afterEach(() => rmSync(home, { recursive: true, force: true }))
+
+    it('is signed out with only a kimi-code.json the provider never reads', async () => {
+      mkdirSync(kimi(), { recursive: true })
+      writeFileSync(kimi('config.toml'), INTERNATIONAL)
+      login('kimi-code.json')
+      expect(await acpAccount('kimi', home, {})).toEqual({ signedIn: false })
+      login(SCOPED)
+      expect(await acpAccount('kimi', home, {})).toEqual({ signedIn: true })
+      // Sign-out removes the file the provider reads, so the state turns honest.
+      await acpSignOut('kimi', home, {})
+      expect(existsSync(kimi('credentials', SCOPED))).toBe(false)
+      expect(await acpAccount('kimi', home, {})).toEqual({ signedIn: false })
+    })
+
+    it('reads the inline oauth table and literal strings too', async () => {
+      mkdirSync(kimi(), { recursive: true })
+      writeFileSync(
+        kimi('config.toml'),
+        [
+          "[ providers . 'managed:kimi-code' ]",
+          "base_url = 'https://api.kimi.ai/coding/v1/' # trailing slash is ignored",
+          'oauth = { storage = "file", key = "x", oauth_host = "https://auth.kimi.ai" }',
+        ].join('\n'),
+      )
+      login(SCOPED)
+      expect(await acpAccount('kimi', home, {})).toEqual({ signedIn: true })
+    })
+
+    it('uses kimi-code.json for the default endpoints and without a config', async () => {
+      login('kimi-code.json')
+      expect(await acpAccount('kimi', home, {})).toEqual({ signedIn: true })
+      writeFileSync(
+        kimi('config.toml'),
+        '[providers."managed:kimi-code"]\nbase_url = "https://api.kimi.com/coding/v1"\n',
+      )
+      expect(await acpAccount('kimi', home, {})).toEqual({ signedIn: true })
+    })
+
+    it('follows KIMI_CODE_HOME and the endpoint variables the CLI reads', async () => {
+      const elsewhere = join(home, 'elsewhere')
+      login('kimi-code.json', elsewhere)
+      expect(await acpAccount('kimi', home, { KIMI_CODE_HOME: elsewhere })).toEqual({
+        signedIn: true,
+      })
+      // An endpoint variable overrides the configured pair, as on a turn.
+      expect(
+        await acpAccount('kimi', home, {
+          KIMI_CODE_HOME: elsewhere,
+          KIMI_CODE_BASE_URL: 'https://api.kimi.ai/coding/v1',
+          KIMI_CODE_OAUTH_HOST: 'https://auth.kimi.ai',
+        }),
+      ).toEqual({ signedIn: false })
+      login(SCOPED, elsewhere)
+      expect(
+        await acpAccount('kimi', home, {
+          KIMI_CODE_HOME: elsewhere,
+          KIMI_CODE_BASE_URL: 'https://api.kimi.ai/coding/v1',
+          KIMI_CODE_OAUTH_HOST: 'https://auth.kimi.ai',
+        }),
+      ).toEqual({ signedIn: true })
+    })
   })
 
   it('offers sign-out only where a command or credential file can do it', () => {

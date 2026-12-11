@@ -865,22 +865,17 @@ The implementation should not silently decide these product questions:
 
 ## Implementation map
 
-| Area                                                    | Files                                                                                    |
-| ------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Artifact types, parsers, writers, phase prompts         | `packages/design-agent/src/`                                                             |
-| Design flow state, phase routing, recovery, corrections | `apps/server/src/orchestrator.ts`                                                        |
-| Preview plan execution and command safety               | `apps/server/src/design-preview-runner.ts`                                               |
-| Desktop capture coordination                            | `apps/server/src/preview-capture.ts`, `apps/server/src/server.ts`                        |
-| Typed capture and structured-input protocol             | `packages/contracts/src/`                                                                |
-| Desktop hidden capture window                           | `apps/desktop/src/main.ts`, `apps/desktop/src/preload.ts`                                |
-| Visible Design preview routing                          | `apps/web/src/ui/workspace/WorkspacePanel.tsx`, `WorkspaceBrowser.tsx`, `browser-url.ts` |
-| Design attachment and briefing UI                       | `apps/web/src/design-agent/`                                                             |
-| Design toggle and capability gate                       | `apps/web/src/App.tsx`, `apps/web/src/ui/Composer.tsx`                                   |
-| Persisted renderer questions                            | `apps/web/src/thread-store.ts`, `apps/web/src/ui/Thread.tsx`                             |
-| Activity presentation                                   | `apps/web/src/ui/Thread.tsx`                                                             |
-| Client capture relay                                    | `apps/web/src/bridge.ts`, `apps/web/src/transport.ts`                                    |
-| ACP screenshot prompt blocks                            | `packages/adapter-acp/src/`                                                              |
-| Durable product scope                                   | `docs/ROADMAP.md`, `docs/FEATURES.md`, this document                                     |
+| Area                                                    | Files                                                                            |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Artifact types, parsers, writers, phase prompts         | `packages/design-agent/src/`                                                     |
+| Design flow state, phase routing, recovery, corrections | `apps/server/src/orchestrator.ts`                                                |
+| Preview plan execution and command safety               | `apps/server/src/design-preview-runner.ts`                                       |
+| Desktop capture coordination                            | `apps/server/src/preview-capture.ts`, `apps/server/src/server.ts`                |
+| Typed capture and structured-input protocol             | `packages/contracts/src/`                                                        |
+| Desktop hidden capture window                           | `apps/desktop/src/main.ts`, `apps/desktop/src/preload.ts`                        |
+| Client capture relay                                    | `apps/ui/src/engine/lib/server-bridge.ts`, `apps/ui/src/engine/lib/transport.ts` |
+| ACP screenshot prompt blocks                            | `packages/adapter-acp/src/`                                                      |
+| Durable product scope                                   | `docs/ROADMAP.md`, `docs/FEATURES.md`, this document                             |
 
 Tests are colocated with each package or application. Important coverage includes artifact parser
 tests, phase-prompt parsing, briefing continuation, question navigation, thread-store persistence,

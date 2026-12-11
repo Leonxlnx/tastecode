@@ -25,6 +25,7 @@ import {
   ProviderSetupSchema,
   ProviderStatusSchema,
   ProviderUpdateSchema,
+  SubagentAccountsSchema,
   SubagentSchema,
   SubagentSettingsSchema,
   UsageSchema,
@@ -106,6 +107,8 @@ export const QueuedTurnSchema = z.object({
   text: z.string(),
   attachments: z.array(z.string()),
   createdAt: z.number(),
+  /** It goes as a plan turn (`thread.sendTurn` with `plan`). Absent: an ordinary one. */
+  plan: z.boolean().optional(),
 })
 export type QueuedTurn = z.infer<typeof QueuedTurnSchema>
 
@@ -354,6 +357,24 @@ export type McpTransport = z.infer<typeof McpTransportSchema>
 export const McpServerScopeSchema = z.enum(['project', 'global'])
 export type McpServerScope = z.infer<typeof McpServerScopeSchema>
 
+/**
+ * Where the provider loads an inherited (`global`) server from: its user
+ * settings, for every project (`user`); a file in the project that everyone
+ * who opens it shares, such as `.mcp.json` (`project`); the user's own
+ * settings for this project only (`local`); a plugin (`plugin`); a hosted
+ * connector of the user's account (`connector`); or settings an organization
+ * manages (`managed`).
+ */
+export const McpServerOriginSchema = z.enum([
+  'user',
+  'project',
+  'local',
+  'plugin',
+  'connector',
+  'managed',
+])
+export type McpServerOrigin = z.infer<typeof McpServerOriginSchema>
+
 export const McpAuthSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('unsupported') }),
   z.object({ status: z.literal('not_required') }),
@@ -416,6 +437,11 @@ export const McpServerSchema = z.object({
   description: z.string().optional(),
   version: z.string().min(1).optional(),
   scope: McpServerScopeSchema,
+  /**
+   * Where the provider loads an inherited server from. Absent: the provider
+   * does not say, or the server is TasteCode's own (`project` scope).
+   */
+  origin: McpServerOriginSchema.optional(),
   enabled: z.boolean(),
   /** Vendor-global inventory may not expose its underlying transport. */
   transport: McpTransportSchema.optional(),
@@ -1348,8 +1374,23 @@ export const methods = {
     params: z.object({ connectionId: z.string().min(1) }),
     result: ModelConnectionModelsSchema,
   },
+  /**
+   * `accountId` on `mcp.list`, `mcp.startOAuth`, `mcp.signOut`, `mcp.reconnect`
+   * and `mcp.removeInherited` names one of the provider's accounts; absent
+   * means the default account. The servers the provider inherits, their
+   * sign-ins and its own configuration are that account's, read and changed in
+   * its config folder, and only the project's chats on that account answer or
+   * reconnect. TasteCode's own project servers (`mcp.add`, `mcp.update`,
+   * `mcp.remove`) belong to the project and reach chats on every account, so
+   * those calls name none. Older servers ignore the field and answer for the
+   * default account.
+   */
   'mcp.list': {
-    params: z.object({ provider: ProviderIdSchema, projectPath: z.string().min(1) }),
+    params: z.object({
+      provider: ProviderIdSchema,
+      projectPath: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
+    }),
     result: z.object({
       capabilities: McpCapabilitiesSchema,
       servers: z.array(McpServerSchema),
@@ -1410,6 +1451,7 @@ export const methods = {
       provider: ProviderIdSchema,
       projectPath: z.string().min(1),
       serverId: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({ loginId: z.string().min(1), authUrl: HttpUrlSchema }),
   },
@@ -1428,6 +1470,7 @@ export const methods = {
       provider: ProviderIdSchema,
       projectPath: z.string().min(1),
       serverId: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({}),
   },
@@ -1437,6 +1480,7 @@ export const methods = {
       provider: ProviderIdSchema,
       projectPath: z.string().min(1),
       serverId: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({}),
   },
@@ -1449,11 +1493,24 @@ export const methods = {
       provider: ProviderIdSchema,
       projectPath: z.string().min(1),
       serverId: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({}),
   },
+  /**
+   * `accountId` on the `skills.*` calls names one of the provider's accounts;
+   * absent means the default account. The provider's own skills and their
+   * on/off settings are that account's, read and written in its config folder.
+   * `skills.installFromFolder` copies into the project, for every account, and
+   * finds the new skill in that account's list. Older servers ignore the field
+   * and answer for the default account.
+   */
   'skills.list': {
-    params: z.object({ provider: ProviderIdSchema, projectPath: z.string().min(1) }),
+    params: z.object({
+      provider: ProviderIdSchema,
+      projectPath: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
+    }),
     result: z.object({
       capabilities: SkillCapabilitiesSchema,
       skills: z.array(SkillSchema),
@@ -1466,6 +1523,7 @@ export const methods = {
       projectPath: z.string().min(1),
       skillId: z.string().min(1),
       enabled: z.boolean(),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({ enabled: z.boolean() }),
   },
@@ -1474,6 +1532,7 @@ export const methods = {
       provider: ProviderIdSchema,
       projectPath: z.string().min(1),
       folderPath: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({ skill: SkillSchema }),
   },
@@ -1769,76 +1828,6 @@ export const methods = {
     result: z.object({
       branch: z.string().min(1),
       remote: z.string().min(1),
-    }),
-  },
-  /** Lazily list one folder in a registered project or a session's isolated checkout. */
-  'workspace.listDirectory': {
-    params: z.object({
-      projectPath: z.string().min(1),
-      threadId: z.string().min(1).optional(),
-      directory: z.string().max(4096).optional(),
-    }),
-    result: z.object({
-      path: z.string(),
-      /**
-       * The absolute folder every path here is relative to: the project, or the session's
-       * isolated checkout, so a client can show a file where it really is. Absent from servers
-       * that predate it.
-       */
-      root: z.string().min(1).optional(),
-      entries: z.array(
-        z.object({
-          name: z.string().min(1),
-          path: z.string(),
-          kind: z.enum(['directory', 'file']),
-          size: z.number().nonnegative(),
-          modifiedAt: z.number().nonnegative(),
-          restricted: z.boolean(),
-        }),
-      ),
-    }),
-  },
-  /**
-   * Find files and folders by name anywhere in a registered project or a session's isolated
-   * checkout, including folders the client has not opened yet. Follows the same visibility
-   * rules as `workspace.listDirectory`.
-   */
-  'workspace.searchFiles': {
-    params: z.object({
-      projectPath: z.string().min(1),
-      threadId: z.string().min(1).optional(),
-      query: z.string().trim().min(1).max(256),
-      limit: z.number().int().min(1).max(500).optional(),
-    }),
-    result: z.object({
-      entries: z.array(
-        z.object({
-          name: z.string().min(1),
-          path: z.string(),
-          kind: z.enum(['directory', 'file']),
-          size: z.number().nonnegative(),
-          modifiedAt: z.number().nonnegative(),
-          restricted: z.boolean(),
-        }),
-      ),
-      /** More matches exist than were returned, or the walk stopped at its bound. */
-      truncated: z.boolean(),
-    }),
-  },
-  /** Read a bounded public text file without exposing renderer filesystem access. */
-  'workspace.readFile': {
-    params: z.object({
-      projectPath: z.string().min(1),
-      threadId: z.string().min(1).optional(),
-      path: z.string().min(1).max(4096),
-    }),
-    result: z.object({
-      name: z.string().min(1),
-      path: z.string().min(1),
-      size: z.number().nonnegative(),
-      binary: z.boolean(),
-      truncated: z.boolean(),
-      content: z.string().optional(),
     }),
   },
   /** `accountId` asks as that account, whose plan may offer other models. Absent means default. */
@@ -2150,12 +2139,17 @@ export const methods = {
       exitCode: z.number().int().nullable(),
     }),
   },
-  /** Renew short provider notification leases while a settings view is visible. */
+  /**
+   * Renew short provider notification leases while a settings view is visible.
+   * `accountId` watches that account's own skills and servers, as `skills.list`
+   * and `mcp.list` read them; absent means the default account.
+   */
   'providers.watch': {
     params: z.object({
       provider: ProviderIdSchema,
       projectPath: z.string(),
       targets: z.array(z.enum(['skills', 'mcp', 'commands'])).max(3),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({ expiresInMs: z.number().int().positive() }),
   },
@@ -2221,6 +2215,11 @@ export const methods = {
       .object({
         threadId: z.string(),
         afterSeq: z.number().optional(),
+        /**
+         * Read without marking the chat read, as a prefetch before the user opens
+         * it does. A server that does not know it marks the chat read as before.
+         */
+        peek: z.boolean().optional(),
         /** Opt in to complete-turn pages. Omit before for the newest page. */
         page: z
           .object({
@@ -2520,6 +2519,12 @@ export const methods = {
       model: z.string().optional(),
       effort: z.string().optional(),
       serviceTier: z.string().optional(),
+      /**
+       * Plan first: the agent explores and writes a plan but changes no files. Only for an
+       * engine whose capabilities declare `plan`; the server refuses it for any other. The
+       * turn that runs it carries `plan` on its `turn.started`.
+       */
+      plan: z.boolean().optional(),
     }),
     result: z.discriminatedUnion('queued', [
       z.object({ queued: z.literal(false), turnId: z.string() }),
@@ -2646,8 +2651,15 @@ export const methods = {
     params: z.object({}),
     result: SubagentSettingsSchema,
   },
+  /**
+   * Send the current `otherProviders` with a change of `accounts`; an absent
+   * `accounts` leaves it as it was.
+   */
   'subagents.updateSettings': {
-    params: z.object({ otherProviders: z.boolean() }),
+    params: z.object({
+      otherProviders: z.boolean(),
+      accounts: SubagentAccountsSchema.optional(),
+    }),
     result: SubagentSettingsSchema,
   },
   /** Current local simulator hub status, platform availability, devices and open sessions. */
@@ -2799,6 +2811,7 @@ export const channels = {
     success: z.boolean(),
     error: z.string().nullable(),
   }),
+  /** `accountId`: the account the sign-in ran as; absent means the default account. */
   'mcp.oauth': z.object({
     provider: ProviderIdSchema,
     projectPath: z.string().min(1),
@@ -2806,14 +2819,23 @@ export const channels = {
     loginId: z.string().min(1),
     success: z.boolean(),
     error: z.string().nullable(),
+    accountId: AccountIdSchema.optional(),
   }),
+  /**
+   * `accountId` on `mcp.changed` and `skills.changed` names the one account
+   * whose list changed. Absent: the change may concern every account's list
+   * for the project (TasteCode's own project servers changed, or an older
+   * server sent it), so clients read each of the provider's lists again.
+   */
   'mcp.changed': z.object({
     provider: ProviderIdSchema,
     projectPath: z.string().min(1),
+    accountId: AccountIdSchema.optional(),
   }),
   'skills.changed': z.object({
     provider: ProviderIdSchema,
     projectPath: z.string().min(1),
+    accountId: AccountIdSchema.optional(),
   }),
   'commands.changed': z.object({
     provider: ProviderIdSchema,

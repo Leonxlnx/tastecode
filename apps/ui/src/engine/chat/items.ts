@@ -1,0 +1,222 @@
+/**
+ * The server's items, put into the chat's rows: what an agent wrote, thought, ran, changed
+ * and called, as the interface draws them. The server's model is the same for every provider
+ * (an adapter per provider translates into it), so nothing here knows which one it was: a
+ * tool is told by its name, a change by its diff.
+ *
+ * The words for tools and their details follow the desktop host's (host/chat/describe.ts),
+ * which this stands in for.
+ */
+import type { ChatItem, ChatToolKind } from '@yolren/contracts'
+import { parseToolCall, toolArgumentSnippet, type Item, type Subagent } from '../core/dev'
+import { capped, parseDiff } from './diff'
+import { helperOf } from './helpers'
+import { TOOL } from './words'
+
+export type UserRow = Extract<ChatItem, { kind: 'user' }>
+export type TextRow = Extract<ChatItem, { kind: 'text' }>
+export type ToolRow = Extract<ChatItem, { kind: 'tool' }>
+export type QuestionRow = Extract<ChatItem, { kind: 'question' }>
+export type TurnRow = Extract<ChatItem, { kind: 'turn' }>
+export type ShownPart = UserRow['parts'][number]
+
+/** The most of a tool's output that's kept (the host's limit). */
+const OUTPUT_MAX = 12_000
+
+export const IMAGE = /\.(png|jpe?g|gif|webp|bmp|avif|heic|tiff?)$/i
+
+const slashes = (path: string) => path.replace(/\\/g, '/')
+export const baseName = (path: string) => slashes(path).split('/').filter(Boolean).pop() ?? path
+
+/** A path as the chat shows it: from the chat's folder when it's inside it. */
+export function shown(path: string, cwd: string): string {
+  if (!path || !cwd) return path
+  const full = slashes(path)
+  const base = slashes(cwd).replace(/\/+$/, '')
+  // A drive letter's case and a folder's don't matter on Windows; elsewhere they do.
+  const loose = /^[a-zA-Z]:\//.test(base)
+  const inside = loose
+    ? full.toLowerCase().startsWith(`${base.toLowerCase()}/`)
+    : full.startsWith(`${base}/`)
+  return inside ? full.slice(base.length + 1) : path
+}
+
+/** Whether two paths name the same file, however their slashes and case are written. */
+export const samePath = (a: string, b: string) =>
+  slashes(a).toLowerCase() === slashes(b).toLowerCase()
+
+export function oneLine(text: string, most = 240): string {
+  const clean = text.trim()
+  const end = clean.indexOf('\n')
+  const line = end < 0 ? clean : clean.slice(0, end)
+  if (line.length > most) return `${line.slice(0, most)}…`
+  return end < 0 ? line : `${line} …`
+}
+
+/** An address without its scheme. */
+const site = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
+
+/** A tool's name for people when nothing better is known: "mcp__github__list_issues" is
+    "List issues". */
+function plain(name: string): string {
+  const last = name.startsWith('mcp__') ? (name.split('__').pop() ?? name) : name
+  const words = last.replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2')
+  return words.charAt(0).toUpperCase() + words.slice(1).toLowerCase()
+}
+
+export function clip(text: string | undefined): { output?: string; cut?: boolean } {
+  const clean = text?.trim()
+  if (!clean) return {}
+  return clean.length > OUTPUT_MAX
+    ? { output: clean.slice(0, OUTPUT_MAX), cut: true }
+    : { output: clean }
+}
+
+const str = (value: unknown) => (typeof value === 'string' ? value : '')
+
+/** What a call is: its kind, a short name for what it does, and what it does it to. */
+function describe(
+  name: string,
+  args: Record<string, unknown> | unknown[] | undefined,
+  cwd: string,
+): { tool: ChatToolKind; title: string; detail?: string } {
+  const fields: Record<string, unknown> = args && !Array.isArray(args) ? args : {}
+  const path = shown(str(fields['file_path'] || fields['notebook_path'] || fields['path']), cwd)
+  const some = (detail: string) => (detail ? { detail } : {})
+  switch (name) {
+    case 'Read':
+      return { tool: 'read', title: TOOL.read, ...some(path) }
+    case 'Glob':
+    case 'Grep':
+      return { tool: 'search', title: TOOL.search, ...some(oneLine(str(fields['pattern']))) }
+    case 'WebFetch':
+      return { tool: 'web', title: TOOL.fetch, ...some(site(str(fields['url']))) }
+    case 'WebSearch':
+      return { tool: 'web', title: TOOL.webSearch, ...some(oneLine(str(fields['query']))) }
+    case 'Task':
+    case 'Agent':
+      return {
+        tool: 'agent',
+        title: TOOL.agent,
+        ...some(oneLine(str(fields['description']) || str(fields['prompt']), 120)),
+      }
+    case 'Skill':
+      return { tool: 'other', title: TOOL.skill, ...some(str(fields['skill'])) }
+    case 'ToolSearch':
+      return { tool: 'other', title: TOOL.findTools, ...some(oneLine(str(fields['query']))) }
+    case 'ExitPlanMode':
+      return { tool: 'other', title: TOOL.plan, ...some(oneLine(str(fields['plan']), 120)) }
+  }
+  // Any other agent's tool: told by what its name says it does.
+  const lower = name.toLowerCase()
+  const tool: ChatToolKind = /web|fetch|browse|url|http/.test(lower)
+    ? 'web'
+    : /^(read|view|cat|open)|read_?file/.test(lower)
+      ? 'read'
+      : /grep|glob|search|find|^ls$|list/.test(lower)
+        ? 'search'
+        : 'other'
+  const server = name.startsWith('mcp__') ? (name.split('__')[1] ?? '') : ''
+  return { tool, title: plain(name) || name, ...some(server || toolArgumentSnippet(args) || '') }
+}
+
+const stateOf = (item: Item): ToolRow['state'] =>
+  item.status === 'started' ? 'running' : item.status === 'failed' ? 'failed' : 'done'
+
+function helper(id: string, item: Item, agent: Subagent): ToolRow {
+  const about = agent.description || agent.name
+  const output = clip(agent.summary)
+  return {
+    id,
+    kind: 'tool',
+    tool: 'agent',
+    name: parseToolCall(item.text).name || 'agent',
+    title: TOOL.agent,
+    ...(about ? { detail: oneLine(about, 120) } : {}),
+    state:
+      agent.state === 'running'
+        ? 'running'
+        : agent.state === 'completed' && item.status !== 'failed'
+          ? 'done'
+          : 'failed',
+    ...output,
+    helper: helperOf(item, agent),
+  }
+}
+
+/**
+ * A command, a file change, a tool call, or something the adapter didn't recognise, as a
+ * tool row under `id`. Anything with no row of its own still shows, by its name with its text.
+ */
+export function toolRow(id: string, item: Item, cwd: string): ToolRow {
+  if (item.type === 'command') {
+    const failed = item.status === 'completed' && !!item.exitCode
+    const detail = oneLine(item.command ?? '')
+    return {
+      id,
+      kind: 'tool',
+      tool: 'run',
+      name: 'shell',
+      title: TOOL.run,
+      ...(detail ? { detail } : {}),
+      state: failed ? 'failed' : stateOf(item),
+      ...clip(item.text),
+    }
+  }
+  if (item.type === 'file_change') {
+    const files = item.text ? parseDiff(item.text) : []
+    const created = files.length > 0 && files.every((file) => file.created)
+    const path = shown(item.path || files[0]?.path || '', cwd)
+    const added = item.linesAdded ?? files.reduce((sum, file) => sum + file.added, 0)
+    const removed = item.linesRemoved ?? files.reduce((sum, file) => sum + file.removed, 0)
+    return {
+      id,
+      kind: 'tool',
+      tool: 'edit',
+      name: 'edit',
+      title: created ? TOOL.write : TOOL.edit,
+      ...(path ? { detail: path } : {}),
+      state: stateOf(item),
+      ...(path ? { file: { path, added, removed, ...(created ? { created } : {}) } } : {}),
+      ...(files.length > 0
+        ? { hunks: capped(files.flatMap((file) => file.hunks)) }
+        : clip(item.text)),
+    }
+  }
+  if (item.type === 'tool_call') {
+    if (item.subagent) return helper(id, item, item.subagent)
+    const call = parseToolCall(item.text)
+    return {
+      id,
+      kind: 'tool',
+      name: call.name,
+      ...describe(call.name, call.args, cwd),
+      state: stateOf(item),
+      ...clip(call.output),
+    }
+  }
+  return {
+    id,
+    kind: 'tool',
+    tool: 'other',
+    name: item.type,
+    title: TOOL.event,
+    state: stateOf(item),
+    ...clip(item.text),
+  }
+}
+
+/**
+ * A message of yours as the chat shows it, read from the server: what was attached with it,
+ * then its words. The server keeps the words and the attachments apart, not where each
+ * attachment sat in the text. In front (where the classic client showed them, above the
+ * words), a picture pasted before the question reads after a relaunch as it did when it was
+ * sent; one set after the words moves in front of them.
+ */
+export function userParts(item: Pick<Item, 'text' | 'attachments'>): ShownPart[] {
+  const parts: ShownPart[] = (item.attachments ?? []).map((path) =>
+    IMAGE.test(path) ? { image: baseName(path), path } : { file: baseName(path) },
+  )
+  if (item.text) parts.push({ text: item.text })
+  return parts.length ? parts : [{ text: '' }]
+}

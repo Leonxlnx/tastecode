@@ -1,0 +1,254 @@
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
+import type { ChatCommand } from '@yolren/contracts'
+import { OWN } from './chat/commands'
+import { light } from './menu'
+import { glideHeight } from './glide'
+import { reducedMotion } from './pages/motion'
+import { PRODUCT_NAME } from './product'
+
+const SHOWN = 60
+const WIDTH = 340
+const SIDE = 248
+const GAP = 8
+const LEAVE_MS = 130
+const RESIZE = { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+const ALONG = { duration: 160, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+
+export function matching(commands: ChatCommand[], typed: string): ChatCommand[] {
+  const query = typed.toLowerCase()
+  if (!query) return commands.slice(0, SHOWN)
+  const starts: ChatCommand[] = []
+  const words: ChatCommand[] = []
+  const inside: ChatCommand[] = []
+  const about: ChatCommand[] = []
+  for (const command of commands) {
+    const name = command.name.toLowerCase()
+    if (name.startsWith(query)) starts.push(command)
+    else if (name.split(/[-:_]/).some((word) => word.startsWith(query))) words.push(command)
+    else if (name.includes(query)) inside.push(command)
+    else if (query.length > 1 && command.description.toLowerCase().includes(query))
+      about.push(command)
+  }
+  return [...starts, ...words, ...inside, ...about].slice(0, SHOWN)
+}
+
+const whose = (command: ChatCommand) =>
+  OWN.some((own) => own === command) ? PRODUCT_NAME : command.own ? 'Yours' : 'Claude Code'
+
+/** What the sheet lists, when it isn't the slash commands: the skills under `$` and the MCP
+    servers under `@` (ResourceMenu.tsx), each row named with its marker. */
+export type MenuKind = {
+  marker: string
+  label: string
+  /** What it says with nothing to show. */
+  none: string
+  /** The card's foot: what Enter does with one, and whose it is. */
+  does: (command: ChatCommand) => string
+  whose: (command: ChatCommand) => string
+  /** One that can't be picked now (shown quieter). */
+  off?: (command: ChatCommand) => boolean
+}
+
+const SLASH: MenuKind = {
+  marker: '/',
+  label: 'Commands',
+  none: 'No command by that name',
+  does: (command) => (command.hint ? 'Puts it in the box' : 'Runs it'),
+  whose,
+}
+
+export function SlashMenu({
+  open,
+  anchor,
+  commands,
+  active,
+  onActive,
+  onPick,
+  kind = SLASH,
+}: {
+  open: boolean
+  anchor: RefObject<HTMLElement | null>
+  commands: ChatCommand[]
+  active: number
+  onActive: (at: number) => void
+  onPick: (command: ChatCommand) => void
+  kind?: MenuKind
+}) {
+  const sheet = useRef<HTMLDivElement>(null)
+  const scroll = useRef<HTMLDivElement>(null)
+  const highlight = useRef<HTMLSpanElement>(null)
+  const side = useRef<HTMLDivElement>(null)
+  const listHeight = useRef(0)
+  const sideAt = useRef<{ top: number; about: number; name?: string } | null>(null)
+  const sideGlide = useRef<Animation | null>(null)
+  const host = anchor.current?.closest<HTMLElement>('.nd') ?? null
+
+  const [shown, setShown] = useState({ commands, active })
+  if (open && (shown.commands !== commands || shown.active !== active))
+    setShown({ commands, active })
+  const [gone, setGone] = useState(!open)
+  if (open && gone) setGone(false)
+  useEffect(() => {
+    if (open) return
+    const timer = setTimeout(() => setGone(true), LEAVE_MS)
+    return () => clearTimeout(timer)
+  }, [open])
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const box = anchor.current?.getBoundingClientRect()
+    const el = sheet.current
+    if (!box || !el) return
+    el.style.left = `${Math.round(box.left)}px`
+    el.style.bottom = `${Math.round(innerHeight - box.top + GAP)}px`
+    el.style.width = `${Math.round(Math.min(WIDTH, box.width))}px`
+    el.style.maxHeight = `${Math.round(Math.max(160, box.top - GAP - 16))}px`
+  })
+  useLayoutEffect(() => {
+    if (!open) return
+    const row = sheet.current?.querySelector<HTMLElement>(`[data-at="${active}"]`)
+    light(highlight.current, row)
+    row?.scrollIntoView({ block: 'nearest' })
+  })
+  const litName = shown.commands[shown.active]?.name
+  useLayoutEffect(() => {
+    const el = side.current
+    const row = sheet.current?.querySelector<HTMLElement>(`[data-at="${shown.active}"]`)
+    const about = el?.querySelector<HTMLElement>('.yl-slash__about')
+    if (!el || !row || !about || !sheet.current || !open) {
+      sideAt.current = null
+      return
+    }
+    const was = sideAt.current
+    const box = sheet.current.getBoundingClientRect()
+    const right = box.right + GAP + SIDE <= innerWidth - 8
+    el.dataset['side'] = right ? 'right' : 'left'
+    el.style.left = `${Math.round(right ? box.right + GAP : box.left - GAP - SIDE)}px`
+    const aboutRest =
+      was && was.name === litName ? was.about : glideHeight(about, was?.about ?? 0, ALONG)
+    // The card's height as it will rest, whatever its white card is drawn at just now.
+    const height =
+      el.getBoundingClientRect().height - about.getBoundingClientRect().height + aboutRest
+    // Level with its row, but never hanging below the sheet (with a row or two left, the
+    // card is the taller one and stood over the chat box's edge).
+    const level = Math.min(row.getBoundingClientRect().top - 4, box.bottom - height)
+    const top = Math.round(Math.min(Math.max(level, 8), innerHeight - height - 8))
+    sideAt.current = { top, about: aboutRest, name: litName }
+    if (was?.top === top) return
+    const drawn = el.getBoundingClientRect().top
+    sideGlide.current?.cancel()
+    el.style.top = `${top}px`
+    if (was && !reducedMotion())
+      sideGlide.current = el.animate(
+        [{ translate: `0 ${drawn - top}px` }, { translate: '0 0' }],
+        ALONG,
+      )
+  })
+
+  const names = shown.commands.map((command) => command.name).join(' ')
+  useLayoutEffect(() => {
+    const box = scroll.current
+    if (!box) {
+      listHeight.current = 0
+      return
+    }
+    listHeight.current = glideHeight(box, listHeight.current, RESIZE)
+  }, [names, gone])
+
+  if (!host || gone) return null
+  const lit = shown.commands[shown.active]
+  return createPortal(
+    <>
+      <div
+        ref={sheet}
+        className="yl-dd yl-slash nd-menu"
+        role="listbox"
+        aria-label={kind.label}
+        data-closing={!open || undefined}
+        onMouseDown={(e) => e.preventDefault()}
+      >
+        <div className="yl-dd__card yl-slash__card">
+          <div ref={scroll} className="yl-slash__list">
+            <span ref={highlight} className="yl-dd__hl" aria-hidden />
+            {shown.commands.length === 0 ? (
+              <p className="yl-slash__none">{kind.none}</p>
+            ) : (
+              shown.commands.map((command, at) => (
+                <div
+                  key={command.name}
+                  data-at={at}
+                  className={`yl-dd__item yl-slash__item${kind.off?.(command) ? ' f-composer-off' : ''}`}
+                  role="option"
+                  aria-selected={at === shown.active}
+                  onPointerMove={() => {
+                    if (open && at !== active) onActive(at)
+                  }}
+                  onClick={() => open && onPick(command)}
+                >
+                  <span className="yl-slash__name">
+                    {kind.marker}
+                    {command.name}
+                  </span>
+                  {command.hint && <span className="yl-slash__hint">{command.hint}</span>}
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+        <div className="yl-slash__keys" aria-hidden>
+          <span className="yl-slash__key">
+            <kbd className="yl-dd__key">↑</kbd>
+            <kbd className="yl-dd__key">↓</kbd> Move
+          </span>
+          <span className="yl-slash__key">
+            <kbd className="yl-dd__key">↵</kbd> Use
+          </span>
+          <span className="yl-slash__key">
+            <kbd className="yl-dd__key">tab</kbd> Complete
+          </span>
+          <span className="yl-slash__key">
+            <kbd className="yl-dd__key">esc</kbd> Close
+          </span>
+        </div>
+      </div>
+      <div
+        ref={side}
+        className="yl-slash__side"
+        aria-hidden
+        data-closing={!open || undefined}
+        data-empty={!lit || undefined}
+      >
+        {lit && (
+          <div className="yl-slash__side-in">
+            <div className="yl-slash__about">
+              <div key={lit.name} className="yl-slash__words">
+                <p className="yl-slash__about-name">
+                  {kind.marker}
+                  {lit.name}
+                  {lit.hint && <span className="yl-slash__about-hint">{lit.hint}</span>}
+                </p>
+                {lit.description && <p className="yl-slash__desc">{lit.description}</p>}
+              </div>
+            </div>
+            <div className="yl-slash__about-foot">
+              <kbd className="yl-dd__key">↵</kbd>
+              {/* Keyed by their words, not the command: they fade in only when they change
+                  (the user: "Runs it" staying put needs no animation). */}
+              <span key={`does:${kind.does(lit)}`} className="yl-slash__about-does yl-slash__words">
+                {kind.does(lit)}
+              </span>
+              <span
+                key={`whose:${kind.whose(lit)}`}
+                className="yl-slash__about-whose yl-slash__words"
+              >
+                {kind.whose(lit)}
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+    </>,
+    host,
+  )
+}
