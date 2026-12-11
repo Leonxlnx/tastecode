@@ -146,7 +146,7 @@ import {
   type AgentToolsGrant,
   type BrowserToolsBroker,
 } from './agent-tools-mcp.js'
-import { ComputerUseBroker } from './computer-use/broker.js'
+import { ComputerUseBroker, type ApprovalClient } from './computer-use/broker.js'
 import type { ComputerDriver } from './computer-use/driver.js'
 import {
   SUBAGENT_INSTRUCTIONS,
@@ -2257,6 +2257,14 @@ export class Orchestrator {
   /** Turning it off also ends every chat's control and permission. */
   setComputerUseEnabled(enabled: boolean): ComputerUseStatus {
     return this.#computerUse.setEnabled(enabled)
+  }
+
+  /**
+   * A paired phone gave the chat new input: a computer-use permission given at the computer
+   * does not cover it, so the chat's next action asks again.
+   */
+  withdrawComputerUse(threadId: string): void {
+    this.#computerUse.withdraw(threadId)
   }
 
   /** The user's Stop: one chat's control (and its turn), or every chat's. */
@@ -5753,11 +5761,20 @@ export class Orchestrator {
     }
   }
 
-  respondToApproval(threadId: string, approvalId: string, decision: ApprovalDecision): void {
+  /**
+   * `client` says where the answer came from; computer use may be allowed only from the
+   * window on this computer (ComputerUseAllowRefusedError otherwise).
+   */
+  respondToApproval(
+    threadId: string,
+    approvalId: string,
+    decision: ApprovalDecision,
+    client: ApprovalClient,
+  ): void {
     // TasteCode asked this one itself, about starting a sub-agent.
     if (this.#subagents.answer(threadId, approvalId, decision)) return
     // Or about using the computer.
-    if (this.#computerUse.answer(threadId, approvalId, decision)) return
+    if (this.#computerUse.answer(threadId, approvalId, decision, client)) return
     this.#get(threadId).session.respondToApproval(approvalId, decision)
   }
 

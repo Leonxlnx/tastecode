@@ -1,7 +1,13 @@
 import type { ComputerUseStatus, DomainEvent } from '@harness/contracts'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentToolError } from '../agent-tools-mcp.js'
-import { COMPUTER_APPROVAL_PREFIX, ComputerUseBroker, type ComputerUseHost } from './broker.js'
+import {
+  COMPUTER_ALLOW_ON_DESKTOP_ONLY,
+  COMPUTER_APPROVAL_PREFIX,
+  ComputerUseAllowRefusedError,
+  ComputerUseBroker,
+  type ComputerUseHost,
+} from './broker.js'
 import { ComputerDriverError, type ComputerDriver } from './driver.js'
 
 /** A driver that records what it was asked and touches nothing. */
@@ -70,7 +76,7 @@ function setup(options: { enabled?: boolean; driver?: ComputerDriver | null } = 
       const ask = asks()[seen]
       if (!ask) return
       clearInterval(timer)
-      broker.answer(ask.threadId, ask.id, decision)
+      broker.answer(ask.threadId, ask.id, decision, 'desktop')
     }, 1)
   }
   return { broker, host, events, statuses, turns, asks, resolved, answerNext, signal, ...fake }
@@ -175,14 +181,90 @@ describe('computer use broker', () => {
     ).rejects.toThrow(/has not answered yet/)
     const pending = broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
     expect(asks()).toHaveLength(1)
-    expect(broker.answer('chat-a', asks()[0]!.id, 'approve')).toBe(true)
+    expect(broker.answer('chat-a', asks()[0]!.id, 'approve', 'desktop')).toBe(true)
     await expect(pending).resolves.toMatchObject({ png: 'iVBORw0KGgo=' })
   })
 
   it('leaves approvals that are not its own to the agent, and keeps late answers to its own', () => {
     const { broker } = setup()
-    expect(broker.answer('chat-a', 'codex-approval-1', 'approve')).toBe(false)
-    expect(broker.answer('chat-a', `${COMPUTER_APPROVAL_PREFIX}gone`, 'approve')).toBe(true)
+    expect(broker.answer('chat-a', 'codex-approval-1', 'approve', 'desktop')).toBe(false)
+    expect(broker.answer('chat-a', `${COMPUTER_APPROVAL_PREFIX}gone`, 'approve', 'desktop')).toBe(
+      true,
+    )
+  })
+
+  describe('only the computer can allow it', () => {
+    it('refuses "Allow" and "Always" from a phone, keeps the ask open and does not act', async () => {
+      const { broker, signal, asks, resolved, calls } = setup()
+      const shot = broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+      await vi.waitFor(() => expect(asks()).toHaveLength(1))
+      const ask = asks()[0]!
+      for (const decision of ['approve', 'approve-session'] as const) {
+        expect(() => broker.answer('chat-a', ask.id, decision, 'phone')).toThrow(
+          ComputerUseAllowRefusedError,
+        )
+      }
+      expect(() => broker.answer('chat-a', ask.id, 'approve', 'phone')).toThrow(
+        COMPUTER_ALLOW_ON_DESKTOP_ONLY,
+      )
+      // Still open for the person at the computer, and nothing ran.
+      expect(resolved()).toEqual([])
+      expect(calls).toEqual([])
+      // An ask that already ended, or a guessed id, cannot be allowed from a phone either.
+      expect(() =>
+        broker.answer('chat-a', `${COMPUTER_APPROVAL_PREFIX}gone`, 'approve-session', 'phone'),
+      ).toThrow(ComputerUseAllowRefusedError)
+
+      expect(broker.answer('chat-a', ask.id, 'approve', 'desktop')).toBe(true)
+      await expect(shot).resolves.toMatchObject({ png: 'iVBORw0KGgo=' })
+      expect(calls).toEqual([['screenshot', { width: 1280, height: 720 }]])
+    })
+
+    it('a call that only a phone answered with "Allow" runs out without acting', async () => {
+      const { broker, signal, asks, calls } = setup()
+      const shot = broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+      await vi.waitFor(() => expect(asks()).toHaveLength(1))
+      expect(() => broker.answer('chat-a', asks()[0]!.id, 'approve', 'phone')).toThrow()
+      await expect(shot).rejects.toThrow(/has not answered yet/)
+      expect(calls).toEqual([])
+    })
+
+    it('lets a phone say no or stop the turn', async () => {
+      const { broker, host, signal, asks, resolved, calls } = setup()
+      const first = broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+      await vi.waitFor(() => expect(asks()).toHaveLength(1))
+      expect(broker.answer('chat-a', asks()[0]!.id, 'deny', 'phone')).toBe(true)
+      await expect(first).rejects.toThrow(/did not allow/)
+      expect(resolved()).toEqual([asks()[0]!.id])
+
+      const second = broker.run({ threadId: 'chat-b' }, { action: 'screenshot' }, signal)
+      await vi.waitFor(() => expect(asks()).toHaveLength(2))
+      expect(broker.answer('chat-b', asks()[1]!.id, 'abort', 'phone')).toBe(true)
+      await expect(second).rejects.toThrow(/did not allow/)
+      expect(host.interrupt).toHaveBeenCalledWith('chat-b')
+      expect(calls).toEqual([])
+    })
+
+    it('does not carry "Always" from the computer over to what a phone asked for', async () => {
+      const { broker, signal, asks, answerNext, calls } = setup()
+      answerNext('approve-session')
+      await broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+      await broker.run({ threadId: 'chat-a' }, { action: 'key', keys: 'Enter' }, signal)
+      expect(asks()).toHaveLength(1)
+      expect(calls).toHaveLength(2)
+
+      // The phone sends the chat a message: its next action asks again.
+      broker.withdraw('chat-a')
+      const typed = broker.run({ threadId: 'chat-a' }, { action: 'type', text: 'hi' }, signal)
+      await vi.waitFor(() => expect(asks()).toHaveLength(2))
+      expect(() => broker.answer('chat-a', asks()[1]!.id, 'approve-session', 'phone')).toThrow(
+        ComputerUseAllowRefusedError,
+      )
+      expect(calls).toHaveLength(2)
+      expect(broker.answer('chat-a', asks()[1]!.id, 'approve', 'desktop')).toBe(true)
+      await typed
+      expect(calls.at(-1)).toEqual(['type', 'hi'])
+    })
   })
 
   it('lets one chat control the computer at a time', async () => {
@@ -227,7 +309,7 @@ describe('computer use broker', () => {
     // Even "Always this session" is gone: the next action asks again.
     const again = broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
     await vi.waitFor(() => expect(asks()).toHaveLength(2))
-    broker.answer('chat-a', asks()[1]!.id, 'approve')
+    broker.answer('chat-a', asks()[1]!.id, 'approve', 'desktop')
     await expect(again).resolves.toBeDefined()
   })
 

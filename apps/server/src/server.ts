@@ -34,6 +34,7 @@ import { PushBus } from './push-bus.js'
 import { storeLocation } from './data-location.js'
 import { acquireDataLease } from './data-lease.js'
 import { BrowserCommandCoordinator } from './browser-commands.js'
+import { ComputerUseAllowRefusedError } from './computer-use/broker.js'
 import { WindowsComputerDriver } from './computer-use/windows-driver.js'
 import { PreviewCaptureCoordinator } from './preview-capture.js'
 import type { CheckoutPullRequests } from './checkout-pull-request.js'
@@ -1034,6 +1035,10 @@ export function startServer(
       }
       if (error instanceof InvalidHistoryCursorError) {
         respondError(socket, id, ErrorCode.BAD_REQUEST, error.message)
+        return
+      }
+      if (error instanceof ComputerUseAllowRefusedError) {
+        respondError(socket, id, ErrorCode.FORBIDDEN, error.message)
         return
       }
       respondError(
@@ -2060,6 +2065,8 @@ export function startServer(
 
       case 'thread.sendTurn': {
         const p = parseParams(method, params)
+        // What a phone asks for is not covered by computer use allowed at the computer.
+        if (phoneLinks.has(socket)) orchestrator.withdrawComputerUse(p.threadId)
         if (providerHistoryReady?.runningElsewhere(p.threadId))
           throw new Error(
             `This chat is running in ${elsewhereName(p.threadId)} right now. Send your message when that turn ends.`,
@@ -2104,18 +2111,26 @@ export function startServer(
 
       case 'thread.steerQueuedTurn': {
         const p = parseParams(method, params)
+        if (phoneLinks.has(socket)) orchestrator.withdrawComputerUse(p.threadId)
         await orchestrator.steerQueuedTurn(p.threadId, p.queuedTurnId)
         return {}
       }
 
       case 'thread.respondToApproval': {
         const p = parseParams(method, params)
-        orchestrator.respondToApproval(p.threadId, p.approvalId, p.decision)
+        // Phone links are the only clients that are not this computer's own window.
+        orchestrator.respondToApproval(
+          p.threadId,
+          p.approvalId,
+          p.decision,
+          phoneLinks.has(socket) ? 'phone' : 'desktop',
+        )
         return {}
       }
 
       case 'thread.respondToUserInput': {
         const p = parseParams(method, params)
+        if (phoneLinks.has(socket)) orchestrator.withdrawComputerUse(p.threadId)
         orchestrator.respondToUserInput(p.threadId, p.requestId, p.answers)
         return {}
       }

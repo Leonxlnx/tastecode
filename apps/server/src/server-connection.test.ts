@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { connect, createServer, Server, type Socket } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { WebSocket, type ServerOptions, type WebSocketServer } from 'ws'
 import { InvalidHistoryCursorError } from './history-page.js'
 import { PHONE_ACCESS_UNAVAILABLE } from './phone-access.js'
@@ -66,6 +66,10 @@ const state = vi.hoisted(() => ({
   simulatorSettings: undefined as string | undefined,
   /** Threads with a prompt on its way, as the orchestrator was told. */
   submitting: [] as string[],
+  /** The real computer-use broker's answer rule, which the server feeds with who answered. */
+  computerUse: undefined as
+    | undefined
+    | { answer(threadId: string, approvalId: string, decision: never, client: never): boolean },
 }))
 const temporary: string[] = []
 
@@ -196,6 +200,13 @@ vi.mock('./store.js', () => ({
 vi.mock('./orchestrator.js', () => ({
   resolveWorkspacePath: (workspace: string) => workspace,
   Orchestrator: class {
+    respondToApproval(threadId: string, approvalId: string, decision: string, client: string) {
+      state.handled.push(`respondToApproval(${threadId}, ${approvalId}, ${decision}, ${client})`)
+      state.computerUse?.answer(threadId, approvalId, decision as never, client as never)
+    }
+    withdrawComputerUse(threadId: string) {
+      state.handled.push(`withdrawComputerUse(${threadId})`)
+    }
     async protectStoredCheckpoints() {}
     refreshLifecycle() {}
     async recoverWorktrees() {
@@ -2043,6 +2054,21 @@ describe('feedback routes', () => {
 })
 
 describe('phone links', () => {
+  beforeAll(async () => {
+    const { ComputerUseBroker } = await import('./computer-use/broker.js')
+    state.computerUse = new ComputerUseBroker(
+      {
+        turnOf: () => 'turn',
+        record: () => {},
+        interrupt: async () => {},
+        enabled: () => true,
+        setEnabled: () => {},
+        changed: () => {},
+      },
+      undefined,
+    )
+  })
+
   async function desktopClient(port: number) {
     const client = new WebSocket(`ws://127.0.0.1:${port}`)
     const messages: Array<Record<string, unknown>> = []
@@ -2208,6 +2234,82 @@ describe('phone links', () => {
         ),
       )
       expect(phone.frames.some((frame) => frame['channel'] === 'phone.changed')).toBe(false)
+      phone.socket.terminate()
+    } finally {
+      desktop.client.terminate()
+    }
+  })
+
+  it('lets only the desktop allow computer use; a phone may say no, and its messages take back an allow', async () => {
+    vi.stubEnv('HARNESS_PHONE_PORT', '0')
+    vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
+    const { port } = await listen()
+    const desktop = await desktopClient(port)
+    try {
+      desktop.client.send(JSON.stringify({ id: 'pair', method: 'phone.startPairing', params: {} }))
+      await vi.waitFor(() =>
+        expect(desktop.messages.find((message) => message['id'] === 'pair')).toBeDefined(),
+      )
+      const reply = desktop.messages.find((message) => message['id'] === 'pair') as {
+        result: { status: { port: number }; pairing: { uri: string } }
+      }
+      const encoded = new URL(reply.result.pairing.uri).searchParams.get('p') ?? ''
+      const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString()) as {
+        key: string
+        secret: string
+      }
+      const phone = await phoneLink(reply.result.status.port, payload.key, {
+        v: 1,
+        name: 'iPhone',
+        pair: payload.secret,
+      })
+      await vi.waitFor(() => expect(phone.frames[0]).toMatchObject({ channel: 'server.welcome' }))
+
+      const answer = (id: string, approvalId: string, decision: string) => ({
+        id,
+        method: 'thread.respondToApproval',
+        params: { threadId: 't', approvalId, decision },
+      })
+      send(phone, answer('allow', 'computer-use-1', 'approve'))
+      send(phone, answer('always', 'computer-use-1', 'approve-session'))
+      send(phone, answer('deny', 'computer-use-1', 'deny'))
+      send(phone, answer('stop', 'computer-use-1', 'abort'))
+      send(phone, answer('agent', 'codex-approval-1', 'approve'))
+      send(phone, {
+        id: 'send',
+        method: 'thread.sendTurn',
+        params: { threadId: 't', text: 'go on' },
+      })
+      await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(6))
+      const answers = Object.fromEntries(
+        phone.frames.filter((frame) => 'id' in frame).map((frame) => [frame['id'], frame]),
+      )
+      expect(answers['allow']).toMatchObject({
+        error: { code: 'forbidden', message: 'Computer use can only be allowed on the computer.' },
+      })
+      expect(answers['always']).toMatchObject({ error: { code: 'forbidden' } })
+      expect(answers['deny']).toMatchObject({ result: {} })
+      expect(answers['stop']).toMatchObject({ result: {} })
+      // The agent's own approvals stay the phone's to answer.
+      expect(answers['agent']).toMatchObject({ result: {} })
+      expect(answers['send']).toMatchObject({ result: {} })
+      expect(state.handled).toEqual(
+        expect.arrayContaining([
+          'respondToApproval(t, computer-use-1, approve, phone)',
+          'respondToApproval(t, computer-use-1, approve-session, phone)',
+          'withdrawComputerUse(t)',
+        ]),
+      )
+
+      desktop.client.send(JSON.stringify(answer('desk', 'computer-use-1', 'approve')))
+      await vi.waitFor(() =>
+        expect(desktop.messages.find((message) => message['id'] === 'desk')).toMatchObject({
+          result: {},
+        }),
+      )
+      expect(state.handled).toContain('respondToApproval(t, computer-use-1, approve, desktop)')
+      // Only what a phone sends takes an allow back.
+      expect(state.handled.filter((line) => line.startsWith('withdraw'))).toHaveLength(1)
       phone.socket.terminate()
     } finally {
       desktop.client.terminate()
