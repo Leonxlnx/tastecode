@@ -163,6 +163,53 @@ async function play(text) {
     }, 200)
     return
   }
+  const apiError = /apierror (\d{3})/.exec(text)?.[1]
+  if (apiError) {
+    // Not captured from a real CLI: shaped after the SDK's SDKAssistantMessage (`error`)
+    // and what PR #2644 describes of claude 2.1.332. A request the API refused comes back
+    // as an assistant message the CLI makes up (model `<synthetic>`), then a `success`
+    // result with is_error and the same text. The 400 text is the one reported in #2403.
+    const [error, body] = API_ERRORS[apiError]
+    const message = `API Error: ${apiError} ${body}`
+    send({
+      type: 'assistant',
+      message: {
+        id: crypto.randomUUID(),
+        type: 'message',
+        role: 'assistant',
+        model: '<synthetic>',
+        content: [{ type: 'text', text: message }],
+        stop_reason: 'stop_sequence',
+        usage: { input_tokens: 0, output_tokens: 0 },
+      },
+      parent_tool_use_id: null,
+      error,
+      session_id: sessionId,
+      uuid: crypto.randomUUID(),
+    })
+    send({
+      type: 'result',
+      subtype: 'success',
+      is_error: true,
+      duration_ms: 1,
+      duration_api_ms: 0,
+      num_turns: 1,
+      result: message,
+      stop_reason: 'stop_sequence',
+      session_id: sessionId,
+      total_cost_usd: 0,
+      usage: {
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 0,
+      },
+      modelUsage: {},
+      permission_denials: [],
+      uuid: crypto.randomUUID(),
+    })
+    return
+  }
   if (text.includes('tool')) {
     const input = { command: 'echo hi', description: 'Say hi' }
     assistant('msg-tool', [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input }])
@@ -214,6 +261,19 @@ async function play(text) {
   stream({ type: 'content_block_stop', index: 0 })
   assistant('msg-reply', [{ type: 'text', text: 'Hello there' }])
   result(false)
+}
+
+/** The `error` an API error message names, and the API's answer it quotes, by HTTP status. */
+const API_ERRORS = {
+  400: [
+    'invalid_request',
+    '{"type":"error","error":{"type":"invalid_request_error","message":"Claude Code 2.1.278 does not support this model; version 2.1.280 or newer is required.","details":{"error_code":"claude_code_version_too_old"}}}',
+  ],
+  429: [
+    'rate_limit',
+    '{"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your rate limit."}}',
+  ],
+  529: ['overloaded', '{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}'],
 }
 
 const answers = {
