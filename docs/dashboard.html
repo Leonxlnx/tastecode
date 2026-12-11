@@ -293,10 +293,10 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-10 dev a6d5e7f22 (#2730, #2754, #2768, #2772, #2801 and #2805 merged, then in the
-          evening #2807, #2810 to #2822 and #2824), on dev since 3317d2ad6 the luneri-ui landing (PR
-          #2712, base 26f261e61) · launch Tuesday 2026-12-15 · parallel runs #2806, #2808, #2809
-          after the launch · nightly 8a60342f · main dd8f4264</span
+          >2026-12-11 dev 7a22b2b56 (in the evening #2823, #2825 to #2835, #2839, #2841 and #2844 to
+          #2851 merged; computer use, the rename and #2840 held), on dev since 3317d2ad6 the
+          luneri-ui landing (PR #2712, base 26f261e61) · launch Tuesday 2026-12-15 · parallel runs
+          #2806, #2808, #2809 after the launch · nightly 8a60342f · main dd8f4264</span
         >
       </div>
     </div>
@@ -441,6 +441,33 @@
           stay open drafts for after the launch, and so does mentioning project files with @ (QA
           round 6: @ lists only MCP servers). Not verified on this dev: a packaged build, a QA
           round, a Claude Code turn in the new interface, packaged macOS or Linux builds.
+        </p>
+        <p class="sub">
+          December 11, evening, dev 7a22b2b56: with Leon's go, last night's drafts landed one PR at
+          a time in the order tested together on <code>integrate/night-1211</code> (hosted CI run
+          48705783056 green there): the account-list stack
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2823">#2823</a> (contracts),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2826">#2826</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2833">#2833</a> and
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2835">#2835</a>; plan mode
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2825">#2825</a> (contracts) and
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2832">#2832</a>;
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2827">#2827</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2828">#2828</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2829">#2829</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2830">#2830</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2831">#2831</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2834">#2834</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2839">#2839</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2841">#2841</a> (with the first-word
+          commit and the <code>live</code> merge fix),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2844">#2844</a> and the test-only
+          fixes #2845 to #2851. Each had a green hosted CI run (Windows and macOS) on the head that
+          merged, or a docs-only conflict resolution on top of one. Held as open drafts: the rename
+          (#2836) until Leon confirms the name, computer use (#2837, #2838, #2842, #2843) until a
+          real test with Leon and one open security question, and #2840, the alternative to #2841.
+          Not verified on this dev: a QA round, a Claude Code turn in the new interface, packaged
+          macOS or Linux builds.
         </p>
         <div class="lanes">
           <div class="lane l-done">
@@ -927,8 +954,132 @@
             </ul>
           </div>
 
+          <div class="lane l-done">
+            <header>Merged on the evening of December 11 <span class="count">12</span></header>
+            <ul>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Skills and MCP servers listed and changed for the chat's account
+                  <span class="d">#2823 (contracts), #2826, #2833; bugs 46 and 54</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Where an agent loads one of its own MCP servers from
+                  <span class="d">#2835; bug 37</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Plan mode, a plan card to build or revise
+                  <span class="d">#2825 (contracts), #2832</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Line comments in Changes, sent to the chat
+                  <span class="d">#2827</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Restore puts back only the files the chat changed itself
+                  <span class="d">#2828; bug 47 part b</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Links and file names in replies open inside the app
+                  <span class="d">#2829</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Helpers name their account and run on any configured provider
+                  <span class="d">#2830, #2831</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >The in-app Browser keeps sign-ins, runs extensions, asks for permissions,
+                  downloads, finds and zooms
+                  <span class="d">#2834</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >An animated background, in Settings › Appearance
+                  <span class="d">#2839; off by default</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >A streamed answer revealed at an even pace, its first words at once
+                  <span class="d">#2841, with the first-word commit and the live merge fix</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Pull request status and Fix CI in the Changes foot
+                  <span class="d">#2844</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Tests that held only on an idle machine
+                  <span class="d">#2845 to #2851, test-only</span>
+                </span>
+              </li>
+            </ul>
+          </div>
+
           <div class="lane l-todo">
-            <header>Still open on dev a6d5e7f22 <span class="count">10</span></header>
+            <header>Held on December 11 <span class="count">3</span></header>
+            <ul>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >The rename
+                  <span class="d"
+                    >#2836 (rename to Syntax), open draft: waits for Leon's answer that the name is
+                    final</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Computer use
+                  <span class="d"
+                    >#2837 (contracts), #2838, #2842, #2843, open drafts: wait for a real test with
+                    Leon and one open security question</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Stream frames
+                  <span class="d">#2840, open draft: the alternative to #2841, parked</span>
+                </span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="lane l-todo">
+            <header>Still open from December 10 <span class="count">10</span></header>
             <ul>
               <li>
                 <i class="tick"></i>
@@ -963,8 +1114,8 @@
                 <span
                   >The rename
                   <span class="d"
-                    >one source for the name is on dev (#2728, #2732); waiting for the new
-                    name</span
+                    >one source for the name is on dev (#2728, #2732); the rename itself is #2836,
+                    held (see above)</span
                   >
                 </span>
               </li>
@@ -1010,11 +1161,10 @@
                   >QA round 6, bugs 42 to 55: what is left
                   <span class="d"
                     >answered by the evening's merges, not rechecked by QA yet: 42 to 45, 47 part a,
-                    48 to 51, 52 first half, 53 and 55; still open: 46 and 54 (a Codex chat on
-                    another account lists the default account's skills and MCP servers; options
-                    only, they need packages/contracts), 47 part b (a restore also reverts files the
-                    chat never touched; options only), 52 second half (the $ list misses Grok's
-                    project skills), how a chat's account shows (45)</span
+                    48 to 51, 52 first half, 53 and 55; 46 and 54 (#2823, #2826, #2833) and 47 part
+                    b (#2828) merged on December 11, not rechecked by QA yet; still open: 52 second
+                    half (the $ list misses Grok's project skills), how a chat's account shows
+                    (45)</span
                   >
                 </span>
               </li>
@@ -1043,7 +1193,7 @@
           </div>
 
           <div class="lane l-todo">
-            <header>Waiting on Leon <span class="count">5</span></header>
+            <header>Waiting on Leon <span class="count">4</span></header>
             <ul>
               <li>
                 <i class="tick"></i>
@@ -1057,17 +1207,10 @@
               <li>
                 <i class="tick"></i>
                 <span
-                  >What a restore reverts
-                  <span class="d">bug 47 part b, options in the fix report</span>
-                </span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span
-                  >A contracts change for account-aware lists
+                  >The held drafts
                   <span class="d"
-                    >bugs 46 and 54 (skills and MCP servers of a chat's account), bug 37 (where an
-                    MCP server comes from)</span
+                    >the new name (#2836); a real computer-use test and its security question
+                    (#2837, #2838, #2842, #2843); #2840 or keep #2841</span
                   >
                 </span>
               </li>
