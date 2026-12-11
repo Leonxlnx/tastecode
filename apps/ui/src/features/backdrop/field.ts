@@ -1172,7 +1172,6 @@ export class Field {
     const B = this.B
     const t = this.t
     const sd = this.sd
-    const full = this.full
     let v: number
     // Long soft bands of light along a diagonal, like a slow exposure of sunlit leaves: two
     // stretched noise layers of different widths, drifting along the streak, under a broad
@@ -1194,7 +1193,6 @@ export class Field {
 
   private tubes(px: number, py: number): number {
     const A = this.A
-    const B = this.B
     const t = this.t
     const sd = this.sd
     const full = this.full
@@ -1280,7 +1278,6 @@ export class Field {
   }
 
   private tiles(px: number, py: number): number {
-    const A = this.A
     const B = this.B
     const t = this.t
     const sd = this.sd

@@ -67,7 +67,7 @@ function acquireWorker(): Worker | null {
       worker = null
       users = 0
       replies.clear()
-      for (const f of [...onBroken]) f()
+      for (const f of onBroken) f()
     }
   }
   clearTimeout(lingerTimer)
