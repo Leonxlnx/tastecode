@@ -231,6 +231,44 @@ describe('computer use broker', () => {
     await expect(again).resolves.toBeDefined()
   })
 
+  it('ends the action under way when the turn ends or the agent hangs up', async () => {
+    const typing = () =>
+      fakeDriver({
+        type: vi.fn(
+          (_text: string, signal: AbortSignal) =>
+            new Promise<void>((_resolve, reject) => {
+              signal.addEventListener('abort', () => reject(new ComputerDriverError('cancelled')))
+            }),
+        ),
+      })
+    // The user's own Stop of the turn.
+    const first = typing()
+    const a = setup({ driver: first.driver })
+    a.answerNext('approve-session')
+    await a.broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, a.signal)
+    const long = a.broker.run({ threadId: 'chat-a' }, { action: 'type', text: 'long' }, a.signal)
+    await vi.waitFor(() => expect(first.driver.type).toHaveBeenCalled())
+    a.broker.turnEnded('chat-a')
+    await expect(long).rejects.toThrow(AgentToolError)
+    expect(first.driver.close).toHaveBeenCalled()
+
+    // The engine cancelled the call.
+    const second = typing()
+    const b = setup({ driver: second.driver })
+    b.answerNext('approve-session')
+    await b.broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, b.signal)
+    const call = new AbortController()
+    const cancelled = b.broker.run(
+      { threadId: 'chat-a' },
+      { action: 'type', text: 'long' },
+      call.signal,
+    )
+    await vi.waitFor(() => expect(second.driver.type).toHaveBeenCalled())
+    call.abort()
+    await expect(cancelled).rejects.toThrow(AgentToolError)
+    expect(second.driver.close).toHaveBeenCalled()
+  })
+
   it('turning it off ends every permission and closes the helper, without stopping turns', async () => {
     const { broker, signal, answerNext, host, driver } = setup()
     answerNext('approve-session')
