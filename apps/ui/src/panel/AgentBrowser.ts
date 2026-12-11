@@ -69,6 +69,13 @@ function shell(): AgentShell | undefined {
   return typeof bridge === 'object' && bridge !== null ? (bridge as AgentShell) : undefined
 }
 
+/** A shell call's error as the agent reads it: without Electron's "Error invoking remote
+    method '…': Error: " wrapping, so a failed load reads as Chromium's words. */
+export function shellError(error: unknown): Error {
+  const message = error instanceof Error ? error.message : String(error)
+  return new Error(message.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, ''))
+}
+
 /** An agent can drive this window's Browser: the desktop app's <webview> and the shell's
     two calls are there, and the engine hears the server. */
 export function agentCanDrive(): boolean {
@@ -537,9 +544,17 @@ export function useAgentBrowser(pane: {
     const run = async (): Promise<AgentBrowserAnswer> => {
       const refuse = (error: string): AgentBrowserAnswer => ({ id: command.id, ok: false, error })
       const calls = shell()
-      const isolated = calls?.agentBrowserIsolated
-      const act = calls?.agentBrowserAct
-      if (!isolated || !act) return refuse('This window has no browser an agent can use.')
+      const isolatedCall = calls?.agentBrowserIsolated
+      const actCall = calls?.agentBrowserAct
+      if (!isolatedCall || !actCall) return refuse('This window has no browser an agent can use.')
+      const isolated = (id: number, code: string) =>
+        isolatedCall(id, code).catch((error: unknown) => {
+          throw shellError(error)
+        })
+      const act = (id: number, request: AgentAct) =>
+        actCall(id, request).catch((error: unknown) => {
+          throw shellError(error)
+        })
       const now = latest.current
       let target = now.first && now.session === 'agent' ? view.current : null
       if (!target) {

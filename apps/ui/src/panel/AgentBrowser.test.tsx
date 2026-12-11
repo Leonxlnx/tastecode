@@ -8,6 +8,7 @@ import {
   NO_PAGE,
   runAgentCommand,
   SESSION_PARTITION,
+  shellError,
   scalePng,
   showChat,
   stopAgent,
@@ -113,6 +114,17 @@ afterEach(() => {
 })
 
 describe('running an agent’s command on a page', () => {
+  it('reads a shell error without Electron’s IPC wrapping', () => {
+    expect(
+      shellError(
+        new Error(
+          "Error invoking remote method 'harness:agentBrowserAct': Error: ERR_CONNECTION_REFUSED (-102) loading 'http://127.0.0.1:4699/'",
+        ),
+      ).message,
+    ).toBe("ERR_CONNECTION_REFUSED (-102) loading 'http://127.0.0.1:4699/'")
+    expect(shellError('plain').message).toBe('plain')
+  })
+
   it('opens only http and https pages', async () => {
     const page = guest()
     expect(await run({ action: 'open', url: 'http://127.0.0.1:5173/' }, page)).toMatchObject({
