@@ -33,20 +33,23 @@ import { caretAt, selectionIn } from './message'
 
 /**
  * The menu for a chat box: `field` is its text, `form` the box it stands over; `cwd` the
- * folder (null: none), `agent` the agent the message goes to (empty: the folder's). `menu` is
- * what the box mounts; `start` puts a marker in where you were typing (`place`).
+ * folder (null: none), `agent` the agent the message goes to (empty: the folder's), `account`
+ * its account (empty: the one its new chats start on). `menu` is what the box mounts; `start`
+ * puts a marker in where you were typing (`place`).
  */
 export function useResourceMenu({
   field,
   form,
   cwd,
   agent,
+  account = '',
   place,
 }: {
   field: RefObject<HTMLDivElement | null>
   form: RefObject<HTMLFormElement | null>
   cwd: string | null
   agent: string
+  account?: string
   place: () => Range
 }) {
   const [typing, setTyping] = useState<{
@@ -58,7 +61,7 @@ export function useResourceMenu({
   const [marker, setMarker] = useState<Marker>('$')
   const [lit, setLit] = useState<string | null>(null)
   const [shut, setShut] = useState<string | null>(null)
-  const list = useResources(KINDS[marker], cwd ?? '', agent)
+  const list = useResources(KINDS[marker], cwd ?? '', agent, account)
   const items = typing && cwd ? ranked(list?.items ?? [], typing.query, typing.taken) : []
   const open = typing !== null && shut !== `${typing.marker}${typing.query}`
   const first = items.findIndex((item) => !item.off)
@@ -97,7 +100,7 @@ export function useResourceMenu({
       setTyping({ marker: found.marker, query: found.query, taken })
       setLit(null)
     }
-    if (cwd) askResources(KINDS[found.marker], cwd, agent)
+    if (cwd) askResources(KINDS[found.marker], cwd, agent, account)
   }
 
   /** Puts a pick in the message in place of what's typed, a space after it. */

@@ -1,0 +1,5 @@
+/* Links in what an agent writes (features/links). A file link has no address, so the
+   pointer says it can be clicked; it looks like the chat's other links (.yl-md__link). */
+.f-links-file {
+  cursor: pointer;
+}

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import type { Item } from '@harness/contracts'
 import {
@@ -705,9 +706,14 @@ describe('turn boundaries', () => {
           if (random(2) === 0) items = [...items, row(lastTurn, kinds[random(kinds.length)]!)]
         }
         const active = random(3) === 0 ? undefined : `turn-${turn}`
-        expect(project(items, undefined, active), `sequence ${sequence}, step ${step}`).toEqual(
-          projectThreadItems(items, undefined, active),
-        )
+        const incremental = project(items, undefined, active)
+        const full = projectThreadItems(items, undefined, active)
+        // 6,000 toEqual calls were two thirds of this test's time, which under load ran past
+        // its 5 s timeout. Strictly equal projections also pass toEqual, so only the others
+        // go through it, which still fails them with its diff.
+        if (!isDeepStrictEqual(incremental, full)) {
+          expect(incremental, `sequence ${sequence}, step ${step}`).toEqual(full)
+        }
       }
     }
   })

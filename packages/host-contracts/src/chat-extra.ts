@@ -16,6 +16,21 @@ export type ChatCan = {
   images?: boolean
 }
 
+/** What a chat's setup carries beyond the designer's fields. */
+export type ChatSetupExtras = {
+  /** Plan mode: the chat's next message asks the agent for a plan and changes no files. Only
+      for an agent that can (`AgentCan.plan`). Absent: an ordinary message. */
+  plan?: boolean
+}
+
+/** What the agent's words carry beyond the designer's fields. */
+export type ChatTextExtras = {
+  /** They are a plan a turn in plan mode handed back, to be built or changed. `native`: the
+      agent's own plan mode marked it; `plain`: the agent has none, so it was asked to only
+      plan, ran read-only, and its last words are taken as the plan. */
+  plan?: 'native' | 'plain'
+}
+
 /** What `chat.send` carries beyond the designer's fields. */
 export type ChatSendExtras = {
   /** The account a new chat runs as: an id among its agent's accounts (`agents.state`), such

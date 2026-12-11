@@ -8,12 +8,15 @@
  * `composer-inventory.ts`): a skill goes into a message as `$name` and a server as `@id`; one
  * that's switched off, needs a sign-in or failed to start is listed with why, and can't be
  * picked; a failed read keeps the last list. The window's message may name no agent (the
- * folder's newest chat's, else a new chat's), as `chat.commands` does. An ACP agent, a
+ * folder's newest chat's, else a new chat's), as `chat.commands` does, and no account (the
+ * one the agent's new chats start on): an agent's own skills and servers live in one of its
+ * accounts' folders, so a chat lists its own account's, not the default one's. An ACP agent, a
  * custom harness or an API connection has neither list on the server: theirs are empty.
  */
 import type { ClientMessage, ResourceItem, ResourceKind, ResourceList } from '@yolren/contracts'
 import type { ProviderId, ResultOf } from '../core/dev'
 import { parseSourceId, sourceId } from '../core/sources'
+import { accountField, accountOf, pushedFor } from '../mcp/agents'
 import type {
   Connection,
   Emit,
@@ -79,16 +82,20 @@ export function serverItem(server: Server): ResourceItem {
 type Asked = {
   cwd: string
   agent: string
+  /** The account as the window named it ('': none). */
+  named: string
   kind: ResourceKind
   /** The provider it was read from; none for an agent the server has no lists for. */
   provider?: ProviderId
+  /** The provider's account it was read as; undefined: the default one. */
+  account?: string | undefined
   items: ResourceItem[]
   /** Reads under way, so only the newest one's answer counts. */
   read: number
 }
 
-const keyOf = (kind: ResourceKind, agent: string, cwd: string) =>
-  `${kind}\u0000${agent}\u0000${cwd}`
+const keyOf = (kind: ResourceKind, agent: string, cwd: string, account: string) =>
+  `${kind}\u0000${agent}\u0000${cwd}\u0000${account}`
 
 export function createResourcesService(deps: {
   connection: Connection
@@ -115,6 +122,7 @@ export function createResourcesService(deps: {
     const list: ResourceList = {
       cwd: entry.cwd,
       agent: entry.agent,
+      ...(entry.named ? { account: entry.named } : {}),
       kind: entry.kind,
       items: entry.items,
       ...(extra.loading ? { loading: true } : {}),
@@ -129,7 +137,11 @@ export function createResourcesService(deps: {
       return tell(entry)
     }
     const at = ++entry.read
-    const params = { provider: entry.provider, projectPath: entry.cwd }
+    const params = {
+      provider: entry.provider,
+      projectPath: entry.cwd,
+      ...accountField(entry.account),
+    }
     try {
       if (entry.kind === 'skills') {
         const answer = await connection.request('skills.list', params)
@@ -152,19 +164,24 @@ export function createResourcesService(deps: {
     const cwd = String(message.cwd)
     const kind: ResourceKind = message.kind === 'servers' ? 'servers' : 'skills'
     const agent = typeof message.agent === 'string' ? message.agent : ''
-    const key = keyOf(kind, agent, cwd)
+    const named = typeof message.account === 'string' ? message.account : ''
+    const key = keyOf(kind, agent, cwd, named)
     let entry = asked.get(key)
     // The provider the lists come from: only a provider's own, not one of its agents' or a
     // connection's.
     const source = cwd ? (agent ? agent : sourceFor(cwd)) : undefined
     const ref = source ? parseSourceId(source) : undefined
     const provider = ref && !ref.agent && !ref.connectionId ? ref.provider : undefined
+    // Its own skills and servers are one of its accounts': the chat's, else the one new
+    // chats start on.
+    const account = accountOf(roster, provider, named)
     if (!entry) {
-      entry = { cwd, agent, kind, items: [], read: 0 }
+      entry = { cwd, agent, named, kind, items: [], read: 0 }
       asked.set(key, entry)
-    } else if (entry.provider !== provider) entry.items = []
+    } else if (entry.provider !== provider || entry.account !== account) entry.items = []
     if (provider) entry.provider = provider
     else delete entry.provider
+    entry.account = account
     // The last list at once, then the one read now.
     if (entry.items.length > 0) tell(entry, { loading: true })
     void read(entry)
@@ -172,9 +189,22 @@ export function createResourcesService(deps: {
 
   const changed =
     (kind: ResourceKind) =>
-    ({ provider, projectPath }: { provider: string; projectPath: string }) => {
+    ({
+      provider,
+      projectPath,
+      accountId,
+    }: {
+      provider: string
+      projectPath: string
+      accountId?: string | undefined
+    }) => {
       for (const entry of asked.values())
-        if (entry.kind === kind && entry.cwd === projectPath && entry.provider === provider)
+        if (
+          entry.kind === kind &&
+          entry.cwd === projectPath &&
+          entry.provider === provider &&
+          pushedFor(accountId, entry.account)
+        )
           void read(entry)
     }
   connection.on('skills.changed', changed('skills'))

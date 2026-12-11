@@ -5,13 +5,14 @@
 import type { AgentExtras, AgentsStateExtras } from './agents-extra'
 import type { ChatDraftMessage, ChatQuestionExtras } from './answers-extra'
 import type { AgentsSetupClientMessage, AgentsSetupHostMessage } from './agentset-extra'
-import type { ChatCan, ChatSendExtras } from './chat-extra'
+import type { ChatCan, ChatSendExtras, ChatSetupExtras, ChatTextExtras } from './chat-extra'
 import type { ImageClientMessage, ImageHostMessage } from './image-extra'
 import type { PhoneClientMessage, PhoneHostMessage } from './phone-extra'
 import type { RepoClientMessage, RepoHostMessage } from './git-extra'
 import type { McpExtraClientMessage, McpExtraHostMessage } from './mcp-extra'
 import type { ChatHelper, HelpersClientMessage, HelpersHostMessage } from './helpers-extra'
 import type { PrClientMessage, PrHostMessage } from './pr-extra'
+import type { ChecksClientMessage, ChecksHostMessage } from './checks-extra'
 import type { ChatWhere, WorkspaceClientMessage, WorkspaceHostMessage } from './workspace-extra'
 import type { QueueClientMessage, QueueHostMessage } from './queue-extra'
 import type { RestoreClientMessage, RestoreHostMessage } from './restore-extra'
@@ -39,6 +40,7 @@ export * from './git-extra'
 export * from './mcp-extra'
 export * from './helpers-extra'
 export * from './pr-extra'
+export * from './checks-extra'
 export * from './workspace-extra'
 export * from './queue-extra'
 export * from './restore-extra'
@@ -179,6 +181,7 @@ export type ClientMessage =
   | McpExtraClientMessage
   | WorkspaceClientMessage
   | PrClientMessage
+  | ChecksClientMessage
   | QueueClientMessage
   | RestoreClientMessage
   | PlacesClientMessage
@@ -286,6 +289,7 @@ export type HostMessage =
   | McpExtraHostMessage
   | WorkspaceHostMessage
   | PrHostMessage
+  | ChecksHostMessage
   | QueueHostMessage
   | RestoreHostMessage
   | PlacesHostMessage
@@ -364,7 +368,7 @@ export type ChatSetup = {
   /** The account of its agent a new chat starts on, or a chat moves to (an id in
       `agents.state`). None: the agent's account in use. */
   account?: string
-}
+} & ChatSetupExtras
 
 export type ChatPart =
   | { text: string }
@@ -502,7 +506,7 @@ export type ChatItem =
       /** Sent while a turn was under way: it goes to the agent when that ends. */
       queued?: boolean
     }
-  | { id: string; kind: 'text'; text: string; live?: boolean }
+  | ({ id: string; kind: 'text'; text: string; live?: boolean } & ChatTextExtras)
   | { id: string; kind: 'thinking'; live?: boolean; ms?: number }
   | {
       id: string

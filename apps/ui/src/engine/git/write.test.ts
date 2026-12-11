@@ -171,6 +171,20 @@ describe('stateOf: what the branch can do next', () => {
     expect(merged.pr).toMatchObject({ state: 'merged', checks: '' })
     expect(merged.create).toEqual({ branch: 'feature', base: 'main' })
   })
+
+  it('carries GitHub’s review decision while the pull request is open', () => {
+    const decided = (reviewDecision: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED') =>
+      stateOf(checkout({ pullRequest: { ...openPr, reviewDecision } })).pr?.review
+    expect(decided('APPROVED')).toBe('approved')
+    expect(decided('CHANGES_REQUESTED')).toBe('changes')
+    expect(decided('REVIEW_REQUIRED')).toBe('required')
+    expect(stateOf(checkout({ pullRequest: openPr })).pr).not.toHaveProperty('review')
+    // A merged one's review no longer decides anything either.
+    const merged = stateOf(
+      checkout({ pullRequest: { ...openPr, state: 'MERGED', reviewDecision: 'APPROVED' } }),
+    )
+    expect(merged.pr).not.toHaveProperty('review')
+  })
 })
 
 describe('the repo.* messages against the server', () => {
