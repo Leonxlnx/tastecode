@@ -42,29 +42,36 @@ API request only on a tag newer than the installed version. A pushed tag without
 release is harmless. More than ten new tags after the newest release push installs onto the
 slower full release list, which spends API quota, so avoid bursts of non-release tags.
 
-## Checklist for Monday 2026-12-14 (the release after 0.5.1)
+## Checklist for Tuesday 2026-12-15 (the release after 0.5.1)
 
-The first release with the new interface (`apps/ui`). Installed 0.5.1 apps update themselves,
-so it reaches users' real data within hours. Written 2026-12-10 from `dev` `1036fae8d`. A
-step marked **to confirm** could not be checked from the repository; settle it before Friday.
+The first release with the new interface (`apps/ui`), cut from `dev`; the latest public
+release before it is v0.5.1. Installed 0.5.1 apps update themselves, so it reaches users' real
+data within hours. Written 2026-12-10 from `dev` `1036fae8d`, brought up to date 2026-12-12
+from `dev` `05ef2bb2f`, when the launch moved from Monday to Tuesday. A step marked **to
+confirm** could not be checked from the repository; settle it by Sunday 2026-12-13 evening,
+when everything is to be ready.
 
-Who: **Leon** builds Windows, runs the installed-upgrade test on Windows, edits the notes and
-gives the go. **Karol** builds, signs and notarizes both Mac DMGs and tests them. Luneri's
-visual changes may land after the freeze; until which candidate is **to confirm**.
+Who: **Leon** (owner) builds Windows, runs the installed-upgrade test on Windows, edits the
+notes and gives the go. **Karol** builds, signs and notarizes both Mac DMGs and tests them; he
+also makes the Android and iOS app. **Luneri** is the designer: his interface `apps/ui` is the
+only interface on `dev`. Dark mode is dropped from this release.
 
 ### Gates (times Europe/Berlin)
 
-| When                 | Gate                                                                                                     |
-| -------------------- | -------------------------------------------------------------------------------------------------------- |
-| Friday 20:00         | Feature freeze on `dev`. After it only fixes, Luneri's visual changes and the rename.                    |
-| Friday night         | RC1: Windows on Leon's machine (by him or an agent there: **to confirm**), macOS from Karol, one commit. |
-| Sunday               | RC2, same way.                                                                                           |
-| Monday 16:00         | Final candidate built from the approved commit.                                                          |
-| Monday by 18:00      | Leon's go, after the checks under "Before publishing".                                                   |
-| Monday 20:00         | Publish.                                                                                                 |
-| Every merge to `dev` | Hosted CI green on Windows and macOS, packaged Windows flows pass, no real data touched except copies.   |
+The hours below are the ones planned for Monday, moved to the new days; each is **to
+confirm**.
 
-### Before the candidates (by Friday 20:00)
+| When                 | Gate                                                                                                    |
+| -------------------- | ------------------------------------------------------------------------------------------------------- |
+| Saturday 2026-12-12  | Last features of the night run land on `dev`. After it only fixes, Luneri's visual changes, the rename. |
+| Sunday 2026-12-13    | RC: Windows on Leon's machine (by him or an agent there: **to confirm**), macOS from Karol, one commit. |
+| Sunday evening       | Everything ready: notes, version, release source, candidate approved.                                   |
+| Tuesday 16:00        | Final candidate built from the approved commit.                                                         |
+| Tuesday by 18:00     | Leon's go, after the checks under "Before publishing".                                                  |
+| Tuesday 20:00        | Publish.                                                                                                |
+| Every merge to `dev` | Hosted CI green on Windows and macOS, packaged Windows flows pass, no real data touched except copies.  |
+
+### Before the candidates (by Sunday 2026-12-13 evening)
 
 1. **Choose the version** (Leon). It must be higher than 0.5.1; 0.6.0 is proposed. One PR
    changes `apps/desktop/package.json` `version`. Not done yet.
@@ -72,11 +79,12 @@ visual changes may land after the freeze; until which candidate is **to confirm*
    `dev`", but the tools only accept `main`: `verify-release-input.js` requires
    `EVENT_REF=refs/heads/main`, `upload-draft-release.js` refuses unless `main`'s tip is the
    approved commit, and the **Release artifact proof** workflow runs only on `main`. `main` is
-   at 0.5.1 plus one hotfix (`dd8f42649`); `dev` is about 1,960 commits ahead, and `nightly`
+   at 0.5.1 plus one hotfix (`dd8f42649`); `dev` is about 2,200 commits ahead, and `nightly`
    stopped at the November 8 promotion. Either promote `dev` → `nightly` → `main` by the
    branch model in `AGENTS.md` (two merge-commit PRs) and build from `main`, or change the
    three checks first. The steps below assume the promotion.
-3. **The name.** If a new name arrives before the freeze, `product.json` changes and
+3. **The name.** The rename to "Syntax" is PR #2836, not in `dev` on 2026-12-12. When it
+   lands, `product.json` changes and
    `node tools/scripts/product-name.js --write` runs; the app id, installer GUID, data folders,
    release repository and `TasteCode-<version>-…` asset names stay (see "The product's name").
    If any of those changed, 0.5.1 could not find or install the update.
@@ -101,11 +109,11 @@ windows` and `node tools/scripts/stage-release-assets.js release <staged-dir> wi
    commit (signing identity and Apple team unchanged from 0.5.1: **to confirm** with Karol).
 5. **Linux**: not built by these steps. `apps/desktop/package.json` has no Linux target, and
    neither CI nor the proof workflow builds Linux. Luneri and Karol test Linux themselves;
-   whether Linux ships Monday, and how (#2451 AppImage, no auto-update), is **to confirm**.
+   whether Linux ships Tuesday, and how (#2451 AppImage, no auto-update), is **to confirm**.
 6. Combine the staged directories and run `node tools/scripts/verify-release-assets.js
 <combined-dir>`.
 
-### Before publishing (final candidate, Monday 16:00 to 18:00)
+### Before publishing (final candidate, Tuesday 16:00 to 18:00)
 
 1. **Installed 0.5.1 → new build, Windows (Leon)**, on a machine or Windows user that is not
    his daily data: install the public `TasteCode-0.5.1-win-x64.exe`, make or copy chats into it,
@@ -127,7 +135,7 @@ windows` and `node tools/scripts/stage-release-assets.js release <staged-dir> wi
 4. Paste the edited notes, fill in the commit SHA and the three SHA-256 values.
 5. Leon's go.
 
-### Publish (Monday 20:00)
+### Publish (Tuesday 20:00)
 
 1. Publish the draft as a normal release (`prerelease=false`, `make_latest=true`).
 2. `pnpm release:check-updates` without a token: both generations `ok`; all three downloads
