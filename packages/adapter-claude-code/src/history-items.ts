@@ -235,12 +235,15 @@ export function historyItems(
         // A finished edit keeps its diff alone, as the live item does: the diff view
         // would show Claude's success message as lines of the file.
         const edited = call?.type === 'file_change' && !block.is_error
+        // A plan keeps what its call carried, as the live item does: the result only says
+        // whether plan mode ended, which a plan turn refuses on purpose.
+        const planned = call?.type === 'plan'
         const item: Item = {
           ...itemBase,
           ...call,
           type: call?.type ?? 'tool_call',
-          status: block.is_error ? 'failed' : 'completed',
-          ...(edited ? {} : { text: call?.text ? `${call.text}\n\n${text}` : text }),
+          status: block.is_error && !planned ? 'failed' : 'completed',
+          ...(edited || planned ? {} : { text: call?.text ? `${call.text}\n\n${text}` : text }),
           ...(attachments.length ? { attachments } : {}),
           ...(call?.command ? { command: call.command } : {}),
           ...(call?.path ? { path: call.path } : {}),
