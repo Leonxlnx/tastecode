@@ -9,7 +9,7 @@ now the notes were written straight into the GitHub release body (see
 Downloads, Verification) so its first part can be pasted into the release body.
 
 - The version number is not chosen (Leon's call; 0.6.0 is proposed). It is written `<version>`.
-- The rename to Syntax (#2836) is not in `dev` yet. The text uses "TasteCode", as today.
+- The product is called Syntax since #2836. The text says "TasteCode" only where it names the 0.5.1 app that updates, the repository or download file names.
 - Only merged pull requests are described. The second part, "For Leon", is not for the release
   page: it lists what was not seen working in a packaged app, and where each claim comes from.
 
@@ -17,7 +17,7 @@ Downloads, Verification) so its first part can be pasted into the release body.
 
 ## New
 
-- **A new interface.** TasteCode looks and works differently: a new sidebar, chat, chat box,
+- **A new interface.** Syntax looks and works differently: a new sidebar, chat, chat box,
   right panel and Settings. Your chats, projects, accounts and limits are the same ones, read
   from the same place on your computer.
 - **Chats.** Code in replies is coloured by language, with Wrap and Copy. Pictures an agent
@@ -27,7 +27,7 @@ Downloads, Verification) so its first part can be pasted into the release body.
   with that chat, also after a restart. A chat can be copied as Markdown from its menu in the
   sidebar. Web links in replies open in the app's Browser, and file names open in Files at
   their line. Agents can draw charts, steps and comparisons in the chat. Answers stream in at
-  an even pace. A turn cut off by closing TasteCode can be continued with one click.
+  an even pace. A turn cut off by closing Syntax can be continued with one click.
 - **Plan mode.** Ask the agent to plan first: it changes no files, and the plan comes back as
   a card with Build it and Revise.
 - **Chat box.** Type `$` for skills and `@` for MCP servers. Creatify and voice dictation are
@@ -39,11 +39,11 @@ Downloads, Verification) so its first part can be pasted into the release body.
   show in its chat and in a Helpers panel (Ctrl Shift H, ⇧⌘H on Mac); they can run on another
   account of the same agent, with a switch in Settings. An agent can start helpers on any
   agent you set up, by default on its own. When a turn stops at a usage limit, a card says
-  which account ran out and when it is back, and TasteCode lets you know when an account runs
+  which account ran out and when it is back, and Syntax lets you know when an account runs
   out. An agent that has sent nothing for a minute is marked as quiet.
 - **Projects and Git.** Switch a folder's branch from the chat box, start a chat in a private
   checkout, and commit, push and open a pull request from Changes. Pull requests can be merged
-  and reviewed from TasteCode. Changes shows a pull request's checks and review, and Fix CI
+  and reviewed from Syntax. Changes shows a pull request's checks and review, and Fix CI
   hands a failed check to the chat's agent. Comment on lines in Changes and send the comments
   to the chat. Chats can be archived; pins are kept with your chats, and projects have their
   own menu with Rename.
@@ -57,11 +57,11 @@ Downloads, Verification) so its first part can be pasted into the release body.
   and zoom.
 - **While agents work**, your computer does not go to sleep (the screen still may). This ends
   a minute after the last agent stops.
-- **Faster start.** The chat box is ready sooner when TasteCode starts.
+- **Faster start.** The chat box is ready sooner when Syntax starts.
 
 ## Fixes
 
-- A turn cut off by quitting TasteCode ends as stopped, with its real duration.
+- A turn cut off by quitting Syntax ends as stopped, with its real duration.
 - Codex says why it refused to start instead of only an exit code.
 - Grok keeps its full model list when a check runs while Grok is signed out.
 - Cursor turns no longer show twice, and Cursor's tool calls show in the chat.
@@ -94,7 +94,7 @@ shown.
 - A chat you already read can show as new again after a restart.
 - Search (Ctrl+K) can find text inside an agent's tool calls and open a chat where the find
   bar then shows nothing.
-- Rarely, a program an agent started keeps running after TasteCode quits.
+- Rarely, a program an agent started keeps running after Syntax quits.
 
 ## Update
 

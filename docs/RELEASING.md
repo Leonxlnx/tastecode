@@ -90,10 +90,9 @@ confirm**.
    stopped at the November 8 promotion. Either promote `dev` → `nightly` → `main` by the
    branch model in `AGENTS.md` (two merge-commit PRs) and build from `main`, or change the
    three checks first. The steps below assume the promotion.
-3. **The name.** The rename to "Syntax" is PR #2836, not in `dev` on 2026-12-12. When it
-   lands, `product.json` changes and
-   `node tools/scripts/product-name.js --write` runs; the app id, installer GUID, data folders,
-   release repository and `TasteCode-<version>-…` asset names stay (see "The product's name").
+3. **The name.** The rename to "Syntax" is PR #2836, in `dev` since 2026-12-12: `product.json`
+   names Syntax and `node tools/scripts/product-name.js --write` has run; the app id, installer
+   GUID, data folders, release repository and `TasteCode-<version>-…` asset names stay (see "The product's name").
    If any of those changed, 0.5.1 could not find or install the update.
 4. **Release notes**: the draft is `docs/release-notes/next.md`; Leon edits it.
 5. **Feedback inbox key** in the build environment (see "Feedback inbox key"); without it the
@@ -131,7 +130,7 @@ windows` and `node tools/scripts/stage-release-assets.js release <staged-dir> wi
    - a new chat starts on the saved defaults and a hidden model stays hidden;
    - one short real turn each with Claude Code, Codex, Grok and Cursor (QA had no real Claude Code
      or Codex turn in the new interface by 2026-12-10);
-   - quit leaves no TasteCode process; the app starts again;
+   - quit leaves no Syntax process (`Taste Code.exe` on Windows); the app starts again;
    - **Settings > About > Check for updates** answers "up to date".
 2. **macOS (Karol)**: the same on an installed 0.5.1 for arm64, and a start of the Intel app
    (0.5.1's report did not say whether the Intel app was started).
