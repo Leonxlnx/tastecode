@@ -41,7 +41,6 @@ import { runningLook } from '../chats'
 import { Tip } from '../Tip'
 import { FindBar } from './FindBar'
 import { followEnd, type Follower } from './follow'
-import { Markdown } from './Markdown'
 import { Folds, imageNumber, Notice, Question, Steps, Turn, UserMessage, WrapBox } from './items'
 import { PlanCard } from './PlanCard'
 import { chatflow } from './chatflow'
@@ -67,6 +66,7 @@ import { ContinueRow } from './ErrorActions'
 import { ComputerRow } from '../features/computer/ComputerRow'
 import { rowsOf, type Row } from './rows'
 import { useTurnWindow } from './window'
+import { SayRow } from './smooth'
 import { phaseOf, useThinkingWord } from './words'
 import { REVEAL } from '../system'
 
@@ -258,11 +258,7 @@ const ChatRow = memo(function ChatRow({
       // TasteCode's: a plan from plan mode, to build or change (PlanCard.tsx).
       if (item.plan)
         return <PlanCard chat={id} item={item} info={info} ready={!early && !working} />
-      return (
-        <div className="yl-say" data-item={item.id} data-live={item.live || undefined}>
-          <Markdown text={item.text} chat={id} live={item.live} />
-        </div>
-      )
+      return <SayRow item={item} chat={id} />
     case 'question':
       return <Question chat={id} item={item} />
     case 'notice':
