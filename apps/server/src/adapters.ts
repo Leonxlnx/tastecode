@@ -85,7 +85,14 @@ export type StartOptions = {
   skillPlugin?: string | undefined
 }
 
-export type TurnOptions = Pick<StartOptions, 'model' | 'serviceTier' | 'effort'>
+export type TurnOptions = Pick<StartOptions, 'model' | 'serviceTier' | 'effort'> & {
+  /**
+   * Plan first: the agent explores and writes a plan but changes no files. Sent only to a
+   * session whose capabilities declare `plan`. An `instructed` one runs the turn read-only;
+   * its prompt already carries the plan-only instruction. A turn without it leaves plan mode.
+   */
+  plan?: boolean | undefined
+}
 
 export interface AgentSession {
   /** Credential-free adapter state persisted at completed-turn boundaries, never per delta. */
@@ -563,6 +570,9 @@ function grokRuntime(
       ],
       settings: { model: options.model, effort: options.effort },
       provider: 'grok',
+      // `grok agent` has no plan mode (1.0.106: no session modes, no --permission-mode), but
+      // it asks before every write over ACP, so a plan turn can run read-only.
+      plan: 'instructed',
       mcpServers: prepareAcpMcpServers(options.mcpServers ?? [], options.mcpCredentials ?? {}),
       env: {
         ...(harness ? {} : grokAccountEnvironment(accountHome)),

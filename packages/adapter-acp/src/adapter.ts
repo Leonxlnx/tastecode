@@ -84,6 +84,8 @@ export type AcpStartOptions = {
 export type AcpTurnSettings = {
   model?: string | undefined
   effort?: string | undefined
+  /** The turn only plans: it runs read-only (see `AcpLaunchOptions.plan`). */
+  plan?: boolean | undefined
 }
 
 export type AcpLaunchOptions = {
@@ -110,6 +112,13 @@ export type AcpLaunchOptions = {
   modeForApproval?: (approval: ApprovalMode, available: readonly string[]) => string | undefined
   /** Added to the inherited environment, for engines tuned through it. */
   env?: Record<string, string> | undefined
+  /**
+   * The agent can run a plan turn the instructed way: it has no plan mode of its own, but it
+   * asks before every write, so the adapter can keep the turn read-only (edits refused,
+   * commands left to the user whatever the access level). Only for an agent known to ask for
+   * each one: an agent whose own mode accepts edits silently would write anyway.
+   */
+  plan?: 'instructed'
 }
 
 /**
@@ -260,6 +269,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   readonly #modeForApproval:
     ((approval: ApprovalMode, available: readonly string[]) => string | undefined) | undefined
   readonly #env: Record<string, string> | undefined
+  readonly #plan: 'instructed' | undefined
   readonly #argsFor: ((settings: AcpTurnSettings) => string[]) | undefined
   #settings: AcpTurnSettings
   #relaunching = false
@@ -281,6 +291,8 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   #instructions: string | undefined
   #instructionsPending = false
   #approval: ApprovalMode = 'ask'
+  /** The turn under way, or the last one, only plans: every write is held (#autoDecision). */
+  #planTurn = false
   #images = false
   #loadSession = false
   /**
@@ -306,6 +318,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#assumeHttpMcp = launch?.assumeHttpMcp ?? false
     this.#modeForApproval = launch?.modeForApproval
     this.#env = launch?.env
+    this.#plan = launch?.plan
     this.#argsFor = launch?.argsFor
     this.#settings = { ...launch?.settings }
     if (launch) {
@@ -328,7 +341,12 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   }
 
   get capabilities(): Capabilities {
-    return { ...ACP_CAPABILITIES, images: this.#images, imageFiles: true }
+    return {
+      ...ACP_CAPABILITIES,
+      images: this.#images,
+      imageFiles: true,
+      ...(this.#plan ? { plan: this.#plan } : {}),
+    }
   }
 
   async startThread(workspacePath: string, options: AcpStartOptions = {}): Promise<Thread> {
@@ -433,6 +451,13 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     reservation: AbortController,
   ): Promise<string> {
     await this.#applySettings(settings)
+    const plan = settings.plan === true
+    if (plan && !this.#plan) throw new Error(`${this.#spec.name} has no plan mode here`)
+    if (plan !== this.#planTurn) {
+      // An agent whose mode answers writes itself asks again for the plan turn.
+      await this.#selectSessionMode(plan ? 'ask' : this.#approval)
+      this.#planTurn = plan
+    }
     const rpc = this.#rpc
     if (!rpc || !this.#sessionId) throw new Error('session not started')
 
@@ -553,7 +578,8 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   /** Live access-level change; read again for every permission request. */
   setApproval(approval: ApprovalMode | undefined): void | Promise<void> {
     this.#setApproval(approval)
-    if (this.#modeConfigId && this.#rpc && this.#sessionId) {
+    // A plan turn keeps the mode that asks; the new level applies once a turn leaves plan mode.
+    if (this.#modeConfigId && this.#rpc && this.#sessionId && !this.#planTurn) {
       return this.#selectSessionMode(this.#approval)
     }
   }
@@ -984,6 +1010,14 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
    * that do not run a command or leave the project, and `ask` answers none.
    */
   #autoDecision(call: ToolCallFields): PermissionOptionKind | undefined {
+    // A plan turn runs read-only whatever the access level: looking goes through, a change to
+    // a file is refused, and a command (which may change anything) is the user's to allow.
+    if (this.#planTurn) {
+      const kind = call.kind
+      if (kind === 'read' || kind === 'search' || kind === 'think') return 'allow_once'
+      if (kind === 'edit' || kind === 'delete' || kind === 'move') return 'reject_once'
+      return undefined
+    }
     if (this.#approval === 'full') return 'allow_once'
     if (this.#approval !== 'auto') return undefined
     const kind = call.kind

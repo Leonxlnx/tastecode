@@ -18,6 +18,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ChatHunk, ChatInfo, ChatItem, ChatTask } from '@yolren/contracts'
 import { Composer } from '../Composer'
+import { FilesRoot } from '../features/links/ChatLinks'
 import { GoalCard, keepGoal, useGoal } from '../OverCards'
 import { host, revealEntry } from '../host'
 import {
@@ -42,6 +43,7 @@ import { FindBar } from './FindBar'
 import { followEnd, type Follower } from './follow'
 import { Markdown } from './Markdown'
 import { Folds, imageNumber, Notice, Question, Steps, Turn, UserMessage, WrapBox } from './items'
+import { PlanCard } from './PlanCard'
 import { chatflow } from './chatflow'
 import { useQueue, type Queue } from './Queued'
 import { Restored, useCheckpoints, type Points } from './Restore'
@@ -229,7 +231,7 @@ const ChatRow = memo(function ChatRow({
   patches: Map<string, ChatHunk[]> | undefined
   /** A turn: what the agent wrote in it. */
   said: string | undefined
-  /** A wrap-up box: you've said something since. */
+  /** A wrap-up box: you've said something since. A plan: not the one to build now. */
   early: boolean
 }) {
   const flow = chatflow({ chat: id, working, queue, points })
@@ -252,9 +254,12 @@ const ChatRow = memo(function ChatRow({
         />
       )
     case 'text':
+      // TasteCode's: a plan from plan mode, to build or change (PlanCard.tsx).
+      if (item.plan)
+        return <PlanCard chat={id} item={item} info={info} ready={!early && !working} />
       return (
         <div className="yl-say" data-item={item.id} data-live={item.live || undefined}>
-          <Markdown text={item.text} chat={id} />
+          <Markdown text={item.text} chat={id} live={item.live} />
         </div>
       )
     case 'question':
@@ -501,6 +506,16 @@ export function ChatView({
     (row) => row.kind === 'steps' || row.item.kind === 'text' || row.item.kind === 'turn',
   )
   const flow = chatflow({ chat: id, working, queue, points })
+  // TasteCode's: the plan that can be built or changed, the newest with nothing said since.
+  // Looked for only at rest, among the rows after your last message: nothing while it streams.
+  let readyPlan: string | undefined
+  for (let at = data.items.length - 1; !working && at > lastUserAt; at--) {
+    const one = data.items[at]!
+    if (one.kind === 'text' && one.plan) {
+      readyPlan = one.id
+      break
+    }
+  }
 
   const drawRow = (row: Row) => {
     const item = row.kind === 'item' ? row.item : undefined
@@ -524,7 +539,11 @@ export function ChatView({
         forkable={item?.kind === 'turn' && forkable(item)}
         patches={item?.kind === 'turn' ? patches.get(item.id) : undefined}
         said={item?.kind === 'turn' ? said.get(item.id) : undefined}
-        early={item?.kind === 'wrap' && data.items.indexOf(item) < lastUserAt}
+        early={
+          item?.kind === 'wrap'
+            ? data.items.indexOf(item) < lastUserAt
+            : item?.kind === 'text' && !!item.plan && item.id !== readyPlan
+        }
       />
     )
     // Restore's card goes under a message of yours or a turn's line.
@@ -629,9 +648,11 @@ export function ChatView({
         <div className="yl-edge" aria-hidden />
         <div className="yl-thread__col" ref={column}>
           <Folds value={folds}>
-            {span.above !== null && <div data-space="above" style={{ height: span.above }} />}
-            {drawnTurns}
-            <Restored chat={id} working={working} lastUser={lastUser} />
+            <FilesRoot value={summary?.cwd || summary?.work || null}>
+              {span.above !== null && <div data-space="above" style={{ height: span.above }} />}
+              {drawnTurns}
+              <Restored chat={id} working={working} lastUser={lastUser} />
+            </FilesRoot>
           </Folds>
         </div>
       </div>

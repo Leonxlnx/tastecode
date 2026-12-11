@@ -9,6 +9,7 @@ import {
   type PageView,
 } from '../features/browser/BrowserTools'
 import type { BrowserKey } from '../features/browser/shell'
+import { takeAsk, usePanelAsk } from '../features/links/open'
 import { host, listPorts } from '../host'
 import { ArrowIcon, BrowserIcon, RefreshIcon, StopIcon } from '../icons'
 import { CloseIcon } from '../pages/NavIcons'
@@ -77,6 +78,11 @@ export function BrowserPane({ active, close }: PaneProps) {
   const [zoom, setZoom] = useState(1)
   const real = host.available
   const agent = useAgentBrowser({ active, view, ready, first, open: (to) => go(to) })
+  // A link clicked in a chat (features/links), taken by the Browser that's up.
+  const asked = usePanelAsk('browser')
+  useEffect(() => {
+    if (active && asked && takeAsk(asked.id)) go(asked.url)
+  }, [active, asked])
 
   const go = (target: string) => {
     if (loading) setRuns((n) => n + 1)
