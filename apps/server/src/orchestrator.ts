@@ -1,5 +1,6 @@
 import { isDesignBriefAttachment } from '@harness/design-agent/attachment'
 import { isCreatifyAttachment } from './creatify.js'
+import { PLAN_ONLY_INSTRUCTION, planModeFor } from './plan-mode.js'
 import { DEFAULT_ACCOUNT_ID, ProviderIdSchema, PRODUCT_NAME } from '@harness/contracts'
 import {
   providerRuntime,
@@ -96,6 +97,7 @@ import type {
   Model,
   PanicStopResult,
   ParamsOf,
+  PlanMode,
   AccountContextSettings,
   AccountRuntimeSetting,
   ProviderContextSettings,
@@ -283,6 +285,8 @@ type QueueState = { items: QueuedTurn[]; canSteer: boolean }
 type PendingTurnStart = {
   acceptedAt: number
   submission?: UserSubmission
+  /** The turn only plans, run this way; stamped on its turn.started. */
+  plan?: PlanMode
   /** How many Stops the chat had been asked for when this turn's prompt was sent. */
   stopsBefore: number
 }
@@ -593,6 +597,8 @@ export class Orchestrator {
   #agentToolGrants = new Map<string, AgentToolsGrant>()
   #activeTurns = new Set<string>()
   #activeTurnIds = new Map<string, string>()
+  /** The turn of each chat that only plans, while it runs (set by #commitRecord). */
+  #planTurnIds = new Map<string, string>()
   /**
    * For each chat's active turn, how many Stops had been asked for when its prompt was sent.
    * A Stop ends only a turn whose prompt came before it.
@@ -3603,6 +3609,10 @@ export class Orchestrator {
       await this.#ensureThread(threadId, options)
     }
     const entry = this.#get(threadId)
+    // A plan turn runs only where the engine declared how; an `instructed` one carries the
+    // plan-only instruction in front of the user's words.
+    const planMode = planModeFor(options.plan, entry.session.capabilities.plan)
+    const instructed = planMode === 'instructed'
     // A chat that moved carries everything, a continuation and a restore included.
     const handover = this.#store.threadNeedsHandover(threadId)
     // Only a continued chat asks the store; the cached row says which ones are.
@@ -3618,6 +3628,7 @@ export class Orchestrator {
         continuation ||
         unreadSubagents ||
         creatify ||
+        instructed ||
         this.#store.threadNeedsRestoreContext(threadId)) &&
       !submission
     ) {
@@ -3629,7 +3640,7 @@ export class Orchestrator {
     if (!this.#sideParents.has(threadId) && !this.#subagentParents.has(threadId))
       this.#wakeForActivity(threadId)
     const panicGeneration = this.#panicGeneration
-    const pendingStart = this.#beginTurnStart(threadId, submission)
+    const pendingStart = this.#beginTurnStart(threadId, submission, planMode)
     this.#addSidebarStatus(this.#startingTurns, threadId)
     let releaseTurnStart: () => void = () => undefined
     const turnStartBarrier: TurnStartBarrier = {
@@ -3668,13 +3679,15 @@ export class Orchestrator {
         (brief ||
           handover ||
           continuation ||
+          instructed ||
           this.#lostBackgroundTasks.has(threadId) ||
           unreadSubagents !== undefined ||
           creatify !== '' ||
           this.#store.threadNeedsRestoreContext(threadId)) &&
         (await this.#isProviderCommand(threadId, entry, text))
       const words = `${text}${creatify}`
-      const ownPrompt = brief ? `${DESIGN_FOLLOW_UP_NOTICE}${words}` : words
+      const own = brief ? `${DESIGN_FOLLOW_UP_NOTICE}${words}` : words
+      const ownPrompt = instructed ? `${PLAN_ONLY_INSTRUCTION}${own}` : own
       let prompt = unreadSubagents ? `${unreadSubagents.text}${ownPrompt}` : ownPrompt
       if (!command) lostTasks = this.#lostBackgroundTasks.get(threadId)
       if (lostTasks) {
@@ -3913,6 +3926,8 @@ export class Orchestrator {
       throw new Error('This chat is moving to another provider. Send again once it has moved.')
     }
     if (clientSubmissionId) this.#assertFreshSubmissionId(threadId, clientSubmissionId)
+    // Refused now rather than when the queue reaches it.
+    planModeFor(options.plan, this.#threads.get(threadId)?.session.capabilities.plan)
     const submittedAt = Date.now()
     const submission = clientSubmissionId
       ? { id: clientSubmissionId, text, attachments, createdAt: submittedAt }
@@ -4069,6 +4084,16 @@ export class Orchestrator {
     const activeTurnId = this.#activeTurnIds.get(threadId)
     if (queued.clientSubmissionId && !activeTurnId) {
       throw new Error('running turn identity is not available yet')
+    }
+    // A prompt joins the turn it is handed to: one for plan mode must not join a turn that
+    // builds, nor one to build a turn that only plans. It goes on its own when the turn ends.
+    const planning = activeTurnId !== undefined && this.#planTurnIds.get(threadId) === activeTurnId
+    if (Boolean(queued.options.plan) !== planning) {
+      throw new Error(
+        planning
+          ? 'This turn only plans. Your message goes when it ends.'
+          : 'This message is for plan mode. It goes when this turn ends.',
+      )
     }
     const claimed = this.#store.claimQueuedTurn(threadId, queuedTurnId, 'steer')
     if (!claimed) throw new Error('queued prompt is no longer available')
@@ -4253,8 +4278,18 @@ export class Orchestrator {
         if (matchedStart) this.#pendingTurnStarts.delete(threadId)
       }
       if (matchedStart) {
-        event = { ...event, turn: { ...event.turn, createdAt: matchedStart.acceptedAt } }
+        event = {
+          ...event,
+          turn: {
+            ...event.turn,
+            createdAt: matchedStart.acceptedAt,
+            ...(matchedStart.plan ? { plan: matchedStart.plan } : {}),
+          },
+        }
       }
+      // Which turn plans, for a prompt that would be handed to it mid-turn (steerQueuedTurn).
+      if (matchedStart?.plan) this.#planTurnIds.set(threadId, event.turn.id)
+      else this.#planTurnIds.delete(threadId)
     }
     if (event.type === 'turn.completed') {
       this.#noteTurnDiffFromCheckpoint(threadId, event.turnId)
@@ -4293,6 +4328,7 @@ export class Orchestrator {
       const activeTurnId =
         event.type === 'turn.completed' ? event.turnId : this.#activeTurnIds.get(threadId)
       this.#activeTurnIds.delete(threadId)
+      this.#planTurnIds.delete(threadId)
       this.#activeTurnStopsBefore.delete(threadId)
       if (activeTurnId) this.#serverOwnedUserTurns.delete(userTurnKey(threadId, activeTurnId))
       this.#suppressedUserItems.delete(threadId)
@@ -5136,6 +5172,7 @@ export class Orchestrator {
       text: item.text,
       attachments: item.attachments.filter((path) => !isModeMarker(path)),
       createdAt: item.createdAt,
+      ...(item.options.plan ? { plan: true } : {}),
     }
   }
 
@@ -6228,6 +6265,7 @@ export class Orchestrator {
     this.#deleteSidebarStatus(this.#activeTurns, threadId)
     const activeTurnId = this.#activeTurnIds.get(threadId)
     this.#activeTurnIds.delete(threadId)
+    this.#planTurnIds.delete(threadId)
     this.#activeTurnStopsBefore.delete(threadId)
     if (activeTurnId) this.#serverOwnedUserTurns.delete(userTurnKey(threadId, activeTurnId))
     this.#suppressedUserItems.delete(threadId)
@@ -6712,7 +6750,11 @@ export class Orchestrator {
     }
   }
 
-  #beginTurnStart(threadId: string, submission?: UserSubmission): PendingTurnStart {
+  #beginTurnStart(
+    threadId: string,
+    submission?: UserSubmission,
+    plan?: PlanMode,
+  ): PendingTurnStart {
     const sentAt = this.#resumedPromptSentAt.get(threadId)
     this.#resumedPromptSentAt.delete(threadId)
     // A prompt on its way since before a Stop counts from when it was sent.
@@ -6720,6 +6762,7 @@ export class Orchestrator {
     const pending = {
       acceptedAt: sentAt ?? Date.now(),
       ...(submission ? { submission } : {}),
+      ...(plan ? { plan } : {}),
       stopsBefore:
         tracked?.threadId === threadId ? tracked.stopCount : (this.#stopCounts.get(threadId) ?? 0),
     }

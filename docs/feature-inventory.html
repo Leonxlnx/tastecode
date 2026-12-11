@@ -1930,6 +1930,32 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Plan mode: the agent plans first and changes no files; the plan comes back as a
+                card with Build it and Revise
+                <span
+                  class="ui ui-yes"
+                  title="Plan row in the Mode menu and /plan, where the agent can plan. Draft PRs: the contracts PR, then feat/plan-mode."
+                  >new UI · draft</span
+                >
+                <span class="d"
+                  >Claude Code runs a plan turn in its plan permission mode and hands the plan over
+                  through ExitPlanMode, which the turn refuses so the user decides; Codex runs its
+                  Plan collaboration mode in a read-only sandbox and returns a plan item; Grok in
+                  print mode (Full access) runs --permission-mode plan. Grok over ACP (Ask first,
+                  Auto-approve) has no plan mode: the server tells it to only plan and the turn runs
+                  read-only (edits refused, commands asked), and the card calls it a plain plan.
+                  Engines that declare no plan capability do not offer it, and the server refuses a
+                  plan turn for them. Build it leaves plan mode and tells the agent to go ahead;
+                  Revise keeps plan mode on and focuses the chat box. A chat whose newest turn
+                  planned opens in plan mode; a waiting prompt keeps its mode and is never handed
+                  into a running turn of the other kind.</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Include or exclude individual catalog models in Settings while every catalog choice
                 remains visible; each source has All and None, applied as one change; a source with
                 more than 20 models notes how many of them the model picker shows
