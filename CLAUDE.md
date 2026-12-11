@@ -19,8 +19,13 @@ the two differ. Both are dated snapshots: recheck live GitHub state
 - **Leon** (`Leonxlnx`): owner. Product direction, Windows, all taste calls. Writes casually,
   mixes English and German; everything in the repo stays English.
 - **Karol** (`Blueemi`, "bluedev"): macOS, including signing and notarization, and the
-  mobile apps.
+  Android and iOS app.
 - **Luneri**: the designer. His interface, `apps/ui`, is the only interface on `dev`.
+- yqecea is not on the team.
+
+The next release, the first with the new interface, is cut from `dev` and planned for Tuesday
+2026-12-15 (everything ready Sunday 2026-12-13 evening); the latest public release before it is
+v0.5.1. Dark mode is dropped from that release. See `docs/RELEASING.md`.
 
 ## Working with Leon
 
