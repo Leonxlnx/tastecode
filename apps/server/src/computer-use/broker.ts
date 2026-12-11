@@ -48,6 +48,23 @@ const WHOLE_CHAT = '*'
 export const COMPUTER_APPROVAL_REASON =
   'Control this computer: see the screen, move the pointer, click, type and press keys'
 
+/**
+ * Where an answer came from: the window on this computer, or a client elsewhere (a paired
+ * phone). Only the person at the computer may let an agent use it.
+ */
+export type ApprovalClient = 'desktop' | 'phone'
+
+/** What a client elsewhere is told when it tries to allow computer use. */
+export const COMPUTER_ALLOW_ON_DESKTOP_ONLY = 'Computer use can only be allowed on the computer.'
+
+/** An "allow" for computer use from a client that is not the window on this computer. */
+export class ComputerUseAllowRefusedError extends Error {
+  constructor() {
+    super(COMPUTER_ALLOW_ON_DESKTOP_ONLY)
+    this.name = 'ComputerUseAllowRefusedError'
+  }
+}
+
 type Ask = {
   id: string
   threadId: string
@@ -63,8 +80,9 @@ type Ask = {
  *
  * A chat asks before its first action, whatever its access level: "Allow" lets it act for the
  * rest of its turn, "Always this session" for the rest of the chat (until TasteCode quits or
- * the user presses Stop). A chat controls the computer from its first allowed action until its
- * turn ends or the user stops it.
+ * the user presses Stop). Only the window on this computer can allow it: a paired phone may
+ * say no or stop the turn, never allow. A chat controls the computer from its first allowed
+ * action until its turn ends or the user stops it.
  */
 export class ComputerUseBroker {
   #host: ComputerUseHost
@@ -148,6 +166,15 @@ export class ComputerUseBroker {
     if (this.#controlling.delete(threadId)) this.#changed()
   }
 
+  /**
+   * A client elsewhere (a paired phone) gave the chat new input. An "Allow" or "Always"
+   * given at the computer does not carry over to what the phone asked for: the chat's next
+   * action asks again, and only the computer can allow it.
+   */
+  withdraw(threadId: string): void {
+    this.#allowed.delete(threadId)
+  }
+
   /** The chat closed: nothing of it is kept. */
   forget(threadId: string): void {
     const held = this.#chats().includes(threadId)
@@ -157,10 +184,25 @@ export class ComputerUseBroker {
 
   /**
    * The user's answer to a computer-use ask. Returns false for an approval that is not one,
-   * so the orchestrator hands it to the chat's agent instead.
+   * so the orchestrator hands it to the chat's agent instead. Throws
+   * ComputerUseAllowRefusedError when a client elsewhere tries to allow it: that client may
+   * still say no or stop the turn, and the ask stays open for the computer.
    */
-  answer(threadId: string, approvalId: string, decision: ApprovalDecision): boolean {
+  answer(
+    threadId: string,
+    approvalId: string,
+    decision: ApprovalDecision,
+    client: ApprovalClient,
+  ): boolean {
     const ask = this.#asks.get(approvalId)
+    const ours = ask !== undefined || approvalId.startsWith(COMPUTER_APPROVAL_PREFIX)
+    if (
+      ours &&
+      client !== 'desktop' &&
+      (decision === 'approve' || decision === 'approve-session')
+    ) {
+      throw new ComputerUseAllowRefusedError()
+    }
     // A late answer to an ask that already ended stays here; no agent knows its id.
     if (!ask) return approvalId.startsWith(COMPUTER_APPROVAL_PREFIX)
     if (ask.threadId !== threadId) return false

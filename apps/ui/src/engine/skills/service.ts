@@ -15,13 +15,22 @@ import type { AgentSkill, AgentSkillsState, ClientMessage } from '@yolren/contra
 import type { ProviderId, ResultOf } from '../core/dev'
 import type { Skill } from '../core/dev-mcp'
 import type { Connection, Emit, RosterStore } from '../core/types'
-import { createLease, message, providerOf, toolAgents } from '../mcp/agents'
+import {
+  accountField,
+  accountOf,
+  createLease,
+  message,
+  providerOf,
+  pushedFor,
+  toolAgents,
+} from '../mcp/agents'
 
 export type SkillsClientMessage = Extract<ClientMessage, { type: `agentSkills.${string}` }>
 
 type Inventory = ResultOf<'skills.list'>
 
-const keyOf = (agent: string, cwd: string) => `${agent}\0${cwd}`
+const keyOf = (agent: string, cwd: string, account: string | undefined) =>
+  `${agent}\0${cwd}\0${account ?? ''}`
 
 /** The skills that come with TasteCode: the server gives them `tastecode:` ids. */
 const isIncluded = (skill: Skill) => skill.scope === 'system' && skill.id.startsWith('tastecode:')
@@ -49,20 +58,27 @@ export function createSkillsService(deps: {
   const lease = createLease(connection, 'skills')
   const lists = new Map<string, Inventory>()
   let watching = false
-  let asked = { agent: '', cwd: '' }
-  let shown = { agent: '', cwd: '' }
+  let asked: { agent: string; cwd: string; account?: string | undefined } = { agent: '', cwd: '' }
+  /** The account asked for, else the one the agent's new chats start on (undefined: its
+      default one), whose own skills these are. */
+  let shown: { agent: string; cwd: string; account: string | undefined } = {
+    agent: '',
+    cwd: '',
+    account: undefined,
+  }
   let loading = false
   let error: string | undefined
   let generation = 0
   let queued = false
 
   const stateOf = (): AgentSkillsState => {
-    const list = lists.get(keyOf(shown.agent, shown.cwd))
+    const list = lists.get(keyOf(shown.agent, shown.cwd, shown.account))
     return {
       agents: toolAgents(roster),
       agentsKnown: roster.known,
       agent: shown.agent,
       cwd: shown.cwd,
+      ...(shown.account ? { account: shown.account } : {}),
       known: list !== undefined,
       loading,
       listed: list?.capabilities.inventory ?? false,
@@ -90,7 +106,7 @@ export function createSkillsService(deps: {
   }
 
   const read = () => {
-    const { agent, cwd } = shown
+    const { agent, cwd, account } = shown
     const provider = providerOf(roster, agent)
     const mine = ++generation
     if (!provider || !cwd) {
@@ -99,56 +115,68 @@ export function createSkillsService(deps: {
       return say()
     }
     loading = true
-    lease.hold({ provider, projectPath: cwd })
+    lease.hold({ provider, projectPath: cwd, ...accountField(account) })
     say()
-    connection.request('skills.list', { provider, projectPath: cwd }).then(
-      (list) => {
-        if (mine !== generation) return
-        lists.set(keyOf(agent, cwd), list)
-        loading = false
-        error = undefined
-        say()
-      },
-      (failure: unknown) => {
-        if (mine !== generation) return
-        loading = false
-        error = message(failure)
-        say()
-      },
-    )
+    connection
+      .request('skills.list', { provider, projectPath: cwd, ...accountField(account) })
+      .then(
+        (list) => {
+          if (mine !== generation) return
+          lists.set(keyOf(agent, cwd, account), list)
+          loading = false
+          error = undefined
+          say()
+        },
+        (failure: unknown) => {
+          if (mine !== generation) return
+          loading = false
+          error = message(failure)
+          say()
+        },
+      )
   }
 
   const settle = (force = false) => {
     const agents = toolAgents(roster)
     const agent = agents.some((one) => one.id === asked.agent) ? asked.agent : (agents[0]?.id ?? '')
-    const changed = agent !== shown.agent || asked.cwd !== shown.cwd
+    const account = accountOf(roster, providerOf(roster, agent), asked.account)
+    const changed = agent !== shown.agent || asked.cwd !== shown.cwd || account !== shown.account
     if (changed) {
-      shown = { agent, cwd: asked.cwd }
+      shown = { agent, cwd: asked.cwd, account }
       error = undefined
     }
     if (changed || force) read()
     else say()
   }
 
-  const isShown = (provider: ProviderId, projectPath: string) =>
-    watching && providerOf(roster, shown.agent) === provider && shown.cwd === projectPath
+  /** Whether a list is the one shown; `pushed` as a change push names its account (none: any). */
+  const isShown = (provider: ProviderId, projectPath: string, pushed: string | undefined) =>
+    watching &&
+    providerOf(roster, shown.agent) === provider &&
+    shown.cwd === projectPath &&
+    pushedFor(pushed, shown.account)
 
   /** An answer that changes one list: a read already on its way would undo it, so it's
       dropped (its list is older than this answer). */
-  const patch = (agent: string, cwd: string, change: (list: Inventory) => Inventory) => {
-    const key = keyOf(agent, cwd)
+  const patch = (
+    agent: string,
+    cwd: string,
+    account: string | undefined,
+    change: (list: Inventory) => Inventory,
+  ) => {
+    const key = keyOf(agent, cwd, account)
     const list = lists.get(key)
     if (!list) return
     lists.set(key, change(list))
-    if (agent === shown.agent && cwd === shown.cwd) {
+    if (agent === shown.agent && cwd === shown.cwd && account === shown.account) {
       ++generation
       loading = false
       say()
     }
   }
 
-  connection.on('skills.changed', ({ provider, projectPath }) => {
-    if (isShown(provider, projectPath)) read()
+  connection.on('skills.changed', ({ provider, projectPath, accountId }) => {
+    if (isShown(provider, projectPath, accountId)) read()
   })
   connection.onResync(() => {
     if (watching) read()
@@ -160,22 +188,20 @@ export function createSkillsService(deps: {
   const fail = (id: string, failure: unknown) =>
     emit({ type: 'agentSkills.done', id, ok: false, error: message(failure) })
 
-  const toggle = async (
-    id: string,
-    provider: ProviderId,
-    agent: string,
-    cwd: string,
-    skillId: string,
-    on: boolean,
-  ) => {
+  /** The agent, folder and account an action is for. */
+  type Place = { provider: ProviderId; agent: string; cwd: string; account: string | undefined }
+
+  const toggle = async (id: string, place: Place, skillId: string, on: boolean) => {
+    const { provider, agent, cwd, account } = place
     try {
       const { enabled } = await connection.request('skills.setEnabled', {
         provider,
         projectPath: cwd,
         skillId,
         enabled: on,
+        ...accountField(account),
       })
-      patch(agent, cwd, (list) => ({
+      patch(agent, cwd, account, (list) => ({
         ...list,
         skills: list.skills.map((skill) => (skill.id === skillId ? { ...skill, enabled } : skill)),
       }))
@@ -185,13 +211,8 @@ export function createSkillsService(deps: {
     }
   }
 
-  const install = async (
-    id: string,
-    provider: ProviderId,
-    agent: string,
-    cwd: string,
-    given: string | undefined,
-  ) => {
+  const install = async (id: string, place: Place, given: string | undefined) => {
+    const { provider, agent, cwd, account } = place
     try {
       const folderPath = given?.trim() || (await pickFolder?.())
       if (!folderPath) return emit({ type: 'agentSkills.done', id, ok: true })
@@ -199,8 +220,9 @@ export function createSkillsService(deps: {
         provider,
         projectPath: cwd,
         folderPath,
+        ...accountField(account),
       })
-      patch(agent, cwd, (list) => ({
+      patch(agent, cwd, account, (list) => ({
         ...list,
         skills: [...list.skills.filter((one) => one.id !== skill.id), skill],
       }))
@@ -215,7 +237,7 @@ export function createSkillsService(deps: {
       switch (message.type) {
         case 'agentSkills.watch':
           watching = true
-          asked = { agent: message.agent ?? '', cwd: message.cwd }
+          asked = { agent: message.agent ?? '', cwd: message.cwd, account: message.account }
           return settle(true)
         case 'agentSkills.unwatch':
           watching = false
@@ -237,9 +259,15 @@ export function createSkillsService(deps: {
               ok: false,
               error: 'There’s no such agent here.',
             })
+          const place: Place = {
+            provider,
+            agent,
+            cwd,
+            account: accountOf(roster, provider, message.account),
+          }
           if (message.type === 'agentSkills.setEnabled')
-            return void toggle(id, provider, agent, cwd, message.skill, message.on)
-          return void install(id, provider, agent, cwd, message.folder)
+            return void toggle(id, place, message.skill, message.on)
+          return void install(id, place, message.folder)
         }
       }
     },

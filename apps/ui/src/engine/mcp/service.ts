@@ -22,7 +22,17 @@ import type {
 import type { ProviderId, ResultOf } from '../core/dev'
 import type { McpCapabilities, McpServer, McpServerConfig, McpTransport } from '../core/dev-mcp'
 import type { Connection, Emit, RosterStore } from '../core/types'
-import { createLease, message, providerOf, toolAgents } from './agents'
+import { DEFAULT_ACCOUNT_ID } from '../core/dev-agents'
+import {
+  accountField,
+  accountOf,
+  createLease,
+  message,
+  ownAccount,
+  providerOf,
+  pushedFor,
+  toolAgents,
+} from './agents'
 
 export type McpClientMessage = Extract<ClientMessage, { type: `agentMcp.${string}` }>
 
@@ -34,11 +44,14 @@ type OAuthEnd = {
   loginId: string
   success: boolean
   error: string | null
+  accountId?: string
 }
 type SignIn = {
   agent: string
   cwd: string
   provider: ProviderId
+  /** The account it signs in as; undefined: the default one. */
+  account: string | undefined
   server: string
   state: 'waiting' | 'done' | 'failed'
   loginId?: string
@@ -47,7 +60,8 @@ type SignIn = {
   error?: string
 }
 
-const keyOf = (agent: string, cwd: string) => `${agent}\0${cwd}`
+const keyOf = (agent: string, cwd: string, account: string | undefined) =>
+  `${agent}\0${cwd}\0${account ?? ''}`
 
 /** Whether a server from the agent's own settings can be turned off here. Absent means the
     rule from before the capability was declared. */
@@ -115,6 +129,7 @@ export function serverOf(server: McpServer, caps: McpCapabilities): AgentMcpServ
     id: server.id,
     name: server.displayName ?? server.id,
     from: inherited ? 'agent' : 'tastecode',
+    ...(inherited && server.origin ? { origin: server.origin } : {}),
     on: server.enabled,
     state: !server.enabled ? 'stopped' : (server.startup?.state ?? 'unknown'),
     ...(server.enabled && server.startup?.state === 'failed'
@@ -146,13 +161,18 @@ export function createMcpService(deps: {
 }): { handle(message: McpClientMessage): void } {
   const { connection, roster, emit } = deps
   const lease = createLease(connection, 'mcp')
-  /** The last list read for each agent and folder. */
+  /** The last list read for each agent, folder and account. */
   const lists = new Map<string, Inventory>()
   let watching = false
   /** What the window asked for; `agent` may be one there isn't (yet). */
-  let asked = { agent: '', cwd: '' }
-  /** What's shown: the agent asked for if it's there, else the first. */
-  let shown = { agent: '', cwd: '' }
+  let asked: { agent: string; cwd: string; account?: string | undefined } = { agent: '', cwd: '' }
+  /** What's shown: the agent asked for if it's there, else the first; the account asked for,
+      else the one its new chats start on (undefined: its default one). */
+  let shown: { agent: string; cwd: string; account: string | undefined } = {
+    agent: '',
+    cwd: '',
+    account: undefined,
+  }
   let loading = false
   let error: string | undefined
   /** Bumped by every read and every change of what's shown: an answer for an older one is
@@ -162,7 +182,7 @@ export function createMcpService(deps: {
   let queued = false
 
   const stateOf = (): AgentMcpState => {
-    const list = lists.get(keyOf(shown.agent, shown.cwd))
+    const list = lists.get(keyOf(shown.agent, shown.cwd, shown.account))
     const caps = list?.capabilities
     const servers = list
       ? [
@@ -175,6 +195,7 @@ export function createMcpService(deps: {
       agentsKnown: roster.known,
       agent: shown.agent,
       cwd: shown.cwd,
+      ...(shown.account ? { account: shown.account } : {}),
       known: list !== undefined,
       loading,
       checking: Boolean(list?.loading),
@@ -186,7 +207,10 @@ export function createMcpService(deps: {
       },
       servers,
       ...(error !== undefined ? { error } : {}),
-      ...(signIn && signIn.agent === shown.agent && signIn.cwd === shown.cwd
+      ...(signIn &&
+      signIn.agent === shown.agent &&
+      signIn.cwd === shown.cwd &&
+      signIn.account === shown.account
         ? {
             signIn: {
               server: signIn.server,
@@ -209,7 +233,7 @@ export function createMcpService(deps: {
   }
 
   const read = () => {
-    const { agent, cwd } = shown
+    const { agent, cwd, account } = shown
     const provider = providerOf(roster, agent)
     const mine = ++generation
     if (!provider || !cwd) {
@@ -218,12 +242,12 @@ export function createMcpService(deps: {
       return say()
     }
     loading = true
-    lease.hold({ provider, projectPath: cwd })
+    lease.hold({ provider, projectPath: cwd, ...accountField(account) })
     say()
-    connection.request('mcp.list', { provider, projectPath: cwd }).then(
+    connection.request('mcp.list', { provider, projectPath: cwd, ...accountField(account) }).then(
       (list) => {
         if (mine !== generation) return
-        lists.set(keyOf(agent, cwd), list)
+        lists.set(keyOf(agent, cwd, account), list)
         loading = false
         error = undefined
         say()
@@ -241,17 +265,26 @@ export function createMcpService(deps: {
   const settle = (force = false) => {
     const agents = toolAgents(roster)
     const agent = agents.some((one) => one.id === asked.agent) ? asked.agent : (agents[0]?.id ?? '')
-    const changed = agent !== shown.agent || asked.cwd !== shown.cwd
+    const account = accountOf(roster, providerOf(roster, agent), asked.account)
+    const changed = agent !== shown.agent || asked.cwd !== shown.cwd || account !== shown.account
     if (changed) {
-      shown = { agent, cwd: asked.cwd }
+      shown = { agent, cwd: asked.cwd, account }
       error = undefined
     }
     if (changed || force) read()
     else say()
   }
 
-  const isShown = (provider: ProviderId, projectPath: string) =>
-    watching && providerOf(roster, shown.agent) === provider && shown.cwd === projectPath
+  /** Whether a list is the one shown; `pushed` as a change push names its account (none: any). */
+  const isShown = (provider: ProviderId, projectPath: string, pushed: string | undefined) =>
+    watching &&
+    providerOf(roster, shown.agent) === provider &&
+    shown.cwd === projectPath &&
+    pushedFor(pushed, shown.account)
+
+  /** Whether a list is the one shown, for exactly this account (undefined: the default one). */
+  const showsAccount = (provider: ProviderId, projectPath: string, account: string | undefined) =>
+    isShown(provider, projectPath, account ?? DEFAULT_ACCOUNT_ID)
 
   const end = (result: OAuthEnd) => {
     if (!signIn) return
@@ -261,20 +294,23 @@ export function createMcpService(deps: {
       ...(result.error ? { error: result.error } : {}),
     }
     delete signIn.early
-    if (result.success && isShown(result.provider, result.projectPath)) read()
+    if (result.success && showsAccount(result.provider, result.projectPath, signIn.account)) read()
     else say()
   }
 
-  connection.on('mcp.changed', ({ provider, projectPath }) => {
-    if (isShown(provider, projectPath)) read()
+  connection.on('mcp.changed', ({ provider, projectPath, accountId }) => {
+    if (isShown(provider, projectPath, accountId)) read()
   })
   connection.on('mcp.oauth', (result) => {
     const pending = signIn?.state === 'waiting' ? signIn : undefined
+    // A sign-in's end names its account; none: the default one.
+    const account = ownAccount(result.accountId)
     if (
       pending &&
       pending.provider === result.provider &&
       pending.cwd === result.projectPath &&
-      pending.server === result.serverId
+      pending.server === result.serverId &&
+      pending.account === account
     ) {
       if (pending.loginId === undefined) {
         pending.early = result
@@ -283,7 +319,7 @@ export function createMcpService(deps: {
       if (pending.loginId === result.loginId) return end(result)
     }
     // Someone else's sign-in (another window's): only a list to read again.
-    if (result.success && isShown(result.provider, result.projectPath)) read()
+    if (result.success && showsAccount(result.provider, result.projectPath, account)) read()
   })
   connection.onResync(() => {
     if (watching) read()
@@ -297,29 +333,23 @@ export function createMcpService(deps: {
   const fail = (id: string, failure: unknown) =>
     emit({ type: 'agentMcp.done', id, ok: false, error: message(failure) })
 
-  /** Reads the list again if it's the one shown. */
-  const reread = (provider: ProviderId, cwd: string) => {
-    if (isShown(provider, cwd)) read()
-  }
+  /** The agent, folder and account an action is for. */
+  type Place = { provider: ProviderId; agent: string; cwd: string; account: string | undefined }
 
   /**
    * A change to TasteCode's own list for an agent: made, then reloaded into the project's
-   * running chats where the agent can (else new and resumed chats get it).
+   * running chats where the agent can (else new and resumed chats get it). Every account's
+   * chats load that list, so whichever is shown is read again.
    */
-  const change = async (
-    id: string,
-    provider: ProviderId,
-    agent: string,
-    cwd: string,
-    run: () => Promise<unknown>,
-  ) => {
+  const change = async (id: string, place: Place, run: () => Promise<unknown>) => {
+    const { provider, agent, cwd, account } = place
     try {
       await run()
     } catch (failure) {
       return fail(id, failure)
     }
     let applies: 'running' | 'new' = 'new'
-    if (lists.get(keyOf(agent, cwd))?.capabilities.reload) {
+    if (lists.get(keyOf(agent, cwd, account))?.capabilities.reload) {
       try {
         await connection.request('mcp.reload', { provider, projectPath: cwd })
         applies = 'running'
@@ -327,33 +357,23 @@ export function createMcpService(deps: {
         // Made, not reloaded: the next chats get it.
       }
     }
-    reread(provider, cwd)
+    if (isShown(provider, cwd, undefined)) read()
     done(id, { applies })
   }
 
-  /** A server's own action, which the agent applies itself. */
-  const act = async (
-    id: string,
-    provider: ProviderId,
-    cwd: string,
-    run: () => Promise<unknown>,
-  ) => {
+  /** A server's own action, which the agent applies itself, as one of its accounts. */
+  const act = async (id: string, place: Place, run: () => Promise<unknown>) => {
     try {
       await run()
     } catch (failure) {
       return fail(id, failure)
     }
-    reread(provider, cwd)
+    if (showsAccount(place.provider, place.cwd, place.account)) read()
     done(id, {})
   }
 
-  const startSignIn = async (
-    id: string,
-    provider: ProviderId,
-    agent: string,
-    cwd: string,
-    server: string,
-  ) => {
+  const startSignIn = async (id: string, place: Place, server: string) => {
+    const { provider, agent, cwd, account } = place
     if (signIn?.state === 'waiting')
       return emit({
         type: 'agentMcp.done',
@@ -361,7 +381,7 @@ export function createMcpService(deps: {
         ok: false,
         error: 'Another sign-in is under way.',
       })
-    const mine: SignIn = { agent, cwd, provider, server, state: 'waiting' }
+    const mine: SignIn = { agent, cwd, provider, account, server, state: 'waiting' }
     signIn = mine
     say()
     try {
@@ -369,6 +389,7 @@ export function createMcpService(deps: {
         provider,
         projectPath: cwd,
         serverId: server,
+        ...accountField(account),
       })
       if (signIn !== mine) return done(id, {})
       mine.loginId = loginId
@@ -411,7 +432,7 @@ export function createMcpService(deps: {
       switch (message.type) {
         case 'agentMcp.watch':
           watching = true
-          asked = { agent: message.agent ?? '', cwd: message.cwd }
+          asked = { agent: message.agent ?? '', cwd: message.cwd, account: message.account }
           // The list from last time shows at once; the read replaces it.
           return settle(true)
         case 'agentMcp.unwatch':
@@ -434,7 +455,15 @@ export function createMcpService(deps: {
               ok: false,
               error: 'There’s no such agent here.',
             })
-          const place = { provider, projectPath: cwd }
+          // TasteCode's own servers are the project's; the agent's own are one account's.
+          const project = { provider, projectPath: cwd }
+          const account = accountOf(
+            roster,
+            provider,
+            message.type === 'agentMcp.do' ? message.account : undefined,
+          )
+          const own = { ...project, ...accountField(account) }
+          const where: Place = { provider, agent, cwd, account }
           if (message.type === 'agentMcp.add') {
             const target = message.target.trim()
             const words = message.kind === 'stdio' ? splitCommand(target) : []
@@ -447,51 +476,51 @@ export function createMcpService(deps: {
                     ...(words.length > 1 ? { args: words.slice(1) } : {}),
                   }
             const server: McpServerConfig = { id: message.name.trim(), enabled: true, transport }
-            return void change(id, provider, agent, cwd, () =>
-              connection.request('mcp.add', { ...place, server }),
+            return void change(id, where, () =>
+              connection.request('mcp.add', { ...project, server }),
             )
           }
           const serverId = message.server
           switch (message.action) {
             case 'turnOff':
-              return void change(id, provider, agent, cwd, () =>
+              return void change(id, where, () =>
                 connection.request('mcp.add', {
-                  ...place,
+                  ...project,
                   server: { id: serverId, enabled: false },
                 }),
               )
             case 'turnOn':
-              return void change(id, provider, agent, cwd, () =>
-                connection.request('mcp.remove', { ...place, serverId }),
+              return void change(id, where, () =>
+                connection.request('mcp.remove', { ...project, serverId }),
               )
             case 'remove': {
-              const list = lists.get(keyOf(agent, cwd))
+              const list = lists.get(keyOf(agent, cwd, account))
               const inherited = list?.servers.find((one) => one.id === serverId)?.scope === 'global'
               if (!inherited)
-                return void change(id, provider, agent, cwd, () =>
-                  connection.request('mcp.remove', { ...place, serverId }),
+                return void change(id, where, () =>
+                  connection.request('mcp.remove', { ...project, serverId }),
                 )
               // From the agent's own settings: it applies the change itself.
               return void (async () => {
                 try {
-                  await connection.request('mcp.removeInherited', { ...place, serverId })
+                  await connection.request('mcp.removeInherited', { ...own, serverId })
                 } catch (failure) {
                   return fail(id, failure)
                 }
-                reread(provider, cwd)
+                if (showsAccount(provider, cwd, account)) read()
                 done(id, { applies: list?.capabilities.reload ? 'running' : 'new' })
               })()
             }
             case 'signOut':
-              return void act(id, provider, cwd, () =>
-                connection.request('mcp.signOut', { ...place, serverId }),
+              return void act(id, where, () =>
+                connection.request('mcp.signOut', { ...own, serverId }),
               )
             case 'reconnect':
-              return void act(id, provider, cwd, () =>
-                connection.request('mcp.reconnect', { ...place, serverId }),
+              return void act(id, where, () =>
+                connection.request('mcp.reconnect', { ...own, serverId }),
               )
             case 'signIn':
-              return void startSignIn(id, provider, agent, cwd, serverId)
+              return void startSignIn(id, where, serverId)
             case 'cancelSignIn':
               return cancelSignIn(id, provider, cwd, serverId)
           }

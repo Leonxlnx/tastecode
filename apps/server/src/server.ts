@@ -34,6 +34,7 @@ import { PushBus } from './push-bus.js'
 import { storeLocation } from './data-location.js'
 import { acquireDataLease } from './data-lease.js'
 import { BrowserCommandCoordinator } from './browser-commands.js'
+import { ComputerUseAllowRefusedError } from './computer-use/broker.js'
 import { WindowsComputerDriver } from './computer-use/windows-driver.js'
 import { PreviewCaptureCoordinator } from './preview-capture.js'
 import type { CheckoutPullRequests } from './checkout-pull-request.js'
@@ -452,12 +453,21 @@ export function startServer(
           .catch(() => undefined)
       }
     },
-    onMcpOAuth: (provider, projectPath, result) =>
-      push.broadcast('mcp.oauth', { provider, projectPath, ...result }),
-    onMcpChanged: (provider, projectPath) =>
-      push.broadcast('mcp.changed', { provider, projectPath }),
-    onSkillsChanged: (provider, projectPath) =>
-      push.broadcast('skills.changed', { provider, projectPath }),
+    onMcpOAuth: (provider, projectPath, result, accountId) =>
+      push.broadcast('mcp.oauth', {
+        provider,
+        projectPath,
+        ...result,
+        ...(accountId ? { accountId } : {}),
+      }),
+    onMcpChanged: (provider, projectPath, accountId) =>
+      push.broadcast('mcp.changed', { provider, projectPath, ...(accountId ? { accountId } : {}) }),
+    onSkillsChanged: (provider, projectPath, accountId) =>
+      push.broadcast('skills.changed', {
+        provider,
+        projectPath,
+        ...(accountId ? { accountId } : {}),
+      }),
     onCommandsChanged: (provider, projectPath) =>
       push.broadcast('commands.changed', { provider, projectPath }),
     onUsageChanged: (provider, accountId) =>
@@ -1027,6 +1037,10 @@ export function startServer(
         respondError(socket, id, ErrorCode.BAD_REQUEST, error.message)
         return
       }
+      if (error instanceof ComputerUseAllowRefusedError) {
+        respondError(socket, id, ErrorCode.FORBIDDEN, error.message)
+        return
+      }
       respondError(
         socket,
         id,
@@ -1312,7 +1326,7 @@ export function startServer(
 
       case 'mcp.list': {
         const p = parseParams(method, params)
-        return orchestrator.listMcpServers(p.provider, p.projectPath)
+        return orchestrator.listMcpServers(p.provider, p.projectPath, p.accountId)
       }
 
       case 'commands.list': {
@@ -1346,7 +1360,7 @@ export function startServer(
 
       case 'mcp.startOAuth': {
         const p = parseParams(method, params)
-        return orchestrator.startMcpOAuth(p.provider, p.projectPath, p.serverId)
+        return orchestrator.startMcpOAuth(p.provider, p.projectPath, p.serverId, p.accountId)
       }
 
       case 'mcp.cancelOAuth': {
@@ -1356,25 +1370,30 @@ export function startServer(
 
       case 'mcp.signOut': {
         const p = parseParams(method, params)
-        await orchestrator.signOutMcpServer(p.provider, p.projectPath, p.serverId)
+        await orchestrator.signOutMcpServer(p.provider, p.projectPath, p.serverId, p.accountId)
         return {}
       }
 
       case 'mcp.reconnect': {
         const p = parseParams(method, params)
-        await orchestrator.reconnectMcpServer(p.provider, p.projectPath, p.serverId)
+        await orchestrator.reconnectMcpServer(p.provider, p.projectPath, p.serverId, p.accountId)
         return {}
       }
 
       case 'mcp.removeInherited': {
         const p = parseParams(method, params)
-        await orchestrator.removeInheritedMcpServer(p.provider, p.projectPath, p.serverId)
+        await orchestrator.removeInheritedMcpServer(
+          p.provider,
+          p.projectPath,
+          p.serverId,
+          p.accountId,
+        )
         return {}
       }
 
       case 'skills.list': {
         const p = parseParams(method, params)
-        return orchestrator.listSkills(p.provider, p.projectPath)
+        return orchestrator.listSkills(p.provider, p.projectPath, p.accountId)
       }
 
       case 'skills.setEnabled': {
@@ -1385,6 +1404,7 @@ export function startServer(
             p.projectPath,
             p.skillId,
             p.enabled,
+            p.accountId,
           ),
         }
       }
@@ -1392,7 +1412,12 @@ export function startServer(
       case 'skills.installFromFolder': {
         const p = parseParams(method, params)
         return {
-          skill: await orchestrator.installSkillFromFolder(p.provider, p.projectPath, p.folderPath),
+          skill: await orchestrator.installSkillFromFolder(
+            p.provider,
+            p.projectPath,
+            p.folderPath,
+            p.accountId,
+          ),
         }
       }
 
@@ -1675,7 +1700,7 @@ export function startServer(
 
       case 'providers.watch': {
         const p = parseParams(method, params)
-        return orchestrator.watchProvider(p.provider, p.projectPath, p.targets)
+        return orchestrator.watchProvider(p.provider, p.projectPath, p.targets, p.accountId)
       }
 
       case 'terminal.resize': {
@@ -2040,6 +2065,8 @@ export function startServer(
 
       case 'thread.sendTurn': {
         const p = parseParams(method, params)
+        // What a phone asks for is not covered by computer use allowed at the computer.
+        if (phoneLinks.has(socket)) orchestrator.withdrawComputerUse(p.threadId)
         if (providerHistoryReady?.runningElsewhere(p.threadId))
           throw new Error(
             `This chat is running in ${elsewhereName(p.threadId)} right now. Send your message when that turn ends.`,
@@ -2055,6 +2082,7 @@ export function startServer(
               model: p.model,
               effort: p.effort,
               serviceTier: p.serviceTier,
+              ...(p.plan ? { plan: true } : {}),
             },
             p.clientSubmissionId,
           )
@@ -2083,18 +2111,26 @@ export function startServer(
 
       case 'thread.steerQueuedTurn': {
         const p = parseParams(method, params)
+        if (phoneLinks.has(socket)) orchestrator.withdrawComputerUse(p.threadId)
         await orchestrator.steerQueuedTurn(p.threadId, p.queuedTurnId)
         return {}
       }
 
       case 'thread.respondToApproval': {
         const p = parseParams(method, params)
-        orchestrator.respondToApproval(p.threadId, p.approvalId, p.decision)
+        // Phone links are the only clients that are not this computer's own window.
+        orchestrator.respondToApproval(
+          p.threadId,
+          p.approvalId,
+          p.decision,
+          phoneLinks.has(socket) ? 'phone' : 'desktop',
+        )
         return {}
       }
 
       case 'thread.respondToUserInput': {
         const p = parseParams(method, params)
+        if (phoneLinks.has(socket)) orchestrator.withdrawComputerUse(p.threadId)
         orchestrator.respondToUserInput(p.threadId, p.requestId, p.answers)
         return {}
       }

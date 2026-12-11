@@ -17,6 +17,9 @@ export type RepoPullRequest = {
   state: 'open' | 'draft' | 'merged' | 'closed'
   /** Its checks folded into one word while it's open; '' when there are none. */
   checks: 'passing' | 'failing' | 'pending' | ''
+  /** GitHub's review decision while it's open (`changes`: changes were asked for, `required`:
+      a review is required and none approves it yet); absent when GitHub reports none. */
+  review?: 'approved' | 'changes' | 'required'
   branch: string
   base?: string
 }
