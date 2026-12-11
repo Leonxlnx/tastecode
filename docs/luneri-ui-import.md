@@ -327,6 +327,15 @@ said so (it is one more edited file).
   on every system, while their neighbours read Ctrl on Windows and Linux (the keys are Ctrl on
   every system).
 
+- `ProfileMenu.tsx`, `panel/CodeEditor.tsx` and `panel/Files.tsx` (shortcut label style;
+  `panel/Files.tsx` not counted above): off macOS, Keyboard shortcuts in the profile menu
+  reads `'Ctrl /'`, the editor's Go to line hint `'Ctrl G'`, and the Files panel's `MOD` is
+  `'Ctrl '` (Duplicate, Go to file and Ask an agent to edit read `Ctrl D`, `Ctrl P`,
+  `Ctrl K`). macOS keeps its glyphs. Why: these three wrote the keys joined by a plus
+  (`Ctrl+G`) while Settings > Keyboard shortcuts and the other hints write them apart
+  (`Ctrl G`). `shortcutLabels.test.ts` (ours) fails on a `Ctrl+` in any non-comment source
+  line.
+
 - `panel/Files.tsx` and `styles/panel.css` (QA round 4, Go to file hint; neither counted
   above): the Go to file button gets the class `f-files-goto`, and panel.css hides its hint
   while the button is pressed (`.f-files-goto.yl-tool[aria-pressed='true'] > .nd-tip`), as

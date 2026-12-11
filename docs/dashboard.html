@@ -293,8 +293,10 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-08 dev after the luneri-ui landing (base 26f261e61; final dev SHA to follow) ·
-          nightly 8a60342f · main dd8f4264</span
+          >2026-12-10 dev a6d5e7f22 (#2730, #2754, #2768, #2772, #2801 and #2805 merged, then in the
+          evening #2807, #2810 to #2822 and #2824), on dev since 3317d2ad6 the luneri-ui landing (PR
+          #2712, base 26f261e61) · launch Tuesday 2026-12-15 · parallel runs #2806, #2808, #2809
+          after the launch · nightly 8a60342f · main dd8f4264</span
         >
       </div>
     </div>
@@ -311,13 +313,12 @@
           pull requests, projects and the iOS Simulator run on his desktop host
           (<code>apps/desktop/src/host</code>). Light theme only for now. The visible product name
           lives in one constant, <code>PRODUCT_NAME</code> in <code>apps/ui/src/product.ts</code>
-          ("TasteCode"), because a rename is coming. The landing branch is
-          <code>feat/luneri-ui-base</code> at 26f261e61 (draft PR
-          <a href="https://github.com/Leonxlnx/tastecode/pull/2712">#2712</a> carries
-          <code>feat/luneri-ui</code> to dev); the dev SHA after the landing is filled in when it
-          merges. Edits to his files and how to import his later pushes:
-          <a href="./luneri-ui-import.md">luneri-ui-import.md</a>. Per-feature status:
-          <a href="./feature-inventory.html">feature-inventory.html</a>.
+          ("TasteCode"), because a rename is coming. The landing branch was
+          <code>feat/luneri-ui-base</code> at 26f261e61; PR
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2712">#2712</a> carried
+          <code>feat/luneri-ui</code> to dev, where its merge is 3317d2ad6. Edits to his files and
+          how to import his later pushes: <a href="./luneri-ui-import.md">luneri-ui-import.md</a>.
+          Per-feature status: <a href="./feature-inventory.html">feature-inventory.html</a>.
         </p>
         <p class="sub">
           Verified on 26f261e61, per the integration report: hosted CI run 48111188868 green on
@@ -329,6 +330,117 @@
           13 of 13 in the unpackaged desktop app against a scripted server with stand-in agents. Not
           verified: a packaged macOS or Linux build, and a signed-in turn on a real provider (one
           real OpenCode turn ran by accident, see open problems).
+        </p>
+        <p class="sub">
+          December 9: PR <a href="https://github.com/Leonxlnx/tastecode/pull/2754">#2754</a> (<code
+            >integrate/night-fixes</code
+          >
+          49a5fa469) brings in one merge #2730 (dev, #2726 and the twelve redesign packages) and 19
+          of the night's fixes. Per its PR: hosted CI run 48239640414 green on Windows and macOS;
+          locally lint, typecheck, every test and build exit 0; a packaged Windows
+          <code>--dir</code> build passed 78 of 78 flow checks, off screen, isolated, signed out and
+          without a provider turn. QA then ran packaged builds on copies of Leon's data with a few
+          short real turns. On 49a5fa469: the welcome sheet's Done and the chat box are reachable at
+          the default and the smallest window (#2749); unsent text stays per chat and over a
+          relaunch, and 0.5.1's saved drafts are taken over once (#2752); New chat's project menu
+          lists the server's 30 projects (#2745); code wrap and the notification level are taken
+          over once (#2746); a reloaded message shows its picture first (#2747); a tool row's title
+          no longer runs under its note (#2748); a warm start shows the chat box after 1.0 to 1.7 s
+          (#2744); a chat stopped with waiting messages is at rest and sends them on request
+          (#2751); old doubled Cursor chats show each turn once, and new Cursor turns show once,
+          also after a relaunch (#2743); old Grok and Cursor chats keep their agent (#2736); a
+          chat's imported turns all show (#2740); Settings › Models keeps hidden models hidden
+          (#2731); quitting at rest and during a turn leaves no process. On a local merge of the fix
+          branches onto #2730 (75c30adac, with #2738, which #2754 leaves out): Cursor got
+          TasteCode's agent tools, used the browser and its tool calls showed (#2734, #2739);
+          OpenCode under Ask first showed the approval card before writing a file, Deny wrote
+          nothing and Allow wrote it (#2735); three new Grok chats were listed once each, also after
+          a relaunch (#2742); the agent browser's first open worked 3 of 3 times with Grok (#2741);
+          Kimi CLI read as signed out (#2737 with #2738). Not verified: a Claude Code or Codex turn
+          (both signed out in the copies, so #2731's picker and #2733's model chip were not seen), a
+          signed-in Kimi, the agent browser with Claude Code or Codex, and packaged macOS or Linux
+          builds.
+        </p>
+        <p class="sub">
+          December 9, second batch: draft PR
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2768">#2768</a> (<code
+            >integrate/night-fixes-2</code
+          >
+          7d3713bda, on top of #2754) merges eight more fixes (#2759, #2761 to #2767). Hosted CI run
+          48276796395 green on Windows and macOS; a packaged Windows <code>--dir</code> build passed
+          75 of 78 flow checks and 78 of 78 on the rerun (the three misses, a timing warning and a
+          git process of the Codex CLI still alive after quit, did not repeat); 651 desktop tests
+          passed. Three fixes follow on test-build branches, and draft PR #2772 carries the last of
+          those branches: <code>integrate/night-fixes-3</code> adds #2769, <code>-4</code> adds
+          #2770 and <code>integrate/night-fixes-5</code> (69c0f0faa) adds #2771, the last packaged
+          build: 78 of 78 flow checks, 651 desktop tests passed, hosted CI run 48316855239 green on
+          Windows and macOS. QA on packaged builds, copies of Leon's data: on 7d3713bda the recovery
+          screen's Reload reloads the window and a foreign page stays blocked (#2766); the window
+          opens at the zoom it had and steps from there (#2767; a reset to 100 % is not kept, the
+          next start opens at 110 %); the window no longer grows a few pixels per launch (#2765);
+          git's reason for a refused branch switch shows (#2764); Go to file finds notes.txt by
+          "note" (#2759); chat rows, their hover actions and step groups work with #2762, whose
+          streaming gain was not measured in the packaged app. On a7d5598e7
+          (<code>integrate/night-fixes-3</code>): a Codex that cannot start shows its reason on the
+          Settings › Agents row within about 6 s (#2763 with #2769; #2763 alone still read "Signed
+          out"); a turn cut off by quitting 12.6 s after sending reopens as "Stopped after 14s"
+          (#2761); a signed-in Grok chat sends 1 s after typing on a warm start (#2744). On
+          e4bf76a0d (<code>integrate/night-fixes-4</code>): the Go to file hint no longer covers the
+          open field (#2770). On 69c0f0faa (<code>integrate/night-fixes-5</code>): the Grok chat
+          that could not send did not show the fault again in three signed-in, signed-out, signed-in
+          launch sequences. Not verified: the path #2771 changes, keeping Grok's signed-in model
+          list when a refresh reads it signed out (CI and its tests green; in the packaged app the
+          server never re-read Grok's list while signed out, so that path was not seen); a Claude
+          Code or Codex turn; packaged macOS or Linux builds. #2744 should not merge without #2769.
+        </p>
+        <p class="sub">
+          December 10, dev b5ff41144: Leon merged
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2730">#2730</a> (dac38c2d0),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2754">#2754</a> (25ef165b8),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2768">#2768</a> (c3980dc97) and
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2772">#2772</a> (56ce6ebbc), so
+          everything in the two December 9 paragraphs is on dev; then
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2801">#2801</a> (1036fae8d,
+          <code>integrate/singles-1210</code>: #2468, #2710, #2727 to #2729, #2732, #2750, #2753,
+          #2756, #2757; hosted CI run 48435031006 green on its head ff2a6612b) and
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2805">#2805</a> (b5ff41144,
+          <code>integrate/luneri-1210</code>: 24 of the designer's 28 PRs #2773 to #2800; hosted CI
+          run 48441225508 green on its head 3a121de54). Left out of #2805 and still open: #2786 (his
+          project menu; dev has one since #2719) and #2793 (his agent-driven Browser pane, a second
+          implementation beside #2725), with #2796 and #2798, which contain #2793's commit. The dark
+          theme drafts #2755 and #2758 are closed: Luneri builds dark mode from scratch later. QA's
+          round 6 ran real turns on a packaged build of b5ff41144 and found bugs 42 to 55; the
+          night's seventeen draft PRs to dev (#2806 to #2822) answer most of them, none is merged.
+          Each draft's latest hosted CI run is green on its current head; review verdicts come from
+          the night's two review reports (kept outside the repository) and are on the lane below,
+          next to the bugs each PR answers. Round 6 ran Codex and Grok turns; no Claude Code turn
+          succeeded (the one usable account was at its weekly limit). Not verified: a packaged build
+          with any of the drafts, a Claude Code turn in the new interface, packaged macOS or Linux
+          builds.
+        </p>
+        <p class="sub">
+          December 10, evening, dev a6d5e7f22: Leon merged fourteen of the night's drafts, each by
+          rebase: <a href="https://github.com/Leonxlnx/tastecode/pull/2807">#2807</a> (3b786d124),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2822">#2822</a> (3dd9a353d) before
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2813">#2813</a> (41d866c8d),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2814">#2814</a> (e3643a031),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2815">#2815</a> (c0cce27bc),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2817">#2817</a> (e618a0311),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2818">#2818</a> (67c06e19f),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2819">#2819</a> (1a47e0415),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2820">#2820</a> (a6c87106c),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2810">#2810</a> (62c0b7210),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2811">#2811</a> (0701449fc),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2816">#2816</a> (e6358eb96),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2821">#2821</a> (77750190f) and
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2812">#2812</a> (1e7df4111). Each had
+          a green hosted CI run (Windows and macOS) on the head that merged. Then
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2824">#2824</a> (a6d5e7f22) writes the
+          last shortcut labels that joined the keys with a plus in the Settings form ("Ctrl G"), as
+          Leon asked. The launch moved to Tuesday 2026-12-15. Parallel runs (#2806, #2808, #2809)
+          stay open drafts for after the launch, and so does mentioning project files with @ (QA
+          round 6: @ lists only MCP servers). Not verified on this dev: a packaged build, a QA
+          round, a Claude Code turn in the new interface, packaged macOS or Linux builds.
         </p>
         <div class="lanes">
           <div class="lane l-done">
@@ -436,159 +548,404 @@
             </ul>
           </div>
 
-          <div class="lane l-active">
-            <header>Redesign packages, draft PRs <span class="count">12</span></header>
+          <div class="lane l-done">
+            <header>
+              Redesign packages and fixes, in dev with #2754 <span class="count">14</span>
+            </header>
             <ul>
               <li>
-                <i class="tick">●</i>
-                <span
-                  >Phone pairing (B) <span class="d">gap row 1; branch feat/luneri-ui-phone</span>
-                </span>
+                <i class="tick">✓</i>
+                <span>Phone pairing (B) <span class="d">gap row 1; #2717</span> </span>
               </li>
               <li>
-                <i class="tick">●</i>
+                <i class="tick">✓</i>
                 <span
                   >Queue, steer, restore and undo (C, E)
-                  <span class="d">gap rows 8, 9, 23, 24; branch feat/luneri-ui-chatflow</span>
+                  <span class="d">gap rows 8, 9, 23, 24; #2722</span>
                 </span>
               </li>
               <li>
-                <i class="tick">●</i>
+                <i class="tick">✓</i>
                 <span
                   >Code blocks and pictures (F)
-                  <span class="d">gap rows 25, 27, 28; branch feat/luneri-ui-code</span>
+                  <span class="d">gap rows 25, 27, 28; #2713</span>
                 </span>
               </li>
               <li>
-                <i class="tick">●</i>
+                <i class="tick">✓</i>
                 <span
                   >Branches, private checkouts, pull request actions (G, S)
-                  <span class="d">gap rows 13, 14, 15, 39; branch feat/luneri-ui-git</span>
+                  <span class="d">gap rows 13, 14, 15, 39; #2718</span>
                 </span>
               </li>
               <li>
-                <i class="tick">●</i>
+                <i class="tick">✓</i>
                 <span
                   >Chat and project management in the sidebar (H)
-                  <span class="d">gap rows 43, 44, 45, 51; branch feat/luneri-ui-sidebar</span>
+                  <span class="d">gap rows 43, 44, 45, 51; #2719</span>
                 </span>
               </li>
               <li>
-                <i class="tick">●</i>
+                <i class="tick">✓</i>
                 <span
                   >Commit, push, open a pull request (I)
-                  <span class="d">gap rows 36, 37, 38; branch feat/luneri-ui-commit</span>
+                  <span class="d">gap rows 36, 37, 38; #2720</span>
                 </span>
               </li>
               <li>
-                <i class="tick">●</i>
+                <i class="tick">✓</i>
                 <span
                   >Agents, models and first run, API connections and accounts (J, K, L)
+                  <span class="d">gap rows 11, 12, 54 to 59, 78; #2723</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Usage page and feedback sheet (M, N)
+                  <span class="d">gap rows 60, 61; #2716</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Subagents (O)
+                  <span class="d">gap rows 29, 30; #2714</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Skill and MCP pickers, Creatify, voice dictation (P)
+                  <span class="d">gap rows 16, 17, 18; #2715</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >The agent's browser and devices (Q)
+                  <span class="d">gap rows 79 in part, 80, 81; #2725</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >MCP servers and skills for every agent (R)
+                  <span class="d">gap rows 68, 69, 70; #2721</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Settled chats and refused deletes stay in the sidebar
+                  <span class="d">#2726, in #2719's form</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >The night's fixes, 19 pull requests
                   <span class="d"
-                    >gap rows 11, 12, 54 to 59, 78; branch feat/luneri-ui-agentset</span
+                    >hidden models stay hidden (#2731), new chats on the server's composer defaults
+                    after an upgrade (#2733), Cursor gets its MCP values (#2734), OpenCode asks
+                    first (#2735), an old chat keeps its agent (#2736), Kimi's login file (#2737),
+                    Cursor tool calls (#2739), turns imported later all show (#2740), the agent
+                    browser's first page (#2741), one Grok chat per session (#2742), Cursor turns
+                    shown once (#2743), a faster warm start (#2744), the server's projects in New
+                    chat's project menu (#2745), classic settings taken over (#2746), pictures
+                    before words (#2747), tool row titles (#2748), a welcome sheet that scrolls
+                    (#2749), waiting messages read as at rest (#2751), unsent text kept per chat
+                    (#2752)</span
+                  >
+                </span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="lane l-done">
+            <header>Second batch, in dev with #2768 and #2772 <span class="count">10</span></header>
+            <ul>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Go to file finds a file by a plain part of its name
+                  <span class="d">#2759, in #2768; QA saw it fixed</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >A turn cut off by quitting ends at the time it stopped
+                  <span class="d">#2761, in #2768; QA saw it fixed</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Only the chat row a streamed batch changed is drawn again
+                  <span class="d"
+                    >#2762, in #2768; rows checked, the gain not measured packaged</span
                   >
                 </span>
               </li>
               <li>
-                <i class="tick">●</i>
+                <i class="tick">✓</i>
                 <span
-                  >Usage page and feedback sheet (M, N)
-                  <span class="d">gap rows 60, 61; branch feat/luneri-ui-usage</span>
+                  >Codex says why it refused to start, also in Settings › Agents
+                  <span class="d">#2763 in #2768, #2769 in #2772; QA saw it fixed with both</span>
                 </span>
               </li>
               <li>
-                <i class="tick">●</i>
+                <i class="tick">✓</i>
                 <span
-                  >Subagents (O)
-                  <span class="d">gap rows 29, 30; branch feat/luneri-ui-subagents</span>
+                  >Git's reason for a refused branch switch shows over other notes
+                  <span class="d">#2764, in #2768; QA saw it fixed</span>
                 </span>
               </li>
               <li>
-                <i class="tick">●</i>
+                <i class="tick">✓</i>
                 <span
-                  >Skill and MCP pickers, Creatify, voice dictation (P)
-                  <span class="d">gap rows 16, 17, 18; branch feat/luneri-ui-composer</span>
+                  >The window stops growing a few pixels per launch
+                  <span class="d">#2765, in #2768; QA saw it fixed</span>
                 </span>
               </li>
               <li>
-                <i class="tick">●</i>
+                <i class="tick">✓</i>
                 <span
-                  >The agent's browser and devices (Q)
-                  <span class="d">gap rows 79 in part, 80, 81; branch feat/luneri-ui-browser</span>
+                  >The recovery screen's Reload reloads the window
+                  <span class="d"
+                    >#2766, in #2768; QA saw it fixed; it changes the navigation guard, which was to
+                    wait for Leon's security review: Leon merged #2768</span
+                  >
                 </span>
               </li>
               <li>
-                <i class="tick">●</i>
+                <i class="tick">✓</i>
                 <span
-                  >MCP servers and skills for every agent (R)
-                  <span class="d">gap rows 68, 69, 70; branch feat/luneri-ui-mcp</span>
+                  >The window opens at the zoom it had
+                  <span class="d">#2767, in #2768; QA saw it fixed</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >The Go to file hint stays off the open field
+                  <span class="d">#2770, in #2772; QA saw it fixed</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Grok keeps its signed-in model list when a refresh reads it signed out
+                  <span class="d"
+                    >#2771, in #2772; CI and tests green; in the packaged app the fault did not come
+                    back, the changed path was not seen</span
+                  >
+                </span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="lane l-done">
+            <header>Merged on December 10: #2801 and #2805 <span class="count">7</span></header>
+            <ul>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Sub-agents on other accounts
+                  <span class="d">#2727 and #2729 (server), #2757 (interface), in #2801</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Carry a failed chat on as another account of its agent
+                  <span class="d">#2756, in #2801</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >The agent reads the plan limits TasteCode holds
+                  <span class="d">#2750 (usage_limits), in #2801</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Copy a chat as Markdown from its sidebar menu
+                  <span class="d">#2753, in #2801</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >One source for the product name
+                  <span class="d">#2728 and #2732, in #2801; the new name itself still waits</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Two older fixes
+                  <span class="d"
+                    >#2710 (the MCP bridge script is written again when the OS removed it) and #2468
+                    (only temporary folders count as background writing folders), in #2801</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >The designer's 24 PRs
+                  <span class="d"
+                    >#2773 to #2800 without #2786, #2793, #2796 and #2798, in #2805: his latest
+                    source in his files, unused exports dropped, the React Compiler on every
+                    component, per-frame costs, motion, agent visuals in the chat, Settings forms,
+                    folded tabs, warning icon, a quiet agent noted, chat box hints, Latest button,
+                    panel launcher width, effort picker, a card for waiting messages, the box keeps
+                    its text, design rulebook, mode menu, picture preview, typed bullets, /status
+                    and /goal, continue a cut-off turn, an account chip on the chat box, a
+                    usage-limit card</span
+                  >
+                </span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="lane l-done">
+            <header>Merged on the evening of December 10 <span class="count">15</span></header>
+            <ul>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >The models test no longer starts the designer's demo
+                  <span class="d">#2807, 3b786d124</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Server git refuses implicit bare repositories
+                  <span class="d">#2822, 3dd9a353d; security, merged before #2813</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Grok's Auto-approve edits project files without asking, helpers can ask
+                  <span class="d">#2813, 41d866c8d; bugs 49 and 53</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Grok gets a skill picked with $
+                  <span class="d">#2814, e3643a031; bug 52, first half</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >A new chat starts on a signed-in account, not a signed-out active one
+                  <span class="d">#2815, c0cce27bc; bug 45, the logic part</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >/clear leaves no draft in the old chat's box
+                  <span class="d">#2817, e618a0311; bug 48</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >A text code block is labelled Plain text
+                  <span class="d">#2818, 67c06e19f; bug 50</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >A chat can be carried on in another agent
+                  <span class="d">#2819, 1a47e0415; bug 55</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >A refused new chat's message goes back to its box
+                  <span class="d">#2820, a6c87106c; found while fixing bug 55</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >The restore's Undo line shows, also after a relaunch
+                  <span class="d">#2810, 62c0b7210; bug 47 part a</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >A new chat never starts in a project removed from the sidebar
+                  <span class="d">#2811, 0701449fc; bugs 44 and 42</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Ctrl instead of Mac signs on Windows for the tab and go-to-line shortcuts
+                  <span class="d">#2816, e6358eb96; bug 43</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Agents learn the visual block format
+                  <span class="d">#2821, 77750190f; bug 51</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >A long chat draws only the turns near the reader
+                  <span class="d">#2812, 1e7df4111; performance</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Shortcut labels read Ctrl G, not Ctrl+G, everywhere off macOS
+                  <span class="d"
+                    >#2824, a6d5e7f22; the profile menu, the editor's Go to line hint and the Files
+                    panel</span
+                  >
                 </span>
               </li>
             </ul>
           </div>
 
           <div class="lane l-todo">
-            <header>Open P1 gaps <span class="count">12</span></header>
+            <header>Still open on dev a6d5e7f22 <span class="count">10</span></header>
             <ul>
               <li>
                 <i class="tick"></i>
-                <span>Phone pairing in Settings <span class="d">row 1; draft phone</span></span>
-              </li>
-              <li>
-                <i class="tick"></i>
                 <span
-                  >Queued prompts: edit, remove, reorder
-                  <span class="d">row 8; draft chatflow</span>
-                </span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span>Steer a running turn <span class="d">row 9; draft chatflow</span></span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span
-                  >Real branch switch from the composer <span class="d">row 13; draft git</span>
+                  >Parallel runs, after the launch
+                  <span class="d"
+                    >drafts #2806 (contracts, so Leon approves), #2808 (server, inert unless
+                    TASTECODE_PARALLEL_RUNS=1) and #2809 (/parallel in the window), each containing
+                    the one before; the six parallel-run choices in its report</span
+                  >
                 </span>
               </li>
               <li>
                 <i class="tick"></i>
                 <span
-                  >Isolated chat in a private worktree <span class="d">row 14; draft git</span>
-                </span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span
-                  >Checkpoint restore per turn, undo the restore
-                  <span class="d">row 23; draft chatflow</span>
-                </span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span
-                  >One-click undo of a turn's edited files
-                  <span class="d">row 24; draft chatflow</span>
-                </span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span
-                  >Syntax highlighting in code blocks <span class="d">row 25; draft code</span>
-                </span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span>Commit from the app <span class="d">row 36; draft commit</span></span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span>Push or publish the branch <span class="d">row 37; draft commit</span></span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span
-                  >Create a pull request from the review <span class="d">row 38; draft commit</span>
+                  >Mention project files with @, after the launch
+                  <span class="d">QA round 6: @ in the chat box lists only MCP servers</span>
                 </span>
               </li>
               <li>
@@ -596,7 +953,144 @@
                 <span
                   >Dark theme
                   <span class="d"
-                    >row 71; no package: needs a dark token set from the designer or Leon</span
+                    >row 71; #2755 and #2758 closed: Luneri builds dark mode from scratch
+                    later</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >The rename
+                  <span class="d"
+                    >one source for the name is on dev (#2728, #2732); waiting for the new
+                    name</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Kimi's revoked login reads as signed out
+                  <span class="d">#2738, draft on top of #2737</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Smaller remainders of closed gap rows
+                  <span class="d"
+                    >no countdown on a question that answers itself (row 22), no snooze or keep
+                    active (row 44), no account rename on screen (row 59), no edit for an MCP server
+                    (row 68)</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Bugs QA found before round 6, no fix yet
+                  <span class="d"
+                    >not rechecked on b5ff41144: a Ctrl K "Messages" hit that comes from a tool
+                    call's text (needs a decision); a project-shared MCP server labelled "Claude
+                    Code's own" (bug 37, options only: needs a contracts change); a long agent error
+                    breaks its Settings › Agents row; the model name drawn over Creatify in a narrow
+                    chat box; two chat box notes drawn over each other, and the sign-in note over
+                    the last line; chat box controls overlapping with the right panel open; old
+                    account labels not shown; a read chat marked new after a relaunch; an OpenCode
+                    request error shown twice; classic settings other than code wrap and
+                    notifications not taken over; long Cursor chats and prompts with files can still
+                    show a turn twice</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >QA round 6, bugs 42 to 55: what is left
+                  <span class="d"
+                    >answered by the evening's merges, not rechecked by QA yet: 42 to 45, 47 part a,
+                    48 to 51, 52 first half, 53 and 55; still open: 46 and 54 (a Codex chat on
+                    another account lists the default account's skills and MCP servers; options
+                    only, they need packages/contracts), 47 part b (a restore also reverts files the
+                    chat never touched; options only), 52 second half (the $ list misses Grok's
+                    project skills), how a chat's account shows (45)</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >The designer's PRs left out of #2805
+                  <span class="d"
+                    >#2786 (his project menu or dev's) and #2793 (his agent-driven Browser pane or
+                    dev's #2725), with #2796 and #2798, which follow #2793; a choice for Leon and
+                    Luneri</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >On Windows, a process an agent CLI starts can outlive the app's quit
+                  <span class="d"
+                    >rare: when its parent already exited or it starts while the stop runs; 0.5.1
+                    has the same code; options for Leon, no PR</span
+                  >
+                </span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="lane l-todo">
+            <header>Waiting on Leon <span class="count">5</span></header>
+            <ul>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >What users see
+                  <span class="d"
+                    >how a chat's account shows (#2815); the second half of bug 52 (#2814)</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >What a restore reverts
+                  <span class="d">bug 47 part b, options in the fix report</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >A contracts change for account-aware lists
+                  <span class="d"
+                    >bugs 46 and 54 (skills and MCP servers of a chat's account), bug 37 (where an
+                    MCP server comes from)</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >The designer's open choices
+                  <span class="d"
+                    >waiting messages: his card or dev's rows (#2788); sent pictures: dev's viewer
+                    or his preview (#2792); project menu (#2786); agent browser (#2793); dev's
+                    Settings modules in his retired styles; the order of Settings › General</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Release
+                  <span class="d"
+                    >launch Tuesday 2026-12-15 from dev, while the release tools accept only main;
+                    the version number (0.5.1 now); Windows signing; Linux; the feedback key on each
+                    build machine; a real Claude Code turn; the new name; the drafts #2802 (release
+                    notes) and #2803 (release checklist, written for Monday) are his to edit</span
                   >
                 </span>
               </li>
@@ -606,14 +1100,16 @@
         <p class="sub">
           "Row" is a row of the coordination GAP-LIST (86 classic features missing or partial in the
           new interface, kept outside the repository). Its P1 rows 2, 3, 4, 10 and 22 are done in
-          the base; the other P1 rows are the twelve above. Fourteen redesign packages are planned
-          as separate draft PRs, none of them in this landing; the twelve listed are the
-          <code>feat/luneri-ui-*</code> package branches on GitHub on December 8, and each PR states
-          its own verification. Open problems from the integration: right after start the chat box
-          can send before the agents' sign-ins are read (one real OpenCode turn ran that way in an
-          isolated profile); while agents load the box's model changes once or twice; deleting a
-          project's last chat removes the project from the sidebar. The menu items Archive chat,
-          Rollback, Fast mode, Creatify and Isolated chat are left out until their features return.
+          the base; rows 1, 8, 9, 13, 14, 23, 24, 25, 36, 37 and 38 came with #2754 (read from the
+          code, line by line in <a href="./feature-inventory.html">feature-inventory.html</a>); row
+          71, the dark theme, is open. Each package PR states its own verification. Open problems
+          from the base integration, rechecked: #2754's packaged flows check that the chat box
+          cannot send until the agents are known; the sidebar keeps a project with no chats since
+          #2719 (read from the code); whether the box's model changes while agents load was not
+          rechecked. The desktop menu still leaves out Archive chat, Rollback, Fast mode, Creatify
+          and Isolated chat, although dev has those features since #2754: no PR since has changed
+          the desktop menu. Older open PRs (#2709, #2711 and earlier) are outside this board; #2710
+          and #2468 merged with #2801.
         </p>
       </section>
 
@@ -2658,8 +3154,8 @@
           providers below; a release build offers only Claude Code, Codex, Grok, Cursor and
           Antigravity. Cursor and Antigravity left this list with v0.5 (#2007). Phone access is
           separate: it needs HARNESS_PHONE_ACCESS=1, which pnpm dev sets. On dev the designer's
-          interface lists every provider the server offers; pairing a phone from Settings › Phone is
-          not in it yet (draft feat/luneri-ui-phone).
+          interface lists every provider the server offers; pairing a phone from Settings › Phone
+          came with #2754 (#2717) and shows only when the server has phone access.
         </p>
         <div class="parked">
           <span>OpenCode adapter, also for a user's own API key</span>

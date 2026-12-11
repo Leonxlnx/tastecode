@@ -256,7 +256,7 @@
       <div class="topbar-inner">
         <h1>Feature Inventory</h1>
         <span class="total" id="total">0 checked</span>
-        <span class="meta">2026-12-08 dev · luneri-ui base 26f261e61</span>
+        <span class="meta">2026-12-10 dev a6d5e7f22</span>
       </div>
     </div>
 
@@ -284,19 +284,24 @@
         code.
       </p>
       <p class="intro">
-        Markers, 2026-12-08. Each line compares the classic feature with the luneri-ui base, the
-        designer's interface as it lands on dev (<code>feat/luneri-ui-base</code> 26f261e61), whose
-        engine runs chats on every provider the server offers.
+        Markers, 2026-12-10. Each line compares the classic feature with the designer's interface on
+        dev a6d5e7f22: the luneri-ui base (<code>feat/luneri-ui-base</code> 26f261e61), the twelve
+        redesign packages (#2713 to #2723, #2725) with #2726 and the night's fixes (#2731 to #2752),
+        which PR #2754 brought to dev (<code>integrate/night-fixes</code> 49a5fa469, merged as
+        25ef165b8), then the second batch of fixes (#2768, #2772), single features (#2801: #2729,
+        #2750, #2753, #2756, #2757 and fixes) and 24 of the designer's PRs #2773 to #2800 (#2805;
+        #2786, #2793, #2796 and #2798 are not in it), then the evening's fixes #2807, #2810 to #2822
+        and #2824. Its engine runs chats on every provider the server offers.
         <span class="ui ui-yes">new UI</span> the feature exists in the new interface;
         <span class="ui ui-part">new UI: partial, gap N</span> it exists in part or in another form;
         <span class="ui ui-gap">UI removed, gap N</span> its UI went with the classic client and is
         not in the new interface yet; <span class="ui">server or adapter</span> provider, server or
         shell behaviour with no surface of its own, or <span class="ui">not compared</span> a look
         or motion detail nobody compared. "gap N" is row N of the coordination GAP-LIST (86 rows),
-        which is kept outside the repository. "· draft" means a draft redesign package restores it;
-        those packages are draft PRs and not in the base (hover a marker for its branch and notes).
-        The markers come from reading the code and the agents' reports, not from a full run of the
-        app: a marker says what exists in code, not that it was tested.
+        which is kept outside the repository. Hover a marker for its notes and the pull request that
+        brought the feature back. The markers come from reading the code and the agents' reports,
+        not from a full run of the app: a marker says what exists in code, not that it was tested.
+        What QA ran on the packaged build of 49a5fa469 is on dashboard.html.
       </p>
 
       <div class="toc">
@@ -344,9 +349,9 @@
               ><input type="checkbox" /><span
                 >Live model list from the provider
                 <span
-                  class="ui ui-part"
-                  title="Live list from the server; hidden models are not read, so older rows are not hidden. Draft package, not in the base: feat/luneri-ui-agentset (gap 57)."
-                  >new UI: partial, gap 57 · draft</span
+                  class="ui ui-yes"
+                  title="Live list from the server; models hidden in Settings › Models stay out of the picker, also under another name (#2723, #2731)."
+                  >new UI</span
                 >
                 <span class="d"
                   >only models the installed CLI still ships, newest generation of each tier first
@@ -365,9 +370,9 @@
               ><input type="checkbox" /><span
                 >Reasoning effort per model, service tier toggle
                 <span
-                  class="ui ui-part"
-                  title="Effort levels per model; no service tier toggle. Draft package, not in the base: feat/luneri-ui-agentset (gap 12)."
-                  >new UI: partial, gap 12 · draft</span
+                  class="ui ui-yes"
+                  title="Effort levels per model; the picker’s Fast switch where the model declares a faster tier, one choice for every model, kept on this computer (#2723)."
+                  >new UI</span
                 >
                 <span class="d"
                   >Priority routing; GPT-6-Astra, GPT-5.6 Sol and Terra list Ultra above Max, while
@@ -382,8 +387,8 @@
                 >Steer and interrupt the exact active turn, fork a thread, streamed reasoning
                 <span
                   class="ui ui-part"
-                  title="Interrupt works; fork is hidden because the server cannot fork; reasoning is not drawn. Draft package, not in the base: feat/luneri-ui-chatflow (gap 9)."
-                  >new UI: partial, gaps 9, 26 · draft</span
+                  title="Interrupt works; Ctrl/Cmd+Enter steers where the server allows it (#2722); Send now on a waiting message stops the turn and sends it first (#2788); fork is hidden because the server cannot fork; reasoning is not drawn."
+                  >new UI: partial, gap 26</span
                 ></span
               ></label
             >
@@ -457,9 +462,9 @@
               ><input type="checkbox" /><span
                 >Subagents report their progress
                 <span
-                  class="ui ui-part"
-                  title="Draft package, not in the base: feat/luneri-ui-subagents (gap 29)."
-                  >new UI: partial, gap 29 · draft</span
+                  class="ui ui-yes"
+                  title="Helper rows in the chat (tools, tokens, a live clock or how it ended) and the Helpers tool, which opens each one (#2714)."
+                  >new UI</span
                 >
                 <span class="d"
                   >a subagent's own thread stays out of the chat; the spawning item reports its
@@ -474,9 +479,9 @@
               ><input type="checkbox" /><span
                 >Voice dictation in the composer
                 <span
-                  class="ui ui-gap"
-                  title="Draft package, not in the base: feat/luneri-ui-composer (gap 18)."
-                  >UI removed, gap 18 · draft</span
+                  class="ui ui-yes"
+                  title="Dictation beside Send where the server says the account can dictate (Codex only), with a recorder bar, Discard and Stop (#2715)."
+                  >new UI</span
                 >
                 <span class="d"
                   >Codex account dictation beside Send, with a flat idle button, a smooth voice
@@ -537,9 +542,9 @@
                 >Versioned SDK models without the synthetic Default row, merged with the full
                 catalog
                 <span
-                  class="ui ui-part"
-                  title="Live list from the server; hidden models are not read. Draft package, not in the base: feat/luneri-ui-agentset (gap 57)."
-                  >new UI: partial, gap 57 · draft</span
+                  class="ui ui-yes"
+                  title="Live list from the server; models hidden in Settings › Models stay out of the picker, also under another name (#2723, #2731)."
+                  >new UI</span
                 >
                 <span class="d"
                   >the current lineup leads in tier order: Fable 5.1, Opus 5.5 (default), Sonnet 5.5
@@ -580,8 +585,8 @@
                 >Steer, interrupt, streamed text and reasoning, durable session resume
                 <span
                   class="ui ui-part"
-                  title="Interrupt, streaming and resume work; no steer; reasoning is not drawn. Draft package, not in the base: feat/luneri-ui-chatflow (gap 9)."
-                  >new UI: partial, gaps 9, 26 · draft</span
+                  title="Interrupt, streaming and resume work; Ctrl/Cmd+Enter steers where the server allows it (#2722); Send now on a waiting message stops the turn and sends it first (#2788); reasoning is not drawn."
+                  >new UI: partial, gap 26</span
                 >
                 <span class="d"
                   >one long-lived prompt stream carries follow-up turns while SDK controls change
@@ -642,9 +647,9 @@
               ><input type="checkbox" /><span
                 >Subagents report their progress
                 <span
-                  class="ui ui-part"
-                  title="Draft package, not in the base: feat/luneri-ui-subagents (gap 29)."
-                  >new UI: partial, gap 29 · draft</span
+                  class="ui ui-yes"
+                  title="Helper rows in the chat (tools, tokens, a live clock or how it ended) and the Helpers tool, which opens each one (#2714)."
+                  >new UI</span
                 >
                 <span class="d"
                   >the Agent call reports the subagent's type, task, background flag, tool and token
@@ -704,9 +709,9 @@
               ><input type="checkbox" /><span
                 >Fast twin as a service tier toggle instead of separate models
                 <span
-                  class="ui ui-gap"
-                  title="Draft package, not in the base: feat/luneri-ui-agentset (gap 12)."
-                  >UI removed, gap 12 · draft</span
+                  class="ui ui-yes"
+                  title="The picker’s Fast switch where the model declares a faster tier (#2723)."
+                  >new UI</span
                 ></span
               ></label
             >
@@ -736,9 +741,9 @@
               ><input type="checkbox" /><span
                 >Plan limits in the account popup and the Usage page
                 <span
-                  class="ui ui-part"
-                  title="Plan limits shown; the Usage page is missing. Draft package, not in the base: feat/luneri-ui-usage (gap 61)."
-                  >new UI: partial, gap 61 · draft</span
+                  class="ui ui-yes"
+                  title="Plan limits in the profile menu and Settings › Agents; Settings › Usage by agent and model (#2716)."
+                  >new UI</span
                 >
                 <span class="d"
                   >cursor-agent's /usage is a TUI screen that print mode does not answer, so the
@@ -832,8 +837,8 @@
                 >Sign in through its own CLI in the guided card
                 <span
                   class="ui ui-part"
-                  title="CLI sign-in runs in a server terminal; no guided card. Draft package, not in the base: feat/luneri-ui-agentset (gap 55)."
-                  >new UI: partial, gap 55 · draft</span
+                  title="CLI sign-in runs in a server terminal and its first link opens; no guided card."
+                  >new UI: partial, gap 55</span
                 >
                 <span class="d"
                   >signed in when opencode auth list shows a stored credential or a provider key in
@@ -934,7 +939,11 @@
                   frame, the chat error carries Grok's own reason, such as a model it no longer
                   lists, instead of the bare exit code; turns start the first native grok on the
                   desktop PATH, the same binary detection and the version check found, and fall back
-                  to ~/.grok/bin</span
+                  to ~/.grok/bin; under Auto-approve a Grok session runs over ACP and an edit of
+                  files inside the project goes through without a question, while edits outside it
+                  or in a git directory, deletes, moves and commands still ask, and a Grok helper
+                  can ask too (#2813); a skill picked with $ goes to Grok as the skill command it
+                  runs (#2814)</span
                 ></span
               ></label
             >
@@ -997,9 +1006,9 @@
               ><input type="checkbox" /><span
                 >Subagents report their progress
                 <span
-                  class="ui ui-part"
-                  title="Draft package, not in the base: feat/luneri-ui-subagents (gap 29)."
-                  >new UI: partial, gap 29 · draft</span
+                  class="ui ui-yes"
+                  title="Helper rows in the chat (tools, tokens, a live clock or how it ended) and the Helpers tool, which opens each one (#2714)."
+                  >new UI</span
                 >
                 <span class="d"
                   >a spawn_subagent call reports the subagent's type, task, background flag, tool
@@ -1035,9 +1044,9 @@
               ><input type="checkbox" /><span
                 >Providers and ACP agents are added, never there by default
                 <span
-                  class="ui ui-gap"
-                  title="The roster is read but cannot be changed; ACP agents appear only when a saved roster names them. Draft package, not in the base: feat/luneri-ui-agentset (gap 54)."
-                  >UI removed, gap 54 · draft</span
+                  class="ui ui-part"
+                  title="The + menu of Settings › Agents lists or unlists each agent the server can run, ACP agents included, kept in the server’s roster (#2723); until a roster is saved every provider shows (engine/agents/setup.ts)."
+                  >new UI: partial, gap 54</span
                 >
                 <span class="d"
                   >Settings › Providers lists only what was added, in the order it was added, each
@@ -1236,9 +1245,9 @@
               ><input type="checkbox" /><span
                 >Provider update buttons and release notifications
                 <span
-                  class="ui ui-gap"
-                  title="Draft package, not in the base: feat/luneri-ui-agentset (gap 55)."
-                  >UI removed, gap 55 · draft</span
+                  class="ui ui-part"
+                  title="An agent with a newer release says so in its Settings › Agents sheet, with Update run by the server (#2723); no update toast."
+                  >new UI: partial, gap 55</span
                 >
                 <span class="d"
                   >background checks for Codex, Claude Code, and Grok; a compact Providers footer
@@ -1264,8 +1273,8 @@
                 npm and Node excluded from PATH passed
                 <span
                   class="ui ui-part"
-                  title="An agent that is not installed shows the command or page to install it yourself. Draft package, not in the base: feat/luneri-ui-agentset (gap 55)."
-                  >new UI: partial, gap 55 · draft</span
+                  title="Install in an agent’s sheet runs the server’s install command; the sheet shows its last line and how it ended (#2723); no terminal card."
+                  >new UI: partial, gap 55</span
                 >
                 <span class="d"
                   >Install runs the vendor's official installer for Codex, Claude Code (native
@@ -1300,8 +1309,8 @@
                 >Expanded setup terminal card
                 <span
                   class="ui ui-part"
-                  title="CLI sign-in runs in a server terminal; no setup card. Draft package, not in the base: feat/luneri-ui-agentset (gap 55)."
-                  >new UI: partial, gap 55 · draft</span
+                  title="Installs and updates show their last line in the agent’s sheet (#2723); CLI sign-in runs in a server terminal; no setup card."
+                  >new UI: partial, gap 55</span
                 >
                 <span class="d"
                   >provider installs and sign-ins plus GitHub CLI install and login share one live
@@ -1326,8 +1335,8 @@
                 bar above the composer; contextual dialogs retain their local feedback
                 <span
                   class="ui ui-part"
-                  title="Errors show as notices in the chat, without recovery actions. Draft package, not in the base: feat/luneri-ui-agentset (gap 11)."
-                  >new UI: partial, gap 11 · draft</span
+                  title="Errors show as notices in the chat; after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); no shared error bar."
+                  >new UI: partial, gap 11</span
                 ></span
               ></label
             >
@@ -1445,8 +1454,8 @@
                 >Multiple accounts per provider
                 <span
                   class="ui ui-part"
-                  title="Add, use, remove, sign in and out; no rename, detection or pool. Draft package, not in the base: feat/luneri-ui-agentset (gap 59). Continue on another account in the failed-turn row: draft, feat/ui-continue-on-account (offered only when the held limits say the chat&#8217;s account is full and another signed-in account of the agent has room)."
-                  >new UI: partial, gap 59 · draft</span
+                  title="Add, use, remove, sign in and out; folders another tool signed in from are offered under Found on this computer (#2723); no rename on screen, no recommended account. Continue on another account in the failed-turn row (#2756): offered only when the held limits say the chat&#8217;s account is full and another signed-in account of the agent has room. A chat&#8217;s account is picked on the chat box, and Use this account in the profile menu sets the account in use (#2799)."
+                  >new UI: partial, gap 59</span
                 >
                 <span class="d"
                   >nightly, Codex, Claude Code and Grok (providers that declare multipleAccounts;
@@ -1558,8 +1567,8 @@
                 >Resume at usage reset
                 <span
                   class="ui ui-gap"
-                  title="Draft package, not in the base: feat/luneri-ui-agentset (gap 11)."
-                  >UI removed, gaps 11, 62 · draft</span
+                  title="No resume at the reset in apps/ui (grep); after a failed turn it offers to carry the chat on in another agent, or on another account of it (#2756). A notification says when an account runs out of a limit (#2800); its limit card is in the code but no turn shows it yet, since nothing sets a turn&#8217;s limit (chat/items.tsx)."
+                  >UI removed, gaps 11, 62</span
                 >
                 <span class="d"
                   >In review,
@@ -1619,8 +1628,8 @@
                 same provider keeps the current effort
                 <span
                   class="ui ui-part"
-                  title="Picking another agent’s model moves the chat with its next message; other accounts as sources are missing. Draft package, not in the base: feat/luneri-ui-agentset (gap 59)."
-                  >new UI: partial, gap 59 · draft</span
+                  title="Picking another agent’s model moves the chat with its next message; an old chat stays on its own agent when that agent lists no model for it (#2736); other accounts are not sources in the model picker, but a chat&#8217;s account is picked on the chat box and a chat at rest moves there (#2799); with no account picked, a new chat starts on a signed-in account of its agent, not on a signed-out active one (#2815)."
+                  >new UI: partial, gap 59</span
                 ></span
               ></label
             >
@@ -1642,8 +1651,8 @@
                 dismissal preserves the draft and send guards, and new failures appear again
                 <span
                   class="ui ui-part"
-                  title="A refused send hands the draft back (gap 10, in the base); no recovery actions. Draft package, not in the base: feat/luneri-ui-agentset (gap 11)."
-                  >new UI: partial, gap 11 · draft</span
+                  title="A refused send hands the draft back (gap 10), also a refused new chat&#8217;s to New chat&#8217;s box (#2820); after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); no red shelf with a dismiss button."
+                  >new UI: partial, gap 11</span
                 >
                 <span class="d"
                   >Send stays available when an account cannot be confirmed: the notice reads Could
@@ -1713,9 +1722,9 @@
               ><input type="checkbox" /><span
                 >Queued prompts are editable and reorderable by drag handle before they fire
                 <span
-                  class="ui ui-gap"
-                  title="Queued messages are sent in order but cannot be edited or moved. Draft package, not in the base: feat/luneri-ui-chatflow (gap 8)."
-                  >UI removed, gap 8 · draft</span
+                  class="ui ui-part"
+                  title="Waiting messages stand in a card over the chat box with Send now on each and Send next now, which stop the turn and send that message first (#2788); Edit, Move up, Move down and Remove (#2722) are in the code but drawn nowhere, since waiting messages left the thread; no drag handle. After a Stop they wait until you send again (#2751)."
+                  >new UI: partial, gap 8</span
                 >
                 <span class="d"
                   >a prompt taken back for editing returns to its chat's draft even when another
@@ -1734,8 +1743,8 @@
                 compact resource picker, and picks that sit inline in the message as chips
                 <span
                   class="ui ui-part"
-                  title="Slash commands from / only. Draft package, not in the base: feat/luneri-ui-composer (gap 16)."
-                  >new UI: partial, gaps 16, 19 · draft</span
+                  title="/ commands, $ skills and @ MCP servers with keyboard navigation (#2715); a pick goes in as text ($name, @server), not as a chip; fewer app commands (gap 19); /status and /goal joined, and the menu also opens mid-message (#2795). A $ skill reaches Grok as the skill command it runs (#2814); the $ list does not show Grok&#8217;s project skills yet. @ lists MCP servers only, not project files (after launch). Each chat’s unsent text is kept, also over a restart, and /clear leaves no draft in the old chat&#8217;s box (#2817); New chat keeps one draft, not one per project (#2752)."
+                  >new UI: partial, gap 19</span
                 >
                 <span class="d"
                   >/ at the start of a message lists TasteCode commands (/new and its alias /clear
@@ -1807,9 +1816,9 @@
               ><input type="checkbox" /><span
                 >Steer mid-turn where the engine supports it
                 <span
-                  class="ui ui-gap"
-                  title="Draft package, not in the base: feat/luneri-ui-chatflow (gap 9)."
-                  >UI removed, gap 9 · draft</span
+                  class="ui ui-yes"
+                  title="Send now on a waiting message, or Ctrl/Cmd+Enter in the box, hands it to the running turn where the server allows it (#2722)."
+                  >new UI</span
                 >
                 <span class="d"
                   >Enter queues while an agent runs; Ctrl/Command+Enter and the visible Steer
@@ -1849,9 +1858,9 @@
                 including Haiku 5.5 stay enabled when discovered; new models start enabled unless
                 they are an older generation
                 <span
-                  class="ui ui-part"
-                  title="His picker lists every agent’s live models; hidden models are not read. Draft package, not in the base: feat/luneri-ui-agentset (gap 57)."
-                  >new UI: partial, gap 57 · draft</span
+                  class="ui ui-yes"
+                  title="His picker lists every agent’s live models; models hidden in Settings › Models stay out (#2723, #2731); the classic layout details were not compared."
+                  >new UI</span
                 >
                 <span class="d"
                   >visibility stores only explicit choices (harness.modelVisibility.v2): defaults
@@ -1884,9 +1893,9 @@
                 >Per-model effort slider and Fast toggle only when declared by the model;
                 unsupported control regions are omitted
                 <span
-                  class="ui ui-part"
-                  title="Effort levels per model; no Fast toggle. Draft package, not in the base: feat/luneri-ui-agentset (gap 12)."
-                  >new UI: partial, gap 12 · draft</span
+                  class="ui ui-yes"
+                  title="Effort levels per model; the Fast switch only where the model declares a faster tier (#2723)."
+                  >new UI</span
                 >
                 <span class="d"
                   >the composer model button shows the level by name only (High, Extra High), with
@@ -1902,8 +1911,8 @@
                 >Model, effort, speed, Creatify, and permissions remembered per chat
                 <span
                   class="ui ui-part"
-                  title="Model, effort and mode kept per chat; speed and Creatify do not exist. Draft packages, not in the base: feat/luneri-ui-agentset (gap 12), feat/luneri-ui-composer (gap 17)."
-                  >new UI: partial, gaps 12, 17 · draft</span
+                  title="Model, effort, mode and Creatify kept per chat (#2715); Fast is one choice for every chat, kept on this computer (#2723)."
+                  >new UI: partial, gap 12</span
                 >
                 <span class="d"
                   >chat switches, catalog failures, hidden models, late discovery, and restart
@@ -1925,9 +1934,9 @@
                 remains visible; each source has All and None, applied as one change; a source with
                 more than 20 models notes how many of them the model picker shows
                 <span
-                  class="ui ui-gap"
-                  title="Draft package, not in the base: feat/luneri-ui-agentset (gap 57)."
-                  >UI removed, gap 57 · draft</span
+                  class="ui ui-yes"
+                  title="Settings › Models: a switch per model, Show all and Hide all per agent, how many show, kept on the server (#2723)."
+                  >new UI</span
                 ></span
               ></label
             >
@@ -1938,8 +1947,8 @@
                 >Stored custom model ids remain selectable and are still sent unchanged
                 <span
                   class="ui ui-gap"
-                  title="Draft package, not in the base: feat/luneri-ui-agentset (gap 57)."
-                  >UI removed, gap 57 · draft</span
+                  title="No custom model ids in apps/ui (grep), also with #2723."
+                  >UI removed, gap 57</span
                 >
                 <span class="d">new custom-model management is parked in beta Settings</span></span
               ></label
@@ -1951,8 +1960,8 @@
                 >Context chip with git branch and live diff stats
                 <span
                   class="ui ui-part"
-                  title="The chip shows the branch; picking one changes page state only. Draft package, not in the base: feat/luneri-ui-git (gap 13)."
-                  >new UI: partial, gap 13 · draft</span
+                  title="The chip shows the branch, and picking one switches the folder’s branch on the server (#2718); what is uncommitted shows as +N −M in a menu row, not on the chip."
+                  >new UI: partial, gap 13</span
                 ></span
               ></label
             >
@@ -2011,8 +2020,8 @@
                 that it needs the desktop app
                 <span
                   class="ui ui-part"
-                  title="Images and files, paste and drop; no full-window viewer. Draft package, not in the base: feat/luneri-ui-code (gap 27)."
-                  >new UI: partial, gaps 21, 27 · draft</span
+                  title="Images and files, paste and drop; pictures open in a full-window viewer (#2713); a picture in the chat box shows a bigger preview on hover (#2792); a reloaded message shows its attachments before its words (#2747); capability gating, PDF and video in part (gap 21)."
+                  >new UI: partial, gap 21</span
                 ></span
               ></label
             >
@@ -2022,9 +2031,9 @@
               ><input type="checkbox" /><span
                 >Voice dictation with a recorder bar and explicit local discard
                 <span
-                  class="ui ui-gap"
-                  title="Draft package, not in the base: feat/luneri-ui-composer (gap 18)."
-                  >UI removed, gap 18 · draft</span
+                  class="ui ui-yes"
+                  title="A recorder bar with Discard, the level, the time and Stop (#2715)."
+                  >new UI</span
                 ></span
               ></label
             >
@@ -2034,9 +2043,9 @@
               ><input type="checkbox" /><span
                 >Creatify in the prompt bar: the agent uses the bundled creative skill that fits
                 <span
-                  class="ui ui-gap"
-                  title="Draft package, not in the base: feat/luneri-ui-composer (gap 17)."
-                  >UI removed, gap 17 · draft</span
+                  class="ui ui-yes"
+                  title="The Creatify switch in the chat box, kept per chat (#2715)."
+                  >new UI</span
                 >
                 <span class="d"
                   >replaces the Design button; a prompt sent with it on gets a short note in front
@@ -2084,9 +2093,9 @@
               ><input type="checkbox" /><span
                 >Streaming markdown with syntax highlighting
                 <span
-                  class="ui ui-part"
-                  title="Markdown streams; code blocks have no highlighting. Draft package, not in the base: feat/luneri-ui-code (gap 25, 27)."
-                  >new UI: partial, gaps 25, 27 · draft</span
+                  class="ui ui-yes"
+                  title="Markdown streams; code blocks are highlighted, while streaming at most every few hundred milliseconds (#2713)."
+                  >new UI</span
                 >
                 <span class="d"
                   >the visible live tail applies each versioned suffix once through the bounded
@@ -2130,8 +2139,8 @@
                 >Code blocks and tables with their own header row
                 <span
                   class="ui ui-part"
-                  title="Code blocks with Copy only; no language label. Draft package, not in the base: feat/luneri-ui-code (gap 25)."
-                  >new UI: partial, gap 25 · draft</span
+                  title="Code blocks show the language, Wrap, Download and Copy under the pointer (#2713); a text block reads Plain text and downloads as .txt (#2818); tables have no header row or actions."
+                  >new UI: partial, gap 25</span
                 >
                 <span class="d"
                   >the language label sits on the block's left edge and Wrap, Download and Copy on
@@ -2201,9 +2210,9 @@
               ><input type="checkbox" /><span
                 >Subagent rows for Claude Code, Codex and Grok
                 <span
-                  class="ui ui-part"
-                  title="An agent call’s tool rows nest under it; no counts, state or duration. Draft package, not in the base: feat/luneri-ui-subagents (gap 29)."
-                  >new UI: partial, gap 29 · draft</span
+                  class="ui ui-yes"
+                  title="Helper rows with name, task, tools, tokens, a live clock or how it ended; each opens in the Helpers tool (#2714)."
+                  >new UI</span
                 >
                 <span class="d"
                   >name, task, Running, Failed or Stopped, tool and token counts, live time or
@@ -2222,7 +2231,7 @@
                 >Virtualized list with folded deltas once per frame
                 <span
                   class="ui ui-part"
-                  title="Deltas reach the page in 24 ms batches; the transcript is not virtualized and opens on its newest 30 turns."
+                  title="Deltas reach the page in 24 ms batches; a long chat keeps only the turns near the screen and its newest two in the page, the others an empty space as tall as they were when last drawn (#2812, turn windows, not a row-level virtual list); it opens on its newest 30 turns."
                   >new UI: partial</span
                 >
                 <span class="d"
@@ -2347,9 +2356,9 @@
                 buttons draw a history clock and say what they restore, to before this prompt or
                 this turn
                 <span
-                  class="ui ui-part"
-                  title="Copy works; Edit and Fork are hidden; no Revert. Draft packages, not in the base: feat/luneri-ui-chatflow (gap 23), feat/luneri-ui-code (gap 28)."
-                  >new UI: partial, gaps 23, 28 · draft</span
+                  class="ui ui-yes"
+                  title="Copy; Edit as a new message puts the words in the box, whose undo brings back what was there (#2713); Restore to before a message or turn, with Undo (#2722); Fork stays hidden."
+                  >new UI</span
                 ></span
               ></label
             >
@@ -2404,9 +2413,9 @@
               ><input type="checkbox" /><span
                 >Image viewer overlay for attached and produced images
                 <span
-                  class="ui ui-gap"
-                  title="Thumbnails only. Draft package, not in the base: feat/luneri-ui-code (gap 27)."
-                  >UI removed, gap 27 · draft</span
+                  class="ui ui-yes"
+                  title="Pictures attached or shown in replies open over the window, with zoom and Download (#2713)."
+                  >new UI</span
                 ></span
               ></label
             >
@@ -2454,9 +2463,9 @@
               ><input type="checkbox" /><span
                 >Commit, push and create a pull request from Review
                 <span
-                  class="ui ui-part"
-                  title="His Commit and Create PR buttons ask the agent to do it. Draft package, not in the base: feat/luneri-ui-commit (gap 36, 37, 38)."
-                  >new UI: partial, gaps 36, 37, 38 · draft</span
+                  class="ui ui-yes"
+                  title="The foot of Changes commits with a written or drafted message, pushes or publishes the branch, and opens a pull request (#2720)."
+                  >new UI</span
                 >
                 <span class="d"
                   >Commit: an editable message, Draft from the background model, Copy and
@@ -2488,10 +2497,8 @@
             <label
               ><input type="checkbox" /><span
                 >One-click Undo on a completed edited-files block
-                <span
-                  class="ui ui-gap"
-                  title="Draft package, not in the base: feat/luneri-ui-chatflow (gap 24)."
-                  >UI removed, gap 24 · draft</span
+                <span class="ui ui-part" title="Undo on the newest turn’s files card only (#2722)."
+                  >new UI: partial, gap 24</span
                 >
                 <span class="d"
                   >reverses only that block's exact patch, keeps the conversation and unrelated
@@ -2519,7 +2526,7 @@
                 priority.
                 <span
                   class="ui ui-part"
-                  title="A new chat starts in Ask until another mode is picked (chat/outgoing.ts); saved choices are kept."
+                  title="A new chat starts in Ask until another mode is picked (chat/outgoing.ts); saved choices are kept; after an upgrade a window with no choices of its own takes the server’s composer defaults once (#2733)."
                   >new UI: partial</span
                 ></span
               ></label
@@ -2530,9 +2537,9 @@
               ><input type="checkbox" /><span
                 >Checkpoint every turn, reversible rollback with changed-file inspection
                 <span
-                  class="ui ui-gap"
-                  title="Draft package, not in the base: feat/luneri-ui-chatflow (gap 23)."
-                  >UI removed, gap 23 · draft</span
+                  class="ui ui-yes"
+                  title="Restore to before a message lists what goes and the files changed since, with Undo (#2722); the Restored line with its Undo stays after the restore and over a relaunch (#2810)."
+                  >new UI</span
                 >
                 <span class="d"
                   >Git refs protect saved states; shared-checkout guards wait for active and
@@ -2749,9 +2756,9 @@
               ><input type="checkbox" /><span
                 >Private git worktree per session, requested and managed from the UI
                 <span
-                  class="ui ui-gap"
-                  title="His Where it runs chip is a placeholder that is never sent. Draft package, not in the base: feat/luneri-ui-git (gap 14)."
-                  >UI removed, gap 14 · draft</span
+                  class="ui ui-yes"
+                  title="Where it runs: Local or a private checkout (Worktree) for a new chat, made by the server (#2718)."
+                  >new UI</span
                 >
                 <span class="d"
                   >when a chat's nested project folder is deleted, uncommitted work at the checkout
@@ -2766,8 +2773,8 @@
                 >Worktree branch shown as a tag on the session row
                 <span
                   class="ui ui-part"
-                  title="An existing isolated chat shows its branch. Draft package, not in the base: feat/luneri-ui-git (gap 14)."
-                  >new UI: partial, gap 14 · draft</span
+                  title="An isolated chat shows its branch in its chat box; no tag on the row."
+                  >new UI: partial, gap 14</span
                 ></span
               ></label
             >
@@ -2777,9 +2784,9 @@
               ><input type="checkbox" /><span
                 >Checkout discard dialog before destructive switches
                 <span
-                  class="ui ui-gap"
-                  title="The engine refuses the delete and the chat comes back without a word. Draft package, not in the base: feat/luneri-ui-git (gap 15)."
-                  >UI removed, gap 15 · draft</span
+                  class="ui ui-yes"
+                  title="A chat whose private checkout holds uncommitted work is deleted only after you say to discard it (#2718)."
+                  >new UI</span
                 ></span
               ></label
             >
@@ -2790,8 +2797,8 @@
                 >Git branch and diff stats detected live for the context chip
                 <span
                   class="ui ui-part"
-                  title="Draft package, not in the base: feat/luneri-ui-git (gap 13)."
-                  >new UI: partial, gap 13 · draft</span
+                  title="The chip shows the branch, and picking one switches the folder’s branch on the server (#2718); what is uncommitted shows as +N −M in a menu row, not on the chip."
+                  >new UI: partial, gap 13</span
                 >
                 <span class="d"
                   >agent turns refresh them only after the project becomes idle; new chats default
@@ -2827,8 +2834,8 @@
                 >Full pull-request management from summary, files, and activity views
                 <span
                   class="ui ui-part"
-                  title="Read-only description, checks, reviews and files; gh pr checkout. Draft package, not in the base: feat/luneri-ui-git (gap 39)."
-                  >new UI: partial, gaps 39, 40 · draft</span
+                  title="Merge and auto-merge bound to the head read, review (Comment, Approve, Request changes), close and reopen, draft, update branch, rerun checks, reviewers, assignees, labels, milestone and base (#2718); no inline threads; files without the classic diff review."
+                  >new UI: partial, gaps 39, 40</span
                 >
                 <span class="d"
                   >inline base, reviewer, assignee, label, milestone and status controls; checks,
@@ -2848,9 +2855,9 @@
               ><input type="checkbox" /><span
                 >Persistent per-session and per-day usage accounting
                 <span
-                  class="ui ui-part"
-                  title="Per-chat tokens and cost in Chat info; no per-day view. Draft package, not in the base: feat/luneri-ui-usage (gap 61)."
-                  >new UI: partial, gap 61 · draft</span
+                  class="ui ui-yes"
+                  title="Per-chat tokens and cost in Chat info; Settings › Usage shows tokens a day per agent (#2716)."
+                  >new UI</span
                 >
                 <span class="d"
                   >provider-neutral server-owned totals feed the live session and today summaries;
@@ -2884,9 +2891,9 @@
               ><input type="checkbox" /><span
                 >Model prices as cited data
                 <span
-                  class="ui ui-part"
-                  title="Cost per chat in Chat info; no Usage page. Draft package, not in the base: feat/luneri-ui-usage (gap 61)."
-                  >new UI: partial, gap 61 · draft</span
+                  class="ui ui-yes"
+                  title="Settings › Usage values tokens at the server’s list prices; ≈ marks a model priced from a sibling (#2716)."
+                  >new UI</span
                 >
                 <span class="d"
                   >each price row in apps/server/src/model-prices.ts names its official pricing page
@@ -2903,9 +2910,9 @@
               ><input type="checkbox" /><span
                 >Honest Usage cost headline
                 <span
-                  class="ui ui-gap"
-                  title="Draft package, not in the base: feat/luneri-ui-usage (gap 61)."
-                  >UI removed, gap 61 · draft</span
+                  class="ui ui-yes"
+                  title="Settings › Usage says the values are list prices, not what plans bill, and when the total is a partial estimate (#2716)."
+                  >new UI</span
                 >
                 <span class="d"
                   >below 95% priced tokens the dollar value is muted and captioned Partial estimate
@@ -3027,8 +3034,8 @@
                 >Interactive iOS Simulator &amp; Android Emulator panel with opt-in agent control
                 <span
                   class="ui ui-part"
-                  title="IOS Simulator on macOS only; no Android, no agent control. Draft package, not in the base: feat/luneri-ui-browser (gap 79, 80, in part)."
-                  >new UI: partial, gaps 79, 80 · draft</span
+                  title="iOS Simulator on macOS as before; off macOS the Devices tool lists, starts and shuts down simulators and emulators and attaches a started one to the chat for its agent (#2725); no screen view or input there."
+                  >new UI: partial, gap 79</span
                 >
                 <span class="d"
                   >on-demand setup for pinned expo-device-hub and optional agent-device in the right
@@ -3095,9 +3102,9 @@
               ><input type="checkbox" /><span
                 >Subagents on other providers only with the user's word
                 <span
-                  class="ui ui-part"
-                  title="The server’s rule still applies; the setting and the first-run question are missing. Draft package, not in the base: feat/luneri-ui-agentset (gap 58, 78)."
-                  >new UI: partial, gaps 58, 78 · draft</span
+                  class="ui ui-yes"
+                  title="Settings › Agents › Sub-agents and the welcome sheet set whether sub-agents may run on other agents (#2723); the server’s rule applies."
+                  >new UI</span
                 >
                 <span class="d"
                   >the server refuses a subagent on a provider other than the chat's own unless
@@ -3114,9 +3121,9 @@
               ><input type="checkbox" /><span
                 >Subagents on other accounts
                 <span
-                  class="ui ui-part"
-                  title="Draft, feat/ui-helpers-account: the Helpers row ends with the account&#8217;s address when a helper runs on the chat&#8217;s agent as another account; Settings &gt; Agents &gt; Sub-agents has a switch for it (shown when an agent has two or more accounts). Wording undecided."
-                  >new UI: draft</span
+                  class="ui ui-yes"
+                  title="The Helpers row ends with the account&#8217;s address when a helper runs on the chat&#8217;s agent as another account; Settings &gt; Agents &gt; Sub-agents has a switch for it, shown when an agent has two or more accounts (#2729, #2757). Wording undecided."
+                  >new UI</span
                 >
                 <span class="d"
                   >a subagent TasteCode starts runs on the chat's own account while it has room and
@@ -3155,9 +3162,9 @@
               ><input type="checkbox" /><span
                 >Agents tab lists the chat's subagents
                 <span
-                  class="ui ui-gap"
-                  title="Draft package, not in the base: feat/luneri-ui-subagents (gap 30)."
-                  >UI removed, gap 30 · draft</span
+                  class="ui ui-yes"
+                  title="The Helpers tool lists the chat’s helpers, running ones first (#2714)."
+                  >new UI</span
                 >
                 <span class="d"
                   >the engine's own subagents and the ones TasteCode started on another provider, a
@@ -3175,9 +3182,9 @@
               ><input type="checkbox" /><span
                 >Open a subagent from the Agents tab
                 <span
-                  class="ui ui-gap"
-                  title="Draft package, not in the base: feat/luneri-ui-subagents (gap 30)."
-                  >UI removed, gap 30 · draft</span
+                  class="ui ui-yes"
+                  title="Pressing a helper in the Helpers tool opens what it was asked and its conversation (#2714)."
+                  >new UI</span
                 >
                 <span class="d"
                   >a row opens its detail in the tab: one TasteCode started shows its own chat
@@ -3204,9 +3211,9 @@
               ><input type="checkbox" /><span
                 >Subagents on another provider follow their chat
                 <span
-                  class="ui ui-part"
-                  title="The server stops, ends and deletes them with their chat and asks through the approval card; no Agents tab. Draft package, not in the base: feat/luneri-ui-subagents (gap 30)."
-                  >new UI: partial, gap 30 · draft</span
+                  class="ui ui-yes"
+                  title="The server stops, ends and deletes them with their chat and asks through the approval card; the Helpers tool shows them, and Stop ends one TasteCode started (#2714)."
+                  >new UI</span
                 >
                 <span class="d"
                   >a chat in Ask mode asks once per start (Allow once, Always this session, Deny,
@@ -3224,8 +3231,8 @@
                 >Two versions switchable in Settings
                 <span
                   class="ui ui-part"
-                  title="His organizing modes (Projects, Activity, Timeline, All) replace the two sidebars. Draft package, not in the base: feat/luneri-ui-sidebar (gap 44)."
-                  >new UI: partial, gaps 44, 76 · draft</span
+                  title="His organizing modes (Projects, Activity, Timeline, All) replace the two sidebars; Settings › General sets whether chats go to Archived only when you archive them or after some days (#2719)."
+                  >new UI: partial, gaps 44, 76</span
                 >
                 <span class="d"
                   >Classic and Inbox; Inbox settles untouched chats after N days (new profiles start
@@ -3239,10 +3246,8 @@
             <label
               ><input type="checkbox" /><span
                 >Projects with sessions, both renameable inline
-                <span
-                  class="ui ui-part"
-                  title="Chats rename; projects do not. Draft package, not in the base: feat/luneri-ui-sidebar (gap 45)."
-                  >new UI: partial, gap 45 · draft</span
+                <span class="ui ui-yes" title="Chats and projects rename in place (#2719)."
+                  >new UI</span
                 >
                 <span class="d"
                   >open and closed groups use the same chevron-free 28 px row rhythm; scrolling the
@@ -3269,9 +3274,9 @@
               ><input type="checkbox" /><span
                 >Pin projects and pin sessions, pinned float to the top
                 <span
-                  class="ui ui-part"
-                  title="Chat pins kept in the page only; no project pins. Draft package, not in the base: feat/luneri-ui-sidebar (gap 43)."
-                  >new UI: partial, gap 43 · draft</span
+                  class="ui ui-yes"
+                  title="Chats and projects pin on the server; pinned ones come first (#2719)."
+                  >new UI</span
                 ></span
               ></label
             >
@@ -3319,9 +3324,9 @@
               ><input type="checkbox" /><span
                 >Archive chats from the Classic sidebar
                 <span
-                  class="ui ui-gap"
-                  title="Draft package, not in the base: feat/luneri-ui-sidebar (gap 44)."
-                  >UI removed, gap 44 · draft</span
+                  class="ui ui-yes"
+                  title="Archive in the chat menu and an Archived shelf (#2719); no snooze or keep active (gap 44)."
+                  >new UI</span
                 >
                 <span class="d"
                   >Archive is the row's one hover action and takes the time's place, never a spinner
@@ -3465,9 +3470,9 @@
                 >Delete all of a project's chats after a centered confirmation; project removal uses
                 its own confirmation and never deletes its folder or chats
                 <span
-                  class="ui ui-gap"
-                  title="Draft package, not in the base: feat/luneri-ui-sidebar (gap 45)."
-                  >UI removed, gap 45 · draft</span
+                  class="ui ui-yes"
+                  title="Delete chats and Remove from sidebar in the project’s menu, each asked first in the menu (#2719); a removed project is no longer New chat&#8217;s or Settings&#8217; project, also over a relaunch (#2811)."
+                  >new UI</span
                 >
                 <span class="d"
                   >both name the project, its folder path and chat count; removal says how to bring
@@ -3553,8 +3558,8 @@
                 >Send feedback and Report on errors, to the team's Trecko inbox
                 <span
                   class="ui ui-part"
-                  title="Help › Send feedback opens a new public GitHub issue. Draft package, not in the base: feat/luneri-ui-usage (gap 60)."
-                  >new UI: partial, gaps 35, 60 · draft</span
+                  title="Help › Send feedback opens the feedback sheet where the server can send feedback, otherwise a new public GitHub issue (#2716); no report from a failed turn (gap 35)."
+                  >new UI: partial, gap 35</span
                 >
                 <span class="d"
                   >the account menu, the command palette, /feedback [text] in the composer and
@@ -3592,7 +3597,9 @@
             <label
               ><input type="checkbox" /><span
                 >Custom keybinds with hints rendered in the UI
-                <span class="ui ui-part" title="A fixed, read-only list."
+                <span
+                  class="ui ui-part"
+                  title="A fixed, read-only list; off macOS every shortcut label reads Ctrl with the keys apart, such as Ctrl G (#2816, #2824)."
                   >new UI: partial, gap 73</span
                 >
                 <span class="d"
@@ -3635,9 +3642,9 @@
                 >MCP servers: empty project view until explicitly added, then enable and disable,
                 inspect, per-project scope
                 <span
-                  class="ui ui-part"
-                  title="Claude Code’s servers only, through his host. Draft package, not in the base: feat/luneri-ui-mcp (gap 68)."
-                  >new UI: partial, gap 68 · draft</span
+                  class="ui ui-yes"
+                  title="Every agent’s MCP servers for the project, added here or loaded from its own settings, switched on or off (#2721); an added server cannot be edited, only removed and added again."
+                  >new UI</span
                 >
                 <span class="d"
                   >a provider selector manages separate Codex, Claude Code, and Grok project
@@ -3673,9 +3680,9 @@
               ><input type="checkbox" /><span
                 >MCP servers page in the Settings layout
                 <span
-                  class="ui ui-part"
-                  title="His Connections section, Claude Code only. Draft package, not in the base: feat/luneri-ui-mcp (gap 68)."
-                  >new UI: partial, gap 68 · draft</span
+                  class="ui ui-yes"
+                  title="Settings › Connections lists every agent’s servers, one agent at a time (#2721)."
+                  >new UI</span
                 >
                 <span class="d"
                   >title MCP servers, like its nav label, with &lt;provider&gt; · &lt;project&gt; as
@@ -3696,10 +3703,8 @@
             <label
               ><input type="checkbox" /><span
                 >MCP OAuth sign-in handled by the server, credentials in the OS store
-                <span
-                  class="ui ui-gap"
-                  title="Draft package, not in the base: feat/luneri-ui-mcp (gap 69)."
-                  >UI removed, gap 69 · draft</span
+                <span class="ui ui-yes" title="Sign in on the server’s page in the browser (#2721)."
+                  >new UI</span
                 >
                 <span class="d"
                   >pending until the matching completion event; a provider TasteCode cannot start
@@ -3714,9 +3719,9 @@
               ><input type="checkbox" /><span
                 >Per-server MCP actions: sign in again, reconnect, sign out, remove
                 <span
-                  class="ui ui-part"
-                  title="Remove only. Draft package, not in the base: feat/luneri-ui-mcp (gap 69)."
-                  >new UI: partial, gap 69 · draft</span
+                  class="ui ui-yes"
+                  title="Sign in again or out, reconnect, switch off and remove, where the agent can (#2721)."
+                  >new UI</span
                 >
                 <span class="d"
                   >each server's … menu (labelled &lt;server&gt; actions) lists only what its
@@ -3762,9 +3767,9 @@
                 >Skills: empty project view until explicitly imported, then browse, enable per
                 project, progressive loading
                 <span
-                  class="ui ui-part"
-                  title="Lists Claude Code’s skills and creates a SKILL.md. Draft package, not in the base: feat/luneri-ui-mcp (gap 70)."
-                  >new UI: partial, gap 70 · draft</span
+                  class="ui ui-yes"
+                  title="Every agent’s skills for the project, switched on or off, installed from a folder (#2721); progressive loading not compared."
+                  >new UI</span
                 >
                 <span class="d"
                   >stale refreshes cannot replace confirmed project state; the page title is Skills,
@@ -4110,7 +4115,7 @@
                 >Twelve compact sections with flat selection states
                 <span
                   class="ui ui-part"
-                  title="Seven sections: General, Agents, Connections, GitHub, Skills, Keyboard shortcuts, About."
+                  title="Ten sections: General, Agents, Models, Usage (with the server), Connections, GitHub, Phone (with phone access), Skills, Keyboard shortcuts, About."
                   >new UI: partial</span
                 >
                 <span class="d"
@@ -4227,7 +4232,7 @@
                 declares more than one
                 <span
                   class="ui ui-part"
-                  title="The last effort and mode are remembered in the page; no per-provider defaults, context window, compaction or runtime."
+                  title="The last effort and mode are remembered in the page; a window that has chosen nothing yet (the first start after an upgrade) starts new chats on the server’s composer defaults once (#2733); no per-provider defaults, context window, compaction or runtime."
                   >new UI: partial, gaps 20, 63</span
                 >
                 <span class="d"
@@ -4253,9 +4258,9 @@
                 each source; a source with more than 20 models is grouped by creator lab and
                 searchable
                 <span
-                  class="ui ui-gap"
-                  title="Draft package, not in the base: feat/luneri-ui-agentset (gap 57)."
-                  >UI removed, gap 57 · draft</span
+                  class="ui ui-part"
+                  title="A switch per model with Show all and Hide all per agent (#2723); a large source is not grouped by lab and has no search."
+                  >new UI: partial, gap 57</span
                 >
                 <span class="d"
                   >Background work is a section with inline selects and the shared error notice;
@@ -4280,8 +4285,8 @@
                 newest Haiku at medium effort through a signed-in Claude Code
                 <span
                   class="ui ui-part"
-                  title="Titles are still generated; no commit drafts, no setting. Draft package, not in the base: feat/luneri-ui-commit (gap 36)."
-                  >new UI: partial, gaps 36, 65 · draft</span
+                  title="Titles are generated, and Changes drafts a commit message through the server (#2720); no setting for which source writes them."
+                  >new UI: partial, gap 65</span
                 >
                 <span class="d"
                   >Claude Code and Grok chats on the default account get no generated title: the
@@ -4308,9 +4313,9 @@
               ><input type="checkbox" /><span
                 >Usage: one sheet per provider
                 <span
-                  class="ui ui-gap"
-                  title="Draft package, not in the base: feat/luneri-ui-usage (gap 61)."
-                  >UI removed, gap 61 · draft</span
+                  class="ui ui-yes"
+                  title="Settings › Usage: a period menu, refresh, then a sheet per agent with its tokens a day, its sign-ins and its models (#2716)."
+                  >new UI</span
                 >
                 <span class="d"
                   >a native period menu drawn as text (7 days, 30 days, 90 days, 1 year and All,
@@ -4363,9 +4368,9 @@
               ><input type="checkbox" /><span
                 >Usage › Models and the close
                 <span
-                  class="ui ui-gap"
-                  title="Draft package, not in the base: feat/luneri-ui-usage (gap 61)."
-                  >UI removed, gap 61 · draft</span
+                  class="ui ui-yes"
+                  title="Each sheet lists its models with N more models; the close says what caching saved, what the values mean and when the index was built (#2716)."
+                  >new UI</span
                 >
                 <span class="d"
                   >each sheet's models table lists its top three models by value under Models,
@@ -4516,9 +4521,9 @@
               ><input type="checkbox" /><span
                 >Phone access only in builds started with HARNESS_PHONE_ACCESS=1
                 <span
-                  class="ui ui-gap"
-                  title="Draft package, not in the base: feat/luneri-ui-phone (gap 1)."
-                  >UI removed, gap 1 · draft</span
+                  class="ui ui-yes"
+                  title="Settings › Phone shows only when the server has phone access (#2717)."
+                  >new UI</span
                 >
                 <span class="d"
                   >pnpm dev sets it; every other build hides Settings › Phone and never opens the
@@ -4536,9 +4541,9 @@
               ><input type="checkbox" /><span
                 >Pair a phone from Settings › Phone with a one-time code
                 <span
-                  class="ui ui-gap"
-                  title="Draft package, not in the base: feat/luneri-ui-phone (gap 1)."
-                  >UI removed, gap 1 · draft</span
+                  class="ui ui-yes"
+                  title="Pair a phone shows a QR code, Copy link and the time left (#2717)."
+                  >new UI</span
                 >
                 <span class="d"
                   >the code is a tastecode://pair link drawn as a QR code: the computer's X25519
@@ -4576,9 +4581,9 @@
               ><input type="checkbox" /><span
                 >Paired phones listed with live state, removable
                 <span
-                  class="ui ui-gap"
-                  title="Draft package, not in the base: feat/luneri-ui-phone (gap 1)."
-                  >UI removed, gap 1 · draft</span
+                  class="ui ui-yes"
+                  title="Each paired phone with Connected or when it was last seen, removable after a question (#2717)."
+                  >new UI</span
                 >
                 <span class="d"
                   >name, paired date, Connected or last seen; Remove forgets the phone's key and
@@ -4721,9 +4726,9 @@
               ><input type="checkbox" /><span
                 >One local WebSocket server with typed zod contracts
                 <span
-                  class="ui ui-part"
-                  title="The engine talks to the server through this transport; connection state is not shown. Draft package, not in the base: feat/luneri-ui-sidebar (gap 51)."
-                  >new UI: partial, gap 51 · draft</span
+                  class="ui ui-yes"
+                  title="The engine talks to the server through this transport; a line at the sidebar’s foot says when the connection is lost or held by another app (#2719)."
+                  >new UI</span
                 >
                 <span class="d"
                   >127.0.0.1:4311; the renderer transport isolates each connection-state listener,
@@ -4880,9 +4885,9 @@
               ><input type="checkbox" /><span
                 >The agent's browser
                 <span
-                  class="ui ui-gap"
-                  title="Draft package, not in the base: feat/luneri-ui-browser (gap 81)."
-                  >UI removed, gap 81 · draft</span
+                  class="ui ui-yes"
+                  title="The Browser tool answers the agent’s browser commands for the chat on screen (#2725); its first page waits for the page id (#2741). QA saw Grok and Cursor turns use it in a packaged build; Claude Code and Codex were not tried."
+                  >new UI</span
                 >
                 <span class="d"
                   >a chat with TasteCode's agent tools gets browser tools (open, navigate,
@@ -4946,7 +4951,7 @@
                 >Vendor sign-in and setup live in Settings, never a launch gate
                 <span
                   class="ui ui-yes"
-                  title="Sign-in in Settings › Agents; the classic first-run pages are gap 78."
+                  title="Sign-in in Settings › Agents; with no agent signed in, a first run shows the welcome sheet over New chat until Done, and the page scrolls to it (#2723, #2749)."
                   >new UI</span
                 ></span
               ></label
@@ -5015,8 +5020,9 @@
                 <span class="ui ui-new">new in his UI</span>
                 <span class="d"
                   >chats, Pull requests and Settings each in a tab; reorder by drag, Ctrl/Cmd+T, W
-                  and 1-9; each tab keeps its own right panel (<code>PageTabs.tsx</code>,
-                  <code>tabs.ts</code>)</span
+                  and 1-9; each tab keeps its own right panel; tabs that don't fit fold into an N
+                  more button (#2780) (<code>PageTabs.tsx</code>, <code>tabs.ts</code>,
+                  <code>MoreTabs.tsx</code>)</span
                 ></span
               ></label
             >
@@ -5165,14 +5171,74 @@
             >
           </li>
         </ul>
+
+        <h3>Carried over on an upgrade from 0.5.1 (#2754)</h3>
+        <ul class="check">
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Unsent chat box text kept per chat, also over a restart
+                <span class="ui ui-yes">new UI</span>
+                <span class="d"
+                  >each chat and New chat, the words only (no attachments), up to 100 chats; 0.5.1's
+                  saved drafts (<code>harness.composerDrafts.v1</code>) are taken over once and left
+                  as they were (<code>features/drafts/kept.ts</code>, #2752); while the app runs, a
+                  box that leaves its page comes back with its attachments too (#2789)</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >The server's projects in New chat's project menu
+                <span class="ui ui-yes">new UI</span>
+                <span class="d"
+                  >after the folders opened in this interface, kept in memory only; a chosen
+                  project's git state is read then (<code>workspace.ts</code>, #2745); the pick is
+                  not kept over a relaunch</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Classic settings with the same meaning taken over once
+                <span class="ui ui-yes">new UI</span>
+                <span class="d"
+                  >code wrap, and the notification level when it is off or needs-you; the classic
+                  keys are left as they were and a setting chosen here is never overwritten
+                  (<code>features/upgrade/classic-settings.ts</code>, #2746); settings with no exact
+                  match (needs you or finished, theme, fonts) are not taken over</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >A new chat starts on the server's composer defaults
+                <span class="ui ui-yes">new UI</span>
+                <span class="d"
+                  >model, effort, permissions and Fast, once, while the window has chosen nothing of
+                  its own (<code>features/defaults/choices.ts</code>, #2733)</span
+                ></span
+              ></label
+            >
+          </li>
+        </ul>
       </section>
 
       <footer>
         The luneri-ui base (<code>feat/luneri-ui-base</code> 26f261e61, landing on dev on
         2026-12-08) puts the designer's interface in <code>apps/ui</code> and deletes
-        <code>apps/web</code>; the markers compare each line with that base. Companion to
-        docs/dashboard.html. Nightly retains its full provider roster and usage history alongside
-        main 0ad74ec3, synchronized on 2026-10-16. The October 16 improvement round landed through
+        <code>apps/web</code>; since 2026-12-10 the markers compare each line with dev a6d5e7f22:
+        that base, the redesign packages and the night's fixes from PR #2754 (integrate/night-fixes
+        49a5fa469), the later integrations #2768, #2772, #2801 and #2805, and the evening's fixes
+        #2807, #2810 to #2822 and #2824. Companion to docs/dashboard.html. Nightly retains its full
+        provider roster and usage history alongside main 0ad74ec3, synchronized on 2026-10-16. The
+        October 16 improvement round landed through
         <a href="https://github.com/Leonxlnx/tastecode/pull/1841">PR #1841</a> (merge 54ee3536, tree
         identical to the tested integration tip ed488891): the four gates passed locally on Windows
         apart from the pre-existing test failures listed in that PR, and the Electron shell was
