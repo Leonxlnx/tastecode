@@ -133,5 +133,10 @@ describe('deferred response validation ownership', () => {
         release({ parseMethodResult: parse })
       }
     },
+    // After resetModules, Vitest resolves the mocked validator through a round trip to its
+    // main process before it calls the factory. While the whole suite runs, that process
+    // is busy transforming other files, and the round trip alone took 2-3 s (once about
+    // 5 s) under load. The transport's own work stays at a few hundred milliseconds.
+    15_000,
   )
 })
