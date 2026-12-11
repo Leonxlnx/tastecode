@@ -171,7 +171,7 @@ export function SayRow({ item, chat }: { item: Said; chat: string }) {
 
   return (
     <div className="yl-say" ref={root} data-item={item.id} data-live={live || undefined}>
-      <Markdown text={text} chat={chat} />
+      <Markdown text={text} chat={chat} live={live} />
     </div>
   )
 }
