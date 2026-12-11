@@ -503,9 +503,9 @@ const NO_CHECKS: PullRequestCheck[] = []
 const SENT_HOLD_MS = 3000
 
 /**
- * Where the branch's open pull request stands, under its row: its checks (which one failed,
- * in the amber the Pull requests list gives a failing check, with the list's own marks), its
- * review, and Fix CI once a failed check is known and the chat works in this folder.
+ * Where the branch's open pull request stands, under its row: its checks (which one failed),
+ * with the Pull requests list's own marks and words, its review (asked-for changes in the
+ * list's amber), and Fix CI once a failed check is known and the chat works in this folder.
  */
 function PrStatus({
   pr,
