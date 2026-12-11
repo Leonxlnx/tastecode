@@ -1,22 +1,9 @@
-/*
- * Yolren's own layer over the design. pages/ and the other files in styles/ come from the
- * tastecode-design lab and are kept as they are there (apart from formatting), so a new
- * version can be copied straight over. Desktop-only adjustments live here.
- */
-
-/* The system font, the same on every platform. macOS shows the interface in San Francisco,
-   which is Apple's alone, so Windows and Linux would get Segoe UI or whatever the desktop
-   uses. Inter stands in there: the nearest open match in shape and spacing, with optical
-   sizes as San Francisco has (the browser picks each from the font size, so 12–14px text
-   gets the small-size shapes, wider spaced, and big headings the tighter display ones).
-   macOS text is grey-smoothed; main turns Windows' coloured ClearType off to match. */
 @import '@fontsource-variable/inter/opsz.css';
 
 :root:is([data-platform='win32'], [data-platform='linux']) {
   --font-system: 'Inter Variable', system-ui, sans-serif;
 }
 
-/* Base resets the design expects (from the lab's lab.css). */
 *,
 *::before,
 *::after {
@@ -46,9 +33,6 @@ button {
   outline-offset: var(--focus-ring-offset);
 }
 
-/* Window dragging: the sidebar's top bar and the frame around the card move the window.
-   Everything you click, scroll or type in doesn't. Menus open in portals on <body> and the
-   dialog in the top layer, so they opt out explicitly. */
 .nd {
   -webkit-app-region: drag;
 }
@@ -65,13 +49,7 @@ body > :not(#root) {
   -webkit-app-region: no-drag;
 }
 
-/* The dashboard card as Yolren has it: 24px round corners (not the lab's squircle), plain
-   white, no edge and no shadow. Its left gap (none beside the open sidebar, the card inset
-   beside a shut one) is driven frame by frame with the slide (--nd-card-left, set from
-   NewDesign.tsx) instead of the lab's separate CSS transition, so the two can't drift. */
 .nd > .nd-main {
-  /* Starts below a top row as tall as the sidebar's top bar, kept free for chat tabs (and
-     where the sidebar toggle parks), so the row lines up with the window buttons. */
   margin-top: var(--nd-head-h);
   margin-left: var(--nd-card-left, 0px);
   border: 0;
@@ -85,16 +63,10 @@ body > :not(#root) {
   margin-left: var(--nd-card-left, var(--nd-card-inset));
 }
 
-/* No orange: the lab's accent (the effort picker's fill and chosen tick, focus rings) is ink
-   in Yolren. The effort picker's popover renders inside .nd, so this reaches it. */
 :root[data-theme='light'] .nd {
   --nd-accent: #1f1f22;
 }
 
-/* Sidebar glass, off for now (NATIVE_MATERIALS in the main process). With a native material
-   behind the window (data-material: macOS sidebar vibrancy, Windows 11 Acrylic), the page
-   lets it through: the root goes transparent and the sidebar's grey becomes a tint over the
-   blur. The card stays solid. With it off these rules don't apply and the sidebar is solid. */
 html:not([data-material='none']),
 html:not([data-material='none']) body {
   background: transparent;
@@ -104,22 +76,14 @@ html:not([data-material='none']) .nd {
   --nd-rail-bg: color-mix(in srgb, #f3f4f6 50%, transparent);
 }
 
-/* The frame (.nd) paints the tint once for the sidebar and the strip around the card. The
-   lab also paints the sidebar column, which on a translucent tint doubles it there and
-   leaves a seam where the column meets the frame. */
 html:not([data-material='none']) .nd-rail {
   background: transparent;
 }
 
-/* The peeking sidebar floats over the card, so it blurs what's under it itself. */
 html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   backdrop-filter: blur(40px) saturate(1.6);
 }
 
-/* ---------- Top bar ----------
-   The switcher: a slightly larger avatar with app-icon squircle corners (it will be the
-   account's profile picture, so it stays still on hover), the name and chevron held a
-   little closer. The two icons sit as one tight pair. */
 .nd .nd-workspace {
   gap: 6px;
   border-radius: var(--yl-r-control);
@@ -147,31 +111,16 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   gap: 2px;
 }
 
-/* Search's magnifier, centred in its frame. The lab draws it 0.575px low and right, so at
-   rest its handle nearly touched the bottom-right corner (0.9px clear, 3.6px top-left).
-   Half a pixel is one device pixel on a 2x screen, so the drawing stays as crisp. On hover
-   the lab's own transform takes over and lands where the lab placed it, so the corners
-   still close in exactly as far as they clear it. */
 .nd-hicon--search .nd-hicon__glass {
   transform: translate(-0.5px, -0.5px);
 }
 
-/* Where the toggle sits while the sidebar is open (the toggle itself is outside it). */
 .nd-top__slot {
   flex: none;
   width: 28px;
   height: 28px;
 }
 
-/* ---------- The slides' variables ----------
-   The sidebar's and the right panel's slides, the peeking card and the panel's resize are
-   driven from script, a few variables on .nd every frame (NewDesign.tsx), with more worked
-   out from those here and in panel.css. As ordinary custom properties they were inherited
-   by every element in the window, so each frame of a slide restyled the whole page (about
-   2,000 elements, most of a frame's time: the user's "why does it lag so much"). They're
-   registered as not inherited, and the few elements that read them take them from their
-   parent by name. A new reader has to be in this list, with every element between it and
-   .nd: outside it the variable is simply unset and the rule's fallback is used. */
 @property --nd-rail-now {
   syntax: '*';
   inherits: false;
@@ -276,15 +225,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   --yl-tabs-left: inherit;
 }
 
-/* ---------- Opening and closing ----------
-   One toggle (.nd-toggle in NewDesign.tsx), outside the sidebar so it never leaves the
-   screen. Open, it stands in the top bar's last place (the sidebar's width less its 10px
-   margin and its own 28px). As the sidebar shuts it rides with the column's edge
-   (--nd-rail-now, set per frame) until it reaches its parking spot, and waits there while
-   the rest slides on; opening, it rides back out. Over the peeking card it rides with the
-   card's edge instead (--nd-peek-x, --nd-peek-inset). Its icon flips on a soft spring to
-   point the way the sidebar will move. The sidebar's content fades as it narrows
-   (--nd-rail-fade), so nothing slides past the parked toggle. */
 .nd {
   --nd-toggle-top: calc((var(--nd-head-h) - 28px) / 2);
   --nd-toggle-park: 16px;
@@ -310,9 +250,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   left: max(var(--nd-toggle-park), calc(var(--nd-rail-now, var(--nd-rail-w)) - 38px));
 }
 
-/* Peeking, the toggle is part of the card: fixed to its top bar, it slides in and out
-   with it. Its parked spot keeps a stand-in that fades as the card comes in and back as
-   it leaves, so it never hops or gets picked up by the card's passing edge. */
 .nd[data-peek] .nd-toggle {
   top: calc(var(--nd-toggle-top) + var(--nd-peek-inset, 8px));
   left: calc(var(--nd-peek-inset, 8px) + var(--nd-rail-w) - 38px + var(--nd-peek-x, 0px));
@@ -345,12 +282,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* Corners: one scale, squircles everywhere. Controls (anything button-sized, 24 to 34px
-   tall: rows, buttons, chips, hints, view cards, highlights, send) take --yl-r-control;
-   panels (the profile menu, its card, the chat box) take --yl-r-panel. Where corner-shape
-   isn't supported, the fallbacks are round radii that look about the same. The dashboard
-   card is the one exception: 24px round (above). Avatars, keycaps and bars keep their own
-   small radii. */
 .nd {
   --yl-r-control: 8px;
   --yl-r-panel: 18px;
@@ -363,30 +294,16 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* Small white cards with a hairline edge (the view cards and the hints share it): a fine
-   0.5px line that stays crisp on Retina, and a soft, close lift. */
 .nd {
   --yl-card-edge:
     0 0 0 0.5px rgb(0 0 0 / 10%), 0 1px 1.5px rgb(0 0 0 / 4%), 0 2px 6px -2px rgb(0 0 0 / 6%);
-  /* Things popping in: quick out of the gate, settling without overshoot (the user asked
-     for nothing to bounce back). */
+  --yl-card-line: rgb(0 0 0 / 10%);
+  --yl-card-float: 0 1px 1.5px rgb(0 0 0 / 4%), 0 2px 6px -2px rgb(0 0 0 / 6%);
   --yl-pop: cubic-bezier(0.22, 1, 0.36, 1);
-  /* Leaving: easing in, no swell first. */
   --yl-unpop: cubic-bezier(0.5, 0, 0.75, 0.4);
-  /* How long the pointer rests on a button before its hint shows. */
   --yl-tip-delay: 1s;
 }
 
-/* Hints (Tip in NewDesign.tsx): rest on a top-bar button and a small white card pops in
-   under it, growing out of the button and settling (no overshoot), the shortcut in a grey
-   keycap. It leaves the way it came, quicker: it shrinks back up into the button, fading
-   as it lands.
-   Each hint is a popover in the top layer (Tip.tsx), so it draws over everything (cards,
-   the profile menu, the sidebar's clipped edge), hung from its button by anchor
-   positioning. Each button scopes the anchor name to itself, so a hint finds only its own
-   button. A hint centred on its button is moved back by half its width rounded to a whole
-   pixel, round(-50%, 1px), as are the other hints like it: half an odd width put its text
-   between pixels, which a Retina screen hides and a 100% Windows screen blurs. */
 .nd-top__icon,
 .yl-dd__gear,
 .yl-status__item,
@@ -401,11 +318,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   inset: auto;
   top: calc(anchor(bottom) + 6px);
   left: anchor(center);
-  /* The popover's own box, cleared: it's drawn below. */
   margin: 0;
-  border: 0;
+  border: 0.5px solid var(--yl-card-line);
   overflow: visible;
-  /* Not drawn at all until it's wanted (below). */
   display: none;
   align-items: center;
   gap: 6px;
@@ -414,19 +329,18 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
   background: var(--nd-main-bg);
+  background-clip: padding-box;
   color: var(--nd-text);
   font: 500 12px / 1 var(--font-ui);
   white-space: nowrap;
   box-shadow:
-    var(--yl-card-edge),
+    var(--yl-card-float),
     0 8px 20px -8px rgb(0 0 0 / 14%);
   pointer-events: none;
   opacity: 0;
   transform-origin: 50% 0;
   translate: round(-50%, 1px) -6px;
   scale: 0.8;
-  /* Hiding: the appearing in reverse, the fade at the end where it was at the start; it's
-     drawn until that's over. */
   transition:
     opacity 90ms ease-in 210ms,
     translate 300ms var(--yl-unpop),
@@ -434,19 +348,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
     display 300ms allow-discrete;
 }
 
-/* A hint is drawn only while its button is under the pointer or focused (and on its way
-   out, kept by the transition above). Every hint is laid out from its button by anchor
-   positioning in the top layer, and with all of them drawn all the time (opacity 0), every
-   layout of the window took ten times as long: 10ms against 0.8ms with fifteen hints,
-   measured. Anything that measures or resizes as it moves stuttered with it (the user's
-   "laggy", "slow", on the menus and the edit card). */
 :is(:hover, :focus-visible, .yl-dd__gear[data-active]) > .nd-tip {
   display: flex;
 }
 
-/* Coming in from not being drawn, it starts where a hidden one rests. (More specific than
-   every rule that shows a hint, or the starting style would be the shown one and there'd
-   be no wait and no pop.) */
 @starting-style {
   .nd-tip.nd-tip.nd-tip.nd-tip {
     opacity: 0;
@@ -489,8 +394,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
     scale 460ms var(--yl-pop) var(--yl-tip-delay);
 }
 
-/* A hint for a button by the window's right edge hangs from the button's right edge
-   instead, growing from there. */
 .nd-tip--end {
   right: anchor(right);
   left: auto;
@@ -502,7 +405,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   translate: 0 0;
 }
 
-/* A hint that says more than a name: a few lines, wrapped. */
 .nd-tip--wide {
   width: max-content;
   max-width: 232px;
@@ -513,8 +415,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   white-space: normal;
 }
 
-/* A hint for a button by the window's bottom edge (the editor's status bar) stands above
-   it instead, growing upwards. */
 .nd-tip--above {
   top: auto;
   bottom: calc(anchor(top) + 6px);
@@ -532,7 +432,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
       display 120ms allow-discrete;
   }
 
-  /* No motion, but the same wait before showing. */
   :is(.nd-top__icon, .yl-status__item, .yl-tipped):is(:hover, :focus-visible) > .nd-tip {
     transition-delay: var(--yl-tip-delay);
   }
@@ -543,11 +442,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* The right panel's toggle (NewDesign.tsx): a plain icon button at the top row's right
-   end, its edge on the card's; it opens and shuts the panel (RightPanel.tsx, panel.css).
-   On hover the window in its
-   icon widens to the left, the panel sliding open, on the same soft spring as the sidebar
-   icon's flip. */
 .yl-right-toggle {
   position: absolute;
   z-index: 3;
@@ -572,23 +466,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* ---------- Profile dropdown (ProfileMenu.tsx) ----------
-   Hangs from the account switcher, its icons in a column under the switcher's avatar: a
-   white card with big round corners resting on a grey tray, the tray showing below it as
-   a band that holds the secondary rows. Rows built like the sidebar's: 28px, 14px type, the icon 10px in and the label 9px
-   after it, the module card's corners and the sidebar's grey for the highlight. A white
-   sheet with the cards' hairline ring and a soft float. Rows with a chevron open
-   downwards in place. Motion stays quiet: a fade with a 3px slide in, a fade out, nothing
-   springing or growing. While the menu is open the switcher keeps its hover card and its
-   chevron points up. */
 .nd {
   --nd-text-3: #8a8a90;
   --yl-menu-hover: #f3f4f6;
   --yl-menu-line: #eceef1;
   --yl-menu-tray: #ebebed;
-  /* The sheets' hairline ring is a border (--yl-menu-edge, with the background kept inside
-     it), not a shadow: a shadow ring on a squircle came out stepped and faded at the corners
-     on a 100% screen (the user's "outline issues"). This is only the float. */
   --yl-menu-edge: rgb(0 0 0 / 10%);
   --yl-menu-shadow: 0 1px 2px rgb(0 0 0 / 4%), 0 12px 32px -12px rgb(0 0 0 / 16%);
 }
@@ -604,15 +486,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 .yl-dd {
   position: fixed;
   z-index: 60;
-  /* Its own layer, so its text doesn't snap when the entrance ends. */
   will-change: transform;
   display: flex;
   flex-direction: column;
   border-radius: var(--yl-r-panel);
   corner-shape: squircle;
-  /* What's inside is cut to the sheet's own shape: a card too short for its corners (one
-     row, "No command by that name") has them all shrunk to fit, so its top ones no longer
-     ran along the sheet's and poked out past it (the user's report: "corners bugged"). */
   overflow: clip;
   outline: none;
   background: var(--yl-menu-tray);
@@ -626,7 +504,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   -webkit-app-region: no-drag;
 }
 
-/* The card: the menu's top corners, big round ones where it meets the tray. */
 .yl-dd__card {
   position: relative;
   display: flex;
@@ -635,9 +512,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-radius: var(--yl-r-panel);
   corner-shape: squircle;
   background: #fff;
-  /* The seam onto the tray is a border, not a shadow: this Chromium draws a shadow's corners
-     round, so under a squircle the line stopped short of each corner. A border follows the
-     corner and tapers up it. */
   border-bottom: 0.5px solid rgb(0 0 0 / 6%);
   background-clip: padding-box;
   box-shadow: 0 2px 4px -2px rgb(0 0 0 / 5%);
@@ -654,13 +528,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   background: rgb(0 0 0 / 5%);
 }
 
-/* Every menu comes and goes the same way (the user's ask: "on ALL menus, appearing and
-   disappearing the same"): in, it fades up from 4px towards what it hangs from; out, it
-   fades back there, in 100ms, the time every menu waits before it's taken away. A sheet
-   hung above what opened it (data-side='above', or the slash menu over the chat box) does
-   the same the other way up. The profile menu, the + menu, the chips' menus and the model
-   picker, search (⌘K), Go to file, Go to line, the slash menu and its card, the
-   simulator's sheets and notices: none has an entrance or exit of its own. */
 .yl-dd[data-closing] {
   pointer-events: none;
   animation: yl-dd-out 100ms cubic-bezier(0.4, 0, 1, 1) both;
@@ -680,8 +547,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* The card that lights the row you're on, placed there at once (no slide): the module
-   card's corners, the sidebar's grey. */
 .yl-dd__hl {
   position: absolute;
   top: 0;
@@ -694,9 +559,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   pointer-events: none;
 }
 
-/* Who you are: the switcher's avatar (centred on the icons below), the name in line with
-   the labels, and the settings button at the end, as far from the right edge as the
-   picture is from the left. */
 .yl-dd__profile {
   display: flex;
   flex: none;
@@ -736,23 +598,22 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   height: 26px;
   margin-left: auto;
   border-radius: var(--yl-r-control);
-  /* It sits 8px down and 11px in from the card's top-right corner, so that corner of it
-     runs parallel to the card's: the card's radius less each gap. */
   border-top-right-radius: calc(var(--yl-r-panel) - 11px) calc(var(--yl-r-panel) - 8px);
   corner-shape: squircle;
   color: var(--nd-text-2);
   cursor: default;
-  transition:
-    background-color 120ms ease,
-    color 120ms ease;
+  transition: color 120ms ease;
 }
 
 .yl-dd__gear[data-active] {
-  background: var(--yl-menu-hover);
   color: var(--nd-text);
 }
 
-/* Its hint: Yolren's own, directly below it. */
+.nd .yl-dd__gear[data-active]::before {
+  opacity: 1;
+  scale: 1;
+}
+
 .yl-dd__gear[data-active] > .nd-tip {
   opacity: 1;
   translate: round(-50%, 1px) 0;
@@ -763,7 +624,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
     scale 460ms var(--yl-pop) var(--yl-tip-delay);
 }
 
-/* A group's title, in line with the icons. */
 .yl-dd__heading {
   flex: none;
   padding: 8px 10px 4px;
@@ -790,7 +650,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   cursor: default;
 }
 
-/* A row inside an opened one (Help's): its label under the label of the row above. */
 .yl-dd__item--sub {
   padding-left: 35px;
 }
@@ -821,7 +680,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   display: block;
 }
 
-/* A provider's logo: only its shape, painted in the icons' tone. */
 .yl-logo {
   display: block;
   width: 15px;
@@ -832,7 +690,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   mask-repeat: no-repeat;
 }
 
-/* Quiet text at a row's end: a shortcut, or an account's usage. */
 .yl-dd__end {
   flex: none;
   color: var(--nd-text-3);
@@ -844,8 +701,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: #b77f00;
 }
 
-/* Points down; turns over when its row is open. Small and light, its stroke ending in
-   line with the shortcuts. */
 .yl-dd__chevron {
   flex: none;
   width: 14px;
@@ -867,7 +722,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   rotate: 180deg;
 }
 
-/* What a row opens: slides open under it, pushing the rows below down. */
 .yl-acc {
   display: grid;
   flex: none;
@@ -883,9 +737,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   opacity: 1;
 }
 
-/* No wider than the fold: as a grid item its least width was its widest row's, so once it
-   let go of its clip (below) a run of long commands stretched past the chat's column, each
-   row's end coming in late and the column scrolling sideways (the user's report). */
 .yl-acc__inner {
   display: flex;
   flex-direction: column;
@@ -894,18 +745,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   overflow: hidden;
 }
 
-/* It clips only while it opens or closes. Once open it lets go (after the opening glide:
-   the delay), so a row gliding in from outside it (a chat that changed group, an unpinned
-   one going home, flip.ts) is drawn the whole way; clipped, it vanished where it was and
-   only came out from under the heading as the glide ended. Closing, it clips at once. */
 .yl-acc[data-open] > .yl-acc__inner {
   overflow: visible;
   transition: overflow 0s 220ms allow-discrete;
 }
 
-/* An account's usage, in line with the account's name: per limit, its name and share
-   used, a bar in ink across the width, and when it resets. At 80% or more a limit turns
-   amber, the one colour here, kept for meaning. */
 .yl-usage {
   padding: 2px 10px 8px 35px;
 }
@@ -970,15 +814,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* ---------- Hover cards ----------
-   Everywhere (the user's ask), the card under the pointer comes in as the panel's tabs'
-   does: it grows in from a touch smaller as it fades up, and shrinks back as it fades
-   when the pointer leaves. It's a ::before under the content (an ::after on a chat row,
-   whose ::before is the grey of the chat you're on), in the hover's own colour
-   (--yl-hover). Rows grow in from less far across than up (--yl-hover-from), so a wide
-   one doesn't sweep in from far off. A button keeps its card while its menu is open.
-   Everything here weighs nothing (:where), so a button placed otherwise keeps its place
-   and any rule of its own wins. */
 :where(.nd)
   :where(
     .nd-nav__item,
@@ -1030,7 +865,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   --yl-hover: rgb(0 0 0 / 6%);
 }
 
-/* On a tray's grey, and a quiet button on white: a step darker than what they're on. */
 :where(.nd) :where(.yl-set__add, .yl-set__btn:not([data-ink]), .yl-agents__go[data-quiet]) {
   --yl-hover: rgb(0 0 0 / 5%);
 }
@@ -1047,7 +881,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   --yl-hover: var(--yl-chat-tray-hover);
 }
 
-/* Rows: about 9px in at each end, as the tabs' pill is. */
 :where(.nd) :where(.nd-nav__item, .yl-cproj, .yl-crow, .yl-chats__organize) {
   --yl-hover-from: 0.93 0.9;
 }
@@ -1056,12 +889,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   --yl-hover-from: 0.965 0.9;
 }
 
-/* A chat's rows (chat.css) are as wide as its column. */
 :where(.nd) :where(.yl-tl__row, .yl-files__row, .yl-q__opt, .yl-plan__head) {
   --yl-hover-from: 0.985 0.9;
 }
 
-/* Settings' rows are wider still. */
 :where(.nd) :where(.yl-set__row, .yl-set__add, .yl-set__toggle) {
   --yl-hover-from: 0.98 0.9;
 }
@@ -1173,9 +1004,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   scale: 1;
 }
 
-/* No card where something else stands for it: a module you're on (its card), rows while
-   one's dragged, a folder taking a drop, a chat being renamed (its card fades as the
-   field's draws in). */
 .nd .nd-nav__item[aria-current='page']::before,
 .nd .nd-nav[data-dragging] .nd-nav__item::before,
 .nd .yl-chats__list[data-dragging] .yl-crow::after,
@@ -1190,7 +1018,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   transition-duration: 200ms;
 }
 
-/* The lab's own hover greys, given over to the cards. */
 .nd .nd-nav .nd-nav__item:hover,
 .nd .nd-workspace:hover {
   background-color: transparent;
@@ -1202,12 +1029,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* ---------- Modules (ModuleNav.tsx) ----------
-   The card under the module you're on is one element (.yl-nav__card) placed on that row.
-   Switching modules moves it there at once, with no glide and no colour fade on the rows
-   (the user asked for no switching animation; hovering still fades in its grey). No bar on
-   its left (the lab's), so the icon and label stay put. The card: flat gray-200, squircle
-   corners, no edge, no shadow. */
 :root[data-theme='light'] .nd {
   --nd-active-bg: #e5e7eb;
   --nd-active-edge: transparent;
@@ -1243,7 +1064,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   corner-shape: squircle;
   background: var(--nd-active-bg);
   pointer-events: none;
-  /* Only the fade around a drag; selecting moves it at once. */
   transition: opacity 150ms ease;
 }
 
@@ -1259,10 +1079,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   translate: 0 0;
 }
 
-/* Dragging a module: text only, no cards. The selection card fades out as the drag starts
-   (and back in on the selected row once it's over, ModuleNav.tsx); the dragged row's
-   icon and label follow the pointer with no card or shadow behind them; the rows they
-   pass glide aside; on release the dragged row settles into its slot (SETTLE_MS). */
 .nd .nd-nav[data-dragging] .nd-nav__item {
   background-color: transparent;
   transition: translate 200ms var(--nd-glide);
@@ -1293,17 +1109,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* ---------- The card's tabs (PageTabs.tsx) ----------
-   The top row above the card holds a tab per page you have open, starting at the card's
-   left edge; with the sidebar shut they follow the card's edge but stop clear of the
-   parked toggle. They are the right panel's tabs (panel.css: .yl-ptabs__list, .yl-ptab,
-   the white tab .yl-on; how they move: tabs.ts). Here: where the strip sits, how the
-   card's top-left corner follows the white tab, and the pages on the card. The row's empty
-   space drags the window. */
 .nd-views {
   position: absolute;
   top: 0;
-  /* Stops short of the right panel's toggle. */
   right: calc(var(--yl-controls-w) + var(--nd-card-inset) + 36px);
   left: max(
     calc(var(--nd-rail-now, var(--nd-rail-w)) + var(--nd-card-left, 0px)),
@@ -1322,8 +1130,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   );
 }
 
-/* How far the strip starts from the card's left edge: nothing beside the open sidebar, and
-   more as the card slides on under the parked toggle. */
 :root .nd {
   --yl-mtabs-left: max(
     0px,
@@ -1343,18 +1149,12 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   );
 }
 
-/* The list reaches a foot's width left of the strip: room for the white tab's left foot.
-   Standing on the card's corner the tab is that corner and the foot is cut off; it's
-   uncovered as the strip leaves the corner behind. */
 .yl-mtabs .yl-ptabs__list {
   margin-left: calc(-1 * var(--foot));
   padding-left: var(--foot);
   clip-path: inset(0 0 0 clamp(0px, var(--foot) - var(--yl-mtabs-left), var(--foot)));
 }
 
-/* The card's top-left corner follows the white tab (--yl-on-x, set on the card from
-   tabs.ts: the tab's place in the list, a foot's width in): square under the first tab
-   beside the open sidebar, rounding again as the white tab leaves it. */
 .nd > .nd-main {
   border-top-left-radius: clamp(
     0px,
@@ -1368,9 +1168,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   transition: none;
 }
 
-/* A tab's page fills the card. The one that's up shows; the others keep their place out of
-   sight, switched at once (nothing inside may set visibility: visible, or it would show
-   through). */
 .nd-main > .yl-page {
   position: absolute;
   inset: 0;
@@ -1386,17 +1183,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* The top row: the sidebar's top bar and the strip above the card, one slim 40px row on
-   every platform (the lab's is 48px). */
 :root .nd {
   --nd-head-h: 40px;
 }
 
-/* macOS: the window buttons (16–68px across, centred 20px down; trafficLightPosition in the
-   main process) sit in that row. Everything after them is spaced evenly: 14px to the
-   account switcher, about the same on to the icons, which end on the sidebar's 10px right
-   margin. The sidebar is 264px there to make that room. With the sidebar shut, the toggle
-   parks in the switcher's place, level with the window buttons. */
 [data-platform='darwin'] .nd {
   --nd-rail-w: 264px;
   --nd-toggle-park: 82px;
@@ -1406,8 +1196,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   padding: 0 10px 0 82px;
 }
 
-/* Full screen hides the window buttons: their room goes, so the account switcher starts at
-   the sidebar's edge as elsewhere. */
 [data-platform='darwin'][data-fullscreen] .nd {
   --nd-rail-w: 240px;
   --nd-toggle-park: 16px;
@@ -1417,12 +1205,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   padding: 0 10px;
 }
 
-/* ---------- Window buttons (WindowControls.tsx) ----------
-   Windows and Linux: the window has no native title bar or buttons, so the page draws
-   minimise, maximise and close at the row's right end, in the main window and the side
-   chat's. --yl-controls-w is the room they take, with the gap before them: everything else
-   at that end (the right panel's toggle, Hide chat, the panel's tabs, the card's tabs, the
-   side chat's tools) stays clear of it. macOS has nothing there. */
 :root {
   --yl-controls-w: 0px;
 }
@@ -1432,10 +1214,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   --yl-controls-w: 96px;
 }
 
-/* Each button's hit area is the row's full height, and close's runs on to the window's
-   edge, so the corner of a maximised window still closes it. What you see is smaller: a
-   thin 10px glyph, and under the pointer a 28px card with the module card's corners. The
-   cards sit 2px apart and end on the dashboard card's right edge. */
 .yl-wc {
   position: absolute;
   z-index: 3;
@@ -1470,7 +1248,13 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   width: 28px;
   height: 28px;
   border-radius: 8px;
-  transition: background-color var(--dur-fast) ease;
+  background-color: rgb(0 0 0 / 6%);
+  opacity: 0;
+  scale: 0.9;
+  transition:
+    opacity 160ms ease,
+    scale 280ms var(--nd-glide),
+    background-color var(--dur-fast) ease;
 }
 
 @supports (corner-shape: squircle) {
@@ -1480,7 +1264,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* Over its card. */
 .yl-wc__glyph {
   position: relative;
 }
@@ -1490,19 +1273,19 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-wc__btn:hover::before {
-  background-color: rgb(0 0 0 / 6%);
+  opacity: 1;
+  scale: 1;
 }
 
 .yl-wc__btn:active::before {
   background-color: rgb(0 0 0 / 10%);
 }
 
-/* Close warns: red, its cross white. */
 .yl-wc__btn--close:hover {
   color: #fff;
 }
 
-.yl-wc__btn--close:hover::before {
+.yl-wc__btn--close::before {
   background-color: #e5484d;
 }
 
@@ -1510,14 +1293,12 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   background-color: #cf3f44;
 }
 
-/* Just minimised: the window left from under the pointer, which still counts as on the
-   button when it comes back. Unlit until the pointer really leaves. */
 .yl-wc__btn[data-quiet] {
   color: var(--nd-text-2);
 }
 
 .yl-wc__btn[data-quiet]::before {
-  background-color: transparent;
+  opacity: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1527,40 +1308,17 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* ---------- The chat box (Composer.tsx) ----------
-   A white card resting on a grey tray, as the profile menu's card rests on its tray, with
-   the view cards' hairline edge and no float. Panel corners (--yl-r-panel) outside,
-   control corners on everything in it.
-
-   Three layers, back to front: the tray (.yl-chat::before: the sidebar's grey, its
-   outline and the view cards' close lift; it starts below the card's top corners, so its
-   outline never doubles the card's there); the card's edge (.yl-chat__paper::before);
-   and the card's white (.yl-chat__paper::after). The white is one shape: the card, plus a
-   tab reaching down into the tray at the right, joined to the card's bottom edge by an
-   inward curve. That's the pocket send sits in, at an even gap all round. The edge is the
-   same shape grown by half a pixel, in the edge's colour as a solid so it doesn't stack
-   with the tray's outline where they meet: it is the outline round the card's top and
-   sides, and the seam where the card meets the tray. The corners are drawn as squircles
-   (a cubic each), to match the rest. */
 .yl-chat {
-  /* The tray's band below the card. */
   --yl-chat-tray: 42px;
-  /* Send: a full squircle (its corners half its size), its gap to the tab's edges, and
-     how far it reaches up into the card above the card's bottom edge. */
   --yl-send: 34px;
   --yl-send-r: calc(var(--yl-send) / 2);
   --yl-send-gap: 5px;
   --yl-send-lift: 10px;
-  /* The tab that holds it, from those, its foot one round curve under send; and the
-     inward curve joining it to the card, as big as fits (up to 10px). */
   --yl-tab-w: calc(var(--yl-send) + var(--yl-send-gap) * 2);
   --yl-tab-r: calc(var(--yl-send-r) + var(--yl-send-gap));
   --yl-tab-depth: calc(var(--yl-send) - var(--yl-send-lift) + var(--yl-send-gap));
   --yl-tab-join: 10px;
 
-  /* The edge round the box and the seam onto the tray: a solid, so they don't stack where
-     they meet. A full pixel, and the profile menu's tray grey, so the box holds its own on
-     the white card without a shadow. */
   --yl-chat-edge-w: 1px;
   --yl-chat-edge: #dcdde2;
   --yl-chat-tray-bg: var(--yl-menu-tray);
@@ -1596,7 +1354,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   cursor: text;
 }
 
-/* The card's box plus the tab below it, behind the card's content. */
 .yl-chat__paper {
   position: absolute;
   z-index: -1;
@@ -1604,11 +1361,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   pointer-events: none;
 }
 
-/* Clockwise from the top-left corner: across the top, down the right edge to the tab's
-   foot, round under send, up the tab's left side, curving out onto the card's bottom
-   edge, and back along it to the left. --g grows it (the edge layer): every side moves
-   out by it, so the corners grow by it and the inward curve shrinks by it. A squircle
-   corner of radius r is a cubic whose handles stop 9% of r short of the corner point. */
 .yl-chat__paper::before,
 .yl-chat__paper::after {
   --r: calc(var(--yl-r-panel) + var(--g));
@@ -1652,9 +1404,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   background: var(--nd-main-bg);
 }
 
-/* The field: plain text that wraps, with attachments set into it (.yl-inline). It grows
-   with its text, from about two lines up to a cap, then scrolls. Its text starts in line
-   with the icons below it. It numbers the images in it, in order, for their chips. */
 .yl-chat__field {
   display: block;
   min-height: 66px;
@@ -1666,7 +1415,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   overflow-y: auto;
-  scrollbar-width: thin;
   counter-reset: yl-image;
   cursor: text;
   user-select: text;
@@ -1676,8 +1424,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   position: relative;
 }
 
-/* The placeholder: a question about the project where the text will start, and at the
-   end of the line a quiet reminder that / starts a command. */
 .yl-chat__placeholder {
   position: absolute;
   top: 0;
@@ -1702,35 +1448,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-overflow: ellipsis;
 }
 
-.yl-chat__tip {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  color: var(--nd-text-3);
-  font: 400 12.5px / 1 var(--font-ui);
-  transition:
-    opacity 200ms ease,
-    translate 320ms var(--nd-glide);
-}
-
-/* Something typed: the question goes at once (the words are where it was), and the
-   reminder at the line's end fades away to the right; emptied, it comes back the same
-   way. */
 .yl-chat__placeholder[data-typed] .yl-chat__ask {
   visibility: hidden;
 }
 
-.yl-chat__placeholder[data-typed] .yl-chat__tip {
-  opacity: 0;
-  translate: 6px 0;
-  transition:
-    opacity 110ms ease,
-    translate 180ms ease-in;
-}
-
-/* Attach, the permissions and Design on the left; the model on the right, stopping short
-   of send, whose top reaches up beside it. */
 .yl-chat__row {
   display: flex;
   align-items: center;
@@ -1778,10 +1499,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: var(--nd-text);
 }
 
-/* The model and its effort, as in the lab: two controls with a short hairline between them.
-   The model at full strength with its chevron; the effort picker's trigger (EffortPicker.tsx)
-   quieter, its level and chevron. While the slider is over them they're hidden under it
-   (effort.css, .nd-model), each fading as the slider's growing end reaches it. */
 .yl-chat__model {
   display: flex;
   flex: none;
@@ -1827,18 +1544,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   background: rgb(0 0 0 / 10%);
 }
 
-/* The slider keeps one layer of its own while it's up, so its fades and the springs inside
-   it never repaint the chat box under it, and nothing snaps when a fade ends. */
 .nd-effort {
   will-change: opacity;
 }
 
-/* The tab's label (the version and the level) came and went through a blur filter, and the
-   level rolled through one. What a filter is on is drawn on whole pixels, so on a screen at
-   100% (Windows) the label stepped a pixel at a time while the tab under it moved smoothly,
-   and hopped onto its place as each blur ended: the user's "jumps for a mini second" as
-   effort changed, never seen on a Mac's 2× screen. The blur is the text's own shadow
-   instead, its fill let through, as in the letter swap below. */
 .nd-effort__label {
   filter: none;
   -webkit-text-fill-color: transparent;
@@ -1911,25 +1620,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* ---------- The letter swap (pages/SwapText.tsx, over the lab's swap-text.css) ----------
-   A letter on the move is on a layer of its own, and a layer is placed on whole pixels.
-   Each of these showed as letters shifting as a swap ended.
-   - Carried sideways by layout, each letter stepped a pixel at a time on its own, and kept
-     that spacing afterwards. So the words hold to the end of the box that stays put
-     (data-anchor, set by SwapText: the right end in a row held by its right, like the
-     model's name), and no letter moves sideways.
-   - What a blur filter is on is drawn on whole pixels, across and down. With the lab's
-     filter a letter sat a fraction of a pixel off its place until its blur was over, then
-     hopped onto it, a moment before it came to rest: the small jump at the end of a swap.
-     So there is no filter here. The blur is the letter's own shadow with its fill let
-     through (a shadow's blur radius is twice a filter's), which is painted in the letter's
-     layer like any text, and the whole rise is drawn between pixels. The last stretch
-     hands over from the shadow to the fill, so the animation ends on plain text exactly.
-   - An animation that fills forwards keeps its layer for good. The rise fills backwards
-     only, so a letter that has arrived is plain text again. */
 .nd .nd-swap {
-  /* In a button the box's text is centred, so a word narrower than the box it's taking
-     over slid to its place as the box closed on it. */
   text-align: left;
 }
 
@@ -1942,12 +1633,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   flex: none;
 }
 
-/* The box eases in whole pixels. SwapText sets data-easing with the new word's width and how
-   far the box has to go; the width is the new word's less what's left of the way, rounded to
-   a whole pixel, so it lands on the new word's exactly and what it pushes along (the model,
-   beside the effort) moves a whole pixel at a time as one piece. Eased by fractions, the
-   model's letters were drawn anew at every fraction and twitched as it went, then hopped a
-   fraction more as the swap ended (the user: "the model is tweaking a bit"). */
 @property --yl-swap-p {
   syntax: '<number>';
   inherits: false;
@@ -2022,7 +1707,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* The lab's blur as it was over its first 250ms, brought to nothing by then. */
 @keyframes yl-swap-clear {
   0% {
     -webkit-text-fill-color: transparent;
@@ -2050,7 +1734,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* The leaving word's: the fill gives way to the shadow at once, then it blurs out. */
 @keyframes yl-swap-haze {
   0% {
     -webkit-text-fill-color: currentColor;
@@ -2066,7 +1749,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* Send, in its pocket: its bottom part below the card, in the tab. */
 .yl-chat__send {
   position: absolute;
   z-index: 1;
@@ -2085,10 +1767,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   transition: color 180ms ease;
 }
 
-/* Its ink is a layer of its own over the grey, so turning from grey to ink isn't one flat
-   colour sliding through muddy greys (the user asked for it to get black cleanly): with
-   something to send the ink grows out from the middle as it fades up, and shrinks back
-   as it goes. */
 .yl-chat__send::before {
   position: absolute;
   z-index: -1;
@@ -2120,8 +1798,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
     scale 200ms ease-in;
 }
 
-/* The tray's band: the project and branch on the left, Local on the right, clear of the
-   tab. Its items line up with the card's icons above. */
 .yl-chat__tray {
   display: flex;
   align-items: center;
@@ -2155,8 +1831,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   outline-offset: 2px;
 }
 
-/* Why the box can't send as it is (a model no agent runs, an example project): a quiet
-   line over the box, out of its layout so the tray's band keeps its place. */
 .yl-chat__note {
   position: absolute;
   right: 4px;
@@ -2173,8 +1847,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-wrap: pretty;
 }
 
-/* Under a chat, the tray says where the chat runs; that's settled, so its chips don't
-   open anything. */
 .yl-chat__chip:disabled {
   color: var(--nd-text-3);
   cursor: default;
@@ -2184,13 +1856,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   display: none;
 }
 
-/* ---------- Attaching (AttachMenu.tsx, Composer.tsx) ----------
-   The + menu is the profile menu's sheet (.yl-dd: its card, 28px rows, the highlight
-   placed at once, a fade with a 3px slide), its two rows on the card alone. Hung above the
-   + it slides in from below instead. Its one piece of its own: the keycap for Slash
-   commands' / at its row's end. */
-/* A setting's switch at a menu row's end (ChoiceMenu's `on`): a small grey pill, ink
-   once on, its knob gliding across (no overshoot). */
 .yl-switch {
   position: relative;
   flex: none;
@@ -2223,13 +1888,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   translate: 10px 0;
 }
 
-/* On the tray's grey, off is a step darker so it still reads as a switch. */
 .yl-dd__tray .yl-switch:not([data-on]) {
   background: #cbccd2;
 }
 
-/* (Not while closing: this came later than the closing fade and took its place, so a
-   menu hung above its button vanished instead of fading.) */
 .yl-dd[data-side='above']:not([data-closing]) {
   animation-name: yl-dd-in-above;
 }
@@ -2253,7 +1915,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   animation-name: yl-dd-out-above;
 }
 
-/* A row's key: a small grey keycap, like the hints'. */
 .yl-dd__key {
   display: inline-grid;
   flex: none;
@@ -2267,8 +1928,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   font: 500 11px / 1 var(--font-ui);
 }
 
-/* A row button (the +, the permissions) keeps its hover card while its menu is open; the
-   + also turns a quarter, into a cross. */
 .yl-chat__btn[aria-expanded='true'] {
   color: var(--nd-text);
 }
@@ -2281,13 +1940,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   rotate: 45deg;
 }
 
-/* An attachment in the text, where it was put: one piece the caret steps over, the
-   sidebar's grey with control corners, sitting in the line without changing its height.
-   An image shows its preview and its number ("Image 1", counted by the field in order), a
-   file its page and name. Under the pointer the preview or page turns into a cross, which
-   takes it out. */
 .yl-inline {
-  /* Its whole box, padding in, is what opens and folds (message.ts). */
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
@@ -2311,8 +1964,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   counter-increment: yl-image;
 }
 
-/* Opening or folding away: its content is uncovered from the left (or covered towards it)
-   as its box widens or narrows, never squeezed or cut short with an ellipsis. */
 .yl-inline[data-moving] {
   overflow: hidden;
 }
@@ -2369,7 +2020,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-overflow: ellipsis;
 }
 
-/* The cross: over the preview or page, in ink, drawn as two strokes. */
 .yl-inline__remove {
   position: absolute;
   inset: 0;
@@ -2403,25 +2053,14 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   opacity: 1;
 }
 
-/* Files dragged over the box: its edge darkens, so it's clear where they'll land. */
 .yl-chat[data-drop] {
   --yl-chat-edge: #a9abb1;
 }
 
-/* ---------- Model picker (ModelPicker.tsx) ----------
-   The profile menu's sheet (.yl-dd) with a search at the top of its card, a soft field in
-   the sidebar's grey (no rule under it), then the list: Recent, then the providers, each
-   opening to its models (.yl-acc, as the profile menu's rows open), which hang from its
-   logo by a guide line; it scrolls past a cap. The tray holds Connect a provider. The
-   model in use carries a check in ink, and its provider a dot; a search's match is in ink
-   too, the rest of the name a step quieter. */
 .yl-mp {
   --yl-mp-guide: #dcdde2;
 }
 
-/* The search: a field like a row (its icon and text in line with the rows' icons and
-   labels). It sits 4px inside the card's top corner, so its top corners are the card's
-   less those 4px, running parallel to them; its bottom corners are the rows'. */
 .yl-mp__search {
   display: flex;
   flex: none;
@@ -2457,13 +2096,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: var(--nd-text-3);
 }
 
-/* The list: scrolls past a cap, its scrollbar at the card's edge. While a search changes
-   its height it glides there (ModelPicker.tsx), without a scrollbar flashing up.
-   The bar's room is always kept (`scrollbar-gutter`), and it's a 4px one standing in the
-   rows' right inset: with the usual 9px bar coming and going (a provider opened past the
-   cap, every glide hiding it), the rows narrowed and widened by 9px under the pointer (the
-   user's "the scrollbar bugs out"). The menus that share this list (ChoiceMenu, search, Go
-   to file) keep it too. */
 .yl-mp__view {
   max-height: 336px;
   margin: 0 -4px;
@@ -2486,21 +2118,17 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   overflow-y: hidden;
 }
 
-/* Searching and browsing swap at once: faded in from nothing, the list stood blank for a
-   frame or two as each search began, which the user saw as the list jumping. */
 .yl-mp__list {
   position: relative;
   display: flex;
   flex-direction: column;
 }
 
-/* The highlight spans the rows, which fill the list (the card's padding is the view's). */
 .yl-mp__list > .yl-dd__hl {
   right: 0;
   left: 0;
 }
 
-/* Search results: what matched in ink, the rest of the name a step quieter. */
 .yl-mp__list:has(.yl-mp__match) .yl-dd__label {
   color: var(--nd-text-2);
 }
@@ -2510,9 +2138,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   font-weight: 500;
 }
 
-/* A model row's end: its pin, then the check, each in a column of its own so they line up
-   down the list. The pin shows under the pointer or the keys, and always once it's pinned
-   (solid then); pressing it pins or unpins without picking the model. */
 .yl-mp__pin {
   display: grid;
   flex: none;
@@ -2541,19 +2166,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: var(--nd-text);
 }
 
-/* The pin itself (PinIcon): in outline until it's pinned; then it fills and pushes in
-   along its needle (the head slides 1px down the needle, which shows that much less), with
-   a small overshoot, and springs back out when unpinned. A fresh pin in Pinned also pops
-   in (ModelPicker.tsx). */
 .yl-pin {
   overflow: visible;
 }
 
-/* Under the pointer the pin turns bold: its strokes thicken as it darkens to ink, and an
-   unpinned one leans 8° toward upright, pivoting on its needle's tip (3.2, 12.8 once the
-   pin is turned 45°), as if picked up. Pressed, it straightens and pushes in. The lean is
-   on a group of its own (.yl-pin__body), so a fresh pin's pop (a scale on the svg) can't
-   cut it short. The drop field's pin turns bold too while a model is over it. */
 .yl-pin__body {
   transform-origin: 3.2px 12.8px;
   transition: rotate 320ms cubic-bezier(0.34, 1.56, 0.64, 1);
@@ -2600,14 +2216,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   fill: currentColor;
 }
 
-/* The needle is 4.5 long, drawn from its tip: pushed in, 3.5 of it shows. */
 [aria-pressed='true'] > .yl-pin .yl-pin__needle,
 .yl-pin[data-pinned] .yl-pin__needle {
   stroke-dasharray: 0.78 1;
 }
 
-/* Dragging a model: the row it came from stays behind, faint; nothing lights under the
-   pointer. */
 .yl-mp[data-dragging] .yl-dd__item {
   cursor: grabbing;
 }
@@ -2621,12 +2234,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   transition: opacity 120ms ease;
 }
 
-/* Where a dragged model is dropped to pin it: a dashed field under the search, opening as
-   the drag starts (.yl-acc). Over it, it firms up: the dashes fade as a solid ink ring
-   closes in on them (from a little outside), the grey grows out from the middle, the
-   field swells a touch, the ink comes into the pin and words, the pin pushes in, and the
-   words cross over ("Release to pin" rising in as "Drop here" lifts away). Leaving runs it
-   back, a little quicker. Everything moves by scale and opacity. */
 .yl-mp__drop {
   position: relative;
   isolation: isolate;
@@ -2658,7 +2265,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   pointer-events: none;
 }
 
-/* The grey, growing out from the middle. */
 .yl-mp__drop::after {
   z-index: -1;
   background: var(--yl-menu-hover);
@@ -2668,7 +2274,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
     scale 260ms var(--nd-glide);
 }
 
-/* The ink ring, closing in from just outside. */
 .yl-mp__drop::before {
   border: 1px solid var(--nd-text);
   scale: 1.035 1.12;
@@ -2696,7 +2301,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
     scale 380ms var(--nd-glide);
 }
 
-/* The words: both in one cell (so the pin beside them stays put), one shown. */
 .yl-mp__says {
   display: grid;
 }
@@ -2723,7 +2327,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
     translate 300ms var(--nd-glide) 40ms;
 }
 
-/* The model being dragged: a copy of its row, lifted off the sheet. */
 .yl-mp__ghost {
   position: fixed;
   z-index: 62;
@@ -2772,13 +2375,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: var(--nd-text);
 }
 
-/* ---------- The model picker's info card ----------
-   Beside the sheet, level with the model you're on, built like the sheet: a white card
-   resting on a grey tray, with the sheet's ring and float. The card: the model's logo,
-   name and provider; how it rates for intelligence and speed (five short bars, the lit
-   ones in ink, as the usage bars are); its context window. The tray under it: the keys to
-   use or pin it, white keycaps on the grey. It grows out of the sheet and glides from row
-   to row (ModelPicker.tsx). It's only to read: the pointer passes through it. */
 .yl-mpi {
   position: fixed;
   z-index: 61;
@@ -2788,9 +2384,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   will-change: transform;
 }
 
-/* The tray, and the card on it. It grows out of the sheet's side (scaling up from that
-   edge, sharpening from a slight blur, sliding the last few pixels out), quicker than it
-   settles; it leaves faster still. */
 .yl-mpi__in {
   box-sizing: border-box;
   border-radius: var(--yl-r-panel);
@@ -2829,7 +2422,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
     scale 320ms cubic-bezier(0.2, 0.9, 0.25, 1);
 }
 
-/* The white card, as the sheet's card rests on its tray. */
 .yl-mpi__card {
   padding: 12px;
   border-radius: var(--yl-r-panel);
@@ -2840,8 +2432,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   box-shadow: 0 2px 4px -2px rgb(0 0 0 / 5%);
 }
 
-/* The logos share one spot on the tile. Another provider's comes in small and soft and
-   settles while the old one shrinks and fades under it (CardLogo). */
 .yl-mpi__mark {
   display: grid;
   grid-area: 1 / 1;
@@ -2858,7 +2448,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 @keyframes yl-mpi-mark-in {
   from {
     opacity: 0;
-    filter: blur(2px);
     scale: 0.6;
   }
 }
@@ -2866,13 +2455,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 @keyframes yl-mpi-mark-out {
   to {
     opacity: 0;
-    filter: blur(2px);
     scale: 0.6;
   }
 }
 
-/* The picker closing (a model picked, say): the card goes in time with it, before the
-   picker is taken away at 100ms, rather than being cut off halfway out. */
 .yl-mp[data-closing] ~ .yl-mpi .yl-mpi__in {
   transition-duration: 80ms;
 }
@@ -2934,8 +2520,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   gap: 3px;
 }
 
-/* A bar: empty, a little lower; lit, in ink and full height. Each eases between the two
-   after its own beat (Meter, in ModelPicker.tsx). */
 .yl-mpi__meter > span {
   width: 10px;
   height: 4px;
@@ -2952,8 +2536,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   scale: 1;
 }
 
-/* The keys, on the tray: white keycaps, each with what it does, in line with the card's
-   content. */
 .yl-mpi__keys {
   display: flex;
   align-items: center;
@@ -2973,7 +2555,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   margin-left: 7px;
 }
 
-/* The provider holding the model in use: a small ink dot after its name. */
 .yl-mp__dot {
   display: inline-block;
   width: 5px;
@@ -2984,11 +2565,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   vertical-align: middle;
 }
 
-/* An open provider's models hang from its logo: a guide starts just under the logo (on
-   the provider's row, fading in as it opens), runs down through the models, and curves
-   into each one, the last ending in its curve. It's centred on the icons (the row's
-   padding and half an icon in). The models are inside the opening, so the guide is
-   uncovered with them. */
 .yl-mp__provider::after,
 .yl-mp__leaf::before,
 .yl-mp__leaf::after {
@@ -3037,8 +2613,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   font: 400 13px / 16px var(--font-ui);
 }
 
-/* The model button: while its picker is open it keeps its hover card and its chevron
-   turns over. */
 .yl-chat__part--model .nd-chevron {
   transition: rotate 200ms var(--nd-glide);
 }
@@ -3047,12 +2621,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   rotate: 180deg;
 }
 
-/* ---------- The tray's menus (ChoiceMenu.tsx) ----------
-   The project, the branch and where the chat runs, each from its chip in the chat box's
-   tray. The profile menu's sheet (.yl-dd), with the model picker's search and list
-   (.yl-mp__search, .yl-mp__view, .yl-mp__list) and its check column. What's their own: rows
-   with a quieter second line (a project's path, what a workspace does), and the row that
-   offers to make what you typed. */
 .yl-dd__item--two {
   align-items: flex-start;
   height: auto;
@@ -3080,7 +2648,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-overflow: ellipsis;
 }
 
-/* "Create branch “name”": the name you typed in ink, the verb quieter. */
 .yl-cm__create .yl-dd__label {
   color: var(--nd-text-2);
 }
@@ -3090,13 +2657,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   font-weight: 500;
 }
 
-/* A tray chip while its menu is open: it keeps its hover card. */
 .yl-chat__chip[aria-expanded='true'] {
   color: var(--nd-text);
 }
 
-/* The branch chip's room: it folds away where there's no branch (No folder), the chip
-   fading as the room closes, and opens again with the chip coming in a beat behind. */
 .yl-chat__fold {
   display: flex;
   flex: none;
@@ -3128,7 +2692,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   transition: opacity 180ms ease 80ms;
 }
 
-/* A chip's icon (the workspace's, the folder's): another kind comes in small and soft. */
 .yl-chat__chip-icon {
   display: grid;
 }
@@ -3137,8 +2700,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   animation: yl-chip-icon 260ms cubic-bezier(0.2, 0.9, 0.25, 1) backwards;
 }
 
-/* No blur in it: what a filter is on is drawn on whole pixels, so an icon standing between
-   them hopped onto its place as the blur ended (the letter swap's note says more). */
 @keyframes yl-chip-icon {
   from {
     opacity: 0;
@@ -3146,13 +2707,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* ---------- Chats (ChatList.tsx) ----------
-   Under the modules, scrolling on its own. Built in the modules' language: 28px rows 2px
-   apart, 14px type, the icon column 10px in and the text 9px after it; quiet 12px
-   headings in the icon column, group labels in the text column. Everything in ink and
-   greys: a chat's state is a small mark in the icon column, never a colour. The chat
-   you're on carries the module card's grey, placed at once (on its own layer, so the
-   hover's fade never touches it). */
 .yl-chats {
   --yl-fade-top: 0px;
   --yl-fade-end: 0px;
@@ -3160,10 +2714,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: rgb(0 0 0 / 14%) transparent;
-  /* Soft edges where the list runs on past what's shown, driven by the scroll position
-     (and none when it doesn't scroll). */
   mask-image: linear-gradient(
     to bottom,
     transparent,
@@ -3210,9 +2760,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* One drawing layer for the whole list, so text that glides or fades is drawn the same
-   before, during and after (the lab's note: a row lifted onto its own layer for a moment
-   draws its text differently, and visibly snaps when it's dropped back). */
 .yl-chats__list {
   position: relative;
   padding: 0 8px 12px;
@@ -3234,13 +2781,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   transition: color 140ms ease;
 }
 
-/* A chat dragged over Pinned: its heading firms up. */
 .yl-chats__head[data-over] {
   color: var(--nd-text);
 }
 
-/* The organizing's name, and its menu's button. Its text stays in the icon column; the
-   button reaches 6px past it. */
 .yl-chats__organize {
   display: inline-flex;
   align-items: center;
@@ -3283,10 +2827,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   margin-top: 8px;
 }
 
-/* A group (Needs you, Today): its name in the text column, over its chats' titles, with
-   how many it holds after it, quieter. It folds its chats away like a project; the chevron
-   comes into the icon column under the pointer, and stays there, pointing right, while
-   it's folded. */
 .yl-cgroup {
   display: flex;
   flex: none;
@@ -3347,7 +2887,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---- A chat ---- */
 .yl-crow {
   position: relative;
   flex: none;
@@ -3385,7 +2924,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   transition: color var(--dur-hover) ease;
 }
 
-/* Something new in it (finished, waiting, failed), or the one you're on: in ink. */
 .yl-crow:is([data-current], [data-status='ready'], [data-status='waiting'], [data-status='failed'])
   .yl-crow__main,
 .yl-crow:hover .yl-crow__main {
@@ -3408,8 +2946,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* Finished and new: a dot. Needs you: a crisp ring with the dot in it (WaitingIcon; a
-   soft halo round the dot looked smudged). */
 .yl-dot {
   width: 6px;
   height: 6px;
@@ -3422,10 +2958,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: var(--nd-text);
 }
 
-/* Running (RunningIcon): one of five marks, each a handful of dots drawn on a canvas by a
-   worker (running.worker.ts says why they're no longer CSS). The canvas and the faint curve
-   a comet rides are 16px about the box's centre, so a smaller box (Settings' 12px) keeps
-   the mark whole and centred. */
 .yl-run {
   position: relative;
   flex: none;
@@ -3453,8 +2985,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   opacity: 0.18;
 }
 
-/* The title fades out at its end rather than breaking off in an ellipsis, so when the
-   pin and ⋯ come in, the fade simply draws back to make room. */
 .yl-crow__title {
   min-width: 0;
   overflow: hidden;
@@ -3462,14 +2992,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   mask-image: linear-gradient(to left, transparent, #000 18px);
 }
 
-/* Its text, on its own so it can glide inside the title's fade: after a rename whose field
-   had scrolled along, it slides back to its start rather than jumping there. */
 .yl-crow__text {
   display: inline-block;
 }
 
-/* The end: what the organizing doesn't say. Under the pointer its room grows to fit the
-   two buttons (they sit over it) as it fades. */
 .yl-crow__end {
   display: grid;
   align-items: center;
@@ -3517,7 +3043,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   pointer-events: auto;
 }
 
-/* Its corners sit 3px inside the row's, so they're the row's less 3px. */
 .yl-crow__act {
   display: grid;
   place-items: center;
@@ -3540,27 +3065,13 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: var(--nd-text-2);
 }
 
-/* Renaming: the title becomes a field in place. The row's card (the hover grey, or the grey
-   of the chat you're on) fades away as the field's card draws in from the row's edges to
-   the title's, turning white with an edge on the way; the text never moves (the field's
-   sits exactly where the title's was), and the mark stays over the card as it passes.
-   Ending, it all runs back: the card spreads out to the row's edges as it fades and the
-   row's grey comes back. The field's card is in every row, so both ways transition.
-
-   The card is at its place from the start and scales down onto it: 3px in from the row's
-   top and bottom (so its corners are the row's less 3px), 8px from its right, and from the
-   left 5px before the title. Scaled up 1.19 by 1.27 about the point 30/38 across, it
-   covers the row. It must be a scale, not its box changing size: a box's edges land on
-   whole pixels, so as the glide slowed the long top and bottom edges each jumped a pixel
-   and the left one crept in steps (the user saw the shifting at the end). A scale is drawn
-   between pixels, so it eases all the way in. */
 .yl-crow__field {
   position: absolute;
   inset: 3px 8px 3px 30px;
   border-radius: calc(var(--yl-r-control) - 3px);
   corner-shape: squircle;
   background: var(--nd-main-bg);
-  box-shadow: 0 0 0 1px #dcdde2;
+  border: 1px solid #dcdde2;
   opacity: 0;
   pointer-events: none;
   transform-origin: calc(100% * 30 / 38) 50%;
@@ -3592,8 +3103,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   visibility: hidden;
 }
 
-/* The time and the buttons go at once: the field's text is over them from the first frame
-   (fading, they showed through it). They fade back when the renaming ends. */
 .yl-crow[data-renaming] .yl-crow__meta,
 .yl-crow[data-renaming] .yl-crow__actions {
   opacity: 0;
@@ -3615,7 +3124,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   font: 400 14px / 16px var(--font-ui);
 }
 
-/* ---- A project: a folder that folds ---- */
 .yl-cproj {
   position: relative;
   display: flex;
@@ -3633,13 +3141,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
     color var(--dur-hover) ease;
 }
 
-/* Under the pointer means the row's or its +'s: the + stands over the row. */
 .yl-cproj__row:hover > .yl-cproj {
   color: var(--nd-text);
 }
 
-/* Its folder, which under the pointer gives way to the chevron (pointing down when it's
-   open, right when it's folded). */
 .yl-cproj__icon {
   display: grid;
   place-items: center;
@@ -3683,7 +3188,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   white-space: nowrap;
 }
 
-/* Folded, it still shows what most wants you inside it. */
 .yl-cproj__mark {
   display: grid;
   place-items: center;
@@ -3694,10 +3198,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   transition: opacity 120ms ease;
 }
 
-/* A new chat in the project (ChatList's +, the user's ask): under the pointer or the keys
-   it comes in over the row's end, as a chat row's pin and ⋯ do (it's built as they are,
-   .yl-crow__act), the folded project's mark fading under it, and the name drawing back
-   from it: a room opens at the end (none needed where the mark already holds that room). */
 .yl-cproj__row {
   position: relative;
   display: flex;
@@ -3708,7 +3208,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   flex: none;
   width: 0;
   height: 1px;
-  /* No gap before it until it opens. */
   margin-left: -9px;
   transition: width 180ms var(--nd-glide);
 }
@@ -3757,7 +3256,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: var(--nd-text);
 }
 
-/* It reads as the fold it is: a chevron after the words, turning over while it's open. */
 .yl-chats__more {
   gap: 4px;
 }
@@ -3782,7 +3280,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   font: 400 13px / 16px var(--font-ui);
 }
 
-/* ---- Dragging ---- */
 .yl-chats__pins {
   position: relative;
   display: flex;
@@ -3790,8 +3287,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   transition: padding-bottom 200ms var(--nd-glide);
 }
 
-/* With nothing pinned: the field that opens at the top to drop on, like the model
-   picker's. */
 .yl-chats__drop {
   display: flex;
   align-items: center;
@@ -3833,7 +3328,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   width: 0;
 }
 
-/* The chat being dragged: where it was stays faint; a pin's place stays open. */
 .yl-crow[data-dragged] {
   opacity: 0.35;
 }
@@ -3847,12 +3341,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   cursor: grabbing;
 }
 
-/* A drop that lands: the room made for it goes at once, as the chat takes its place. */
 .yl-chats__list[data-instant] :is(.yl-chats__dropwrap, .yl-chats__pins) {
   transition: none;
 }
 
-/* The dragged chat: a copy of its row, lifted. */
 .yl-chats__ghost {
   position: fixed;
   z-index: 62;
@@ -3877,7 +3369,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   -webkit-app-region: no-drag;
 }
 
-/* Text for screen readers only. */
 .yl-sr {
   position: absolute;
   width: 1px;
@@ -3908,18 +3399,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
     animation: none;
   }
 
-  /* Still (the worker draws each mark once): a comet's curve a little stronger with its
-     bead on it; the ring's dots fanned out; the helix's strands apart; the grid whole. */
   .yl-run > svg {
     opacity: 0.4;
   }
 }
 
-/* ---------- A small dropdown in a menu's tray (ChoiceMenu: an action with options) ----------
-   The chat list's Sort by. Its value sits at the row's end in a white pill on the tray's
-   grey (3px inside the row, so its corners are the row's less 3px), with a chevron that
-   turns over as its options open below in place (.yl-acc, never to the side): their names
-   in the text column, the one in use checked. */
 .yl-cm__pill {
   display: inline-flex;
   flex: none;
@@ -3931,9 +3415,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-radius: calc(var(--yl-r-control) - 3px);
   corner-shape: squircle;
   background: var(--nd-main-bg);
-  box-shadow:
-    0 0 0 0.5px rgb(0 0 0 / 10%),
-    0 1px 1px rgb(0 0 0 / 4%);
+  background-clip: padding-box;
+  border: 0.5px solid var(--yl-card-line);
+  box-shadow: 0 1px 1px rgb(0 0 0 / 4%);
   color: var(--nd-text-2);
   font: 400 12px / 16px var(--font-ui);
   transition: color var(--dur-hover) ease;
@@ -3957,8 +3441,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   padding-left: 35px;
 }
 
-/* A stepper (a long ordered list, like text sizes): − and + either side of the value in
-   the pill, each with its own small hover card, so the menu never grows. */
 .yl-cm__step {
   gap: 2px;
   padding: 0 2px;
@@ -3972,9 +3454,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-radius: calc(var(--yl-r-control) - 5px);
   corner-shape: squircle;
   color: var(--nd-text-3);
-  transition:
-    background-color var(--dur-hover) ease,
-    color var(--dur-hover) ease;
+  transition: color var(--dur-hover) ease;
 }
 
 .yl-cm__step-btn svg {
@@ -3985,7 +3465,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-cm__step-btn:hover:not(:disabled) {
-  background: var(--yl-menu-hover);
   color: var(--nd-text);
 }
 
@@ -3993,8 +3472,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   opacity: 0.35;
 }
 
-/* Asking first, in place under its row: what will happen, in the labels' column, then
-   Cancel and the verb (ink). */
 .yl-cm__confirm {
   padding: 0 6px 6px 35px;
 }
@@ -4020,9 +3497,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-radius: calc(var(--yl-r-control) - 2px);
   corner-shape: squircle;
   background: var(--nd-main-bg);
-  box-shadow:
-    0 0 0 0.5px rgb(0 0 0 / 10%),
-    0 1px 1px rgb(0 0 0 / 4%);
+  background-clip: padding-box;
+  border: 0.5px solid var(--yl-card-line);
+  box-shadow: 0 1px 1px rgb(0 0 0 / 4%);
   color: var(--nd-text);
   font: 500 13px / 1 var(--font-ui);
   white-space: nowrap;
@@ -4051,7 +3528,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   opacity: 0.5;
 }
 
-/* The verb and, busy, the running mark share one place. */
 .yl-cm__btn--ink {
   display: grid;
   place-items: center;
@@ -4069,13 +3545,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   animation: yl-fade 200ms ease backwards;
 }
 
-/* ---------- The agents' card (AgentsCard.tsx) ----------
-   At the foot of the sidebar, only when there's something to say (nobody signed in, a
-   limit moved the account in use, an agent is at its limit); else it's folded away and
-   the chats have its room. A small white card with the view cards' hairline and close
-   lift, the menus' round corners; the agents' logos in ink, a title, a quieter line, one
-   button. The button's corners run parallel to the card's (the panel's less the 12px it
-   sits in). */
 .yl-agents {
   transition-duration: 320ms, 200ms;
 }
@@ -4089,7 +3558,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-radius: var(--yl-r-panel);
   corner-shape: squircle;
   background: #fff;
-  box-shadow: var(--yl-card-edge);
+  background-clip: padding-box;
+  border: 0.5px solid var(--yl-card-line);
+  box-shadow: var(--yl-card-float);
   color: var(--nd-text);
 }
 
@@ -4140,26 +3611,16 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   outline-offset: 1px;
 }
 
-/* Putting a notice away: a quiet button, grey on the card. */
 .yl-agents__go[data-quiet],
 .yl-agents__go[data-quiet]:hover {
   background: rgb(0 0 0 / 5%);
   color: var(--nd-text);
 }
 
-/* ---------- Settings (Settings.tsx) ----------
-   On the dashboard card, in place of the page: a column up to 560px, scrolling with the
-   card. Each group is a sheet built like the menus: a white card with their round corners
-   resting on the tray grey, which shows below it as a band for what adds to the group.
-   Rows as the menus': an icon column 10px in, the text 9px after it, quiet text at the
-   end. Nothing moves when it opens (the user asked for no switching animation); rows open
-   downwards in place (.yl-acc). */
 .nd-body[data-page='settings'] {
   display: block;
   padding: 0;
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: rgb(0 0 0 / 14%) transparent;
 }
 
 .yl-set {
@@ -4185,7 +3646,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   letter-spacing: -0.012em;
 }
 
-/* A group's name, in line with the rows' icons; a tool at its end. */
 .yl-set__heading {
   display: flex;
   align-items: center;
@@ -4214,7 +3674,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-radius: var(--yl-r-panel);
   corner-shape: squircle;
   background: var(--yl-menu-tray);
-  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 10%);
+  background-clip: padding-box;
+  border: 0.5px solid var(--yl-card-line);
 }
 
 .yl-set__sheet + .yl-set__sheet {
@@ -4233,7 +3694,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   box-shadow: 0 2px 4px -2px rgb(0 0 0 / 5%);
 }
 
-/* The icon column: 16px, 10px in, as in the menus. */
 .yl-set__icon {
   display: grid;
   flex: none;
@@ -4243,7 +3703,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: var(--nd-text);
 }
 
-/* The agent: its logo, its name, and at the end its version (or that it isn't here). */
 .yl-set__agent {
   display: flex;
   align-items: center;
@@ -4279,7 +3738,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   font: 400 12px / 16px var(--font-mono, ui-monospace, monospace);
 }
 
-/* An account: its row (which opens it) and, outside the row, the one thing to do with it. */
 .yl-set__line {
   display: flex;
   align-items: center;
@@ -4300,12 +3758,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-align: left;
 }
 
-/* At the card's foot its corners follow the card's, 4px in. */
 .yl-set__account:last-child:not([data-open]) .yl-set__row {
   border-bottom-left-radius: calc(var(--yl-r-panel) - 4px);
 }
 
-/* The account in use: an ink dot in the icon column. */
 .yl-set__mark {
   flex: none;
   width: 16px;
@@ -4341,7 +3797,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   font: 400 12px / 16px var(--font-ui);
 }
 
-/* In use: a small grey tag, like a keycap. */
 .yl-set__tag {
   padding: 1px 6px;
   border-radius: 5px;
@@ -4376,7 +3831,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   rotate: 180deg;
 }
 
-/* A small button: quiet (grey under the pointer), or ink for the thing to do. */
 .yl-set__btn {
   flex: none;
   height: 24px;
@@ -4404,7 +3858,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   background: #36363b;
 }
 
-/* What an account opens to: its limits under its name, then what else can be done. */
 .yl-set__detail {
   display: flex;
   flex-direction: column;
@@ -4435,7 +3888,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   margin: 0 auto 0 9px;
 }
 
-/* The tray's row: adds to the group. Its foot follows the sheet's corners, 4px in. */
 .yl-set__add {
   display: flex;
   align-items: center;
@@ -4451,7 +3903,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-align: left;
 }
 
-/* A setting: its name and what it does, the switch at the end. */
 .yl-set__toggle {
   display: flex;
   align-items: center;
@@ -4490,10 +3941,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   margin-left: 0;
 }
 
-/* ---------- Slash commands (SlashMenu.tsx) ---------- */
-
-/* The menus' sheet standing over the chat box, held by its bottom edge (placed from script),
-   so it rises in. The list scrolls inside the card; the keys sit on the tray. */
 .yl-dd.yl-slash {
   animation-name: yl-dd-in-above;
 }
@@ -4504,8 +3951,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   overflow: hidden;
 }
 
-/* Eight rows and a bit, so it's clear there's more (the user found the whole list too
-   big); it scrolls past that, with soft edges where it runs on. */
 .yl-slash__list {
   --yl-fade-top: 0px;
   --yl-fade-end: 0px;
@@ -4517,7 +3962,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   padding: 4px 4px 6px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: none;
   mask-image: linear-gradient(
     to bottom,
     transparent,
@@ -4552,12 +3996,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   white-space: nowrap;
 }
 
-/* The lit command's card, beside the sheet, level with the row (placed and glided from
-   script). Built as the model picker's info card is, like the sheet itself: a white card
-   (the command and what it takes, then what it does, a long one cut at six lines) resting
-   on the grey tray, which says what Enter does with it and whose it is, with the sheet's
-   ring and float. It fades in and out with the sheet; from command to command it glides
-   to the new row and height and its words fade in, quickly (SlashMenu.tsx says why). */
 .yl-slash__side {
   position: fixed;
   z-index: 61;
@@ -4578,9 +4016,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border: 0.5px solid var(--yl-menu-edge);
   background-clip: padding-box;
   box-shadow: var(--yl-menu-shadow);
-  /* As the sheet: a short card's shrunk corners are cut to this shape. */
   overflow: clip;
-  /* As the sheet beside it: the menus' entrance and exit, the way up over the box. */
   animation: yl-dd-in-above 180ms var(--nd-glide);
 }
 
@@ -4588,9 +4024,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   animation: yl-dd-out-above 100ms cubic-bezier(0.4, 0, 1, 1) both;
 }
 
-/* Going to another command, its words fade in, quickly: no roll and no slide (SlashMenu
-   says why). From a quarter, not from nothing: from nothing the card stood empty for a
-   frame. */
 .yl-slash__words {
   animation: yl-slash-words 160ms ease-out backwards;
 }
@@ -4601,7 +4034,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* The white card, as the sheet's rests on its tray. */
 .yl-slash__about {
   box-sizing: border-box;
   padding: 11px 13px 12px;
@@ -4614,8 +4046,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   overflow: hidden;
 }
 
-/* A long name (a skill's) wraps where it can (after a hyphen), and anywhere if it must,
-   rather than being cut off at the card's edge; what it takes stays in one piece. */
 .yl-slash__about-name {
   margin: 0;
   font: 500 14px / 18px var(--font-ui);
@@ -4644,7 +4074,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   -webkit-line-clamp: 6;
 }
 
-/* The tray: what Enter does with this one on a white keycap, and whose it is at the end. */
 .yl-slash__about-foot {
   display: flex;
   align-items: center;
@@ -4693,9 +4122,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   box-shadow: 0 0.5px 1px rgb(0 0 0 / 8%);
 }
 
-/* ---------- Search (Palette.tsx) ---------- */
-
-/* The window behind dims (the user's ask) as the sheet comes in, and clears as it goes. */
 .yl-pal__scrim {
   position: fixed;
   inset: 0;
@@ -4722,8 +4148,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* The menus' sheet hung at the top of the window, centred, dropping in a little as it
-   grows to its size. */
 .yl-dd.yl-pal {
   z-index: 70;
   top: 64px;
@@ -4766,9 +4190,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-overflow: ellipsis;
 }
 
-/* A message found: its words take the row, and the chat's name stands at the row's end, so
-   the names line up down the list (after words of every length they zigzagged: the user's
-   "the chat name is not aligned"). */
 .yl-pal__row[data-group='Messages'] .yl-pal__label {
   flex: 1 1 auto;
   max-width: none;
@@ -4789,10 +4210,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   font-size: 12px;
 }
 
-/* ---------- Card tabs: a new page or state ---------- */
-
-/* The tab's icon comes in fresh when its page or its chat's state changes (keyed by it), as
-   its name swaps in letter by letter (SwapText). */
 .yl-mtabs .yl-ptab__icon[data-fresh] {
   animation: yl-mtab-icon 320ms var(--nd-glide) backwards;
 }
@@ -4804,15 +4221,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* ---------- New project (NewProject.tsx) ----------
-   The menus' sheet, wider, hung at the top of the window over a dimmed one (as search is),
-   coming and going as every menu does. The card leads with the project: the icon it'll
-   wear on a grey tile (a button: the icons are a menu of their own), its name in a big
-   field, and where it goes under that, quieter. A clone's address is a field like the
-   model picker's search over it; an empty folder's git is a switch row under it. Rows that
-   come and go with the kind fold (.yl-acc), so the card's height glides. The tray: the
-   kind as the chat box's tray chip, then Cancel and the verb, which is white with quiet
-   words until it can go and then takes its ink, as the chat box's send does. */
 .yl-np__scrim {
   position: fixed;
   inset: 0;
@@ -4839,12 +4247,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
     0 24px 56px -20px rgb(0 0 0 / 20%);
 }
 
-/* Its own menus (the kind's, the icons') open over it. */
 .yl-np ~ .yl-dd {
   z-index: 82;
 }
 
-/* The project: its icon, then its name over where it goes. */
 .yl-np__id {
   display: flex;
   align-items: center;
@@ -4873,14 +4279,12 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   scale: 1;
 }
 
-/* In a colour: its tile a soft tint of it, the icon drawn in it. */
 .yl-np__glyph[data-color] {
   --yl-hover: color-mix(in srgb, var(--yl-pc) 20%, #fff);
   background: color-mix(in srgb, var(--yl-pc) 12%, #fff);
   color: var(--yl-pc);
 }
 
-/* A new icon comes in small and soft, as the chat box's chips' do. */
 .yl-np__glyph-in {
   display: grid;
 }
@@ -4895,8 +4299,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-  /* Turning to an existing folder (a button that picks it) or back to a name, it fades in
-     quickly, as the slash card's words do. */
   animation: yl-slash-words 160ms ease-out backwards;
 }
 
@@ -4921,7 +4323,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: var(--nd-text-3);
 }
 
-/* Where it goes: the path cut from its start when it's long, then Change. */
 .yl-np__where {
   display: flex;
   align-items: center;
@@ -4964,7 +4365,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: var(--nd-text);
 }
 
-/* An existing folder: its name and path are one button that picks it. */
 .yl-np__choose {
   --yl-hover-from: 0.97 0.9;
   margin: -4px -6px;
@@ -4974,8 +4374,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-align: left;
 }
 
-/* Set up git: a menu row with its switch, at the card's foot, so its lower corners run
-   parallel to the card's. */
 .yl-np__row {
   --yl-hover-from: 0.97 0.9;
   width: 100%;
@@ -4995,7 +4393,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-wrap: pretty;
 }
 
-/* The tray: the kind, then Cancel and the verb. */
 .yl-np__foot {
   display: flex;
   align-items: center;
@@ -5017,9 +4414,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   rotate: 180deg;
 }
 
-/* Quiet buttons on a tray are white. */
-/* White on the tray with no shadow under it, as the chat's quiet buttons are: a shadow is
-   drawn round under a squircle, and its corners showed past the button's. */
 .yl-np__cancel {
   background: #fff;
 }
@@ -5043,7 +4437,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   transition: color 180ms ease;
 }
 
-/* Its ink: a layer that fades and grows in from 60% once it can go. */
 .yl-np__go::before {
   content: '';
   position: absolute;
@@ -5086,12 +4479,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   outline-offset: -2px;
 }
 
-/* The icons and colours (IconMenu.tsx): the menus' sheet, the search, the colours as a row
-   of dots, the icons ten across in their themed rows, and the tray naming the one you're
-   on. Cells stand 2px apart, so a lit one never touches its neighbour. The icon in use
-   sits on a soft tint of the project's colour (grey for none), drawn in it: on a solid ink
-   tile, white, it was the loudest thing in the sheet (the user's "issues with color").
-   The one you're on is on the grey, placed at once. `--yl-pc` is the colour in use. */
 .yl-dd.yl-np__icons {
   width: 316px;
 }
@@ -5130,8 +4517,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   background: color-mix(in srgb, var(--yl-pc, var(--nd-text)) 18%, #fff);
 }
 
-/* A colour: a dot, ringed (a hair of white between) when it's the one in use. None is a
-   ring of the quiet grey with a stroke across. */
 .yl-np__swatch {
   aspect-ratio: auto;
   height: 26px;
@@ -5173,8 +4558,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
     0 0 0 3.5px var(--nd-text-2);
 }
 
-/* A project's icon in its colour (projectLook.ts' `colorClass`, on the icon itself, so it
-   wins over the colour of where it's drawn). */
 .yl-pc {
   color: var(--yl-pc);
 }
@@ -5247,9 +4630,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   box-shadow: 0 0.5px 1px rgb(0 0 0 / 8%);
 }
 
-/* ---------- Form parts (Settings' forms, Pull requests', GitHub's sign-in) ----------
-   Named for the first New project dialog, which they came from. A field: its label over
-   the input, on one soft grey card. A button: Cancel's quiet look, or ink (data-ink). */
 @keyframes yl-np-row {
   from {
     opacity: 0;
@@ -5272,11 +4652,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-np__field:focus-within {
   box-shadow: inset 0 0 0 1px var(--yl-chat-edge);
-}
-
-.yl-np__label {
-  color: var(--nd-text-3);
-  font: 500 11px / 14px var(--font-ui);
 }
 
 .yl-np__input {
@@ -5337,18 +4712,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   outline-offset: 1px;
 }
 
-/* ---------- Pull requests (PullRequests.tsx) ----------
-   The list first, a column down the middle of the dashboard card, organized as the chat
-   list is (a quiet heading that is its menu's button, groups that fold); picking a pull
-   request pushes its page in over the list, a reading column, and Back takes it away.
-   Nothing stands open beside the list (the user rejected a detail pane that was always
-   there, and tabs in a segmented well). Cards are the chat's: white, resting on the tray
-   grey, the chat box's edge round the whole. */
 .nd-body[data-page='pull-requests'] {
   container: prs / inline-size;
   display: block;
-  /* The card's body centres its pages' items (place-items), which in block layout now
-     shrinks a block to fit its content: this page fills the card. */
   place-items: normal;
   padding: 0;
   overflow: hidden;
@@ -5366,8 +4732,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   user-select: none;
 }
 
-/* The list's page: its head and search stay put, the rows scroll under them. It drifts
-   back and fades as a pull request's page comes in over it. */
 .yl-prs__side {
   display: flex;
   flex-direction: column;
@@ -5404,7 +4768,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   letter-spacing: -0.012em;
 }
 
-/* Who gh is signed in as: a quiet pill, level with the title; it opens Settings' GitHub. */
 .yl-prs__account {
   display: flex;
   align-items: center;
@@ -5471,67 +4834,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   outline-offset: -1px;
 }
 
-/* A segmented row: a grey well, the one picked on a white pill that glides there. */
-.yl-seg {
-  position: relative;
-  display: flex;
-  padding: 3px;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  background: var(--yl-menu-hover);
-}
-
-.yl-seg__pill {
-  position: absolute;
-  top: 3px;
-  bottom: 3px;
-  left: 0;
-  border-radius: calc(var(--yl-r-control) - 3px);
-  corner-shape: squircle;
-  background: #fff;
-  box-shadow:
-    0 0 0 0.5px rgb(0 0 0 / 8%),
-    0 1px 2px rgb(0 0 0 / 8%);
-  transition:
-    translate 360ms cubic-bezier(0.22, 1, 0.36, 1),
-    width 360ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.yl-seg__pill[data-instant] {
-  transition: none;
-}
-
-.yl-seg__tab {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 12px;
-  border-radius: calc(var(--yl-r-control) - 3px);
-  corner-shape: squircle;
-  color: var(--nd-text-2);
-  font: 500 13px / 16px var(--font-ui);
-  white-space: nowrap;
-  transition: color 180ms ease;
-}
-
-.yl-seg__tab:hover,
-.yl-seg__tab[aria-selected='true'] {
-  color: var(--nd-text);
-}
-
-.yl-seg__tab:focus-visible {
-  outline: 1.5px solid var(--nd-text);
-  outline-offset: -1px;
-}
-
-.yl-seg__count {
-  color: var(--nd-text-3);
-  font: 500 12px / 16px var(--font-ui);
-  font-variant-numeric: tabular-nums;
-}
-
 /* The search: the model picker's soft field. */
 .yl-prs__search {
   display: flex;
@@ -5539,17 +4841,17 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   align-items: center;
   gap: 9px;
   height: 34px;
-  padding: 0 10px;
+  padding: 0 9px;
+  border: 1px solid transparent;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
   background: var(--yl-menu-hover);
   color: var(--nd-text-3);
-  box-shadow: inset 0 0 0 1px transparent;
-  transition: box-shadow 160ms ease;
+  transition: border-color 160ms ease;
 }
 
 .yl-prs__search:focus-within {
-  box-shadow: inset 0 0 0 1px var(--yl-pr-edge);
+  border-color: var(--yl-pr-edge);
 }
 
 .yl-prs__search input {
@@ -5566,8 +4868,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: var(--nd-text-3);
 }
 
-/* The rows' scroller is as wide as the card, so its bar is at the card's edge; the rows
-   keep to the column. */
 .yl-prs__list {
   flex: 1;
   min-height: 0;
@@ -5587,7 +4887,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* How it's organized: the chat list's heading and menu button, a touch lower here. */
 .yl-prs__organize {
   margin-top: 4px;
 }
@@ -5601,8 +4900,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   margin-top: 10px;
 }
 
-/* The groups are the chat list's (.yl-cgroup); while a search has every one open they
-   can't be folded. */
 .yl-prs .yl-cgroup:disabled {
   cursor: default;
 }
@@ -5611,9 +4908,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   opacity: 0;
 }
 
-/* A row: one line, built as the sidebar's rows are (the mark in the icon column, the
-   title in ink), then quiet columns that line up down the list: where it stands, the
-   repository and number, who opened it, the checks, when it last moved. */
 .yl-pr {
   display: flex;
   flex: none;
@@ -5630,7 +4924,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   --yl-hover-from: 0.985 0.9;
 }
 
-/* Under the keys: it rests on the grey. */
 .nd .yl-pr[data-on]::before {
   opacity: 1;
   scale: 1;
@@ -5666,9 +4959,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: var(--nd-text-2);
 }
 
-/* Where it stands, the first of the columns: a quiet word, amber when it asks something
-   of you. (The title takes all the room before it, so its fade only shows on one that's
-   really cut.) */
 .yl-pr__word {
   flex: none;
   color: var(--nd-text-3);
@@ -5729,14 +5019,12 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-align: right;
 }
 
-/* A narrow card: the repository gives its room to the title. */
 @container prs (width < 560px) {
   .yl-pr__repo {
     display: none;
   }
 }
 
-/* While it reads the first time: ghost rows with a sheen passing over them. */
 .yl-pr__ghost {
   position: relative;
   display: flex;
@@ -5809,8 +5097,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   margin: 0;
 }
 
-/* A pull request's page: over the list, its own scroll, a reading column. It comes in
-   from the right as the list drifts back, and goes the same way. */
 .yl-prs__pane {
   position: absolute;
   inset: 0;
@@ -5841,7 +5127,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   padding: 20px 0 96px;
 }
 
-/* No gh, signed out, or GitHub didn't answer: a sheet in the middle of the card. */
 .yl-prs__ask {
   display: grid;
   height: 100%;
@@ -5911,7 +5196,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   padding: 10px;
 }
 
-/* What happened: a small ink notice at the card's foot, rising in and going. */
 .yl-prs__notice {
   position: absolute;
   right: 0;
@@ -5928,7 +5212,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: #fff;
   font: 500 12.5px / 16px var(--font-ui);
   animation:
-    yl-prs-note-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both,
+    yl-prs-note-in 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards,
     yl-prs-note-out 200ms ease-in 3400ms forwards;
 }
 
@@ -5947,10 +5231,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* ----- A pull request's page ----- */
-
-/* Over its sheet: Back to the list, then where it is in the list with previous and next,
-   and Open on GitHub. */
 .yl-prd__nav {
   display: flex;
   align-items: center;
@@ -5997,8 +5277,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   rotate: 180deg;
 }
 
-/* Its sheet: the card (state, title, who wants what merged where, its size) on the tray
-   (what to do, and where a chat about it would work). */
 .yl-prd__sheet {
   border: 1px solid var(--yl-pr-edge);
   border-radius: var(--yl-r-panel);
@@ -6142,8 +5420,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   font: 500 11px / 18px var(--font-ui);
 }
 
-/* The tray: what to do (ink first, white after, as the chat's cards), and at its end
-   where a chat about it would work. */
 .yl-prd__tray {
   display: flex;
   flex-wrap: wrap;
@@ -6158,7 +5434,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-prd__tray .yl-prd__btn {
   background: #fff;
-  box-shadow: var(--yl-card-edge);
+  background-clip: padding-box;
+  border: 0.5px solid var(--yl-card-line);
+  box-shadow: var(--yl-card-float);
   --yl-hover: rgb(0 0 0 / 4%);
 }
 
@@ -6186,7 +5464,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   white-space: nowrap;
 }
 
-/* Sections under the sheet: a quiet heading, then a card or the description. */
 .yl-prd__section {
   margin-top: 26px;
 }
@@ -6217,7 +5494,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   background: #fff;
 }
 
-/* The merge box's lines: a mark, what it says over a quieter line, a chevron if it opens. */
 .yl-prd__statusrow {
   display: flex;
   align-items: center;
@@ -6298,7 +5574,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   padding: 2px 0 6px 39px;
 }
 
-/* A line inside: a check, a reviewer, a file. */
 .yl-prd__item {
   display: flex;
   align-items: center;
@@ -6402,8 +5677,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: var(--nd-text);
 }
 
-/* Files: the name in ink, its folder quieter, then its size and five blocks as the panel's
-   Changes draws them. */
 .yl-prd__file {
   height: 32px;
 }
@@ -6456,7 +5729,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   background: rgb(0 0 0 / 32%);
 }
 
-/* The description: the chat's Markdown, in a reading measure. */
 .yl-prd__body {
   padding: 0 14px;
   user-select: text;
@@ -6511,7 +5783,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   animation: yl-prs-rows 220ms ease-out backwards;
 }
 
-/* Someone's picture: round, their first letter on grey under it. */
 .yl-av {
   position: relative;
   display: inline-grid;
@@ -6540,8 +5811,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 10%);
 }
 
-/* Narrow: the list takes the card; a pull request pushes in over it (as Files' viewer),
-   the list drifting back under it. */
 @media (prefers-reduced-motion: reduce) {
   .yl-prs__rows,
   .yl-prs__paper,
@@ -6550,9 +5819,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* ---------- Settings' sections ----------
-   The sections down the left (rows like the sidebar's modules, the one you're on on the
-   module card's grey, placed at once), what's in the section on the right. */
 .yl-set {
   width: min(100% - 64px, 820px);
 }
@@ -6619,7 +5885,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   margin-top: 10px;
 }
 
-/* A radio's mark: a ring, filled with an ink dot when on. */
 .yl-radio {
   position: relative;
   flex: none;
@@ -6659,7 +5924,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   animation: yl-np-row 280ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
-/* A two-line row: its name, and what it does under it. */
 .yl-set__row--two {
   height: auto;
   min-height: 44px;
@@ -6673,7 +5937,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   white-space: nowrap;
 }
 
-/* An MCP server's state: a dot (ink when connected, a ring otherwise). */
 .yl-set__dot {
   width: 7px;
   height: 7px;
@@ -6735,7 +5998,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   animation: yl-prs-spin 800ms linear infinite;
 }
 
-/* The tray's + turns into a cross while its form is open. */
 .yl-set__plus svg {
   transition: rotate 260ms var(--nd-glide);
 }
@@ -6749,69 +6011,83 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-bottom-left-radius: var(--yl-r-control);
 }
 
-/* A form in the tray: white fields on the grey, in rows, its button at the end. */
-.yl-set__form {
+.yl-set__new-form {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 2px 8px 10px;
+  padding: 0 4px 4px;
 }
 
-.yl-set__form .yl-np__field {
+.yl-set__new {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px 8px 8px;
+  border-radius: calc(var(--yl-r-panel) - 4px);
+  corner-shape: squircle;
   background: #fff;
-  box-shadow:
-    inset 0 0 0 1px transparent,
-    0 0 0 0.5px rgb(0 0 0 / 6%);
+  border-bottom: 0.5px solid rgb(0 0 0 / 6%);
+  background-clip: padding-box;
+  box-shadow: 0 2px 4px -2px rgb(0 0 0 / 5%);
 }
 
-.yl-set__form .yl-np__field:focus-within {
-  box-shadow:
-    inset 0 0 0 1px var(--yl-chat-edge),
-    0 0 0 0.5px rgb(0 0 0 / 6%);
+.yl-set__glyph {
+  width: 40px;
+  height: 40px;
+  color: var(--nd-text-2);
 }
 
-.yl-np__input[data-mono] {
-  font: 400 12.5px / 18px var(--font-mono, ui-monospace, monospace);
-}
-
-.yl-set__form-row {
+.yl-set__new-words {
   display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.yl-set__form-row > .yl-np__field {
   flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
 }
 
-.yl-set__form-row--foot {
-  justify-content: space-between;
-  margin-top: 2px;
+.yl-set__new-name {
+  font-size: 15px;
+  line-height: 20px;
 }
 
-.yl-set__form .yl-seg {
-  background: rgb(0 0 0 / 5%);
+.yl-set__new-detail {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--nd-text-2);
+  font: 400 13px / 17px var(--font-ui);
+  text-overflow: ellipsis;
+  user-select: text;
 }
 
-.yl-seg--small .yl-seg__tab {
-  height: 26px;
-  padding: 0 10px;
-  font-size: 12.5px;
+.yl-set__new-detail[data-mono] {
+  font: 400 12.5px / 17px var(--font-mono, ui-monospace, monospace);
 }
 
-.yl-set__submit {
+.yl-set__new-detail::placeholder {
+  color: var(--nd-text-3);
+}
+
+.yl-set__new-note {
+  margin: 8px 10px 0;
+}
+
+.yl-set__new-foot {
+  padding: 6px 0 0;
+}
+
+.yl-set__chips {
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 30px;
-  min-width: 72px;
-  justify-content: center;
-  padding: 0 14px;
-  font-size: 13px;
+  gap: 2px;
+  min-width: 0;
+  margin-right: auto;
 }
 
-.yl-set__submit:disabled {
-  opacity: 0.35;
+.yl-set__chip[aria-expanded='true'] .yl-np__kind-chevron {
+  rotate: 180deg;
 }
 
 .yl-set__btn .yl-run {
@@ -6833,7 +6109,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   flex: 1;
 }
 
-/* Shortcuts: a row each, its keys as keycaps at the end. */
 .yl-set__keys {
   padding: 6px 4px;
 }
@@ -6885,11 +6160,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* ---------- Scrollbars, everywhere ----------
-   Thinner than the system's (the user's ask): a 5px thumb in a 9px gutter, its round ends
-   clear of the edges, shown while the pointer is over what scrolls and darker under it.
-   The standard properties are put back to auto everywhere, since Chromium ignores these
-   styles wherever either is set. */
 * {
   scrollbar-width: auto !important;
   scrollbar-color: auto !important;
@@ -6921,21 +6191,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   background-color: rgb(0 0 0 / 30%);
 }
 
-/* Strips that scroll sideways with no bar: the tabs (the card's and the panel's) and the
-   terminal's sessions. `scrollbar-width: none` is put back to auto above, so they hide it
-   here. With a bar, closing the tab that was up while the white tab still reached past the
-   narrowing strip brought a 9px bar in under the tabs for a moment, and the tab left of it
-   and the card's corner hopped (the user's "the left one bugs out"). */
 .yl-ptabs__list::-webkit-scrollbar,
 .yl-terms::-webkit-scrollbar {
   display: none;
 }
 
-/* A bar takes room, so one that comes as what's in a scroller outgrows it pushed that
-   aside: a chat's column hopped half the bar's width to the left as it first outgrew the
-   card, and the sidebar's chats got narrower than the modules over them (the user: jumps
-   and shifts). So what's centred in its scroller keeps the bar's room on both sides from
-   the start, and a list keeps it on the bar's side. */
 .yl-thread__scroll,
 .nd-body[data-page='settings'],
 .yl-prs__list,
@@ -6948,8 +6208,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   scrollbar-gutter: stable;
 }
 
-/* The sidebar's chats: the bar stands in the rows' own right margin (8px, so it's a pixel
-   thinner here), and the rows stay as wide as the modules. */
 .yl-chats {
   scrollbar-gutter: stable;
 }
@@ -6962,7 +6220,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   padding-right: 0;
 }
 
-/* Their own side padding gives the bar's width back, so nothing is narrower than it was. */
 .yl-thread .yl-thread__scroll {
   padding-right: 23px;
   padding-left: 23px;
@@ -6976,9 +6233,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   padding-right: 3px;
 }
 
-/* ---------- GitHub (Settings' section, GitHubSignIn.tsx) ----------
-   An account's row that doesn't open (no card under the pointer); the sign-in's code, a
-   white cell a character on the tray, with what to do under it. */
 .nd .yl-set__row[data-still]::before {
   opacity: 0;
 }
@@ -7051,7 +6305,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-radius: 9px;
   corner-shape: squircle;
   background: #fff;
-  box-shadow: var(--yl-card-edge);
+  background-clip: padding-box;
+  border: 0.5px solid var(--yl-card-line);
+  box-shadow: var(--yl-card-float);
   color: var(--nd-text);
   font: 600 18px / 1 var(--font-mono, ui-monospace, monospace);
   user-select: text;
@@ -7094,7 +6350,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-ghsign__quiet {
   background: #fff;
-  box-shadow: var(--yl-card-edge);
+  background-clip: padding-box;
+  border: 0.5px solid var(--yl-card-line);
+  box-shadow: var(--yl-card-float);
   --yl-hover: rgb(0 0 0 / 4%);
 }
 
@@ -7120,14 +6378,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   padding: 8px 2px 0;
 }
 
-/* ---------- The top edge: a page's content fading away under its top ----------
-   The user's ask, from their own dashboard: the page's colour eased in from nothing to 78%.
-   Here at the top of what scrolls (the chat, the side chat, Settings, Pull requests), as the
-   first thing in the scroller, stuck to its top (`position: sticky`), taking no room (its
-   height is given back below it). It comes in over the first 40px of scrolling (a scroll
-   timeline on the scroller it's in), so at the top the first message isn't faded. It had a
-   progressive blur under the colour too (3px, then 12px), which the user then asked to
-   remove: don't bring it back. */
 .yl-edge {
   --yl-edge-h: 56px;
   position: sticky;
@@ -7170,19 +6420,14 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* Where each page's edge sits: over the whole width of what scrolls, past its padding. */
 .yl-thread__scroll > .yl-edge {
   margin-inline: -32px;
 }
 
 .yl-side__thread > .yl-edge {
-  /* The thread's gap after it is given back too. */
   margin: -6px -18px calc(-1 * var(--yl-edge-h) - 12px);
 }
 
-/* Settings scrolls the card's body; the edge rides at the top of its column, from the
-   column's very top (over its padding). Its sections down the left stay put (sticky), so
-   they stand over the edge, never blurred. */
 .yl-set__nav {
   z-index: 6;
 }
@@ -7193,15 +6438,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   margin-inline: -32px;
 }
 
-/* A tab held to drag (tabs.ts): nothing drags the window meanwhile, so the release comes
-   to the page wherever it's let go. */
 :root[data-tab-press] * {
   -webkit-app-region: no-drag !important;
 }
 
-/* ---------- Zoom (ZoomPill.tsx, zoom.ts) ----------
-   As the window zooms, the menus' sheet comes in centred under the top row: - the level +
-   and Reset on its white card, the level rolling the way it went. */
 .nd .yl-zoom {
   z-index: 70;
   top: calc(var(--nd-head-h) + 8px);
@@ -7261,4 +6501,362 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-zoom__reset:not(:disabled):hover {
   color: var(--nd-text);
+}
+.yl-cm__heading {
+  padding: 8px 10px 2px;
+}
+
+.yl-cm__num {
+  margin-left: auto;
+  min-width: 18px;
+  text-align: center;
+}
+
+.yl-cm__num + .yl-mp__check {
+  margin-left: 6px;
+}
+
+.yl-inline[data-peek],
+.yl-msg__chip[data-peek] {
+  cursor: zoom-in;
+}
+
+.yl-dd.yl-peek {
+  z-index: 70;
+  padding: 4px;
+  pointer-events: none;
+}
+
+.yl-peek img {
+  display: block;
+  max-width: 280px;
+  max-height: 220px;
+  min-width: 48px;
+  min-height: 48px;
+  object-fit: contain;
+  border-radius: calc(var(--yl-r-panel) - 4px);
+  corner-shape: squircle;
+  background: #fff;
+}
+
+.yl-view {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 48px;
+  background: rgb(18 18 22 / 56%);
+  cursor: zoom-out;
+  animation: yl-scrim-in 220ms var(--nd-glide);
+  -webkit-app-region: no-drag;
+}
+
+.yl-view img {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 16px;
+  corner-shape: squircle;
+  background: #fff;
+  box-shadow: 0 24px 64px -16px rgb(0 0 0 / 40%);
+  animation: yl-view-in 280ms var(--nd-glide);
+}
+
+.yl-view[data-closing] {
+  pointer-events: none;
+  animation: yl-scrim-out 160ms ease-out both;
+}
+
+.yl-view[data-closing] img {
+  animation: yl-view-out 160ms ease-out both;
+}
+
+@keyframes yl-view-in {
+  from {
+    opacity: 0;
+    scale: 0.96;
+  }
+}
+
+@keyframes yl-view-out {
+  to {
+    opacity: 0;
+    scale: 0.98;
+  }
+}
+
+.yl-chat__top {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% - var(--yl-r-panel));
+  left: 0;
+  z-index: -2;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: calc(36px + var(--yl-r-panel));
+  padding: 0 8px var(--yl-r-panel) 16px;
+  border-radius: var(--yl-r-panel) var(--yl-r-panel) 0 0;
+  corner-shape: squircle;
+  background: var(--yl-chat-tray-bg);
+  box-shadow: 0 0 0 var(--yl-chat-edge-w) var(--yl-chat-edge);
+  color: var(--nd-text-2);
+  font: 450 12.5px / 1 var(--font-ui);
+  white-space: nowrap;
+  animation: yl-top-in 280ms var(--nd-glide) backwards;
+}
+
+.yl-chat[data-status] {
+  margin-top: 36px;
+}
+
+.yl-chat {
+  transition: margin-top 280ms var(--nd-glide);
+}
+
+.yl-top__item {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.yl-top__who {
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 7px;
+  color: var(--nd-text);
+}
+
+.yl-top__who .yl-logo {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.yl-top__name {
+  min-width: 24px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.yl-top__plan {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: rgb(0 0 0 / 5%);
+  color: var(--nd-text-2);
+  font-size: 11.5px;
+  line-height: 18px;
+}
+
+.yl-top__quiet {
+  color: var(--nd-text-3);
+}
+
+.yl-top__value {
+  color: var(--nd-text-2);
+}
+
+.yl-top__ring {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  rotate: -90deg;
+}
+
+.yl-top__ring circle {
+  fill: none;
+  stroke-width: 2.25;
+}
+
+.yl-top__ring circle:first-child {
+  stroke: rgb(0 0 0 / 9%);
+}
+
+.yl-top__ring circle + circle {
+  stroke: var(--nd-text-2);
+  stroke-linecap: round;
+}
+
+.yl-top__item[data-high] .yl-top__ring circle + circle {
+  stroke: #b7791f;
+}
+
+.yl-top__item[data-high] .yl-top__value {
+  color: #9a6518;
+}
+
+.yl-top__gap {
+  flex: 1;
+}
+
+.yl-chat__top .yl-over__close {
+  margin-left: 0;
+}
+
+@keyframes yl-top-in {
+  from {
+    translate: 0 28px;
+  }
+}
+
+.yl-usage__use {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 10px;
+  color: var(--nd-text-3);
+  font: 500 12px / 16px var(--font-ui);
+}
+
+button.yl-usage__use {
+  justify-content: center;
+  width: 100%;
+  height: 28px;
+  border: 0;
+  background: #f3f4f6;
+  color: var(--nd-text);
+  cursor: pointer;
+}
+
+.yl-dd__inuse {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--nd-text);
+  vertical-align: middle;
+}
+
+/* TasteCode's: dev's own Settings modules (settings/McpServers.tsx, SkillList.tsx, ApiConnection.tsx, pr/Review.tsx, features/git) still use these rules of his earlier forms (Segments, Field). */
+.yl-np__label {
+  color: var(--nd-text-3);
+  font: 500 11px / 14px var(--font-ui);
+}
+
+.yl-seg {
+  position: relative;
+  display: flex;
+  padding: 3px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: var(--yl-menu-hover);
+}
+
+.yl-seg__pill {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  border-radius: calc(var(--yl-r-control) - 3px);
+  corner-shape: squircle;
+  background: #fff;
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 8%),
+    0 1px 2px rgb(0 0 0 / 8%);
+  transition:
+    translate 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.yl-seg__pill[data-instant] {
+  transition: none;
+}
+
+.yl-seg__tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: calc(var(--yl-r-control) - 3px);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  font: 500 13px / 16px var(--font-ui);
+  white-space: nowrap;
+  transition: color 180ms ease;
+}
+
+.yl-seg__tab:hover,
+.yl-seg__tab[aria-selected='true'] {
+  color: var(--nd-text);
+}
+
+.yl-seg__tab:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: -1px;
+}
+
+.yl-seg__count {
+  color: var(--nd-text-3);
+  font: 500 12px / 16px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.yl-set__form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 8px 10px;
+}
+
+.yl-set__form .yl-np__field {
+  background: #fff;
+  box-shadow:
+    inset 0 0 0 1px transparent,
+    0 0 0 0.5px rgb(0 0 0 / 6%);
+}
+
+.yl-set__form .yl-np__field:focus-within {
+  box-shadow:
+    inset 0 0 0 1px var(--yl-chat-edge),
+    0 0 0 0.5px rgb(0 0 0 / 6%);
+}
+
+.yl-np__input[data-mono] {
+  font: 400 12.5px / 18px var(--font-mono, ui-monospace, monospace);
+}
+
+.yl-set__form-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.yl-set__form-row > .yl-np__field {
+  flex: 1;
+}
+
+.yl-set__form-row--foot {
+  justify-content: space-between;
+  margin-top: 2px;
+}
+
+.yl-set__form .yl-seg {
+  background: rgb(0 0 0 / 5%);
+}
+
+.yl-seg--small .yl-seg__tab {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
+.yl-set__submit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  min-width: 72px;
+  justify-content: center;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+.yl-set__submit:disabled {
+  opacity: 0.35;
 }

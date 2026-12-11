@@ -77,6 +77,25 @@ describe('ReplyPictures', () => {
     expect(document.querySelector('[role="dialog"]')!.getAttribute('aria-label')).toBe('The header')
   })
 
+  it('draws a picture it read before at once when drawn again', async () => {
+    const draw = () =>
+      root.render(
+        <PictureChat value="chat-4">
+          <ReplyPictures text="![Again](C:\shots\again.png)">
+            <p>words</p>
+          </ReplyPictures>
+        </PictureChat>,
+      )
+    await act(async () => draw())
+    expect(page.querySelector('img')!.getAttribute('src')).toBe('data:image/png;base64,SHOT')
+    act(() => root.unmount())
+    root = createRoot(page)
+    server.asked = []
+    // The first frame already has the picture, not its name.
+    act(() => draw())
+    expect(page.querySelector('img')!.getAttribute('src')).toBe('data:image/png;base64,SHOT')
+  })
+
   it('stays words outside a chat, or with no server', async () => {
     await act(async () =>
       root.render(

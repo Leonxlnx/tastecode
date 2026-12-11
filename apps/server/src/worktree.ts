@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { takeSnapshot } from './checkpoint.js'
 import { ownershipRefusal } from './git-ownership.js'
 import { listWorkspaceBranches } from './workspace.js'
+import { gitEnvironment } from './git-environment.js'
 
 const run = promisify(execFile)
 
@@ -148,6 +149,7 @@ export async function carryUncommittedChanges(
       // Bytes, not text: a file in another encoding must arrive unchanged.
       {
         cwd: from,
+        env: gitEnvironment(),
         windowsHide: true,
         timeout: 60_000,
         maxBuffer: maxPatchBytes,
@@ -160,7 +162,7 @@ export async function carryUncommittedChanges(
       const child = execFile(
         'git',
         ['apply', '--binary', '--whitespace=nowarn', '-'],
-        { cwd: to.path, windowsHide: true, timeout: 60_000 },
+        { cwd: to.path, env: gitEnvironment(), windowsHide: true, timeout: 60_000 },
         (error) => (error ? reject(error) : resolve()),
       )
       child.stdin?.on('error', reject)
@@ -239,7 +241,12 @@ function short(threadId: string): string {
 
 async function git(cwd: string, args: string[]): Promise<string | undefined> {
   try {
-    const { stdout } = await run('git', args, { cwd, windowsHide: true, timeout: 15000 })
+    const { stdout } = await run('git', args, {
+      cwd,
+      env: gitEnvironment(),
+      windowsHide: true,
+      timeout: 15000,
+    })
     return stdout.trim()
   } catch {
     return undefined
@@ -249,7 +256,12 @@ async function git(cwd: string, args: string[]): Promise<string | undefined> {
 /** Like `git`, but returns the failure so a caller can report what went wrong. */
 async function gitOrThrow(cwd: string, args: string[]): Promise<string | Error> {
   try {
-    const { stdout } = await run('git', args, { cwd, windowsHide: true, timeout: 30000 })
+    const { stdout } = await run('git', args, {
+      cwd,
+      env: gitEnvironment(),
+      windowsHide: true,
+      timeout: 30000,
+    })
     return stdout.trim()
   } catch (error) {
     const parsed = z.object({ stderr: z.string().optional() }).safeParse(error)

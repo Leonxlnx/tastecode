@@ -1,8 +1,3 @@
-/**
- * What the right panel's tools share: the header (its detail on the left, tools on the
- * right; no title, since the tab names the tool), a tool button with its hint, a calm empty state, and the line "open a folder"
- * for tools that need a real one. Styles: panel.css.
- */
 import type { MouseEvent, ReactNode } from 'react'
 import { FolderOpenIcon } from '../pages/NavIcons'
 import { Tip } from '../Tip'
@@ -16,7 +11,6 @@ export function PaneHead({
   detail,
   children,
 }: {
-  /** What the tool is, for screen readers (its tab shows it). */
   title: string
   detail?: ReactNode
   children?: ReactNode
@@ -30,8 +24,6 @@ export function PaneHead({
   )
 }
 
-/** Header tools that come and go with what's on view: their room opens and the icons pop
-    in one after another, or they shrink away and the room closes (panel.css: .yl-tfold). */
 export function ToolFold({ shown, children }: { shown: boolean; children: ReactNode }) {
   return (
     <span className="yl-tfold" data-shown={shown || undefined} inert={!shown}>
@@ -40,14 +32,13 @@ export function ToolFold({ shown, children }: { shown: boolean; children: ReactN
   )
 }
 
-/** A tool in a header: an icon button with a hint under it. */
 export function Tool({
   label,
   keys,
   onClick,
   disabled,
   pressed,
-  className = '',
+  className: classNameIn,
   children,
 }: {
   label: string
@@ -58,6 +49,7 @@ export function Tool({
   className?: string
   children: ReactNode
 }) {
+  const className = classNameIn ?? ''
   return (
     <button
       className={`nd-top__icon yl-tool ${className}`}
@@ -72,7 +64,6 @@ export function Tool({
   )
 }
 
-/** Nothing to show: a line, a quieter line, and maybe a button. */
 export function Empty({
   title,
   detail,
@@ -96,17 +87,11 @@ export function Empty({
   )
 }
 
-/**
- * The folder the panel's Changes, Files and Terminal show: the chat's on the card when a
- * chat is up (its own folder, or for a chat with no folder the one Yolren keeps for it),
- * else the chat box's project on New chat.
- */
 export function useFolder(): {
   path: string | null
   name: string
   display: string
   none: boolean
-  /** The folder is a chat's, not the chat box's project. */
   chat: boolean
 } {
   const workspace = useWorkspace()
@@ -117,8 +102,6 @@ export function useFolder(): {
     return {
       path,
       name: summary.cwd ? folderName(summary.cwd) : 'No folder',
-      // A folderless chat's own folder is named for what it is, not by its long path
-      // (~/.yolren/work/<the chat's id>).
       display: summary.cwd ? shortPath(summary.cwd) : path ? "This chat's own folder" : '',
       none: !path,
       chat: true,
@@ -134,7 +117,6 @@ export function useFolder(): {
   }
 }
 
-/** For an example project, or No folder: there's no folder to read, so open one. */
 export function NoFolder({ what }: { what: string }) {
   const { name, none, chat } = useFolder()
   if (chat)
@@ -157,7 +139,6 @@ export function NoFolder({ what }: { what: string }) {
   )
 }
 
-/** Bytes for people: 912 B, 14 KB, 2.4 MB. */
 export function bytes(size: number) {
   if (size < 1000) return `${size} B`
   if (size < 1_000_000) return `${Math.round(size / 1000)} KB`

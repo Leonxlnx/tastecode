@@ -46,6 +46,7 @@ import { createQueue } from './queue'
 import type { PlacesService } from './places'
 import { atRest, summaryOf, track, type Live } from './summary'
 import {
+  ACCOUNT_LATER,
   FILE_NOT_ATTACHED,
   IMAGE_NOT_ATTACHED,
   MAYBE_NOT_SENT,
@@ -126,6 +127,8 @@ type Open = {
   cwd: string
   /** Its log is being read: live events wait in `buffer`. */
   loading: boolean
+  /** That read, while it's under way: a read that has to come after it waits for it. */
+  reading?: Promise<void>
   buffer: Entry[]
   /** The window has it (`chat.history` went out): events may follow. */
   sent: boolean
@@ -142,6 +145,8 @@ type Open = {
   settings: ThreadSettings
   /** Another source picked for it: it moves there with the next message. */
   move: SourceId | undefined
+  /** Another account of its agent picked for it: it moves there next. */
+  account: string | undefined
   /** What it's sent goes in order, one at a time. */
   chain: Promise<void>
   /** Stop was pressed before the server had the chat. */
@@ -276,6 +281,8 @@ export function createChatService(deps: {
       model: chat.settings.model ?? entry?.session.model ?? before.model ?? '',
       effort: chat.settings.effort ?? before.effort ?? '',
       mode: chat.settings.approval ? modeOf(chat.settings.approval) : before.mode,
+      // Plan mode is the window's and the chat's turns' (ChatMirror), not a server setting.
+      ...(before.plan ? { plan: true } : {}),
     }
   }
 
@@ -305,6 +312,7 @@ export function createChatService(deps: {
       source: setup.agent,
       settings: {},
       move: undefined,
+      account: undefined,
       chain: Promise.resolve(),
       stop: false,
       later: undefined,
@@ -363,7 +371,7 @@ export function createChatService(deps: {
     on: connection.on,
     chatOf,
     byThread: (thread) => threads.get(thread),
-    reload: load,
+    reload: reread,
     why,
   })
 
@@ -497,8 +505,39 @@ export function createChatService(deps: {
     chat.mirror.patchInfo(info)
   }
 
+  /**
+   * Runs a read of a chat's log (`load`, `recover`) and, when it starts one, keeps it as the
+   * read under way, so a read that has to come after it can wait for it (`reread`).
+   */
+  function tracked(chat: Open, read: (chat: Open) => Promise<void>): Promise<void> {
+    const idle = !chat.loading
+    const done = read(chat)
+    if (idle && chat.loading) chat.reading = done
+    return done
+  }
+
+  /**
+   * Reads a chat again after something changed it on the server (a restore and its undo).
+   * A read already under way may have asked before the change, and `load` does nothing while
+   * one is: this one waits for it to end and then reads, so what the window has afterwards is
+   * the chat as it now stands. (The server tells every window to read the chat again before it
+   * answers a restore, so that read is usually under way here.)
+   */
+  async function reread(chat: Open): Promise<void> {
+    while (chat.loading && chat.reading) {
+      const reading = chat.reading
+      await reading.catch(() => undefined)
+      if (chat.reading === reading) break
+    }
+    await load(chat)
+  }
+
   /** Reads a chat's newest turns and what waits in it, then shows it. */
-  async function load(chat: Open): Promise<void> {
+  function load(chat: Open): Promise<void> {
+    return tracked(chat, loadNow)
+  }
+
+  async function loadNow(chat: Open): Promise<void> {
     const threadId = chat.thread
     if (!threadId || chat.loading) return
     chat.loading = true
@@ -555,7 +594,11 @@ export function createChatService(deps: {
   }
 
   /** After a reconnect: what the chat missed, or the chat read again. */
-  async function recover(chat: Open): Promise<void> {
+  function recover(chat: Open): Promise<void> {
+    return tracked(chat, recoverNow)
+  }
+
+  async function recoverNow(chat: Open): Promise<void> {
     const threadId = chat.thread
     if (!threadId || chat.loading) return
     const { cursor, lost } = chat.mirror
@@ -628,6 +671,10 @@ export function createChatService(deps: {
 
   /* ---------- Sending ---------- */
 
+  /** The longest picture of a message of yours kept to show it (a 560px thumbnail, which
+      opens bigger on hover and full size on a click), as the designer's host keeps it. */
+  const THUMB_MAX = 400_000
+
   const shownParts = (parts: ChatPart[]): ShownPart[] =>
     // Creatify's marker is no file: the message doesn't show it (nor does its history).
     parts
@@ -638,7 +685,8 @@ export function createChatService(deps: {
           : 'image' in part
             ? {
                 image: part.image.name,
-                ...(part.image.thumb?.startsWith('data:image/') && part.image.thumb.length < 60_000
+                ...(part.image.thumb?.startsWith('data:image/') &&
+                part.image.thumb.length < THUMB_MAX
                   ? { thumb: part.image.thumb }
                   : {}),
               }
@@ -723,7 +771,8 @@ export function createChatService(deps: {
     // Carrying on an earlier chat: the server gives the new one its conversation.
     const earlier = continuing.has(chat.ui) ? threadOf(continuing.get(chat.ui)!) : undefined
     continuing.delete(chat.ui)
-    const account = asAccount.get(chat.ui)
+    // The account named on chat.send (ChatSendExtras) or picked on the chat box (ChatSetup).
+    const account = asAccount.get(chat.ui) || merged.account
     asAccount.delete(chat.ui)
     const { threadId } = await request('thread.start', {
       provider: ref.provider,
@@ -786,19 +835,24 @@ export function createChatService(deps: {
     return threadId
   }
 
-  /** Moves a chat to the source picked for it, before its next message goes. */
+  /** Moves a chat to the source picked for it, or to another account of its agent, before
+      its next message goes. A move to another source starts on that source's own account. */
   async function moveIfAsked(chat: Open, threadId: string, setup: ChatSetup) {
-    const to = chat.move
-    if (!to || to === chat.source) return
+    const moving = chat.move && chat.move !== chat.source ? chat.move : undefined
+    const account = moving ? undefined : chat.account
+    chat.account = undefined
+    if (!moving && !account) return
     chat.move = undefined
+    const to = moving ?? chat.source
     const ref = parseSourceId(to)
     // The server has no way to move a chat to an API connection.
     if (!ref || ref.connectionId) return
-    if (chat.mirror.running) return note(chat, MOVE_LATER)
+    if (chat.mirror.running) return note(chat, moving ? MOVE_LATER : ACCOUNT_LATER)
     await request('thread.changeProvider', {
       threadId,
       provider: ref.provider,
       ...(ref.agent ? { agent: ref.agent } : {}),
+      ...(account ? { accountId: account } : {}),
       approval: MODES[setup.mode] ?? 'ask',
       ...choice(setup, to),
     })
@@ -806,6 +860,7 @@ export function createChatService(deps: {
     chat.mirror.patchInfo({
       setup: { ...chat.mirror.info.setup, agent: to },
       can: canOf(sourceOf(to), chat.elsewhere),
+      ...(account ? { account } : {}),
     })
     void projects.refresh()
   }
@@ -831,6 +886,9 @@ export function createChatService(deps: {
         clientSubmissionId: id,
         ...(attachments.length > 0 ? { attachments } : {}),
         ...(says ? choice(setup, chat.source) : {}),
+        // Plan mode goes as asked: the server refuses it for a source that can't plan, rather
+        // than the message running as one that may change files.
+        ...(setup.plan ? { plan: true } : {}),
       })
       chat.mirror.setQueued(id, result.queued)
       // Sent to steer: it waits only until the agent is handed it (where it can be; else it
@@ -963,6 +1021,27 @@ export function createChatService(deps: {
     })
   }
 
+  /**
+   * A waiting message goes now: the turn under way stops, and this one goes first. A Stop
+   * holds the server's queue, and a held message picked by its id is sent as a turn of its
+   * own (`thread.steerQueuedTurn`), before the rest. After the message's own delivery, so the
+   * server knows it by then.
+   */
+  function sendNow(ui: string, item: string) {
+    const chat = chats.get(ui)
+    if (!chat) return
+    chat.chain = chat.chain.then(async () => {
+      const threadId = chat.thread
+      if (!threadId || !chat.mirror.userRow(item)?.queued) return
+      try {
+        if (chat.mirror.running) await request('thread.interrupt', { threadId })
+        await request('thread.steerQueuedTurn', { threadId, queuedTurnId: item })
+      } catch (error) {
+        note(chat, notSent(why(error)))
+      }
+    })
+  }
+
   function answer(message: Extract<ChatClientMessage, { type: 'chat.answer' }>) {
     const chat = chats.get(message.chat)
     const threadId = chat?.thread
@@ -1037,6 +1116,15 @@ export function createChatService(deps: {
     const back = (error: unknown) => {
       chat.mirror.patchInfo({ setup: before })
       note(chat, notChanged(why(error)))
+    }
+    // Another account of its agent: the chat moves there now. The server refuses while a
+    // turn runs or messages wait.
+    if (change.account && change.account !== chat.mirror.info.account && !chat.move) {
+      if (chat.mirror.running) note(chat, ACCOUNT_LATER)
+      else {
+        chat.account = change.account
+        chat.chain = chat.chain.then(() => moveIfAsked(chat, threadId, next).catch(back))
+      }
     }
     // The permissions change at once, in the middle of a turn too.
     if (change.mode && change.mode !== before.mode && MODES[change.mode])
@@ -1267,6 +1355,8 @@ export function createChatService(deps: {
         })
       case 'chat.stop':
         return stop(message.chat)
+      case 'chat.queued':
+        return sendNow(message.chat, String(message.item))
       case 'chat.answer':
         return answer(message)
       case 'chat.setup':

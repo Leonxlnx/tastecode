@@ -1,27 +1,17 @@
-/**
- * Changes: what's changed in the project since its last commit, staged or not, read by the
- * host (git.status). A row per file: its name, its folder quieter, lines added and removed
- * and a small bar of the two; press it and its diff opens under it (the accordion's glide),
- * read when first opened. Read again while it's up (every few seconds, and when the window
- * comes back to the front); rows that come, go or move glide (flip.ts).
- */
 import type { Change } from '@yolren/contracts'
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { play, snapshot, type Snapshot } from '../flip'
 import { readChanges, readPatch, type Changes } from '../host'
 import { CollapseIcon, RefreshIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
+import { ReviewBar, useLineComments } from '../features/review/Review'
 import { CommitBox } from './Commit'
 import { Empty, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './parts'
 
-/** How often the changes are read again while they're up. */
 const POLL_MS = 4000
-/** The accordion's fold (desktop.css: .yl-acc), and a frame to spare. */
 const FOLD_MS = 240
-/** Rows drawn before "Show N more". */
 const FIRST_ROWS = 400
-/** Diff lines drawn before "Show all". */
 const FIRST_LINES = 1200
 
 const LETTER: Record<Change['status'], string> = {
@@ -40,13 +30,11 @@ const WORD: Record<Change['status'], string> = {
   untracked: 'New, untracked',
 }
 
-/** Splits a path into its folder and name. */
 function split(path: string) {
   const at = path.lastIndexOf('/')
   return { dir: at < 0 ? '' : path.slice(0, at), name: path.slice(at + 1) }
 }
 
-/** A change's place in the patch cache: a new count means a new diff. */
 const keyOf = (change: Change) =>
   `${change.file}:${change.status}:${change.added}:${change.removed}`
 
@@ -58,13 +46,11 @@ export function ChangesPane({ active }: PaneProps) {
   const [openFiles, setOpenFiles] = useState<string[]>([])
   const [patches, setPatches] = useState<Record<string, Patch>>({})
   const [more, setMore] = useState(false)
-  // Refresh pressed: how many times (the icon turns once each, and it reads at once).
   const [spins, setSpins] = useState(0)
   const list = useRef<HTMLDivElement>(null)
   const flipFrom = useRef<Snapshot | null>(null)
   const last = useRef('')
 
-  // Another project: start over.
   useEffect(() => {
     setData(null)
     setOpenFiles([])
@@ -72,8 +58,6 @@ export function ChangesPane({ active }: PaneProps) {
     last.current = ''
   }, [folder.path])
 
-  // While it's up: now, every few seconds, and when the window comes back. Only a
-  // different answer redraws (and glides).
   useEffect(() => {
     const path = folder.path
     if (!active || !path) return
@@ -101,7 +85,6 @@ export function ChangesPane({ active }: PaneProps) {
     flipFrom.current = null
   })
 
-  // Diffs for open files, read as they open (and again when their counts change).
   useEffect(() => {
     if (!data) return
     for (const change of data.files) {
@@ -181,6 +164,11 @@ export function ChangesPane({ active }: PaneProps) {
           </div>
         )}
       </div>
+      <ReviewBar
+        onShow={(shown) =>
+          setOpenFiles((all) => [...all, ...shown.filter((one) => !all.includes(one))])
+        }
+      />
       {folder.path && data?.repo && (
         <CommitBox
           key={folder.path}
@@ -194,7 +182,6 @@ export function ChangesPane({ active }: PaneProps) {
   )
 }
 
-/** Five blocks: the share of lines added, then removed, the rest quiet. */
 function Bar({ added, removed }: { added: number; removed: number }) {
   const total = added + removed
   const plus = total ? Math.round((added / total) * 5) : 0
@@ -220,7 +207,6 @@ function ChangeRow({
   onToggle: () => void
 }) {
   const { dir, name } = split(change.file)
-  // The diff stays drawn while it folds away, so the fold has something to close over.
   const [drawn, setDrawn] = useState(open)
   if (open && !drawn) setDrawn(true)
   useEffect(() => {
@@ -259,7 +245,7 @@ function ChangeRow({
         </span>
       </button>
       <div className="yl-acc" data-open={open || undefined}>
-        <div className="yl-acc__inner">{drawn && <Diff patch={patch} />}</div>
+        <div className="yl-acc__inner">{drawn && <Diff file={change.file} patch={patch} />}</div>
       </div>
     </div>
   )
@@ -267,7 +253,6 @@ function ChangeRow({
 
 type Line = { kind: 'hunk' | 'add' | 'del' | 'ctx' | 'note'; text: string; n?: number }
 
-/** A unified diff's lines, each with the line number it has in its file. */
 function parse(patch: string): Line[] {
   const lines: Line[] = []
   let old = 0
@@ -294,8 +279,9 @@ function parse(patch: string): Line[] {
   return lines
 }
 
-function Diff({ patch }: { patch: Patch | undefined }) {
+function Diff({ file, patch }: { file: string; patch: Patch | undefined }) {
   const [all, setAll] = useState(false)
+  const review = useLineComments(file)
   if (!patch || patch.patch === '') {
     return (
       <div className="yl-diff yl-diff--wait" aria-busy>
@@ -309,17 +295,22 @@ function Diff({ patch }: { patch: Patch | undefined }) {
     return <p className="yl-diff__quiet">A binary file: no lines to show.</p>
   const lines = parse(patch.patch)
   const shown = all ? lines : lines.slice(0, FIRST_LINES)
+  const marks = review?.marks(shown)
   return (
     <div className="yl-diff">
       {shown.map((line, i) => (
-        <div key={i} className="yl-diff__line" data-kind={line.kind}>
-          <span className="yl-diff__n">{line.n ?? ''}</span>
-          <span className="yl-diff__sign">
-            {line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ''}
-          </span>
-          <span className="yl-diff__text">{line.text || ' '}</span>
-        </div>
+        <Fragment key={i}>
+          <div className="yl-diff__line" data-kind={line.kind} data-picked={marks?.picked(i)}>
+            {marks?.number(line, i) ?? <span className="yl-diff__n">{line.n ?? ''}</span>}
+            <span className="yl-diff__sign">
+              {line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ''}
+            </span>
+            <span className="yl-diff__text">{line.text || ' '}</span>
+          </div>
+          {marks?.under(i)}
+        </Fragment>
       ))}
+      {marks?.rest}
       {!all && lines.length > FIRST_LINES && (
         <button className="yl-more" onClick={() => setAll(true)}>
           Show all {lines.length.toLocaleString()} lines
@@ -330,8 +321,8 @@ function Diff({ patch }: { patch: Patch | undefined }) {
   )
 }
 
-/** While the first read is on its way: rows of soft bars, shimmering. */
-export function Skeleton({ rows = 6 }: { rows?: number }) {
+export function Skeleton({ rows: rowsIn }: { rows?: number }) {
+  const rows = rowsIn ?? 6
   return (
     <div className="yl-skel" aria-busy aria-label="Loading">
       {Array.from({ length: rows }, (_, i) => (

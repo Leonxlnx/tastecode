@@ -179,6 +179,7 @@ export function agentsOf(input: AgentsInput): Agent[] {
         // No server switch turns an agent's questions away (spec G28).
         questions: false,
         stop: capabilities?.interrupt === true,
+        plan: capabilities?.plan !== undefined,
         ...(reportsLimits(input, detail, provider) ? {} : { limits: false }),
       },
       ...(setup && (setup.installCommand || setup.installUrl)

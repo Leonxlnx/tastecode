@@ -13,6 +13,7 @@ import { McpConfigStore } from './mcp-config.js'
 import { Orchestrator } from './orchestrator.js'
 import { Store } from './store.js'
 import { SUBAGENT_INSTRUCTIONS, withoutUnreadSubagentResults } from './subagent-broker.js'
+import { VISUAL_FORMAT_INSTRUCTIONS } from './visual-format.js'
 
 const CAPABILITIES: Capabilities = {
   steer: false,
@@ -240,6 +241,8 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     expect(child.workspacePath).toBe(workspace)
     expect(child.options).toMatchObject({ approval: 'full', model: 'gpt-5.5' })
     expect(child.options.instructions).toContain(SUBAGENT_INSTRUCTIONS)
+    // Its reply goes to the parent agent, not to the chat that draws visuals.
+    expect(child.options.instructions).not.toContain(VISUAL_FORMAT_INSTRUCTIONS)
     // One level deep: the child gets no agent tools of its own.
     expect(child.options.mcpServers?.some((entry) => entry.id === AGENT_TOOLS_SERVER_ID)).not.toBe(
       true,
@@ -308,6 +311,50 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     expect(h.orchestrator.subagents(parent.id)).toEqual([
       expect.objectContaining({ itemId: row.id, subagent: expect.objectContaining({ id: 'a1' }) }),
     ])
+  })
+
+  it("runs a child as one of a provider's agents, and one on the chat's own without a provider", async () => {
+    const h = harness()
+    // Lists that go through the fake runtime: a Codex list would start the real Codex CLI.
+    await h.orchestrator.listModels('acp', 'kimi')
+    await h.orchestrator.listModels('claude-code')
+    const parent = await h.orchestrator.startThread('claude-code', h.directory, {
+      approval: 'full',
+    })
+    const parentOptions = h.started[0]!.options
+    h.sessions[0]!.emit({
+      type: 'turn.started',
+      turn: { id: 'parent-turn', threadId: parent.id, status: 'running', createdAt: Date.now() },
+    })
+    const listed = (await callTool(parentOptions, 'list_agent_models', {})) as {
+      providers: Array<Record<string, unknown>>
+    }
+    expect(listed.providers).toContainEqual(
+      expect.objectContaining({ provider: 'acp', agent: 'kimi', name: 'Kimi CLI' }),
+    )
+    await expect(
+      callTool(parentOptions, 'start_agent', { provider: 'acp', agent: 'kimi', task: 'Review' }),
+    ).resolves.toEqual({ agent_id: 'a1', status: 'running', provider: 'acp', agent: 'kimi' })
+    await until(() => h.sessions[1]?.sent.length === 1)
+    expect(h.started[1]).toMatchObject({ provider: 'acp', options: { agent: 'kimi' } })
+    expect(h.store.thread('thread-2')).toMatchObject({
+      provider: 'acp',
+      agent: 'kimi',
+      ownerThreadId: parent.id,
+    })
+    expect(subagentRows(h.parentEvents, parent.id).at(-1)!.subagent).toMatchObject({
+      provider: 'acp',
+      agent: 'kimi',
+    })
+
+    await expect(callTool(parentOptions, 'start_agent', { task: 'Test' })).resolves.toEqual({
+      agent_id: 'a2',
+      status: 'running',
+      provider: 'claude-code',
+    })
+    await until(() => h.sessions[2]?.sent.length === 1)
+    expect(h.started[2]!.provider).toBe('claude-code')
+    expect(h.started[2]!.options.agent).toBeUndefined()
   })
 
   it('offers agent tools to every active provider and omits them for removed or ephemeral chats', async () => {

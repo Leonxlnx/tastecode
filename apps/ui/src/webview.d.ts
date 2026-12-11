@@ -1,7 +1,3 @@
-/**
- * Electron's <webview> (the right panel's browser), as JSX. Its methods and events are
- * typed where it's used (panel/Browser.tsx).
- */
 import 'react'
 
 declare module 'react' {

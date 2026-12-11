@@ -1,40 +1,3 @@
-/**
- * The model picker, from the model's name in the chat box's row. Built like Yolren's other
- * menus (the profile menu's sheet: a white card on a grey tray, 28px rows, the highlight
- * placed on the row you're on at once) and made for many providers, where the lab's tabs
- * along the top would run out of room:
- *
- * - Search, a soft field at the top (its top corners running parallel to the card's),
- *   where focus starts: typing finds a model straight away, across every provider (names
- *   that start with it first, then names holding it, then the models of providers whose
- *   name holds it), its match in ink, the first one lit so Enter picks it. Escape clears
- *   the search; a second Escape closes.
- * - Pinned: the models you pinned, in the order you pinned them, kept on this machine.
- * - Recent: the last few models you picked (not the pinned ones, which are above).
- * - Providers: a row each (its logo, its name, how many models), all closed to start,
- *   the one whose model is in use marked with a dot. Each opens downwards in place to its
- *   models, which hang from its logo by a guide line that curves into each. The list
- *   scrolls past a cap.
- * - The tray: Connect a provider (a placeholder for now).
- *
- * Pinning: the pin at a model's end (under the pointer or the keys, and always once
- * pinned), ⌘P on the model you're on, or dragging a model up: a field opens at the top of
- * the list, and dropping on it pins the model (or unpins one that's pinned); dropped
- * anywhere else it slides back. A pin pushes upright and fills as it's pinned, and the
- * model flies into Pinned (from where you dropped it), the other rows sliding to make
- * room.
- *
- * Rest on a model a moment and an info card grows out beside the sheet (right if there's
- * room, else left): its logo, name and provider, how it rates for intelligence and speed,
- * its context window, and the keys to use or pin it. Once it's up it follows you from
- * model to model, gliding to each; only what changes moves (the name and provider roll in
- * the way you moved, the logo cross-fades, the bars fill or empty one by one).
- *
- * Keys, all from the search field: ↑ ↓ move, → opens a provider and ← closes it (or goes
- * back up to it from one of its models), Enter picks, ⌘P pins, Escape clears or closes,
- * Tab closes. A click elsewhere, or the window losing focus or resizing, closes it too.
- * Styles: desktop.css (.yl-dd, .yl-mp, .yl-mpi).
- */
 import {
   Fragment,
   useEffect,
@@ -67,39 +30,26 @@ import { light } from './menu'
 import { glideHeight } from './glide'
 import { askSettings } from './settingsAsk'
 
-/** How long the fade-out takes before it's removed (desktop.css matches). */
 const EXIT_MS = 100
 const WIDTH = 296
-/** From the sheet's left edge to where its labels start (its padding, the row's, an icon
-    and the gap after it), and from the model button's edge to where its name starts: so
-    the names line up. */
 const LABEL_IN = 4 + 10 + 16 + 9
 const ANCHOR_TEXT_IN = 10
-/** The gap to the button, and the least room kept to the window's edges. */
 const GAP = 6
 const EDGE = 8
-/** The least height its list is cut down to, to fit beside the button: about six rows. */
 const LIST_MIN = 168
-/** The menus' curve: quick away, soft landing. */
 const EASE = 'cubic-bezier(0.25, 1, 0.5, 1)'
-/** A search or a pin changing the list's height: it glides there. */
 const RESIZE = { duration: 220, easing: EASE }
-/** Rows sliding to their new places when a pin moves things about; a new one fading in. */
 const SHIFT = { duration: 340, easing: EASE }
 const ARRIVE = { duration: 220, easing: 'ease-out' }
 const LEAVE = { duration: 200, easing: 'ease-in', fill: 'forwards' } as const
-/** The info card: its width, its gap to the sheet, how long you rest on a model before it
-    comes up, how long it lingers once you've left the models, and its glide between rows. */
 const CARD_W = 244
 const CARD_GAP = 8
 const CARD_DELAY = 120
 const CARD_GRACE = 120
 const CARD_GLIDE = { duration: 240, easing: EASE }
-/** How far a pressed model moves before it's being dragged. */
 const DRAG_START = 4
 const MAC = navigator.userAgent.includes('Mac')
 
-/** Where it hangs, and (when the window is short) how tall its list may get. */
 type Place = {
   left: number
   top?: number
@@ -115,13 +65,10 @@ type Row =
   | { key: string; kind: 'connect' }
   | { key: string; kind: 'fast' }
 
-/** A model being dragged: which row it came from, and whether it's over the pin field. */
-type Drag = { entry: Entry; where: Where; key: string; over: boolean }
+type Drag = { entry: Entry; where: Where; key: string; over: boolean; w: number }
 
 const modelKey = (entry: Entry, where: Where) => `${where === 'list' ? 'model' : where}:${entry.id}`
 
-/** What a search finds: names that start with it (or a word in them does) first, then
-    names that hold it, then the models of providers whose name holds it. */
 function find(query: string, models: Entry[]): Entry[] {
   const q = query.trim().toLowerCase()
   const rank = (entry: Entry) => {
@@ -138,12 +85,8 @@ function find(query: string, models: Entry[]): Entry[] {
     .map((found) => found.entry)
 }
 
-/** What the list held just before a pin moved things: where each row and heading was,
-    with a copy of it (for one that goes, to fade out where it was). */
 type Before = Map<string, { box: DOMRect; copy?: HTMLElement }>
 
-/** Where a row was before things moved, and under which key: its own place, or (a model
-    that moved section) where the same model was in another. */
 function before(from: Before, key: string) {
   if (from.has(key)) return { key, box: from.get(key)!.box }
   const split = key.indexOf(':')
@@ -157,9 +100,6 @@ function before(from: Before, key: string) {
   return undefined
 }
 
-/** A rating out of five: five short bars, the first `value` of them in ink. Moving to
-    another model, they fill or empty one after another: lit ones from the left, emptied
-    ones from the right, so the bar grows or shrinks towards its new length. */
 function Meter({ value }: { value: number }) {
   return (
     <span className="yl-mpi__meter" role="img" aria-label={`${value} of 5`}>
@@ -178,11 +118,6 @@ function Meter({ value }: { value: number }) {
   )
 }
 
-/**
- * The info card's logo. Another provider's comes in small and soft over the old one,
- * which shrinks and fades away under it at the same time, so it never pops. The first
- * one, with the card, just shows.
- */
 function CardLogo({ provider }: { provider: Provider }) {
   const [marks, setMarks] = useState([{ provider, key: 0, out: false }])
   const last = useRef({ id: provider.id, key: 0 })
@@ -194,7 +129,6 @@ function CardLogo({ provider }: { provider: Provider }) {
       ...all.filter((mark) => !mark.out).map((mark) => ({ ...mark, out: true })),
       { provider, key, out: false },
     ])
-    // The old one goes when its fade ends; this catches it if that end never comes.
     const gone = window.setTimeout(
       () => setMarks((all) => all.filter((mark) => !mark.out || mark.key > key)),
       260,
@@ -220,7 +154,6 @@ function CardLogo({ provider }: { provider: Provider }) {
   )
 }
 
-/** A name with the part a search matched in ink. */
 function Marked({ text, query }: { text: string; query: string }) {
   const q = query.trim().toLowerCase()
   const at = q ? text.toLowerCase().indexOf(q) : -1
@@ -243,14 +176,10 @@ export function ModelPicker({
   onClose,
 }: {
   open: boolean
-  /** Opened from the keyboard: the model in use starts lit. */
   fromKeys: boolean
-  /** The model button: the picker hangs from it and ignores clicks on it. */
   anchor: RefObject<HTMLElement | null>
-  /** The model in use. */
   value: string
   onSelect: (id: string) => void
-  /** `returnFocus`: put focus back on the model button (closing from the keyboard). */
   onClose: (returnFocus: boolean) => void
 }) {
   const id = useId()
@@ -263,11 +192,7 @@ export function ModelPicker({
   const [active, setActive] = useState<string | null>(null)
   const [recent, setRecent] = useState<string[]>([])
   const [pinned, setPinned] = useState<string[]>([])
-  // The info card: the model it's about (and that model's row), and whether it's up. It
-  // stays drawn while the sheet is, so it can come and go.
-  // `dir`: which way you moved to it (down 1, up -1), for its details to roll that way.
   const [card, setCard] = useState<{ entry: Entry; key: string; dir: 1 | -1 } | null>(null)
-  // Counts its showings, so each starts fresh (its details only roll between models).
   const [cardRun, setCardRun] = useState(0)
   const [cardShown, setCardShown] = useState(false)
   const [drag, setDrag] = useState<Drag | null>(null)
@@ -276,29 +201,19 @@ export function ModelPicker({
   const view = useRef<HTMLDivElement>(null)
   const listLight = useRef<HTMLSpanElement>(null)
   const trayLight = useRef<HTMLSpanElement>(null)
-  // The list's height as last drawn, for gliding from it when the list changes.
   const viewHeight = useRef(0)
-  // The highlight just moved by the keys: bring its row into view.
   const byKeys = useRef(false)
   const cardEl = useRef<HTMLDivElement>(null)
   const cardTimer = useRef<number | undefined>(undefined)
-  // Whether the card has a place yet this showing (the first goes straight there), and its
-  // glide to the latest row.
   const cardPlaced = useRef(false)
   const cardGlide = useRef<Animation | null>(null)
-  // Where everything in the list was just before a pin moved things, and the row whose pin
-  // pushes in: read once the list has redrawn (the slide to new places).
   const flipFrom = useRef<Before | null>(null)
   const popPin = useRef<string | null>(null)
-  // Dragging: whether one's under way (for the rows' hover), whether the press that just
-  // ended was a drag (so it doesn't also pick), where the model was taken hold of and the
-  // pointer is, the floating copy, and the field to drop it on.
   const dragging = useRef(false)
   const dragged = useRef(false)
   const grab = useRef({ dx: 0, dy: 0, w: 0, x: 0, y: 0 })
   const ghost = useRef<HTMLDivElement>(null)
   const dropField = useRef<HTMLDivElement>(null)
-  // The last drag, so the field keeps its words while it folds away.
   const [lastDrag, setLastDrag] = useState<Drag | null>(null)
 
   // Only the models of the agents you're signed in to (models.ts: usable); before the first
@@ -315,7 +230,6 @@ export function ModelPicker({
   const pinnedEntries = entriesOf(pinned)
   const recentEntries = entriesOf(recent.filter((mid) => !pinned.includes(mid)))
 
-  // The rows you can reach, in order: what the keys step through.
   const rows: Row[] = searching
     ? found.map((entry): Row => ({
         key: modelKey(entry, 'found'),
@@ -351,8 +265,6 @@ export function ModelPicker({
   if (fastTierOf(value)) rows.push({ key: 'fast', kind: 'fast' })
   rows.push({ key: 'connect', kind: 'connect' })
 
-  // Mounted while open; on close it fades out, then goes. Each opening starts afresh: no
-  // search, every provider closed.
   useEffect(() => {
     if (open) {
       const inUse = models.find((model) => model.id === value)
@@ -385,16 +297,10 @@ export function ModelPicker({
     return () => window.clearTimeout(fade)
   }, [open, fromKeys])
 
-  // Inside the app's shell, so its tokens apply.
   useLayoutEffect(() => {
     if (shown) setHost(anchor.current?.closest<HTMLElement>('.nd') ?? null)
   }, [shown, anchor])
 
-  // Once it's drawn (unseen), measure it and hang it from the button, before paint, its
-  // names in line with the button's. Below if it fits; else below with its list cut down
-  // to the room there (it scrolls anyway), if that leaves a fair list; the same above
-  // (held by its bottom edge, so it grows upwards); else below, slid up to stay in the
-  // window.
   useLayoutEffect(() => {
     if (!shown || !host || place) return
     const at = anchor.current?.getBoundingClientRect()
@@ -404,9 +310,9 @@ export function ModelPicker({
     const left = Math.round(
       Math.min(Math.max(at.left + ANCHOR_TEXT_IN - LABEL_IN, EDGE), innerWidth - WIDTH - EDGE),
     )
-    const height = box.offsetHeight
+    const height = box.getBoundingClientRect().height
     // Everything but the list: the search, the tray.
-    const frame = height - list.offsetHeight
+    const frame = height - list.getBoundingClientRect().height
     const below = Math.round(at.bottom + GAP)
     const roomBelow = innerHeight - EDGE - below
     const roomAbove = at.top - GAP - EDGE
@@ -423,12 +329,10 @@ export function ModelPicker({
     }
   })
 
-  // Placed: focus goes to the search.
   useEffect(() => {
     if (open && place) input.current?.focus({ preventScroll: true })
   }, [open, place])
 
-  // A click elsewhere, or the window losing focus or resizing, closes it.
   useEffect(() => {
     if (!open) return
     const onPointerDown = (e: PointerEvent) => {
@@ -447,7 +351,6 @@ export function ModelPicker({
     }
   }, [open, anchor, onClose])
 
-  // The list's height as it's drawn, opening providers and all.
   useEffect(() => {
     const box = view.current
     if (!box) return
@@ -458,11 +361,6 @@ export function ModelPicker({
     return () => watch.disconnect()
   }, [shown, host])
 
-  // A search or a pin changed the list: its height glides from where it's drawn to where
-  // it rests now (glide.ts: typing on mid-glide, it jumped as each glide ended). Hung above
-  // the button, though, the sheet is held by its bottom edge, so a list narrowing as you
-  // typed pulled the search field down under your typing (the user's "still jumps"): there
-  // a search keeps the list at least as tall as it was, and only grows it.
   useLayoutEffect(() => {
     const box = view.current
     if (!box) return
@@ -472,8 +370,6 @@ export function ModelPicker({
     viewHeight.current = glideHeight(box, viewHeight.current, RESIZE)
   }, [query, pinned.join()])
 
-  // The highlight on the row you're on: the list's or the tray's. Moved by the keys, its
-  // row is brought into view.
   useLayoutEffect(() => {
     const row = active && sheet.current?.querySelector<HTMLElement>(`[data-row="${active}"]`)
     light(listLight.current, row && row.closest('.yl-mp__list') ? row : null)
@@ -482,11 +378,6 @@ export function ModelPicker({
     byKeys.current = false
   })
 
-  // After a pin: every row and heading slides from where it was to where it is now (a
-  // model that changed section flies there from its old place, or from where it was
-  // dropped), anything new fades in, anything gone (a section's heading once it's empty,
-  // a model that's left) fades and lifts away where it was as the rest closes up under
-  // it, the highlight rides along with its row, and the new pin pushes in.
   useLayoutEffect(() => {
     const from = flipFrom.current
     const pop = popPin.current
@@ -495,7 +386,6 @@ export function ModelPicker({
     const list = sheet.current?.querySelector('.yl-mp__list')
     if (!from || !list || reducedMotion()) return
     let litShift = 0
-    // The old places taken up by a row now: whatever's left over has gone.
     const used = new Set<string>()
     for (const item of list.querySelectorAll<HTMLElement>('[data-flip]')) {
       const now = item.getBoundingClientRect()
@@ -518,7 +408,6 @@ export function ModelPicker({
       const dy = was.top - now.top
       if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue
       if (key === active) litShift = dy
-      // One flying past the others goes over them.
       if (Math.abs(dy) > now.height) item.style.zIndex = '2'
       item.animate([{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }], SHIFT).finished.then(
         () => (item.style.zIndex = ''),
@@ -529,7 +418,8 @@ export function ModelPicker({
       listLight.current?.animate([{ translate: `0 ${litShift}px` }, { translate: '0 0' }], SHIFT)
     }
     const origin = list.getBoundingClientRect()
-    for (const [key, { box, copy }] of from) {
+    for (const gone of from) {
+      const [key, { box, copy }] = gone
       if (used.has(key) || !copy) continue
       Object.assign(copy.style, {
         position: 'absolute',
@@ -564,13 +454,9 @@ export function ModelPicker({
     }
   })
 
-  // The model you're on, by pointer or keys: what the info card is about.
   const lit = rows.find((row) => row.key === active)
   const litModel = lit?.kind === 'model' ? lit : null
 
-  // The info card comes up once you've rested on a model a moment, then follows you from
-  // model to model at once; off the models, it goes after a short grace, so crossing a
-  // heading between two models doesn't make it blink. Closing the sheet takes it at once.
   useEffect(() => {
     window.clearTimeout(cardTimer.current)
     if (!open) {
@@ -595,9 +481,6 @@ export function ModelPicker({
     return () => window.clearTimeout(cardTimer.current)
   }, [litModel?.key, open, cardShown])
 
-  // The card beside the sheet, level with its model's row (kept in the window): right of
-  // the sheet if there's room, else left. Its first place this showing it takes at once
-  // (it grows in there); after that it glides from row to row, from wherever it is.
   useLayoutEffect(() => {
     const box = cardEl.current
     if (!box || !cardShown || !card) {
@@ -609,11 +492,12 @@ export function ModelPicker({
     if (!row || !edge) return
     const right = edge.right + CARD_GAP + CARD_W <= innerWidth - EDGE
     const left = right ? edge.right + CARD_GAP : edge.left - CARD_GAP - CARD_W
-    // Where its row rests: a row still sliding into place after a pin is measured where
-    // it's going, not where it is this frame, or the card would settle short of it.
     const sliding = getComputedStyle(row).translate.split(' ')[1]
     const rests = row.getBoundingClientRect().top - (sliding ? parseFloat(sliding) : 0)
-    const top = Math.min(Math.max(rests - 12, EDGE), innerHeight - EDGE - box.offsetHeight)
+    const top = Math.min(
+      Math.max(rests - 12, EDGE),
+      innerHeight - EDGE - box.getBoundingClientRect().height,
+    )
     box.style.left = `${Math.round(left)}px`
     box.dataset['side'] = right ? 'right' : 'left'
     const y = `translateY(${Math.round(top)}px)`
@@ -630,8 +514,6 @@ export function ModelPicker({
     cardGlide.current = box.animate([{ transform: from }, { transform: y }], CARD_GLIDE)
   })
 
-  /** Notes where everything in the list is, for the slide once a pin has moved it about.
-      `drop`: where a dragged model was let go, for it to fly into Pinned from there. */
   const flip = (drop?: { model: string; at: DOMRect }) => {
     const list = sheet.current?.querySelector('.yl-mp__list')
     if (!list) return
@@ -639,7 +521,6 @@ export function ModelPicker({
     for (const item of list.querySelectorAll<HTMLElement>('[data-flip]')) {
       const box = item.getBoundingClientRect()
       if (!box.height) continue
-      // A still copy, to fade out in its place if it's gone after the change.
       const copy = item.cloneNode(true) as HTMLElement
       for (const name of ['id', 'data-flip', 'data-row', 'data-lit', 'data-dragged', 'role']) {
         copy.removeAttribute(name)
@@ -652,11 +533,6 @@ export function ModelPicker({
     flipFrom.current = from
   }
 
-  /**
-   * Pins or unpins a model. `follow` (from the keys) keeps you on it where it moves, into
-   * or out of Pinned; from the pointer the highlight waits for the pointer. `drop`: it was
-   * dragged and let go there.
-   */
   const togglePin = (entry: Entry, where: Where, follow: boolean, drop?: DOMRect) => {
     const model = entry.id
     flip(drop && { model, at: drop })
@@ -669,12 +545,6 @@ export function ModelPicker({
     else if (where === 'pinned' && !on) setActive(recent.includes(model) ? `recent:${model}` : null)
   }
 
-  /**
-   * Pressing a model: past a few pixels it's a drag. A copy of the row lifts and follows
-   * the pointer, the field to drop it on opens at the top of the list, and the row stays
-   * behind, faint. Let go over the field and it's pinned (or unpinned); anywhere else and
-   * the copy slides back to the row.
-   */
   const press = (e: ReactPointerEvent<HTMLDivElement>, entry: Entry, where: Where) => {
     if (e.button !== 0 || (e.target as Element).closest('.yl-mp__pin')) return
     dragged.current = false
@@ -715,7 +585,7 @@ export function ModelPicker({
         copy.style.transform = `translate(${x}px, ${y}px)`
       }
       const over = overField(ev.clientX, ev.clientY)
-      const next: Drag = { entry, where, key, over }
+      const next: Drag = { entry, where, key, over, w: grab.current.w }
       setDrag((now) => (now && now.over === over ? now : next))
       setLastDrag((now) => (now && now.over === over && now.key === key ? now : next))
     }
@@ -732,7 +602,6 @@ export function ModelPicker({
         setDrag(null)
         return
       }
-      // Back to its row, then gone.
       const home = sheet.current?.querySelector(`[data-row="${key}"]`)?.getBoundingClientRect()
       if (!copy || !home || reducedMotion()) {
         setDrag(null)
@@ -779,7 +648,6 @@ export function ModelPicker({
     else onClose(returnFocus)
   }
 
-  /** The pointer on a row lights it, unless a model's being dragged over it. */
   const hover = (key: string) => {
     if (!dragging.current) setActive(key)
   }
@@ -820,10 +688,6 @@ export function ModelPicker({
 
   if (!shown || !host) return null
 
-  /** A model's row: its provider's logo and, quieter at the end, its name (not under its
-      own provider, where it hangs from the provider's logo instead), its own name, a pin
-      (shown under the pointer or the keys, or always once pinned), and a check on the
-      model in use, each in a column of its own. It can be dragged, to pin it. */
   const modelRow = (entry: Entry, where: Where) => {
     const key = modelKey(entry, where)
     const isPinned = pinned.includes(entry.id)
@@ -841,7 +705,6 @@ export function ModelPicker({
         onPointerEnter={() => hover(key)}
         onPointerDown={(e) => press(e, entry, where)}
         onClick={() => {
-          // The end of a drag isn't a pick.
           if (dragged.current) dragged.current = false
           else choose(entry.id, false)
         }}
@@ -901,7 +764,6 @@ export function ModelPicker({
             ? { left: place.left, top: place.top, bottom: place.bottom, width: WIDTH }
             : { left: 0, top: 0, width: WIDTH, visibility: 'hidden' }
         }
-        // Pressing a row doesn't take focus from the search, so the keys keep working.
         onMouseDown={(e) => {
           if (e.target !== input.current) e.preventDefault()
         }}
@@ -933,12 +795,10 @@ export function ModelPicker({
               onKeyDown={onKeyDown}
             />
           </label>
-          {/* Where a dragged model is dropped to pin it: it opens while one's dragged. */}
           <div className="yl-acc" data-open={drag ? '' : undefined} inert>
             <div className="yl-acc__inner">
               <div ref={dropField} className="yl-mp__drop" data-over={overField ? '' : undefined}>
                 <PinIcon pinned={overField !== unpinning} />
-                {/* Both lines in one place, crossing over as a model comes over the field. */}
                 <span className="yl-mp__says">
                   <span data-shown={!overField || undefined}>
                     {unpinning ? 'Drop here to unpin' : 'Drop here to pin'}
@@ -951,7 +811,6 @@ export function ModelPicker({
             </div>
           </div>
           <div ref={view} className="yl-mp__view" style={{ maxHeight: place?.cap }}>
-            {/* Searching and browsing are two lists, swapped at once. */}
             <div
               key={searching ? 'found' : 'all'}
               id={`${id}-list`}
@@ -1004,7 +863,6 @@ export function ModelPicker({
                           </span>
                           <ChevronIcon className="yl-dd__chevron" />
                         </div>
-                        {/* Its models, opening under it. */}
                         <div className="yl-acc" data-open={isOpen ? '' : undefined} inert={!isOpen}>
                           <div className="yl-acc__inner">
                             {provider.models.map((model) =>
@@ -1043,16 +901,16 @@ export function ModelPicker({
         </div>
       </div>
 
-      {/* The model being dragged: a lifted copy of its row, under the pointer. */}
       {drag && (
         <div
-          ref={ghost}
+          ref={(el) => {
+            ghost.current = el
+            if (el)
+              el.style.transform = `translate(${Math.round(grab.current.x - grab.current.dx)}px, ${Math.round(grab.current.y - grab.current.dy)}px)`
+          }}
           className="yl-mp__ghost"
           data-over={drag.over ? '' : undefined}
-          style={{
-            width: grab.current.w,
-            transform: `translate(${Math.round(grab.current.x - grab.current.dx)}px, ${Math.round(grab.current.y - grab.current.dy)}px)`,
-          }}
+          style={{ width: drag.w }}
           aria-hidden
         >
           <span className="yl-dd__icon">
@@ -1063,8 +921,6 @@ export function ModelPicker({
         </div>
       )}
 
-      {/* The info card on the model you're on. The outer box holds its place and glides;
-          the inner one is the card, growing in and out. */}
       <div
         ref={cardEl}
         className="yl-mpi"
@@ -1073,11 +929,6 @@ export function ModelPicker({
         aria-hidden
       >
         <div className="yl-mpi__in">
-          {/* The model's details on a white card, which change as you move between
-              models; the keys under it on the tray. */}
-          {/* Moving between models, only what changes moves: the name, the provider and
-              the context roll in the way you moved (SwapText), the logo cross-fades when
-              the provider changes, and the bars fill or empty one by one. */}
           <div className="yl-mpi__card">
             {info && card && (
               <div key={cardRun} className="yl-mpi__body">

@@ -18,6 +18,7 @@ export function useComposerExtras({
   chat,
   cwd,
   agent,
+  account,
   busy,
   place,
 }: {
@@ -31,12 +32,15 @@ export function useComposerExtras({
   cwd: string | null
   /** The agent the message goes to (its source id); null: none can take it. */
   agent: string | null
+  /** The agent's account the message goes to: the chat's own, or the one picked on New chat;
+      '': the one its new chats start on. Its skills and servers are that account's. */
+  account: string
   /** The agent is working. */
   busy: boolean
   /** Where you were last typing in the box. */
   place: () => Range
 }) {
-  const resources = useResourceMenu({ field, form, cwd, agent: agent ?? '', place })
+  const resources = useResourceMenu({ field, form, cwd, agent: agent ?? '', account, place })
   return {
     /** Mounted beside the slash menu. */
     menu: resources.menu,

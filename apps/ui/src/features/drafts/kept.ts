@@ -10,6 +10,7 @@
  */
 import { useEffect, useLayoutEffect, type RefObject } from 'react'
 import { partsOf, type Part } from '../../message'
+import { perChat } from './per-chat'
 
 const KEY = 'yolren.drafts'
 const CLASSIC_KEY = 'harness.composerDrafts.v1'
@@ -21,34 +22,16 @@ const MOST = 100
 /** A draft longer than this is kept up to it. */
 const LONGEST = 100_000
 
-type Kept = Record<string, { text: string; at: number }>
+type Draft = { text: string; at: number }
 
-function read(): Kept {
-  try {
-    const raw: unknown = JSON.parse(localStorage.getItem(KEY) ?? '{}')
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
-    const kept: Kept = {}
-    for (const [chat, draft] of Object.entries(raw as Record<string, unknown>)) {
-      const { text, at } = (draft ?? {}) as { text?: unknown; at?: unknown }
-      if (typeof text === 'string' && text && typeof at === 'number') kept[chat] = { text, at }
-    }
-    return kept
-  } catch {
-    return {}
-  }
-}
-
-function write(kept: Kept) {
-  const newest = Object.entries(kept)
-    .sort(([, a], [, b]) => b.at - a.at)
-    .slice(0, MOST)
-  try {
-    if (newest.length === 0) localStorage.removeItem(KEY)
-    else localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(newest)))
-  } catch {
-    // Storage full or off: the draft lives as long as the box does.
-  }
-}
+const { read, write } = perChat<Draft>(
+  KEY,
+  (draft) => {
+    const { text, at } = (draft ?? {}) as { text?: unknown; at?: unknown }
+    return typeof text === 'string' && text && typeof at === 'number' ? { text, at } : null
+  },
+  MOST,
+)
 
 /** The classic client's drafts, taken over once. (Exported for the tests.) */
 export function takeClassicDrafts() {
@@ -107,11 +90,18 @@ export function useKeptDraft(
 ) {
   useLayoutEffect(() => {
     const box = field.current
-    if (!box || box.textContent !== '' || box.querySelector('.yl-inline')) return
+    // A box that goes, or turns to another chat, keeps what it holds then. A command that
+    // runs (`/clear`) empties the box and turns the tab to a new chat in one go, so the
+    // keeping below never saw the box empty and the command came back with the chat.
+    const leave = () => {
+      if (box) keepDraft(chat, wordsIn(partsOf(box)))
+    }
+    if (!box || box.textContent !== '' || box.querySelector('.yl-inline')) return leave
     const draft = keptDraft(chat)
-    if (!draft) return
+    if (!draft) return leave
     box.textContent = draft
     setParts(partsOf(box))
+    return leave
     // Only when the box is drawn (or turns to another chat): not again while it's up.
   }, [field, chat, setParts])
 

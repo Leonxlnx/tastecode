@@ -1,4 +1,4 @@
-import type { AgentMcpState, HostMessage } from '@yolren/contracts'
+import type { AgentMcpAction, AgentMcpState, HostMessage } from '@yolren/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 // The classic client's fake transport: it checks every answer and push against the real
 // protocol, so what these tests feed the engine is what the server could send.
@@ -66,7 +66,7 @@ function source(id: string, name: string, installed: boolean | null = true): Sou
   }
 }
 
-function roster(sources: Source[]) {
+function roster(sources: Source[], active: Record<string, string> = {}) {
   const listeners = new Set<() => void>()
   let all = sources
   const store: RosterStore & { set(next: Source[]): void } = {
@@ -74,7 +74,7 @@ function roster(sources: Source[]) {
     sources: () => all,
     source: (id) => all.find((one) => one.id === id),
     defaults: () => undefined,
-    activeAccount: () => undefined,
+    activeAccount: (provider) => active[provider],
     subscribe(listener) {
       listeners.add(listener)
       return () => void listeners.delete(listener)
@@ -93,12 +93,16 @@ const AGENTS = [
   source('pi', 'Pi', false),
 ]
 
-function setup(resolver: TestRequestResolver, sources = AGENTS) {
+function setup(
+  resolver: TestRequestResolver,
+  sources = AGENTS,
+  active: Record<string, string> = {},
+) {
   const transport = new TestTransport(resolver)
   const connection = createConnection(transport)
   const said: AgentMcpState[] = []
   const done: Extract<HostMessage, { type: 'agentMcp.done' }>[] = []
-  const agents = roster(sources)
+  const agents = roster(sources, active)
   const mcp = createMcpService({
     connection,
     roster: agents,
@@ -196,6 +200,13 @@ describe('serverOf', () => {
       state: 'stopped',
       can: { turnOn: true },
     })
+  })
+
+  it('says where the agent loads one of its own from, when it says', () => {
+    expect(serverOf({ ...LINEAR, origin: 'project' }, ALL).origin).toBe('project')
+    expect(serverOf(LINEAR, ALL)).not.toHaveProperty('origin')
+    // TasteCode's own are the project's in TasteCode, wherever the agent would load them from.
+    expect(serverOf({ ...OURS, origin: 'user' }, ALL)).not.toHaveProperty('origin')
   })
 
   it('says where to sign in when the agent can’t start it here', () => {
@@ -443,6 +454,75 @@ describe('the mcp half of the engine', () => {
       ['r1', true, 'running'],
       ['r2', true, 'running'],
     ])
+  })
+
+  it('lists and changes the servers of the account new chats start on, or of the one asked for', async () => {
+    const t = setup(
+      (method) => {
+        if (method === 'mcp.list') return list([OURS, LINEAR])
+        if (method === 'mcp.startOAuth')
+          return { loginId: 'login-1', authUrl: 'https://mcp.linear.app/authorize' }
+        return {}
+      },
+      AGENTS,
+      { codex: 'work' },
+    )
+    t.mcp.handle({ type: 'agentMcp.watch', cwd: 'D:\\app' })
+    await settle()
+    expect(t.params('mcp.list')).toEqual([
+      { provider: 'codex', projectPath: 'D:\\app', accountId: 'work' },
+    ])
+    expect(t.last().account).toBe('work')
+    const act = (action: AgentMcpAction) =>
+      t.mcp.handle({
+        type: 'agentMcp.do',
+        id: action,
+        agent: 'codex',
+        cwd: 'D:\\app',
+        server: 'linear',
+        action,
+      })
+    for (const action of ['signOut', 'reconnect', 'remove', 'signIn', 'turnOff'] as const)
+      act(action)
+    await settle()
+    const own = { provider: 'codex', projectPath: 'D:\\app', serverId: 'linear', accountId: 'work' }
+    expect(t.params('mcp.signOut')).toEqual([own])
+    expect(t.params('mcp.reconnect')).toEqual([own])
+    expect(t.params('mcp.removeInherited')).toEqual([own])
+    expect(t.params('mcp.startOAuth')).toEqual([own])
+    // TasteCode's own list is the project's, which chats on every account load.
+    expect(t.params('mcp.add')).toEqual([
+      { provider: 'codex', projectPath: 'D:\\app', server: { id: 'linear', enabled: false } },
+    ])
+
+    t.mcp.handle({ type: 'agentMcp.watch', cwd: 'D:\\app', account: 'default' })
+    await settle()
+    expect(t.params('mcp.list').at(-1)).toEqual({ provider: 'codex', projectPath: 'D:\\app' })
+    expect(t.last()).not.toHaveProperty('account')
+  })
+
+  it('reads again on a push for the account shown or for every account, not for another', async () => {
+    const t = setup(() => list([LINEAR]), AGENTS, { codex: 'work' })
+    t.mcp.handle({ type: 'agentMcp.watch', cwd: 'D:\\app' })
+    await settle()
+    const at = { provider: 'codex' as const, projectPath: 'D:\\app' }
+    t.transport.emit('mcp.changed', { ...at, accountId: 'other' })
+    await settle()
+    expect(t.params('mcp.list')).toHaveLength(1)
+    t.transport.emit('mcp.changed', { ...at, accountId: 'work' })
+    await settle()
+    expect(t.params('mcp.list')).toHaveLength(2)
+    t.transport.emit('mcp.changed', at)
+    await settle()
+    expect(t.params('mcp.list')).toHaveLength(3)
+    // Someone else's sign-in on the default account is not this list's.
+    const end = { ...at, serverId: 'linear', loginId: 'x', success: true, error: null }
+    t.transport.emit('mcp.oauth', end)
+    await settle()
+    expect(t.params('mcp.list')).toHaveLength(3)
+    t.transport.emit('mcp.oauth', { ...end, accountId: 'work' })
+    await settle()
+    expect(t.params('mcp.list')).toHaveLength(4)
   })
 
   it('signs out and reconnects, and says why not', async () => {

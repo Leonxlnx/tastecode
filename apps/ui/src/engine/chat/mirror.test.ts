@@ -548,6 +548,37 @@ describe('a failure', () => {
   })
 })
 
+describe('a turn the app closed on', () => {
+  const restart = {
+    type: 'thread.error' as const,
+    threadId: 'th',
+    message: 'Turn interrupted: TasteCode restarted. Send a new message to continue.',
+  }
+
+  it('is marked cut off, in place of the restart notice', () => {
+    const chat = run([
+      started(),
+      begin({ id: 'c1', type: 'command', command: 'x' }),
+      end({ id: 'c1', type: 'command', command: 'x', status: 'failed' }),
+      completed('t1', 'interrupted', 9000),
+      restart,
+    ])
+    expect(chat.history().items).toEqual([
+      expect.objectContaining({ id: 'c1' }),
+      expect.objectContaining({ id: 'turn:t1', state: 'stopped', ms: 8000, cut: true }),
+    ])
+  })
+
+  it('is only the turn that ended just before the notice', () => {
+    const chat = run([started(), completed('t1', 'interrupted'), started('t2', 5000), restart])
+    expect(chat.history().items).toEqual([
+      expect.not.objectContaining({ cut: true }),
+      { id: 'error:1', kind: 'notice', text: restart.message, tone: 'warn' },
+      expect.objectContaining({ id: 'turn:t2', state: 'failed' }),
+    ])
+  })
+})
+
 describe('what is known beside the items', () => {
   it('keeps the plan as tasks, and empties it with a new turn', () => {
     const chat = run([

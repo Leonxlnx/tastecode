@@ -8,23 +8,15 @@ import type { ChatSummary, Place } from '@yolren/contracts'
 import type { RunningKind } from './icons'
 import { EXAMPLE_PROJECTS, NO_FOLDER, type Project } from './places'
 
-/**
- * idle: nothing new. running: the agent is working. waiting: it needs you (an approval or
- * an answer). failed: it stopped on an error. ready: it finished and you haven't looked.
- */
 export type ChatStatus = 'idle' | 'running' | 'waiting' | 'failed' | 'ready'
 
 export type Chat = {
   id: string
   title: string
-  /** A project's id (places.ts). */
   project: string
-  /** Epoch ms. */
   created: number
-  /** Epoch ms: the last thing that happened in it. */
   updated: number
   status: ChatStatus
-  /** One of the host's chats (not an example): its project is the folder it runs in. */
   real?: boolean
   /** Pinned, as TasteCode's server keeps it (every client shows it). None: the host keeps no
       pins, the list's own say. */
@@ -33,7 +25,6 @@ export type Chat = {
   archived?: boolean
 }
 
-/** One of the host's chats as the list shows it. Finished and not looked at, it's ready. */
 export function listed(chat: ChatSummary): Chat {
   return {
     id: chat.id,
@@ -77,7 +68,6 @@ export function projectsOf(chats: Chat[], examples: boolean, places?: Place[] | 
     })
   for (const chat of chats) {
     if (!chat.real || folders.has(chat.project)) continue
-    // In a plain browser a chat started in an example project is listed in it.
     if (examples && EXAMPLE_PROJECTS.some((project) => project.id === chat.project)) continue
     const name = chat.project.split(/[\\/]/).filter(Boolean).pop() ?? chat.project
     folders.set(chat.project, {
@@ -89,7 +79,6 @@ export function projectsOf(chats: Chat[], examples: boolean, places?: Place[] | 
       opened: true,
     })
   }
-  // Chats with no folder are a project of their own, after the folders.
   const none = folders.delete(NO_FOLDER.id)
   const pinned = new Set(places?.filter((place) => place.pinned).map((place) => place.path))
   const named = [...folders.values()].sort(
@@ -98,7 +87,6 @@ export function projectsOf(chats: Chat[], examples: boolean, places?: Place[] | 
   return [...named, ...(none ? [NO_FOLDER] : []), ...(examples ? EXAMPLE_PROJECTS : [])]
 }
 
-/** How the list is organized: by project, by what needs you, by day, or one list. */
 export type Organize = 'project' | 'activity' | 'date' | 'list'
 export type Sort = 'updated' | 'created'
 
@@ -109,7 +97,6 @@ const D = 24 * H
 
 type Example = [id: string, title: string, created: number, updated: number, status?: ChatStatus]
 
-/** By project; times are how long before the app loaded. */
 const EXAMPLES: Record<string, Example[]> = {
   yolren: [
     ['agent-sessions', 'Wire agent sessions to the host', 40 * M, 1 * M, 'running'],
@@ -156,8 +143,6 @@ const EXAMPLE_CHATS: Chat[] = Object.entries(EXAMPLES).flatMap(([project, list])
 
 const EXAMPLE_PINS = ['info-card', 'release-notes']
 
-/* ---------- What you changed ---------- */
-
 const CHATS_KEY = 'yolren.chats'
 
 type Saved = {
@@ -178,16 +163,9 @@ function read<T>(key: string): Partial<T> {
 function write(key: string, value: unknown) {
   try {
     localStorage.setItem(key, JSON.stringify(value))
-  } catch {
-    // Not saved: it lasts until the app closes.
-  }
+  } catch {}
 }
 
-/**
- * The example chats with your changes over them (`examples`: a plain browser; the desktop
- * app lists only the host's), and the pinned chats in your order: every id that was
- * pinned, the host's chats' among them, which the list drops once it knows a chat is gone.
- */
 export function loadChats(examples: boolean): { chats: Chat[]; pinned: string[] } {
   const saved = read<Saved>(CHATS_KEY)
   const titles = saved.titles ?? {}
@@ -207,7 +185,6 @@ export function loadChats(examples: boolean): { chats: Chat[]; pinned: string[] 
   return { chats, pinned }
 }
 
-/** Keeps what differs from the examples: the pins, new names, what you've read. */
 export function saveChats(chats: Chat[], pinned: string[]) {
   const titles: Record<string, string> = {}
   const status: Record<string, ChatStatus> = {}
@@ -219,14 +196,10 @@ export function saveChats(chats: Chat[], pinned: string[]) {
   write(CHATS_KEY, { pinned, titles, status })
 }
 
-/* ---------- How it's shown ---------- */
-
 export type View = {
   organize: Organize
   sort: Sort
-  /** Projects folded shut. */
   collapsed: string[]
-  /** Groups showing all their chats, not just the first few. */
   more: string[]
 }
 
@@ -249,24 +222,15 @@ export function saveView(view: View) {
   write(VIEW_KEY, view)
 }
 
-/* ---------- Organizing ---------- */
-
-/** One part of the list under its heading: a project (a folder that folds), a group of
-    chats under a quiet label (activity, date), or the one flat list. */
-export type Section =
+type Section =
   | { kind: 'project'; key: string; project: Project; chats: Chat[] }
   | { kind: 'group'; key: string; label: string; chats: Chat[] }
   | { kind: 'flat'; key: string; chats: Chat[] }
 
-/** A chat that keeps the status it had, for where it's listed, until you move on: so
-    opening a finished chat under Activity doesn't send it off from under the pointer. */
 export type Hold = { id: string; status: ChatStatus }
 
-/** How many chats a group shows before "Show more": a project past four folds the rest
-    away (the user's ask). */
 export const FIRST = { project: 4, group: 8 } as const
 
-/** The time a chat sorts by, and its row shows. */
 export const timeOf = (chat: Chat, sort: Sort) => (sort === 'created' ? chat.created : chat.updated)
 
 const ACTIVITY: { key: string; label: string; holds: ChatStatus[] }[] = [
@@ -336,10 +300,6 @@ export function organize(
   return { pinned: pins, sections, archived }
 }
 
-/* ---------- Running marks ---------- */
-
-/** How a running chat's mark looks: which mark, where in its turn it starts, and how fast
-    it goes (a factor on its turn). */
 export type RunningLook = { kind: RunningKind; phase: number; pace: number }
 
 const KINDS: RunningKind[] = ['loop', 'chase', 'knot', 'helix', 'grid']
@@ -347,13 +307,6 @@ const looks = new Map<string, RunningLook>()
 let bag: RunningKind[] = []
 let lastKind: RunningKind | null = null
 
-/**
- * The look of a running mark (a chat's, or a folded project's, by id): picked at random the
- * first time it's asked for and kept while the app is open, so a chat keeps its mark as the
- * list moves round it. Marks are dealt from a shuffled hand, so chats running together get
- * different ones before any comes round again, and each starts at its own point in its turn
- * at a slightly different pace, so no two keep step.
- */
 export function runningLook(id: string): RunningLook {
   let look = looks.get(id)
   if (!look) {
@@ -363,7 +316,6 @@ export function runningLook(id: string): RunningLook {
         const j = Math.floor(Math.random() * (i + 1))
         ;[bag[i], bag[j]] = [bag[j]!, bag[i]!]
       }
-      // Not the one just dealt again, straight away.
       if (bag.at(-1) === lastKind) bag.unshift(bag.pop()!)
     }
     lastKind = bag.pop()!
@@ -373,7 +325,6 @@ export function runningLook(id: string): RunningLook {
   return look
 }
 
-/** Compact relative time: now, 4m, 3h, 2d, 3w, 5mo, 1y. */
 export function ago(time: number, now: number): string {
   const minutes = Math.max(0, Math.round((now - time) / M))
   if (minutes < 1) return 'now'

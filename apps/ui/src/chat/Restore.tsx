@@ -8,7 +8,7 @@
  *   under it says what goes (what came after, and the files that changed since, read from
  *   the server), with Cancel and Restore on its tray.
  * - Restored, a line at the chat's end says to where, with Undo (files and chat back as they
- *   were), until you send something else.
+ *   were), until you send something else; also after a relaunch.
  * - The newest turn's files card gets Undo on its tray: its changes taken out of the files,
  *   one press, as the classic client's edits card.
  *
@@ -22,6 +22,7 @@ import { host, request } from '../host'
 import { HistoryIcon, RunningIcon } from '../icons'
 import { baseName, dirName } from '../paths'
 import { Act } from './items'
+import { useChat } from './store'
 import '../styles/features/chatflow.css'
 
 // Holds what the host said outside React: a hot update would start it over empty.
@@ -47,8 +48,53 @@ const NONE: Points = { byItem: new Map(), byTurn: new Map() }
 const points = new Map<string, Points>()
 const listeners = new Set<() => void>()
 
+type Undoable = NonNullable<Points['restored']>
+
+/** Each chat's last restore, kept over a relaunch: the server keeps what undoes it until the
+    chat goes on, but has no way to tell a window again. The newest few chats only. */
+const KEPT = 'yolren.chat.restored'
+const MOST_KEPT = 20
+
+const isUndoable = (value: unknown): value is Undoable => {
+  if (!value || typeof value !== 'object') return false
+  const { label, undo, user } = value as Record<string, unknown>
+  return (
+    typeof label === 'string' &&
+    typeof undo === 'string' &&
+    undo !== '' &&
+    (user === undefined || user === null || typeof user === 'string')
+  )
+}
+
+function readKept(): [string, Undoable][] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(KEPT) ?? '[]')
+    if (!Array.isArray(saved)) return []
+    return saved.filter(
+      (entry): entry is [string, Undoable] =>
+        Array.isArray(entry) && typeof entry[0] === 'string' && isUndoable(entry[1]),
+    )
+  } catch {
+    return []
+  }
+}
+
+function keep(chat: string, restored: Undoable | undefined) {
+  try {
+    const all = new Map(readKept())
+    all.delete(chat)
+    if (restored) all.set(chat, restored)
+    localStorage.setItem(KEPT, JSON.stringify([...all].slice(-MOST_KEPT)))
+  } catch {
+    // Storage full or off: the line stays until the window closes.
+  }
+}
+
+for (const [chat, restored] of readKept()) points.set(chat, { ...NONE, restored })
+
 function change(chat: string, next: Partial<Points>) {
   points.set(chat, { ...(points.get(chat) ?? NONE), ...next })
+  if ('restored' in next) keep(chat, next.restored)
   for (const listener of listeners) listener()
 }
 
@@ -273,17 +319,21 @@ export function Restored({
   lastUser: string | undefined
 }) {
   const { restored } = useSyncExternalStore(subscribe, () => points.get(chat) ?? NONE)
+  // Your messages aren't known until the chat is read (after a relaunch it starts empty).
+  const { loaded } = useChat(chat)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   // Gone once you've sent something since, or a turn ran: it can't be offered any more.
-  const stale = !!restored && restored.user !== null && (restored.user !== lastUser || working)
+  const stale =
+    loaded && !!restored && restored.user !== null && (restored.user !== lastUser || working)
   // Your newest message as the chat stood just after the restore.
   useEffect(() => {
+    if (!loaded) return
     if (restored && restored.user === null)
       change(chat, { restored: { ...restored, user: lastUser } })
     else if (stale) change(chat, { restored: undefined })
-  }, [chat, restored, lastUser, stale])
-  if (!restored || working || stale) return null
+  }, [chat, restored, lastUser, stale, loaded])
+  if (!restored || !loaded || working || stale) return null
   const undo = async () => {
     setBusy(true)
     setError('')

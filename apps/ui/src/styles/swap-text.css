@@ -1,9 +1,3 @@
-/*
- * Text that changes beautifully (SwapText.tsx): letters lift out and rise in
- * one after another, through a soft blur, while the width eases between the
- * two words. One gentle curve for all of it, starting from rest.
- */
-
 .nd-swap {
   --nd-swap-ease: cubic-bezier(0.3, 0, 0, 1);
   position: relative;
@@ -13,7 +7,6 @@
   transition: width 460ms var(--nd-swap-ease);
 }
 
-/* Labels that usually clip their overflow let the letters travel freely. */
 .nd-swap.nd-model__name,
 .nd-swap.nd-tray__label {
   overflow: visible;
@@ -31,7 +24,6 @@
   display: inline-block;
 }
 
-/* The old word, laid over the new one while it leaves. */
 .nd-swap__word[data-out] {
   position: absolute;
   top: 0;

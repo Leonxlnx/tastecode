@@ -1,25 +1,3 @@
-/**
- * New project: a dialog over the window (the sidebar's New project, the project menu's
- * Clone a repository…, search), not a page, so the tab you're on keeps its name. Remade at
- * the user's ask ("the ui, the style, animations, so many issues, sizes"); the first one
- * had a segmented well of kinds with a gliding pill, a field per thing on grey cards, a
- * grid of 60 icons unfolding in the dialog and a note that wrapped in the tray. Don't bring
- * those back.
- *
- * It's the menus' sheet, wider: a white card on the tray grey, hung at the top of the
- * window over a dimmed window, coming and going as every menu does. The card leads with
- * the project itself: the icon it'll wear, in its colour (a button: the icons and colours
- * are a menu of their own, `IconMenu.tsx`) beside its name, a big field, with where it goes under it (pressed, the
- * system's folder picker changes that). A clone has its address over that, in a field like
- * the model picker's search; an empty folder has Set up git under it as a switch row; an
- * existing folder is picked with the system's picker by pressing the name. The tray holds
- * the kind as a chip, as the chat box's tray does (a `ChoiceMenu`), then Cancel and the
- * verb, grey until it can go, its ink coming in as the chat box's send does. Rows that come
- * and go with the kind fold (`.yl-acc`), so the card's height glides.
- *
- * Done, the folder joins the projects with its icon and colour, chosen, and New chat comes up on it.
- * Escape (a menu first), Cancel or a press outside closes it. Styles: desktop.css.
- */
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ChoiceMenu } from './ChoiceMenu'
@@ -76,10 +54,8 @@ const KINDS: {
   },
 ]
 
-/** As every menu: it fades out in 100ms, then it's taken away. */
 const EXIT_MS = 100
 
-/** The folder a clone lands in by default: the last part of its address. */
 const cloneName = (url: string) =>
   url
     .trim()
@@ -90,19 +66,11 @@ const cloneName = (url: string) =>
 
 const isAddress = (url: string) => /^(https:\/\/|git@|ssh:\/\/)\S+$/.test(url.trim())
 
-export function NewProject({
-  start,
-  onDone,
-}: {
-  start: ProjectKind
-  /** The project was made (and chosen). */
-  onDone: () => void
-}) {
+export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () => void }) {
   const [kind, setKind] = useState(start)
   const [closing, setClosing] = useState(false)
   const [icon, setIcon] = useState<string | undefined>(undefined)
   const [color, setColor] = useState('')
-  /** The icon came from the menu: it comes in small and soft (not as it opens). */
   const [iconMoved, setIconMoved] = useState(false)
   const [iconMenu, setIconMenu] = useState<{ fromKeys: boolean } | null>(null)
   const [kindMenu, setKindMenu] = useState<{ fromKeys: boolean } | null>(null)
@@ -136,15 +104,12 @@ export function NewProject({
     setTimeout(closeNewProject, EXIT_MS)
   }
 
-  // Focus goes to what the kind asks for first: the address, the name, or the folder.
   useEffect(() => {
     const target = kind === 'clone' ? urlField : kind === 'empty' ? nameField : chooser
-    // After the fold has let the field out (an inert one can't take focus).
     const timer = setTimeout(() => target.current?.focus({ preventScroll: true }), 20)
     return () => clearTimeout(timer)
   }, [kind])
 
-  // Escape closes it, but a menu of its own closes first (the menu sees to that).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || kindMenu || iconMenu) return
@@ -206,10 +171,7 @@ export function NewProject({
     close()
   }
 
-  const where = parent
-    ? // Cut from the start when it's long (right to left), kept left to right by the marks.
-      `‎${shortPath(parent)}${SEP}${finalName || 'project-name'}‎`
-    : '…'
+  const where = parent ? `‎${shortPath(parent)}${SEP}${finalName || 'project-name'}‎` : '…'
 
   return createPortal(
     <>
@@ -236,7 +198,6 @@ export function NewProject({
         }}
       >
         <div className="yl-dd__card yl-np__card">
-          {/* A clone's address, over the rest. */}
           <div
             className="yl-acc"
             data-open={kind === 'clone' || undefined}
@@ -264,7 +225,6 @@ export function NewProject({
             </div>
           </div>
 
-          {/* The project: the icon it wears, its name and where it goes. */}
           <div className="yl-np__id">
             <button
               ref={glyph}
@@ -334,7 +294,6 @@ export function NewProject({
             )}
           </div>
 
-          {/* An empty folder: git, or not. */}
           <div
             className="yl-acc"
             data-open={kind === 'empty' || undefined}
