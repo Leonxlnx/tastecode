@@ -1,0 +1,225 @@
+// @vitest-environment happy-dom
+import { act, useRef, type ReactNode } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  downloadStatus,
+  Downloads,
+  FindBar,
+  nextZoom,
+  useBrowserKeys,
+  ZoomLevel,
+  type PageView,
+} from './BrowserTools'
+import type { BrowserDownload, BrowserKey } from './shell'
+
+// The panel's Tool button, without the rest of the panel module (which starts the window's
+// demo engine and leaves its timers running after the test).
+vi.mock('../../panel/parts', () => ({
+  Tool: ({
+    label,
+    onClick,
+    disabled,
+    children,
+  }: {
+    label: string
+    onClick: () => void
+    disabled?: boolean
+    children: ReactNode
+  }) => (
+    <button aria-label={label} disabled={disabled} onClick={onClick}>
+      {children}
+    </button>
+  ),
+}))
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+/** The desktop shell's Browser calls, recorded; the test plays what the shell says. */
+const shell = vi.hoisted(() => ({
+  keys: new Set<(guest: number, key: string) => void>(),
+  downloads: new Set<(download: unknown) => void>(),
+  actions: [] as [string, string][],
+}))
+;(globalThis as { harness?: unknown }).harness = {
+  onBrowserShortcut: (listener: (guest: number, key: string) => void) => {
+    shell.keys.add(listener)
+    return () => shell.keys.delete(listener)
+  },
+  onBrowserDownload: (listener: (download: unknown) => void) => {
+    shell.downloads.add(listener)
+    return () => shell.downloads.delete(listener)
+  },
+  browserDownloadAction: async (id: string, action: string) => {
+    shell.actions.push([id, action])
+  },
+}
+
+let root: Root
+let host: HTMLElement
+beforeEach(() => {
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  shell.actions.length = 0
+})
+
+const download = (over: Partial<BrowserDownload>): BrowserDownload => ({
+  id: 'd1',
+  name: 'report.pdf',
+  state: 'progressing',
+  received: 0,
+  total: 0,
+  ...over,
+})
+
+describe('the page zoom', () => {
+  it('steps as a browser does and stays within its range', () => {
+    expect(nextZoom(1, 'zoomIn')).toBe(1.1)
+    expect(nextZoom(1.1, 'zoomIn')).toBe(1.25)
+    expect(nextZoom(1, 'zoomOut')).toBe(0.9)
+    expect(nextZoom(0.25, 'zoomOut')).toBe(0.25)
+    expect(nextZoom(5, 'zoomIn')).toBe(5)
+    expect(nextZoom(1.75, 'zoomReset')).toBe(1)
+    // A level set elsewhere (between two steps) goes to the next step.
+    expect(nextZoom(1.17, 'zoomIn')).toBe(1.25)
+    expect(nextZoom(1.17, 'zoomOut')).toBe(1.1)
+  })
+
+  it('shows the level only while it is not 100 %, and resets on a click', () => {
+    const reset = vi.fn()
+    act(() => root.render(<ZoomLevel factor={1} onReset={reset} />))
+    expect(host.textContent).toBe('')
+    act(() => root.render(<ZoomLevel factor={1.25} onReset={reset} />))
+    expect(host.textContent).toBe('125 %')
+    act(() => host.querySelector('button')!.click())
+    expect(reset).toHaveBeenCalledOnce()
+  })
+})
+
+describe('keys pressed inside the page', () => {
+  function Keys({ guest, onKey }: { guest: number | null; onKey: (key: BrowserKey) => void }) {
+    useBrowserKeys(guest, onKey)
+    return null
+  }
+
+  it('reach the Browser that shows that page, and only it', () => {
+    const onKey = vi.fn()
+    act(() => root.render(<Keys guest={7} onKey={onKey} />))
+    for (const listener of shell.keys) listener(8, 'reload')
+    for (const listener of shell.keys) listener(7, 'find')
+    expect(onKey).toHaveBeenCalledExactlyOnceWith('find')
+    act(() => root.render(<Keys guest={null} onKey={onKey} />))
+    expect(shell.keys.size).toBe(0)
+  })
+})
+
+describe('find in page', () => {
+  function page() {
+    const el = document.createElement('div') as unknown as PageView
+    el.findInPage = vi.fn(() => 1)
+    el.stopFindInPage = vi.fn()
+    return el
+  }
+  function Find({ el, onClose }: { el: PageView; onClose: () => void }) {
+    const view = useRef<PageView | null>(el)
+    return <FindBar view={view} open ask={1} onClose={onClose} />
+  }
+  const type = (field: HTMLInputElement, value: string) => {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    set.call(field, value)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+
+  it('searches as you type, steps with Enter and Shift+Enter, and counts the matches', () => {
+    const el = page()
+    const onClose = vi.fn()
+    act(() => root.render(<Find el={el} onClose={onClose} />))
+    const field = host.querySelector('input')!
+    expect(document.activeElement).toBe(field)
+
+    act(() => type(field, 'total'))
+    expect(el.findInPage).toHaveBeenLastCalledWith('total', { forward: true, findNext: true })
+    act(() => {
+      const found = Object.assign(new Event('found-in-page'), {
+        result: { activeMatchOrdinal: 2, matches: 5 },
+      })
+      el.dispatchEvent(found)
+    })
+    expect(host.querySelector('.yl-find__count')!.textContent).toBe('2/5')
+
+    act(() => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    expect(el.findInPage).toHaveBeenLastCalledWith('total', { forward: true, findNext: false })
+    act(() =>
+      field.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true }),
+      ),
+    )
+    expect(el.findInPage).toHaveBeenLastCalledWith('total', { forward: false, findNext: false })
+
+    act(() => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    expect(el.stopFindInPage).toHaveBeenCalledWith('keepSelection')
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('says when nothing matches and clears the page when the field is emptied', () => {
+    const el = page()
+    act(() => root.render(<Find el={el} onClose={vi.fn()} />))
+    const field = host.querySelector('input')!
+    act(() => type(field, 'zzz'))
+    act(() => {
+      el.dispatchEvent(Object.assign(new Event('found-in-page'), { result: { matches: 0 } }))
+    })
+    expect(host.querySelector('.yl-find__count')!.textContent).toBe('None')
+    act(() => type(field, ''))
+    expect(el.stopFindInPage).toHaveBeenCalledWith('clearSelection')
+  })
+})
+
+describe('downloads', () => {
+  it('words each state', () => {
+    expect(downloadStatus(download({ received: 512, total: 2048 }))).toBe('512 B of 2 KB')
+    expect(downloadStatus(download({ received: 3 * 1024 * 1024 }))).toBe('3.0 MB')
+    expect(downloadStatus(download({ state: 'completed', received: 2048 }))).toBe('Done · 2 KB')
+    expect(downloadStatus(download({ state: 'cancelled' }))).toBe('Cancelled')
+    expect(downloadStatus(download({ state: 'interrupted' }))).toBe('Failed')
+  })
+
+  it('lists what the shell reports, with Cancel while running and Show after', () => {
+    act(() => root.render(<Downloads />))
+    expect(host.querySelector('ul')).toBeNull()
+    const tell = (one: BrowserDownload) =>
+      act(() => {
+        for (const listener of shell.downloads) listener(one)
+      })
+
+    tell(download({ received: 50, total: 100 }))
+    expect(host.textContent).toContain('report.pdf')
+    expect(host.querySelector('[role="progressbar"]')!.getAttribute('aria-valuenow')).toBe('50')
+    const cancel = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!
+    act(() => cancel.click())
+    expect(shell.actions).toEqual([['d1', 'cancel']])
+
+    tell(download({ state: 'completed', received: 100, total: 100 }))
+    expect(host.querySelectorAll('li')).toHaveLength(1)
+    expect(host.querySelector('[role="progressbar"]')).toBeNull()
+    const show = [...host.querySelectorAll('button')].find((b) =>
+      b.textContent?.startsWith('Show'),
+    )!
+    act(() => show.click())
+    expect(shell.actions.at(-1)).toEqual(['d1', 'show'])
+
+    tell(download({ id: 'd2', name: 'second.zip' }))
+    expect(host.querySelector('li')!.textContent).toContain('second.zip')
+
+    const remove = host
+      .querySelectorAll('li')[1]!
+      .querySelector('button[aria-label="Remove from list"]')!
+    act(() => (remove as HTMLButtonElement).click())
+    expect(host.querySelectorAll('li')).toHaveLength(1)
+  })
+})

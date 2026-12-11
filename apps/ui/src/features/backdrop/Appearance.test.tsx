@@ -1,0 +1,152 @@
+// @vitest-environment happy-dom
+import { act, type ReactNode } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// Settings' own pieces, plain: what is checked here is what the section does with them.
+vi.mock('../../Settings', () => ({
+  Heading: ({ title, children }: { title: string; children?: ReactNode }) => (
+    <div data-heading={title}>{children}</div>
+  ),
+  Toggle: ({
+    label,
+    on,
+    onChange,
+  }: {
+    label: string
+    on: boolean
+    onChange: (on: boolean) => void
+  }) => <button role="switch" aria-label={label} aria-checked={on} onClick={() => onChange(!on)} />,
+  Segments: ({
+    label,
+    value,
+    options,
+    onChange,
+  }: {
+    label: string
+    value: string
+    options: { id: string; label: string }[]
+    onChange: (id: string) => void
+  }) => (
+    <div role="radiogroup" aria-label={label}>
+      {options.map((one) => (
+        <button
+          key={one.id}
+          role="radio"
+          aria-checked={value === one.id}
+          onClick={() => onChange(one.id)}
+        >
+          {one.label}
+        </button>
+      ))}
+    </div>
+  ),
+}))
+vi.mock('../../pages/SwapText', () => ({ SwapText: ({ text }: { text: string }) => <>{text}</> }))
+// No field here: the canvas and its worker are DitherField's (DitherField.test.tsx).
+vi.mock('./Backdrop', () => ({ Backdrop: () => null }))
+
+let page: HTMLDivElement
+let root: Root
+
+beforeAll(() => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+})
+
+beforeEach(async () => {
+  localStorage.clear()
+  vi.resetModules()
+  page = document.createElement('div')
+  document.body.append(page)
+  root = createRoot(page)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  page.remove()
+})
+
+async function open() {
+  const { Appearance } = await import('./Appearance')
+  const config = await import('./config')
+  await act(async () => root.render(<Appearance />))
+  return config
+}
+const q = <T extends HTMLElement = HTMLElement>(sel: string) => page.querySelector<T>(sel)
+const press = (el: HTMLElement | null) =>
+  act(async () => {
+    el?.click()
+  })
+const named = (role: string, name: string) =>
+  [...page.querySelectorAll<HTMLElement>(`[role="${role}"]`)].find(
+    (el) => el.getAttribute('aria-label') === name || el.textContent?.trim() === name,
+  ) ?? null
+
+describe('Settings › Appearance', () => {
+  it('starts off with only the switch, and turning it on shows the presets and the look', async () => {
+    const config = await open()
+    expect(config.backdrop().source).toBe('off')
+    expect(q('.yl-bg__presets')).toBeNull()
+    await press(named('switch', 'Animated background'))
+    expect(config.backdrop().source).toBe('pattern')
+    expect(page.querySelectorAll('.yl-bg__preset')).toHaveLength(8)
+    expect(named('radiogroup', 'Pattern')).not.toBeNull()
+    expect(localStorage.getItem('yolren.backdrop')).toContain('"source":"pattern"')
+  })
+
+  it('takes a preset whole and shows it as the chosen one', async () => {
+    const config = await open()
+    await press(named('switch', 'Animated background'))
+    const vivid = [...page.querySelectorAll<HTMLElement>('.yl-bg__preset')].find((el) =>
+      el.textContent?.includes('Vivid'),
+    )!
+    await press(vivid)
+    expect(config.presetOf(config.backdrop())?.id).toBe('vivid')
+    expect(vivid.getAttribute('aria-checked')).toBe('true')
+    // Changing one part makes it no preset at all.
+    await press(named('radio', 'Tiles'))
+    expect(config.backdrop().pattern).toBe('tiles')
+    expect(config.presetOf(config.backdrop())).toBeUndefined()
+    expect(vivid.getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('steps numbers within their range, landing on the step grid from an odd value', async () => {
+    const config = await open()
+    await press(named('switch', 'Animated background'))
+    // Streaks: amount 22.
+    await press([...page.querySelectorAll<HTMLElement>('.yl-bg__preset')][1]!)
+    expect(config.backdrop().amount).toBe(22)
+    await press(q('[aria-label="More amount"]'))
+    expect(config.backdrop().amount).toBe(25)
+    await press(q('[aria-label="Less amount"]'))
+    await press(q('[aria-label="Less amount"]'))
+    expect(config.backdrop().amount).toBe(15)
+    // Reach is at 100 here: no further.
+    expect(q<HTMLButtonElement>('[aria-label="More reach"]')).toHaveProperty('disabled', true)
+  })
+
+  it('offers hue and saturation only for a custom colour, and the angle only for directional patterns', async () => {
+    await open()
+    await press(named('switch', 'Animated background'))
+    expect(q('[aria-label="Hue"]')).toBeNull()
+    await press(named('radio', 'Custom'))
+    expect(q('[aria-label="Hue"]')).not.toBeNull()
+    expect(q('[aria-label="Saturation"]')).not.toBeNull()
+    expect(q('[aria-label="Angle"]')).not.toBeNull()
+    await press(named('radio', 'Aurora'))
+    expect(q('[aria-label="Angle"]')).toBeNull()
+  })
+
+  it('resets to the default, which is off', async () => {
+    const config = await open()
+    await press(named('switch', 'Animated background'))
+    await press(named('radio', 'Mint'))
+    await press(
+      [...page.querySelectorAll<HTMLButtonElement>('button')].find(
+        (b) => b.textContent === 'Reset',
+      )!,
+    )
+    expect(config.backdrop()).toEqual(config.DEFAULT_BACKDROP)
+    expect(q('.yl-bg__presets')).toBeNull()
+  })
+})

@@ -281,6 +281,8 @@ export function createChatService(deps: {
       model: chat.settings.model ?? entry?.session.model ?? before.model ?? '',
       effort: chat.settings.effort ?? before.effort ?? '',
       mode: chat.settings.approval ? modeOf(chat.settings.approval) : before.mode,
+      // Plan mode is the window's and the chat's turns' (ChatMirror), not a server setting.
+      ...(before.plan ? { plan: true } : {}),
     }
   }
 
@@ -884,6 +886,9 @@ export function createChatService(deps: {
         clientSubmissionId: id,
         ...(attachments.length > 0 ? { attachments } : {}),
         ...(says ? choice(setup, chat.source) : {}),
+        // Plan mode goes as asked: the server refuses it for a source that can't plan, rather
+        // than the message running as one that may change files.
+        ...(setup.plan ? { plan: true } : {}),
       })
       chat.mirror.setQueued(id, result.queued)
       // Sent to steer: it waits only until the agent is handed it (where it can be; else it

@@ -442,6 +442,54 @@ fixture; `chat/smooth.tsx` and `styles/features/stream.css`, ours, say how it is
   came, a line ahead and then nothing; the classic interface (v0.5.1) revealed it 100-180 ms
   behind the agent at an even pace.
 
+### `apps/ui/src`: the animated background (2026-12-11)
+
+Ported from Sable into `features/backdrop/` (ours) and `styles/features/backdrop.css` (ours).
+
+- `pages/NewDesign.tsx`: `<HomeBackdrop />` first in the New chat page's body, and its import.
+  It renders nothing while the background is off (the default). Why: the field sits behind the
+  page's content.
+- `Settings.tsx`: an Appearance section (`'appearance'` in `SettingsSection`, its `SECTIONS`
+  entry after General with `AppearanceNavIcon`, one render line, the import). Why: the
+  background's settings.
+
+### `apps/ui/src`: line comments in Changes (2026-12-10)
+
+Comments on a diff's lines, gathered as the chat's pending review and sent to it as one message
+(`features/review/`, ours; styles in `styles/features/review.css`, ours).
+
+- `panel/Changes.tsx`: `Diff` takes the file's name and calls `useLineComments(file)`; each line
+  is drawn in a `Fragment` with what goes under it, its number is our button when the line takes
+  a comment (else his `span`, unchanged), and a picked line gets `data-picked`; comments whose
+  lines are no longer drawn go after the last line. `ChangesPane` draws `ReviewBar` between the
+  list and `CommitBox`; its count opens the files the comments are on. Why: the user asked for
+  line comments in the diff, as other apps have them. Without a chat on the card nothing
+  changes.
+- `styles/features/review.css` (ours) styles `.yl-diff__line[data-picked]` (a shade over the
+  line) and `.f-review-n` beside his `.yl-diff__n`; his rules are not changed.
+
+### Plan mode (2026-12-11)
+
+A chat can plan first: its agent explores and writes a plan but changes no files, and the plan
+comes back as a card with Build it and Revise. His mode menu's reference has a Plan row
+(`DESIGN.md`); it is wired here. Ours: `chat/plan.ts` (the row and every word), `chat/PlanCard.tsx`
+(his wrap-up box holding a plan), `styles/features/plan.css`, the engine's part.
+
+- `packages/host-contracts/src/index.ts`: `ChatSetup` is `{…} & ChatSetupExtras` (`plan?`) and
+  the text `ChatItem` is `({…} & ChatTextExtras)` (`plan?: 'native' | 'plain'`), both from
+  `chat-extra.ts`; the import names them. Why: a chat's plan mode and its plans.
+- `Composer.tsx`: `planning` state, kept from the chat's `setup.plan` (one more field in the
+  setup stamp); where the agent can plan (`AgentCan.plan`), the Mode menu lists `PLAN_MODE`
+  after the access levels and the chip shows it while plan mode is on (`chip` in place of
+  `mode` in the chip and the menu's `value`); picking an access level ends plan mode; `choose`
+  takes `plan`; a message goes with `plan: true` in plan mode; `/plan` toggles it. Why: the
+  toggle on the chat box.
+- `chat/ChatView.tsx`: a text row with `plan` is a `PlanCard`; `readyPlan`, the newest plan with
+  nothing said since, looked for only while the chat is at rest, and `early` says for a plan
+  whether it is not that one. Why: the card offers Build it and Revise on the plan to build.
+- `chat/commands.ts`: `/plan` in `OWN`, offered only with `CommandContext.plan`, and an agent's
+  own `/plan` hidden. Why: plan mode from the keyboard.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
