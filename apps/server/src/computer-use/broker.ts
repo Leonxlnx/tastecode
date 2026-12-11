@@ -143,6 +143,8 @@ export class ComputerUseBroker {
     if (ask) this.#settle(ask, 'deny')
     if (this.#allowed.get(threadId) !== WHOLE_CHAT) this.#allowed.delete(threadId)
     this.#declined.delete(threadId)
+    // A turn the user stopped must not go on typing inside the helper.
+    this.#endAction(threadId)
     if (this.#controlling.delete(threadId)) this.#changed()
   }
 
@@ -206,6 +208,9 @@ export class ComputerUseBroker {
       const stop = new AbortController()
       this.#stops.set(threadId, stop)
       this.#acting = threadId
+      // The agent hung up (its engine cancelled the call): the action under way ends too.
+      const hungUp = () => this.#endAction(threadId)
+      signal.addEventListener('abort', hungUp, { once: true })
       try {
         return await this.#act(driver, request, combo, AbortSignal.any([signal, stop.signal]))
       } catch (error) {
@@ -215,6 +220,7 @@ export class ComputerUseBroker {
         if (error instanceof ComputerDriverError) throw new AgentToolError(error.message)
         throw error
       } finally {
+        signal.removeEventListener('abort', hungUp)
         this.#acting = undefined
         if (this.#stops.get(threadId) === stop) this.#stops.delete(threadId)
       }
@@ -375,6 +381,11 @@ export class ComputerUseBroker {
     this.#allowed.delete(threadId)
     this.#declined.delete(threadId)
     this.#controlling.delete(threadId)
+    this.#endAction(threadId)
+  }
+
+  /** Ends the chat's action under way, if any. */
+  #endAction(threadId: string): void {
     const stop = this.#stops.get(threadId)
     if (stop) {
       this.#stops.delete(threadId)
