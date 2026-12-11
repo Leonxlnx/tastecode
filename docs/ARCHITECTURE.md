@@ -1113,6 +1113,35 @@ right workspace panel as a `simulator` tool tab and are configured from **Settin
 
 ---
 
+## Computer use for agents
+
+Agents can see this computer's main screen and work its mouse and keyboard through TasteCode's
+own tools, not through what an agent CLI brings, so every provider with `agentTools` gets the
+same behaviour (`apps/server/src/computer-use/`).
+
+- **Tools.** `computer_screenshot`, `computer_click`, `computer_type`, `computer_key` and
+  `computer_scroll` on the reserved `tastecode` agent-tools MCP server. The screen comes back
+  scaled to fit 1280 x 800; coordinates are pixels of that picture and the server maps them to
+  the screen. What the screen shows reaches the agent as data, not instructions.
+- **Consent.** Off until the user turns it on (app setting `computer-use`); listed only while on
+  and only where a driver exists. Each chat then asks before its first action, whatever its
+  access level, through the same server-owned `permissions` approval that sub-agent starts use:
+  approve holds for the turn, approve-session for the chat. Sub-agents and side chats cannot use it.
+- **Control.** One chat controls the computer at a time and one action runs at a time. A chat
+  controls it from its first allowed action until its turn ends (`computerUse.changed` tells
+  windows). `computerUse.stop` ends the action under way, takes the permission back and stops
+  the turn; the turn's own end or a cancelled call also ends an action under way.
+- **Windows driver.** A Windows PowerShell 5.1 script compiles a small C# class once and answers
+  JSON lines on stdio: GDI `CopyFromScreen` for the picture, `SendInput` for pointer, wheel and
+  keys (Unicode typing), DPI-aware. It runs with `-File` from the data folder through the system
+  copy of PowerShell; one process serves the server and ends after five idle minutes. Ending it
+  is how an action under way is stopped. macOS has no driver yet (`available: false`).
+- **Tests.** The real driver runs against the real screen only on a hosted Windows CI runner
+  (`windows-driver.ci.test.ts`: its own window, a screenshot, a click, typing, keys); everywhere
+  else it is skipped, because on a developer's computer it would act on their desktop.
+
+---
+
 ## Layout
 
 ```
@@ -1202,3 +1231,4 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-11-23 | Added local iOS/Android Simulator workspace tabs, Settings › Simulator, ticketed loopback stream proxy, typed `simctl`/`adb` controls, and per-thread `/mcp` agent device tools.                                                                                                                          |
 | 2026-12-04 | Drew structural thread events once per frame instead of on arrival; the state is still reduced at once, and an answer or a status event draws early.                                                                                                                                                      |
 | 2026-12-08 | Replaced the classic client (`apps/web`, deleted) with the designer's interface (`apps/ui`) on `dev`: chats, agents and shell signals through a renderer-side engine on the server, terminals, files, git, GitHub and the simulator through his host utility process; light theme only for now.           |
+| 2026-12-11 | Added computer use for agents: TasteCode's own screenshot, click, type, key and scroll tools (Windows driver), off by default, asked per chat, one chat at a time, with Stop.                                                                                                                             |
