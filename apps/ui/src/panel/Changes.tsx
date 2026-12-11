@@ -1,10 +1,11 @@
 import type { Change } from '@yolren/contracts'
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { play, snapshot, type Snapshot } from '../flip'
 import { readChanges, readPatch, type Changes } from '../host'
 import { CollapseIcon, RefreshIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
+import { ReviewBar, useLineComments } from '../features/review/Review'
 import { CommitBox } from './Commit'
 import { Empty, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './parts'
 
@@ -163,6 +164,11 @@ export function ChangesPane({ active }: PaneProps) {
           </div>
         )}
       </div>
+      <ReviewBar
+        onShow={(shown) =>
+          setOpenFiles((all) => [...all, ...shown.filter((one) => !all.includes(one))])
+        }
+      />
       {folder.path && data?.repo && (
         <CommitBox
           key={folder.path}
@@ -239,7 +245,7 @@ function ChangeRow({
         </span>
       </button>
       <div className="yl-acc" data-open={open || undefined}>
-        <div className="yl-acc__inner">{drawn && <Diff patch={patch} />}</div>
+        <div className="yl-acc__inner">{drawn && <Diff file={change.file} patch={patch} />}</div>
       </div>
     </div>
   )
@@ -273,8 +279,9 @@ function parse(patch: string): Line[] {
   return lines
 }
 
-function Diff({ patch }: { patch: Patch | undefined }) {
+function Diff({ file, patch }: { file: string; patch: Patch | undefined }) {
   const [all, setAll] = useState(false)
+  const review = useLineComments(file)
   if (!patch || patch.patch === '') {
     return (
       <div className="yl-diff yl-diff--wait" aria-busy>
@@ -288,17 +295,22 @@ function Diff({ patch }: { patch: Patch | undefined }) {
     return <p className="yl-diff__quiet">A binary file: no lines to show.</p>
   const lines = parse(patch.patch)
   const shown = all ? lines : lines.slice(0, FIRST_LINES)
+  const marks = review?.marks(shown)
   return (
     <div className="yl-diff">
       {shown.map((line, i) => (
-        <div key={i} className="yl-diff__line" data-kind={line.kind}>
-          <span className="yl-diff__n">{line.n ?? ''}</span>
-          <span className="yl-diff__sign">
-            {line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ''}
-          </span>
-          <span className="yl-diff__text">{line.text || ' '}</span>
-        </div>
+        <Fragment key={i}>
+          <div className="yl-diff__line" data-kind={line.kind} data-picked={marks?.picked(i)}>
+            {marks?.number(line, i) ?? <span className="yl-diff__n">{line.n ?? ''}</span>}
+            <span className="yl-diff__sign">
+              {line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ''}
+            </span>
+            <span className="yl-diff__text">{line.text || ' '}</span>
+          </div>
+          {marks?.under(i)}
+        </Fragment>
       ))}
+      {marks?.rest}
       {!all && lines.length > FIRST_LINES && (
         <button className="yl-more" onClick={() => setAll(true)}>
           Show all {lines.length.toLocaleString()} lines
