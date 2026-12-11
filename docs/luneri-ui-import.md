@@ -453,6 +453,20 @@ comes back as a card with Build it and Revise. His mode menu's reference has a P
 - `chat/commands.ts`: `/plan` in `OWN`, offered only with `CommandContext.plan`, and an agent's
   own `/plan` hidden. Why: plan mode from the keyboard.
 
+### Computer use (2026-12-11)
+
+An agent can use this computer's screen, mouse and keyboard through TasteCode's own tools
+(`computerUse.*` on the server); ours: `packages/host-contracts/src/computer-extra.ts`,
+`engine/computer/service.ts`, `features/computer/`, `settings/ComputerUse.tsx` (shown from
+`settings/AgentGroups.tsx`, ours).
+
+- `packages/host-contracts/src/index.ts`: imports and re-exports `computer-extra.ts`;
+  `| ComputerClientMessage` in `ClientMessage`, `| ComputerHostMessage` in `HostMessage`. Why:
+  the window turns computer use on and off and stops it.
+- `chat/ChatView.tsx`: `<ComputerRow chat={id} />` (`features/computer/ComputerRow.tsx`, ours)
+  between the working row and the goal. Why: while the chat's agent uses the computer, the chat
+  says so over its box, with Stop.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

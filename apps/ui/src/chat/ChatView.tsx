@@ -63,6 +63,7 @@ import {
 } from './store'
 import '../styles/chat.css'
 import { ContinueRow } from './ErrorActions'
+import { ComputerRow } from '../features/computer/ComputerRow'
 import { rowsOf, type Row } from './rows'
 import { useTurnWindow } from './window'
 import { phaseOf, useThinkingWord } from './words'
@@ -682,6 +683,7 @@ export function ChatView({
             </div>
           </div>
         </div>
+        <ComputerRow chat={id} />
         <div className="yl-acc yl-thread__goal" data-open={goal ? '' : undefined} inert={!goal}>
           <div className="yl-acc__inner">
             {goal && <GoalCard goal={goal} onClear={() => keepGoal(id, null)} />}
