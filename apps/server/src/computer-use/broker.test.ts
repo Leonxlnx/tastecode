@@ -1,0 +1,387 @@
+import type { ComputerUseStatus, DomainEvent } from '@harness/contracts'
+import { describe, expect, it, vi } from 'vitest'
+import { AgentToolError } from '../agent-tools-mcp.js'
+import { COMPUTER_APPROVAL_PREFIX, ComputerUseBroker, type ComputerUseHost } from './broker.js'
+import { ComputerDriverError, type ComputerDriver } from './driver.js'
+
+/** A driver that records what it was asked and touches nothing. */
+function fakeDriver(overrides: Partial<ComputerDriver> = {}) {
+  const calls: unknown[][] = []
+  const driver: ComputerDriver = {
+    screen: vi.fn(async () => ({ width: 1920, height: 1080 })),
+    screenshot: vi.fn(async (picture) => {
+      calls.push(['screenshot', picture])
+      return { png: 'iVBORw0KGgo=', screen: { width: 1920, height: 1080 } }
+    }),
+    click: vi.fn(async (at, button, count) => {
+      calls.push(['click', at, button, count])
+    }),
+    type: vi.fn(async (text) => {
+      calls.push(['type', text])
+    }),
+    key: vi.fn(async (combo) => {
+      calls.push(['key', combo])
+    }),
+    scroll: vi.fn(async (at, dx, dy) => {
+      calls.push(['scroll', at, dx, dy])
+    }),
+    close: vi.fn(),
+    ...overrides,
+  }
+  return { driver, calls }
+}
+
+function setup(options: { enabled?: boolean; driver?: ComputerDriver | null } = {}) {
+  const events: Array<{ threadId: string; event: DomainEvent }> = []
+  const statuses: ComputerUseStatus[] = []
+  const turns = new Map<string, string>([
+    ['chat-a', 'turn-1'],
+    ['chat-b', 'turn-9'],
+  ])
+  let enabled = options.enabled ?? true
+  const host: ComputerUseHost = {
+    turnOf: (threadId) => {
+      const turn = turns.get(threadId)
+      if (!turn) throw new AgentToolError('Computer use works from a running turn.')
+      return turn
+    },
+    record: (threadId, event) => events.push({ threadId, event }),
+    interrupt: vi.fn(async () => {}),
+    enabled: () => enabled,
+    setEnabled: (value) => {
+      enabled = value
+    },
+    changed: (status) => statuses.push(status),
+  }
+  const fake = fakeDriver()
+  const driver = options.driver === null ? undefined : (options.driver ?? fake.driver)
+  const broker = new ComputerUseBroker(host, driver, { now: () => 1_000, askWaitMs: 200 })
+  const signal = new AbortController().signal
+  const asks = () =>
+    events.flatMap(({ threadId, event }) =>
+      event.type === 'approval.requested' ? [{ threadId, ...event.request }] : [],
+    )
+  const resolved = () =>
+    events.flatMap(({ event }) => (event.type === 'approval.resolved' ? [event.id] : []))
+  /** Answers the newest ask as soon as it is on the chat. */
+  const answerNext = (decision: 'approve' | 'approve-session' | 'deny' | 'abort') => {
+    const seen = asks().length
+    const timer = setInterval(() => {
+      const ask = asks()[seen]
+      if (!ask) return
+      clearInterval(timer)
+      broker.answer(ask.threadId, ask.id, decision)
+    }, 1)
+  }
+  return { broker, host, events, statuses, turns, asks, resolved, answerNext, signal, ...fake }
+}
+
+describe('computer use broker', () => {
+  it('is not offered, and refuses, until the user turns it on', async () => {
+    const { broker, signal, asks } = setup({ enabled: false })
+    expect(broker.offered()).toBe(false)
+    expect(broker.status()).toEqual({ available: true, enabled: false, controlling: [] })
+    await expect(
+      broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal),
+    ).rejects.toThrow(/Computer use is off/)
+    expect(asks()).toEqual([])
+    broker.setEnabled(true)
+    expect(broker.offered()).toBe(true)
+  })
+
+  it('is never offered where there is no driver', async () => {
+    const { broker, signal } = setup({ driver: null })
+    expect(broker.offered()).toBe(false)
+    expect(broker.status().available).toBe(false)
+    await expect(
+      broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal),
+    ).rejects.toThrow(/not available/)
+  })
+
+  it('asks before the first action, whatever the access level, and acts once allowed', async () => {
+    const { broker, signal, asks, resolved, answerNext, calls, statuses } = setup()
+    answerNext('approve')
+    const answer = await broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+    expect(asks()).toEqual([
+      expect.objectContaining({
+        threadId: 'chat-a',
+        kind: 'permissions',
+        reason: expect.stringMatching(/^Control this computer/),
+        id: expect.stringMatching(new RegExp(`^${COMPUTER_APPROVAL_PREFIX}`)),
+      }),
+    ])
+    expect(resolved()).toEqual([asks()[0]!.id])
+    expect(answer.png).toBe('iVBORw0KGgo=')
+    expect(JSON.parse(answer.text)).toEqual({
+      width: 1280,
+      height: 720,
+      screen: { width: 1920, height: 1080 },
+    })
+    expect(calls).toEqual([['screenshot', { width: 1280, height: 720 }]])
+    // The chat now controls the computer, and every window heard so.
+    expect(statuses.at(-1)?.controlling).toEqual([{ threadId: 'chat-a', since: 1_000 }])
+
+    // "Allow" holds for the rest of the turn: no second question.
+    await broker.run(
+      { threadId: 'chat-a' },
+      { action: 'click', x: 640, y: 360, button: 'left', clicks: 2 },
+      signal,
+    )
+    expect(asks()).toHaveLength(1)
+    expect(calls.at(-1)).toEqual(['click', { x: 960, y: 540 }, 'left', 2])
+  })
+
+  it('asks again in the next turn after "Allow", but not after "Always this session"', async () => {
+    const { broker, signal, asks, answerNext, turns } = setup()
+    answerNext('approve')
+    await broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+    broker.turnEnded('chat-a')
+    turns.set('chat-a', 'turn-2')
+    answerNext('approve-session')
+    await broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+    expect(asks()).toHaveLength(2)
+    broker.turnEnded('chat-a')
+    turns.set('chat-a', 'turn-3')
+    await broker.run({ threadId: 'chat-a' }, { action: 'type', text: 'hi' }, signal)
+    expect(asks()).toHaveLength(2)
+  })
+
+  it('tells the agent the user said no, and does not ask again in that turn', async () => {
+    const { broker, signal, asks, answerNext, calls } = setup()
+    answerNext('deny')
+    await expect(
+      broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal),
+    ).rejects.toThrow(/did not allow computer use/)
+    await expect(
+      broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal),
+    ).rejects.toThrow(/did not allow computer use/)
+    expect(asks()).toHaveLength(1)
+    expect(calls).toEqual([])
+  })
+
+  it('stops the turn when the user answers "Stop the turn"', async () => {
+    const { broker, signal, answerNext, host } = setup()
+    answerNext('abort')
+    await expect(
+      broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal),
+    ).rejects.toThrow(AgentToolError)
+    expect(host.interrupt).toHaveBeenCalledWith('chat-a')
+  })
+
+  it('keeps one ask open across calls while the user has not answered', async () => {
+    const { broker, signal, asks } = setup()
+    await expect(
+      broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal),
+    ).rejects.toThrow(/has not answered yet/)
+    const pending = broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+    expect(asks()).toHaveLength(1)
+    expect(broker.answer('chat-a', asks()[0]!.id, 'approve')).toBe(true)
+    await expect(pending).resolves.toMatchObject({ png: 'iVBORw0KGgo=' })
+  })
+
+  it('leaves approvals that are not its own to the agent, and keeps late answers to its own', () => {
+    const { broker } = setup()
+    expect(broker.answer('chat-a', 'codex-approval-1', 'approve')).toBe(false)
+    expect(broker.answer('chat-a', `${COMPUTER_APPROVAL_PREFIX}gone`, 'approve')).toBe(true)
+  })
+
+  it('lets one chat control the computer at a time', async () => {
+    const { broker, signal, answerNext, asks } = setup()
+    answerNext('approve')
+    await broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+    await expect(
+      broker.run({ threadId: 'chat-b' }, { action: 'screenshot' }, signal),
+    ).rejects.toThrow(/Another chat controls this computer/)
+    // Chat B was not even asked.
+    expect(asks()).toHaveLength(1)
+    broker.turnEnded('chat-a')
+    answerNext('approve')
+    await expect(
+      broker.run({ threadId: 'chat-b' }, { action: 'screenshot' }, signal),
+    ).resolves.toBeDefined()
+  })
+
+  it('Stop ends the action under way, the permission and the turn', async () => {
+    let release!: () => void
+    const slow = fakeDriver({
+      type: vi.fn(
+        (_text: string, signal: AbortSignal) =>
+          new Promise<void>((resolve, reject) => {
+            release = resolve
+            signal.addEventListener('abort', () => reject(new ComputerDriverError('cancelled')))
+          }),
+      ),
+    })
+    const { broker, signal, answerNext, host, statuses, asks } = setup({ driver: slow.driver })
+    answerNext('approve-session')
+    await broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+    const typing = broker.run({ threadId: 'chat-a' }, { action: 'type', text: 'long' }, signal)
+    await vi.waitFor(() => expect(release).toBeDefined())
+    const status = broker.stop('chat-a')
+    await expect(typing).rejects.toThrow(/The user stopped computer use/)
+    expect(status.controlling).toEqual([])
+    expect(statuses.at(-1)?.controlling).toEqual([])
+    expect(host.interrupt).toHaveBeenCalledWith('chat-a')
+    // The helper is ended, which is what stops typing already handed to the system.
+    expect(slow.driver.close).toHaveBeenCalled()
+    // Even "Always this session" is gone: the next action asks again.
+    const again = broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+    await vi.waitFor(() => expect(asks()).toHaveLength(2))
+    broker.answer('chat-a', asks()[1]!.id, 'approve')
+    await expect(again).resolves.toBeDefined()
+  })
+
+  it('ends the action under way when the turn ends or the agent hangs up', async () => {
+    const typing = () =>
+      fakeDriver({
+        type: vi.fn(
+          (_text: string, signal: AbortSignal) =>
+            new Promise<void>((_resolve, reject) => {
+              signal.addEventListener('abort', () => reject(new ComputerDriverError('cancelled')))
+            }),
+        ),
+      })
+    // The user's own Stop of the turn.
+    const first = typing()
+    const a = setup({ driver: first.driver })
+    a.answerNext('approve-session')
+    await a.broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, a.signal)
+    const long = a.broker.run({ threadId: 'chat-a' }, { action: 'type', text: 'long' }, a.signal)
+    await vi.waitFor(() => expect(first.driver.type).toHaveBeenCalled())
+    a.broker.turnEnded('chat-a')
+    await expect(long).rejects.toThrow(AgentToolError)
+    expect(first.driver.close).toHaveBeenCalled()
+
+    // The engine cancelled the call.
+    const second = typing()
+    const b = setup({ driver: second.driver })
+    b.answerNext('approve-session')
+    await b.broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, b.signal)
+    const call = new AbortController()
+    const cancelled = b.broker.run(
+      { threadId: 'chat-a' },
+      { action: 'type', text: 'long' },
+      call.signal,
+    )
+    await vi.waitFor(() => expect(second.driver.type).toHaveBeenCalled())
+    call.abort()
+    await expect(cancelled).rejects.toThrow(AgentToolError)
+    expect(second.driver.close).toHaveBeenCalled()
+  })
+
+  it('drops an action that waited past the end of its turn, and keeps nobody in control', async () => {
+    let release!: () => void
+    const held = fakeDriver({
+      key: vi.fn(() => new Promise<void>((resolve) => (release = resolve))),
+    })
+    const { broker, signal, answerNext, turns, statuses } = setup({ driver: held.driver })
+    answerNext('approve-session')
+    await broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+    const first = broker.run({ threadId: 'chat-a' }, { action: 'key', keys: 'a' }, signal)
+    await vi.waitFor(() => expect(release).toBeDefined())
+    // A second action waits for the first; meanwhile the turn ends.
+    const second = broker.run({ threadId: 'chat-a' }, { action: 'type', text: 'late' }, signal)
+    turns.delete('chat-a')
+    broker.turnEnded('chat-a')
+    release()
+    await first.catch(() => undefined)
+    await expect(second).rejects.toThrow(/The turn ended/)
+    expect(held.driver.type).not.toHaveBeenCalled()
+    expect(broker.status().controlling).toEqual([])
+    expect(statuses.at(-1)?.controlling).toEqual([])
+  })
+
+  it('turning it off ends every permission and closes the helper, without stopping turns', async () => {
+    const { broker, signal, answerNext, host, driver } = setup()
+    answerNext('approve-session')
+    await broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+    const status = broker.setEnabled(false)
+    expect(status).toEqual({ available: true, enabled: false, controlling: [] })
+    expect(driver.close).toHaveBeenCalled()
+    expect(host.interrupt).not.toHaveBeenCalled()
+    await expect(
+      broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal),
+    ).rejects.toThrow(/Computer use is off/)
+  })
+
+  it('ends an unanswered ask with its turn', async () => {
+    const { broker, signal, asks, resolved, statuses } = setup()
+    const pending = broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+    await vi.waitFor(() => expect(asks()).toHaveLength(1))
+    broker.turnEnded('chat-a')
+    await expect(pending).rejects.toThrow(AgentToolError)
+    expect(resolved()).toEqual([asks()[0]!.id])
+    expect(statuses).toEqual([])
+  })
+
+  it('refuses points outside the picture and unknown keys without acting', async () => {
+    const { broker, signal, answerNext, calls, asks } = setup()
+    await expect(
+      broker.run({ threadId: 'chat-a' }, { action: 'key', keys: 'hyper+x' }, signal),
+    ).rejects.toThrow(/not a key name/)
+    // A wrong key name is refused before the user is bothered.
+    expect(asks()).toEqual([])
+    answerNext('approve')
+    await expect(
+      broker.run(
+        { threadId: 'chat-a' },
+        { action: 'click', x: 1280, y: 5, button: 'left', clicks: 1 },
+        signal,
+      ),
+    ).rejects.toThrow(/outside the screenshot, which is 1280 x 720/)
+    await broker.run({ threadId: 'chat-a' }, { action: 'key', keys: 'ctrl+shift+t' }, signal)
+    await broker.run(
+      { threadId: 'chat-a' },
+      { action: 'scroll', x: 0, y: 719, dx: 0, dy: 3 },
+      signal,
+    )
+    expect(calls).toEqual([
+      ['key', { modifiers: ['ctrl', 'shift'], key: 't' }],
+      ['scroll', { x: 0, y: 1079 }, 0, 3],
+    ])
+  })
+
+  it('passes a driver failure on in words the agent can read', async () => {
+    const failing = fakeDriver({
+      screenshot: vi.fn(async () => {
+        throw new ComputerDriverError('The screen could not be read: it may be locked.')
+      }),
+    })
+    const { broker, signal, answerNext } = setup({ driver: failing.driver })
+    answerNext('approve')
+    await expect(
+      broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal),
+    ).rejects.toThrow('The screen could not be read: it may be locked.')
+  })
+
+  it('runs one action at a time', async () => {
+    let inside = 0
+    let most = 0
+    const counting = fakeDriver({
+      key: vi.fn(async () => {
+        inside += 1
+        most = Math.max(most, inside)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        inside -= 1
+      }),
+    })
+    const { broker, signal, answerNext } = setup({ driver: counting.driver })
+    answerNext('approve')
+    await broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+    await Promise.all(
+      ['a', 'b', 'c'].map((key) =>
+        broker.run({ threadId: 'chat-a' }, { action: 'key', keys: key }, signal),
+      ),
+    )
+    expect(most).toBe(1)
+  })
+
+  it('Stop all releases every chat and closes the helper', async () => {
+    const { broker, signal, answerNext, driver, statuses } = setup()
+    answerNext('approve-session')
+    await broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+    broker.release()
+    expect(driver.close).toHaveBeenCalled()
+    expect(statuses.at(-1)?.controlling).toEqual([])
+  })
+})

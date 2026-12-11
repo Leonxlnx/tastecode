@@ -88,6 +88,7 @@ const PROVIDER_ROSTER_SETTING = 'provider-roster'
 const COMPOSER_DEFAULTS_SETTING = 'composer-defaults'
 const SUBAGENT_OTHER_PROVIDERS_SETTING = 'subagent-other-providers'
 const SUBAGENT_ACCOUNTS_SETTING = 'subagent-accounts'
+const COMPUTER_USE_SETTING = 'computer-use'
 const LIMIT_SNAPSHOT_SETTING = 'limit-snapshot'
 const CLI_VERSIONS_SETTING = 'cli-versions'
 const INSTALL_SIGN_INS_SETTING = 'install-sign-ins'
@@ -2967,6 +2968,15 @@ export class Store {
   setSubagentAccounts(accounts: SubagentAccounts): SubagentSettings {
     this.#writeAppSetting.run(SUBAGENT_ACCOUNTS_SETTING, accounts)
     return this.subagentSettings()
+  }
+
+  /** Whether agents may use the computer (screen, mouse, keyboard); off until the user turns it on. */
+  computerUseEnabled(): boolean {
+    return sqliteRow<StringValueRow>(this.#readAppSetting, COMPUTER_USE_SETTING)?.value === 'true'
+  }
+
+  setComputerUseEnabled(enabled: boolean): void {
+    this.#writeAppSetting.run(COMPUTER_USE_SETTING, String(enabled))
   }
 
   /** The desktop's provider roster; null until a desktop saved one. */
