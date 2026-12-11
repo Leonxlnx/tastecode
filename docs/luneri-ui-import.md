@@ -431,6 +431,17 @@ empty space as tall as those turns were when last drawn (`chat/window.ts`, ours,
   `rowsAfter`. Why: a turn's rows are no longer all siblings in the column.
 - `chat/rows.ts` (ours): `rowsOf` also says where each turn's rows start (`starts`).
 
+### `apps/ui/src`: the animated background (2026-12-11)
+
+Ported from Sable into `features/backdrop/` (ours) and `styles/features/backdrop.css` (ours).
+
+- `pages/NewDesign.tsx`: `<HomeBackdrop />` first in the New chat page's body, and its import.
+  It renders nothing while the background is off (the default). Why: the field sits behind the
+  page's content.
+- `Settings.tsx`: an Appearance section (`'appearance'` in `SettingsSection`, its `SECTIONS`
+  entry after General with `AppearanceNavIcon`, one render line, the import). Why: the
+  background's settings.
+
 ### `apps/ui/src`: line comments in Changes (2026-12-10)
 
 Comments on a diff's lines, gathered as the chat's pending review and sent to it as one message
