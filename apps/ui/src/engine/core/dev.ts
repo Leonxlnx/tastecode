@@ -19,6 +19,7 @@ export type {
   MethodName,
   Model,
   ParamsOf,
+  PlanMode,
   PlanStep,
   ProviderCommand,
   ProviderId,

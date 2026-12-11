@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Capabilities, ComputerUseStatus, DomainEvent, ProviderId } from '@harness/contracts'
 import type { AgentSession, ProviderRuntime, StartOptions } from './adapters.js'
 import { AGENT_TOOLS_SERVER_ID } from './agent-tools-mcp.js'
+import { ComputerUseAllowRefusedError } from './computer-use/broker.js'
 import type { ComputerDriver } from './computer-use/driver.js'
 import { McpConfigStore } from './mcp-config.js'
 import { Orchestrator } from './orchestrator.js'
@@ -186,7 +187,7 @@ describe('computer use in a chat', { timeout: 30_000 }, () => {
     // The chat shows that it waits for the user.
     expect(h.orchestrator.isTurnRunning(chat.id)).toBe(true)
 
-    h.orchestrator.respondToApproval(chat.id, ask.id, 'approve')
+    h.orchestrator.respondToApproval(chat.id, ask.id, 'approve', 'desktop')
     const answer = await shot
     expect(answer.isError).toBeUndefined()
     expect(answer.content[1]).toEqual({
@@ -224,18 +225,82 @@ describe('computer use in a chat', { timeout: 30_000 }, () => {
     const { chat, session, options } = await runningChat(h)
     const shot = tool(options, 'computer_screenshot')
     await until(() => asks(h.events).length === 1)
-    h.orchestrator.respondToApproval(chat.id, asks(h.events)[0]!.id, 'approve-session')
+    h.orchestrator.respondToApproval(chat.id, asks(h.events)[0]!.id, 'approve-session', 'desktop')
     await shot
     const status = h.orchestrator.stopComputerUse(chat.id)
     expect(status.controlling).toEqual([])
     await until(() => session.interrupted > 0)
   })
 
+  it('lets only the computer allow it: a phone may say no, never allow', async () => {
+    const h = harness()
+    h.orchestrator.setComputerUseEnabled(true)
+    const { chat, session, options } = await runningChat(h)
+    const shot = tool(options, 'computer_screenshot')
+    await until(() => asks(h.events).length === 1)
+    const ask = asks(h.events)[0]!
+    for (const decision of ['approve', 'approve-session'] as const) {
+      expect(() => h.orchestrator.respondToApproval(chat.id, ask.id, decision, 'phone')).toThrow(
+        ComputerUseAllowRefusedError,
+      )
+    }
+    // The question stays open, nothing ran, and the agent was told nothing.
+    expect(h.events).not.toContainEqual({
+      threadId: chat.id,
+      event: { type: 'approval.resolved', id: ask.id },
+    })
+    expect(h.driver.screenshot).not.toHaveBeenCalled()
+    expect(session.answered).toEqual([])
+    expect(h.orchestrator.computerUseStatus().controlling).toEqual([])
+
+    h.orchestrator.respondToApproval(chat.id, ask.id, 'deny', 'phone')
+    const answer = await shot
+    expect(answer.isError).toBe(true)
+    expect(answer.content[0]!.text).toMatch(/did not allow/)
+    expect(h.driver.screenshot).not.toHaveBeenCalled()
+  })
+
+  it('lets a phone stop the turn from the question', async () => {
+    const h = harness()
+    h.orchestrator.setComputerUseEnabled(true)
+    const { chat, session, options } = await runningChat(h)
+    const shot = tool(options, 'computer_screenshot')
+    await until(() => asks(h.events).length === 1)
+    h.orchestrator.respondToApproval(chat.id, asks(h.events)[0]!.id, 'abort', 'phone')
+    expect((await shot).isError).toBe(true)
+    await until(() => session.interrupted > 0)
+    expect(h.driver.screenshot).not.toHaveBeenCalled()
+  })
+
+  it('asks again after a phone writes to a chat the computer allowed "Always"', async () => {
+    const h = harness()
+    h.orchestrator.setComputerUseEnabled(true)
+    const { chat, options } = await runningChat(h)
+    const first = tool(options, 'computer_screenshot')
+    await until(() => asks(h.events).length === 1)
+    h.orchestrator.respondToApproval(chat.id, asks(h.events)[0]!.id, 'approve-session', 'desktop')
+    await first
+    await tool(options, 'computer_key', { keys: 'Enter' })
+    expect(asks(h.events)).toHaveLength(1)
+
+    h.orchestrator.withdrawComputerUse(chat.id)
+    const typed = tool(options, 'computer_type', { text: 'hi' })
+    await until(() => asks(h.events).length === 2)
+    const again = asks(h.events)[1]!
+    expect(() =>
+      h.orchestrator.respondToApproval(chat.id, again.id, 'approve-session', 'phone'),
+    ).toThrow(ComputerUseAllowRefusedError)
+    expect(h.driver.type).not.toHaveBeenCalled()
+    h.orchestrator.respondToApproval(chat.id, again.id, 'approve', 'desktop')
+    expect((await typed).isError).toBeUndefined()
+    expect(h.driver.type).toHaveBeenCalledWith('hi', expect.any(AbortSignal))
+  })
+
   it('leaves the agent its own approvals', async () => {
     const h = harness()
     h.orchestrator.setComputerUseEnabled(true)
     const { chat, session } = await runningChat(h)
-    h.orchestrator.respondToApproval(chat.id, 'agent-approval-7', 'approve')
+    h.orchestrator.respondToApproval(chat.id, 'agent-approval-7', 'approve', 'phone')
     expect(session.answered).toEqual(['agent-approval-7'])
   })
 

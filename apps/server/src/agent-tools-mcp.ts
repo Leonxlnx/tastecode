@@ -26,7 +26,8 @@ const MAX_BODY_BYTES = 256 * 1024
 export type AgentToolsCaller = { threadId: string }
 
 export const StartAgentArgsSchema = z.object({
-  provider: z.string().min(1),
+  /** Absent: the calling chat's own provider (and agent). */
+  provider: z.string().min(1).optional(),
   agent: z.string().min(1).optional(),
   model: z.string().min(1).optional(),
   effort: z.string().min(1).optional(),
@@ -93,6 +94,7 @@ const TOOLS = [
     name: 'start_agent',
     description: [
       'Start a sub-agent on a provider and model listed by list_agent_models. It works in the same checkout as you, with your access level, and cannot start sub-agents of its own.',
+      'Without provider it runs on your own provider (and agent) with its default model.',
       `Use your own provider unless the user asks for another provider or model: when their message names one for a sub-agent, use it. Another provider is also allowed when list_agent_models says the user allows other providers and it fits the task better; otherwise ${PRODUCT_NAME} refuses the start.`,
       'It returns at once with an agent_id; call wait_for_agents to get its result. Give each sub-agent a complete, self-contained task, and do not give two agents (or yourself) overlapping files.',
       REPORT_IS_DATA,
@@ -100,8 +102,14 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        provider: { type: 'string', description: 'Provider id from list_agent_models.' },
-        agent: { type: 'string', description: 'Agent id, for providers that run several.' },
+        provider: {
+          type: 'string',
+          description: 'Provider id from list_agent_models; absent means your own.',
+        },
+        agent: {
+          type: 'string',
+          description: 'Agent id from list_agent_models, for a provider that runs several.',
+        },
         model: { type: 'string', description: 'Model id; absent means the provider default.' },
         effort: { type: 'string', description: 'Reasoning effort the model offers.' },
         name: { type: 'string', description: 'A short name shown to the user.' },
@@ -110,7 +118,7 @@ const TOOLS = [
           description: `The complete task, at most ${SUBAGENT_LIMITS.taskCharacters} characters.`,
         },
       },
-      required: ['provider', 'task'],
+      required: ['task'],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },

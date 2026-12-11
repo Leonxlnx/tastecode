@@ -5,6 +5,7 @@
  */
 import type { ToolAgent } from '@yolren/contracts'
 import type { ProviderId } from '../core/dev'
+import { DEFAULT_ACCOUNT_ID } from '../core/dev-agents'
 import type { Connection, RosterStore } from '../core/types'
 
 /**
@@ -27,6 +28,33 @@ export function toolAgents(roster: RosterStore): ToolAgent[] {
 export const providerOf = (roster: RosterStore, agent: string): ProviderId | undefined =>
   roster.source(agent)?.ref.provider
 
+/**
+ * The account an agent's own servers and skills are read and changed as: the one asked for,
+ * else the one its new chats start on. Undefined: its default account, which the server
+ * answers for when a call names none.
+ */
+export function accountOf(
+  roster: RosterStore,
+  provider: ProviderId | undefined,
+  asked?: string,
+): string | undefined {
+  return ownAccount(asked || (provider ? roster.activeAccount(provider) : undefined))
+}
+
+/** An account as this service keeps it: undefined for the default one. */
+export const ownAccount = (account: string | undefined) =>
+  account && account !== DEFAULT_ACCOUNT_ID ? account : undefined
+
+/** The account field of a call: none for the default account, as an older server expects. */
+export const accountField = (account: string | undefined) => (account ? { accountId: account } : {})
+
+/**
+ * Whether a push concerns an account. `pushed` as the push names it: a change push
+ * (`mcp.changed`, `skills.changed`) that names none may concern every account's list.
+ */
+export const pushedFor = (pushed: string | undefined, account: string | undefined) =>
+  pushed === undefined || ownAccount(pushed) === account
+
 /** How often the lease is renewed; the server lets one go a while after this. */
 export const LEASE_MS = 30_000
 
@@ -37,7 +65,8 @@ export const LEASE_MS = 30_000
  * client's `useProviderWatch`).
  */
 export function createLease(connection: Connection, target: 'mcp' | 'skills') {
-  let place: { provider: ProviderId; projectPath: string } | undefined
+  /** `accountId`: the account whose own list is watched; absent: the default one. */
+  let place: { provider: ProviderId; projectPath: string; accountId?: string } | undefined
   let timer: ReturnType<typeof setInterval> | undefined
   let pending = false
 
@@ -56,8 +85,13 @@ export function createLease(connection: Connection, target: 'mcp' | 'skills') {
   })
 
   return {
-    hold(next: { provider: ProviderId; projectPath: string } | undefined) {
-      if (next?.provider === place?.provider && next?.projectPath === place?.projectPath) return
+    hold(next: { provider: ProviderId; projectPath: string; accountId?: string } | undefined) {
+      if (
+        next?.provider === place?.provider &&
+        next?.projectPath === place?.projectPath &&
+        next?.accountId === place?.accountId
+      )
+        return
       place = next
       clearInterval(timer)
       timer = next ? setInterval(renew, LEASE_MS) : undefined
