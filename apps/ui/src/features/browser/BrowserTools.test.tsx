@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, useRef } from 'react'
+import { act, useRef, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -12,6 +12,26 @@ import {
   type PageView,
 } from './BrowserTools'
 import type { BrowserDownload, BrowserKey } from './shell'
+
+// The panel's Tool button, without the rest of the panel module (which starts the window's
+// demo engine and leaves its timers running after the test).
+vi.mock('../../panel/parts', () => ({
+  Tool: ({
+    label,
+    onClick,
+    disabled,
+    children,
+  }: {
+    label: string
+    onClick: () => void
+    disabled?: boolean
+    children: ReactNode
+  }) => (
+    <button aria-label={label} disabled={disabled} onClick={onClick}>
+      {children}
+    </button>
+  ),
+}))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 

@@ -6,6 +6,8 @@ import type { BrowserExtension, ExtensionsAnswer } from '../features/browser/she
 import { BrowserSettings } from './BrowserSettings'
 
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
+// Settings' heading only: the whole Settings module would start the window's demo engine.
+vi.mock('../Settings', () => ({ Heading: ({ title }: { title: string }) => <h2>{title}</h2> }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
