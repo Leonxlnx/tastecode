@@ -5,7 +5,7 @@
 import type { AgentExtras, AgentsStateExtras } from './agents-extra'
 import type { ChatDraftMessage, ChatQuestionExtras } from './answers-extra'
 import type { AgentsSetupClientMessage, AgentsSetupHostMessage } from './agentset-extra'
-import type { ChatCan, ChatSendExtras } from './chat-extra'
+import type { ChatCan, ChatSendExtras, ChatSetupExtras, ChatTextExtras } from './chat-extra'
 import type { ImageClientMessage, ImageHostMessage } from './image-extra'
 import type { PhoneClientMessage, PhoneHostMessage } from './phone-extra'
 import type { RepoClientMessage, RepoHostMessage } from './git-extra'
@@ -364,7 +364,7 @@ export type ChatSetup = {
   /** The account of its agent a new chat starts on, or a chat moves to (an id in
       `agents.state`). None: the agent's account in use. */
   account?: string
-}
+} & ChatSetupExtras
 
 export type ChatPart =
   | { text: string }
@@ -502,7 +502,7 @@ export type ChatItem =
       /** Sent while a turn was under way: it goes to the agent when that ends. */
       queued?: boolean
     }
-  | { id: string; kind: 'text'; text: string; live?: boolean }
+  | ({ id: string; kind: 'text'; text: string; live?: boolean } & ChatTextExtras)
   | { id: string; kind: 'thinking'; live?: boolean; ms?: number }
   | {
       id: string

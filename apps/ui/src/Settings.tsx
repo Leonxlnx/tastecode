@@ -53,6 +53,7 @@ import { GitHubSignIn } from './GitHubSignIn'
 import { host, revealEntry } from './host'
 import {
   AgentsIcon,
+  BrowserIcon,
   FailedIcon,
   GitHubIcon,
   GlobeIcon,
@@ -88,6 +89,8 @@ import { AgentGroups } from './settings/AgentGroups'
 import { AgentRunRows } from './settings/InstallCard'
 import { Models, ModelsIcon } from './settings/Models'
 import { About } from './settings/About'
+import { BrowserSettings } from './settings/BrowserSettings'
+import { browserProfileAvailable } from './features/browser/shell'
 import { Appearance, AppearanceNavIcon } from './features/backdrop/Appearance'
 
 const MAC = navigator.userAgent.includes('Mac')
@@ -312,6 +315,7 @@ export type SettingsSection =
   | 'github'
   | 'phone'
   | 'skills'
+  | 'browser'
   | 'shortcuts'
   | 'about'
 
@@ -325,6 +329,9 @@ const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'github', label: 'GitHub', icon: <GitHubIcon /> },
   { id: 'phone', label: 'Phone', icon: <PhoneNavIcon /> },
   { id: 'skills', label: 'Skills', icon: <ToolIcon /> },
+  ...(browserProfileAvailable()
+    ? [{ id: 'browser' as const, label: 'Browser', icon: <BrowserIcon /> }]
+    : []),
   { id: 'shortcuts', label: 'Keyboard shortcuts', icon: <KeyboardIcon /> },
   { id: 'about', label: 'About', icon: <InfoIcon /> },
 ]
@@ -1602,6 +1609,7 @@ export function Settings({
           {section === 'github' && <GitHub />}
           {section === 'phone' && <Phone />}
           {section === 'skills' && <Skills />}
+          {section === 'browser' && <BrowserSettings />}
           {section === 'shortcuts' && <Shortcuts />}
           {section === 'about' && <About />}
         </div>

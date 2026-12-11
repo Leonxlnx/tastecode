@@ -119,7 +119,7 @@ export function createHelpersService(deps: {
   /* ---------- The list ---------- */
 
   /** Where a helper TasteCode started runs, named as the roster names it, with its model,
-      and the account it runs as when that isn't its chat's own (on the chat's agent). */
+      and the account it runs as where that isn't plain (see `accountOf`). */
   function onOf(agent: Subagent, watch: Watch): string | undefined {
     if (!agent.provider) return undefined
     const ref = { provider: agent.provider, agent: agent.agent }
@@ -127,18 +127,18 @@ export function createHelpersService(deps: {
     return [name, agent.model, accountOf(agent, watch)].filter(Boolean).join(' · ')
   }
 
-  /** The name of the account a helper runs as (its address, else its name here), only when
-      it runs on its chat's own provider as another account than the chat. */
+  /** The name of the account a helper runs as (its address, else its name here): on its
+      chat's own agent only when that isn't the chat's account, on another agent whenever that
+      agent has several. An ACP agent or a harness signs in by itself, so it has none. */
   function accountOf(agent: Subagent, watch: Watch): string | undefined {
-    const chat = watch.thread ? projects.session(watch.thread)?.session : undefined
-    if (!chat || agent.agent !== undefined || chat.agent !== undefined) return undefined
-    if (agent.provider !== chat.provider) return undefined
-    const own = chat.accountId ?? DEFAULT_ACCOUNT
+    if (!agent.provider || agent.agent !== undefined) return undefined
+    const accounts = (roster as Partial<Roster>).accounts?.(agent.provider) ?? []
     const runs = agent.accountId ?? DEFAULT_ACCOUNT
-    if (runs === own) return undefined
-    const account = ((roster as Partial<Roster>).accounts?.(agent.provider) ?? []).find(
-      (one) => one.id === runs,
-    )
+    const chat = watch.thread ? projects.session(watch.thread)?.session : undefined
+    if (chat && chat.agent === undefined && chat.provider === agent.provider) {
+      if (runs === (chat.accountId ?? DEFAULT_ACCOUNT)) return undefined
+    } else if (accounts.length < 2) return undefined
+    const account = accounts.find((one) => one.id === runs)
     return account ? (account.email ?? account.label) : undefined
   }
 
