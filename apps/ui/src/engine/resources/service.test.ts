@@ -103,7 +103,10 @@ function project(path: string, provider: string): ServerProject {
   } as unknown as ServerProject
 }
 
-function setup(resolver: TestRequestResolver, options: { projects?: ServerProject[] } = {}) {
+function setup(
+  resolver: TestRequestResolver,
+  options: { projects?: ServerProject[]; active?: Record<string, string> } = {},
+) {
   const transport = new TestTransport(resolver)
   const connection = createConnection(transport)
   const projects = {
@@ -113,6 +116,7 @@ function setup(resolver: TestRequestResolver, options: { projects?: ServerProjec
   const roster = {
     known: true,
     defaults: () => ({ source: 'claude-code', model: 'opus' }),
+    activeAccount: (provider: string) => options.active?.[provider],
   } as unknown as RosterStore
   const lists: ResourceList[] = []
   const service = createResourcesService({
@@ -287,6 +291,75 @@ describe('the box’s lists in the engine', () => {
     await settle()
     expect(t.requests()).toHaveLength(2)
     expect(t.lists.at(-1)!.items).toHaveLength(2)
+  })
+
+  it('reads a chat’s own account’s lists, else those of the account new chats start on', async () => {
+    const t = setup((method) => (method === 'skills.list' ? SKILLS : SERVERS), {
+      active: { codex: 'work' },
+    })
+    // A chat on a second Codex account lists that account's skills and servers (bugs 46, 54).
+    t.service.handle({
+      type: 'resources.read',
+      cwd: CWD,
+      kind: 'skills',
+      agent: 'codex',
+      account: 'llp',
+    })
+    t.service.handle({
+      type: 'resources.read',
+      cwd: CWD,
+      kind: 'servers',
+      agent: 'codex',
+      account: 'llp',
+    })
+    // New chat with no account picked: the one its new chats start on.
+    t.service.handle({ type: 'resources.read', cwd: CWD, kind: 'skills', agent: 'codex' })
+    // A chat on the default account names it.
+    t.service.handle({
+      type: 'resources.read',
+      cwd: CWD,
+      kind: 'skills',
+      agent: 'codex',
+      account: 'default',
+    })
+    await settle()
+    expect(t.requests()).toEqual([
+      { method: 'skills.list', params: { provider: 'codex', projectPath: CWD, accountId: 'llp' } },
+      { method: 'mcp.list', params: { provider: 'codex', projectPath: CWD, accountId: 'llp' } },
+      { method: 'skills.list', params: { provider: 'codex', projectPath: CWD, accountId: 'work' } },
+      { method: 'skills.list', params: { provider: 'codex', projectPath: CWD } },
+    ])
+    // Each list says the account as the window named it, so it lands on the box that asked.
+    expect(t.lists.map((list) => [list.kind, list.account])).toEqual([
+      ['skills', 'llp'],
+      ['servers', 'llp'],
+      ['skills', undefined],
+      ['skills', 'default'],
+    ])
+  })
+
+  it('reads again only the lists of the account whose own list changed', async () => {
+    const t = setup(() => SKILLS)
+    t.service.handle({
+      type: 'resources.read',
+      cwd: CWD,
+      kind: 'skills',
+      agent: 'codex',
+      account: 'llp',
+    })
+    t.service.handle({ type: 'resources.read', cwd: CWD, kind: 'skills', agent: 'codex' })
+    await settle()
+    t.transport.emit('skills.changed', { provider: 'codex', projectPath: CWD, accountId: 'llp' })
+    await settle()
+    expect(t.requests().map((one) => one.params)).toEqual([
+      { provider: 'codex', projectPath: CWD, accountId: 'llp' },
+      { provider: 'codex', projectPath: CWD },
+      { provider: 'codex', projectPath: CWD, accountId: 'llp' },
+    ])
+    // A change that names no account may be any account's.
+    t.transport.emit('skills.changed', { provider: 'codex', projectPath: CWD })
+    await settle()
+    expect(t.requests()).toHaveLength(5)
   })
 
   it('reads every list again after a lost connection', async () => {
