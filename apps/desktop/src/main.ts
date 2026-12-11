@@ -33,7 +33,11 @@ import {
 } from 'electron'
 import type { PreviewCaptureRequest } from '@harness/contracts'
 import { PRODUCT_NAME, PRODUCT_OS_NAME } from '@harness/contracts/product'
-import { COMPUTER_USE_STOP_LABEL, ComputerUseOverlay } from './computer-use-overlay.js'
+import {
+  COMPUTER_USE_STOP_LABEL,
+  ComputerUseOverlay,
+  OVERLAY_BACKGROUND,
+} from './computer-use-overlay.js'
 import { applyDesktopPath, desktopPath } from '@harness/proc/desktop-path'
 import { killTree } from '@harness/proc/kill'
 import {
@@ -385,7 +389,7 @@ const computerUseOverlay = new ComputerUseOverlay({
       ...bounds,
       show: false,
       frame: false,
-      transparent: true,
+      backgroundColor: OVERLAY_BACKGROUND,
       resizable: false,
       movable: false,
       minimizable: false,
@@ -428,6 +432,8 @@ const computerUseOverlay = new ComputerUseOverlay({
     if (window && !window.isDestroyed()) window.webContents.send('harness:stopComputerUse')
   },
 })
+// Its own listener, so the quit handlers stay as they were.
+app.once('will-quit', () => computerUseOverlay.dispose())
 let waitingForUpdateCleanup = false
 let waitingForServerShutdown = false
 let mainWindowStatePersistence: MainWindowStatePersistence | undefined
@@ -1775,7 +1781,6 @@ if (ownsSingleInstance) {
     updateProgressWindow = undefined
     macOSHaptics.stop()
     keepAwake.dispose()
-    computerUseOverlay.dispose()
     void serverSupervisor?.stop()
     serverSupervisor = undefined
     void luneriHost?.stop()

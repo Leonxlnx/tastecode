@@ -16,6 +16,8 @@ export const COMPUTER_USE_STOP_KEY = 'Control+Alt+Escape'
 /** How the key is written on the pill. */
 export const COMPUTER_USE_STOP_LABEL = 'Ctrl+Alt+Esc'
 export const OVERLAY_SIZE = { width: 360, height: 34 } as const
+/** An opaque window: a transparent one loses resizing and redraws on Windows. */
+export const OVERLAY_BACKGROUND = '#181818'
 /** Gap between the top of the work area and the pill. */
 const OVERLAY_TOP = 8
 
@@ -34,9 +36,9 @@ const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (ch) => `&#${ch.ch
 /** The pill's page: its words and nothing it runs or loads. */
 export function overlayPage(words: string): string {
   const html = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>
-html,body{margin:0;height:100%;background:transparent;overflow:hidden;-webkit-user-select:none;user-select:none;cursor:default}
+html,body{margin:0;height:100%;background:${OVERLAY_BACKGROUND};overflow:hidden;-webkit-user-select:none;user-select:none;cursor:default}
 body{display:flex;align-items:center;justify-content:center;font:500 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif}
-div{display:flex;align-items:center;gap:8px;height:30px;padding:0 14px;border-radius:15px;background:rgba(24,24,24,.88);color:#fff;white-space:nowrap}
+div{display:flex;align-items:center;gap:8px;padding:0 14px;color:#fff;white-space:nowrap}
 i{width:7px;height:7px;border-radius:50%;background:#fff}
 </style></head><body><div><i></i>${escapeHtml(words)}</div></body></html>`
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`
