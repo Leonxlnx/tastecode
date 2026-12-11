@@ -134,6 +134,8 @@ export type BrowserPermissionRequest = {
   isMainFrame: boolean
   /** An agent drives the tab: it is never asked and never given anything. */
   agentDriven: boolean
+  /** The tab that asks (Electron's webContents), so the question shows over its window. */
+  from?: unknown
 }
 
 export type BrowserPermissions = {
@@ -159,7 +161,7 @@ export type BrowserPermissions = {
  */
 export function createBrowserPermissions(options: {
   store: SitePermissionStore
-  ask: (site: string, kinds: readonly SitePermission[]) => Promise<SiteAnswer>
+  ask: (site: string, kinds: readonly SitePermission[], from?: unknown) => Promise<SiteAnswer>
   /** Kinds this build can't give at all: refused without asking. */
   unavailable?: readonly SitePermission[]
   usable?: (kinds: readonly SitePermission[]) => Promise<boolean>
@@ -167,12 +169,16 @@ export function createBrowserPermissions(options: {
   const asking = new Map<string, Promise<boolean>>()
   let queue: Promise<unknown> = Promise.resolve()
 
-  const decide = async (site: string, kinds: readonly SitePermission[]): Promise<boolean> => {
+  const decide = async (
+    site: string,
+    kinds: readonly SitePermission[],
+    from: unknown,
+  ): Promise<boolean> => {
     const kept = kinds.map((kind) => options.store.get(site, kind))
     if (kept.includes('block')) return false
     const open = kinds.filter((_, index) => kept[index] !== 'allow')
     if (open.length > 0) {
-      const answer = await options.ask(site, open)
+      const answer = await options.ask(site, open, from)
       if (answer.remember) options.store.set(site, open, answer.allow ? 'allow' : 'block')
       if (!answer.allow) return false
     }
@@ -197,7 +203,7 @@ export function createBrowserPermissions(options: {
       const key = `${site} ${kinds.join(',')}`
       const pending = asking.get(key)
       if (pending) return pending
-      const next = queue.then(() => decide(site, kinds)).catch(() => false)
+      const next = queue.then(() => decide(site, kinds, request.from)).catch(() => false)
       queue = next
       asking.set(key, next)
       void next.finally(() => asking.delete(key))

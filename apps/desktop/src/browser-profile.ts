@@ -58,7 +58,7 @@ export function createBrowserProfile(options: {
   const services: BrowserSessionServices = {
     permissions: createBrowserPermissions({
       store,
-      ask: (site, kinds) => ask(site, kinds, options.appName),
+      ask: (site, kinds, from) => ask(site, kinds, options.appName, from),
       // macOS ends an app that opens the camera without a usage description in its
       // Info.plist, and the app has none yet (only the microphone's, for dictation).
       unavailable: process.platform === 'darwin' ? ['camera'] : [],
@@ -178,8 +178,14 @@ async function ask(
   site: string,
   kinds: readonly SitePermission[],
   appName: string,
+  from: unknown,
 ): Promise<SiteAnswer> {
-  const parent = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+  // Over the window that shows the asking tab; with none known, a dialog of its own (never an
+  // arbitrary window, which could be a hidden page-capture window nobody sees).
+  const tab = from as Partial<WebContents> | undefined
+  const embedder = tab?.hostWebContents ?? undefined
+  const shown = embedder ? BrowserWindow.fromWebContents(embedder) : null
+  const parent = shown && !shown.isDestroyed() && shown.isVisible() ? shown : undefined
   const box = {
     type: 'question' as const,
     buttons: ['Allow', 'Block'],

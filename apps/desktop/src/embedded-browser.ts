@@ -212,6 +212,7 @@ export function configureBrowserSession(
         url: media?.requestingUrl ?? contents.getURL(),
         isMainFrame: media?.isMainFrame !== false,
         agentDriven: agentDrivenGuests.has(contents.id),
+        from: contents,
       })
       .then(callback, () => callback(false))
   })

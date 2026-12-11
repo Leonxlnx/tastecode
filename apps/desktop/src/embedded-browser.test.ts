@@ -170,15 +170,24 @@ describe('embedded browser guest', () => {
     expect(permissions.request).toHaveBeenCalledWith(
       'media',
       expect.objectContaining({ mediaTypes: ['video'] }),
-      { url: 'https://meet.example/room', isMainFrame: true, agentDriven: false },
+      expect.objectContaining({
+        url: 'https://meet.example/room',
+        isMainFrame: true,
+        agentDriven: false,
+        from: expect.objectContaining({ id: 31 }),
+      }),
     )
     setAgentDrivenGuest(32, true)
     await asked(32, { mediaTypes: ['audio'], isMainFrame: true })
-    expect(permissions.request).toHaveBeenLastCalledWith('media', expect.anything(), {
-      url: 'https://page.example/',
-      isMainFrame: true,
-      agentDriven: true,
-    })
+    expect(permissions.request).toHaveBeenLastCalledWith(
+      'media',
+      expect.anything(),
+      expect.objectContaining({
+        url: 'https://page.example/',
+        isMainFrame: true,
+        agentDriven: true,
+      }),
+    )
     const check = session.setPermissionCheckHandler.mock.calls[0]![0] as (
       contents: { id: number } | null,
       permission: string,

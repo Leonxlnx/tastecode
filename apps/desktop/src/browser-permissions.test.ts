@@ -26,6 +26,7 @@ const page = (url = 'https://meet.example.com/room') => ({
   url,
   isMainFrame: true,
   agentDriven: false,
+  from: 'the asking tab',
 })
 
 function setup(answers: SiteAnswer[], extra: { unavailable?: ['camera'] } = {}) {
@@ -77,10 +78,12 @@ describe('asking the user', () => {
     expect(await permissions.request('media', { mediaTypes: ['video', 'audio'] }, page())).toBe(
       true,
     )
-    expect(ask).toHaveBeenCalledExactlyOnceWith('https://meet.example.com', [
-      'camera',
-      'microphone',
-    ])
+    // The question goes over the asking tab's window.
+    expect(ask).toHaveBeenCalledExactlyOnceWith(
+      'https://meet.example.com',
+      ['camera', 'microphone'],
+      'the asking tab',
+    )
     expect(
       await permissions.request(
         'media',
