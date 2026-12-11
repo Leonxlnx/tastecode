@@ -11,6 +11,7 @@ import {
   type Ref,
 } from 'react'
 import { ChoiceMenu } from './ChoiceMenu'
+import { usePanelAsks } from './features/links/open'
 import { HelpersIcon } from './features/subagents/icons'
 import { readChanges } from './host'
 import { MoreTabs } from './MoreTabs'
@@ -350,6 +351,7 @@ export function RightPanel({
 }) {
   useKeyboardLabels()
   useAgentBrowserPanel(onOpen)
+  usePanelAsks(onOpen)
   useDevicesPanel(onOpen)
   const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
   const plus = useRef<HTMLButtonElement>(null)

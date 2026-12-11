@@ -188,11 +188,25 @@ export const ItemSchema = z.object({
 })
 export type Item = z.infer<typeof ItemSchema>
 
+/**
+ * How an engine runs a turn that plans before anything is built. `native`: the engine's own
+ * plan mode keeps the agent from changing files, and the agent hands its plan back as such
+ * (a `plan` item). `instructed`: the engine has no plan mode; the turn runs read-only and the
+ * agent is told to only plan, so its plan is its last message, not marked by the engine.
+ */
+export const PlanModeSchema = z.enum(['native', 'instructed'])
+export type PlanMode = z.infer<typeof PlanModeSchema>
+
 export const TurnSchema = z.object({
   id: z.string(),
   threadId: z.string(),
   status: z.enum(['running', 'completed', 'interrupted', 'failed']),
   createdAt: z.number(),
+  /**
+   * The turn only planned (`thread.sendTurn` with `plan`), and how its engine ran it. Set by
+   * the server, not by adapters. Absent: an ordinary turn.
+   */
+  plan: PlanModeSchema.optional(),
 })
 export type Turn = z.infer<typeof TurnSchema>
 
@@ -438,6 +452,11 @@ export const CapabilitiesSchema = z.object({
   multipleAccounts: z.boolean().optional(),
   /** The ways the engine can be run, its default first. Absent: one way, nothing to choose. */
   runtimes: z.array(ProviderRuntimeOptionSchema).min(1).optional(),
+  /**
+   * Can run a turn that explores and writes a plan but changes no files (`thread.sendTurn`
+   * with `plan`), and how (see `PlanModeSchema`). Absent: it cannot.
+   */
+  plan: PlanModeSchema.optional(),
 })
 export type Capabilities = z.infer<typeof CapabilitiesSchema>
 

@@ -519,6 +519,33 @@ describe('chat.send', () => {
     expect(asked('thread.start')[0]).toMatchObject({ provider: 'codex', accountId: 'work' })
   })
 
+  it('asks for a plan turn in plan mode, and for an ordinary one out of it', async () => {
+    const { service, asked } = engine({
+      'thread.start': () => ({ threadId: 'th-new' }),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'Plan it' }],
+      setup: { ...setup, plan: true },
+      cwd: 'E:/work/app',
+    })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'Build it' }],
+      setup: { ...setup, plan: false },
+    })
+    await wait()
+    const [plan, build] = asked('thread.sendTurn') as Record<string, unknown>[]
+    expect(plan).toMatchObject({ text: 'Plan it', plan: true })
+    expect(build).toMatchObject({ text: 'Build it' })
+    expect(build).not.toHaveProperty('plan')
+  })
+
   it('registers a folder the server does not know', async () => {
     const { service, asked } = engine({
       'projects.add': () => ({ path: 'E:/work/other', name: 'other', pinned: false, createdAt: 9 }),

@@ -528,6 +528,7 @@ export default function CodeEditor({
   onDirty,
   onSave,
   agent,
+  place,
 }: {
   ref: Ref<EditorHandle>
   path: string
@@ -537,6 +538,8 @@ export default function CodeEditor({
   onDirty: (dirty: boolean) => void
   onSave: () => void
   agent?: EditorAgent
+  /** A line to show, as Go to line shows one (a file opened from a link in a chat). */
+  place?: { line: number; col?: number } | undefined
 }) {
   const autoFocus = autoFocusIn ?? false
   const box = useRef<HTMLDivElement>(null)
@@ -803,6 +806,10 @@ export default function CodeEditor({
       view.current = null
     }
   }, [])
+
+  useEffect(() => {
+    if (place) goToLine(place.line, place.col ?? 1)
+  }, [place])
 
   useImperativeHandle(ref, () => ({
     text: () => view.current?.state.doc.toString() ?? '',
