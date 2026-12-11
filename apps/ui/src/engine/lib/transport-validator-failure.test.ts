@@ -48,6 +48,11 @@ describe('validator module failures', () => {
     const loading = new Promise<object>((_resolve, reject) => {
       rejectLoad = reject
     })
+    // Vitest calls the mock factory only after its own module resolution round trip, so
+    // the transport's import can attach its handler after the rejection below. This
+    // handler keeps that rejection from being reported as unhandled; the transport
+    // still receives it through its import.
+    loading.catch(() => undefined)
     vi.doMock('./transport-validation.js', () => loading)
     const transport = new Transport('ws://127.0.0.1:4311')
     const onEvent = vi.fn()
