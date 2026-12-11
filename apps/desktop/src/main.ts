@@ -62,7 +62,6 @@ import { clipboardText } from './clipboard-text.js'
 import { droppedFolderPaths, MAX_DROPPED_PROJECT_PATHS } from './dropped-folder-paths.js'
 import { forwardBrowserShortcuts } from './browser-shortcuts.js'
 import {
-  browserGuestUrl,
   configureEmbeddedBrowser,
   isAgentDrivenGuest,
   setAgentDrivenGuest,
@@ -102,6 +101,7 @@ import {
 } from './owned-server-env.js'
 import { revealablePath } from './reveal-path.js'
 import { projectFilePath } from './project-file-path.js'
+import { externalLinkUrl } from './external-link.js'
 import { PreviewCaptureOwner } from './preview-capture.js'
 import { configureRendererLifecycle } from './renderer-lifecycle.js'
 import { ServerSupervisor, type SupervisedServerProcess } from './server-supervisor.js'
@@ -1485,7 +1485,7 @@ ipcMain.handle('harness:cancelPreviewCapture', (event, value: unknown) => {
 
 ipcMain.handle('harness:openExternal', async (event, url: unknown) => {
   requireOwnRenderer(event.sender)
-  await shell.openExternal(browserGuestUrl(url))
+  await shell.openExternal(externalLinkUrl(url))
 })
 
 function applyZoom(window: BrowserWindow, action: ZoomAction): void {

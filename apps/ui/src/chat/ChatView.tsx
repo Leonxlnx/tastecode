@@ -18,6 +18,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ChatHunk, ChatInfo, ChatItem, ChatTask } from '@yolren/contracts'
 import { Composer } from '../Composer'
+import { FilesRoot } from '../features/links/ChatLinks'
 import { GoalCard, keepGoal, useGoal } from '../OverCards'
 import { host, revealEntry } from '../host'
 import {
@@ -259,7 +260,7 @@ const ChatRow = memo(function ChatRow({
         return <PlanCard chat={id} item={item} info={info} ready={!early && !working} />
       return (
         <div className="yl-say" data-item={item.id} data-live={item.live || undefined}>
-          <Markdown text={item.text} chat={id} />
+          <Markdown text={item.text} chat={id} live={item.live} />
         </div>
       )
     case 'question':
@@ -648,9 +649,11 @@ export function ChatView({
         <div className="yl-edge" aria-hidden />
         <div className="yl-thread__col" ref={column}>
           <Folds value={folds}>
-            {span.above !== null && <div data-space="above" style={{ height: span.above }} />}
-            {drawnTurns}
-            <Restored chat={id} working={working} lastUser={lastUser} />
+            <FilesRoot value={summary?.cwd || summary?.work || null}>
+              {span.above !== null && <div data-space="above" style={{ height: span.above }} />}
+              {drawnTurns}
+              <Restored chat={id} working={working} lastUser={lastUser} />
+            </FilesRoot>
           </Folds>
         </div>
       </div>
