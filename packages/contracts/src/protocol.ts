@@ -355,6 +355,24 @@ export type McpTransport = z.infer<typeof McpTransportSchema>
 export const McpServerScopeSchema = z.enum(['project', 'global'])
 export type McpServerScope = z.infer<typeof McpServerScopeSchema>
 
+/**
+ * Where the provider loads an inherited (`global`) server from: its user
+ * settings, for every project (`user`); a file in the project that everyone
+ * who opens it shares, such as `.mcp.json` (`project`); the user's own
+ * settings for this project only (`local`); a plugin (`plugin`); a hosted
+ * connector of the user's account (`connector`); or settings an organization
+ * manages (`managed`).
+ */
+export const McpServerOriginSchema = z.enum([
+  'user',
+  'project',
+  'local',
+  'plugin',
+  'connector',
+  'managed',
+])
+export type McpServerOrigin = z.infer<typeof McpServerOriginSchema>
+
 export const McpAuthSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('unsupported') }),
   z.object({ status: z.literal('not_required') }),
@@ -417,6 +435,11 @@ export const McpServerSchema = z.object({
   description: z.string().optional(),
   version: z.string().min(1).optional(),
   scope: McpServerScopeSchema,
+  /**
+   * Where the provider loads an inherited server from. Absent: the provider
+   * does not say, or the server is TasteCode's own (`project` scope).
+   */
+  origin: McpServerOriginSchema.optional(),
   enabled: z.boolean(),
   /** Vendor-global inventory may not expose its underlying transport. */
   transport: McpTransportSchema.optional(),
@@ -1349,8 +1372,23 @@ export const methods = {
     params: z.object({ connectionId: z.string().min(1) }),
     result: ModelConnectionModelsSchema,
   },
+  /**
+   * `accountId` on `mcp.list`, `mcp.startOAuth`, `mcp.signOut`, `mcp.reconnect`
+   * and `mcp.removeInherited` names one of the provider's accounts; absent
+   * means the default account. The servers the provider inherits, their
+   * sign-ins and its own configuration are that account's, read and changed in
+   * its config folder, and only the project's chats on that account answer or
+   * reconnect. TasteCode's own project servers (`mcp.add`, `mcp.update`,
+   * `mcp.remove`) belong to the project and reach chats on every account, so
+   * those calls name none. Older servers ignore the field and answer for the
+   * default account.
+   */
   'mcp.list': {
-    params: z.object({ provider: ProviderIdSchema, projectPath: z.string().min(1) }),
+    params: z.object({
+      provider: ProviderIdSchema,
+      projectPath: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
+    }),
     result: z.object({
       capabilities: McpCapabilitiesSchema,
       servers: z.array(McpServerSchema),
@@ -1411,6 +1449,7 @@ export const methods = {
       provider: ProviderIdSchema,
       projectPath: z.string().min(1),
       serverId: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({ loginId: z.string().min(1), authUrl: HttpUrlSchema }),
   },
@@ -1429,6 +1468,7 @@ export const methods = {
       provider: ProviderIdSchema,
       projectPath: z.string().min(1),
       serverId: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({}),
   },
@@ -1438,6 +1478,7 @@ export const methods = {
       provider: ProviderIdSchema,
       projectPath: z.string().min(1),
       serverId: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({}),
   },
@@ -1450,11 +1491,24 @@ export const methods = {
       provider: ProviderIdSchema,
       projectPath: z.string().min(1),
       serverId: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({}),
   },
+  /**
+   * `accountId` on the `skills.*` calls names one of the provider's accounts;
+   * absent means the default account. The provider's own skills and their
+   * on/off settings are that account's, read and written in its config folder.
+   * `skills.installFromFolder` copies into the project, for every account, and
+   * finds the new skill in that account's list. Older servers ignore the field
+   * and answer for the default account.
+   */
   'skills.list': {
-    params: z.object({ provider: ProviderIdSchema, projectPath: z.string().min(1) }),
+    params: z.object({
+      provider: ProviderIdSchema,
+      projectPath: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
+    }),
     result: z.object({
       capabilities: SkillCapabilitiesSchema,
       skills: z.array(SkillSchema),
@@ -1467,6 +1521,7 @@ export const methods = {
       projectPath: z.string().min(1),
       skillId: z.string().min(1),
       enabled: z.boolean(),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({ enabled: z.boolean() }),
   },
@@ -1475,6 +1530,7 @@ export const methods = {
       provider: ProviderIdSchema,
       projectPath: z.string().min(1),
       folderPath: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({ skill: SkillSchema }),
   },
@@ -2081,12 +2137,17 @@ export const methods = {
       exitCode: z.number().int().nullable(),
     }),
   },
-  /** Renew short provider notification leases while a settings view is visible. */
+  /**
+   * Renew short provider notification leases while a settings view is visible.
+   * `accountId` watches that account's own skills and servers, as `skills.list`
+   * and `mcp.list` read them; absent means the default account.
+   */
   'providers.watch': {
     params: z.object({
       provider: ProviderIdSchema,
       projectPath: z.string(),
       targets: z.array(z.enum(['skills', 'mcp', 'commands'])).max(3),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({ expiresInMs: z.number().int().positive() }),
   },
@@ -2742,6 +2803,7 @@ export const channels = {
     success: z.boolean(),
     error: z.string().nullable(),
   }),
+  /** `accountId`: the account the sign-in ran as; absent means the default account. */
   'mcp.oauth': z.object({
     provider: ProviderIdSchema,
     projectPath: z.string().min(1),
@@ -2749,14 +2811,23 @@ export const channels = {
     loginId: z.string().min(1),
     success: z.boolean(),
     error: z.string().nullable(),
+    accountId: AccountIdSchema.optional(),
   }),
+  /**
+   * `accountId` on `mcp.changed` and `skills.changed` names the one account
+   * whose list changed. Absent: the change may concern every account's list
+   * for the project (TasteCode's own project servers changed, or an older
+   * server sent it), so clients read each of the provider's lists again.
+   */
   'mcp.changed': z.object({
     provider: ProviderIdSchema,
     projectPath: z.string().min(1),
+    accountId: AccountIdSchema.optional(),
   }),
   'skills.changed': z.object({
     provider: ProviderIdSchema,
     projectPath: z.string().min(1),
+    accountId: AccountIdSchema.optional(),
   }),
   'commands.changed': z.object({
     provider: ProviderIdSchema,
