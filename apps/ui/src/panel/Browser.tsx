@@ -15,7 +15,7 @@ import { ArrowIcon, BrowserIcon, RefreshIcon, StopIcon } from '../icons'
 import { CloseIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
 import { AgentBar } from './AgentBar'
-import { useAgentBrowser } from './AgentBrowser'
+import { SESSION_PARTITION, useAgentBrowser, type BrowserSessionKind } from './AgentBrowser'
 import { Empty, Tool } from './parts'
 
 const PORTS_MS = 3000
@@ -56,8 +56,17 @@ function toUrl(text: string) {
 const shown = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
 
 export function BrowserPane({ active, close }: PaneProps) {
-  // The page first asked for (it mounts the view; later ones load into it), and where it is.
-  const [first, setFirst] = useState<string | null>(null)
+  // The page first asked for (it mounts the view; later ones load into it), the session its
+  // view runs in (the user's, or the agent's: apps/desktop embedded-browser.ts) and which view it
+  // is (a new one whenever the session changes: a page can't change sessions), and where it is.
+  const [page, setPage] = useState<{
+    url: string
+    session: BrowserSessionKind
+    mount: number
+  } | null>(null)
+  const mounts = useRef(0)
+  const first = page?.url ?? null
+  const session = page?.session ?? 'user'
   const [url, setUrl] = useState('')
   const [address, setAddress] = useState('')
   const [editing, setEditing] = useState(false)
@@ -77,20 +86,38 @@ export function BrowserPane({ active, close }: PaneProps) {
   const [find, setFind] = useState({ open: false, ask: 0 })
   const [zoom, setZoom] = useState(1)
   const real = host.available
-  const agent = useAgentBrowser({ active, view, ready, first, open: (to) => go(to) })
+  const agent = useAgentBrowser({
+    active,
+    view,
+    ready,
+    first,
+    url,
+    session,
+    mount: page?.mount ?? 0,
+    open: (to, by) => go(to, by),
+  })
   // A link clicked in a chat (features/links), taken by the Browser that's up.
   const asked = usePanelAsk('browser')
   useEffect(() => {
     if (active && asked && takeAsk(asked.id)) go(asked.url)
   }, [active, asked])
 
-  const go = (target: string) => {
+  // `by`: whose page it is. The user's own (address field, start page, a chat link) always
+  // loads in the user's session, an agent's in the agent's; a view in the other session is
+  // replaced by a new one in the right session.
+  const go = (target: string, by: BrowserSessionKind = 'user') => {
     if (loading) setRuns((n) => n + 1)
     setFailed(null)
     setUrl(target)
     setAddress(shown(target))
-    if (!first) setFirst(target)
-    else if (real && view.current && ready.current)
+    if (!first || (real && session !== by)) {
+      ready.current = false
+      setGuest(null)
+      setLoading(false)
+      setNav({ back: false, forward: false })
+      mounts.current += 1
+      setPage({ url: target, session: real ? by : 'user', mount: mounts.current })
+    } else if (real && view.current && ready.current)
       void view.current.loadURL(target).catch(() => {})
     else if (frame.current) frame.current.src = target
   }
@@ -103,7 +130,7 @@ export function BrowserPane({ active, close }: PaneProps) {
   }
 
   const closePage = () => {
-    setFirst(null)
+    setPage(null)
     setUrl('')
     setAddress('')
     setLoading(false)
@@ -185,7 +212,7 @@ export function BrowserPane({ active, close }: PaneProps) {
     return () => {
       for (const [name, handler] of events) el.removeEventListener(name, handler)
     }
-  }, [real, first])
+  }, [real, first, page?.mount])
 
   const [wasLoading, setWasLoading] = useState(false)
   if (loading !== wasLoading) {
@@ -248,7 +275,7 @@ export function BrowserPane({ active, close }: PaneProps) {
 
   const reload = () => {
     if (loading) view.current?.stop()
-    else if (failed) go(failed.url)
+    else if (failed) go(failed.url, session)
     else if (real) view.current?.reload()
     else if (frame.current) frame.current.src = url
   }
@@ -314,12 +341,13 @@ export function BrowserPane({ active, close }: PaneProps) {
         {first &&
           (real ? (
             <webview
+              key={page?.mount}
               ref={(el) => {
                 view.current = el as Webview | null
               }}
               className="yl-browser__view"
               src={first}
-              partition="persist:yolren-browser"
+              partition={SESSION_PARTITION[session]}
             />
           ) : (
             <iframe
@@ -335,7 +363,11 @@ export function BrowserPane({ active, close }: PaneProps) {
             <Empty
               title="Can't reach this page"
               detail={`${shown(failed.url)} · ${failed.reason.replace(/^ERR_/, '').replace(/_/g, ' ').toLowerCase()}`}
-              action={{ label: 'Try again', icon: <RefreshIcon />, onClick: () => go(failed.url) }}
+              action={{
+                label: 'Try again',
+                icon: <RefreshIcon />,
+                onClick: () => go(failed.url, session),
+              }}
             />
           </div>
         )}
