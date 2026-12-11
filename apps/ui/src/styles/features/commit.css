@@ -260,3 +260,34 @@
   flex: 1;
   min-width: 0;
 }
+
+/* Where the branch's open pull request stands, under its row: its checks (which one failed),
+   its review, and Fix CI at the end, which asks the chat's agent to fix the failure. The
+   marks and the review's word are the Pull requests list's own (yl-pr__check, yl-pr__word,
+   used as they are): asked-for changes in its amber, a failed check its ink mark (the mark's
+   own rule keeps it ink there too), the rest quiet. The
+   mark sits under the branch's, its words where the branch's name starts. */
+.f-commit-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 26px;
+  margin: -4px 12px 6px;
+  padding: 0 0 0 14px;
+  color: var(--nd-text-2);
+  font: 400 12.5px / 16px var(--font-ui);
+}
+
+.f-commit-checks {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-commit-sep {
+  flex: none;
+  color: var(--nd-text-3);
+}

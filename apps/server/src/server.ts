@@ -452,12 +452,21 @@ export function startServer(
           .catch(() => undefined)
       }
     },
-    onMcpOAuth: (provider, projectPath, result) =>
-      push.broadcast('mcp.oauth', { provider, projectPath, ...result }),
-    onMcpChanged: (provider, projectPath) =>
-      push.broadcast('mcp.changed', { provider, projectPath }),
-    onSkillsChanged: (provider, projectPath) =>
-      push.broadcast('skills.changed', { provider, projectPath }),
+    onMcpOAuth: (provider, projectPath, result, accountId) =>
+      push.broadcast('mcp.oauth', {
+        provider,
+        projectPath,
+        ...result,
+        ...(accountId ? { accountId } : {}),
+      }),
+    onMcpChanged: (provider, projectPath, accountId) =>
+      push.broadcast('mcp.changed', { provider, projectPath, ...(accountId ? { accountId } : {}) }),
+    onSkillsChanged: (provider, projectPath, accountId) =>
+      push.broadcast('skills.changed', {
+        provider,
+        projectPath,
+        ...(accountId ? { accountId } : {}),
+      }),
     onCommandsChanged: (provider, projectPath) =>
       push.broadcast('commands.changed', { provider, projectPath }),
     onUsageChanged: (provider, accountId) =>
@@ -1312,7 +1321,7 @@ export function startServer(
 
       case 'mcp.list': {
         const p = parseParams(method, params)
-        return orchestrator.listMcpServers(p.provider, p.projectPath)
+        return orchestrator.listMcpServers(p.provider, p.projectPath, p.accountId)
       }
 
       case 'commands.list': {
@@ -1346,7 +1355,7 @@ export function startServer(
 
       case 'mcp.startOAuth': {
         const p = parseParams(method, params)
-        return orchestrator.startMcpOAuth(p.provider, p.projectPath, p.serverId)
+        return orchestrator.startMcpOAuth(p.provider, p.projectPath, p.serverId, p.accountId)
       }
 
       case 'mcp.cancelOAuth': {
@@ -1356,25 +1365,30 @@ export function startServer(
 
       case 'mcp.signOut': {
         const p = parseParams(method, params)
-        await orchestrator.signOutMcpServer(p.provider, p.projectPath, p.serverId)
+        await orchestrator.signOutMcpServer(p.provider, p.projectPath, p.serverId, p.accountId)
         return {}
       }
 
       case 'mcp.reconnect': {
         const p = parseParams(method, params)
-        await orchestrator.reconnectMcpServer(p.provider, p.projectPath, p.serverId)
+        await orchestrator.reconnectMcpServer(p.provider, p.projectPath, p.serverId, p.accountId)
         return {}
       }
 
       case 'mcp.removeInherited': {
         const p = parseParams(method, params)
-        await orchestrator.removeInheritedMcpServer(p.provider, p.projectPath, p.serverId)
+        await orchestrator.removeInheritedMcpServer(
+          p.provider,
+          p.projectPath,
+          p.serverId,
+          p.accountId,
+        )
         return {}
       }
 
       case 'skills.list': {
         const p = parseParams(method, params)
-        return orchestrator.listSkills(p.provider, p.projectPath)
+        return orchestrator.listSkills(p.provider, p.projectPath, p.accountId)
       }
 
       case 'skills.setEnabled': {
@@ -1385,6 +1399,7 @@ export function startServer(
             p.projectPath,
             p.skillId,
             p.enabled,
+            p.accountId,
           ),
         }
       }
@@ -1392,7 +1407,12 @@ export function startServer(
       case 'skills.installFromFolder': {
         const p = parseParams(method, params)
         return {
-          skill: await orchestrator.installSkillFromFolder(p.provider, p.projectPath, p.folderPath),
+          skill: await orchestrator.installSkillFromFolder(
+            p.provider,
+            p.projectPath,
+            p.folderPath,
+            p.accountId,
+          ),
         }
       }
 
@@ -1675,7 +1695,7 @@ export function startServer(
 
       case 'providers.watch': {
         const p = parseParams(method, params)
-        return orchestrator.watchProvider(p.provider, p.projectPath, p.targets)
+        return orchestrator.watchProvider(p.provider, p.projectPath, p.targets, p.accountId)
       }
 
       case 'terminal.resize': {
@@ -2055,6 +2075,7 @@ export function startServer(
               model: p.model,
               effort: p.effort,
               serviceTier: p.serviceTier,
+              ...(p.plan ? { plan: true } : {}),
             },
             p.clientSubmissionId,
           )

@@ -44,6 +44,7 @@ import {
   switchGitHub,
 } from './github'
 import { runGit } from './git'
+import { checkLog } from './checks'
 import { cloneProject, createProject, projectsHome } from './projects'
 import { claudeSeat } from './seat'
 import { openInBrowser } from './tools'
@@ -403,6 +404,11 @@ function serve(port: MessagePortMain): void {
         void pullRequestDetail(String(repo), Number(number)).then((answer) =>
           send({ type: 'prs.detail', id, ...answer }),
         )
+        break
+      }
+      case 'prs.log': {
+        const { id, url } = message
+        void checkLog(String(url)).then((answer) => send({ type: 'prs.log', id, ...answer }))
         break
       }
       case 'github.status':
