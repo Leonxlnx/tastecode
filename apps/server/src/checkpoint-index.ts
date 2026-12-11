@@ -1,4 +1,5 @@
 import { killTree, spawnOwned } from '@harness/proc/kill'
+import { gitEnvironment } from './git-environment.js'
 
 // ls-files -v -z prefixes each nonempty record with its flag and a space.
 // Keep just the prefix position across pipe chunks, including a split "H ".
@@ -32,7 +33,11 @@ export class IndexFlags {
 export async function indexTrustsWorkingTree(cwd: string, timeout = 20_000): Promise<boolean> {
   try {
     // Match the native Git lookup used by the rest of the checkpoint, including on Windows.
-    const child = spawnOwned('git', ['ls-files', '-v', '-z'], { cwd, windowsHide: true })
+    const child = spawnOwned('git', ['ls-files', '-v', '-z'], {
+      cwd,
+      env: gitEnvironment(),
+      windowsHide: true,
+    })
     return await new Promise<boolean>((resolve) => {
       const flags = new IndexFlags()
       let stdoutBytes = 0

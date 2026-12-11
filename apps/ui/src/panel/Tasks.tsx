@@ -1,12 +1,3 @@
-/**
- * Background tasks: what agents leave running (dev servers, watchers, builds) and what
- * finished lately. A row each: its mark (a running one gets one of the chat list's running
- * marks), the command, the chat that started it and how long it's run, ticking. Press it
- * and its output opens under it, the last lines, new ones rising in at the bottom. Stop
- * ends a running one; Clear finished takes the rest away, the others gliding up (flip.ts).
- *
- * The tasks are shared (src/tasks.ts): the panel's launcher counts the running ones.
- */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { runningLook } from '../chats'
 import { play, snapshot, type Snapshot } from '../flip'
@@ -19,7 +10,6 @@ import { clearFinished, runningCount, stopTask, useTasks, type Task } from '../t
 const S = 1000
 const M = 60 * S
 
-/** 42s, 14m 03s, 1h 05m. */
 function span(ms: number) {
   const s = Math.max(0, Math.floor(ms / S))
   if (s < 60) return `${s}s`
@@ -28,7 +18,6 @@ function span(ms: number) {
   return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`
 }
 
-/** 3m ago, 1h ago. */
 function ago(ms: number) {
   const m = Math.round(ms / M)
   if (m < 1) return 'just now'
@@ -43,7 +32,6 @@ export function TasksPane({ active }: PaneProps) {
   const list = useRef<HTMLDivElement>(null)
   const flipFrom = useRef<Snapshot | null>(null)
 
-  // The clocks tick while it's up.
   useEffect(() => {
     if (!active) return
     setNow(Date.now())
@@ -127,7 +115,6 @@ function TaskRow({
   const out = useRef<HTMLDivElement>(null)
   const lines = task.output.slice(-40)
 
-  // New output: the open log keeps to its end.
   useLayoutEffect(() => {
     const el = out.current
     if (el && open) el.scrollTop = el.scrollHeight

@@ -124,6 +124,133 @@ describe('embedded browser guest', () => {
     expect(guest.loadURL).toHaveBeenCalledOnce()
   })
 
+  it('asks through the profile for what a page may use, never for a tab an agent drives', async () => {
+    const owner = ownerHarness()
+    const permissions = {
+      check: vi.fn(() => true),
+      request: vi.fn(async () => true),
+    }
+    const download = vi.fn()
+    configureEmbeddedBrowser(owner.contents, { permissions, download })
+    const session = {
+      webRequest: { onBeforeRequest: vi.fn() },
+      setPermissionCheckHandler: vi.fn(),
+      setPermissionRequestHandler: vi.fn(),
+      on: vi.fn(),
+    }
+    owner.listener('did-attach-webview')(
+      {},
+      {
+        getUserAgent: () => '',
+        setUserAgent: vi.fn(),
+        on: vi.fn(),
+        loadURL: vi.fn(async () => undefined),
+        setWindowOpenHandler: vi.fn(),
+        session,
+      },
+    )
+
+    const request = session.setPermissionRequestHandler.mock.calls[0]![0] as (
+      contents: { id: number; getURL(): string },
+      permission: string,
+      callback: (allowed: boolean) => void,
+      details: Record<string, unknown>,
+    ) => void
+    const asked = (id: number, details: Record<string, unknown>) =>
+      new Promise<boolean>((resolve) =>
+        request({ id, getURL: () => 'https://page.example/' }, 'media', resolve, details),
+      )
+    expect(
+      await asked(31, {
+        mediaTypes: ['video'],
+        requestingUrl: 'https://meet.example/room',
+        isMainFrame: true,
+      }),
+    ).toBe(true)
+    expect(permissions.request).toHaveBeenCalledWith(
+      'media',
+      expect.objectContaining({ mediaTypes: ['video'] }),
+      expect.objectContaining({
+        url: 'https://meet.example/room',
+        isMainFrame: true,
+        agentDriven: false,
+        from: expect.objectContaining({ id: 31 }),
+      }),
+    )
+    setAgentDrivenGuest(32, true)
+    await asked(32, { mediaTypes: ['audio'], isMainFrame: true })
+    expect(permissions.request).toHaveBeenLastCalledWith(
+      'media',
+      expect.anything(),
+      expect.objectContaining({
+        url: 'https://page.example/',
+        isMainFrame: true,
+        agentDriven: true,
+      }),
+    )
+    const check = session.setPermissionCheckHandler.mock.calls[0]![0] as (
+      contents: { id: number } | null,
+      permission: string,
+      origin: string,
+      details: { mediaType?: string },
+    ) => boolean
+    check({ id: 32 }, 'notifications', 'https://meet.example', {})
+    expect(permissions.check).toHaveBeenLastCalledWith(
+      'notifications',
+      'https://meet.example',
+      { mediaType: undefined },
+      true,
+    )
+    setAgentDrivenGuest(32, false)
+
+    // A user's download goes to the profile with the window that shows the tab.
+    const willDownload = session.on.mock.calls.find(([name]) => name === 'will-download')![1] as (
+      event: { preventDefault: () => void },
+      item: unknown,
+      contents: { id: number; hostWebContents: unknown },
+    ) => void
+    const item = { getFilename: () => 'a.zip' }
+    const embedder = { id: 1 }
+    willDownload({ preventDefault: vi.fn() }, item, { id: 33, hostWebContents: embedder })
+    expect(download).toHaveBeenCalledExactlyOnceWith(item, embedder)
+  })
+
+  it('lets an extension background page load, and nothing else off the web', () => {
+    const owner = ownerHarness()
+    configureEmbeddedBrowser(owner.contents)
+    const session = {
+      webRequest: { onBeforeRequest: vi.fn() },
+      setPermissionCheckHandler: vi.fn(),
+      setPermissionRequestHandler: vi.fn(),
+      on: vi.fn(),
+    }
+    owner.listener('did-attach-webview')(
+      {},
+      {
+        getUserAgent: () => '',
+        setUserAgent: vi.fn(),
+        on: vi.fn(),
+        loadURL: vi.fn(async () => undefined),
+        setWindowOpenHandler: vi.fn(),
+        session,
+      },
+    )
+    const beforeRequest = session.webRequest.onBeforeRequest.mock.calls[0]![0]
+    const cancelled = (url: string, type: string) => {
+      const callback = vi.fn()
+      beforeRequest(
+        { resourceType: 'mainFrame', url, webContents: { getType: () => type } },
+        callback,
+      )
+      return callback.mock.calls[0]![0].cancel as boolean
+    }
+    expect(
+      cancelled('chrome-extension://abc/_generated_background_page.html', 'backgroundPage'),
+    ).toBe(false)
+    expect(cancelled('chrome-extension://abc/options.html', 'webview')).toBe(true)
+    expect(cancelled('file:///C:/x.html', 'backgroundPage')).toBe(true)
+  })
+
   it('denies guest navigation to non-loopback HTTP at every hook', () => {
     const owner = ownerHarness()
     configureEmbeddedBrowser(owner.contents)

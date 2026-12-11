@@ -30,10 +30,12 @@ import type {
   ApprovalReview,
   DomainEvent,
   Item,
+  PlanMode,
   QueuedTurn,
   Usage,
   UserInputRequest,
 } from '../core/dev'
+import { PRODUCT_NAME } from '../../product'
 import { filesOf, mergeFiles } from './diff'
 import { withPaths } from './images'
 import { endedWithTurn } from './helpers'
@@ -52,6 +54,9 @@ import {
 import { ALWAYS, EXTRA_ACCESS, risk, TOOL } from './words'
 
 export type Entry = { seq?: number | undefined; event: DomainEvent }
+
+/** A file path still absolute once shown: outside the chat's folder (items.ts, `shown`). */
+const OUTSIDE = /^(?:[a-zA-Z]:[\\/]|[\\/])/
 export type ProviderNotice = NonNullable<Item['notice']>
 
 /** One of the server's items, and the row it's drawn as. */
@@ -80,6 +85,12 @@ type Turn = {
   files: ChatFile[]
   diff?: string
   error?: string
+  /** It only planned (the server says so on its start), and how. */
+  plan?: PlanMode
+  /** Its plan came as an item of its own. */
+  planned?: boolean
+  /** The row of the last words it wrote: the plan, when none came on its own. */
+  said?: string
 }
 
 type Ask = {
@@ -106,6 +117,13 @@ export function blankInfo(setup: ChatSetup): ChatInfo {
 }
 
 const copy = <T extends object>(value: T): T => ({ ...value })
+
+/**
+ * What the server says, as it starts again, of a turn its last run left open (its
+ * `RESTART_INTERRUPTION_MESSAGE`, right after it ends that turn as stopped). Nothing else
+ * marks such a turn; should the words change, the turn just reads as stopped again.
+ */
+const RESTART_NOTICE = `Turn interrupted: ${PRODUCT_NAME} restarted. Send a new message to continue.`
 
 export class ChatMirror {
   /** The chat's rows, in order. Private to the mirror: take `history()` for a copy. */
@@ -147,6 +165,11 @@ export class ChatMirror {
   /** The server's item behind a tool's row. */
   private readonly steps = new Map<string, string>()
   private errors = 0
+  /** The row of a turn that ended on a stop just now: the server's restart notice, if it
+      comes next, marks it cut off. */
+  private endedOnStop: string | undefined
+  /** Whether the newest turn heard of only planned; none heard yet: undefined. */
+  private lastTurnPlan: boolean | undefined
 
   constructor(options: {
     cwd: string
@@ -170,10 +193,19 @@ export class ChatMirror {
     // server puts a provider's turns found later among the earlier ones by when they ran.
     // Everything after the place read before counts, whatever its order.
     this.replayFrom = this.cursor
+    const planBefore = this.lastTurnPlan
+    this.lastTurnPlan = undefined
     try {
       for (const { seq, event } of entries) this.fold(event, seq)
       this.rebuildDirty()
       this.showOpenAsks()
+      // A chat whose newest turn planned is still in plan mode when it's opened again. A read
+      // with no turn in it leaves plan mode as the window has it.
+      if (this.lastTurnPlan === undefined) this.lastTurnPlan = planBefore
+      else if (this.lastTurnPlan !== (this.info.setup.plan === true)) {
+        const { plan: _plan, ...setup } = this.info.setup
+        this.info.setup = this.lastTurnPlan ? { ...setup, plan: true } : setup
+      }
     } finally {
       this.quiet = false
       this.replayFrom = null
@@ -244,16 +276,27 @@ export class ChatMirror {
     if (event.type === 'item.delta')
       return this.delta(event.itemId, event.turnId, event.textDelta, seq)
     if (!this.fresh(seq)) return
+    const ended = this.endedOnStop
+    this.endedOnStop = undefined
     switch (event.type) {
       case 'turn.started': {
         const startedAt = event.turn.createdAt
-        this.turn = { id: event.turn.id, startedAt, out: this.info.tokens.out, files: [] }
+        const plan = event.turn.plan
+        this.turn = {
+          id: event.turn.id,
+          startedAt,
+          out: this.info.tokens.out,
+          files: [],
+          ...(plan ? { plan } : {}),
+        }
+        this.lastTurnPlan = plan !== undefined
         // A new turn starts with no plan: the last one's described work that's done.
         this.tell({ since: startedAt, doing: '', tasks: [] })
         break
       }
       case 'turn.completed':
         this.endTurn(event.turnId, event.status, event.completedAt)
+        if (event.status === 'interrupted') this.endedOnStop = `turn:${event.turnId}`
         break
       case 'item.started':
         this.heard(event.item, false)
@@ -262,7 +305,8 @@ export class ChatMirror {
         this.heard(event.item, true)
         break
       case 'thread.error':
-        this.failed(event.message)
+        if (ended && event.message === RESTART_NOTICE) this.cutOff(ended)
+        else this.failed(event.message)
         break
       case 'plan.updated':
         this.tell({ tasks: event.steps.map((step) => ({ text: step.text, state: step.status })) })
@@ -400,7 +444,14 @@ export class ChatMirror {
     const live = item.status === 'started'
     if (live) this.open.set(row, item.id)
     else this.open.delete(row)
-    this.put({ id: row, kind: 'text', text, ...(live ? { live } : {}) })
+    // A plan the agent's own plan mode handed back. A plan turn's last words become its plan
+    // only when the turn ends with none (endTurn).
+    // A plan that ended with no words isn't drawn as one (the turn's last words stand in).
+    const plan = item.type === 'plan' && (live || text.trim()) ? ('native' as const) : undefined
+    const turn = this.turn?.id === item.turnId ? this.turn : undefined
+    if (turn?.plan && plan && !live) turn.planned = true
+    else if (turn?.plan && item.role === 'assistant') turn.said = row
+    this.put({ id: row, kind: 'text', text, ...(live ? { live } : {}), ...(plan ? { plan } : {}) })
   }
 
   private thought(item: Item, was: Dev | undefined): void {
@@ -492,11 +543,21 @@ export class ChatMirror {
     }
     this.open.clear()
     this.closeAsks(state === 'done')
+    // A plan turn that ended well with no plan of its own: its last words are the plan, a
+    // plain one where the agent has no plan mode and was only told to plan.
+    if (turn.plan && !turn.planned && state === 'done' && turn.said) {
+      const said = this.rowAt(turn.said)
+      if (said?.kind === 'text')
+        this.put({ ...said, plan: turn.plan === 'instructed' ? 'plain' : 'native' })
+    }
 
     const from = turn.startedAt ?? turn.firstAt
     const to = completedAt ?? (this.quiet ? turn.lastAt : this.now())
     const ms = from !== undefined && to !== undefined ? Math.max(0, to - from) : 0
-    const files = turn.diff ? this.shownFiles(filesOf(turn.diff)) : turn.files
+    // A plan turn writes only the agent's own plan file, outside the chat's folder (Claude
+    // Code's plans folder, Grok's session): no change of the project to review or commit.
+    const written = turn.plan ? turn.files.filter((file) => !OUTSIDE.test(file.path)) : turn.files
+    const files = turn.diff ? this.shownFiles(filesOf(turn.diff)) : written
     const tokens = this.info.tokens.out - turn.out
     const why = error ?? turn.error
     this.put({
@@ -538,6 +599,13 @@ export class ChatMirror {
 
   private shownFiles(files: ChatFile[]): ChatFile[] {
     return files.map((file) => ({ ...file, path: shown(file.path, this.cwd) }))
+  }
+
+  /** A turn the app's closing cut off: marked so (its card offers to go on), in place of the
+      server's notice, which says the same. */
+  private cutOff(rowId: string): void {
+    const row = this.rowAt(rowId)
+    if (row?.kind === 'turn') this.put({ ...row, cut: true })
   }
 
   /** The chat failed: it says so, what was open is closed, and the turn ends on it. */

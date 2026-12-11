@@ -30,12 +30,12 @@ import {
   type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { logoFor, nameOf, resets, tightest, useAgents, useNow } from './agents'
+import { chooseAccount, logoFor, nameOf, resets, tightest, useAgents, useNow } from './agents'
 import avatar from './assets/logo.png'
 import { openLink } from './chat/store'
 import { HELP_LINKS, helpLinkOf } from './help'
 import { HelpIcon, KeyboardIcon, PlusIcon, SettingsIcon } from './icons'
-import { ChevronIcon } from './pages/NavIcons'
+import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { Tip } from './Tip'
 import { light } from './menu'
 import { profilePick, profileRows } from './features/entries'
@@ -44,16 +44,11 @@ import { PRODUCT_NAME } from './product'
 const HELP = HELP_LINKS.map((link) => link.label)
 
 const MAC = navigator.userAgent.includes('Mac')
-/** How long the fade-out takes before it's removed (desktop.css matches). */
 const EXIT_MS = 100
-/** At or above this share of a limit, it shows in the warning colour. */
 const HIGH = 80
-/** The sheet's width. */
 const WIDTH = 216
-/** From the sheet's left edge to the middle of its icons: its padding, 10px, half an icon. */
 const ICON_MID = 4 + 10 + 8
 
-/** A provider's logo: only its shape, painted in the icons' tone. */
 function Logo({ src }: { src: string }) {
   const image = `url("${src}")`
   return <span className="yl-logo" style={{ maskImage: image, WebkitMaskImage: image }} />
@@ -66,19 +61,13 @@ export function ProfileMenu({
   onSettings,
 }: {
   open: boolean
-  /** The account switcher: the menu hangs under it and ignores clicks on it. */
   anchor: RefObject<HTMLElement | null>
-  /** `returnFocus`: put focus back on the switcher (closing from the keyboard). */
   onClose: (returnFocus: boolean) => void
-  /** Opens Settings (the gear, and Connect your agents). */
-  /** Settings, at a section (Keyboard shortcuts) if one is named. */
   onSettings: (section?: string) => void
 }) {
   const id = useId()
   const { agents } = useAgents()
   const now = useNow()
-  // Every signed-in account, the one each agent is using first. An agent with several
-  // names each by its address; one with a single account goes by the agent's name.
   const usage = agents.flatMap((agent) => {
     const signedIn = agent.accounts.filter((account) => account.signedIn)
     return signedIn
@@ -100,7 +89,6 @@ export function ProfileMenu({
   const cardLight = useRef<HTMLSpanElement>(null)
   const trayLight = useRef<HTMLSpanElement>(null)
 
-  // Mounted while open; on close it fades out, then goes. Each opening starts collapsed.
   useEffect(() => {
     if (open) {
       setShown(true)
@@ -117,8 +105,6 @@ export function ProfileMenu({
     return () => window.clearTimeout(fade)
   }, [open])
 
-  // Hangs under the switcher, its icons in a column under the switcher's avatar, inside
-  // the app's shell (so its tokens apply), before paint.
   useLayoutEffect(() => {
     if (!shown) return
     const switcher = anchor.current
@@ -130,12 +116,10 @@ export function ProfileMenu({
     setPlace({ left: Math.max(4, Math.round(left)), top: Math.round(box.bottom + 4), width: WIDTH })
   }, [shown, anchor])
 
-  // Focus goes to the sheet once it's there, so the keys work straight away.
   useEffect(() => {
     if (open && shown && host) sheet.current?.focus({ preventScroll: true })
   }, [open, shown, host])
 
-  // A click elsewhere, or the window losing focus or resizing, closes it.
   useEffect(() => {
     if (!open) return
     const onPointerDown = (e: PointerEvent) => {
@@ -157,8 +141,6 @@ export function ProfileMenu({
   const rowEl = (key: string | null) =>
     key === null ? null : (sheet.current?.querySelector<HTMLElement>(`[data-row="${key}"]`) ?? null)
 
-  // Each part (the card, the tray) has its own highlight; only the one holding the row
-  // you're on shows.
   useLayoutEffect(() => {
     const row = rowEl(active)
     const lit = row?.classList.contains('yl-dd__item') ? row : null
@@ -166,7 +148,6 @@ export function ProfileMenu({
     light(trayLight.current, lit?.closest('.yl-dd__tray') ? lit : null)
   })
 
-  /** The rows you can reach now: not those inside a closed row. */
   const reachable = () =>
     [...(sheet.current?.querySelectorAll<HTMLElement>('[data-row]') ?? [])]
       .filter((row) => !row.closest('.yl-acc:not([data-open])'))
@@ -211,7 +192,6 @@ export function ProfileMenu({
 
   if (!shown || !host) return null
 
-  /** A row: lit when you're on it; a row that opens shows a chevron and toggles. */
   const row = (
     key: string,
     content: ReactNode,
@@ -241,7 +221,6 @@ export function ProfileMenu({
     </div>
   )
 
-  /** What a row opens: slides open under it, out of reach while closed. */
   const below = (key: string, children: ReactNode) => (
     <div
       key={`${key}:below`}
@@ -280,7 +259,7 @@ export function ProfileMenu({
             id={`${id}-settings`}
             data-row="settings"
             data-active={active === 'settings' ? '' : undefined}
-            className="yl-dd__gear"
+            className="yl-dd__gear yl-hov"
             role="menuitem"
             aria-label="Settings"
             aria-keyshortcuts={MAC ? 'Meta+Comma' : 'Control+Comma'}
@@ -330,6 +309,10 @@ export function ProfileMenu({
                 </span>
                 <span className="yl-dd__label">
                   {name}
+                  {account.id === agent.active &&
+                    usage.filter((one) => one.agent === agent).length > 1 && (
+                      <span className="yl-dd__inuse" aria-label="In use" />
+                    )}
                   {account.plan && <span className="yl-dd__plan">{account.plan}</span>}
                 </span>
                 {peak !== undefined && (
@@ -372,6 +355,20 @@ export function ProfileMenu({
                       {account.metered ? 'Billed by use: no plan limits.' : 'Limits not read yet.'}
                     </div>
                   )}
+                  {account.id === agent.active ? (
+                    <span className="yl-usage__use" data-on="">
+                      <CheckIcon size={12} />
+                      In use for new chats
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="yl-usage__use yl-np__btn"
+                      onClick={() => chooseAccount(agent.id, account.id)}
+                    >
+                      Use this account
+                    </button>
+                  )}
                 </div>,
               ),
           ]
@@ -388,7 +385,7 @@ export function ProfileMenu({
               <KeyboardIcon />
             </span>
             <span className="yl-dd__label">Keyboard shortcuts</span>
-            <span className="yl-dd__end">{MAC ? '⌘/' : 'Ctrl+/'}</span>
+            <span className="yl-dd__end">{MAC ? '⌘/' : 'Ctrl /'}</span>
           </>,
         )}
         {row(

@@ -1,15 +1,15 @@
-/**
- * Browser: a real browser in the panel. In the desktop app it's Electron's <webview>, its
- * pages in a process and session of their own (main locks them down as they attach); in a
- * plain browser an <iframe>, which many sites refuse. Back, forward, reload (stop while it
- * loads) and an address field: a bare port or localhost opens over http, a domain over
- * https, anything else is a search. While a page loads, a thin ink line with a soft glow at
- * its head runs along the address field's foot. Close page comes in beside the field once a
- * page is open, and goes again with it. With no page open, the start page lists the dev
- * servers running on this machine (the host asks lsof), each with its own icon when it
- * serves one, so a local app is one press away.
- */
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import {
+  appZoom,
+  Downloads,
+  FindBar,
+  nextZoom,
+  useBrowserKeys,
+  ZoomLevel,
+  type PageView,
+} from '../features/browser/BrowserTools'
+import type { BrowserKey } from '../features/browser/shell'
+import { takeAsk, usePanelAsk } from '../features/links/open'
 import { host, listPorts } from '../host'
 import { ArrowIcon, BrowserIcon, RefreshIcon, StopIcon } from '../icons'
 import { CloseIcon } from '../pages/NavIcons'
@@ -18,17 +18,16 @@ import { AgentBar } from './AgentBar'
 import { useAgentBrowser } from './AgentBrowser'
 import { Empty, Tool } from './parts'
 
-/** How often the start page looks for servers again while it's up. */
 const PORTS_MS = 3000
-/** The progress line's finish: filling to the end, then fading. */
 const DONE_MS = 420
 
 /** The part of Electron's <webview> used here. */
-type Webview = HTMLElement & {
+type Webview = PageView & {
   loadURL(url: string): Promise<void>
   goBack(): void
   goForward(): void
   reload(): void
+  reloadIgnoringCache(): void
   stop(): void
   canGoBack(): boolean
   canGoForward(): boolean
@@ -42,7 +41,6 @@ type FailEvent = Event & {
   isMainFrame: boolean
 }
 
-/** What was typed, as a URL: a port or localhost over http, a domain over https, else a search. */
 function toUrl(text: string) {
   const typed = text.trim()
   if (/^[a-z][a-z\d+.-]*:\/\//i.test(typed) || typed.startsWith('about:')) return typed
@@ -55,18 +53,15 @@ function toUrl(text: string) {
   return `https://duckduckgo.com/?q=${encodeURIComponent(typed)}`
 }
 
-/** A URL as the field shows it at rest: no scheme, no trailing slash. */
 const shown = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
 
-export function BrowserPane({ active }: PaneProps) {
+export function BrowserPane({ active, close }: PaneProps) {
   // The page first asked for (it mounts the view; later ones load into it), and where it is.
   const [first, setFirst] = useState<string | null>(null)
   const [url, setUrl] = useState('')
   const [address, setAddress] = useState('')
   const [editing, setEditing] = useState(false)
   const [loading, setLoading] = useState(false)
-  // The progress line: running, finishing (it fills, then fades), or gone. One element per
-  // load (keyed by runs), so the page settling on its address mid-load doesn't restart it.
   const [line, setLine] = useState<'run' | 'done' | null>(null)
   const [runs, setRuns] = useState(0)
   const progress = useRef<HTMLSpanElement>(null)
@@ -77,11 +72,19 @@ export function BrowserPane({ active }: PaneProps) {
   const frame = useRef<HTMLIFrameElement | null>(null)
   const ready = useRef(false)
   const field = useRef<HTMLInputElement>(null)
+  // The page's webContents (for the keys pressed in it), find and the page's zoom.
+  const [guest, setGuest] = useState<number | null>(null)
+  const [find, setFind] = useState({ open: false, ask: 0 })
+  const [zoom, setZoom] = useState(1)
   const real = host.available
   const agent = useAgentBrowser({ active, view, ready, first, open: (to) => go(to) })
+  // A link clicked in a chat (features/links), taken by the Browser that's up.
+  const asked = usePanelAsk('browser')
+  useEffect(() => {
+    if (active && asked && takeAsk(asked.id)) go(asked.url)
+  }, [active, asked])
 
   const go = (target: string) => {
-    // A new address mid-load starts the progress line again.
     if (loading) setRuns((n) => n + 1)
     setFailed(null)
     setUrl(target)
@@ -106,16 +109,46 @@ export function BrowserPane({ active }: PaneProps) {
     setLoading(false)
     setFailed(null)
     setNav({ back: false, forward: false })
+    setGuest(null)
+    setFind({ open: false, ask: 0 })
+    setZoom(1)
     ready.current = false
   }
 
-  // The view's own news: loading, where it went, and when it couldn't get there.
+  const openFind = () => setFind((was) => ({ open: true, ask: was.ask + 1 }))
+  const zoomPage = (key: 'zoomIn' | 'zoomOut' | 'zoomReset') => {
+    const el = view.current
+    if (!el || !ready.current) return
+    // Levels are the page's own over the app window's zoom, which the page starts at.
+    const base = appZoom()
+    const level = nextZoom(el.getZoomFactor() / base, key)
+    el.setZoomFactor(level * base)
+    setZoom(level)
+  }
+  const onKey = (key: BrowserKey) => {
+    const el = view.current
+    if (key === 'address') {
+      field.current?.focus()
+      field.current?.select()
+    } else if (key === 'close') close?.()
+    else if (key === 'find') openFind()
+    else if (key === 'zoomIn' || key === 'zoomOut' || key === 'zoomReset') zoomPage(key)
+    else if (!el) return
+    else if (key === 'back') el.goBack()
+    else if (key === 'forward') el.goForward()
+    else if (key === 'reload') reload()
+    else if (key === 'hardReload') el.reloadIgnoringCache()
+  }
+  useBrowserKeys(guest, onKey)
+
   useEffect(() => {
     const el = view.current
     if (!real || !first || !el) return
     const sync = () => setNav({ back: el.canGoBack(), forward: el.canGoForward() })
     const onReady = () => {
       ready.current = true
+      setGuest(el.getWebContentsId())
+      setZoom(el.getZoomFactor() / appZoom())
       sync()
     }
     const onStart = () => {
@@ -132,10 +165,11 @@ export function BrowserPane({ active }: PaneProps) {
       setUrl(to)
       setAddress(shown(to))
       sync()
+      // Zoom is kept per site, so another site can bring another level.
+      if (ready.current) setZoom(el.getZoomFactor() / appZoom())
     }
     const onFail = (e: Event) => {
       const fail = e as FailEvent
-      // -3 is a load given up for another (a new address typed mid-load).
       if (!fail.isMainFrame || fail.errorCode === -3) return
       setFailed({ url: fail.validatedURL, reason: fail.errorDescription })
     }
@@ -153,15 +187,12 @@ export function BrowserPane({ active }: PaneProps) {
     }
   }, [real, first])
 
-  // The progress line follows loading: it runs, and when the page is in it fills and fades.
   const [wasLoading, setWasLoading] = useState(false)
   if (loading !== wasLoading) {
     setWasLoading(loading)
     setLine(loading ? 'run' : 'done')
     if (loading) setRuns((n) => n + 1)
   }
-  // Done: from wherever its run has got to, it fills to the end and fades (over the run's
-  // CSS animation, which a script animation outranks).
   useLayoutEffect(() => {
     const el = progress.current
     if (line !== 'done' || !el) return
@@ -181,7 +212,6 @@ export function BrowserPane({ active }: PaneProps) {
     }
   }, [line])
 
-  // The start page's servers, looked for while it's up.
   useEffect(() => {
     if (!active || first) return
     let alive = true
@@ -197,7 +227,6 @@ export function BrowserPane({ active }: PaneProps) {
     }
   }, [active, first])
 
-  // ⌘L (Ctrl+L) goes to the address while the browser is up.
   useEffect(() => {
     if (!active) return
     const onKey = (e: KeyboardEvent) => {
@@ -206,10 +235,16 @@ export function BrowserPane({ active }: PaneProps) {
         field.current?.focus()
         field.current?.select()
       }
+      // Find while focus is in this Browser's own bar (inside the page the shell sends it).
+      const inPane = field.current?.closest('.yl-pane')?.contains(document.activeElement)
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'f' && inPane && first) {
+        e.preventDefault()
+        openFind()
+      }
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [active])
+  }, [active, first])
 
   const reload = () => {
     if (loading) view.current?.stop()
@@ -258,6 +293,7 @@ export function BrowserPane({ active }: PaneProps) {
               }
             }}
           />
+          {first && !editing && <ZoomLevel factor={zoom} onReset={() => zoomPage('zoomReset')} />}
         </form>
         <span className="yl-browser__close" data-shown={!!first || undefined} inert={!first}>
           <Tool label="Close page" onClick={closePage}>
@@ -266,6 +302,14 @@ export function BrowserPane({ active }: PaneProps) {
         </span>
       </header>
       <AgentBar use={agent.use} onStop={agent.stop} />
+      {real && (
+        <FindBar
+          view={view}
+          open={find.open && !!first}
+          ask={find.ask}
+          onClose={() => setFind((was) => ({ ...was, open: false }))}
+        />
+      )}
       <div className="yl-pane__body yl-browser">
         {first &&
           (real ? (
@@ -297,11 +341,11 @@ export function BrowserPane({ active }: PaneProps) {
         )}
         {!first && <StartPage ports={ports} onOpen={go} />}
       </div>
+      {real && <Downloads />}
     </>
   )
 }
 
-/** A server's own icon (its favicon) when it serves one, else a quiet globe. */
 function ServerIcon({ port }: { port: number }) {
   const [failed, setFailed] = useState(false)
   if (failed) return <BrowserIcon size={14} />

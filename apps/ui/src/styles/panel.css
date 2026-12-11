@@ -1,16 +1,3 @@
-/*
- * The right panel (RightPanel.tsx and panel/). A second card in a third grid column, its
- * tools' tabs in the top row above it. Yolren's own file, like desktop.css: the same
- * tokens, corners and greys.
- */
-
-/* ---------- Its place ----------
-   The column opens from nothing to the card's width plus its right gap. While it slides,
-   NewDesign.tsx sets --yl-panel-now each frame (snapped to device pixels, the sidebar's
-   loop and curve); at rest the column follows data-panel. The card inside keeps its full
-   width, pinned to the column's left edge, so it slides in whole from beyond the window's
-   edge instead of squashing, and the dashboard card gives way beside it. Its width is
-   yours (dragged, kept), held to leave the dashboard 460px. */
 :root .nd {
   --yl-panel-col: 0px;
   --yl-panel-fit: clamp(
@@ -39,8 +26,6 @@
   grid-row: 1;
   min-width: 0;
   overflow: clip;
-  /* The toggle's corner of the top row is cut out, so tabs sliding in come out from
-     under its edge instead of passing beneath it. */
   clip-path: polygon(
     0 0,
     calc(100% - var(--yl-controls-w) - var(--nd-card-inset) - 72px) 0,
@@ -65,8 +50,6 @@
   padding: var(--nd-head-h) var(--nd-card-inset) var(--nd-card-inset) 0;
 }
 
-/* The card: the dashboard's twin (24px round corners, plain white, no edge). With the
-   first tab up, the tab is its top-left corner (the corner follows the white tab, below). */
 .yl-panel__card {
   position: relative;
   flex: 1;
@@ -82,7 +65,6 @@
   transition: --yl-on-x 320ms var(--nd-glide);
 }
 
-/* The chat views stop at the dashboard card's edge while the panel is open. */
 .nd .nd-views {
   right: max(
     calc(var(--yl-controls-w) + var(--nd-card-inset) + 36px),
@@ -90,9 +72,6 @@
   );
 }
 
-/* ---------- The toggle ----------
-   Open, the window in its icon stays wide (the panel out); under the pointer it narrows,
-   the way it would go. */
 .nd[data-panel='open'] .yl-right-toggle {
   color: var(--nd-text);
 }
@@ -105,16 +84,8 @@
   scale: 1 1;
 }
 
-/* ---------- Wide: the chat hidden ----------
-   Hide chat (beside the toggle, ⌥⌘E) gives the chat card's room to the panel. In the wide
-   layout the middle column is only the dashboard's left gap (NewDesign.tsx tweens it,
-   --yl-main-now, as it goes or comes back) and the panel's column takes the rest of the
-   row, its card growing with it. The chat's content and views fade out at once and come
-   back as the card settles; the grip goes. */
 :root .nd[data-wide] {
   --yl-wide-gap: var(--nd-card-left, 0px);
-  /* The tabs keep clear of the window buttons and the parked sidebar toggle (as the chat
-     views do): with the sidebar shut, the panel's left edge is near the window's. */
   --yl-tabs-left: max(
     0px,
     calc(
@@ -153,9 +124,6 @@
   transition: opacity 100ms ease;
 }
 
-/* Its button: the window with the chat's column cut out on the left, wide while the chat
-   shows; under the pointer it narrows to a sliver, the way it would go (and back). It
-   comes in with the panel and goes as it's shut. */
 .yl-wide-toggle {
   position: absolute;
   z-index: 3;
@@ -196,23 +164,6 @@
   scale: 1.45 1;
 }
 
-/* ---------- Tabs ----------
-   In the top row over the card, riding with its slide, from its left edge to short of the
-   toggle. A tab: its icon and name, as the view cards have them. The tab you're on is
-   marked by the card's white rising out of it (.yl-on): 10px top corners, and feet that
-   curve out into the card's top edge. It glides from tab to tab (registered properties,
-   so the card's corner can follow it): drawn in three pieces, two ends that slide and a
-   middle that stretches, so it moves by translate and scale and its edges never step.
-   Standing on the first tab it is the card's top-left corner, which squares off under it
-   (the corner's radius follows it in: clamp(0, x - foot, 24px)); its left foot, past the
-   card's edge, is cut off by the strip. It reaches a pixel under the card, which covers
-   it, so no seam shows where they meet.
-
-   The others sit on the grey; under the pointer a soft pill grows in behind one, and a
-   cross comes in at its end, the name fading under it. Tabs stand 12px apart, so a pill
-   keeps clear of the white tab's feet beside it. A tab is wider than its name (the user's
-   reference), the name at its start and room after it, down to its name's width for the
-   tab that's up and its icon for the others when the strip runs short. */
 @property --yl-on-x {
   syntax: '<number>';
   inherits: false;
@@ -249,16 +200,45 @@
   flex: 0 1 auto;
   gap: 12px;
   min-width: 0;
-  /* A pixel past the row, for the white tab to tuck under the card. */
   height: calc(100% + 1px);
-  /* Room for the last tab's foot. */
   padding-right: var(--foot);
   overflow: auto hidden;
   scrollbar-width: none;
   isolation: isolate;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--yl-fade-top),
+    #000 calc(100% - var(--yl-fade-end)),
+    transparent
+  );
+  animation:
+    yl-tabs-start linear both,
+    yl-tabs-end linear both;
+  animation-timeline: scroll(self inline), scroll(self inline);
+  animation-range:
+    0 24px,
+    calc(100% - 24px) 100%;
 }
 
-/* The white tab. */
+@keyframes yl-tabs-start {
+  from {
+    --yl-fade-top: 0px;
+  }
+  to {
+    --yl-fade-top: 16px;
+  }
+}
+
+@keyframes yl-tabs-end {
+  from {
+    --yl-fade-end: 16px;
+  }
+  to {
+    --yl-fade-end: 0px;
+  }
+}
+
 .yl-on {
   position: absolute;
   z-index: 1;
@@ -294,10 +274,6 @@
   translate: calc((var(--yl-on-x) + var(--yl-on-w) - 10) * 1px) 0;
 }
 
-/* The middle: stretched between the ends (overlapping each by half a pixel). 100px to
-   start from, not 1px: zoomed to 110% or on a 125% screen a 1px box is drawn a whole device
-   pixel wide before it's stretched, so the white tab came out short of its tab. 100px is a
-   whole number of device pixels at every zoom step. */
 .yl-on__m {
   width: 100px;
   transform-origin: 0 0;
@@ -333,20 +309,17 @@
   );
 }
 
-/* Put in place at once: the first time, and when the card's corner gets its own back. */
 .yl-on[data-instant],
 .yl-panel__card[data-instant] {
   transition: none;
 }
 
-/* 176px each (a width, not a basis: the strip sizes itself from it); short of room they
-   shrink evenly, the one up no narrower than its name, the others down to their icons. */
 .yl-ptab {
   position: relative;
   display: flex;
   flex: 0 1 auto;
   width: 176px;
-  min-width: 36px;
+  min-width: 34px;
   height: calc(var(--nd-head-h) - 6px);
   margin-top: 6px;
   overflow: hidden;
@@ -369,14 +342,11 @@
   color: var(--nd-text-2);
   font: 500 13px / 1 var(--font-ui);
   white-space: nowrap;
-  transition:
-    color var(--dur-fast) ease,
-    padding-left 200ms var(--nd-glide);
+  transition: color var(--dur-fast) ease;
   anchor-name: --yl-tip;
   anchor-scope: --yl-tip;
 }
 
-/* The pill under the pointer: grows in from a touch smaller as it fades up. */
 .yl-ptab__main::before {
   content: '';
   position: absolute;
@@ -417,28 +387,34 @@
   height: 16px;
 }
 
-/* The name fills the tab to its end; one that runs out of room ends in an ellipsis (the
-   user's ask), and under the cross, while that's showing, it fades. */
 .yl-ptab__label {
   flex: 1 1 auto;
   min-width: 0;
-  /* At the tab's start (a button centres its text). */
   text-align: start;
   overflow: hidden;
   text-overflow: ellipsis;
-  /* Tall enough that its descenders aren't clipped. */
   line-height: 18px;
-  /* A long name (a chat about a pull request) stops here, so the tab that's up, sized to
-     its name, stays a tab (the user's ask: "not so long"). */
-  max-width: 200px;
+  max-width: min(200px, var(--yl-label-cap, 200px));
   mask-image: linear-gradient(to left, transparent calc(var(--yl-cut) - 10px), #000 var(--yl-cut));
   transition:
     --yl-cut 120ms ease-out,
-    opacity 140ms ease;
+    opacity 200ms ease;
 }
 
-/* A name that swaps letter by letter (the card's tabs) is a row of letters: at rest they
-   sit in the line itself, so the ellipsis takes the place of those that don't fit. */
+.yl-ptab:not([data-on]) {
+  container-type: inline-size;
+}
+
+.yl-ptab:not([data-on]) .yl-ptab__label {
+  opacity: clamp(0, (100cqw - 44px) / 18px, 1);
+  transition: --yl-cut 120ms ease-out;
+}
+
+.yl-ptab:not([data-on]) .yl-ptab__icon {
+  opacity: clamp(0, (100cqw - 18px) / 16px, 1);
+  transition: none;
+}
+
 .yl-ptab__label > .nd-swap:not([data-easing]),
 .yl-ptab__label > .nd-swap:not([data-easing]) > .nd-swap__word {
   display: inline;
@@ -448,7 +424,6 @@
   --yl-cut: 18px;
 }
 
-/* The cross, at the tab's end, coming in with the pill. */
 .yl-ptab__close {
   position: absolute;
   z-index: 2;
@@ -473,7 +448,6 @@
 .yl-ptab:hover .yl-ptab__close {
   opacity: 1;
   scale: 1;
-  /* In a beat after the name has drawn back from under it. */
   transition-delay: 60ms, 60ms, 0s, 0s;
 }
 
@@ -481,29 +455,30 @@
   color: var(--nd-text);
 }
 
-/* Narrow (short of room, they shrink down to their icons): the name fades and the icon
-   centres. No cross: on a tab this small it would sit where you press to put it up (close
-   it once it's up, or by a middle click). */
-.yl-ptab[data-narrow] .yl-ptab__main {
-  padding-left: calc(50% - 8px);
-}
-
-.yl-ptab[data-narrow] .yl-ptab__label {
-  opacity: 0;
-}
-
 .yl-ptab[data-narrow] .yl-ptab__close {
   visibility: hidden;
 }
 
-/* Closing: folding away where it was. */
 .yl-ptab[data-leaving] {
   pointer-events: none;
 }
 
-/* Dragged to another place (tabs.ts): over the others and the white tab, on its pill
-   when it isn't the one up; when it is, the white tab comes over the others too, so their
-   names don't show through it. No hints meanwhile. */
+.yl-ptabs__list[data-folding] .yl-ptab:not([data-on]) {
+  max-width: 34px;
+}
+
+.yl-ptabs__list[data-folding] .yl-ptab[data-on] {
+  max-width: max-content;
+}
+
+.yl-ptab[data-folded] {
+  flex: none;
+  width: 0;
+  min-width: 0;
+  margin-right: -12px;
+  pointer-events: none;
+}
+
 .yl-ptab[data-dragging] {
   z-index: 4;
 }
@@ -531,7 +506,7 @@
     scale 460ms var(--yl-pop) var(--yl-tip-delay);
 }
 
-.nd .yl-ptabs__add {
+.nd :is(.yl-ptabs__add, .yl-ptabs__more) {
   position: relative;
   flex: none;
   margin-top: 6px;
@@ -541,7 +516,42 @@
   -webkit-app-region: no-drag;
 }
 
-.nd .yl-ptabs__add::before {
+.nd .yl-ptabs__more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  width: 40px;
+  padding: 0 2px 0 4px;
+  overflow: hidden;
+  font: 500 12px / 1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition:
+    width 320ms cubic-bezier(0.25, 1, 0.5, 1),
+    margin-left 320ms cubic-bezier(0.25, 1, 0.5, 1),
+    padding 320ms cubic-bezier(0.25, 1, 0.5, 1),
+    opacity 160ms ease,
+    color var(--dur-fast) ease;
+}
+
+.nd .yl-ptabs__more:not([data-some]) {
+  width: 0;
+  margin-left: -4px;
+  padding: 0;
+  opacity: 0;
+}
+
+.nd .yl-ptabs__more > svg {
+  flex: none;
+  transition: rotate 200ms var(--nd-glide);
+}
+
+.nd .yl-ptabs__more[aria-expanded='true'] > svg {
+  rotate: 180deg;
+}
+
+.nd :is(.yl-ptabs__add, .yl-ptabs__more)::before {
   content: '';
   position: absolute;
   z-index: -1;
@@ -556,21 +566,17 @@
     scale 280ms var(--nd-glide);
 }
 
-.nd .yl-ptabs__add:hover::before,
-.nd .yl-ptabs__add[aria-expanded='true']::before {
+.nd :is(.yl-ptabs__add, .yl-ptabs__more):hover::before,
+.nd :is(.yl-ptabs__add, .yl-ptabs__more)[aria-expanded='true']::before {
   opacity: 1;
   scale: 1;
 }
 
-.nd .yl-ptabs__add:hover,
-.nd .yl-ptabs__add[aria-expanded='true'] {
+.nd :is(.yl-ptabs__add, .yl-ptabs__more):hover,
+.nd :is(.yl-ptabs__add, .yl-ptabs__more)[aria-expanded='true'] {
   color: var(--nd-text);
 }
 
-/* ---------- The launcher ----------
-   The open panel with no tabs: its tools, a row each, in the middle of the card. A row:
-   the icon, the name, its news (Changes' line counts, the tasks running) and its shortcut
-   at the end. */
 .yl-launch {
   position: absolute;
   inset: 0;
@@ -585,7 +591,9 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  width: min(100%, 304px);
+  width: max-content;
+  min-width: min(100%, 304px);
+  max-width: 100%;
 }
 
 .yl-launch__row {
@@ -612,10 +620,15 @@
 }
 
 .yl-launch__label {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 18px;
 }
 
 .yl-launch__keys {
+  flex: none;
   margin-left: auto;
   padding-left: 12px;
   color: var(--nd-text-3);
@@ -623,7 +636,6 @@
   letter-spacing: 0.06em;
 }
 
-/* A tool's news, after its name (here and in the + menu). */
 .yl-news {
   display: inline-flex;
   gap: 5px;
@@ -637,9 +649,6 @@
   margin-left: -2px;
 }
 
-/* ---------- Resizing ----------
-   The gap between the cards is a grip. Under the pointer a small pill comes up in it,
-   turning ink while you drag; double-click puts the width back. */
 .yl-grip {
   position: absolute;
   z-index: 4;
@@ -688,13 +697,10 @@
   user-select: none;
 }
 
-/* A page in the browser would take the pointer away mid-drag. */
 .nd[data-resizing] :is(webview, iframe) {
   pointer-events: none;
 }
 
-/* ---------- The tools ----------
-   One up at a time, switched at once; the others kept, out of sight. */
 .yl-pane {
   position: absolute;
   inset: 0;
@@ -711,7 +717,6 @@
   visibility: hidden;
 }
 
-/* ---------- A tool's header and body ---------- */
 .yl-pane__head {
   position: relative;
   display: flex;
@@ -732,7 +737,6 @@
 
 .yl-pane__detail {
   display: flex;
-  /* It takes the room up to the tools, so its end fade only covers text that runs past. */
   flex: 1 1 auto;
   align-items: center;
   gap: 6px;
@@ -744,9 +748,6 @@
   mask-image: linear-gradient(to left, transparent, #000 16px);
 }
 
-/* A chip leading the header (the simulator's device) keeps its text on the header's line. */
-/* A chip first in it lines its text up with the header's: the detail starts 10px sooner
-   (not the chip, whose hover card the detail's clip would cut off). */
 .yl-pane__detail:has(> .yl-chip:first-child, > .yl-side__crumb) {
   margin-left: -10px;
 }
@@ -764,10 +765,6 @@
   margin-left: auto;
 }
 
-/* Header tools that come and go with what's on view (ToolFold in parts.tsx; Files' tree
-   tools while a file is open, Collapse all while folders are): the room glides open and
-   the icons pop in one after another, or they shrink away first and the room closes. The
-   fold's own gap goes with it (a negative margin). */
 .yl-tfold {
   display: flex;
   flex: none;
@@ -807,7 +804,6 @@
     scale 300ms var(--yl-pop) calc(var(--d, 90ms) - 20ms);
 }
 
-/* Tools in a fold inside a fold go with the outer one. */
 .yl-tfold:not([data-shown]) .yl-tool > :first-child {
   opacity: 0;
   scale: 0.6;
@@ -836,8 +832,6 @@
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: rgb(0 0 0 / 14%) transparent;
   mask-image: linear-gradient(
     to bottom,
     transparent,
@@ -854,7 +848,6 @@
     calc(100% - 24px) 100%;
 }
 
-/* A tool button: an icon, a grey card under the pointer, its hint below. */
 .nd .yl-tool {
   flex: none;
   border-radius: var(--yl-r-control);
@@ -877,7 +870,6 @@
   color: var(--nd-text);
 }
 
-/* Refresh: the arrow goes round once each press. */
 .yl-spin {
   display: grid;
 }
@@ -892,7 +884,6 @@
   }
 }
 
-/* Small text buttons in a header: Clear finished. */
 .yl-textbtn {
   height: 28px;
   padding: 0 9px;
@@ -909,7 +900,6 @@
   color: var(--nd-text);
 }
 
-/* A chip in a header that opens a menu (the simulator's device). */
 .yl-chip {
   display: inline-flex;
   align-items: center;
@@ -942,9 +932,6 @@
   rotate: 180deg;
 }
 
-/* ---------- Rows ----------
-   As in the menus: 28px, the module card's corners, the sidebar's grey under the pointer,
-   an icon column, a chevron that turns as the row opens. */
 .yl-row {
   display: flex;
   align-items: center;
@@ -983,7 +970,6 @@
   rotate: 0deg;
 }
 
-/* An icon that turns into the chevron under the pointer (folders, tasks). */
 .yl-tree__icon > *,
 .yl-task__mark > * {
   position: absolute;
@@ -1028,8 +1014,6 @@
   color: var(--nd-text);
 }
 
-/* ---------- Empty, and waiting ----------
-   A line, a quieter line and maybe a button, a little above the middle. */
 .yl-empty {
   display: flex;
   flex-direction: column;
@@ -1066,15 +1050,18 @@
   background: var(--nd-main-bg);
   color: var(--nd-text);
   font: 500 13px / 1 var(--font-ui);
-  box-shadow: var(--yl-card-edge);
+  background-clip: padding-box;
+  border: 0.5px solid var(--yl-card-line);
+  box-shadow: var(--yl-card-float);
   transition:
+    border-color 140ms ease,
     box-shadow 140ms ease,
     background-color 140ms ease;
 }
 
 .yl-button:hover {
+  border-color: rgb(0 0 0 / 16%);
   box-shadow:
-    0 0 0 0.5px rgb(0 0 0 / 16%),
     0 1px 2px rgb(0 0 0 / 6%),
     0 4px 10px -4px rgb(0 0 0 / 10%);
 }
@@ -1091,8 +1078,6 @@
   box-shadow: none;
 }
 
-/* Waiting for a first answer: soft bars breathing, one row after another, shown only if
-   the wait is long enough to notice. */
 .yl-skel {
   display: flex;
   flex-direction: column;
@@ -1149,7 +1134,6 @@
   }
 }
 
-/* ---------- Changes ---------- */
 .yl-chgs,
 .yl-tree,
 .yl-tasks {
@@ -1236,16 +1220,14 @@
   background: var(--yl-del);
 }
 
-/* A diff: in the code grey, its corners the rows' less nothing (it sits inside the list's
-   own gutter), a line number and a sign beside each line, added and removed lines tinted. */
 .yl-diff {
   margin: 3px 0 8px 10px;
-  padding: 6px 0;
+  padding: 5px 0;
   overflow: hidden;
+  border: 1px solid var(--yl-menu-line);
   border-radius: 12px;
   corner-shape: squircle;
   background: var(--yl-code-bg);
-  box-shadow: inset 0 0 0 1px var(--yl-menu-line);
   font: 400 11.5px / 18px var(--font-mono);
 }
 
@@ -1277,7 +1259,6 @@
   padding-right: 12px;
   color: var(--nd-text);
   white-space: pre-wrap;
-  /* Long lines wrap at a space where they can; only a run with none breaks inside a word. */
   overflow-wrap: anywhere;
 }
 
@@ -1344,10 +1325,6 @@
   font-family: var(--font-ui);
 }
 
-/* ---------- Files ----------
-   The tree, indented 14px a level, each open folder's entries hung from a faint guide
-   line under its icon. A file slides in over it from the right, the tree drifting back a
-   quarter and fading, as a page pushed on a stack; Back plays it the other way. */
 .yl-fs {
   overflow: hidden;
   animation: none;
@@ -1366,18 +1343,12 @@
 .yl-files__tree {
   --yl-fade-top: 0px;
   overflow: auto;
-  scrollbar-width: thin;
-  scrollbar-color: rgb(0 0 0 / 14%) transparent;
   mask-image: linear-gradient(to bottom, transparent, #000 var(--yl-fade-top));
   animation: yl-chats-top linear both;
   animation-timeline: scroll(self);
   animation-range: 0 24px;
 }
 
-/* The tree's foot: the rows ease into the panel's white along the bottom (the user's
-   fade; they had a blur under it too, then asked for it gone). It rides with the tree as a
-   file slides in, and the tree ends with room to scroll its last rows clear of it. Over
-   it: the notices, then the file on view, then Go to file. */
 .yl-fs {
   isolation: isolate;
 }
@@ -1476,7 +1447,6 @@
 .yl-tree__kids::before {
   content: '';
   position: absolute;
-  /* Over the rows' hover cards (each row is a layer of its own), under a name field. */
   z-index: 1;
   top: 2px;
   bottom: 2px;
@@ -1532,11 +1502,8 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  scrollbar-width: thin;
-  scrollbar-color: rgb(0 0 0 / 14%) transparent;
 }
 
-/* A file's text: numbers in a column that stays put as the lines scroll sideways. */
 .yl-code {
   display: flex;
   min-width: max-content;
@@ -1588,14 +1555,12 @@
   }
 }
 
-/* ---------- Terminal ---------- */
 .yl-terms {
   display: flex;
   flex: none;
   gap: 2px;
   padding: 0 10px 6px 12px;
   overflow-x: auto;
-  scrollbar-width: none;
 }
 
 .yl-term-tab {
@@ -1667,7 +1632,6 @@
   inset: 0 6px 8px 16px;
 }
 
-/* Hidden, not shown with visibility: visible, which would show through a hidden pane. */
 .yl-term:not([data-current]) {
   visibility: hidden;
 }
@@ -1679,15 +1643,8 @@
 
 .yl-term .xterm-viewport {
   background: transparent !important;
-  scrollbar-width: thin;
-  scrollbar-color: rgb(0 0 0 / 14%) transparent;
 }
 
-/* ---------- Browser ----------
-   The address in the sidebar's grey, the same while you type in it. While a page loads a
-   thin ink line runs along the field's foot, clipped to its shape, fading in from nothing
-   behind a small glow at its head; when the page is in it runs to the end and fades. It
-   moves by translate only. */
 .yl-browser__head {
   gap: 2px;
   padding: 0 10px;
@@ -1739,12 +1696,9 @@
   background: linear-gradient(to right, rgb(17 17 17 / 0%), rgb(17 17 17 / 45%) 55%, #111);
   translate: -100% 0;
   pointer-events: none;
-  /* It runs while the page loads; once the page is in, Browser.tsx carries it on from where
-     it got to, to the end, and fades it. */
   animation: yl-progress 2.6s cubic-bezier(0.08, 0.6, 0.2, 1) forwards;
 }
 
-/* The glow at its head. */
 .yl-progress::after {
   content: '';
   position: absolute;
@@ -1763,7 +1717,6 @@
   }
 }
 
-/* Close page: its room opens beside the field as it comes in, and closes as it goes. */
 .yl-browser__close {
   display: flex;
   flex: none;
@@ -1869,9 +1822,6 @@
   font: 400 13px / 18px var(--font-ui);
 }
 
-/* ---------- Side chat ----------
-   Two pages: the chat (the thread and the box) and History, which slides in over it from
-   the right as the chat draws back, as a file does in Files. */
 .yl-side {
   position: relative;
   overflow: hidden;
@@ -1895,8 +1845,6 @@
   opacity: 0;
 }
 
-/* Out of the way, it waits a little past the edge so its shadow (which reaches 24px out to
-   its left) doesn't show along the card's right edge. */
 .yl-side__history {
   background: var(--nd-main-bg);
   translate: calc(100% + 24px) 0;
@@ -1907,7 +1855,6 @@
   translate: 0 0;
 }
 
-/* The header: the side chat's title (from its first question), or History with Back. */
 .yl-side__title {
   min-width: 0;
   color: var(--nd-text);
@@ -1924,10 +1871,6 @@
   animation: yl-fade 220ms ease backwards;
 }
 
-/* In a window of its own (SideChatWindow.tsx): the sidebar's grey frame, the side chat's
-   header as the 40px top row (the window buttons at its left on macOS, the tools at its
-   right) and the thread and box resting in a white card under it, the dashboard card's
-   twin. */
 .nd.yl-sidewin {
   display: flex;
   flex-direction: column;
@@ -1944,7 +1887,6 @@
   padding-left: 78px;
 }
 
-/* Windows and Linux: the drawn window buttons end the row (WindowControls). */
 .yl-sidewin > .yl-pane__head {
   padding-right: calc(var(--yl-controls-w) + 8px);
 }
@@ -1965,7 +1907,6 @@
   font-weight: 500;
 }
 
-/* History's search: a soft inset field, as in the model picker. */
 .yl-side__search {
   display: flex;
   flex: none;
@@ -2002,8 +1943,6 @@
   min-height: 0;
   padding: 0 12px 14px;
   overflow: auto;
-  scrollbar-width: thin;
-  scrollbar-color: rgb(0 0 0 / 14%) transparent;
   mask-image: linear-gradient(
     to bottom,
     transparent,
@@ -2041,8 +1980,6 @@
   padding-top: 4px;
 }
 
-/* A side chat: its title over how many messages, the time at the end; under the pointer
-   the time gives way to a bin. Rows rise in one after another as History comes in. */
 .yl-hist {
   position: relative;
   display: flex;
@@ -2168,9 +2105,6 @@
   min-height: 0;
   padding: 6px 18px 16px;
   overflow: auto;
-  scrollbar-width: thin;
-  scrollbar-color: rgb(0 0 0 / 14%) transparent;
-  /* Its top is the edge's (desktop.css' .yl-edge); its foot fades as it nears the box. */
   mask-image: linear-gradient(to bottom, #000 calc(100% - var(--yl-fade-end)), transparent);
   animation: yl-chats-end linear both;
   animation-timeline: scroll(self);
@@ -2184,8 +2118,6 @@
   padding-bottom: 2px;
 }
 
-/* Waiting for a first question: a greeting and three to start from, by the box, where
-   you're about to type. */
 .yl-side__hello {
   margin: 0;
   color: var(--nd-text);
@@ -2207,7 +2139,6 @@
   margin: 14px -8px 0;
 }
 
-/* Brought back by New: the greeting rises in, then the starters one after another. */
 .yl-side__start[data-enter] :is(.yl-side__hello, .yl-side__sub, .yl-starter) {
   animation: yl-msg-in 380ms var(--nd-glide) backwards;
 }
@@ -2251,15 +2182,12 @@
   color: var(--nd-text-2);
 }
 
-/* Messages rise in; opened from History, one after another. (Only the side chat's: the
-   chat page has a `.yl-msg` of its own in chat.css, which this used to restyle.) */
 .yl-msg:is(.yl-msg--you, .yl-msg--agent) {
   margin: 0;
   animation: yl-msg-in 340ms var(--nd-glide) backwards;
   animation-delay: calc(var(--i, 0) * 45ms);
 }
 
-/* Yours comes up from the box, growing a touch from its corner. */
 .yl-msg--you {
   animation-name: yl-you-in;
 }
@@ -2304,9 +2232,6 @@
   font: 400 13.5px / 19px var(--font-ui);
 }
 
-/* What it's doing, or a word for thinking that changes as it goes (chat/words.ts): each
-   comes in with a fade (keyed by its words). One line, so a narrow panel doesn't break it
-   under its mark. */
 .yl-msg__thinking {
   min-width: 0;
   overflow: hidden;
@@ -2339,7 +2264,6 @@
   animation: yl-fade 260ms ease backwards;
 }
 
-/* A fresh answer comes in word by word. */
 .yl-msg__note[data-stream] {
   animation: none;
 }
@@ -2357,8 +2281,6 @@
   }
 }
 
-/* The box: the field, and under it a row with what it runs on (the model, a note on why)
-   and send at the end. */
 .yl-side__box {
   position: relative;
   display: flex;
@@ -2420,7 +2342,6 @@
   flex: 1;
 }
 
-/* The model: quiet text with a chevron, its hover card the controls'. */
 .yl-side__model {
   position: relative;
   display: inline-flex;
@@ -2452,7 +2373,6 @@
   transition: rotate 220ms var(--nd-glide);
 }
 
-/* The thread's rows: the chat's own, a size down for the panel. */
 .yl-side__rows {
   display: flex;
   flex-direction: column;
@@ -2483,7 +2403,6 @@
   font: 400 12.5px / 18px var(--font-ui);
 }
 
-/* ---------- Background tasks ---------- */
 .yl-task__row {
   position: relative;
   display: flex;
@@ -2576,8 +2495,9 @@
 .yl-task__out {
   max-height: 200px;
   margin: 2px 8px 8px 36px;
-  padding: 8px 11px;
+  padding: 7px 10px;
   overflow: auto;
+  border: 1px solid var(--yl-menu-line);
   border-radius: 12px;
   corner-shape: squircle;
   background: var(--yl-code-bg);
@@ -2585,9 +2505,6 @@
   font: 400 11.5px / 17px var(--font-mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  box-shadow: inset 0 0 0 1px var(--yl-menu-line);
-  scrollbar-width: thin;
-  scrollbar-color: rgb(0 0 0 / 14%) transparent;
 }
 
 .yl-task__line {
@@ -2601,22 +2518,6 @@
   }
 }
 
-/* ---------- Simulator ----------
-   The device drawn in CSS, sized to the room it has (a size container): the screen as big
-   as fits, everything else in proportion to it. From the outside in: a brushed silver rim
-   with its buttons, the black border of the glass, and the screen, its corners the
-   display's own. The screen lights up as its first frame lands; off, it's black glass
-   with a faint sheen. By kind (data-kind):
-   - phone: an iPhone 17 Pro's proportions (to the screen's width): the action button and
-     volume on the left, the side button and camera control on the right, the Dynamic
-     Island over the top with its lens.
-   - pad: an iPad's thin even bezels and small display corners (to the screen's short
-     side), its front camera in the bezel on the long edge (the top, on a mini), the top
-     button and volume; in landscape (data-land) the camera and buttons turn with it.
-   - fold: the iPhone Duo. Open (data-open), its inner display with the crease down the
-     middle, a hole for the camera over the right half, the hinge's seam in the rim top
-     and bottom; closed, the cover display with the island, the spine down its left side.
-     Folding or unfolding, the new shape fades up (data-morph). */
 .yl-sim {
   overflow: hidden;
   animation: none;
@@ -2636,20 +2537,13 @@
 }
 
 .yl-phone {
-  /* The screen: its height (as tall as fits) and its width. */
   --s: min(100cqh - 132px, (100cqw - 72px) / var(--ratio));
   --w: calc(var(--s) * var(--ratio));
-  /* An iPhone 17 Pro's, to its screen's width: 2.4mm of frame round a 66.9mm screen, its
-     corners 14% of it. */
   --bezel: calc(var(--w) * 0.023);
   --rim: max(2px, calc(var(--w) * 0.012));
   --r: calc(var(--w) * 0.14);
-  /* The screen's short side (pad and fold go by it), and the closed Duo's spine. */
   --short: min(var(--w), var(--s));
   --spine: 0px;
-  /* Drawn in Yolren's own look, not as metal and glass: the frame is the menus' grey tray
-     and the screen, off, a white card resting in it, as the menus' cards rest on theirs;
-     the buttons a step darker, flat. */
   --yl-dev: var(--yl-menu-tray);
   --yl-dev-key: #dcdde1;
   position: relative;
@@ -2659,22 +2553,18 @@
   padding: var(--rim) var(--rim) var(--rim) calc(var(--rim) + var(--spine));
   border-radius: calc(var(--r) + var(--bezel) + var(--rim));
   background: var(--yl-dev);
-  /* The cards' hairline and a soft lift. */
   box-shadow:
     0 0 0 0.5px rgb(0 0 0 / 8%),
     0 1px 2px rgb(0 0 0 / calc(4% * var(--yl-shadow))),
     0 18px 40px -22px rgb(0 0 0 / calc(18% * var(--yl-shadow)));
 }
 
-/* How much shadow the device casts (the fold takes it off the half the cover lands on). */
 @property --yl-shadow {
   syntax: '<number>';
   inherits: false;
   initial-value: 1;
 }
 
-/* The buttons: flat slivers a step darker than the frame, standing out from its edges.
-   Which edge, and where along it, is each device's (and turns with an iPad). */
 .yl-phone__button {
   --t: max(2px, calc(var(--w) * 0.009));
   position: absolute;
@@ -2685,7 +2575,6 @@
   --t: max(2px, calc(var(--short) * 0.008));
 }
 
-/* The left edge. */
 .yl-phone[data-kind='phone'] :is([data-name='action'], [data-name='up'], [data-name='down']),
 .yl-phone[data-kind='pad'][data-land] [data-name='top'] {
   right: calc(100% - 0.5px);
@@ -2693,7 +2582,6 @@
   border-radius: var(--t) 0.5px 0.5px var(--t);
 }
 
-/* The right edge. */
 .yl-phone[data-kind='phone'] :is([data-name='side'], [data-name='camera']),
 .yl-phone[data-kind='pad']:not([data-land]) :is([data-name='up'], [data-name='down']),
 .yl-phone[data-kind='fold'] :is([data-name='side'], [data-name='camera']) {
@@ -2702,7 +2590,6 @@
   border-radius: 0.5px var(--t) var(--t) 0.5px;
 }
 
-/* The top edge. */
 .yl-phone[data-kind='pad']:not([data-land]) [data-name='top'],
 .yl-phone[data-kind='pad'][data-land] :is([data-name='up'], [data-name='down']),
 .yl-phone[data-kind='fold'] :is([data-name='up'], [data-name='down']) {
@@ -2731,7 +2618,6 @@
   height: 11%;
 }
 
-/* The camera control sits nearly flush. */
 .yl-phone:is([data-kind='phone'], [data-kind='fold']) [data-name='camera'] {
   --t: max(1.5px, calc(var(--short) * 0.005));
 }
@@ -2742,9 +2628,6 @@
   height: 7%;
 }
 
-/* iPad: thin even bezels (8.8mm round an 11-inch screen), its screen's corners small;
-   the top button at the top's right end, volume down the right edge from the top; turned
-   (landscape), the top button at the left edge's top, volume along the top. */
 .yl-phone[data-kind='pad'] {
   --bezel: calc(var(--short) * 0.047);
   --rim: max(2px, calc(var(--short) * 0.007));
@@ -2781,7 +2664,6 @@
   width: 4.6%;
 }
 
-/* Its front camera: a small ink dot in the middle of the frame it sits in. */
 .yl-phone__cam {
   position: absolute;
   z-index: 2;
@@ -2810,11 +2692,6 @@
   translate: -50% -50%;
 }
 
-/* iPhone Duo, to Apple's figures. Open, 164.6 by 117.8mm: an even 3.4mm of glass and
-   titanium round the 7.6-inch inner display (2853 by 2007), its corners rounder than an
-   iPad's; Touch ID in the side button and the camera control down the right edge, volume
-   on the top over the right half. The hinge's seam runs down the middle (drawn first, so
-   the glass covers it but for the frame). */
 .yl-phone[data-kind='fold'] {
   --bezel: calc(var(--short) * 0.021);
   --rim: max(2px, calc(var(--short) * 0.009));
@@ -2852,7 +2729,6 @@
   width: 8%;
 }
 
-/* The crease: a faint shade down the middle of the inner display. */
 .yl-phone__crease {
   position: absolute;
   z-index: 1;
@@ -2869,7 +2745,6 @@
   background: linear-gradient(90deg, transparent, rgb(0 0 0 / 10%) 50%, transparent);
 }
 
-/* Closed, the cover camera in a hole at the top's middle. */
 .yl-phone__hole {
   position: absolute;
   z-index: 2;
@@ -2882,8 +2757,6 @@
   translate: -50% 0;
 }
 
-/* Open, the camera's under the inner display, over the right half: all but invisible, a
-   faint dot. */
 .yl-phone[data-kind='fold'][data-open] .yl-phone__hole {
   top: calc(var(--rim) + var(--bezel) + var(--short) * 0.03);
   left: 75%;
@@ -2895,8 +2768,6 @@
   background: rgb(255 255 255 / 5%);
 }
 
-/* Closed, 84.1 by 117.8mm: the squat 5.4-inch cover display (1398 by 2034) with 2.4mm of
-   frame at the top, bottom and right, and the hinge's spine down the left, a step darker. */
 .yl-phone[data-kind='fold']:not([data-open]) {
   --bezel: calc(var(--w) * 0.019);
   --rim: max(2px, calc(var(--w) * 0.011));
@@ -2928,13 +2799,10 @@
   width: 15%;
 }
 
-/* Folding and unfolding: the fold (Simulator.tsx's Fold) draws it meanwhile. */
 .yl-phone[data-morph] {
   opacity: 0;
 }
 
-/* The fold: the open device as two leaves, the right one swinging over on the hinge with
-   the cover display on its back. Sizes, places and the motion are set from script. */
 .yl-fold {
   position: absolute;
   z-index: 1;
@@ -2948,8 +2816,6 @@
   left: 0;
 }
 
-/* Each half keeps room round it for the device's shadow. The half that stays rounds its
-   corners at the hinge as the cover comes over it (script sets the radii). */
 @property --yl-fold-rx {
   syntax: '<length>';
   inherits: false;
@@ -3005,7 +2871,6 @@
   transform-origin: 0 0;
 }
 
-/* Light and shade as a half turns: over the device's own shape. */
 .yl-fold__shade {
   position: absolute;
   z-index: 3;
@@ -3023,7 +2888,6 @@
   border-radius: calc(var(--r) + var(--bezel));
 }
 
-/* The screen: off, a white card with the cards' hairline; live, the device's picture. */
 .yl-phone__screen {
   position: relative;
   display: grid;
@@ -3034,7 +2898,6 @@
   border-radius: var(--r);
   background: var(--nd-main-bg);
   box-shadow: 0 0 0 0.5px rgb(0 0 0 / 7%);
-  /* What's drawn on it (the off screen) scales with it. */
   container-type: size;
   transition: background-color 300ms ease;
 }
@@ -3053,10 +2916,6 @@
   animation: yl-screen-on 600ms var(--nd-glide) backwards;
 }
 
-/* The live screen takes the pointer and the keys (SimTouch.tsx): a layer over the frame,
-   under the flash and the drop field. No focus ring (the keys go where you clicked). A dot
-   the size of a fingertip shows where the finger is while it's down, since the screen
-   itself comes a few frames a second: placed from script, it only fades and swells. */
 .yl-phone__touch {
   position: absolute;
   z-index: 2;
@@ -3097,7 +2956,6 @@
   }
 }
 
-/* The Dynamic Island: an ink pill. */
 .yl-phone__island {
   position: absolute;
   z-index: 2;
@@ -3121,8 +2979,6 @@
   animation: yl-fade 300ms ease backwards;
 }
 
-/* Under the device: the bar, and a line saying how it is. The link sheet and notices
-   stand over the bar. */
 .yl-sim__foot {
   position: relative;
   display: flex;
@@ -3158,10 +3014,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* The bar: the device's tools in a row on the panel's white, no card round them (the user
-   asked why it had one), each with the toolbars' hover card and the controls' corners,
-   staying lit while what it opened is open or it records; their hints over them. Its
-   icons are solid, details cut out (icons.tsx). */
 .yl-sim__bar {
   display: flex;
   align-items: center;
@@ -3182,7 +3034,6 @@
   opacity: 0.32;
 }
 
-/* Open, or recording: its card stays. */
 .nd .yl-sim__tool[data-lit]::before {
   opacity: 1;
   scale: 1;
@@ -3192,7 +3043,6 @@
   color: var(--nd-text);
 }
 
-/* Lit, what it opened stands over it: its hint mustn't show on top of that. */
 .nd .yl-sim__tool[data-lit] > .nd-tip {
   display: none;
 }
@@ -3205,7 +3055,6 @@
   background: #e1e2e6;
 }
 
-/* Record: the dot squares off into a stop while it records. */
 .yl-record__mark {
   rx: 3.15px;
   transform-box: fill-box;
@@ -3220,7 +3069,6 @@
   scale: 0.8;
 }
 
-/* Its time, opening out beside it while it records. */
 .yl-sim__rec {
   display: grid;
   grid-template-columns: 0fr;
@@ -3254,7 +3102,6 @@
   padding: 0 8px 0 3px;
 }
 
-/* Light or dark: the sun turns away and shrinks as the moon turns in, and back. */
 .yl-appearance__sun,
 .yl-appearance__moon {
   transform-box: view-box;
@@ -3297,8 +3144,6 @@
   opacity: 0.4;
 }
 
-/* Open a URL: the menus' sheet (its card on the grey tray) standing over the bar, centred
-   on it; its field the model picker's search, the addresses opened lately under it. */
 .yl-dd.yl-sim__sheet {
   position: absolute;
   z-index: 3;
@@ -3321,9 +3166,6 @@
   white-space: nowrap;
 }
 
-/* What happened (a screenshot saved, photos added): one of the menus' sheets standing over
-   the bar, centred, coming in and going as they do. Its card holds a two-line row (a
-   screenshot's own picture, else the icon); its tray, Show in Finder. */
 .yl-dd.yl-sim__notice {
   position: absolute;
   z-index: 2;
@@ -3350,7 +3192,6 @@
   white-space: normal;
 }
 
-/* A screenshot's picture, its top (the status bar end) showing. */
 .yl-sim__thumb {
   flex: none;
   width: 28px;
@@ -3361,16 +3202,13 @@
   object-fit: cover;
   object-position: top;
   background: #000;
-  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 14%);
+  border: 0.5px solid rgb(0 0 0 / 14%);
 }
 
-/* A notice or the sheet takes the place over the bar: the hint of the button just pressed
-   would sit on it. */
 .yl-sim__foot:has(> .yl-sim__notice, > .yl-sim__sheet) .nd-tip {
   visibility: hidden;
 }
 
-/* A screenshot: the screen flashes white and fades. */
 .yl-phone__flash {
   position: absolute;
   z-index: 3;
@@ -3387,7 +3225,6 @@
   }
 }
 
-/* Files over it: a ring inside the glass, and where they'll go. */
 .yl-phone__drop {
   position: absolute;
   z-index: 3;
@@ -3406,11 +3243,6 @@
   animation: yl-fade 140ms ease backwards;
 }
 
-/* The screen while it's off, on every device: on the white card, the device's name as a
-   chip (its menu opens from there), its iOS quieter under it, and Boot, an ink button with
-   the controls' corners. Booting (or starting, or shutting down) the button keeps its place
-   and says so, a running mark in place of its icon. Sized by the screen (container units),
-   so it fits a phone, the Duo's cover and an iPad alike. */
 .yl-off {
   position: absolute;
   z-index: 1;
@@ -3496,28 +3328,17 @@
   animation: yl-fade 200ms ease backwards;
 }
 
-/* ---------- Files: changing the tree ----------
-   A name field takes a row's place (renaming) or opens at the top of a folder (a new file
-   or folder): the row's shape in white with the chat box's edge, its text where the
-   name's was. A clash keeps it open, its edge reddened, with a note under it. The row you
-   last pressed is lit faintly, so New file knows where to go; a folder a row is dragged
-   over is shaded, with everything in it. */
 .yl-tree {
-  /* Rows that go fade out as still copies placed in it (flip.ts). */
   position: relative;
   min-height: 100%;
 }
 
-/* An empty folder's word, in the middle of the tree (its own min-height can't reach the
-   tree's, which is only a least). */
 .yl-tree > .yl-empty {
   flex: 1;
   min-height: 0;
 }
 
-/* A new or renamed entry, lit a moment where it landed. */
 .yl-tree__row[data-fresh] {
-  /* Over the rows it passes on its way. */
   position: relative;
   z-index: 2;
   animation: yl-fresh 1400ms ease-out backwards;
@@ -3534,16 +3355,10 @@
 }
 
 .yl-tree__row:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 1.5px var(--nd-text-3);
+  outline: 1.5px solid var(--nd-text-3);
+  outline-offset: -1.5px;
 }
 
-/* The name field, as the chat list renames (desktop.css, .yl-crow__field): the row's grey
-   (hover, the file on view, the selection) fades away as the field's card draws in from the
-   row's edges onto its place, 3px in, from 5px before the name; the text never moves (the
-   field's is where the name was). The card scales, about the point that keeps each edge
-   on the row's (Files.tsx, measureCover): its box changing size, the edges would step. The
-   row is a layer of its own, over the folder's guide line. */
 .yl-tree__editing > .yl-tree__row {
   position: relative;
   z-index: 1;
@@ -3582,16 +3397,14 @@
   border-radius: calc(var(--yl-r-control) - 3px);
   corner-shape: squircle;
   background: var(--nd-main-bg);
-  box-shadow: 0 0 0 1px #dcdde2;
+  border: 1px solid #dcdde2;
   pointer-events: none;
 }
 
 .yl-tree__row[data-error] > .yl-tree__card {
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--yl-del) 55%, transparent);
+  border-color: color-mix(in srgb, var(--yl-del) 55%, transparent);
 }
 
-/* Ending, it runs back: the row is in the field's place again, its grey coming back, and
-   the card spreads out to its edges as it fades (the cover worked out as it came in). */
 .yl-tree__row[data-back]:not([data-fresh]) {
   position: relative;
   z-index: 1;
@@ -3624,8 +3437,6 @@
   }
 }
 
-/* A new entry's field opens out from nothing, pushing the rows below down; its card draws
-   in a beat behind (Files.tsx), and its icon pops in. Left empty, it folds away. */
 .yl-tree__editing[data-new] {
   overflow: hidden;
   interpolate-size: allow-keywords;
@@ -3700,7 +3511,6 @@
   background: transparent;
 }
 
-/* A note at the tree's foot (a move that couldn't be done), gone after a moment. */
 .yl-files__notice {
   position: absolute;
   z-index: 2;
@@ -3728,11 +3538,6 @@
   }
 }
 
-/* ---------- Files: the editor ----------
-   CodeMirror fills the viewer under its header (its look is in CodeEditor.tsx). The header
-   gains a dot after the name while there are unsaved changes, Save, and the agent's
-   button; a question (unsaved changes on the way out, a file changed on disk) takes the
-   header's end in place of the size. */
 .yl-view__body[data-editor] {
   position: relative;
   display: flex;
@@ -3747,11 +3552,9 @@
 .yl-editor {
   flex: 1;
   min-height: 0;
-  /* Its gutter's z-index stays inside, under Go to line. */
   isolation: isolate;
 }
 
-/* The status bar: quiet facts under the code, the caret's place a button (Go to line). */
 .yl-status {
   display: flex;
   flex: none;
@@ -3797,7 +3600,6 @@
   flex: 1;
 }
 
-/* Go to line: a small sheet over the code's top right, the menus' fade and slide. */
 .yl-goto {
   position: absolute;
   z-index: 3;
@@ -3814,7 +3616,6 @@
   border: 0.5px solid var(--yl-menu-edge);
   background-clip: padding-box;
   box-shadow: var(--yl-menu-shadow);
-  /* The menus' entrance and exit (desktop.css' .yl-dd). */
   animation: yl-dd-in 180ms var(--nd-glide);
 }
 
@@ -3851,7 +3652,6 @@
   color: var(--yl-del);
 }
 
-/* The line Go to line went to, lit a moment. */
 .yl-editor .cm-line.cm-yl-flash {
   animation: yl-line-flash 1100ms ease-out both;
 }
@@ -3866,9 +3666,6 @@
   }
 }
 
-/* Go to file (QuickOpen.tsx): the menus' sheet, hung at the top of the pane over the tree
-   or the file. Its rows: the file's name, then its folder quieter; matched letters in
-   ink. Under the card, the keys on the tray. */
 .yl-dd.yl-qo {
   position: absolute;
   z-index: 4;
@@ -3952,8 +3749,6 @@
   color: var(--nd-text-3);
 }
 
-/* Edited: a dot after the name, its room opening as it pops in (the folder beside it
-   moves over rather than jumping), and closing once saved. */
 .yl-view__dot {
   flex: none;
   width: 0;
@@ -4027,10 +3822,6 @@
   opacity: 0.5;
 }
 
-/* Save: its room opens at the header's end the moment the file is edited, and the button
-   comes in a beat behind, as Close page does in the browser; once saved it goes the same
-   way. The size beside it folds away as it comes, and back as it goes. The negative
-   margins take back the header's gap while each is shut. */
 .yl-view__save,
 .yl-view__size {
   interpolate-size: allow-keywords;
@@ -4045,8 +3836,6 @@
   flex: none;
   justify-content: flex-end;
   width: 0;
-  /* A flex item won't go narrower than its content otherwise, so its width held at the
-     button's for the whole glide and then snapped shut, the agent button jumping over. */
   min-width: 0;
   margin-left: -8px;
 }
@@ -4111,9 +3900,6 @@
   font: 400 12px / 16px var(--font-ui);
 }
 
-/* "Edit ⌘K", over a selection: a small white pill. */
-/* CodeMirror also gives it cm-tooltip, whose theme rule clears the white: hence the
-   longer selectors. */
 .yl-editor .cm-tooltip.cm-yl-hint {
   display: flex;
   align-items: center;
@@ -4123,14 +3909,12 @@
   border-radius: 8px;
   corner-shape: squircle;
   background: var(--nd-main-bg);
+  background-clip: padding-box;
+  border: 0.5px solid rgb(0 0 0 / 14%);
   color: var(--nd-text);
   font: 500 12px / 1 var(--font-ui);
-  box-shadow:
-    0 0 0 0.5px rgb(0 0 0 / 14%),
-    0 2px 6px -2px rgb(0 0 0 / 14%);
+  box-shadow: 0 2px 6px -2px rgb(0 0 0 / 14%);
   cursor: default;
-  /* It comes in as a button's hint does: growing out of the side it hangs from, once
-     CodeMirror has placed it (`data-placed`, CodeEditor.tsx). */
   transform-origin: 12px 100%;
 }
 
@@ -4138,8 +3922,6 @@
   animation: yl-hint-in 300ms var(--nd-glide) backwards;
 }
 
-/* The find bar (⌘F) grows from nothing as it opens, pushing the code down, its contents
-   fading in behind; it folds away as it closes (CodeEditor.tsx). */
 .yl-editor .cm-panels-top {
   overflow: clip;
   interpolate-size: allow-keywords;
@@ -4192,11 +3974,6 @@
   }
 }
 
-/* The agent box, in the code under the lines it's about: a white card for the ask on a
-   grey tray naming the lines and holding the keys, as the model picker's info card is
-   built. It opens out from nothing, pushing the lines below down, the card settling in a
-   beat behind with the lines' grey; closing, it folds back and the grey fades. It spans
-   what shows of the code (sticky past the gutter, its width set by CodeEditor.tsx). */
 .cm-yl-ask {
   position: sticky;
   left: var(--yl-ask-left, 0px);
@@ -4204,12 +3981,9 @@
   width: var(--yl-ask-w, auto);
   padding-right: 14px;
   font-family: var(--font-ui);
-  /* The code's no-wrap would carry in. */
   white-space: normal;
 }
 
-/* The fold clips, its height glided by CodeEditor.tsx (so the line numbers keep up); the
-   padding inside is room for the tray's edge and lift. */
 .yl-ask {
   overflow: hidden;
 }
@@ -4223,9 +3997,9 @@
   border-radius: 16px;
   corner-shape: squircle;
   background: var(--yl-menu-tray);
-  box-shadow:
-    0 0 0 1px #e2e3e7,
-    0 3px 10px -4px rgb(0 0 0 / 10%);
+  background-clip: padding-box;
+  border: 1px solid #e2e3e7;
+  box-shadow: 0 3px 10px -4px rgb(0 0 0 / 10%);
   transform-origin: 24px top;
   animation: yl-ask-in 300ms var(--nd-glide) 40ms backwards;
 }
@@ -4254,9 +4028,6 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  /* Morphing (CodeEditor.tsx), it's held to a height in between and cuts off the rest:
-     what's new is uncovered at its foot, or with an ask just sent, at its top, the field
-     riding down on its foot. */
   overflow: clip;
   border-radius: 16px;
   corner-shape: squircle;
@@ -4302,8 +4073,6 @@
   }
 }
 
-/* An ask and how it went: what you asked, what the agent is doing (or wants to do), its
-   one line back, and Undo or Keep on what it changed. */
 .yl-ask__turn {
   display: flex;
   flex-direction: column;
@@ -4356,7 +4125,6 @@
   color: #fff;
 }
 
-/* What the agent changed, lit a while longer than a line gone to, then fading out. */
 .yl-editor .cm-line.cm-yl-changed {
   animation: yl-line-changed 1800ms ease-out both;
 }
@@ -4379,7 +4147,6 @@
   flex: none;
   align-items: flex-start;
   gap: 8px;
-  /* Send's room: it sits on the card's foot. */
   padding: 7px 41px 7px 12px;
 }
 
@@ -4409,8 +4176,6 @@
   color: var(--nd-text-3);
 }
 
-/* Send, as the chat box's: a full squircle, grey until there's something to send. On the
-   card's foot, so it rides with it as the card morphs. */
 .yl-ask__send {
   position: absolute;
   right: 7px;
@@ -4431,7 +4196,6 @@
   background: var(--nd-text);
 }
 
-/* The tray: which lines, and the keys (white keycaps on the grey, as the info card's). */
 .yl-ask__foot {
   display: flex;
   align-items: center;
@@ -4473,7 +4237,6 @@ button.yl-ask__key:hover {
   box-shadow: 0 0.5px 1px rgb(0 0 0 / 8%);
 }
 
-/* The lines asked about: their grey comes in with the box and fades as it goes. */
 .yl-editor .cm-line.cm-yl-asked {
   animation: yl-asked-in 300ms ease backwards;
   transition: background-color 200ms ease;
@@ -4489,7 +4252,6 @@ button.yl-ask__key:hover {
   }
 }
 
-/* ---------- Less motion ---------- */
 @media (prefers-reduced-motion: reduce) {
   .yl-side__main,
   .yl-side__history {
@@ -4555,7 +4317,8 @@ button.yl-ask__key:hover {
   .yl-ptab__main::before,
   .yl-ptab__label,
   .yl-ptab__close,
-  .nd .yl-ptabs__add::before {
+  .nd .yl-ptabs__more,
+  .nd :is(.yl-ptabs__add, .yl-ptabs__more)::before {
     transition: none;
   }
 }

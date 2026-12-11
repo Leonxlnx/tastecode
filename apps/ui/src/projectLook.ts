@@ -1,10 +1,3 @@
-/**
- * The colours a project's icon can wear (the user's ask: "make it possible to assign a
- * color to a project"). Ten, so they sit as one row over the icons' ten columns in
- * `IconMenu`; the first is none, the icon in the text's own colour. Saturated enough to
- * read as a 16px solid glyph on white, none of them the app's own accent (Yolren has none:
- * its accent is ink).
- */
 export const PROJECT_COLORS: { id: string; label: string; value: string }[] = [
   { id: '', label: 'No colour', value: '' },
   { id: 'red', label: 'Red', value: '#e5484d' },
@@ -18,10 +11,7 @@ export const PROJECT_COLORS: { id: string; label: string; value: string }[] = [
   { id: 'pink', label: 'Pink', value: '#d6409f' },
 ]
 
-/** A colour's value, or nothing for none (and for an id this build doesn't know). */
 export const colorValue = (id?: string) =>
   (id && PROJECT_COLORS.find((one) => one.id === id)?.value) || ''
 
-/** The class that paints a project's icon in its colour (`ProjectIcon`'s `className`), or
-    nothing: the icon keeps the colour of where it's drawn. desktop.css: `.yl-pc--*`. */
 export const colorClass = (id?: string) => (colorValue(id) ? `yl-pc yl-pc--${id}` : '')

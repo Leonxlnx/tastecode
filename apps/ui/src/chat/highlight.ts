@@ -34,6 +34,9 @@ const KEEP_CHARS = 4_000_000
     shows) and the file a download makes. Others are looked up in CodeMirror's list once
     it's loaded. */
 const KNOWN: Record<string, readonly [name: string, file: string]> = {}
+/** Fence words for plain text: no grammar paints them. */
+const PLAIN_WORDS = 'text txt plain plaintext'
+const PLAIN = new Set(PLAIN_WORDS.split(' '))
 for (const [name, file, words] of [
   ['TypeScript', 'code.ts', 'ts typescript mts cts'],
   ['TSX', 'code.tsx', 'tsx'],
@@ -64,6 +67,8 @@ for (const [name, file, words] of [
   ['PHP', 'code.php', 'php'],
   ['Dockerfile', 'Dockerfile', 'dockerfile docker'],
   ['Lua', 'code.lua', 'lua'],
+  // Said as for a fence with no word. CodeMirror's list gives LaTeX the extension "text".
+  ['Plain text', 'code.txt', PLAIN_WORDS],
 ] as const)
   for (const word of words.split(' ')) KNOWN[word] = [name, file]
 
@@ -151,6 +156,7 @@ function loadEngine(): Promise<Engine> {
       const made: Engine = {
         find(word) {
           const key = word.toLowerCase()
+          if (PLAIN.has(key)) return null
           const known = KNOWN[key]
           return (
             byName.get(known ? known[0].toLowerCase() : key) ??

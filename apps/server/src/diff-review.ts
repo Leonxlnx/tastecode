@@ -11,6 +11,7 @@ import { snapshotBase, takeSnapshot } from './checkpoint.js'
 import { canonicalCheckoutRoot } from './checkout-access.js'
 import { readFilePatch, readReviewPatches } from './review-patches.js'
 import type { Store } from './store.js'
+import { gitEnvironment } from './git-environment.js'
 
 const run = promisify(execFile)
 
@@ -357,7 +358,7 @@ export async function reverseUnifiedDiff(repoPath: string, patch: string): Promi
       'git',
       ['apply', '--reverse', '--binary', '--recount', '--whitespace=nowarn', ...extra, '-'],
       // Untranslated, so the checks below can read Git's verbose lines.
-      { cwd: repoPath, env: { LC_ALL: 'C' } },
+      { cwd: repoPath, env: gitEnvironment({ LC_ALL: 'C' }) },
     )
     const captured = captureCli(child, 30_000)
     child.stdin.on('error', () => undefined)
@@ -463,6 +464,7 @@ async function git(cwd: string, args: string[]): Promise<string> {
     // default, and ENOBUFS would break review for exactly those sessions.
     const { stdout } = await run('git', args, {
       cwd,
+      env: gitEnvironment(),
       windowsHide: true,
       timeout: 20_000,
       maxBuffer: 64 * 1024 * 1024,

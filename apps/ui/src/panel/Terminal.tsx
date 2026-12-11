@@ -1,9 +1,3 @@
-/**
- * Terminal: shells in the project's folder (or your home folder for an example project),
- * each a tab under the header when there's more than one. + opens another; a tab's cross
- * closes it, and the others glide over (flip.ts). The first opens as the tool comes up.
- * Loaded lazily (RightPanel.tsx), with xterm.
- */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { play, snapshot, type Snapshot } from '../flip'
 import { shellName } from '../host'
@@ -16,6 +10,7 @@ import { Empty, PaneHead, Tool, useFolder } from './parts'
 type Session = { id: string; n: number; cwd: string | null; place: string; exited?: number }
 
 let made = 0
+const nextMade = () => ++made
 
 export function TerminalPane({ active }: PaneProps) {
   const folder = useFolder()
@@ -32,7 +27,7 @@ export function TerminalPane({ active }: PaneProps) {
   const open = () => {
     glide()
     const session: Session = {
-      id: `term-${++made}`,
+      id: `term-${nextMade()}`,
       n: made,
       cwd: folder.path,
       place: folder.path ? folder.display : '~',
@@ -49,7 +44,6 @@ export function TerminalPane({ active }: PaneProps) {
     if (current === id) setCurrent(rest[Math.min(at, rest.length - 1)]?.id ?? null)
   }
 
-  // The first shell opens as the tool first comes up.
   useEffect(() => {
     if (active && !started) {
       setStarted(true)

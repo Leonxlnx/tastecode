@@ -6,13 +6,23 @@
  *
  * It reads what agents actually write: paragraphs (a line break stays a line break),
  * headings, lists (nested, numbered, task boxes), fenced code with a Copy button, quotes,
- * tables, rules; and in a line: code, bold, italic, strikethrough and links. A link opens
- * in your browser (https only); it never takes the window anywhere. Styles: chat.css.
+ * tables, rules; and in a line: code, bold, italic, strikethrough and links. A web link
+ * opens in the app's browser (Ctrl/⌘+click: your own); a file the chat's folder has, named
+ * in code, a link or the text, opens in the panel's Files once the reply has settled
+ * (features/links). It never takes the window anywhere. Styles: chat.css.
  */
-import type { ReactNode } from 'react'
+import { useContext, type ReactNode } from 'react'
+import {
+  FileLink,
+  FilesRoot,
+  proseFiles,
+  useSettledReply,
+  WebLink,
+} from '../features/links/ChatLinks'
+import { parseFileRef, webLinkKind } from '../features/links/refs'
 import { CodeBlock } from './CodeBlock'
 import { PictureChat, ReplyPictures } from './ReplyPicture'
-import { openLink } from './store'
+import { parseVisual, Visual } from './Visual'
 
 type Item = { blocks: Block[]; task: boolean | null }
 
@@ -39,7 +49,6 @@ const cells = (line: string) =>
     .split(/(?<!\\)\|/)
     .map((cell) => cell.trim().replaceAll('\\|', '|'))
 
-/** Text into blocks. */
 function parse(source: string): Block[] {
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
   const blocks: Block[] = []
@@ -52,7 +61,6 @@ function parse(source: string): Block[] {
     }
     const fence = FENCE.exec(line)
     if (fence) {
-      // Up to its closing fence, or (still being written) to the end.
       const [, indent = '', mark = '', lang = ''] = fence
       const body: string[] = []
       at++
@@ -101,7 +109,6 @@ function parse(source: string): Block[] {
       while (at < lines.length) {
         const first = BULLET.exec(lines[at]!)
         if (!first || first[1]!.length !== indent || /\d/.test(first[2]!) !== ordered) break
-        // The item: its line, and what's set in under it (blank lines between included).
         const inset = indent + first[2]!.length + 1
         let words = first[3]!
         const task = TASK.exec(words)
@@ -124,7 +131,6 @@ function parse(source: string): Block[] {
       blocks.push({ kind: 'list', ordered, start: parseInt(bullet[2]!, 10) || 1, items })
       continue
     }
-    // A paragraph: up to a blank line or something that starts another block.
     const body = [line]
     at++
     while (at < lines.length) {
@@ -139,77 +145,82 @@ function parse(source: string): Block[] {
   return blocks
 }
 
-/** A line's marks, in the order they're looked for: code, a link, a bare address, bold,
-    strikethrough, italic, an escaped character. */
 const INLINE =
   /(`+)([\s\S]+?)\1|\[([^\]\n]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(https?:\/\/[^\s<>]+)|\*\*(\S[\s\S]*?)\*\*|__(\S[\s\S]*?)__|~~(\S[\s\S]*?)~~|\*([^\s*][\s\S]*?)\*|(?<!\w)_([^\s_][\s\S]*?)_(?!\w)|\\([\\`*_{}[\]()#+\-.!~|>])/g
 
-function Link({ url, children }: { url: string; children: ReactNode }) {
-  if (!/^https:\/\//i.test(url)) return <>{children}</>
-  return (
-    <a
-      className="yl-md__link"
-      href={url}
-      title={url}
-      onClick={(e) => {
-        e.preventDefault()
-        openLink(url)
-      }}
-    >
-      {children}
-    </a>
-  )
-}
-
-function inline(text: string, key = ''): ReactNode[] {
+/** `root`: the chat's folder, once the text has settled: files it names become links. */
+function inline(text: string, key = '', root: string | null = null): ReactNode[] {
   const out: ReactNode[] = []
   let last = 0
+  const words = (piece: string, at: number) =>
+    root ? out.push(...proseFiles(piece, root, `${key}${at}`)) : out.push(piece)
   for (const match of text.matchAll(INLINE)) {
     const at = match.index
-    if (at > last) out.push(text.slice(last, at))
+    if (at > last) words(text.slice(last, at), last)
     const [whole, , code, label, url, bare, bold, bold2, strike, em, em2, escaped] = match
     const k = `${key}${at}`
-    if (code !== undefined) out.push(<code key={k}>{code.trim() || code}</code>)
-    else if (label !== undefined && url !== undefined)
+    if (code !== undefined) {
+      const shown = code.trim() || code
+      const file = root ? parseFileRef(shown) : null
       out.push(
-        <Link key={k} url={url}>
-          {inline(label, `${k}.`)}
-        </Link>,
+        root && file ? (
+          <FileLink key={k} root={root} file={file}>
+            <code>{shown}</code>
+          </FileLink>
+        ) : (
+          <code key={k}>{shown}</code>
+        ),
       )
-    else if (bare !== undefined) {
+    } else if (label !== undefined && url !== undefined) {
+      const file = root && !webLinkKind(url) ? parseFileRef(url, true) : null
+      out.push(
+        root && file ? (
+          <FileLink key={k} root={root} file={file}>
+            {inline(label, `${k}.`)}
+          </FileLink>
+        ) : (
+          <WebLink key={k} url={url}>
+            {inline(label, `${k}.`)}
+          </WebLink>
+        ),
+      )
+    } else if (bare !== undefined) {
       // An address ends before the punctuation that follows it.
       const address = bare.replace(/[.,;:!?)\]}'"]+$/, '')
       out.push(
-        <Link key={k} url={address}>
+        <WebLink key={k} url={address}>
           {address}
-        </Link>,
+        </WebLink>,
       )
       if (address.length < bare.length) out.push(bare.slice(address.length))
     } else if (bold !== undefined || bold2 !== undefined)
-      out.push(<strong key={k}>{inline(bold ?? bold2!, `${k}.`)}</strong>)
-    else if (strike !== undefined) out.push(<s key={k}>{inline(strike, `${k}.`)}</s>)
+      out.push(<strong key={k}>{inline(bold ?? bold2!, `${k}.`, root)}</strong>)
+    else if (strike !== undefined) out.push(<s key={k}>{inline(strike, `${k}.`, root)}</s>)
     else if (em !== undefined || em2 !== undefined)
-      out.push(<em key={k}>{inline(em ?? em2!, `${k}.`)}</em>)
+      out.push(<em key={k}>{inline(em ?? em2!, `${k}.`, root)}</em>)
     else if (escaped !== undefined) out.push(escaped)
     last = at + whole.length
   }
-  if (last < text.length) out.push(text.slice(last))
+  if (last < text.length) words(text.slice(last), last)
   return out
 }
 
 function BlockView({ block }: { block: Block }): ReactNode {
+  const root = useContext(FilesRoot)
   switch (block.kind) {
     case 'p':
       return (
         <ReplyPictures text={block.text}>
-          <p>{inline(block.text)}</p>
+          <p>{inline(block.text, '', root)}</p>
         </ReplyPictures>
       )
     case 'h': {
       const Tag = `h${Math.min(block.level + 1, 6)}` as 'h2'
-      return <Tag data-level={block.level}>{inline(block.text)}</Tag>
+      return <Tag data-level={block.level}>{inline(block.text, '', root)}</Tag>
     }
     case 'code':
+      if (block.lang === 'visual' && (!block.closed || parseVisual(block.text)))
+        return <Visual source={block.text} open={!block.closed} />
       return <CodeBlock lang={block.lang} text={block.text} closed={block.closed} />
     case 'quote':
       return (
@@ -239,7 +250,7 @@ function BlockView({ block }: { block: Block }): ReactNode {
             <thead>
               <tr>
                 {block.head.map((cell, i) => (
-                  <th key={i}>{inline(cell)}</th>
+                  <th key={i}>{inline(cell, '', root)}</th>
                 ))}
               </tr>
             </thead>
@@ -247,7 +258,7 @@ function BlockView({ block }: { block: Block }): ReactNode {
               {block.rows.map((row, r) => (
                 <tr key={r}>
                   {block.head.map((_, c) => (
-                    <td key={c}>{inline(row[c] ?? '')}</td>
+                    <td key={c}>{inline(row[c] ?? '', '', root)}</td>
                   ))}
                 </tr>
               ))}
@@ -262,16 +273,10 @@ function Blocks({ blocks }: { blocks: Block[] }) {
   return blocks.map((block, i) => <BlockView key={i} block={block} />)
 }
 
-/** One block of the text, by its source: drawn again only when its own text changes. */
 function Chunk({ source }: { source: string }) {
   return <Blocks blocks={parse(source)} />
 }
 
-/**
- * The text split where one top-level block ends and the next begins (a blank line outside
- * a code fence), so each piece can be read on its own. Lists and quotes with blank lines
- * inside stay whole: a piece that starts set in, or as a list item, joins the one before.
- */
 function chunks(text: string): string[] {
   const out: string[] = []
   let piece: string[] = []
@@ -298,15 +303,20 @@ function chunks(text: string): string[] {
   return out
 }
 
-/** `chat`: the chat it's in, where its pictures are read from (ReplyPicture.tsx). */
-export function Markdown({ text, chat }: { text: string; chat?: string }) {
+/** `chat`: the chat it's in, where its pictures are read from (ReplyPicture.tsx). `live`:
+    still streaming, so the files it names aren't looked at yet. */
+export function Markdown({ text, chat, live }: { text: string; chat?: string; live?: boolean }) {
+  const folder = useContext(FilesRoot)
+  useSettledReply(!!live, folder)
   return (
     <PictureChat value={chat}>
-      <div className="yl-md">
-        {chunks(text).map((source, i) => (
-          <Chunk key={i} source={source} />
-        ))}
-      </div>
+      <FilesRoot value={live ? null : folder}>
+        <div className="yl-md">
+          {chunks(text).map((source, i) => (
+            <Chunk key={i} source={source} />
+          ))}
+        </div>
+      </FilesRoot>
     </PictureChat>
   )
 }

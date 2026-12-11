@@ -263,7 +263,7 @@ Each entry names the step of the base work that made the edit:
   for a turn whose changed steps are the same, remembered in `WeakMap`s keyed by item. What it
   returns is otherwise unchanged. Why: every streamed batch (24 ms) rebuilt every row and map, so
   each step block and files card of a long chat was worked out again for each piece of text.
-- `pages/SwapText.tsx` (base): `text = ''` as the default. Why: a missing word (a level the
+- `pages/SwapText.tsx` (base): `text = ''` as the default (since his #2775, `textIn ?? ''`). Why: a missing word (a level the
   picker doesn't list) threw "text is not iterable" and blanked the page.
 - `panel/CodeEditor.tsx` (base): `EDIT_SETUP` (Claude Code's `sonnet`) is gone; the Files
   editor's agent comes from `editSetup()` (`chat/editSetup.ts`, ours), kept in a ref for the
@@ -321,11 +321,39 @@ said so (it is one more edited file).
   the module assumed changed nothing visible, and a kept level the shell had overridden
   jumped two steps.
 
+- `Settings.tsx` (QA round 6, bug 43): in Keyboard shortcuts, Next tab, Previous tab and Go
+  to line read `MAC ? '⌃Tab' : 'Ctrl Tab'`, `MAC ? '⌃⇧Tab' : 'Ctrl Shift Tab'` and
+  `MAC ? '⌃G' : 'Ctrl G'`, as the row Go to a tab already does. Why: the three were Mac glyphs
+  on every system, while their neighbours read Ctrl on Windows and Linux (the keys are Ctrl on
+  every system).
+
+- `ProfileMenu.tsx`, `panel/CodeEditor.tsx` and `panel/Files.tsx` (shortcut label style;
+  `panel/Files.tsx` not counted above): off macOS, Keyboard shortcuts in the profile menu
+  reads `'Ctrl /'`, the editor's Go to line hint `'Ctrl G'`, and the Files panel's `MOD` is
+  `'Ctrl '` (Duplicate, Go to file and Ask an agent to edit read `Ctrl D`, `Ctrl P`,
+  `Ctrl K`). macOS keeps its glyphs. Why: these three wrote the keys joined by a plus
+  (`Ctrl+G`) while Settings > Keyboard shortcuts and the other hints write them apart
+  (`Ctrl G`). `shortcutLabels.test.ts` (ours) fails on a `Ctrl+` in any non-comment source
+  line.
+
 - `panel/Files.tsx` and `styles/panel.css` (QA round 4, Go to file hint; neither counted
   above): the Go to file button gets the class `f-files-goto`, and panel.css hides its hint
   while the button is pressed (`.f-files-goto.yl-tool[aria-pressed='true'] > .nd-tip`), as
   `.yl-sim__tool[data-lit] > .nd-tip` already does for the simulator's tools. Why: with the
   pointer still on the button, its hint "Go to file Ctrl+P" was drawn over the open sheet.
+
+- `workspace.ts` and `places.ts` (QA rounds 5 and 6, bugs 42 and 44; neither counted above):
+  the store starts on the project you picked last (`switchProject` keeps the picks, the last
+  first, in `yolren.projects.picked` through `places.ts`' new `loadPicked`/`savePicked`) and
+  only without one on the folder opened here last, as before. Once the server has listed its
+  projects, `allProjects` leaves out a folder opened here that the server no longer lists,
+  except one opened here and not listed yet (`waiting`, which before `foldersMoved()` in
+  `features/sidebar/store.ts`, ours, holds every opened folder); `watchPlaces` moves the store
+  off a project that is no longer there, to your earlier pick that still is, else the folder
+  opened here last that still is, else No folder, and reads a listed server project's branch
+  on the first list. Why: Remove from sidebar only told the server, so a new chat and
+  Settings (Connections, Skills) stayed on the removed folder over a relaunch, the folder menu
+  still offered it, and a turn sent from there put it back.
 
 ### `apps/ui/src`: gaps closed after the upgrade check of 2026-12-09
 
@@ -346,6 +374,132 @@ Files already counted above.
   a chat on as another account of the same agent; the window has to name that account.
 - `chat/store.ts`: `sendMessage` takes a trailing `account` and sends it for a new chat only
   (two lines, as `from`). Why: the same.
+
+### `apps/ui/src`: re-applied when the designer's PRs #2773 to #2800 came in (2026-12-10)
+
+His PRs carry his later changes one by one onto `dev`. Where they met an edit of ours, his side
+was taken for how a thing looks and ours kept for what it does; these are the edits of ours
+that had to be put back onto his new code. #2773 only removed comments and line wrapping, so
+the comments in his files are mostly gone; the code was checked to be the same.
+
+- `pages/NavIcons.tsx`, `workspace.ts` (#2774): `export` stays on `FOLDER` and on the type
+  `Workspace`, which his source no longer exports. Why: `features/sidebar/icons.tsx` and
+  `workspace.test.ts` import them.
+- `chat/items.tsx` (#2775, #2792): a sent message's picture is still `PictureChip`
+  (`chat/Lightbox.tsx`, ours), numbered by his `imageNumber` instead of the counter he removed,
+  and without his `data-peek`. Why: the chip opens our viewer (zoom, Download, the full picture
+  from the server); with `data-peek` one click would also open his. His peek works on the chat
+  box's chips and in the queued-messages card.
+- `engine/chat/service.ts` (#2792): his 400,000-character thumbnail cap (`THUMB_MAX`) inside
+  our filter that leaves Creatify's marker out of a message.
+- `chat/Markdown.tsx` (#2778): our `closed` flag and `CodeBlock` stay; a `visual` fence that is
+  still streaming (`!closed`) or parses goes to his `Visual`.
+- `chat/ChatView.tsx` (#2788, #2800): queued messages leave the thread for his card over the
+  chat box; our queue (`useQueue`, `chat/Queued.tsx`: Edit, Move, Remove) stays wired but has no
+  queued rows to draw. The `Turn` drawn by our `ChatRow` gets his `agent` and `account` props.
+- `Settings.tsx` (#2779, #2794, #2788): `Segments` and `Field` stay, exported, after his new
+  `Note`; `ArchiveSetting` stays first after the notifications in General, then his Chat and
+  While an agent works sections. Why: `settings/McpServers.tsx`, `SkillList.tsx`,
+  `ApiConnection.tsx` and `pr/Review.tsx` use the two helpers.
+- `styles/desktop.css` (#2779): the rules of those helpers (`.yl-seg*`, `.yl-set__form*`,
+  `.yl-set__submit`, `.yl-np__label`, `.yl-np__input[data-mono]`) stay, at the file's end.
+- `Composer.tsx` (#2799): his account menu closes through our `closeTray(chip, returnFocus)`.
+- `engine/chat/service.ts` (#2799 with #2756): a new chat starts on the account named on
+  `chat.send` (`ChatSendExtras.account`, ours) or else on the one picked on his chip
+  (`ChatSetup.account`); with neither, the account the server picked is recorded, as #2756 does.
+- `chat/commands.ts` (#2795): his `/status` and `/goal` after our `/feedback`, whose text reads
+  `PRODUCT_NAME`.
+
+Not merged, because each needs a choice between his version and ours: #2786 (his project menu
+against ours in `features/sidebar/ProjectMenu.tsx`) and #2793 (his agent browser against
+#2725's), with #2796 and #2798, which contain #2793.
+
+### `apps/ui/src`: the turn window (perf, 2026-12-10)
+
+A long chat keeps only the turns near the screen and its newest two in the page; the rest is an
+empty space as tall as those turns were when last drawn (`chat/window.ts`, ours, says how).
+
+- `chat/ChatView.tsx`: `finding` and the find request moved up, before the scroller refs
+  (the window needs them). After the follower's effects, `useTurnWindow` says which turns are
+  drawn; the column draws those turns (each turn's rows, unchanged, in a `display: contents`
+  box with `data-turn`) and a space above and between them (`data-space`). The body of the old
+  `rows.map` is `drawRow`, unchanged. Earlier turns are asked of the server only once the
+  column starts at the chat's first turn (`atTop`). Why: a 1,500-turn chat drawn whole had about
+  209,000 nodes, took ~9 s to open and ~16 s to switch to, and a stream blocked the window.
+- `chat/items.tsx`: the edit morph finds what's below a message with `rowsAfter` (window.ts)
+  and the column by its class, and the space under a message from the next row with
+  `rowsAfter`. Why: a turn's rows are no longer all siblings in the column.
+- `chat/rows.ts` (ours): `rowsOf` also says where each turn's rows start (`starts`).
+
+### Pull request status and Fix CI (2026-12-11)
+
+Files already counted above. The status line and Fix CI live in the foot of Changes
+(`panel/Commit.tsx`, ours) and `features/commit/status.ts` (ours).
+
+- `packages/host-contracts/src/index.ts`: imports and re-exports `checks-extra.ts` (ours);
+  `| ChecksClientMessage` in `ClientMessage`, `| ChecksHostMessage` in `HostMessage`. Why: Fix CI
+  asks the desktop host for the end of a failed GitHub Actions job's log (`prs.log`).
+- `apps/desktop/src/host/index.ts`: a `prs.log` case that answers with `checkLog` from
+  `./checks` (ours). Why: the same.
+
+### `apps/ui/src`: a streamed answer revealed at an even pace (speed, 2026-12-11)
+
+The classic interface's reveal clock, brought over (`chat/reveal-clock.ts`, ours, with its test and
+fixture; `chat/smooth.tsx` and `styles/features/stream.css`, ours, say how it is used here).
+
+- `chat/ChatView.tsx`: the text row is drawn by `SayRow` (`chat/smooth.tsx`), which draws the same
+  `div.yl-say` with his `Markdown` and, while the answer is live, veils the text not shown yet;
+  his `Markdown` import moved there. Why: agents' text arrives in bursts and was drawn as it
+  came, a line ahead and then nothing; the classic interface (v0.5.1) revealed it 100-180 ms
+  behind the agent at an even pace.
+
+### `apps/ui/src`: the animated background (2026-12-11)
+
+Ported from Sable into `features/backdrop/` (ours) and `styles/features/backdrop.css` (ours).
+
+- `pages/NewDesign.tsx`: `<HomeBackdrop />` first in the New chat page's body, and its import.
+  It renders nothing while the background is off (the default). Why: the field sits behind the
+  page's content.
+- `Settings.tsx`: an Appearance section (`'appearance'` in `SettingsSection`, its `SECTIONS`
+  entry after General with `AppearanceNavIcon`, one render line, the import). Why: the
+  background's settings.
+
+### `apps/ui/src`: line comments in Changes (2026-12-10)
+
+Comments on a diff's lines, gathered as the chat's pending review and sent to it as one message
+(`features/review/`, ours; styles in `styles/features/review.css`, ours).
+
+- `panel/Changes.tsx`: `Diff` takes the file's name and calls `useLineComments(file)`; each line
+  is drawn in a `Fragment` with what goes under it, its number is our button when the line takes
+  a comment (else his `span`, unchanged), and a picked line gets `data-picked`; comments whose
+  lines are no longer drawn go after the last line. `ChangesPane` draws `ReviewBar` between the
+  list and `CommitBox`; its count opens the files the comments are on. Why: the user asked for
+  line comments in the diff, as other apps have them. Without a chat on the card nothing
+  changes.
+- `styles/features/review.css` (ours) styles `.yl-diff__line[data-picked]` (a shade over the
+  line) and `.f-review-n` beside his `.yl-diff__n`; his rules are not changed.
+
+### Plan mode (2026-12-11)
+
+A chat can plan first: its agent explores and writes a plan but changes no files, and the plan
+comes back as a card with Build it and Revise. His mode menu's reference has a Plan row
+(`DESIGN.md`); it is wired here. Ours: `chat/plan.ts` (the row and every word), `chat/PlanCard.tsx`
+(his wrap-up box holding a plan), `styles/features/plan.css`, the engine's part.
+
+- `packages/host-contracts/src/index.ts`: `ChatSetup` is `{…} & ChatSetupExtras` (`plan?`) and
+  the text `ChatItem` is `({…} & ChatTextExtras)` (`plan?: 'native' | 'plain'`), both from
+  `chat-extra.ts`; the import names them. Why: a chat's plan mode and its plans.
+- `Composer.tsx`: `planning` state, kept from the chat's `setup.plan` (one more field in the
+  setup stamp); where the agent can plan (`AgentCan.plan`), the Mode menu lists `PLAN_MODE`
+  after the access levels and the chip shows it while plan mode is on (`chip` in place of
+  `mode` in the chip and the menu's `value`); picking an access level ends plan mode; `choose`
+  takes `plan`; a message goes with `plan: true` in plan mode; `/plan` toggles it. Why: the
+  toggle on the chat box.
+- `chat/ChatView.tsx`: a text row with `plan` is a `PlanCard`; `readyPlan`, the newest plan with
+  nothing said since, looked for only while the chat is at rest, and `early` says for a plan
+  whether it is not that one. Why: the card offers Build it and Revise on the plan to build.
+- `chat/commands.ts`: `/plan` in `OWN`, offered only with `CommandContext.plan`, and an agent's
+  own `/plan` hidden. Why: plan mode from the keyboard.
 
 ### Removed here (13)
 

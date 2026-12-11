@@ -1,32 +1,22 @@
-/**
- * Where the work happens, shared by the chat box (its project and branch chips) and the
- * right panel (Files, Changes and Terminal follow the project): the folders you've opened,
- * the project you're on and its branch. A small store outside React, read with
- * useWorkspace(), so both see one project however they come and go.
- */
 import { useSyncExternalStore } from 'react'
 import type { Place } from '@yolren/contracts'
-import { addPlace, watchPlaces } from './features/sidebar/store'
+import { addPlace, foldersMoved, watchPlaces } from './features/sidebar/store'
 import { host, pickFolder, readGit } from './host'
 import {
   EXAMPLE_PROJECTS,
   folderName,
   loadOpened,
+  loadPicked,
   NO_FOLDER,
+  savePicked,
   saveOpened,
   type Project,
 } from './places'
 
-// Holds the window's state (and its line to the host): swapped in place by the dev
-// server's hot update it would start over empty, so the chats and what's open in them
-// vanished until a reload. A change here reloads the page instead (the host keeps it all).
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
 export type Workspace = {
-  /** Folders you've opened, newest first (kept on this machine). */
   opened: Project[]
-  /** The project you're on: an opened folder's path, a placeholder's name, or empty for
-      No folder. */
   project: string
   branch: string
   /** TasteCode's server's projects that weren't opened here (kept by the server, not on
@@ -35,10 +25,26 @@ export type Workspace = {
 }
 
 const firstOpened = loadOpened()
+/** The projects you picked, the last first (kept over a relaunch). */
+let picked = loadPicked()
+const PICKS_KEPT = 10
+const lastPick = picked[0]
 // With no folder opened yet, the app starts on No folder (a chat can be sent at once);
-// the designer's demo (a plain browser with no server) starts on an example.
-const start = firstOpened[0] ?? (host.demo ? EXAMPLE_PROJECTS[0]! : NO_FOLDER)
+// the designer's demo (a plain browser with no server) starts on an example. Once you've
+// picked one, on the one you picked last (a server project's branch is read once it's listed).
+const start =
+  lastPick === undefined
+    ? (firstOpened[0] ?? (host.demo ? EXAMPLE_PROJECTS[0]! : NO_FOLDER))
+    : lastPick === NO_FOLDER.id
+      ? NO_FOLDER
+      : (firstOpened.find((one) => one.id === lastPick) ?? { id: lastPick, main: 'main' })
 let state: Workspace = { opened: firstOpened, project: start.id, branch: start.main, known: [] }
+/** Whether the server's list of projects has come (with no server it never does). */
+let listed = false
+/** Folders opened here that the server hasn't listed yet: just opened, or (before the
+    folders opened here moved to the server, sidebar store) every one of them. Shown until
+    it lists them; one it stops listing after that was removed. */
+const waiting = new Set(foldersMoved() ? [] : firstOpened.map((one) => one.id))
 const listeners = new Set<() => void>()
 
 function set(change: Partial<Workspace>) {
@@ -55,12 +61,19 @@ export const useWorkspace = () => useSyncExternalStore(subscribe, () => state)
 
 /**
  * Every project: the folders you've opened, then the server's other projects (and in the
- * designer's demo, the examples).
+ * designer's demo, the examples). Once the server has listed its projects, a folder opened
+ * here that it no longer lists (removed from the sidebar) is left out.
  */
 export const allProjects = (opened: Project[]) =>
   host.demo
     ? [...opened, ...EXAMPLE_PROJECTS]
-    : [...opened, ...state.known.filter((one) => !opened.some((mine) => mine.id === one.id))]
+    : [
+        ...opened.filter(
+          (mine) =>
+            !listed || waiting.has(mine.id) || state.known.some((one) => one.id === mine.id),
+        ),
+        ...state.known.filter((one) => !opened.some((mine) => mine.id === one.id)),
+      ]
 
 /**
  * The server's projects as the project menu lists them, in the server's order. Its git
@@ -83,17 +96,38 @@ export function knownOf(places: Place[], was: Project[]): Project[] {
 }
 
 // Kept up to date with the server's list (the sidebar's store asks for it once).
-watchPlaces((places) => set({ known: places ? knownOf(places, state.known) : [] }))
+watchPlaces((places) => {
+  if (!places) return set({ known: [] })
+  const first = !listed
+  listed = true
+  for (const place of places) waiting.delete(place.path)
+  set({ known: knownOf(places, state.known) })
+  if (state.project === NO_FOLDER.id || host.demo) return
+  const all = allProjects(state.opened)
+  if (!all.some((one) => one.id === state.project)) {
+    // Removed (here, in another window, or before this launch): never a new chat's project
+    // or Settings' "here". The project you picked before it that's still there, else the
+    // folder opened here last that's still there, else No folder. Not kept as your pick.
+    const next =
+      [...picked, ...state.opened.map((one) => one.id)]
+        .map((id) => all.find((one) => one.id === id))
+        .find((one) => one !== undefined) ?? NO_FOLDER
+    set({ project: next.id, branch: next === NO_FOLDER ? state.branch : next.main })
+    if (next.opened) void refreshProject(next.id, true)
+  } else if (first && !state.opened.some((one) => one.id === state.project))
+    // Your last pick was one of the server's projects: its branch as it is now.
+    void refreshProject(state.project, true)
+})
 
-/** The project you're on (No folder is one too, though it isn't in the list). */
 export const projectOf = (workspace: Workspace) => {
   if (workspace.project === NO_FOLDER.id) return NO_FOLDER
   const all = allProjects(workspace.opened)
   return all.find((one) => one.id === workspace.project) ?? all[0] ?? NO_FOLDER
 }
 
-/** Another project, on the branch it starts on. */
 export function switchProject(id: string, main: string) {
+  picked = [id, ...picked.filter((one) => one !== id)].slice(0, PICKS_KEPT)
+  savePicked(picked)
   set({ project: id, branch: main })
 }
 
@@ -101,7 +135,6 @@ export function setBranch(branch: string) {
   set({ branch })
 }
 
-/** Keeps the opened folders, here and on this machine. */
 function keepOpened(change: (all: Project[]) => Project[]) {
   const opened = change(state.opened)
   saveOpened(opened)
@@ -134,10 +167,6 @@ export async function refreshProject(id: string, follow: boolean) {
   if (follow && git.branch && state.project === id) setBranch(git.branch)
 }
 
-/**
- * A folder becomes a project (first in the list, on the branch it's on) and the one you're
- * on; already there, it's just chosen (and wears `icon` and `color`, if they're given).
- */
 export async function addFolder(path: string, icon?: string, color?: string) {
   const git = await readGit(path)
   const main = git.branch ?? 'main'
@@ -152,17 +181,14 @@ export async function addFolder(path: string, icon?: string, color?: string) {
     ...((icon ?? was?.icon) ? { icon: icon ?? was?.icon } : {}),
     ...(color || was?.color ? { color: color || was?.color } : {}),
   }
+  // Shown before the server lists it (and, if it can't add it, for as long as this window runs).
+  if (!state.known.some((one) => one.id === path)) waiting.add(path)
   keepOpened((all) => [folder, ...all.filter((one) => one.id !== path)])
   // And one of TasteCode's server's projects, which the sidebar lists (features/sidebar).
   addPlace(path)
   switchProject(path, main)
 }
 
-/**
- * The chat list's + on a project: that project becomes the one you're on, on the branch
- * it's on (No folder and the placeholders too), without moving it in the list; a folder
- * only the chats know (none opened it here) joins as an opened one would.
- */
 export async function chooseProject(id: string) {
   const known =
     id === NO_FOLDER.id ? NO_FOLDER : allProjects(state.opened).find((one) => one.id === id)
@@ -171,7 +197,6 @@ export async function chooseProject(id: string) {
   if (known.opened) await refreshProject(known.id, true)
 }
 
-/** Open folder: the system's folder picker, then the folder joins as a project. */
 export async function openFolder() {
   const path = await pickFolder()
   if (path) await addFolder(path)

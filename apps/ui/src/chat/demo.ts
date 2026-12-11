@@ -1,9 +1,3 @@
-/**
- * A stand-in for the host's chat service, for a plain browser (where there's no host): the
- * same messages in, the same out, with a scripted agent that reads, plans, asks before an
- * edit (in Ask first), edits, runs a check, writes an answer and wraps the turn up. So the
- * chat can be seen and tried. Nothing here runs in the desktop app, and nothing is kept.
- */
 import type {
   ChatCommand,
   ChatEvent,
@@ -22,16 +16,13 @@ type Demo = {
   summary: ChatSummary
   info: ChatInfo
   items: ChatItem[]
-  /** The script under way: stopped by clearing its timers. */
   timers: number[]
-  /** What an open ask is waiting for, and what a question was answered. */
   go?: (allow: boolean) => void
   answers?: Record<string, string>
   since?: number
   serial: number
 }
 
-/** What Claude Code lists for a folder, a few of them. */
 const COMMANDS: ChatCommand[] = [
   { name: 'review', description: 'Review the changes on this branch', own: true },
   { name: 'compact', description: 'Clear the conversation but keep a summary in context' },
@@ -41,7 +32,6 @@ const COMMANDS: ChatCommand[] = [
   { name: 'security-review', description: 'Review the pending changes for security issues' },
   { name: 'simplify', description: 'Review the changed code for reuse and simplification' },
   { name: 'debug', description: 'Turn on debug logging and investigate', hint: '[issue]' },
-  // Skills, as Claude Code lists them: long names, and what they do at length.
   {
     name: 'anthropic-skills:skill-creator',
     description:
@@ -98,7 +88,6 @@ const plan = (...states: ChatTask['state'][]): ChatTask[] =>
     (text, i) => ({ text, state: states[i] ?? 'pending' }),
   )
 
-/** The stand-in's chats, kept in the browser so they outlast a reload (as the host's do). */
 const KEPT = 'yolren.demo.chats'
 
 function loadKept(): Map<string, Demo> {
@@ -109,7 +98,6 @@ function loadKept(): Map<string, Demo> {
         chat.summary.id,
         {
           ...chat,
-          // Nothing is under way after a reload.
           summary: { ...chat.summary, state: 'idle' },
           info: { ...chat.info, doing: '', since: 0 },
           items: chat.items.map((item) =>
@@ -137,9 +125,7 @@ export function startDemo(tell: (message: HostMessage) => void) {
       try {
         const all = [...chats.values()].map(({ timers: _t, go: _g, ...chat }) => chat)
         localStorage.setItem(KEPT, JSON.stringify(all))
-      } catch {
-        // Too big to keep: it lasts until the page goes.
-      }
+      } catch {}
     }, 400)
   }
   const list = () => {
@@ -170,7 +156,6 @@ export function startDemo(tell: (message: HostMessage) => void) {
     list()
   }
 
-  /** The script: each step after its delay, one after another. */
   function play(chat: Demo, steps: [wait: number, run: () => void | Promise<void>][]) {
     let at = 0
     const next = () => {
@@ -259,7 +244,6 @@ export function startDemo(tell: (message: HostMessage) => void) {
     ): ChatEvent => ({ item: { id: `tool:${n}:${id}`, kind: 'tool', ...rest } })
     const file: ChatFile = { path: 'src/sidebar.ts', added: 2, removed: 5 }
 
-    // A question, when the prompt asks for a choice.
     if (/\bwhich\b|\bask me\b/i.test(prompt)) {
       const question: Extract<ChatItem, { kind: 'question' }> = {
         id: `q:${n}`,
@@ -304,7 +288,6 @@ export function startDemo(tell: (message: HostMessage) => void) {
         delete chat.since
         setState(chat, 'idle', true)
       }
-      // Questions turned off: it makes the call itself, as the host tells the agent to.
       if (chat.info.setup.questions === false)
         return play(chat, [
           [
@@ -358,7 +341,6 @@ export function startDemo(tell: (message: HostMessage) => void) {
       ])
     }
 
-    // A pull request, when that's what was asked for.
     if (/pull request|\bpr\b|^yes, open it/i.test(prompt)) {
       return play(chat, [
         [
@@ -467,8 +449,6 @@ export function startDemo(tell: (message: HostMessage) => void) {
       ])
     }
 
-    // Commands side by side, as Claude Code runs several at once: all start together, and in
-    // Ask first each waits for your say in turn while the rest wait under it.
     if (/\bat once\b|\bparallel\b|\bside by side\b/i.test(prompt)) {
       const commands = [
         ['whoami', 'yolren'],
@@ -518,7 +498,6 @@ export function startDemo(tell: (message: HostMessage) => void) {
       ])
     }
 
-    // A long run of commands, thinking a moment before each, when the prompt asks for checks.
     if (/\bcommands?\b|\btests?\b|\bchecks?\b/i.test(prompt)) {
       const commands = [
         ['git status --short', ' M src/sidebar.ts'],
@@ -663,7 +642,6 @@ export function startDemo(tell: (message: HostMessage) => void) {
         () => {
           emit(chat, edit('running'), { info: { doing: 'Editing src/sidebar.ts' } })
           if (chat.info.setup.mode !== 'ask') return
-          // Ask first: the edit waits for your say.
           emit(chat, edit('asking'))
           setState(chat, 'waiting', true)
           return new Promise<void>((done) => {
@@ -691,7 +669,6 @@ export function startDemo(tell: (message: HostMessage) => void) {
                 })
                 return finish(chat, 'done')
               }
-              // Allowed: it gets on with it at once, as the host says.
               emit(chat, edit('running'))
               setState(chat, 'running')
               done()
@@ -735,7 +712,6 @@ export function startDemo(tell: (message: HostMessage) => void) {
         300,
         () => {
           emit(chat, { item: { id: `t:${n}`, kind: 'text', text: '', live: true } })
-          // The answer, a few letters at a time.
           return new Promise<void>((done) => {
             let at = 0
             const more = () => {
@@ -767,7 +743,6 @@ export function startDemo(tell: (message: HostMessage) => void) {
       info: { ...chat.info },
     })
 
-  /** A new chat that starts as a copy of another, up to one of its items. */
   function fork(message: Extract<ClientMessage, { type: 'chat.fork' }>) {
     const source = chats.get(message.chat)
     if (!source || chats.has(message.to)) return
@@ -804,7 +779,6 @@ export function startDemo(tell: (message: HostMessage) => void) {
     let chat = chats.get(message.chat)
     const words = message.parts.map((part) => ('text' in part ? part.text : '')).join(' ')
     if (message.edit !== undefined) {
-      // In place of an earlier message: the chat goes back to before it.
       if (!chat) return
       const at = chat.items.findIndex((item) => item.id === message.edit)
       if (at < 0 || chat.since) return history(chat)

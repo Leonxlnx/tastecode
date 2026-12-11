@@ -14,6 +14,7 @@
 import { useEffect, useState } from 'react'
 import type { AgentMcpAction, AgentMcpServer, AgentMcpState } from '@yolren/contracts'
 import { AgentPicker } from '../features/mcp/AgentPicker'
+import { fromText, originTag, removeText, setText } from '../features/mcp/origin'
 import {
   addServer,
   type McpDone,
@@ -134,7 +135,9 @@ function ServerRow({
           </span>
           <span className="yl-set__name">{server.name}</span>
           {server.detail && <span className="yl-set__plan">{server.detail}</span>}
-          <span className="yl-set__tag">{ours ? 'Added here' : `${agentName}’s own`}</span>
+          <span className="yl-set__tag">
+            {ours ? 'Added here' : originTag(server.origin, agentName)}
+          </span>
           <span className="yl-set__state" data-high={end.high || undefined}>
             {end.text}
           </span>
@@ -185,10 +188,10 @@ function ServerRow({
                 ? `Runs ${server.detail ?? 'a command'} on this computer.`
                 : server.detail
                   ? `Calls ${server.detail}.`
-                  : `Set in ${agentName}’s own settings.`}{' '}
+                  : setText(ours ? undefined : server.origin, agentName)}{' '}
               {ours
                 ? `Added in ${PRODUCT_NAME} for ${agentName}, in this project only.`
-                : `From ${agentName}’s own settings, so every project gets it.`}
+                : fromText(server.origin, agentName)}
             </p>
             {open && server.tools.length > 0 && (
               <ul className="f-mcp-tools" aria-label={`${server.name}’s tools`}>
@@ -219,7 +222,7 @@ function ServerRow({
                 <span>
                   {ours
                     ? `Remove ${server.name} from this project?`
-                    : `Remove ${server.name} from ${agentName}’s settings? Every project loses it, and ${agentName} outside ${PRODUCT_NAME} too.`}
+                    : removeText(server.origin, server.name, agentName)}
                 </span>
                 <button
                   className="yl-set__btn"
