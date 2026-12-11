@@ -1,5 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
+// Loaded while the file is collected, not inside the test: a cold import waits for the
+// transform queue the whole suite shares, which under load outlasted the 5 s test timeout.
+import { IndeterminateRequestError, Transport, TRANSPORT_LIMITS } from './transport.js'
 
 class Socket {
   static instances: Socket[] = []
@@ -36,6 +39,7 @@ afterEach(() => {
 
 describe('validator module failures', () => {
   it('keeps a replied mutation indeterminate if its validator cannot load', async () => {
+    // The transport's lazy import of the validator then reaches this test's mock.
     vi.resetModules()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     vi.stubGlobal('WebSocket', Socket)
@@ -45,8 +49,6 @@ describe('validator module failures', () => {
       rejectLoad = reject
     })
     vi.doMock('./transport-validation.js', () => loading)
-    const { Transport, IndeterminateRequestError, TRANSPORT_LIMITS } =
-      await import('./transport.js')
     const transport = new Transport('ws://127.0.0.1:4311')
     const onEvent = vi.fn()
     transport.on('thread.event', onEvent)
