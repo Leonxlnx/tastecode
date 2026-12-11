@@ -107,6 +107,8 @@ export const QueuedTurnSchema = z.object({
   text: z.string(),
   attachments: z.array(z.string()),
   createdAt: z.number(),
+  /** It goes as a plan turn (`thread.sendTurn` with `plan`). Absent: an ordinary one. */
+  plan: z.boolean().optional(),
 })
 export type QueuedTurn = z.infer<typeof QueuedTurnSchema>
 
@@ -2517,6 +2519,12 @@ export const methods = {
       model: z.string().optional(),
       effort: z.string().optional(),
       serviceTier: z.string().optional(),
+      /**
+       * Plan first: the agent explores and writes a plan but changes no files. Only for an
+       * engine whose capabilities declare `plan`; the server refuses it for any other. The
+       * turn that runs it carries `plan` on its `turn.started`.
+       */
+      plan: z.boolean().optional(),
     }),
     result: z.discriminatedUnion('queued', [
       z.object({ queued: z.literal(false), turnId: z.string() }),
