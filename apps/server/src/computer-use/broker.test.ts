@@ -269,6 +269,28 @@ describe('computer use broker', () => {
     expect(second.driver.close).toHaveBeenCalled()
   })
 
+  it('drops an action that waited past the end of its turn, and keeps nobody in control', async () => {
+    let release!: () => void
+    const held = fakeDriver({
+      key: vi.fn(() => new Promise<void>((resolve) => (release = resolve))),
+    })
+    const { broker, signal, answerNext, turns, statuses } = setup({ driver: held.driver })
+    answerNext('approve-session')
+    await broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+    const first = broker.run({ threadId: 'chat-a' }, { action: 'key', keys: 'a' }, signal)
+    await vi.waitFor(() => expect(release).toBeDefined())
+    // A second action waits for the first; meanwhile the turn ends.
+    const second = broker.run({ threadId: 'chat-a' }, { action: 'type', text: 'late' }, signal)
+    turns.delete('chat-a')
+    broker.turnEnded('chat-a')
+    release()
+    await first.catch(() => undefined)
+    await expect(second).rejects.toThrow(/The turn ended/)
+    expect(held.driver.type).not.toHaveBeenCalled()
+    expect(broker.status().controlling).toEqual([])
+    expect(statuses.at(-1)?.controlling).toEqual([])
+  })
+
   it('turning it off ends every permission and closes the helper, without stopping turns', async () => {
     const { broker, signal, answerNext, host, driver } = setup()
     answerNext('approve-session')
