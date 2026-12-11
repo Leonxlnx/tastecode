@@ -11,6 +11,7 @@ import {
   validateBrandFontsResolved,
   withBrandFonts,
 } from './brand-fonts.js'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 
 const workspaces: string[] = []
 afterEach(() => {
@@ -136,7 +137,7 @@ describe('brand fonts', () => {
       validateBrandFontsResolved(empty, brand, [
         { family: 'Syne', status: 'failed', reason: 'fetch failed' },
       ]),
-    ).toThrow(/Syne \(TasteCode could not download it: fetch failed\)/)
+    ).toThrow(`Syne (${PRODUCT_NAME} could not download it: fetch failed)`)
   })
 
   it('tells the agent the fonts are handled, or asks it to get the ones TasteCode could not', async () => {
@@ -147,7 +148,7 @@ describe('brand fonts', () => {
     expect(pending).toContain('Acquire every approved brand typeface')
     const fonts = await acquireBrandFonts(brand, dir, googleFonts().fetchImpl)
     const ready = designAssetPrompt(brief, fullBrand, page, [], fonts)
-    expect(ready).toContain('TasteCode already downloaded the approved typefaces Syne')
+    expect(ready).toContain(`${PRODUCT_NAME} already downloaded the approved typefaces Syne`)
     expect(ready).not.toContain('Acquire every approved brand typeface')
     expect(ready).toContain('Preserve valid raster provenance metadata')
   })

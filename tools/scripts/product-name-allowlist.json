@@ -1,5 +1,5 @@
 {
-  "$comment": "Places where the product's earlier name is still written out on purpose, read by check-product-name.js. files: a glob from the repository root. pattern: a regular expression for the line. kind identity: installed copies, stored chats or the release feed rely on the value, so it stays after a rename. kind pending: visible text not yet read from product.json; allowed until product.json names something else, then a failure. Every entry must match at least one line. RENAME-SPEC refers to E:\\tcw\\coord\\luneri-1207\\RENAME-SPEC.md (Option A).",
+  "$comment": "Places where the product's earlier name is still written out on purpose, read by check-product-name.js. files: a glob from the repository root. pattern: a regular expression for the line. kind identity: installed copies, stored chats or the release feed rely on the value, so it stays after a rename. kind kept: text people may read that keeps the earlier name on purpose for now, until someone decides its wording; the reason names that decision; never a failure. kind pending: visible text not yet read from product.json; allowed until product.json names something else, then a failure. Every entry must match at least one line. RENAME-SPEC refers to E:\\tcw\\coord\\luneri-1207\\RENAME-SPEC.md (Option A).",
   "entries": [
     {
       "files": "tools/scripts/check-product-name.js",
@@ -14,6 +14,12 @@
       "reason": "Installer file names. Installed copies up to 0.5.1 look up exactly TasteCode-<version>-<os>-<arch> in the release; a rename publishes each installer under the new name and this one (RENAME-SPEC commit 8, question 9)."
     },
     {
+      "files": "apps/desktop/package.json",
+      "pattern": "\"executableName\": \"Taste Code\"",
+      "kind": "identity",
+      "reason": "Windows exe file name (and a fresh install's folder). An update keeps shortcuts and taskbar pins only when the exe it installs already exists at the old path, so it stays Taste Code.exe (RENAME-SPEC question 3, safe default)."
+    },
+    {
       "files": "apps/desktop/src/github-release-provider.ts",
       "pattern": "const name = `TasteCode-",
       "kind": "identity",
@@ -24,18 +30,6 @@
       "pattern": "const name = `TasteCode-",
       "kind": "identity",
       "reason": "Mirrors the installer name installed copies look up; must check the legacy and the new name after a rename (RENAME-SPEC 1d, commit 8)."
-    },
-    {
-      "files": "apps/desktop/src/github-release-provider.ts",
-      "pattern": "TasteCode (will try|release)",
-      "kind": "pending",
-      "reason": "Update check messages; change together with the dual-name provider (RENAME-SPEC commit 8)."
-    },
-    {
-      "files": "tools/scripts/check-update-feed.js",
-      "pattern": "No published TasteCode release",
-      "kind": "pending",
-      "reason": "Release tooling message; change together with the dual-name feed check (RENAME-SPEC commit 8)."
     },
     {
       "files": "apps/desktop/src/main.ts",
@@ -80,76 +74,46 @@
       "reason": "Temporary attachment folder that stored transcripts point into."
     },
     {
-      "files": "apps/server/src/provider-history.ts",
-      "pattern": "TasteCode Design",
+      "files": "apps/server/src/earlier-product-names.ts",
+      "pattern": "EARLIER_PRODUCT_NAMES: readonly string\\[\\] = \\['TasteCode'\\]",
       "kind": "identity",
-      "reason": "Recognises prompts stored in chats. When the prompt text changes, these lines stay as recognised earlier variants (RENAME-SPEC 1c, commit 9)."
-    },
-    {
-      "files": "apps/server/src/provider-session.ts",
-      "pattern": "TasteCode",
-      "kind": "pending",
-      "reason": "Prompt text that provider-history.ts and side-chat.ts recognise when a chat is read back. Change it only together with a matcher that also accepts this earlier text (RENAME-SPEC commit 9)."
-    },
-    {
-      "files": "apps/server/src/subagent-broker.ts",
-      "pattern": "'TasteCode: sub-agents you started earlier",
-      "kind": "pending",
-      "reason": "UNREAD_RESULTS_NOTICE is recognised in stored prompts (withoutUnreadSubagentResults). Change it only together with a matcher that also accepts this earlier text (RENAME-SPEC commit 9)."
+      "reason": "The earlier name stored chats and provider histories hold in prompts and notices; their matchers accept it beside PRODUCT_NAME so old chats read back without wrapper text (RENAME-SPEC 1c, commit 9)."
     },
     {
       "files": "apps/server/src/checkpoint.ts",
       "pattern": "_NAME: 'TasteCode checkpoint'",
-      "kind": "pending",
-      "reason": "Git author of the hidden checkpoint commits; change after checking that nothing compares it (RENAME-SPEC 1a)."
+      "kind": "kept",
+      "reason": "Git author of the hidden checkpoint commits under refs/harness/*; nothing compares it, but nobody sees it either unless they read those refs, so it stays until Leon wants it changed (RENAME-SPEC 1a)."
     },
     {
       "files": "apps/server/src/feedback.ts",
       "pattern": "TasteCode",
-      "kind": "pending",
-      "reason": "Feedback inbox user agent, metadata.app and report text; the inbox may filter on app = TasteCode (RENAME-SPEC question 8)."
+      "kind": "kept",
+      "reason": "Feedback inbox user agent, metadata.app and the error block of a report: read in the Trecko inbox, which may filter on app = TasteCode. Stays until that is checked (RENAME-SPEC question 8)."
     },
     {
       "files": "apps/desktop/package.json",
       "pattern": "\"author\": \"Tasteskill Team\"",
-      "kind": "pending",
-      "reason": "Author in the exe properties and the installer; changes only if Leon words it anew (RENAME-SPEC question 7). Make it identity if he keeps it."
+      "kind": "kept",
+      "reason": "Author in the exe properties and the installer: Leon words it (RENAME-SPEC question 7)."
     },
     {
       "files": "apps/mobile/**",
       "pattern": "TasteCode",
-      "kind": "pending",
-      "reason": "Phone app (Karol): display name, permission texts and messages change in its own build; slug, scheme, bundle id, keychain service and link prologue stay (RENAME-SPEC 1f, commit 12, question 12)."
+      "kind": "kept",
+      "reason": "Phone app (Karol, redesign in progress): display name, permission texts and messages change in its own build; slug, scheme, bundle id, keychain service and link prologue stay (RENAME-SPEC 1f, commit 12, question 12)."
     },
     {
-      "files": "apps/ui/src/engine/lib/demo/**",
-      "pattern": "TasteCode",
-      "kind": "pending",
-      "reason": "Browser demo data: a sandbox project's readme and release notes."
-    },
-    {
-      "files": "packages/contracts/src/domain.ts",
-      "pattern": "which TasteCode does not manage",
-      "kind": "pending",
-      "reason": "Validation message in contracts; read PRODUCT_NAME there in a contracts PR (RENAME-SPEC commit 4)."
-    },
-    {
-      "files": "packages/default-skills/**",
-      "pattern": "TasteCode",
-      "kind": "pending",
-      "reason": "Default-skill texts; the patched files are hash-pinned, so edit them and run pnpm --filter @harness/default-skills sync (RENAME-SPEC 1a, commit 9)."
+      "files": "apps/ui/src/engine/chat/mirror.ts",
+      "pattern": "\\[PRODUCT_NAME, 'TasteCode'\\]",
+      "kind": "identity",
+      "reason": "The restart notice as stored chats written under the earlier name hold it; the interface still recognises it there."
     },
     {
       "files": "packages/adapter-codex/src/voice.ts",
       "pattern": "boundary = `TasteCode-|'User-Agent': 'TasteCode/",
       "kind": "identity",
       "reason": "Multipart boundary (internal) and the client name sent to OpenAI, which may key on it (RENAME-SPEC 1b)."
-    },
-    {
-      "files": "packages/design-agent/src/workflow.ts",
-      "pattern": "TasteCode Design Briefing",
-      "kind": "pending",
-      "reason": "First lines of the Design Briefing prompts, recognised in stored chats by provider-history.ts BRIEFING_START. Change them only with that matcher also accepting this earlier text (RENAME-SPEC commit 9)."
     }
   ]
 }

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ProviderRuntime } from './adapters.js'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 
 const adapters = vi.hoisted(() => ({
   providerRuntime: vi.fn(),
@@ -104,7 +105,7 @@ describe('provider runtime loading', () => {
 
   it('says API connections were removed when an old API chat starts again', () => {
     expect(() => providerRuntime('api', () => {})).toThrow(
-      'API key connections were removed from TasteCode',
+      `API key connections were removed from ${PRODUCT_NAME}`,
     )
   })
 

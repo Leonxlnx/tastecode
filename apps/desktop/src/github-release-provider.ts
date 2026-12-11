@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from '@harness/contracts/product'
 import type { AppUpdater, ResolvedUpdateFileInfo, UpdateInfo } from 'electron-updater'
 import { Provider, type ProviderRuntimeOptions } from 'electron-updater/out/providers/Provider.js'
 import { eq, gt, lte, rcompare, valid } from 'semver'
@@ -38,7 +39,7 @@ export class UpdateCheckDeferredError extends Error {
   constructor(readonly retryAt: number) {
     const minutes = Math.max(1, Math.ceil((retryAt - Date.now()) / 60_000))
     super(
-      `GitHub is limiting update checks from this network. TasteCode will try again in about ${minutes} minute${minutes === 1 ? '' : 's'}.`,
+      `GitHub is limiting update checks from this network. ${PRODUCT_NAME} will try again in about ${minutes} minute${minutes === 1 ? '' : 's'}.`,
     )
     this.name = 'UpdateCheckDeferredError'
   }
@@ -98,7 +99,7 @@ export function selectLatestRelease(rows: unknown[]): Release {
     .filter((release) => !release.draft && release.published_at && versionFromTag(release.tag_name))
   releases.sort((a, b) => rcompare(versionFromTag(a.tag_name)!, versionFromTag(b.tag_name)!))
   const latest = releases[0]
-  if (!latest) throw new Error('No published TasteCode release is available.')
+  if (!latest) throw new Error(`No published ${PRODUCT_NAME} release is available.`)
   return latest
 }
 
@@ -121,7 +122,7 @@ export function releaseUpdateInfo(
   const asset = assetSchema.parse(matches[0])
   const expected = `https://github.com/${releaseRepository}/releases/download/${encodeURIComponent(release.tag_name)}/${encodeURIComponent(name)}`
   if (asset.browser_download_url !== expected)
-    throw new Error('The update asset URL does not match the TasteCode release.')
+    throw new Error(`The update asset URL does not match the ${PRODUCT_NAME} release.`)
   // GitHub supplies SHA-256, not electron-updater's required SHA-512. The download
   // adapter verifies SHA-256 first, then supplies real SHA-512 metadata locally.
   return { version, releaseDate: release.published_at, files: [], path: '', sha512: '', asset }
@@ -176,7 +177,7 @@ export class GitHubReleaseProvider extends Provider<UpdateInfo> {
     // feed is not part of that limit, so a check that finds nothing newer
     // spends none of it, apart from a daily look past a full feed.
     const feed = await this.request(`${releasePage}.atom`, 'application/atom+xml')
-    if (!feed) throw new Error('GitHub could not find the TasteCode release feed.')
+    if (!feed) throw new Error(`GitHub could not find the ${PRODUCT_NAME} release feed.`)
     const atom = await feed.text()
     const tags = feedTags(atom)
     const entries = atom.match(/<entry(?:\s|>)/g)?.length ?? 0

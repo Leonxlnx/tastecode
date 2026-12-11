@@ -1,6 +1,7 @@
 import type { ChatEvent, ChatItem } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
 import type { DomainEvent, Item } from '../core/dev'
+import { PRODUCT_NAME } from '../../product'
 import { ChatMirror, type Entry } from './mirror'
 import { ALWAYS } from './words'
 
@@ -549,25 +550,30 @@ describe('a failure', () => {
 })
 
 describe('a turn the app closed on', () => {
-  const restart = {
+  const restartIn = (name: string) => ({
     type: 'thread.error' as const,
     threadId: 'th',
-    message: 'Turn interrupted: TasteCode restarted. Send a new message to continue.',
-  }
-
-  it('is marked cut off, in place of the restart notice', () => {
-    const chat = run([
-      started(),
-      begin({ id: 'c1', type: 'command', command: 'x' }),
-      end({ id: 'c1', type: 'command', command: 'x', status: 'failed' }),
-      completed('t1', 'interrupted', 9000),
-      restart,
-    ])
-    expect(chat.history().items).toEqual([
-      expect.objectContaining({ id: 'c1' }),
-      expect.objectContaining({ id: 'turn:t1', state: 'stopped', ms: 8000, cut: true }),
-    ])
+    message: `Turn interrupted: ${name} restarted. Send a new message to continue.`,
   })
+  const restart = restartIn(PRODUCT_NAME)
+
+  // A chat stored before the rename holds the notice in the earlier name's wording.
+  it.each([PRODUCT_NAME, 'TasteCode'])(
+    'is marked cut off, in place of the restart notice in %s’s words',
+    (name) => {
+      const chat = run([
+        started(),
+        begin({ id: 'c1', type: 'command', command: 'x' }),
+        end({ id: 'c1', type: 'command', command: 'x', status: 'failed' }),
+        completed('t1', 'interrupted', 9000),
+        restartIn(name),
+      ])
+      expect(chat.history().items).toEqual([
+        expect.objectContaining({ id: 'c1' }),
+        expect.objectContaining({ id: 'turn:t1', state: 'stopped', ms: 8000, cut: true }),
+      ])
+    },
+  )
 
   it('is only the turn that ended just before the notice', () => {
     const chat = run([started(), completed('t1', 'interrupted'), started('t2', 5000), restart])

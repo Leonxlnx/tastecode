@@ -18,9 +18,10 @@ error; the app does not silently fall back to an older release.
 ## The product's name
 
 `product.json` at the repository root holds the visible name: `name` is what text says
-("TasteCode"), `osName` what the operating system shows ("Taste Code": window titles, the tray,
-the installer and its shortcuts, the exe, the macOS app). The server, the desktop shell, the
-adapters, the design agent and the interface read it as `PRODUCT_NAME` / `PRODUCT_OS_NAME` from
+("Syntax"), `osName` what the operating system shows ("Syntax": window titles, the tray, the
+installer, its shortcuts and uninstall entry, the macOS app). Up to 0.5.1 the product was
+TasteCode ("Taste Code" for the operating system). The server, the desktop shell, the adapters,
+the design agent and the interface read it as `PRODUCT_NAME` / `PRODUCT_OS_NAME` from
 `@harness/contracts/product`. Files that cannot import it carry a mirror:
 `node tools/scripts/product-name.js --write` rewrites them, and `--check` (part of `pnpm test`)
 fails when one differs.
@@ -28,12 +29,18 @@ fails when one differs.
 The identity installed copies rely on does not follow the name: the app id
 `dev.tastecode.desktop` (also the Windows AppUserModelId and the macOS bundle id), the Windows
 installer GUID (pinned in `apps/desktop/package.json` to the value every earlier installer
-derived from that app id; another GUID installs a second copy), the data folders, the release
-repository and the `TasteCode-<version>-…` installer names that installed copies look up.
-`node tools/scripts/check-product-name.js` (also part of `pnpm test`) lists every place that
-still writes the earlier name and fails on one that `tools/scripts/product-name-allowlist.json`
-does not explain. After a rename it also fails on each `pending` entry until that text reads
-the new name.
+derived from that app id; another GUID installs a second copy), the Windows exe file name
+`Taste Code.exe` (`win.executableName`: an in-app update keeps the shortcuts, renaming them to
+the new name, and the taskbar pin only while the exe it installs already exists at the old path;
+it also names a fresh install's folder), the data folders (`%APPDATA%\TasteCode`,
+`~/.tastecode`), the release repository and the `TasteCode-<version>-…` installer names that
+installed copies look up. Never rename the repository or the installer assets: every installed
+copy up to 0.5.1 would stop finding updates. Prompts stored in chats keep the wording of their
+day; `apps/server/src/earlier-product-names.ts` lists the earlier names their matchers still
+accept. `node tools/scripts/check-product-name.js` (also part of `pnpm test`) lists every place
+that still writes the earlier name and fails on one that `tools/scripts/product-name-allowlist.json`
+does not explain: `identity` stays for good, `kept` waits for a decision named in its reason, and
+`pending` fails once product.json names something new, until that text reads the new name.
 
 ## How installs find a release
 
@@ -294,7 +301,7 @@ macos-x64` runs the native-binding proof and must run as x64 (an Intel Mac, or N
 
 6. There must be one draft for the version. A preparation draft is an empty reservation,
    not a source approval. Before upload, explicitly align its target to the approved SHA,
-   its title to `Taste Code <version> — packaging proof`, and its body to
+   its title to `Syntax <version> — packaging proof`, and its body to
    `draftDescription(approvedSha)` from `tools/scripts/upload-draft-release.js`. Do this
    before any asset upload. The writer deliberately refuses a stale or mismatched draft.
 7. Set `GITHUB_REPOSITORY=Leonxlnx/tastecode`, provide the maintainer's `GITHUB_TOKEN` only
@@ -377,7 +384,7 @@ that fails here must stop the release, not be worked around.
    pnpm exec electron-builder --mac dmg zip --x64 --publish never --config.directories.output=../../release/mac-x64-out
    cd ../..
    arch -x86_64 node tools/scripts/verify-release-assets.js --containers release/mac-x64-out macos-x64
-   lipo -archs "release/mac-x64-out/mac/Taste Code.app/Contents/MacOS/Taste Code"
+   lipo -archs "release/mac-x64-out/mac/Syntax.app/Contents/MacOS/Syntax"
    ```
 
    `lipo` must print `x86_64` (and `arm64` for `release/mac-arm64-out/mac-arm64/...`). The
@@ -388,8 +395,8 @@ that fails here must stop the release, not be worked around.
 
    ```sh
    for dir in release/mac-arm64-out/mac-arm64 release/mac-x64-out/mac; do
-     codesign --verify --deep --strict --verbose=2 "$dir/Taste Code.app"
-     spctl --assess --type execute -vv "$dir/Taste Code.app"
+     codesign --verify --deep --strict --verbose=2 "$dir/Syntax.app"
+     spctl --assess --type execute -vv "$dir/Syntax.app"
    done
    for dmg in release/mac-arm64-out/TasteCode-*-mac-arm64.dmg release/mac-x64-out/TasteCode-*-mac-x64.dmg; do
      xcrun stapler validate "$dmg"

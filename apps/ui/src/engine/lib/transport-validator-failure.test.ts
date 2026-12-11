@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 
 class Socket {
   static instances: Socket[] = []
@@ -72,7 +73,10 @@ describe('validator module failures', () => {
     try {
       rejectLoad(new Error('Failed to fetch dynamically imported module'))
       expect(await result).toBeInstanceOf(IndeterminateRequestError)
-      expect(await result).toHaveProperty('message', expect.stringContaining('Restart TasteCode'))
+      expect(await result).toHaveProperty(
+        'message',
+        expect.stringContaining(`Restart ${PRODUCT_NAME}`),
+      )
       expect(await result).toHaveProperty('message', expect.stringContaining('may have completed'))
       expect(onEvent).not.toHaveBeenCalled()
       expect(transport.state).toBe('reconnecting')

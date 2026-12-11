@@ -16,6 +16,7 @@ import {
   writeAppScreenKit,
 } from './app-screens.js'
 import type { DesignBrief } from './brief.js'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 
 const library = new URL('../references/app-screens/', import.meta.url)
 const roots: string[] = []
@@ -206,7 +207,7 @@ describe('app sheet and rules', () => {
   it('renders the dealt sheet with tokens, type and shell, without tasteskill commands', () => {
     const direction = selectAppDirection(brief('Budget dashboard for our household'), first)
     const sheet = appSheetGuidance(direction)
-    expect(sheet).toContain('APP SHEET: dealt by TasteCode from tasteskill v2.5')
+    expect(sheet).toContain(`APP SHEET: dealt by ${PRODUCT_NAME} from tasteskill v2.5`)
     expect(sheet).toContain('1. The style: Achromatic ledger (achromatic-ledger, light)')
     expect(sheet).toContain('The move: No brand colour anywhere in the chrome')
     expect(sheet).toContain('  --ground: #f8f8f8;')

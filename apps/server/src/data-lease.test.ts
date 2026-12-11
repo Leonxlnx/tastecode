@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { acquireDataLease, canonicalDataPath } from './data-lease.js'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 
 const roots: string[] = []
 afterEach(() => {
@@ -20,7 +21,7 @@ describe('database ownership', () => {
     const file = database()
     const release = acquireDataLease(file)
     try {
-      expect(() => acquireDataLease(file)).toThrow(/Close TasteCode/)
+      expect(() => acquireDataLease(file)).toThrow(`Close ${PRODUCT_NAME}`)
     } finally {
       release()
     }
@@ -54,7 +55,9 @@ describe('database ownership', () => {
     roots.push(alias)
     const release = acquireDataLease(file)
     try {
-      expect(() => acquireDataLease(path.join(alias, 'tastecode.db'))).toThrow(/Close TasteCode/)
+      expect(() => acquireDataLease(path.join(alias, 'tastecode.db'))).toThrow(
+        `Close ${PRODUCT_NAME}`,
+      )
     } finally {
       release()
     }
