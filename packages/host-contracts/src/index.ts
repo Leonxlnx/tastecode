@@ -12,6 +12,7 @@ import type { RepoClientMessage, RepoHostMessage } from './git-extra'
 import type { McpExtraClientMessage, McpExtraHostMessage } from './mcp-extra'
 import type { ChatHelper, HelpersClientMessage, HelpersHostMessage } from './helpers-extra'
 import type { PrClientMessage, PrHostMessage } from './pr-extra'
+import type { ChecksClientMessage, ChecksHostMessage } from './checks-extra'
 import type { ChatWhere, WorkspaceClientMessage, WorkspaceHostMessage } from './workspace-extra'
 import type { QueueClientMessage, QueueHostMessage } from './queue-extra'
 import type { RestoreClientMessage, RestoreHostMessage } from './restore-extra'
@@ -41,6 +42,7 @@ export * from './git-extra'
 export * from './mcp-extra'
 export * from './helpers-extra'
 export * from './pr-extra'
+export * from './checks-extra'
 export * from './workspace-extra'
 export * from './queue-extra'
 export * from './restore-extra'
@@ -181,6 +183,7 @@ export type ClientMessage =
   | McpExtraClientMessage
   | WorkspaceClientMessage
   | PrClientMessage
+  | ChecksClientMessage
   | QueueClientMessage
   | RestoreClientMessage
   | PlacesClientMessage
@@ -289,6 +292,7 @@ export type HostMessage =
   | McpExtraHostMessage
   | WorkspaceHostMessage
   | PrHostMessage
+  | ChecksHostMessage
   | QueueHostMessage
   | RestoreHostMessage
   | PlacesHostMessage

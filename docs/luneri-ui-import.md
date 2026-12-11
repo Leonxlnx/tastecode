@@ -504,6 +504,17 @@ fixture; `chat/smooth.tsx` and `styles/features/stream.css`, ours, say how it is
   came, a line ahead and then nothing; the classic interface (v0.5.1) revealed it 100-180 ms
   behind the agent at an even pace.
 
+### Pull request status and Fix CI (2026-12-11)
+
+Files already counted above. The status line and Fix CI live in the foot of Changes
+(`panel/Commit.tsx`, ours) and `features/commit/status.ts` (ours).
+
+- `packages/host-contracts/src/index.ts`: imports and re-exports `checks-extra.ts` (ours);
+  `| ChecksClientMessage` in `ClientMessage`, `| ChecksHostMessage` in `HostMessage`. Why: Fix CI
+  asks the desktop host for the end of a failed GitHub Actions job's log (`prs.log`).
+- `apps/desktop/src/host/index.ts`: a `prs.log` case that answers with `checkLog` from
+  `./checks` (ours). Why: the same.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
