@@ -157,6 +157,9 @@ const LOOPBACK = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i
  * mailto), null not at all.
  */
 export function webLinkKind(url: string): 'page' | 'outside' | null {
+  // Most links in a reply that aren't web addresses are paths: no thrown error for each of
+  // them on every streamed piece (the live reply draws its links again as it grows).
+  if (!/^(?:https?:\/\/|mailto:)/i.test(url)) return null
   let parsed: URL
   try {
     parsed = new URL(url)
