@@ -11,7 +11,7 @@
  * Desktop app only: the shell keeps both (apps/desktop browser-profile.ts).
  */
 import { useEffect, useState } from 'react'
-import { GlobeIcon, PlusIcon, RunningIcon, ToolIcon } from '../icons'
+import { GlobeIcon, PlusIcon, RunningIcon, ToolIcon, TrashIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import {
   browserShell,
@@ -229,30 +229,36 @@ export function BrowserSettings() {
       </p>
       <div className="yl-set__sheet">
         {clearing === 'ask' ? (
-          <div className="yl-set__ask">
-            <span>Sign out of every site and clear their data?</span>
-            <button className="yl-set__btn" onClick={() => setClearing(null)}>
-              Cancel
-            </button>
-            <button
-              className="yl-set__btn"
-              data-ink=""
-              onClick={() =>
-                void shell
-                  .clearBrowserData?.()
-                  .then(() => setClearing('done'))
-                  .catch(() => setClearing(null))
-              }
-            >
-              Clear
-            </button>
+          <div className="yl-set__card">
+            <div className="yl-set__detail">
+              <div className="yl-set__ask">
+                <span>Sign out of every site and clear their data?</span>
+                <button className="yl-set__btn" onClick={() => setClearing(null)}>
+                  Cancel
+                </button>
+                <button
+                  className="yl-set__btn"
+                  data-ink=""
+                  onClick={() =>
+                    void shell
+                      .clearBrowserData?.()
+                      .then(() => setClearing('done'))
+                      .catch(() => setClearing(null))
+                  }
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
           </div>
         ) : (
-          <div className="yl-set__ask">
-            <button className="yl-set__btn" onClick={() => setClearing('ask')}>
-              {clearing === 'done' ? 'Cleared' : 'Clear browsing data'}
-            </button>
-          </div>
+          <button className="yl-set__add" onClick={() => setClearing('ask')}>
+            <span className="yl-set__icon">
+              <TrashIcon />
+            </span>
+            Clear browsing data
+            {clearing === 'done' && <span className="yl-set__end">Cleared</span>}
+          </button>
         )}
       </div>
     </>

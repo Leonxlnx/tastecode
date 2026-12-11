@@ -88,12 +88,16 @@ describe('Settings › Browser', () => {
     expect(shell.removeBrowserExtension).toHaveBeenCalledWith('helper-1a2b3c4d')
     expect(host.textContent).toContain('None yet.')
 
-    act(() => button('Clear browsing data').click())
+    act(() =>
+      [...host.querySelectorAll('button')]
+        .find((b) => b.textContent === 'Clear browsing data')!
+        .click(),
+    )
     expect(shell.clearBrowserData).not.toHaveBeenCalled()
     act(() => button('Clear').click())
     await settle()
     expect(shell.clearBrowserData).toHaveBeenCalledOnce()
-    expect(button('Cleared')).toBeTruthy()
+    expect(host.querySelector('.yl-set__end')!.textContent).toBe('Cleared')
 
     act(() => button('Forget').click())
     await settle()
