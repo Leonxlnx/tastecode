@@ -1,7 +1,14 @@
-import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import {
+  lazy,
+  Suspense,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+} from 'react'
 import { Heading, Segments, Toggle } from '../../Settings'
 import { SwapText } from '../../pages/SwapText'
-import { Backdrop } from './Backdrop'
 import {
   BACKDROP_PRESETS,
   DEFAULT_BACKDROP,
@@ -14,6 +21,9 @@ import {
   type BackdropPattern,
   type BackdropStyle,
 } from './config'
+
+/** The field's code (the engine and its worker) loads once the background is on, not with Settings. */
+const Backdrop = lazy(() => import('./Backdrop').then((m) => ({ default: m.Backdrop })))
 
 /**
  * Settings › Appearance: the animated background behind the New chat page, with Sable's choices
@@ -311,7 +321,9 @@ function Preview({ cfg }: { cfg: BackdropConfig }) {
       onPointerCancel={() => setDragging(false)}
       onDoubleClick={() => showFocus && setBackdrop({ focus: { x: 0.5, y: 0.5 } })}
     >
-      <Backdrop surface="preview" config={cfg} />
+      <Suspense fallback={null}>
+        <Backdrop surface="preview" config={cfg} />
+      </Suspense>
       <div className="yl-bg__mini" aria-hidden>
         <i className="yl-bg__mini-title" />
         <i className="yl-bg__mini-box" />
@@ -354,7 +366,9 @@ function Presets({ cfg }: { cfg: BackdropConfig }) {
             onClick={() => setBackdrop(p.config)}
           >
             <span className="yl-bg__swatch">
-              <Backdrop surface="swatch" config={p.config} />
+              <Suspense fallback={null}>
+                <Backdrop surface="swatch" config={p.config} />
+              </Suspense>
             </span>
             <span className="yl-bg__preset-name">{p.name}</span>
           </button>
