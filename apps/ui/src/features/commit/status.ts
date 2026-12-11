@@ -49,8 +49,8 @@ export function readAgainIn(pr: RepoPullRequest | undefined): number | null {
 
 /**
  * Reads again after `wait` (null: never), counted from the last read (`read`: a new count
- * starts the wait over, whatever asked for that read), and only while the window can be seen:
- * hidden, the wait stands still; shown again past it, it reads at once.
+ * starts the wait over, whatever asked for that read or answered it), and only while the window
+ * can be seen: hidden, the wait stands still; shown again past it, it reads at once.
  */
 export function useReadAgain(wait: number | null, read: number, again: () => void): void {
   const latest = useRef(again)

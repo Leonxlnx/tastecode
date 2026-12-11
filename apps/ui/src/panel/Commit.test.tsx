@@ -7,7 +7,10 @@ import type { Changes } from '../host'
 
 /** What the engine answers, by message type; each call is kept. */
 const engine = {
-  answers: {} as Record<string, (message: ClientMessage) => Partial<HostMessage>>,
+  answers: {} as Record<
+    string,
+    (message: ClientMessage) => Partial<HostMessage> | Promise<Partial<HostMessage>>
+  >,
   sent: [] as ClientMessage[],
 }
 vi.mock('../host', () => ({
@@ -15,7 +18,7 @@ vi.mock('../host', () => ({
   request: async (make: (id: string) => ClientMessage, reply: string) => {
     const message = make(`ask-${engine.sent.length + 1}`)
     engine.sent.push(message)
-    const answer = engine.answers[message.type]?.(message) ?? {}
+    const answer = (await engine.answers[message.type]?.(message)) ?? {}
     return { type: reply, id: 'id' in message ? message.id : '', ...answer }
   },
 }))
@@ -432,6 +435,36 @@ describe('where the branch’s pull request stands', () => {
       await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
       await tick(0)
       expect(reads()).toBe(3)
+    })
+
+    it('gets a fresh answer from GitHub every minute while checks run', async () => {
+      // The server as apps/server/src/checkout-pull-request.ts has it: gh takes a while, and
+      // its answer is kept for a minute from when gh finished.
+      const GH_TAKES_MS = 5_000
+      const KEPT_MS = 60_000
+      let kept: { expiresAt: number } | undefined
+      let gh = 0
+      engine.answers['repo.read'] = async () => {
+        if (!kept || kept.expiresAt <= Date.now()) {
+          gh++
+          await new Promise((resolve) => setTimeout(resolve, GH_TAKES_MS))
+          kept = { expiresAt: Date.now() + KEPT_MS }
+        }
+        return { state: pr({ checks: 'pending' }) }
+      }
+      // A second at a time, so each answer and each read lands when it happens.
+      const seconds = async (count: number) => {
+        for (let i = 0; i < count; i++) await tick(1_000)
+      }
+      await draw(changes([]))
+      await tick(0)
+      expect(gh).toBe(1)
+      await seconds(66)
+      expect([reads(), gh]).toEqual([2, 2])
+      await seconds(65)
+      expect([reads(), gh]).toEqual([3, 3])
+      await seconds(65)
+      expect([reads(), gh]).toEqual([4, 4])
     })
 
     it('every five minutes once they’re done, and not at all once it’s merged', async () => {

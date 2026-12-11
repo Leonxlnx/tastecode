@@ -120,6 +120,8 @@ export function CommitBox({
 
   const [state, setState] = useState<RepoState | null>(null)
   const [reads, setReads] = useState(0)
+  /** Answers to those reads: the wait for the next one counts from the latest. */
+  const [answers, setAnswers] = useState(0)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState<Busy>(null)
   const [error, setError] = useState<string | null>(null)
@@ -153,7 +155,9 @@ export function CommitBox({
       (id) => ({ type: 'repo.read', id, ...place, ...(again ? { fresh: true } : {}) }),
       'repo.state',
     ).then((answer) => {
-      if (live) setState(answer.state)
+      if (!live) return
+      setState(answer.state)
+      setAnswers((n) => n + 1)
     })
     return () => {
       live = false
@@ -168,8 +172,11 @@ export function CommitBox({
   }, [active])
 
   // Its pull request's checks and review move on GitHub on their own: read again while
-  // Changes is up and the window can be seen (features/commit/status.ts).
-  useReadAgain(active && host.engine ? readAgainIn(state?.pr) : null, reads, () =>
+  // Changes is up and the window can be seen (features/commit/status.ts). The wait starts
+  // over when a read is asked and again when its answer comes: the server keeps GitHub's
+  // answer for a minute from when gh finished, so a wait counted from the ask alone would
+  // land inside that minute and get the same answer back.
+  useReadAgain(active && host.engine ? readAgainIn(state?.pr) : null, reads + answers, () =>
     setReads((n) => n + 1),
   )
 
