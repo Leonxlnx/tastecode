@@ -273,7 +273,10 @@ const API_ERRORS = {
     'rate_limit',
     '{"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your rate limit."}}',
   ],
-  529: ['overloaded', '{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}'],
+  529: [
+    'overloaded',
+    '{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}',
+  ],
 }
 
 const answers = {
