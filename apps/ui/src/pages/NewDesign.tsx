@@ -101,6 +101,7 @@ import { openNewProject, useNewProject } from '../projectDialog'
 import { onSettingsAsk } from '../settingsAsk'
 import { onPullRequestAsk } from '../features/commit/ask'
 import { paletteActions } from '../features/entries'
+import { HomeBackdrop } from '../features/backdrop/home'
 import { FeedbackSheet } from '../Feedback'
 import type { SettingsSection } from '../Settings'
 import logo from '../assets/logo.png'
@@ -917,6 +918,7 @@ export function NewDesign() {
               data-on={on || undefined}
               inert={!on}
             >
+              {tab.page === 'new-chat' && <HomeBackdrop />}
               {tab.page === 'new-chat' && <Welcome />}
               {tab.page === 'new-chat' && <Composer onSent={(sent) => turn(`chat:${sent}`)} />}
               {id && (

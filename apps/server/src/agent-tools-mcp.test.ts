@@ -128,6 +128,12 @@ describe('agent tools MCP endpoint', () => {
       { threadId: 'claude-code-parent' },
       { provider: 'codex', model: 'gpt-5.5', task: 'Write the tests' },
     )
+    // Without a provider the broker starts it where the chat runs.
+    await rpc('tools/call', { name: 'start_agent', arguments: { task: 'Read the docs' } })
+    expect(broker.start).toHaveBeenLastCalledWith(
+      { threadId: 'claude-code-parent' },
+      { task: 'Read the docs' },
+    )
     await rpc('tools/call', { name: 'wait_for_agents', arguments: {} })
     expect(broker.wait).toHaveBeenCalledWith(
       { threadId: 'claude-code-parent' },

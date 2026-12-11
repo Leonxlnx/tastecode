@@ -41,6 +41,9 @@ export type AgentCan = {
   stop?: boolean
   /** Its plan limits can be read (false: it reports none, so none are shown or waited for). */
   limits?: boolean
+  /** It can plan first (`ChatSetup.plan`). Unlike the flags above, only `true` offers it: the
+      two-agent host never ran a plan turn. */
+  plan?: boolean
 }
 
 export type AgentExtras = {

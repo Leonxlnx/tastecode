@@ -1,8 +1,27 @@
 import { PRODUCT_NAME, PRODUCT_OS_NAME } from '@harness/contracts/product'
-import type { Event, Session, WebContents, WebPreferences } from 'electron'
+import type { DownloadItem, Event, Session, WebContents, WebPreferences } from 'electron'
+import type { BrowserPermissions } from './browser-permissions.js'
 
-const BROWSER_PARTITION = 'persist:harness-browser'
+/**
+ * The in-app Browser's own session: kept on disk in the app's data folder (Partitions), so
+ * sign-ins and site storage last across restarts, and never shared with the app's own window,
+ * which runs in the default session.
+ */
+export const BROWSER_PARTITION = 'persist:harness-browser'
 const configuredSessions = new WeakSet<Session>()
+let lastConfigured: Session | undefined
+
+/** The Browser's session once anything made it: the one whose cookies a quit writes out. */
+export function configuredBrowserSession(): Session | undefined {
+  return lastConfigured
+}
+
+/** What the Browser's session does beyond refusing: asking for permissions, saving downloads. */
+export type BrowserSessionServices = {
+  permissions?: BrowserPermissions
+  /** A download the user's own tab started; `embedder` is the window that shows the tab. */
+  download?: (item: DownloadItem, embedder: WebContents | undefined) => void
+}
 /** Guests an agent drives now, by webContents id: a download they start is cancelled. */
 const agentDrivenGuests = new Set<number>()
 
@@ -36,7 +55,10 @@ export interface EmbeddedBrowserOwner {
  * attached. The page lives in Chromium's guest process, while the UI remains a
  * normal DOM element that follows the sidebar's layout without native overlays.
  */
-export function configureEmbeddedBrowser(owner: EmbeddedBrowserOwner): void {
+export function configureEmbeddedBrowser(
+  owner: EmbeddedBrowserOwner,
+  services: BrowserSessionServices = {},
+): void {
   owner.on('will-attach-webview', (event, webPreferences, params) => {
     delete webPreferences.preload
     webPreferences.allowRunningInsecureContent = false
@@ -63,7 +85,7 @@ export function configureEmbeddedBrowser(owner: EmbeddedBrowserOwner): void {
   })
 
   owner.on('did-attach-webview', (_event, guest) => {
-    configureBrowserSession(guest.session)
+    configureBrowserSession(guest.session, services)
     guest.setUserAgent(browserUserAgent(guest.getUserAgent()))
 
     guest.setWindowOpenHandler(({ url, postBody, referrer }) => {
@@ -154,20 +176,69 @@ export function browserUserAgent(value: string): string {
     .trim()
 }
 
-function configureBrowserSession(browserSession: Session): void {
+/**
+ * Hardens the Browser's session once. Main configures it at start when extensions need it
+ * early; otherwise the first guest that attaches does. Every permission is refused except what
+ * `services.permissions` asks the user for, and never for a tab an agent drives.
+ */
+export function configureBrowserSession(
+  browserSession: Session,
+  services: BrowserSessionServices = {},
+): void {
   if (configuredSessions.has(browserSession)) return
   configuredSessions.add(browserSession)
+  lastConfigured = browserSession
   // Programmatic loadURL/src changes skip will-navigate. Cancel through the
   // request API: stopping inside did-start-navigation can crash Chromium.
   browserSession.webRequest.onBeforeRequest((details, callback) => {
     callback({
-      cancel: details.resourceType === 'mainFrame' && !isBrowserGuestUrl(details.url, true),
+      cancel:
+        details.resourceType === 'mainFrame' &&
+        !isBrowserGuestUrl(details.url, true) &&
+        !isExtensionBackground(details.url, details.webContents),
     })
   })
-  browserSession.setPermissionCheckHandler(() => false)
-  browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
-  // An agent never downloads: a file its page starts is dropped before it is written.
-  browserSession.on('will-download', (event, _item, contents) => {
-    if (contents && agentDrivenGuests.has(contents.id)) event.preventDefault()
+  const permissions = services.permissions
+  browserSession.setPermissionCheckHandler((contents, permission, origin, details) =>
+    permissions
+      ? permissions.check(
+          permission,
+          origin,
+          { mediaType: details?.mediaType },
+          !contents || agentDrivenGuests.has(contents.id),
+        )
+      : false,
+  )
+  browserSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+    if (!permissions) {
+      callback(false)
+      return
+    }
+    const media = details as {
+      mediaTypes?: string[]
+      requestingUrl?: string
+      isMainFrame?: boolean
+    }
+    void permissions
+      .request(permission, media, {
+        url: media?.requestingUrl ?? contents.getURL(),
+        isMainFrame: media?.isMainFrame !== false,
+        agentDriven: agentDrivenGuests.has(contents.id),
+        from: contents,
+      })
+      .then(callback, () => callback(false))
   })
+  // An agent never downloads: a file its page starts is dropped before it is written.
+  browserSession.on('will-download', (event, item, contents) => {
+    if (contents && agentDrivenGuests.has(contents.id)) {
+      event.preventDefault()
+      return
+    }
+    services.download?.(item, contents?.hostWebContents ?? undefined)
+  })
+}
+
+/** An extension's own background page loads as a main frame of its own, never in a tab. */
+function isExtensionBackground(url: string, contents: WebContents | undefined): boolean {
+  return url.startsWith('chrome-extension://') && contents?.getType() === 'backgroundPage'
 }

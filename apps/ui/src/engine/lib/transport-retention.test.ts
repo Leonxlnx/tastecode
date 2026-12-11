@@ -3,6 +3,10 @@ import { setImmediate } from 'node:timers'
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+// Loaded while the file is collected, not inside a test: a cold import waits for the
+// transform queue the whole suite shares, which under load outlasted the 5 s test timeout,
+// and the abandoned test then parsed its replies into the next test's WeakRef list.
+import { IndeterminateRequestError, Transport, TRANSPORT_LIMITS } from './transport.js'
 
 class Socket {
   static instances: Socket[] = []
@@ -35,6 +39,7 @@ const parseJSON = JSON.parse
 let replies: WeakRef<object>[] = []
 
 beforeEach(() => {
+  // Each transport's lazy import of the validator then reaches this test's mock.
   vi.resetModules()
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   vi.stubGlobal('WebSocket', Socket)
@@ -75,8 +80,6 @@ describe('deferred response validation ownership', () => {
         release = resolve
       })
       vi.doMock('./transport-validation.js', () => loading)
-      const { Transport, TRANSPORT_LIMITS, IndeterminateRequestError } =
-        await import('./transport.js')
       const parse = vi.fn((_method: string, value: unknown) => value)
       const transport = new Transport('ws://127.0.0.1:4311')
       transport.connect()
@@ -130,5 +133,10 @@ describe('deferred response validation ownership', () => {
         release({ parseMethodResult: parse })
       }
     },
+    // After resetModules, Vitest resolves the mocked validator through a round trip to its
+    // main process before it calls the factory. While the whole suite runs, that process
+    // is busy transforming other files, and the round trip alone took 2-3 s (once about
+    // 5 s) under load. The transport's own work stays at a few hundred milliseconds.
+    15_000,
   )
 })
