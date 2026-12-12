@@ -7,7 +7,10 @@ import type { Changes } from '../host'
 
 /** What the engine answers, by message type; each call is kept. */
 const engine = {
-  answers: {} as Record<string, (message: ClientMessage) => Partial<HostMessage>>,
+  answers: {} as Record<
+    string,
+    (message: ClientMessage) => Partial<HostMessage> | Promise<Partial<HostMessage>>
+  >,
   sent: [] as ClientMessage[],
 }
 vi.mock('../host', () => ({
@@ -15,11 +18,30 @@ vi.mock('../host', () => ({
   request: async (make: (id: string) => ClientMessage, reply: string) => {
     const message = make(`ask-${engine.sent.length + 1}`)
     engine.sent.push(message)
-    const answer = engine.answers[message.type]?.(message) ?? {}
+    const answer = (await engine.answers[message.type]?.(message)) ?? {}
     return { type: reply, id: 'id' in message ? message.id : '', ...answer }
   },
 }))
-vi.mock('../chat/store', () => ({ useCurrentChat: () => null, useSummary: () => undefined }))
+/** The chat on the card, as the chat store has it; what was sent to it; how often it was read. */
+const chats = {
+  current: null as string | null,
+  summary: undefined as { id: string; cwd: string; state: string } | undefined,
+  info: undefined as { setup: Record<string, unknown> } | undefined,
+  said: [] as unknown[][],
+  reads: 0,
+}
+vi.mock('../chat/store', () => ({
+  useCurrentChat: () => chats.current,
+  useSummary: () => chats.summary,
+  useChat: () => {
+    chats.reads++
+    return { info: chats.info }
+  },
+  sendMessage: (...args: unknown[]) => {
+    chats.said.push(args)
+    return args[0]
+  },
+}))
 // The running mark's dots are drawn by a worker the test page doesn't have.
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 // Hints open as popovers, which the test page doesn't draw.
@@ -79,6 +101,11 @@ beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   engine.sent = []
   engine.answers = { 'repo.read': state({ branch: 'feature' }) }
+  chats.current = null
+  chats.summary = undefined
+  chats.info = undefined
+  chats.said = []
+  chats.reads = 0
   changed = 0
   place = document.createElement('div')
   document.body.append(place)
@@ -263,5 +290,196 @@ describe('the commit box at the foot of Changes', () => {
       body: 'Body line\nmore',
     })
     expect(pullRequestFrom(null)).toEqual({ title: '', body: '' })
+  })
+})
+
+describe('where the branch’s pull request stands', () => {
+  const JOB = 'https://github.com/owner/app/actions/runs/7/job/9'
+  const pr = (over: Partial<NonNullable<RepoState['pr']>> = {}): RepoState => ({
+    branch: 'feature',
+    pr: {
+      repo: 'owner/app',
+      number: 12,
+      title: 'Add the thing',
+      url: 'https://github.com/owner/app/pull/12',
+      state: 'open',
+      checks: 'failing',
+      branch: 'feature',
+      base: 'main',
+      ...over,
+    },
+  })
+  const failingDetail = () => ({
+    detail: {
+      checks: [
+        { name: 'check (windows-latest)', workflow: 'CI', state: 'failing', url: JOB },
+        { name: 'lint', workflow: 'CI', state: 'passing' },
+      ],
+    },
+  })
+  const SETUP = { agent: 'claude-code', model: '', effort: '', mode: 'auto' }
+  const onCard = (running = false) => {
+    chats.current = 'th-1'
+    chats.summary = { id: 'th-1', cwd: 'E:/work/app', state: running ? 'running' : 'idle' }
+    chats.info = { setup: SETUP }
+  }
+  const asked = (type: string) => engine.sent.filter((one) => one.type === type)
+
+  it('names the failed check and the review, and Fix CI hands the agent its log', async () => {
+    onCard()
+    engine.answers['repo.read'] = state(pr({ review: 'changes' }))
+    engine.answers['prs.detail'] = failingDetail as never
+    engine.answers['prs.log'] = () => ({
+      text: 'FAIL src/a.test.ts\nError: Process completed with exit code 1.',
+    })
+    await draw(changes([]))
+    await settle()
+    await settle()
+    const line = $('.f-commit-status')!
+    expect(line.textContent).toBe('check (windows-latest) failed·Changes askedFix CI')
+    expect($('.f-commit-status .yl-pr__check')?.hasAttribute('data-high')).toBe(true)
+    expect(asked('prs.detail')).toEqual([
+      expect.objectContaining({ repo: 'owner/app', number: 12 }),
+    ])
+    expect(asked('prs.log')).toEqual([])
+
+    await click(button('Fix CI'))
+    await settle()
+    expect(asked('prs.log')).toEqual([expect.objectContaining({ url: JOB })])
+    expect(chats.said).toHaveLength(1)
+    const [chat, parts, setup] = chats.said[0]!
+    expect(chat).toBe('th-1')
+    expect(setup).toBe(SETUP)
+    const text = (parts as { text: string }[])[0]!.text
+    expect(text).toContain('The check "check (windows-latest)" (CI) failed on pull request #12')
+    expect(text).toContain(`Its job: ${JOB}`)
+    expect(text).toContain(
+      '```\nFAIL src/a.test.ts\nError: Process completed with exit code 1.\n```',
+    )
+    // Held until the chat's turn gets going: a second press sends nothing.
+    expect(button('Fix CI')?.disabled).toBe(true)
+    await click(button('Fix CI'))
+    await settle()
+    expect(chats.said).toHaveLength(1)
+  })
+
+  it('reads nothing from the chat while its turn runs, and offers Fix CI only in its folder', async () => {
+    onCard(true)
+    engine.answers['repo.read'] = state(pr())
+    engine.answers['prs.detail'] = failingDetail as never
+    await draw(changes([]))
+    await settle()
+    await settle()
+    expect(button('Fix CI')?.disabled).toBe(true)
+    expect(chats.reads).toBe(0)
+
+    chats.current = null
+    chats.summary = undefined
+    await draw(changes([change('a.ts')]))
+    await settle()
+    expect($('.f-commit-status')?.textContent).toBe('check (windows-latest) failed')
+    expect(button('Fix CI')).toBeUndefined()
+  })
+
+  it('says checks run or passed, asks the host nothing then, and nothing once merged', async () => {
+    engine.answers['repo.read'] = state(pr({ checks: 'pending', review: 'approved' }))
+    await draw(changes([]))
+    await settle()
+    expect($('.f-commit-status')?.textContent).toBe('Checks running·Approved')
+    engine.answers['repo.read'] = state(pr({ checks: 'passing' }))
+    await draw(changes([change('a.ts')]))
+    await settle()
+    expect($('.f-commit-status')?.textContent).toBe('Checks passed')
+    engine.answers['repo.read'] = state(pr({ state: 'merged', checks: '' }))
+    await draw(changes([]))
+    await settle()
+    expect($('.f-commit-status')).toBeNull()
+    expect(asked('prs.detail')).toEqual([])
+  })
+
+  describe('reading again on its own', () => {
+    let shown: DocumentVisibilityState = 'visible'
+    beforeEach(() => {
+      shown = 'visible'
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => shown,
+      })
+      vi.useFakeTimers()
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+      delete (document as { visibilityState?: unknown }).visibilityState
+    })
+    const tick = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms)
+      })
+    const reads = () => asked('repo.read').length
+
+    it('every minute while checks run, never while the window is hidden', async () => {
+      engine.answers['repo.read'] = state(pr({ checks: 'pending' }))
+      await draw(changes([]))
+      await tick(0)
+      expect(reads()).toBe(1)
+      await tick(59_000)
+      expect(reads()).toBe(1)
+      await tick(1_000)
+      expect(reads()).toBe(2)
+
+      shown = 'hidden'
+      document.dispatchEvent(new Event('visibilitychange'))
+      await tick(10 * 60_000)
+      expect(reads()).toBe(2)
+      shown = 'visible'
+      await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+      await tick(0)
+      expect(reads()).toBe(3)
+    })
+
+    it('gets a fresh answer from GitHub every minute while checks run', async () => {
+      // The server as apps/server/src/checkout-pull-request.ts has it: gh takes a while, and
+      // its answer is kept for a minute from when gh finished.
+      const GH_TAKES_MS = 5_000
+      const KEPT_MS = 60_000
+      let kept: { expiresAt: number } | undefined
+      let gh = 0
+      engine.answers['repo.read'] = async () => {
+        if (!kept || kept.expiresAt <= Date.now()) {
+          gh++
+          await new Promise((resolve) => setTimeout(resolve, GH_TAKES_MS))
+          kept = { expiresAt: Date.now() + KEPT_MS }
+        }
+        return { state: pr({ checks: 'pending' }) }
+      }
+      // A second at a time, so each answer and each read lands when it happens.
+      const seconds = async (count: number) => {
+        for (let i = 0; i < count; i++) await tick(1_000)
+      }
+      await draw(changes([]))
+      await tick(0)
+      expect(gh).toBe(1)
+      await seconds(66)
+      expect([reads(), gh]).toEqual([2, 2])
+      await seconds(65)
+      expect([reads(), gh]).toEqual([3, 3])
+      await seconds(65)
+      expect([reads(), gh]).toEqual([4, 4])
+    })
+
+    it('every five minutes once they’re done, and not at all once it’s merged', async () => {
+      engine.answers['repo.read'] = state(pr({ checks: 'passing' }))
+      await draw(changes([]))
+      await tick(0)
+      await tick(4 * 60_000)
+      expect(reads()).toBe(1)
+      await tick(60_000)
+      expect(reads()).toBe(2)
+      engine.answers['repo.read'] = state(pr({ state: 'merged', checks: '' }))
+      await tick(5 * 60_000)
+      expect(reads()).toBe(3)
+      await tick(60 * 60_000)
+      expect(reads()).toBe(3)
+    })
   })
 })

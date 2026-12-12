@@ -10,6 +10,7 @@ import { CLAUDE_RUNTIMES, type ClaudeRuntime } from './capabilities.js'
 import { discoverClaudeProject } from './discovery.js'
 import { claudeLimitSource } from './limits.js'
 import type { ClaudeSpawn } from './sdk-runtime.js'
+import { reduce, emptyThread } from '../../../apps/ui/src/engine/lib/thread-store.js'
 
 const FAKE_CLI = fileURLToPath(new URL('./fixtures/fake-claude-cli.mjs', import.meta.url))
 
@@ -151,6 +152,62 @@ describe('Claude runtimes', () => {
     expect(cli.commands.map((command) => command.name)).toContain('review')
     expect(cli.servers.map((server) => server.id)).toContain('fixture')
   }, 30_000)
+
+  it.each([
+    ['sdk', '400'],
+    ['sdk', '429'],
+    ['sdk', '529'],
+    ['cli', '529'],
+  ] as const)(
+    'shows a turn that ended on an API error as an error, then answers the next (%s, %s)',
+    async (runtime, status) => {
+      const fake = fakeClaude()
+      const adapter = new ClaudeCodeAdapter({
+        runtime,
+        spawn: fake.spawn,
+        environment: fake.environment,
+      })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      try {
+        const thread = await adapter.startThread(process.cwd(), { approval: 'ask' })
+        const completed = (turnId: string) =>
+          waitFor(events, (event) =>
+            event.type === 'turn.completed' && event.turnId === turnId ? event.status : undefined,
+          )
+
+        const failed = await adapter.sendTurn(thread.id, `apierror ${status}`)
+        expect(await completed(failed)).toBe('failed')
+        const failedItems = events.flatMap((event) =>
+          event.type === 'item.completed' && event.item.turnId === failed ? [event.item] : [],
+        )
+        expect(failedItems.map((item) => item.type)).toEqual(['error'])
+        expect(failedItems[0]!.text).toMatch(new RegExp(`^API Error: ${status} `))
+        // The window shows it as the chat's error, not as Claude's reply.
+        const afterError = events.reduce(reduce, emptyThread)
+        expect(afterError.error?.message).toBe(failedItems[0]!.text)
+        expect(
+          afterError.items.some((item) => item.type === 'message' && item.role === 'assistant'),
+        ).toBe(false)
+
+        const next = await adapter.sendTurn(thread.id, 'Say hello')
+        expect(await completed(next)).toBe('completed')
+        const answers = events.flatMap((event) =>
+          event.type === 'item.completed' &&
+          event.item.turnId === next &&
+          event.item.type === 'message' &&
+          event.item.role === 'assistant'
+            ? [event.item.text]
+            : [],
+        )
+        expect(answers).toEqual(['Hello there'])
+        expect(events.filter((event) => event.type === 'thread.error')).toEqual([])
+      } finally {
+        await adapter.dispose()
+      }
+    },
+    30_000,
+  )
 
   it('passes the same session flags through claude -p', async () => {
     const launch = async (runtime: ClaudeRuntime) => {

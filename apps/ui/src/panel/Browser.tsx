@@ -1,21 +1,33 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import {
+  appZoom,
+  Downloads,
+  FindBar,
+  nextZoom,
+  useBrowserKeys,
+  ZoomLevel,
+  type PageView,
+} from '../features/browser/BrowserTools'
+import type { BrowserKey } from '../features/browser/shell'
+import { takeAsk, usePanelAsk } from '../features/links/open'
 import { host, listPorts } from '../host'
 import { ArrowIcon, BrowserIcon, RefreshIcon, StopIcon } from '../icons'
 import { CloseIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
 import { AgentBar } from './AgentBar'
-import { useAgentBrowser } from './AgentBrowser'
+import { SESSION_PARTITION, useAgentBrowser, type BrowserSessionKind } from './AgentBrowser'
 import { Empty, Tool } from './parts'
 
 const PORTS_MS = 3000
 const DONE_MS = 420
 
 /** The part of Electron's <webview> used here. */
-type Webview = HTMLElement & {
+type Webview = PageView & {
   loadURL(url: string): Promise<void>
   goBack(): void
   goForward(): void
   reload(): void
+  reloadIgnoringCache(): void
   stop(): void
   canGoBack(): boolean
   canGoForward(): boolean
@@ -43,9 +55,18 @@ function toUrl(text: string) {
 
 const shown = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
 
-export function BrowserPane({ active }: PaneProps) {
-  // The page first asked for (it mounts the view; later ones load into it), and where it is.
-  const [first, setFirst] = useState<string | null>(null)
+export function BrowserPane({ active, close }: PaneProps) {
+  // The page first asked for (it mounts the view; later ones load into it), the session its
+  // view runs in (the user's, or the agent's: apps/desktop embedded-browser.ts) and which view it
+  // is (a new one whenever the session changes: a page can't change sessions), and where it is.
+  const [page, setPage] = useState<{
+    url: string
+    session: BrowserSessionKind
+    mount: number
+  } | null>(null)
+  const mounts = useRef(0)
+  const first = page?.url ?? null
+  const session = page?.session ?? 'user'
   const [url, setUrl] = useState('')
   const [address, setAddress] = useState('')
   const [editing, setEditing] = useState(false)
@@ -60,16 +81,42 @@ export function BrowserPane({ active }: PaneProps) {
   const frame = useRef<HTMLIFrameElement | null>(null)
   const ready = useRef(false)
   const field = useRef<HTMLInputElement>(null)
+  // The page's webContents (for the keys pressed in it), find and the page's zoom.
+  const [guest, setGuest] = useState<number | null>(null)
+  const [find, setFind] = useState({ open: false, ask: 0 })
+  const [zoom, setZoom] = useState(1)
   const real = host.available
-  const agent = useAgentBrowser({ active, view, ready, first, open: (to) => go(to) })
+  const agent = useAgentBrowser({
+    active,
+    view,
+    ready,
+    hasPage: !!first,
+    session,
+    mount: page?.mount ?? 0,
+    open: (to, by) => go(to, by),
+  })
+  // A link clicked in a chat (features/links), taken by the Browser that's up.
+  const asked = usePanelAsk('browser')
+  useEffect(() => {
+    if (active && asked && takeAsk(asked.id)) go(asked.url)
+  }, [active, asked])
 
-  const go = (target: string) => {
+  // `by`: whose page it is. The user's own (address field, start page, a chat link) always
+  // loads in the user's session, an agent's in the agent's; a view in the other session is
+  // replaced by a new one in the right session.
+  const go = (target: string, by: BrowserSessionKind = 'user') => {
     if (loading) setRuns((n) => n + 1)
     setFailed(null)
     setUrl(target)
     setAddress(shown(target))
-    if (!first) setFirst(target)
-    else if (real && view.current && ready.current)
+    if (!first || (real && session !== by)) {
+      ready.current = false
+      setGuest(null)
+      setLoading(false)
+      setNav({ back: false, forward: false })
+      mounts.current += 1
+      setPage({ url: target, session: real ? by : 'user', mount: mounts.current })
+    } else if (real && view.current && ready.current)
       void view.current.loadURL(target).catch(() => {})
     else if (frame.current) frame.current.src = target
   }
@@ -82,14 +129,43 @@ export function BrowserPane({ active }: PaneProps) {
   }
 
   const closePage = () => {
-    setFirst(null)
+    setPage(null)
     setUrl('')
     setAddress('')
     setLoading(false)
     setFailed(null)
     setNav({ back: false, forward: false })
+    setGuest(null)
+    setFind({ open: false, ask: 0 })
+    setZoom(1)
     ready.current = false
   }
+
+  const openFind = () => setFind((was) => ({ open: true, ask: was.ask + 1 }))
+  const zoomPage = (key: 'zoomIn' | 'zoomOut' | 'zoomReset') => {
+    const el = view.current
+    if (!el || !ready.current) return
+    // Levels are the page's own over the app window's zoom, which the page starts at.
+    const base = appZoom()
+    const level = nextZoom(el.getZoomFactor() / base, key)
+    el.setZoomFactor(level * base)
+    setZoom(level)
+  }
+  const onKey = (key: BrowserKey) => {
+    const el = view.current
+    if (key === 'address') {
+      field.current?.focus()
+      field.current?.select()
+    } else if (key === 'close') close?.()
+    else if (key === 'find') openFind()
+    else if (key === 'zoomIn' || key === 'zoomOut' || key === 'zoomReset') zoomPage(key)
+    else if (!el) return
+    else if (key === 'back') el.goBack()
+    else if (key === 'forward') el.goForward()
+    else if (key === 'reload') reload()
+    else if (key === 'hardReload') el.reloadIgnoringCache()
+  }
+  useBrowserKeys(guest, onKey)
 
   useEffect(() => {
     const el = view.current
@@ -97,6 +173,8 @@ export function BrowserPane({ active }: PaneProps) {
     const sync = () => setNav({ back: el.canGoBack(), forward: el.canGoForward() })
     const onReady = () => {
       ready.current = true
+      setGuest(el.getWebContentsId())
+      setZoom(el.getZoomFactor() / appZoom())
       sync()
     }
     const onStart = () => {
@@ -113,6 +191,8 @@ export function BrowserPane({ active }: PaneProps) {
       setUrl(to)
       setAddress(shown(to))
       sync()
+      // Zoom is kept per site, so another site can bring another level.
+      if (ready.current) setZoom(el.getZoomFactor() / appZoom())
     }
     const onFail = (e: Event) => {
       const fail = e as FailEvent
@@ -131,7 +211,7 @@ export function BrowserPane({ active }: PaneProps) {
     return () => {
       for (const [name, handler] of events) el.removeEventListener(name, handler)
     }
-  }, [real, first])
+  }, [real, first, page?.mount])
 
   const [wasLoading, setWasLoading] = useState(false)
   if (loading !== wasLoading) {
@@ -181,14 +261,20 @@ export function BrowserPane({ active }: PaneProps) {
         field.current?.focus()
         field.current?.select()
       }
+      // Find while focus is in this Browser's own bar (inside the page the shell sends it).
+      const inPane = field.current?.closest('.yl-pane')?.contains(document.activeElement)
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'f' && inPane && first) {
+        e.preventDefault()
+        openFind()
+      }
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [active])
+  }, [active, first])
 
   const reload = () => {
     if (loading) view.current?.stop()
-    else if (failed) go(failed.url)
+    else if (failed) go(failed.url, session)
     else if (real) view.current?.reload()
     else if (frame.current) frame.current.src = url
   }
@@ -233,6 +319,7 @@ export function BrowserPane({ active }: PaneProps) {
               }
             }}
           />
+          {first && !editing && <ZoomLevel factor={zoom} onReset={() => zoomPage('zoomReset')} />}
         </form>
         <span className="yl-browser__close" data-shown={!!first || undefined} inert={!first}>
           <Tool label="Close page" onClick={closePage}>
@@ -241,16 +328,25 @@ export function BrowserPane({ active }: PaneProps) {
         </span>
       </header>
       <AgentBar use={agent.use} onStop={agent.stop} />
+      {real && (
+        <FindBar
+          view={view}
+          open={find.open && !!first}
+          ask={find.ask}
+          onClose={() => setFind((was) => ({ ...was, open: false }))}
+        />
+      )}
       <div className="yl-pane__body yl-browser">
         {first &&
           (real ? (
             <webview
+              key={page?.mount}
               ref={(el) => {
                 view.current = el as Webview | null
               }}
               className="yl-browser__view"
               src={first}
-              partition="persist:yolren-browser"
+              partition={SESSION_PARTITION[session]}
             />
           ) : (
             <iframe
@@ -266,12 +362,17 @@ export function BrowserPane({ active }: PaneProps) {
             <Empty
               title="Can't reach this page"
               detail={`${shown(failed.url)} · ${failed.reason.replace(/^ERR_/, '').replace(/_/g, ' ').toLowerCase()}`}
-              action={{ label: 'Try again', icon: <RefreshIcon />, onClick: () => go(failed.url) }}
+              action={{
+                label: 'Try again',
+                icon: <RefreshIcon />,
+                onClick: () => go(failed.url, session),
+              }}
             />
           </div>
         )}
         {!first && <StartPage ports={ports} onOpen={go} />}
       </div>
+      {real && <Downloads />}
     </>
   )
 }

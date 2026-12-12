@@ -54,13 +54,10 @@ import { badgeBitmap, badgeDescription } from './attention-badge.js'
 import { ChatNotifier, type ShownNotification } from './chat-notifier.js'
 import { clipboardText } from './clipboard-text.js'
 import { droppedFolderPaths, MAX_DROPPED_PROJECT_PATHS } from './dropped-folder-paths.js'
+import { handleAgentBrowserIpc } from './agent-browser-access.js'
+import { createBrowserProfile } from './browser-profile.js'
 import { forwardBrowserShortcuts } from './browser-shortcuts.js'
-import {
-  browserGuestUrl,
-  configureEmbeddedBrowser,
-  isAgentDrivenGuest,
-  setAgentDrivenGuest,
-} from './embedded-browser.js'
+import { configureEmbeddedBrowser } from './embedded-browser.js'
 import { configureImageContextMenu } from './image-context-menu.js'
 import { createKeepAwake } from './keep-awake.js'
 import { isMacHapticPattern, MacOSHaptics } from './macos-haptics.js'
@@ -96,6 +93,7 @@ import {
 } from './owned-server-env.js'
 import { revealablePath } from './reveal-path.js'
 import { projectFilePath } from './project-file-path.js'
+import { externalLinkUrl } from './external-link.js'
 import { PreviewCaptureOwner } from './preview-capture.js'
 import { configureRendererLifecycle } from './renderer-lifecycle.js'
 import { ServerSupervisor, type SupervisedServerProcess } from './server-supervisor.js'
@@ -176,6 +174,16 @@ const productDataPath = process.env['HARNESS_DESKTOP_DATA_DIR']
   ? path.resolve(process.env['HARNESS_DESKTOP_DATA_DIR'])
   : path.join(app.getPath('appData'), 'TasteCode')
 const mainWindowStatePath = path.join(productDataPath, 'window-state.json')
+// The in-app Browser's profile lives with the rest of this data folder. Test runs may point its
+// downloads elsewhere, so they never write into the user's own Downloads folder.
+const browserProfile = createBrowserProfile({
+  dataDirectory: productDataPath,
+  downloadsDirectory: () =>
+    process.env['HARNESS_DESKTOP_DOWNLOADS_DIR']
+      ? path.resolve(process.env['HARNESS_DESKTOP_DOWNLOADS_DIR'])
+      : app.getPath('downloads'),
+  appName: PRODUCT_NAME,
+})
 const windowChromePath = path.join(productDataPath, 'window-chrome.json')
 /** What window-chrome.json holds, so an unchanged report does not rewrite it. */
 let savedWindowChrome: string | undefined
@@ -711,7 +719,7 @@ function createWindow(): void {
   // A page that is gone cannot report its chats ending, so it stops holding off sleep.
   window.webContents.on('render-process-gone', () => keepAwake.pageGone())
   window.on('closed', () => keepAwake.pageGone())
-  configureEmbeddedBrowser(window.webContents)
+  configureEmbeddedBrowser(window.webContents, browserProfile.services)
   configureImageContextMenu(window.webContents, window)
   window.webContents.on('did-attach-webview', (_event, guest) => {
     configureImageContextMenu(guest, window)
@@ -929,7 +937,7 @@ function openSideChatWindow(from: BrowserWindow | null): void {
   })
   sideChatWindow = side
   configureLuneriWindow(side)
-  configureEmbeddedBrowser(side.webContents)
+  configureEmbeddedBrowser(side.webContents, browserProfile.services)
   side.once('ready-to-show', () => side.show())
   side.on('closed', () => {
     if (sideChatWindow === side) sideChatWindow = undefined
@@ -1415,7 +1423,7 @@ ipcMain.handle('harness:cancelPreviewCapture', (event, value: unknown) => {
 
 ipcMain.handle('harness:openExternal', async (event, url: unknown) => {
   requireOwnRenderer(event.sender)
-  await shell.openExternal(browserGuestUrl(url))
+  await shell.openExternal(externalLinkUrl(url))
 })
 
 function applyZoom(window: BrowserWindow, action: ZoomAction): void {
@@ -1564,29 +1572,12 @@ ipcMain.handle('harness:previewViewedImage', async (event, reference: unknown) =
   return attachment.mediaType ? attachment : undefined
 })
 
-// The in-app browser tab an agent drives: its downloads are dropped while it does.
-ipcMain.handle('harness:agentBrowserGuest', (event, webContentsId: unknown, driven: unknown) => {
-  requireOwnRenderer(event.sender)
-  if (!Number.isSafeInteger(webContentsId) || typeof driven !== 'boolean')
-    throw new Error('Invalid agent browser guest')
-  setAgentDrivenGuest(webContentsId as number, driven)
-})
+// The in-app Browser's downloads, extensions and site permissions.
+browserProfile.handleIpc(requireOwnRenderer)
 
-// The agent's field check and typing run in their own JavaScript world: a page can replace its
-// own querySelector or property descriptors, but not the ones this world sees.
-const AGENT_BROWSER_WORLD = 1_917
-ipcMain.handle(
-  'harness:agentBrowserIsolated',
-  async (event, webContentsId: unknown, code: unknown) => {
-    requireOwnRenderer(event.sender)
-    if (!Number.isSafeInteger(webContentsId) || typeof code !== 'string' || code.length > 40_000)
-      throw new Error('Invalid agent browser script')
-    if (!isAgentDrivenGuest(webContentsId as number)) throw new Error('Not an agent browser tab')
-    const guest = webContents.fromId(webContentsId as number)
-    if (!guest || guest.getType() !== 'webview') throw new Error('Not an agent browser tab')
-    return guest.executeJavaScriptInIsolatedWorld(AGENT_BROWSER_WORLD, [{ code }])
-  },
-)
+// The in-app browser tab an agent drives: only a tab in the agent's own session
+// (agent-browser-access.ts), so an agent never acts with the user's sign-ins.
+handleAgentBrowserIpc(ipcMain, requireOwnRenderer, (id) => webContents.fromId(id) ?? undefined)
 
 ipcMain.handle('harness:revealPath', (event, value: unknown) => {
   requireOwnRenderer(event.sender)
@@ -1777,6 +1768,7 @@ if (ownsSingleInstance) {
     setInterval(() => void sweepStaleCaptures(), CAPTURE_SWEEP_INTERVAL_MS).unref()
     createWindow()
     logStartupMilestone('window-created')
+    browserProfile.start()
     installApplicationMenu()
     createBackgroundTray()
     app.on('activate', showMainWindow)

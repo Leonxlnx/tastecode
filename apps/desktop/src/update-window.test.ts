@@ -7,13 +7,14 @@ import {
   updateWindowStateFromAppUpdate,
   updateWindowTitle,
 } from './update-window.js'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 
 describe('update-window helpers', () => {
   it('formats the native window title with or without a version', () => {
-    expect(updateWindowTitle('0.5.2')).toBe('Updating TasteCode (0.5.2)')
-    expect(updateWindowTitle(' 1.2.3 ')).toBe('Updating TasteCode (1.2.3)')
-    expect(updateWindowTitle(undefined)).toBe('Updating TasteCode')
-    expect(updateWindowTitle('')).toBe('Updating TasteCode')
+    expect(updateWindowTitle('0.5.2')).toBe(`Updating ${PRODUCT_NAME} (0.5.2)`)
+    expect(updateWindowTitle(' 1.2.3 ')).toBe(`Updating ${PRODUCT_NAME} (1.2.3)`)
+    expect(updateWindowTitle(undefined)).toBe(`Updating ${PRODUCT_NAME}`)
+    expect(updateWindowTitle('')).toBe(`Updating ${PRODUCT_NAME}`)
   })
 
   it('validates and clamps renderer-supplied update window states', () => {
@@ -21,12 +22,12 @@ describe('update-window helpers', () => {
     expect(
       parseUpdateWindowState({
         version: '0.5.2',
-        status: 'Restarting TasteCode…',
+        status: `Restarting ${PRODUCT_NAME}…`,
         progress: 82.4,
       }),
     ).toEqual({
       version: '0.5.2',
-      status: 'Restarting TasteCode…',
+      status: `Restarting ${PRODUCT_NAME}…`,
       progress: 82,
     })
     expect(parseUpdateWindowState({ status: 'Downloading…', progress: 140 })).toEqual({
@@ -115,11 +116,11 @@ describe('update-window helpers', () => {
       platform: 'darwin',
       theme: 'dark',
       iconDataUrl: 'data:image/png;base64,AAAA',
-      initial: { version: '0.5.2<script>', status: 'Restarting TasteCode…', progress: 82 },
+      initial: { version: '0.5.2<script>', status: `Restarting ${PRODUCT_NAME}…`, progress: 82 },
     })
     expect(html).toContain("default-src 'none'; style-src 'unsafe-inline'; img-src data:;")
     expect(html).not.toContain('<script')
-    expect(html).toContain('Updating TasteCode (0.5.2&lt;script&gt;)')
+    expect(html).toContain(`Updating ${PRODUCT_NAME} (0.5.2&lt;script&gt;)`)
     expect(html).toContain('data-platform="darwin"')
     expect(html).toContain('data-indeterminate="false"')
     expect(html).toContain('width:82%')
@@ -127,11 +128,11 @@ describe('update-window helpers', () => {
 
   it('generates DOM update scripts that write textContent and never innerHTML', () => {
     const script = applyUpdateWindowStateScript(
-      { version: '0.5.2', status: 'Restarting TasteCode…', progress: 82 },
+      { version: '0.5.2', status: `Restarting ${PRODUCT_NAME}…`, progress: 82 },
       'dark',
     )
-    expect(script).toContain('titleEl.textContent = "Updating TasteCode (0.5.2)"')
-    expect(script).toContain('statusEl.textContent = "Restarting TasteCode…"')
+    expect(script).toContain(`titleEl.textContent = "Updating ${PRODUCT_NAME} (0.5.2)"`)
+    expect(script).toContain(`statusEl.textContent = "Restarting ${PRODUCT_NAME}…"`)
     expect(script).toContain('fillEl.style.width = "82%"')
     expect(script).not.toContain('innerHTML')
   })

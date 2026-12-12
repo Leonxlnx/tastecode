@@ -185,6 +185,21 @@ export class ModelListCache {
   }
 
   /**
+   * The lists of a provider's agents (ACP agents, custom harnesses) this launch
+   * already holds, as `peek` answers each; never asks the provider.
+   */
+  peekAgents(provider: ProviderId): Array<{ agent: string; models: readonly Model[] }> {
+    this.#restore()
+    const held: Array<{ agent: string; models: readonly Model[] }> = []
+    for (const entry of this.#entries.values()) {
+      if (entry.provider !== provider || entry.agent === undefined) continue
+      if (entry.value === undefined || entry.needsBinary) continue
+      held.push({ agent: entry.agent, models: entry.value })
+    }
+    return held
+  }
+
+  /**
    * The provider's lists may be out of date, for example after a sign-in or an
    * update. They still answer, but the next request refreshes them. Without an
    * agent this covers every source of the provider.

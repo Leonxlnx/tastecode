@@ -313,6 +313,50 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     ])
   })
 
+  it("runs a child as one of a provider's agents, and one on the chat's own without a provider", async () => {
+    const h = harness()
+    // Lists that go through the fake runtime: a Codex list would start the real Codex CLI.
+    await h.orchestrator.listModels('acp', 'kimi')
+    await h.orchestrator.listModels('claude-code')
+    const parent = await h.orchestrator.startThread('claude-code', h.directory, {
+      approval: 'full',
+    })
+    const parentOptions = h.started[0]!.options
+    h.sessions[0]!.emit({
+      type: 'turn.started',
+      turn: { id: 'parent-turn', threadId: parent.id, status: 'running', createdAt: Date.now() },
+    })
+    const listed = (await callTool(parentOptions, 'list_agent_models', {})) as {
+      providers: Array<Record<string, unknown>>
+    }
+    expect(listed.providers).toContainEqual(
+      expect.objectContaining({ provider: 'acp', agent: 'kimi', name: 'Kimi CLI' }),
+    )
+    await expect(
+      callTool(parentOptions, 'start_agent', { provider: 'acp', agent: 'kimi', task: 'Review' }),
+    ).resolves.toEqual({ agent_id: 'a1', status: 'running', provider: 'acp', agent: 'kimi' })
+    await until(() => h.sessions[1]?.sent.length === 1)
+    expect(h.started[1]).toMatchObject({ provider: 'acp', options: { agent: 'kimi' } })
+    expect(h.store.thread('thread-2')).toMatchObject({
+      provider: 'acp',
+      agent: 'kimi',
+      ownerThreadId: parent.id,
+    })
+    expect(subagentRows(h.parentEvents, parent.id).at(-1)!.subagent).toMatchObject({
+      provider: 'acp',
+      agent: 'kimi',
+    })
+
+    await expect(callTool(parentOptions, 'start_agent', { task: 'Test' })).resolves.toEqual({
+      agent_id: 'a2',
+      status: 'running',
+      provider: 'claude-code',
+    })
+    await until(() => h.sessions[2]?.sent.length === 1)
+    expect(h.started[2]!.provider).toBe('claude-code')
+    expect(h.started[2]!.options.agent).toBeUndefined()
+  })
+
   it('offers agent tools to every active provider and omits them for removed or ephemeral chats', async () => {
     const h = harness()
     await h.orchestrator.listModels('claude-code')
@@ -431,6 +475,99 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     })
     await h.orchestrator.sendTurn(parent.id, 'And then?')
     expect(h.sessions[0]!.sent.at(-1)).toBe('And then?')
+  })
+
+  const errorItem = (turnId: string, text: string): DomainEvent => ({
+    type: 'item.completed',
+    item: {
+      id: `error-${text.length}`,
+      turnId,
+      type: 'error',
+      role: 'assistant',
+      status: 'completed',
+      text,
+      createdAt: Date.now(),
+    },
+  })
+
+  it('reports the error a failed child turn ended on when it left no answer', async () => {
+    const h = harness()
+    const { parent, parentOptions, childSession } = await runningChild(h)
+    const apiError = 'API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}'
+    childSession.emit(errorItem(childSession.turnId, 'Exit code 1'))
+    childSession.emit(errorItem(childSession.turnId, apiError))
+    childSession.emit({ type: 'turn.completed', turnId: childSession.turnId, status: 'failed' })
+
+    expect(subagentRows(h.parentEvents, parent.id).at(-1)!.subagent).toMatchObject({
+      state: 'failed',
+      summary: apiError,
+    })
+    // The parent's next prompt carries it, and so does the report its agent asks for.
+    h.sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-0', status: 'completed' })
+    await h.orchestrator.sendTurn(parent.id, 'What next?')
+    expect(h.sessions[0]!.sent.at(-1)).toContain(
+      `<subagent agent_id="a1" provider="claude-code" status="failed">\n${apiError}\n</subagent>`,
+    )
+    h.sessions[0]!.emit({
+      type: 'turn.started',
+      turn: { id: h.sessions[0]!.turnId, threadId: parent.id, status: 'running', createdAt: 0 },
+    })
+    const report = await callTool(parentOptions, 'wait_for_agents', {
+      agent_ids: ['a1'],
+      timeout_seconds: 5,
+    })
+    expect(report).toMatchObject({
+      agents: [{ agent_id: 'a1', status: 'failed', error: apiError }],
+    })
+    expect((report['agents'] as Array<Record<string, unknown>>)[0]).not.toHaveProperty('result')
+  })
+
+  it('keeps the answer of a failed child turn, and adds no error to a completed one', async () => {
+    const failed = harness()
+    const first = await runningChild(failed)
+    first.childSession.emit({
+      type: 'item.completed',
+      item: {
+        id: 'answer',
+        turnId: first.childSession.turnId,
+        type: 'message',
+        role: 'assistant',
+        status: 'completed',
+        text: 'Found one bug before the tests broke.',
+        createdAt: Date.now(),
+      },
+    })
+    first.childSession.emit(errorItem(first.childSession.turnId, 'Exit code 1'))
+    first.childSession.emit({
+      type: 'turn.completed',
+      turnId: first.childSession.turnId,
+      status: 'failed',
+    })
+    const failedReport = await callTool(first.parentOptions, 'wait_for_agents', {
+      timeout_seconds: 5,
+    })
+    expect(failedReport).toMatchObject({
+      agents: [{ status: 'failed', result: 'Found one bug before the tests broke.' }],
+    })
+    expect((failedReport['agents'] as Array<Record<string, unknown>>)[0]).not.toHaveProperty(
+      'error',
+    )
+
+    const completed = harness()
+    const second = await runningChild(completed)
+    second.childSession.emit(errorItem(second.childSession.turnId, 'Exit code 1'))
+    second.childSession.emit({
+      type: 'turn.completed',
+      turnId: second.childSession.turnId,
+      status: 'completed',
+    })
+    const completedReport = await callTool(second.parentOptions, 'wait_for_agents', {
+      timeout_seconds: 5,
+    })
+    const completedAgent = (completedReport['agents'] as Array<Record<string, unknown>>)[0]
+    expect(completedAgent).toMatchObject({ agent_id: 'a1', status: 'completed' })
+    expect(completedAgent).not.toHaveProperty('result')
+    expect(completedAgent).not.toHaveProperty('error')
   })
 
   it('sends a provider command alone and keeps unread results for the next prompt', async () => {

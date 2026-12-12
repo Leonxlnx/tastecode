@@ -8,6 +8,7 @@ import {
   type BrowserToolsBroker,
 } from './agent-tools-mcp.js'
 import { BrowserCommandCoordinator, BrowserCommandError } from './browser-commands.js'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 
 function fakeBroker(overrides: Partial<AgentToolsBroker> = {}): AgentToolsBroker {
   return {
@@ -126,6 +127,12 @@ describe('agent tools MCP endpoint', () => {
     expect(broker.start).toHaveBeenCalledWith(
       { threadId: 'claude-code-parent' },
       { provider: 'codex', model: 'gpt-5.5', task: 'Write the tests' },
+    )
+    // Without a provider the broker starts it where the chat runs.
+    await rpc('tools/call', { name: 'start_agent', arguments: { task: 'Read the docs' } })
+    expect(broker.start).toHaveBeenLastCalledWith(
+      { threadId: 'claude-code-parent' },
+      { task: 'Read the docs' },
     )
     await rpc('tools/call', { name: 'wait_for_agents', arguments: {} })
     expect(broker.wait).toHaveBeenCalledWith(
@@ -355,7 +362,7 @@ describe('agent browser tools', () => {
     })
     expect(Date.now() - started).toBeLessThan(5_000)
     expect(call.json.result.isError).toBe(true)
-    expect(call.json.result.content[0].text).toMatch(/No TasteCode window shows this chat/)
+    expect(call.json.result.content[0].text).toContain(`No ${PRODUCT_NAME} window shows this chat`)
   })
 
   it('refuses pages outside http and https, bad arguments, and passes refusals on', async () => {

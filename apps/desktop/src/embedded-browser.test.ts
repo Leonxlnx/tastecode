@@ -1,9 +1,17 @@
+import { PRODUCT_NAME, PRODUCT_OS_NAME } from '@harness/contracts/product'
 import type { Event, WebContents, WebPreferences } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  AGENT_BROWSER_PARTITION,
+  AGENT_BROWSER_REQUEST,
+  BROWSER_PARTITION,
   browserGuestUrl,
+  browserSessionKind,
+  configureBrowserSession,
   browserUserAgent,
   configureEmbeddedBrowser,
+  guestPartition,
+  isAgentSessionGuest,
   setAgentDrivenGuest,
 } from './embedded-browser.js'
 
@@ -47,6 +55,17 @@ describe('embedded browser guest', () => {
     ).toBe('Mozilla/5.0 Chrome/150.0.0.0 Safari/537.36')
   })
 
+  it('strips the name of today too, which Electron writes without spaces', () => {
+    for (const name of [PRODUCT_NAME, PRODUCT_OS_NAME]) {
+      const token = `${name.replace(/\s/g, '')}/0.6.0`
+      expect(
+        browserUserAgent(
+          `Mozilla/5.0 AppleWebKit/537.36 ${token} Chrome/150.0.0.0 Electron/43.4.0 Safari/537.36`,
+        ),
+      ).toBe('Mozilla/5.0 AppleWebKit/537.36 Chrome/150.0.0.0 Safari/537.36')
+    }
+  })
+
   it('hardens guests before attachment and rejects privileged bootstrap URLs', () => {
     const owner = ownerHarness()
     configureEmbeddedBrowser(owner.contents)
@@ -78,7 +97,7 @@ describe('embedded browser guest', () => {
 
   it('denies permissions and keeps new-window links inside the guest', async () => {
     const owner = ownerHarness()
-    configureEmbeddedBrowser(owner.contents)
+    configureEmbeddedBrowser(owner.contents, { userSession: () => session as never })
     const session = {
       webRequest: { onBeforeRequest: vi.fn() },
       setPermissionCheckHandler: vi.fn(),
@@ -122,6 +141,137 @@ describe('embedded browser guest', () => {
     await vi.waitFor(() => expect(guest.loadURL).toHaveBeenCalledWith('https://example.com/next'))
     expect(openWindow({ url: 'file:///etc/passwd' })).toEqual({ action: 'deny' })
     expect(guest.loadURL).toHaveBeenCalledOnce()
+  })
+
+  it('asks through the profile for what a page may use, never for a tab an agent drives', async () => {
+    const owner = ownerHarness()
+    const permissions = {
+      check: vi.fn(() => true),
+      request: vi.fn(async () => true),
+    }
+    const download = vi.fn()
+    configureEmbeddedBrowser(owner.contents, {
+      permissions,
+      download,
+      userSession: () => session as never,
+    })
+    const session = {
+      webRequest: { onBeforeRequest: vi.fn() },
+      setPermissionCheckHandler: vi.fn(),
+      setPermissionRequestHandler: vi.fn(),
+      on: vi.fn(),
+    }
+    owner.listener('did-attach-webview')(
+      {},
+      {
+        getUserAgent: () => '',
+        setUserAgent: vi.fn(),
+        on: vi.fn(),
+        loadURL: vi.fn(async () => undefined),
+        setWindowOpenHandler: vi.fn(),
+        session,
+      },
+    )
+
+    const request = session.setPermissionRequestHandler.mock.calls[0]![0] as (
+      contents: { id: number; getURL(): string },
+      permission: string,
+      callback: (allowed: boolean) => void,
+      details: Record<string, unknown>,
+    ) => void
+    const asked = (id: number, details: Record<string, unknown>) =>
+      new Promise<boolean>((resolve) =>
+        request({ id, getURL: () => 'https://page.example/' }, 'media', resolve, details),
+      )
+    expect(
+      await asked(31, {
+        mediaTypes: ['video'],
+        requestingUrl: 'https://meet.example/room',
+        isMainFrame: true,
+      }),
+    ).toBe(true)
+    expect(permissions.request).toHaveBeenCalledWith(
+      'media',
+      expect.objectContaining({ mediaTypes: ['video'] }),
+      expect.objectContaining({
+        url: 'https://meet.example/room',
+        isMainFrame: true,
+        agentDriven: false,
+        from: expect.objectContaining({ id: 31 }),
+      }),
+    )
+    setAgentDrivenGuest(32, true)
+    await asked(32, { mediaTypes: ['audio'], isMainFrame: true })
+    expect(permissions.request).toHaveBeenLastCalledWith(
+      'media',
+      expect.anything(),
+      expect.objectContaining({
+        url: 'https://page.example/',
+        isMainFrame: true,
+        agentDriven: true,
+      }),
+    )
+    const check = session.setPermissionCheckHandler.mock.calls[0]![0] as (
+      contents: { id: number } | null,
+      permission: string,
+      origin: string,
+      details: { mediaType?: string },
+    ) => boolean
+    check({ id: 32 }, 'notifications', 'https://meet.example', {})
+    expect(permissions.check).toHaveBeenLastCalledWith(
+      'notifications',
+      'https://meet.example',
+      { mediaType: undefined },
+      true,
+    )
+    setAgentDrivenGuest(32, false)
+
+    // A user's download goes to the profile with the window that shows the tab.
+    const willDownload = session.on.mock.calls.find(([name]) => name === 'will-download')![1] as (
+      event: { preventDefault: () => void },
+      item: unknown,
+      contents: { id: number; hostWebContents: unknown },
+    ) => void
+    const item = { getFilename: () => 'a.zip' }
+    const embedder = { id: 1 }
+    willDownload({ preventDefault: vi.fn() }, item, { id: 33, hostWebContents: embedder })
+    expect(download).toHaveBeenCalledExactlyOnceWith(item, embedder)
+  })
+
+  it('lets an extension background page load, and nothing else off the web', () => {
+    const owner = ownerHarness()
+    configureEmbeddedBrowser(owner.contents)
+    const session = {
+      webRequest: { onBeforeRequest: vi.fn() },
+      setPermissionCheckHandler: vi.fn(),
+      setPermissionRequestHandler: vi.fn(),
+      on: vi.fn(),
+    }
+    owner.listener('did-attach-webview')(
+      {},
+      {
+        getUserAgent: () => '',
+        setUserAgent: vi.fn(),
+        on: vi.fn(),
+        loadURL: vi.fn(async () => undefined),
+        setWindowOpenHandler: vi.fn(),
+        session,
+      },
+    )
+    const beforeRequest = session.webRequest.onBeforeRequest.mock.calls[0]![0]
+    const cancelled = (url: string, type: string) => {
+      const callback = vi.fn()
+      beforeRequest(
+        { resourceType: 'mainFrame', url, webContents: { getType: () => type } },
+        callback,
+      )
+      return callback.mock.calls[0]![0].cancel as boolean
+    }
+    expect(
+      cancelled('chrome-extension://abc/_generated_background_page.html', 'backgroundPage'),
+    ).toBe(false)
+    expect(cancelled('chrome-extension://abc/options.html', 'webview')).toBe(true)
+    expect(cancelled('file:///C:/x.html', 'backgroundPage')).toBe(true)
   })
 
   it('denies guest navigation to non-loopback HTTP at every hook', () => {
@@ -173,6 +323,200 @@ describe('embedded browser guest', () => {
     beforeRequest({ resourceType: 'image', url: 'https://example.com/image.png' }, subresource)
     expect(subresource).toHaveBeenCalledWith({ cancel: false })
     expect(guestListeners.has('did-start-navigation')).toBe(false)
+  })
+
+  it('gives the agent session only for the exact agent request, the user session otherwise', () => {
+    expect(guestPartition(AGENT_BROWSER_REQUEST)).toBe(AGENT_BROWSER_PARTITION)
+    for (const other of [
+      undefined,
+      '',
+      'persist:yolren-browser',
+      'Agent',
+      'persist:agent',
+      'harness-agent-browser',
+    ])
+      expect(guestPartition(other)).toBe(BROWSER_PARTITION)
+    expect(AGENT_BROWSER_PARTITION.startsWith('persist:')).toBe(false)
+
+    const owner = ownerHarness()
+    configureEmbeddedBrowser(owner.contents)
+    const willAttach = owner.listener('will-attach-webview')
+    const agentPreferences: WebPreferences = { partition: AGENT_BROWSER_REQUEST }
+    willAttach({ preventDefault: vi.fn() }, agentPreferences, { src: 'https://a.test/' })
+    expect(agentPreferences.partition).toBe(AGENT_BROWSER_PARTITION)
+    // Read from the element's params when Electron leaves it out of the preferences.
+    const fromParams: WebPreferences = {}
+    willAttach({ preventDefault: vi.fn() }, fromParams, {
+      src: 'https://a.test/',
+      partition: AGENT_BROWSER_REQUEST,
+    })
+    expect(fromParams.partition).toBe(AGENT_BROWSER_PARTITION)
+    // A page can't pick the agent's partition name itself, or any other.
+    const named: WebPreferences = { partition: AGENT_BROWSER_PARTITION }
+    willAttach({ preventDefault: vi.fn() }, named, { src: 'https://a.test/' })
+    expect(named.partition).toBe(BROWSER_PARTITION)
+    const user: WebPreferences = { partition: 'persist:yolren-browser' }
+    willAttach({ preventDefault: vi.fn() }, user, { src: 'https://a.test/' })
+    expect(user.partition).toBe(BROWSER_PARTITION)
+  })
+
+  it('runs agent tabs in a session with the same guard, no permissions and no downloads', () => {
+    const owner = ownerHarness()
+    const permissions = { check: vi.fn(() => true), request: vi.fn(async () => true) }
+    const download = vi.fn()
+    const newSession = () => ({
+      webRequest: { onBeforeRequest: vi.fn() },
+      setPermissionCheckHandler: vi.fn(),
+      setPermissionRequestHandler: vi.fn(),
+      on: vi.fn(),
+    })
+    const agentSession = newSession()
+    const userSession = newSession()
+    configureEmbeddedBrowser(owner.contents, {
+      permissions,
+      download,
+      agentSession: () => agentSession as never,
+      userSession: () => userSession as never,
+    })
+    const attach = (session: ReturnType<typeof newSession>) => {
+      const guest = {
+        getType: () => 'webview',
+        getUserAgent: () => '',
+        setUserAgent: vi.fn(),
+        on: vi.fn(),
+        loadURL: vi.fn(async () => undefined),
+        setWindowOpenHandler: vi.fn(),
+        session,
+      }
+      owner.listener('did-attach-webview')({}, guest)
+      return guest
+    }
+    const agentTab = attach(agentSession)
+    const userTab = attach(userSession)
+    expect(browserSessionKind(agentSession as never)).toBe('agent')
+    expect(browserSessionKind(userSession as never)).toBe('user')
+    expect(isAgentSessionGuest(agentTab as never)).toBe(true)
+    expect(isAgentSessionGuest(userTab as never)).toBe(false)
+    expect(isAgentSessionGuest({ getType: () => 'window', session: agentSession } as never)).toBe(
+      false,
+    )
+
+    // The same request guard as the user's tabs.
+    const beforeRequest = agentSession.webRequest.onBeforeRequest.mock.calls[0]![0]
+    for (const [url, cancel] of [
+      ['file:///C:/x.html', true],
+      ['http://192.168.1.1/', true],
+      ['chrome-extension://abc/options.html', true],
+      ['https://a.test/', false],
+      ['http://127.0.0.1:4690/', false],
+    ] as const) {
+      const callback = vi.fn()
+      beforeRequest(
+        { resourceType: 'mainFrame', url, webContents: { getType: () => 'webview' } },
+        callback,
+      )
+      expect(callback).toHaveBeenCalledWith({ cancel })
+    }
+    // Every permission refused without asking the user.
+    const check = agentSession.setPermissionCheckHandler.mock.calls[0]![0]
+    expect(check({ id: 1 }, 'notifications', 'https://a.test', {})).toBe(false)
+    const request = agentSession.setPermissionRequestHandler.mock.calls[0]![0]
+    const answered = vi.fn()
+    request({ id: 1, getURL: () => 'https://a.test/' }, 'media', answered, {
+      mediaTypes: ['audio'],
+    })
+    expect(answered).toHaveBeenCalledWith(false)
+    expect(permissions.check).not.toHaveBeenCalled()
+    expect(permissions.request).not.toHaveBeenCalled()
+    // Every download dropped, never handed to the profile.
+    const willDownload = agentSession.on.mock.calls.find(([name]) => name === 'will-download')![1]
+    const event = { preventDefault: vi.fn() }
+    willDownload(event, {}, { id: 1 })
+    expect(event.preventDefault).toHaveBeenCalledOnce()
+    expect(download).not.toHaveBeenCalled()
+    // The same window-open and navigation rules.
+    expect(agentTab.setWindowOpenHandler).toHaveBeenCalledOnce()
+    expect(agentTab.on.mock.calls.map(([name]) => name)).toEqual(
+      userTab.on.mock.calls.map(([name]) => name),
+    )
+  })
+
+  it.each([
+    { name: 'the agent session service is missing', agent: false },
+    { name: 'the agent session object does not match', agent: true },
+  ])('fails closed for a tab in a session it cannot name ($name)', ({ agent }) => {
+    const owner = ownerHarness()
+    const permissions = { check: vi.fn(() => true), request: vi.fn(async () => true) }
+    const download = vi.fn()
+    const newSession = () => ({
+      webRequest: { onBeforeRequest: vi.fn() },
+      setPermissionCheckHandler: vi.fn(),
+      setPermissionRequestHandler: vi.fn(),
+      on: vi.fn(),
+    })
+    const userSession = newSession()
+    const otherAgentObject = newSession()
+    const strange = newSession()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    configureEmbeddedBrowser(owner.contents, {
+      permissions,
+      download,
+      userSession: () => userSession as never,
+      ...(agent ? { agentSession: () => otherAgentObject as never } : {}),
+    })
+    const guest = {
+      id: 9,
+      getType: () => 'webview',
+      getUserAgent: () => '',
+      setUserAgent: vi.fn(),
+      on: vi.fn(),
+      loadURL: vi.fn(async () => undefined),
+      setWindowOpenHandler: vi.fn(),
+      session: strange,
+    }
+    owner.listener('did-attach-webview')({}, guest)
+
+    // Not the user's: no permission prompt, no download handling. Not the agent's either.
+    expect(browserSessionKind(strange as never)).toBe('unknown')
+    expect(isAgentSessionGuest(guest as never)).toBe(false)
+    const check = strange.setPermissionCheckHandler.mock.calls[0]![0]
+    expect(check({ id: 9 }, 'notifications', 'https://a.test', {})).toBe(false)
+    const answered = vi.fn()
+    strange.setPermissionRequestHandler.mock.calls[0]![0](
+      { id: 9, getURL: () => 'https://a.test/' },
+      'media',
+      answered,
+      { mediaTypes: ['audio'] },
+    )
+    expect(answered).toHaveBeenCalledWith(false)
+    expect(permissions.check).not.toHaveBeenCalled()
+    expect(permissions.request).not.toHaveBeenCalled()
+    const willDownload = strange.on.mock.calls.find(([name]) => name === 'will-download')![1]
+    const event = { preventDefault: vi.fn() }
+    willDownload(event, {}, { id: 9, hostWebContents: {} })
+    expect(event.preventDefault).toHaveBeenCalledOnce()
+    expect(download).not.toHaveBeenCalled()
+    // The same request guard as every Browser tab, and it says so in the log.
+    expect(strange.webRequest.onBeforeRequest).toHaveBeenCalledOnce()
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('no permissions, no downloads'))
+    warn.mockRestore()
+
+    // The user's own session is still named and asks as before.
+    owner.listener('did-attach-webview')({}, { ...guest, session: userSession })
+    expect(browserSessionKind(userSession as never)).toBe('user')
+  })
+
+  it('keeps the kind a session was first configured with', () => {
+    const session = {
+      webRequest: { onBeforeRequest: vi.fn() },
+      setPermissionCheckHandler: vi.fn(),
+      setPermissionRequestHandler: vi.fn(),
+      on: vi.fn(),
+    }
+    configureBrowserSession(session as never, {}, 'agent')
+    configureBrowserSession(session as never, {}, 'user')
+    expect(browserSessionKind(session as never)).toBe('agent')
+    expect(session.setPermissionCheckHandler).toHaveBeenCalledOnce()
   })
 
   it.each([

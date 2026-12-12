@@ -20,6 +20,7 @@ import {
   type WaitForAgentsArgs,
 } from './agent-tools-mcp.js'
 import { PRODUCT_NAME } from '@harness/contracts'
+import { inEveryProductName, startingText } from './earlier-product-names.js'
 import { sliceCodeUnits } from './slice-code-units.js'
 import type { AgentAccountRoom } from './subagent-account.js'
 import { SUBAGENT_LIMITS } from './subagent-limits.js'
@@ -34,21 +35,26 @@ import {
 
 export { shorten }
 
-const UNREAD_RESULTS_NOTICE =
-  'TasteCode: sub-agents you started earlier finished without you reading their results.'
+const unreadResultsNotice = (name: string) =>
+  `${name}: sub-agents you started earlier finished without you reading their results.`
+const UNREAD_RESULTS_NOTICE = unreadResultsNotice(PRODUCT_NAME)
+/** UNREAD_RESULTS_NOTICE as every product name wrote it: stored prompts hold each. */
+const UNREAD_RESULTS_NOTICES = inEveryProductName(unreadResultsNotice)
 const UNREAD_RESULTS_END = '</subagent>\n\nThe user’s message follows.\n\n'
 
 /** A prompt without the unread sub-agent results `unreadResults` put in front of it. */
 export function withoutUnreadSubagentResults(text: string): string {
-  if (!text.startsWith(UNREAD_RESULTS_NOTICE)) return text
+  if (startingText(text, UNREAD_RESULTS_NOTICES) === undefined) return text
   const end = text.indexOf(UNREAD_RESULTS_END)
   return end === -1 ? text : text.slice(end + UNREAD_RESULTS_END.length)
 }
 
-/** A provider a sub-agent can run on, and the models its list offers. */
+/** A provider (or one of its agents) a sub-agent can run on, and the models its list offers. */
 export type AgentModelChoice = {
   provider: ProviderId
-  /** The provider's name as the app shows it. */
+  /** The ACP agent or custom harness, for a provider that runs several. */
+  agent?: string | undefined
+  /** Its name as the app shows it. */
   name: string
   models: Array<{ id: string; name: string; default?: true; efforts?: string[] }>
 }
@@ -56,7 +62,9 @@ export type AgentModelChoice = {
 /** The calling chat, as a parent that may start sub-agents now. */
 export type SubagentParent = {
   provider: ProviderId
-  /** The provider's name as the app shows it. */
+  /** The ACP agent or custom harness the chat runs, if any. */
+  agent?: string | undefined
+  /** The provider's (or its agent's) name as the app shows it. */
   providerName: string
   /** The turn that calls the tools; sub-agents count against it. */
   turnId: string
@@ -68,6 +76,8 @@ export type SubagentParent = {
 export type SubagentChildSpec = {
   parentThreadId: string
   provider: ProviderId
+  /** The ACP agent or custom harness it runs, if any. */
+  agent?: string | undefined
   /** The account it runs as; absent, the provider's account for new chats. */
   accountId?: AccountId | undefined
   model?: string | undefined
@@ -76,8 +86,12 @@ export type SubagentChildSpec = {
   task: string
 }
 
-/** What a finished child turn left: its last answer and the files it changed. */
-export type SubagentOutcome = { answer?: string | undefined; changedPaths: string[] }
+/** What a finished child turn left: its last answer, its last error and the files it changed. */
+export type SubagentOutcome = {
+  answer?: string | undefined
+  error?: string | undefined
+  changedPaths: string[]
+}
 
 /** The account a new sub-agent runs as, or why none of its provider's can take it now. */
 export type SubagentPlacement =
@@ -99,6 +113,8 @@ export type SubagentAccountFailure = 'limit' | 'signed_out' | 'missing'
 export type SubagentPlacementRequest = {
   parentThreadId: string
   provider: ProviderId
+  /** An agent runs with its own sign-in, never as one of the provider's accounts. */
+  agent?: string | undefined
   model?: string | undefined
   /** Sub-agents of this app that have not finished, per account of `provider`. */
   running: ReadonlyMap<AccountId, number>
@@ -149,7 +165,7 @@ export interface SubagentHost {
   stopChild(threadId: string): Promise<void>
   /** Ends the child's agent process; its chat stays readable. */
   releaseChild(threadId: string): Promise<void>
-  /** The child's answer and changed files once a turn ended, from its recorded transcript. */
+  /** The child's answer, error and changed files once a turn ended, from its recorded transcript. */
   outcome(threadId: string, turnId: string): SubagentOutcome
   /** Records an event on the parent's transcript and sends it to clients. */
   recordOnParent(parentThreadId: string, event: DomainEvent): void
@@ -195,6 +211,7 @@ export type AgentReport = {
     | 'stopped'
     | 'declined'
   provider: ProviderId
+  agent?: string
   model?: string
   name?: string
   /** The account it runs as, when its provider has several. */
@@ -281,7 +298,9 @@ export class SubagentBroker implements AgentToolsBroker {
     const parent = this.#host.parent(caller.threadId)
     let accounts = false
     const providers = this.#host.choices().map((choice) => {
-      const rooms = this.#host.accountRooms?.(choice.provider)
+      // An agent signs in by itself; the provider's accounts are not its.
+      const rooms =
+        choice.agent === undefined ? this.#host.accountRooms?.(choice.provider) : undefined
       if (!rooms) return choice
       accounts = true
       return { ...choice, accounts: rooms }
@@ -289,6 +308,7 @@ export class SubagentBroker implements AgentToolsBroker {
     return {
       providers,
       own_provider: parent.provider,
+      ...(parent.agent !== undefined ? { own_agent: parent.agent } : {}),
       ...(accounts
         ? {
             accounts: `${PRODUCT_NAME} chooses the account each sub-agent runs as; start_agent takes none. It refuses a start when no account of that provider has room.`,
@@ -314,24 +334,29 @@ export class SubagentBroker implements AgentToolsBroker {
   async start(caller: AgentToolsCaller, args: StartAgentArgs): Promise<unknown> {
     if (this.#disposed) throw new AgentToolError(`${PRODUCT_NAME} is shutting down.`)
     const parent = this.#host.parent(caller.threadId)
-    const choice = this.#host.choices().find((entry) => entry.provider === args.provider)
+    const choices = this.#host.choices()
+    const choice = chooseSource(choices, parent, args)
     if (!choice) {
-      const known = this.#host
-        .choices()
-        .map((entry) => entry.provider)
-        .join(', ')
+      const known = choices.map(sourceKey).join(', ')
+      const asked = sourceKey({ provider: args.provider ?? parent.provider, agent: args.agent })
       throw new AgentToolError(
-        `"${args.provider}" is not available for sub-agents. Available: ${known || 'none'}. Call list_agent_models.`,
+        `"${asked}" is not available for sub-agents. Available: ${known || 'none'}. Call list_agent_models.`,
       )
     }
     if (args.model !== undefined && !choice.models.some((model) => model.id === args.model)) {
       throw new AgentToolError(
-        `"${args.model}" is not a model of ${args.provider}. Call list_agent_models for its models.`,
+        `"${args.model}" is not a model of ${sourceKey(choice)}. Call list_agent_models for its models.`,
       )
     }
     this.#checkProvider(parent, choice, args.model)
     this.#checkLimits(caller.threadId, parent.turnId)
-    const placement = this.#place(caller.threadId, choice.provider, args.model, new Set())
+    const placement = this.#place(
+      caller.threadId,
+      choice.provider,
+      choice.agent,
+      args.model,
+      new Set(),
+    )
     if (placement && 'refused' in placement) throw new AgentToolError(placement.refused)
     // A chat that asks before it acts asks before a sub-agent starts, once per start
     // unless its user allowed them for the session.
@@ -344,6 +369,7 @@ export class SubagentBroker implements AgentToolsBroker {
       shortId: `a${runs.length + 1}`,
       turnId: parent.turnId,
       provider: choice.provider,
+      ...(choice.agent !== undefined ? { agent: choice.agent } : {}),
       ...(placement ? { accountId: placement.accountId } : {}),
       ...(args.model ? { model: args.model } : {}),
       ...(args.name ? { name: args.name } : {}),
@@ -355,6 +381,7 @@ export class SubagentBroker implements AgentToolsBroker {
     const spec: SubagentChildSpec = {
       parentThreadId: caller.threadId,
       provider: choice.provider,
+      ...(choice.agent !== undefined ? { agent: choice.agent } : {}),
       ...(placement ? { accountId: placement.accountId } : {}),
       model: args.model,
       effort: args.effort,
@@ -377,6 +404,7 @@ export class SubagentBroker implements AgentToolsBroker {
       agent_id: run.shortId,
       status: run.state,
       provider: run.provider,
+      ...(run.agent !== undefined ? { agent: run.agent } : {}),
       ...(run.model ? { model: run.model } : {}),
       ...(live.accountLabel ? { account: live.accountLabel } : {}),
       ...(ask
@@ -534,19 +562,23 @@ export class SubagentBroker implements AgentToolsBroker {
       case 'turn.completed': {
         const outcome = this.#host.outcome(threadId, event.turnId)
         live.changedPaths = outcome.changedPaths
-        if (event.status === 'failed' && this.#mayMove(live)) {
-          void this.#failOrMove(live, { answer: outcome.answer })
-          return
-        }
-        this.#finish(
-          live,
+        const state =
           event.status === 'completed'
             ? 'completed'
             : event.status === 'interrupted'
               ? 'stopped'
-              : 'failed',
-          outcome.answer,
-        )
+              : 'failed'
+        // A failed turn that left no answer tells why with the error it ended on.
+        const reason = state === 'failed' && !outcome.answer?.trim() && outcome.error?.trim()
+        if (state === 'failed' && this.#mayMove(live)) {
+          void this.#failOrMove(live, {
+            answer: outcome.answer,
+            error: reason ? shorten(reason, SUBAGENT_LIMITS.resultCharacters) : undefined,
+          })
+          return
+        }
+        if (reason) live.error ??= shorten(reason, SUBAGENT_LIMITS.resultCharacters)
+        this.#finish(live, state, outcome.answer)
         return
       }
       case 'thread.error':
@@ -598,6 +630,7 @@ export class SubagentBroker implements AgentToolsBroker {
       const attributes = [
         `agent_id="${run.shortId}"`,
         `provider="${run.provider}"`,
+        ...(run.agent !== undefined ? [`agent="${run.agent}"`] : []),
         ...(run.model ? [`model="${run.model}"`] : []),
         `status="${report.status}"`,
       ].join(' ')
@@ -702,16 +735,20 @@ export class SubagentBroker implements AgentToolsBroker {
   }
 
   /**
-   * Another provider than the chat's own runs on the user's other subscriptions, so it
-   * needs the user's word: the setting, or their own prompt naming it.
+   * Another provider (or agent) than the chat's own runs on the user's other
+   * subscriptions, so it needs the user's word: the setting, or their own prompt naming it.
    */
   #checkProvider(parent: SubagentParent, choice: AgentModelChoice, model: string | undefined) {
-    if (choice.provider === parent.provider || this.#host.otherProvidersAllowed()) return
+    if (sameSource(choice, parent) || this.#host.otherProvidersAllowed()) return
     const models = model === undefined ? choice.models : choice.models.filter((m) => m.id === model)
-    const names = [choice.name, choice.provider, ...models.flatMap((m) => [m.name, m.id])]
+    const names = [
+      choice.name,
+      choice.agent ?? choice.provider,
+      ...models.flatMap((m) => [m.name, m.id]),
+    ]
     if (parent.prompt !== undefined && names.some((name) => mentions(parent.prompt!, name))) return
     throw new AgentToolError(
-      `Sub-agents in this chat run on ${parent.providerName}. ${choice.name} is only allowed when the user's message asks for it, or when the user allows other providers for sub-agents in Settings. Start it on ${parent.provider}, or ask the user.`,
+      `Sub-agents in this chat run on ${parent.providerName}. ${choice.name} is only allowed when the user's message asks for it, or when the user allows other providers for sub-agents in Settings. Start it on ${sourceKey(parent)}, or ask the user.`,
     )
   }
 
@@ -852,6 +889,7 @@ export class SubagentBroker implements AgentToolsBroker {
   #place(
     parentThreadId: string,
     provider: ProviderId,
+    agent: string | undefined,
     model: string | undefined,
     tried: ReadonlySet<AccountId>,
     except?: LiveRun,
@@ -860,11 +898,20 @@ export class SubagentBroker implements AgentToolsBroker {
     const running = new Map<AccountId, number>()
     for (const live of this.#live.values()) {
       if (live === except || live.run.provider !== provider) continue
+      // An agent's runs use its own sign-in, not one of the provider's accounts.
+      if (live.run.agent !== agent) continue
       if (FINISHED_SUBAGENT_STATES.has(live.run.state)) continue
       const accountId = live.run.accountId ?? DEFAULT_ACCOUNT_ID
       running.set(accountId, (running.get(accountId) ?? 0) + 1)
     }
-    return this.#host.placeChild({ parentThreadId, provider, model, running, tried })
+    return this.#host.placeChild({
+      parentThreadId,
+      provider,
+      ...(agent !== undefined ? { agent } : {}),
+      model,
+      running,
+      tried,
+    })
   }
 
   /**
@@ -913,7 +960,14 @@ export class SubagentBroker implements AgentToolsBroker {
     }
     const reason = ACCOUNT_FAILURE_TEXT[cause](label)
     live.tried.add(accountId)
-    const next = this.#place(spec.parentThreadId, spec.provider, spec.model, live.tried, live)
+    const next = this.#place(
+      spec.parentThreadId,
+      spec.provider,
+      spec.agent,
+      spec.model,
+      live.tried,
+      live,
+    )
     if (!next || 'refused' in next || next.accountId === accountId) {
       live.error = [
         failure.error || failure.answer?.trim() || 'Its turn failed.',
@@ -953,7 +1007,7 @@ export class SubagentBroker implements AgentToolsBroker {
   #ask(live: LiveRun, approvalId: string): void {
     this.#startApprovals.set(approvalId, live)
     const { run } = live
-    const target = `${run.provider}${run.model ? ` (${run.model})` : ''}`
+    const target = `${run.agent ?? run.provider}${run.model ? ` (${run.model})` : ''}`
     this.#host.recordOnParent(run.parentThreadId, {
       type: 'approval.requested',
       request: {
@@ -1138,6 +1192,7 @@ export class SubagentBroker implements AgentToolsBroker {
       agent_id: run.shortId,
       status,
       provider: run.provider,
+      ...(run.agent !== undefined ? { agent: run.agent } : {}),
       ...(run.model ? { model: run.model } : {}),
       ...(run.name ? { name: run.name } : {}),
       ...(account ? { account } : {}),
@@ -1178,6 +1233,35 @@ function subagentState(state: SubagentRunState): SubagentState {
     case 'interrupted':
       return 'interrupted'
   }
+}
+
+type Source = { provider: string; agent?: string | undefined }
+
+/** How a source is named to the agent: "codex", or "acp/kimi" for one of a provider's agents. */
+function sourceKey(source: Source): string {
+  return source.agent === undefined ? source.provider : `${source.provider}/${source.agent}`
+}
+
+const sameSource = (a: Source, b: Source) => a.provider === b.provider && a.agent === b.agent
+
+/**
+ * The source a start asks for. Without a provider, the chat's own, its agent too. A
+ * provider named without an agent is that provider's own source; when it has none and
+ * it is the chat's provider, it is the chat's agent.
+ */
+function chooseSource(
+  choices: readonly AgentModelChoice[],
+  parent: SubagentParent,
+  args: Pick<StartAgentArgs, 'provider' | 'agent'>,
+): AgentModelChoice | undefined {
+  const provider = args.provider ?? parent.provider
+  const find = (agent: string | undefined) =>
+    choices.find((choice) => choice.provider === provider && choice.agent === agent)
+  const own = args.agent === undefined && provider === parent.provider
+  return (
+    find(args.agent ?? (args.provider === undefined ? parent.agent : undefined)) ??
+    (own && parent.agent !== undefined ? find(parent.agent) : undefined)
+  )
 }
 
 /** The text names `name` as a whole word, ignoring case: "Pi" is not in "pipeline". */

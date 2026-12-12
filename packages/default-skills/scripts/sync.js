@@ -122,7 +122,7 @@ export async function verifyBundle(manifest, root = bundleRoot, patches = patche
     for (const relative of Object.keys(skill.patch?.files ?? {})) {
       const shipped = files.get(relative)
       if (!shipped?.equals(await readFile(patchPath(skill, relative, patches))))
-        problems.push(`${skill.folder}: ${relative} is not TasteCode's patched copy`)
+        problems.push(`${skill.folder}: ${relative} is not the patched copy in patches/`)
       files.delete(relative)
     }
     const digest = digestFiles(files)

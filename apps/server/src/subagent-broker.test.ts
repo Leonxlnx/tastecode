@@ -18,6 +18,7 @@ import {
 import type { AgentAccountRoom } from './subagent-account.js'
 import { SUBAGENT_LIMITS } from './subagent-limits.js'
 import { Store } from './store.js'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
 
@@ -383,7 +384,9 @@ describe('SubagentBroker', () => {
     }
     await expect(
       f.broker.start({ threadId: 'third' }, { provider: 'codex', task: 'x' }),
-    ).rejects.toThrow(`TasteCode runs at most ${SUBAGENT_LIMITS.runningInApp} sub-agents at once`)
+    ).rejects.toThrow(
+      `${PRODUCT_NAME} runs at most ${SUBAGENT_LIMITS.runningInApp} sub-agents at once`,
+    )
   })
 
   it('updates the parent row at most once a second, and at once on a state change', async () => {
@@ -491,7 +494,7 @@ describe('SubagentBroker', () => {
     expect(short.length).toBe(SUBAGENT_LIMITS.resultCharacters)
     expect(short.startsWith('aaaa')).toBe(true)
     expect(short.endsWith('zzzz')).toBe(true)
-    expect(short).toContain('[… shortened by TasteCode …]')
+    expect(short).toContain(`[… shortened by ${PRODUCT_NAME} …]`)
   })
 
   it('cuts a report and a task without halving an emoji', async () => {
@@ -555,6 +558,26 @@ describe('sub-agents on other providers', () => {
     await expect(
       f.broker.start(caller, { provider: 'claude-code', task: 'Check the tests.' }),
     ).resolves.toMatchObject({ status: 'running', provider: 'claude-code' })
+  })
+
+  it("starts on the chat's own provider when the agent names none", async () => {
+    const f = blocked()
+    await expect(f.broker.start(caller, { task: 'Check the tests.' })).resolves.toMatchObject({
+      status: 'running',
+      provider: 'claude-code',
+    })
+    await settle()
+    expect(f.created).toMatchObject([{ provider: 'claude-code', task: 'Check the tests.' }])
+    expect(f.lastRow().subagent).toMatchObject({ provider: 'claude-code' })
+  })
+
+  it('names the providers it knows when the chat runs on one without a model list', async () => {
+    const f = fixture()
+    f.state.parent = { ...f.state.parent, provider: 'grok', providerName: 'Grok' }
+    await expect(f.broker.start(caller, { task: 'x' })).rejects.toThrow(
+      '"grok" is not available for sub-agents. Available: codex, claude-code.',
+    )
+    expect(f.created).toEqual([])
   })
 
   it('starts another provider without asking when the user allows it', async () => {
@@ -746,6 +769,125 @@ describe('a sub-agent the user prompts from its own chat', () => {
       turn: { id: 't', threadId: 'some-chat', status: 'running', createdAt: 0 },
     })
     expect(f.recorded).toEqual([])
+  })
+})
+
+describe("sub-agents on a provider's agents", () => {
+  const KIMI = {
+    provider: 'acp' as const,
+    agent: 'kimi',
+    name: 'Kimi',
+    models: [{ id: 'kimi-k3', name: 'Kimi K3', default: true as const }],
+  }
+  const GEMINI = {
+    provider: 'acp' as const,
+    agent: 'gemini',
+    name: 'Gemini',
+    models: [{ id: 'gemini-3', name: 'Gemini 3', default: true as const }],
+  }
+  const withAgents = (options: { accounts?: boolean } = {}) => {
+    const f = fixture(options)
+    const base = f.host.choices()
+    f.host.choices = () => [...base, KIMI, GEMINI]
+    return f
+  }
+  const onKimi = (f: ReturnType<typeof fixture>) => {
+    f.state.parent = { ...f.state.parent, provider: 'acp', agent: 'kimi', providerName: 'Kimi' }
+  }
+
+  it('starts one on an agent the agent names, and says so in its row and report', async () => {
+    const f = withAgents()
+    await expect(
+      f.broker.start(caller, { provider: 'acp', agent: 'kimi', task: 'Check the tests.' }),
+    ).resolves.toEqual({ agent_id: 'a1', status: 'running', provider: 'acp', agent: 'kimi' })
+    await settle()
+    expect(f.created).toMatchObject([{ provider: 'acp', agent: 'kimi', task: 'Check the tests.' }])
+    expect(f.lastRow().subagent).toMatchObject({ provider: 'acp', agent: 'kimi' })
+    expect(f.store.subagents.ofParent('parent')[0]).toMatchObject({ agent: 'kimi' })
+    f.broker.childEvent('child-1', { type: 'turn.completed', turnId: 't', status: 'completed' })
+    const { agents } = await f.broker.wait(
+      caller,
+      { return_when: 'all', timeout_seconds: 1 },
+      new AbortController().signal,
+    )
+    expect(agents[0]).toMatchObject({ provider: 'acp', agent: 'kimi', status: 'completed' })
+  })
+
+  it("starts on the chat's own agent without a provider, or with only its provider", async () => {
+    const f = withAgents()
+    f.state.otherProviders = false
+    onKimi(f)
+    await expect(f.broker.start(caller, { task: 'One.' })).resolves.toMatchObject({
+      provider: 'acp',
+      agent: 'kimi',
+    })
+    await expect(f.broker.start(caller, { provider: 'acp', task: 'Two.' })).resolves.toMatchObject({
+      provider: 'acp',
+      agent: 'kimi',
+    })
+    await settle()
+    expect(f.created.map((spec) => spec.agent)).toEqual(['kimi', 'kimi'])
+    await expect(f.broker.listModels(caller)).resolves.toMatchObject({
+      own_provider: 'acp',
+      own_agent: 'kimi',
+    })
+  })
+
+  it("takes another agent of the chat's provider as another provider", async () => {
+    const f = withAgents()
+    f.state.otherProviders = false
+    onKimi(f)
+    await expect(
+      f.broker.start(caller, { provider: 'acp', agent: 'gemini', task: 'x' }),
+    ).rejects.toThrow('Sub-agents in this chat run on Kimi. Gemini is only allowed')
+    f.state.parent = { ...f.state.parent, prompt: 'Have Gemini review this.' }
+    await expect(
+      f.broker.start(caller, { provider: 'acp', agent: 'gemini', task: 'x' }),
+    ).resolves.toMatchObject({ agent: 'gemini' })
+  })
+
+  it('names the agents it knows when asked for one it does not', async () => {
+    const f = withAgents()
+    await expect(
+      f.broker.start(caller, { provider: 'acp', agent: 'qwen', task: 'x' }),
+    ).rejects.toThrow(
+      '"acp/qwen" is not available for sub-agents. Available: codex, claude-code, acp/kimi, acp/gemini.',
+    )
+    await expect(f.broker.start(caller, { provider: 'acp', task: 'x' })).rejects.toThrow(
+      '"acp" is not available',
+    )
+    await expect(
+      f.broker.start(caller, { provider: 'acp', agent: 'kimi', model: 'gpt-5.5', task: 'x' }),
+    ).rejects.toThrow('"gpt-5.5" is not a model of acp/kimi')
+  })
+
+  it("does not count an agent's runs against its provider's accounts", async () => {
+    const f = fixture({ accounts: true })
+    const base = f.host.choices()
+    const harness = {
+      provider: 'codex' as const,
+      agent: 'my-mod',
+      name: 'My mod',
+      models: [{ id: 'gpt-5.5', name: 'GPT-5.5' }],
+    }
+    f.host.choices = () => [...base, harness]
+    await f.broker.start(caller, { provider: 'codex', agent: 'my-mod', task: 'x' })
+    await start(f.broker)
+    expect(f.placements[1]).toMatchObject({ provider: 'codex' })
+    expect(f.placements[1]).not.toHaveProperty('agent')
+    expect(f.placements[1]!.running.size).toBe(0)
+  })
+
+  it("asks the host to place it as that agent, and lists no provider's accounts for it", async () => {
+    const f = withAgents({ accounts: true })
+    f.host.accountRooms = () => []
+    await f.broker.start(caller, { provider: 'acp', agent: 'kimi', task: 'x' })
+    expect(f.placements[0]).toMatchObject({ provider: 'acp', agent: 'kimi' })
+    const listed = (await f.broker.listModels(caller)) as {
+      providers: Array<{ provider: string; agent?: string; accounts?: unknown }>
+    }
+    expect(listed.providers.find((one) => one.agent === 'kimi')).toEqual(KIMI)
+    expect(listed.providers.find((one) => one.provider === 'codex')).toHaveProperty('accounts')
   })
 })
 
@@ -994,6 +1136,6 @@ describe('sub-agents on other accounts', () => {
     expect(listed.providers.find((entry) => entry.provider === 'claude-code')).not.toHaveProperty(
       'accounts',
     )
-    expect(listed.accounts).toMatch(/TasteCode chooses the account/)
+    expect(listed.accounts).toContain(`${PRODUCT_NAME} chooses the account`)
   })
 })

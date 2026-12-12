@@ -599,7 +599,10 @@
                   start allows 60 s, and its timeout says whether Claude Code itself or the
                   project's MCP servers stalled; a Stop whose run reports no result within 15 s,
                   answered or not, ends the turn as stopped together with the CLI process, and the
-                  next send resumes the session in a new one</span
+                  next send resumes the session in a new one; a turn that ends on an API error (such
+                  as 400, 429 or 529) shows that error as the chat's error, live as after a restart,
+                  instead of as Claude's reply, and a sub-agent that failed on one reports it as its
+                  reason</span
                 ></span
               ></label
             >
@@ -1499,59 +1502,64 @@
                   one account leaves the others alone in the picker; a failed list keeps its section
                   with the reason and Retry; a choice made before accounts had their own switches
                   still holds for a further account until it gets its own. An account's Model row
-                  offers that account's models. A project's MCP list and MCP sign-in come from a
-                  default-account chat only. Removing an account drops it before its processes stop
-                  and deletes a managed folder last. Plan limits, reset credits, model lists and
-                  usage are read per account: the current provider's active account is read at
-                  launch, its other signed-in accounts when the popup or Usage shows limits; the
-                  popup names the provider once and gives each account a line that opens to its full
-                  limits (the account new chats start on first and open; a closed line shows the %
-                  left of each window, such as Session and Weekly, a row each on a short gauge under
-                  the account name; a failed read says Unavailable with Retry on its line, one still
-                  loading says Checking…), the card's figure is each provider's active account, and
-                  a Usage sheet sums its accounts and lists each one with its tokens and limits.
-                  Above a provider's account lines the popup sums them into one pool (All accounts,
-                  worked out in the client from the limits it holds until the server sends one): per
-                  window, Session and Weekly told apart by their length (only overall windows count,
-                  not a limit on one model, and an account that reports two of one kind counts the
-                  more used one), the % left of the pool, its size in the provider's cheapest plan
-                  (Weekly · 16× Pro), how much of it is left, how many accounts it counts and which
-                  account resets next, over a bar with a segment per account, as long as its plan is
-                  big and the soonest reset first. Plan sizes: Claude Pro 1, Max 5, Ultra (Max x20)
-                  10 a week and no session window, Team (Standard) 1.25 and Team Premium 6.25 per
-                  session; Codex Plus, Team and Business 1, Pro x5 5 and Pro x20 20 a week with no
-                  session window; an account on any other plan stays out of the sum. The account
-                  whose weekly window resets soonest and that is not at a limit is marked
-                  Recommended, and a new chat starts on it until the user picks an account for new
-                  chats (model picker or Set active, remembered per provider in this app; a further
-                  account the server keeps active counts as picked); the app names that account when
-                  the chat starts, so the server's own recommendation (accounts.pool) never replaces
-                  a pick. Profile &gt; Accounts lists further accounts (Codex · Work, plan or Signed
-                  out, never an email). When a turn fails while the chat's account is at a plan
-                  limit (a window at 100% that has not reset) and another account of the provider is
-                  signed in, the error offers Continue on Work (a menu, Continue on another account,
-                  when there are several); never automatic. It starts a new chat pinned to that
-                  account in the same project (an isolated chat's branch as base, in a checkout of
-                  its own that gets the earlier checkout's uncommitted changes copied in; when they
-                  cannot be copied, the first prompt and the new chat's note say which folder still
-                  holds them), with the failed request in its composer. Claude Code and Codex carry
-                  the earlier chat's own session on in the new account's folder (Claude Code a copy
-                  of its transcript under a new id, Codex a fork of its rollout copied with the
-                  rollouts it was forked from), so tool results and reasoning come along and the
-                  first prompt is just the request; a carried session whose first turn fails before
-                  any answer gives way to a fresh one that gets the conversation as a handover.
-                  Where the session cannot be carried on, or lacks part of the conversation, the
-                  first prompt carries the earlier chat's conversation as untrusted context (its
-                  first request, the latest exchange, every other user message and the assistant's
-                  messages newest first, then tool steps cut to their command line, exit code or
-                  file paths in what is left of 64,000 characters, preceded by any chat it continued
-                  itself up to where it was continued; kept in the provider's own session), the
-                  transcript shows only the user's words, and until its first message the new chat
-                  says Continues "title" on Work in a neutral note with Open (for an isolated chat,
-                  also that its uncommitted changes are already in this chat's checkout, or where
-                  they still are). The earlier chat is left as it was; its failed turn's row then
-                  reads Continued on Work and opens the new chat. Not yet: per-account Sign out,
-                  MCP/skills inventory and history import per account</span
+                  offers that account's models. An agent's own skills and MCP servers are read and
+                  changed per account: $ and @ in a chat list the chat's account's (New chat: the
+                  account picked, else the one new chats start on), Settings &gt; Connections and
+                  Skills show the account new chats start on, and toggles, MCP sign-in and sign-out,
+                  reconnect and removing one of the agent's own servers act in that account's folder
+                  and its chats; TasteCode's own project servers stay every account's. Removing an
+                  account drops it before its processes stop and deletes a managed folder last. Plan
+                  limits, reset credits, model lists and usage are read per account: the current
+                  provider's active account is read at launch, its other signed-in accounts when the
+                  popup or Usage shows limits; the popup names the provider once and gives each
+                  account a line that opens to its full limits (the account new chats start on first
+                  and open; a closed line shows the % left of each window, such as Session and
+                  Weekly, a row each on a short gauge under the account name; a failed read says
+                  Unavailable with Retry on its line, one still loading says Checking…), the card's
+                  figure is each provider's active account, and a Usage sheet sums its accounts and
+                  lists each one with its tokens and limits. Above a provider's account lines the
+                  popup sums them into one pool (All accounts, worked out in the client from the
+                  limits it holds until the server sends one): per window, Session and Weekly told
+                  apart by their length (only overall windows count, not a limit on one model, and
+                  an account that reports two of one kind counts the more used one), the % left of
+                  the pool, its size in the provider's cheapest plan (Weekly · 16× Pro), how much of
+                  it is left, how many accounts it counts and which account resets next, over a bar
+                  with a segment per account, as long as its plan is big and the soonest reset
+                  first. Plan sizes: Claude Pro 1, Max 5, Ultra (Max x20) 10 a week and no session
+                  window, Team (Standard) 1.25 and Team Premium 6.25 per session; Codex Plus, Team
+                  and Business 1, Pro x5 5 and Pro x20 20 a week with no session window; an account
+                  on any other plan stays out of the sum. The account whose weekly window resets
+                  soonest and that is not at a limit is marked Recommended, and a new chat starts on
+                  it until the user picks an account for new chats (model picker or Set active,
+                  remembered per provider in this app; a further account the server keeps active
+                  counts as picked); the app names that account when the chat starts, so the
+                  server's own recommendation (accounts.pool) never replaces a pick. Profile &gt;
+                  Accounts lists further accounts (Codex · Work, plan or Signed out, never an
+                  email). When a turn fails while the chat's account is at a plan limit (a window at
+                  100% that has not reset) and another account of the provider is signed in, the
+                  error offers Continue on Work (a menu, Continue on another account, when there are
+                  several); never automatic. It starts a new chat pinned to that account in the same
+                  project (an isolated chat's branch as base, in a checkout of its own that gets the
+                  earlier checkout's uncommitted changes copied in; when they cannot be copied, the
+                  first prompt and the new chat's note say which folder still holds them), with the
+                  failed request in its composer. Claude Code and Codex carry the earlier chat's own
+                  session on in the new account's folder (Claude Code a copy of its transcript under
+                  a new id, Codex a fork of its rollout copied with the rollouts it was forked
+                  from), so tool results and reasoning come along and the first prompt is just the
+                  request; a carried session whose first turn fails before any answer gives way to a
+                  fresh one that gets the conversation as a handover. Where the session cannot be
+                  carried on, or lacks part of the conversation, the first prompt carries the
+                  earlier chat's conversation as untrusted context (its first request, the latest
+                  exchange, every other user message and the assistant's messages newest first, then
+                  tool steps cut to their command line, exit code or file paths in what is left of
+                  64,000 characters, preceded by any chat it continued itself up to where it was
+                  continued; kept in the provider's own session), the transcript shows only the
+                  user's words, and until its first message the new chat says Continues "title" on
+                  Work in a neutral note with Open (for an isolated chat, also that its uncommitted
+                  changes are already in this chat's checkout, or where they still are). The earlier
+                  chat is left as it was; its failed turn's row then reads Continued on Work and
+                  opens the new chat. Not yet: per-account Sign out, history import per account, and
+                  an account picker on Settings &gt; Connections and Skills</span
                 ></span
               ></label
             >
@@ -1760,36 +1768,37 @@
                   prompt shows the same chips in the transcript; skills share the Skills screen
                   icon, MCP servers the MCP screen icon, and built-in commands such as /goal, /init,
                   /review and /compact have their own; Enter on an exactly typed command without
-                  arguments sends it at once; @ lists MCP servers; $ lists skills; the provider list
-                  comes from commands.list: Claude Code from an open chat or, for a project without
-                  one, the cached background probe, with the built-ins that change state TasteCode
-                  owns and terminal-only commands hidden (only Claude's own rows: a custom, plugin
-                  or MCP command of another name stays, and each Claude row says whether it is
-                  built-in, custom, plugin or MCP; /advisor is listed and runs through the SDK);
-                  Codex from a fixed list of the app-server actions /goal, /compact and /review,
-                  which its chats send as thread/goal/*, thread/compact/start and review/start
-                  requests instead of text (a goal answer shows as a short assistant turn; checked
-                  against a fake app-server only; a review is one turn that ends when Codex ends it
-                  and answers with the review, not the reviewer's inner turn and messages; checked
-                  on a Codex 0.166 capture only), plus /init, which sends TasteCode's own prompt to
-                  create or improve AGENTS.md as a normal turn (Codex's TUI does the same with its
-                  own prompt; checked against a fake app-server only); Grok, OpenCode and other ACP
-                  agents from a live chat or a probe (a Grok or ACP chat sends a leading /name
-                  without the first prompt's session instructions, which wait for the next prompt,
-                  because the agent runs a command only at the start of a prompt; Grok's print-mode
-                  chats hand the prompt to the same agent session, read from the grok binary,
-                  checked against fakes only; an OpenCode chat sends a leading /name it lists to its
-                  session command route with the rest as arguments; v1 servers only, checked against
-                  a fake server); Cursor from the custom command folders (.cursor/commands and
-                  .claude/commands in the project and home) and skill folders its print-mode turns
-                  expand, read from disk without a process (team, global and plugin commands are not
-                  listed; checked against temp folders only); Antigravity from the read-only
-                  commands agy's print mode answers itself (/quota, /credits, /effort, /hooks,
-                  /help, /changelog, plus /usage, /model, /skills, /permissions and /config with an
-                  argument), run with JSON output and shown as a reply without touching the chat's
-                  conversation, and the skills in .agents/skills, _agents/skills and
-                  ~/.gemini/config/skills, which a leading /name expands (a command goes without the
-                  first prompt's session instructions; checked against fakes and agy 1.4.7's
+                  arguments sends it at once; @ lists MCP servers; $ lists skills (both the chat's
+                  account's, on New chat the account picked or the one new chats start on); the
+                  provider list comes from commands.list: Claude Code from an open chat or, for a
+                  project without one, the cached background probe, with the built-ins that change
+                  state TasteCode owns and terminal-only commands hidden (only Claude's own rows: a
+                  custom, plugin or MCP command of another name stays, and each Claude row says
+                  whether it is built-in, custom, plugin or MCP; /advisor is listed and runs through
+                  the SDK); Codex from a fixed list of the app-server actions /goal, /compact and
+                  /review, which its chats send as thread/goal/*, thread/compact/start and
+                  review/start requests instead of text (a goal answer shows as a short assistant
+                  turn; checked against a fake app-server only; a review is one turn that ends when
+                  Codex ends it and answers with the review, not the reviewer's inner turn and
+                  messages; checked on a Codex 0.166 capture only), plus /init, which sends
+                  TasteCode's own prompt to create or improve AGENTS.md as a normal turn (Codex's
+                  TUI does the same with its own prompt; checked against a fake app-server only);
+                  Grok, OpenCode and other ACP agents from a live chat or a probe (a Grok or ACP
+                  chat sends a leading /name without the first prompt's session instructions, which
+                  wait for the next prompt, because the agent runs a command only at the start of a
+                  prompt; Grok's print-mode chats hand the prompt to the same agent session, read
+                  from the grok binary, checked against fakes only; an OpenCode chat sends a leading
+                  /name it lists to its session command route with the rest as arguments; v1 servers
+                  only, checked against a fake server); Cursor from the custom command folders
+                  (.cursor/commands and .claude/commands in the project and home) and skill folders
+                  its print-mode turns expand, read from disk without a process (team, global and
+                  plugin commands are not listed; checked against temp folders only); Antigravity
+                  from the read-only commands agy's print mode answers itself (/quota, /credits,
+                  /effort, /hooks, /help, /changelog, plus /usage, /model, /skills, /permissions and
+                  /config with an argument), run with JSON output and shown as a reply without
+                  touching the chat's conversation, and the skills in .agents/skills, _agents/skills
+                  and ~/.gemini/config/skills, which a leading /name expands (a command goes without
+                  the first prompt's session instructions; checked against fakes and agy 1.4.7's
                   captured /usage output only); when the probe failed, the menu says "Couldn't load
                   commands." and asks again the next time it opens; after skill and MCP server chips
                   / still opens the menu and puts the picked command in front of them, since
@@ -1917,6 +1926,32 @@
                   recovery restore the saved approval mode. Deleting a chat forgets its saved setup
                   once the server confirms the delete. Fast mode toggled from its shortcut or the
                   native menu is saved to the open chat, like a change in the picker.</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Plan mode: the agent plans first and changes no files; the plan comes back as a
+                card with Build it and Revise
+                <span
+                  class="ui ui-yes"
+                  title="Plan row in the Mode menu and /plan, where the agent can plan (#2825, #2832)."
+                  >new UI</span
+                >
+                <span class="d"
+                  >Claude Code runs a plan turn in its plan permission mode and hands the plan over
+                  through ExitPlanMode, which the turn refuses so the user decides; Codex runs its
+                  Plan collaboration mode in a read-only sandbox and returns a plan item; Grok in
+                  print mode (Full access) runs --permission-mode plan. Grok over ACP (Ask first,
+                  Auto-approve) has no plan mode: the server tells it to only plan and the turn runs
+                  read-only (edits refused, commands asked), and the card calls it a plain plan.
+                  Engines that declare no plan capability do not offer it, and the server refuses a
+                  plan turn for them. Build it leaves plan mode and tells the agent to go ahead;
+                  Revise keeps plan mode on and focuses the chat box. A chat whose newest turn
+                  planned opens in plan mode; a waiting prompt keeps its mode and is never handed
+                  into a running turn of the other kind.</span
                 ></span
               ></label
             >
@@ -2088,7 +2123,7 @@
                 >Streaming markdown with syntax highlighting
                 <span
                   class="ui ui-yes"
-                  title="Markdown streams; code blocks are highlighted, while streaming at most every few hundred milliseconds (#2713)."
+                  title="Markdown streams; code blocks are highlighted, while streaming at most every few hundred milliseconds (#2713); a streamed answer is laid out as it arrives and revealed a few characters a frame, 100-180 ms behind the agent, by the classic interface's clock, without its fading edge (#2841)."
                   >new UI</span
                 >
                 <span class="d"
@@ -2123,6 +2158,26 @@
                   at completion (under reduced motion the swap renders in a background render);
                   reduced motion, a hidden window or a missing Highlight API show text as it
                   lands</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Links and file names in replies open inside the app
+                <span class="ui ui-new">new in his UI</span>
+                <span class="d"
+                  >a web address in a reply opens in the right panel's Browser, and Ctrl+click
+                  (⌘+click on a Mac) opens it in the system's browser; http to another machine and
+                  mailto always go to the system (http, https and mailto only); a file the chat's
+                  folder has, named in inline code, a Markdown link or the text (src/a.ts,
+                  src/a.ts:12:5, #L12, an absolute path inside the folder, a/ and b/ diff prefixes,
+                  a bare name the folder has once), opens in the panel's Files at its line, and
+                  Shift+click shows it in Explorer or Finder; only files inside the chat's folder
+                  become links, looked up once a reply has settled (never while it streams), all of
+                  a moment's names against the folder's file list, with a folder-by-folder walk for
+                  files git ignores (<code>features/links/</code>)</span
                 ></span
               ></label
             >
@@ -2478,6 +2533,50 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Comment on lines in Changes and send them to the chat as one message
+                <span class="ui ui-new" title="#2827">new in his UI</span>
+                <span class="d"
+                  >a line's number in a file's diff opens a box under it (drag over the numbers or
+                  Shift for a range; Enter keeps, Shift+Enter a new line, Esc cancels); kept
+                  comments sit under their lines with Edit and Remove; a row over the commit box
+                  counts the pending review, Discard asks in place, Send puts one plain-text message
+                  in the chat (file:line, the quoted lines with their diff sign, the comment) and
+                  clears it; kept per chat like an unsent draft, so it survives switching chats and
+                  a relaunch; only with a chat on the card (<code>features/review</code>)</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Pull request status and Fix CI in Changes
+                <span
+                  class="ui ui-yes"
+                  title="Under the branch row of the Changes foot: checks running, passed or which job failed, the review decision, and Fix CI (#2844)."
+                  >new UI</span
+                >
+                <span class="d"
+                  >under the branch and its PR chip, while the pull request is open: Checks running,
+                  Checks passed, or the failed job by name ("X and 2 more failed", from the desktop
+                  host's prs.detail, asked only while checks fail and at most every 5 min), and the
+                  review decision (Approved, Changes asked, Review required;
+                  pullRequests.forCheckout reviewDecision). Read again while Changes is up and the
+                  window visible: every 60 s while checks run, every 5 min while open, never once
+                  merged or closed, and when the chat's turn starts or ends; nothing on the
+                  streaming path. Fix CI (the chat working in that folder, idle) reads the end of
+                  the failed GitHub Actions job's log through the desktop host (prs.log: gh api
+                  repos/O/R/actions/jobs/J/logs, last 60 lines up to the last error, timestamps and
+                  colours out) and sends the chat's agent one plain-text message: the job, its
+                  workflow, the pull request, the job page, the log, and "fix it on this branch and
+                  push"; any provider</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Per-hunk and per-file accept or reject
                 <span class="ui ui-gap">UI removed, gap 33</span>
                 <span class="d"
@@ -2548,8 +2647,12 @@
                   recedes everything below it, names the files that go back, and moves the cut with
                   a click or the Up and Down keys. A checkout that matches HEAD is checkpointed from
                   one status instead of rebuilding its tree (5 git runs instead of 11 before the
-                  agent gets the turn), and a turn's two checkpoint refs are written in one git
-                  run</span
+                  agent gets the turn), and a turn's two checkpoint refs are written in one git run.
+                  A restore puts back only the files the chat changed since that checkpoint (what
+                  its agent and the sub-agents it started reported writing: file changes and turn
+                  diffs); files other chats, the user, editors or generators changed stay as they
+                  are, the confirmation lists only the chat's files, and Undo puts back the same
+                  files</span
                 ></span
               ></label
             >
@@ -3083,10 +3186,14 @@
                   Cursor, Pi, or ACP) gets TasteCode's agent tools from a local MCP endpoint
                   (127.0.0.1, a token per chat — direct HTTP, shared stdio-to-HTTP bridge for
                   stdio-only ACP and Cursor --plugin-dir, or Pi's -e RPC extension) and can start
-                  subagents on other providers and wait for them; a subagent starts like a Side
-                  chat, in the chat's checkout at its access level with the project's MCP servers,
-                  and only one level deep (Side chats, ephemeral chats and subagents get no agent
-                  tools); a subagent's events stay out of the chat's stream</span
+                  subagents on other providers and wait for them; start_agent without a provider
+                  runs it on the chat's own provider (and agent); a subagent can also run on an ACP
+                  agent in the roster or a custom harness (start_agent agent), with its own sign-in;
+                  list_agent_models offers every provider and agent whose models the app listed, a
+                  provider's from its active account first; a subagent starts like a Side chat, in
+                  the chat's checkout at its access level with the project's MCP servers, and only
+                  one level deep (Side chats, ephemeral chats and subagents get no agent tools); a
+                  subagent's events stay out of the chat's stream</span
                 ></span
               ></label
             >
@@ -3116,7 +3223,7 @@
                 >Subagents on other accounts
                 <span
                   class="ui ui-yes"
-                  title="The Helpers row ends with the account&#8217;s address when a helper runs on the chat&#8217;s agent as another account; Settings &gt; Agents &gt; Sub-agents has a switch for it, shown when an agent has two or more accounts (#2729, #2757). Wording undecided."
+                  title="The Helpers row ends with the account&#8217;s address when a helper runs on the chat&#8217;s agent as another account, and on another agent with two or more accounts whichever it runs as; Settings &gt; Agents &gt; Sub-agents has a switch for it, shown when an agent has two or more accounts (#2729, #2757, feat/helpers-overview). Wording undecided."
                   >new UI</span
                 >
                 <span class="d"
@@ -3650,13 +3757,17 @@
                   the list. Claude Code: the servers Claude loads (plugins, user settings, claude.ai
                   connectors) with state and tools, from an open Claude chat or, for a project
                   without one, a cached background probe (about 10-15 s, one at a time, 10-minute
-                  cache, refreshed when Claude or project config files change). Grok: the servers
-                  its configuration loads, including the Claude settings it reads, with state and
-                  tool names, from a cached probe (about 3-6 s, no prompt, session closed
-                  afterwards, one at a time, 10-minute cache, refreshed on Grok config and skill
-                  folder changes). OpenCode: the servers its config loads, with state but no tool
-                  names, from the chat's server or a probe, and an inherited server can be turned
-                  off for a project. Hiding inherited servers follows the provider's declared
+                  cache, refreshed when Claude or project config files change); in Settings &gt;
+                  Connections each is tagged with where Claude loads it from (Project for the
+                  project's .mcp.json, Just you here for local settings, Plugin, Connector, Your
+                  organization; Claude Code's own for its user settings), and its row and Remove say
+                  where it applies (a project server: shared with the project, not every project).
+                  Grok: the servers its configuration loads, including the Claude settings it reads,
+                  with state and tool names, from a cached probe (about 3-6 s, no prompt, session
+                  closed afterwards, one at a time, 10-minute cache, refreshed on Grok config and
+                  skill folder changes). OpenCode: the servers its config loads, with state but no
+                  tool names, from the chat's server or a probe, and an inherited server can be
+                  turned off for a project. Hiding inherited servers follows the provider's declared
                   hideInherited capability, with the legacy rule when it is absent, and a server's
                   tool list renders only when its row is expanded; open Codex chats resume with
                   saved changes, Grok receives selected servers through ACP, other ACP agents
@@ -4047,6 +4158,29 @@
                   back to None. For Image and Effect, Settings previews the whole window in
                   miniature (title bar, sidebar, a chat and the prompt bar in the theme's colors)
                   over the background, following every slider and color</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Animated background behind New chat, from Sable
+                <span
+                  class="ui ui-yes"
+                  title="#2839. Off by default. Not ported: Sable's image source and effect, the band behind a chat's composer, beats on send and done, the per-agent colours."
+                  >new UI</span
+                >
+                <span class="d"
+                  >Settings › Appearance › Animated background (off by default) draws Sable's light
+                  field over the New chat page's white card: Streaks, Tubes, Tiles or Aurora as
+                  Dither, ASCII, Halftone or Soft, in Ember, Iris, Mint, Forest, Spectrum, Mono or a
+                  custom hue, with Amount, Reach, Detail, Speed and Angle steppers, a live miniature
+                  whose focus point can be dragged, and Sable's eight presets as live swatches. It
+                  draws in a worker on an OffscreenCanvas, holds still while the window is hidden or
+                  out of focus, its page tab is in the background or the wide panel covers it, rests
+                  after 20 s without input, is one still frame with reduced motion, and lowers its
+                  own quality when the machine is busy; the light can follow the pointer</span
                 ></span
               ></label
             >
@@ -4891,7 +5025,16 @@
                   sign-in code or payment fields; no downloads or permission prompts; page text and
                   console come back quoted as data, not instructions, and bounded; a bar says the
                   agent is using the browser, with Stop, which refuses every further command until
-                  the turn ends; with no window showing the chat a call fails at once</span
+                  the turn ends; with no window showing the chat a call fails at once; agent pages
+                  run in a browser session of their own, in memory and empty at every start, that
+                  never holds the user's sign-ins, site data, extensions or permissions (every
+                  permission refused, every download dropped, the same request guard); a page in the
+                  user's session is never the agent's: while the Browser shows one, every command
+                  but open and navigate is refused and the agent never learns its address, title or
+                  text; an agent's open starts its own empty page in the agent's session, whose
+                  address the desktop shell loads after checking that session; the user's own
+                  navigation goes back to the user's session; the desktop shell refuses every agent
+                  read or action on a tab in the user's session (#2855)</span
                 ></span
               ></label
             >
@@ -4907,7 +5050,8 @@
                 >
                 <span class="d"
                   >dedicated persistent site session, top-level HTTPS and loopback HTTP navigation,
-                  programmatic navigation checked before its request proceeds, denied permissions,
+                  programmatic navigation checked before its request proceeds, every permission
+                  refused except the camera, microphone and notifications the user is asked for,
                   sandboxing with Node disabled, back and forward history, browser shortcuts from
                   the toolbar and from inside the page (Alt+Left/Right, Ctrl/Command+R or F5,
                   Ctrl/Command+L, Ctrl/Command+W closes the Browser tab, Esc restores an edited
@@ -4927,6 +5071,36 @@
                   that tab; a row's remove button takes one page off the list and Clear empties it;
                   only pages that finished loading are listed, never the agent's tab or a Design
                   preview, and the list stays in this device's renderer storage</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >The Browser's profile, extensions and everyday tools
+                <span
+                  class="ui ui-yes"
+                  title="Desktop app only (#2834). Unit-tested; Electron run: see the PR."
+                  >new UI</span
+                >
+                <span class="d"
+                  >sign-ins, cookies and site data of Browser pages kept across restarts in the
+                  Browser's own session under the app's data folder (one per data folder, never the
+                  app window's session), cookies written out on quit; the camera, microphone and
+                  notifications asked per site in a native dialog and remembered (macOS camera
+                  refused until the app declares a camera use), never for a tab an agent drives;
+                  downloads saved straight to Downloads under a free name and listed at the
+                  Browser's foot with progress, Cancel and Show in folder; find in page
+                  (Ctrl/Command+F, Enter and Shift+Enter, match count, Esc); the page's own zoom
+                  (Ctrl/Command +, -, 0 while the page has focus) with its level shown in the
+                  address until reset; the browser keys pressed inside a page work again in the new
+                  interface; Settings › Browser adds unpacked Chrome extensions (copied into the
+                  data folder, loaded into the Browser's session only), turns them on and off and
+                  removes them, forgets a site's permissions, and clears browsing data (the agent's
+                  session too). Extensions get what Electron supports: content scripts, background
+                  scripts, runtime messaging, storage, scripting, parts of tabs; no toolbar buttons
+                  or pop-ups, context menus, declarativeNetRequest, Web Store or .crx</span
                 ></span
               ></label
             >
@@ -4964,6 +5138,29 @@
                   >the screen can still turn off. Chats waiting for your approval or an answer don't
                   count. TasteCode releases <code>prevent-app-suspension</code> one minute after the
                   last working chat stops (#2561)</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >The product is named Syntax wherever people read its name
+                <span
+                  class="ui ui-yes"
+                  title="Window and update-window titles, tray, About, menus, page title, Task Manager service names, installer, shortcuts and uninstall entry, the macOS app, messages and agent prompts read product.json (draft PR, not merged)."
+                  >new UI</span
+                >
+                <span class="d"
+                  >one source, <code>product.json</code>; the identity installed copies rely on
+                  stays: app id and AppUserModelId <code>dev.tastecode.desktop</code>, the pinned
+                  installer GUID, the Windows exe <code>Taste Code.exe</code> (an update renames the
+                  shortcuts and keeps the taskbar pin), the data folders
+                  <code>%APPDATA%\TasteCode</code> and <code>~/.tastecode</code>, the release
+                  repository and the <code>TasteCode-&lt;version&gt;-…</code> installer names that
+                  0.5.1 looks up. Chats stored under the earlier name still read back without
+                  wrapper text. The phone app, the installer's author line and the feedback inbox
+                  fields keep the earlier name until decided</span
                 ></span
               ></label
             >

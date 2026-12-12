@@ -1,14 +1,17 @@
 import { execFileSync } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type {
   AccountId,
   Item,
+  McpServer,
   Model,
   ProviderId,
   ProviderLimit,
   ProviderLimitSource,
+  Skill,
 } from '@harness/contracts'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { claudePlanWeights } from '@harness/adapter-claude-code/account-home'
@@ -16,6 +19,7 @@ import { AccountNotFoundError, type AccountDirectory } from './account-directory
 import type { AgentSession, ProviderRuntime } from './adapters.js'
 import { McpConfigStore } from './mcp-config.js'
 import { Orchestrator } from './orchestrator.js'
+import type { CodexControlAdapter } from './provider-controls.js'
 import { CONTINUE_CONTEXT_NOTICE, CONTINUE_CONTEXT_REQUEST } from './provider-session.js'
 import { withoutContinuationContext } from './side-chat.js'
 import { Store } from './store.js'
@@ -134,6 +138,7 @@ function setup(
   accounts: AccountDirectory,
   store = new Store(':memory:'),
   worktreeRoot = path.join(root, 'trees'),
+  handlers: Partial<ConstructorParameters<typeof Orchestrator>[1]> = {},
 ) {
   const launches: Launch[] = []
   const live: Live = {}
@@ -190,6 +195,7 @@ function setup(
     accounts,
     mcpConfig: new McpConfigStore(path.join(root, 'mcp.json')),
     worktreeRoot,
+    ...handlers,
   })
   return { orchestrator, launches, store, live, pushed, sessions, listed, contexts }
 }
@@ -606,6 +612,36 @@ describe('chats pinned to a provider account', () => {
     await orchestrator.disposeAll()
   })
 
+  it('signs in to and reconnects a project MCP server in the chats of the account asked for', async () => {
+    const { orchestrator, sessions } = setup(directory({ 'codex:work': workHome }))
+    const signIns: string[] = []
+    const reconnects: string[] = []
+    const answers = (account: string) => async () => {
+      signIns.push(account)
+      return { loginId: `${account}-login`, authUrl: `https://${account}.example.test/` }
+    }
+    await orchestrator.startThread('codex', root, { accountId: 'work' })
+    sessions[0]!.startMcpOAuth = answers('work')
+    sessions[0]!.reconnectMcpServer = async () => void reconnects.push('work')
+    await orchestrator.startThread('codex', root)
+    sessions[1]!.startMcpOAuth = answers('default')
+    sessions[1]!.reconnectMcpServer = async () => void reconnects.push('default')
+
+    await expect(orchestrator.startMcpOAuth('codex', root, 'docs', 'work')).resolves.toMatchObject({
+      loginId: 'work-login',
+    })
+    await expect(orchestrator.startMcpOAuth('codex', root, 'docs')).resolves.toMatchObject({
+      loginId: 'default-login',
+    })
+    expect(signIns).toEqual(['work', 'default'])
+
+    await orchestrator.reconnectMcpServer('codex', root, 'docs', 'work')
+    expect(reconnects).toEqual(['work'])
+    await orchestrator.reconnectMcpServer('codex', root, 'docs')
+    expect(reconnects).toEqual(['work', 'default'])
+    await orchestrator.disposeAll()
+  })
+
   it('says why a chat on a removed account cannot continue', async () => {
     const first = setup(directory({ 'codex:work': workHome }))
     const thread = await first.orchestrator.startThread('codex', root, { accountId: 'work' })
@@ -617,6 +653,152 @@ describe('chats pinned to a provider account', () => {
     )
     expect(second.launches).toEqual([])
     await second.orchestrator.disposeAll()
+  })
+})
+
+/** A Codex control process that answers as the folder it runs in: Work's or the default one. */
+class FolderCodexControl extends EventEmitter {
+  readonly #who: string
+  constructor(
+    readonly home: string | undefined,
+    readonly switched: unknown[][],
+  ) {
+    super()
+    this.#who = home ? 'work' : 'default'
+  }
+  async start() {}
+  async dispose() {}
+  onUsageChanged() {}
+  async account() {
+    return { signedIn: true }
+  }
+  async listModels() {
+    return []
+  }
+  async listMcpServers(): Promise<McpServer[]> {
+    const server = (id: string): McpServer => ({
+      id,
+      scope: 'global',
+      origin: 'user',
+      enabled: true,
+      tools: [],
+      resources: [],
+      resourceTemplates: [],
+    })
+    return [server(`${this.#who}-docs`), server('shared')]
+  }
+  isMcpLoading() {
+    return false
+  }
+  async whenMcpServersListed() {
+    return true
+  }
+  async listSkills(): Promise<{ skills: Skill[]; errors: [] }> {
+    const name = `${this.#who}-skill`
+    return {
+      skills: [
+        {
+          id: `${this.home ?? 'default'}/${name}`,
+          name,
+          description: '',
+          source: { type: 'folder', path: path.join(this.home ?? root, 'skills', name) },
+          scope: 'user',
+          enabled: true,
+          dependencyErrors: [],
+        },
+      ],
+      errors: [],
+    }
+  }
+  async setSkillEnabled(skillId: string, enabled: boolean) {
+    this.switched.push([this.#who, skillId, enabled])
+    return enabled
+  }
+}
+
+describe("a chat's account's skills and MCP servers", () => {
+  function folders() {
+    const made: Array<string | undefined> = []
+    const switched: unknown[][] = []
+    const pushes: unknown[][] = []
+    const controls: FolderCodexControl[] = []
+    const harness = setup(directory({ 'codex:work': workHome }), undefined, undefined, {
+      createCodex: (home?: string) => {
+        made.push(home)
+        const control = new FolderCodexControl(home, switched)
+        controls.push(control)
+        return control as unknown as CodexControlAdapter
+      },
+      mcpConfig: new McpConfigStore(path.join(mkdtempSync(path.join(root, 'mcp-')), 'mcp.json')),
+      onSkillsChanged: (...push) => void pushes.push(['skills', ...push]),
+      onMcpChanged: (...push) => void pushes.push(['mcp', ...push]),
+    })
+    return { ...harness, made, switched, pushes, controls }
+  }
+
+  it("lists and switches the account's own skills in its folder, and starts nothing in the default one", async () => {
+    const { orchestrator, made, switched } = folders()
+    // The skills that come with TasteCode are listed for every account beside its own.
+    const own = (list: { skills: Skill[] }) =>
+      list.skills.map((skill) => skill.name).filter((name) => name.endsWith('-skill'))
+    const work = await orchestrator.listSkills('codex', root, 'work')
+    expect(own(work)).toEqual(['work-skill'])
+    // Listing a Work chat's skills no longer starts Codex in the default folder (bug 46).
+    expect(made).toEqual([workHome])
+
+    const workSkill = work.skills.find((skill) => skill.name === 'work-skill')!.id
+    await orchestrator.setSkillEnabled('codex', root, workSkill, false, 'work')
+    expect(switched).toEqual([['work', workSkill, false]])
+
+    expect(own(await orchestrator.listSkills('codex', root))).toEqual(['default-skill'])
+    expect(made).toEqual([workHome, undefined])
+    await orchestrator.disposeAll()
+  })
+
+  it("lists the account's own MCP servers beside the project's, which every account loads", async () => {
+    const { orchestrator, made } = folders()
+    orchestrator.addMcpServer('codex', root, {
+      id: 'team',
+      enabled: true,
+      transport: { type: 'stdio', command: 'node', args: ['team.js'] },
+    })
+    // Turned off here: TasteCode's entry decides it, wherever Codex would load it from.
+    orchestrator.addMcpServer('codex', root, { id: 'shared', enabled: false })
+
+    const work = await orchestrator.listMcpServers('codex', root, 'work')
+    expect(work.servers.map((server) => [server.id, server.scope, server.origin])).toEqual([
+      ['work-docs', 'global', 'user'],
+      ['shared', 'project', undefined],
+      ['team', 'project', undefined],
+    ])
+    expect(made).toEqual([workHome])
+    const own = await orchestrator.listMcpServers('codex', root, 'default')
+    expect(own.servers.map((server) => server.id)).toEqual(['default-docs', 'shared', 'team'])
+    expect(made).toEqual([workHome, undefined])
+    await orchestrator.disposeAll()
+  })
+
+  it('names the account when its own skills or servers change, and refuses one that is gone', async () => {
+    const { orchestrator, pushes, controls } = folders()
+    await orchestrator.listSkills('codex', root, 'work')
+    await orchestrator.listMcpServers('codex', root, 'work')
+    controls[0]!.emit('skillsChanged')
+    controls[0]!.emit('mcpChanged')
+    await vi.waitFor(() =>
+      expect(pushes).toEqual(
+        expect.arrayContaining([
+          ['skills', 'codex', root, 'work'],
+          ['mcp', 'codex', root, 'work'],
+        ]),
+      ),
+    )
+    await expect(orchestrator.listSkills('codex', root, 'gone')).rejects.toThrow(
+      'That account does not exist any more.',
+    )
+    await expect(orchestrator.listMcpServers('codex', root, 'gone')).rejects.toThrow(
+      'That account does not exist any more.',
+    )
+    await orchestrator.disposeAll()
   })
 })
 
