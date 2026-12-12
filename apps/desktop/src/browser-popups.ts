@@ -181,22 +181,78 @@ export function popupTitle(url: unknown, width = Infinity): string {
 }
 
 /**
- * The window a pop-up opens in. Electron keeps the opener's session for a window that keeps its
- * opener; these preferences lock it down like the Browser's tabs.
+ * A request that must open no pop-up window: `noopener` / `noreferrer` in window.open's
+ * features ask for a window without its opener, which Electron may make outside the opener's
+ * session. Matched anywhere in the string (any spelling or value), so it fails closed.
+ */
+export function isDetachedPopupRequest(features: unknown): boolean {
+  return typeof features === 'string' && /noopener|noreferrer/i.test(features)
+}
+
+/** A URL's web origin, or undefined (opaque, unparsable, missing). */
+export function webOrigin(url: unknown): string | undefined {
+  return parsedUrl(url)?.origin
+}
+
+/**
+ * Whether window.open came from the document in the opener's main frame. Electron names no
+ * frame for the request, but the referrer is the asking document's address (or origin) under
+ * its referrer policy, and a frame cannot claim another origin's: a cross-site iframe has its
+ * own. No referrer (a no-referrer policy) or no main-frame origin is a no.
+ */
+export function isFromMainFrame(referrerUrl: unknown, mainFrameOrigin: unknown): boolean {
+  const origin = webOrigin(referrerUrl)
+  return origin !== undefined && typeof mainFrameOrigin === 'string' && origin === mainFrameOrigin
+}
+
+/**
+ * The window a pop-up opens in, built only from these options (browser-popup-windows.ts): a
+ * normal window with the OS frame and title bar, opaque, never on top, closable, movable, shown
+ * in the taskbar, sized within limits. Every window key Electron 43 reads from a page's
+ * window.open features (lib/browser/parse-features-string.ts) is set here, so none is left to
+ * the page even where the options pass through Electron's merge; the preferences lock the page
+ * down like the Browser's tabs (also the five web preferences a features string can carry).
  */
 export function popupWindowOptions(
   bounds: Rectangle,
   title: string,
+  minWidth: number = POPUP_MIN_SIZE.width,
 ): BrowserWindowConstructorOptions {
   return {
     ...bounds,
     title,
+    minWidth: Math.max(POPUP_MIN_SIZE.width, minWidth),
+    minHeight: POPUP_MIN_SIZE.height,
     show: false,
+    center: false,
     modal: false,
+    frame: true,
+    titleBarStyle: 'default',
+    titleBarOverlay: false,
+    transparent: false,
+    opacity: 1,
+    alwaysOnTop: false,
+    closable: true,
+    movable: true,
+    resizable: true,
+    minimizable: false,
+    maximizable: true,
+    focusable: true,
+    skipTaskbar: false,
+    kiosk: false,
+    fullscreen: false,
+    fullscreenable: false,
+    simpleFullscreen: false,
+    hasShadow: true,
+    thickFrame: true,
+    roundedCorners: true,
+    enableLargerThanScreen: false,
     useContentSize: true,
     autoHideMenuBar: true,
-    minimizable: false,
-    fullscreenable: false,
+    acceptFirstMouse: false,
+    disableAutoHideCursor: false,
+    hiddenInMissionControl: false,
+    paintWhenInitiallyHidden: true,
     backgroundColor: '#ffffff',
     webPreferences: {
       sandbox: true,
@@ -205,12 +261,72 @@ export function popupWindowOptions(
       nodeIntegrationInSubFrames: false,
       nodeIntegrationInWorker: false,
       webviewTag: false,
+      javascript: true,
+      zoomFactor: 1,
       plugins: false,
       spellcheck: false,
       allowRunningInsecureContent: false,
       webSecurity: true,
       navigateOnDragDrop: false,
       backgroundThrottling: true,
+      transparent: false,
     },
   }
+}
+
+/** The parts of a BrowserWindow the after-creation check reads. */
+export type PopupWindowShape = {
+  getBounds(): Rectangle
+  getContentBounds(): Rectangle
+  getContentSize(): number[]
+  getOpacity(): number
+  isAlwaysOnTop(): boolean
+  isClosable(): boolean
+  isMovable(): boolean
+  isFocusable(): boolean
+  isKiosk(): boolean
+  isFullScreen(): boolean
+  isModal(): boolean
+  getBackgroundColor(): string
+}
+
+/**
+ * What is wrong with a pop-up's window as it was made, or undefined when it looks exactly as
+ * required: a title bar (the window is taller than its content), opaque, not on top, closable,
+ * movable, focusable, not full screen or kiosk, not modal, its content within the size limits.
+ * A window with any problem is closed at once. The title bar is measured only where the
+ * measurement means something: not on Linux (the window manager draws the frame outside what
+ * Electron reports) and not for a window on no display (`onScreen` false: Windows reports no
+ * frame there, as for the off-screen test mode; nobody sees such a window, and the page cannot
+ * move it).
+ */
+export function popupWindowProblem(
+  window: PopupWindowShape,
+  platform: NodeJS.Platform = process.platform,
+  onScreen = true,
+): string | undefined {
+  if (
+    platform !== 'linux' &&
+    onScreen &&
+    window.getBounds().height <= window.getContentBounds().height
+  )
+    return 'no title bar'
+  if (window.getOpacity() !== 1) return 'not opaque'
+  if (!/^#(?:[0-9a-f]{6}|ff[0-9a-f]{6})$/i.test(window.getBackgroundColor()))
+    return 'transparent background'
+  if (window.isAlwaysOnTop()) return 'always on top'
+  if (!window.isClosable()) return 'not closable'
+  if (!window.isMovable()) return 'not movable'
+  if (!window.isFocusable()) return 'not focusable'
+  if (window.isKiosk() || window.isFullScreen()) return 'full screen'
+  if (window.isModal()) return 'modal'
+  const [width = 0, height = 0] = window.getContentSize()
+  if (
+    width < POPUP_MIN_SIZE.width ||
+    width > POPUP_MAX_SIZE.width ||
+    height < POPUP_MIN_SIZE.height ||
+    height > POPUP_MAX_SIZE.height
+  )
+    return 'outside the size limits'
+  return undefined
 }

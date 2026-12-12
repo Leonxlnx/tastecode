@@ -1,4 +1,9 @@
-import { BrowserWindow, screen, type WebContents } from 'electron'
+import {
+  BrowserWindow,
+  screen,
+  type BrowserWindowConstructorOptions,
+  type WebContents,
+} from 'electron'
 import {
   POPUP_MAX_SIZE,
   POPUP_MIN_SIZE,
@@ -6,14 +11,16 @@ import {
   popupMinWidth,
   popupTitle,
   popupWindowOptions,
+  popupWindowProblem,
 } from './browser-popups.js'
 import type { BrowserPopupWindows } from './embedded-browser.js'
 
 /**
  * Pop-up windows for the Browser's pages (rules in browser-popups.ts): a child of the app window
- * that shows the opener, centred on it, its title bar showing where the page is (the end of the
- * host always visible) and nothing the page sets, closed with its opener. `inactive` shows it
- * without taking focus (the off-screen test mode, HARNESS_DESKTOP_OFFSCREEN).
+ * that shows the opener, centred on it, built only from our own options, its title bar showing
+ * the site whose content it displays (the end of the host always visible) and nothing the page
+ * sets, closed with its opener. `inactive` shows it without taking focus (the off-screen test
+ * mode, HARNESS_DESKTOP_OFFSCREEN).
  */
 export function createBrowserPopupWindows(
   options: { inactive?: boolean } = {},
@@ -35,50 +42,87 @@ export function createBrowserPopupWindows(
       : screen.getPrimaryDisplay().workArea
     return { area, width: Math.min(POPUP_MAX_SIZE.width, area.width) }
   }
+  /** The document the opener's main frame shows (its site is the pop-up's first title). */
+  const openerUrl = (opener: WebContents) => opener.mainFrame?.url ?? ''
 
   return {
     options(opener, url, features) {
       const parent = appWindowOf(opener)
       const { area, width } = widest(parent)
-      // A site whose name can't be shown in the widest window opens no window (it loads in
-      // the page instead): its title would cut off the part that says which site it is.
-      const least = popupMinWidth(url)
-      if (least > width) return undefined
+      // Until the pop-up commits its own page its title names the opener's site (the opener
+      // can write into its first, empty document), then the pop-up's own: the window must fit
+      // both. A site whose name can't be shown in the widest window opens no window (it loads
+      // in the page instead): its title would cut off the part that says which site it is.
+      const shown = openerUrl(opener)
+      const title = popupTitle(shown)
+      const least = Math.max(popupMinWidth(url), popupMinWidth(shown))
+      if (!title || least > width) return undefined
       const bounds = popupBounds(features, parent?.getBounds(), area, least)
       return {
-        ...popupWindowOptions(bounds, popupTitle(url, bounds.width)),
-        minWidth: Math.max(POPUP_MIN_SIZE.width, least),
+        ...popupWindowOptions(bounds, popupTitle(shown, bounds.width), least),
         ...(parent ? { parent } : {}),
       }
     },
-    created(window, opener) {
+    create(windowOptions: BrowserWindowConstructorOptions, contents: WebContents) {
+      // Electron's own guest-window code passes the page this way; its typings leave it out.
+      const window = new BrowserWindow({
+        ...windowOptions,
+        webContents: contents,
+      } as BrowserWindowConstructorOptions)
       made.add(window)
+      return window
+    },
+    problem(window) {
+      const bounds = window.getBounds()
+      const onScreen = screen
+        .getAllDisplays()
+        .some(
+          ({ bounds: area }) =>
+            bounds.x < area.x + area.width &&
+            bounds.x + bounds.width > area.x &&
+            bounds.y < area.y + area.height &&
+            bounds.y + bounds.height > area.y,
+        )
+      return popupWindowProblem(window, process.platform, onScreen)
+    },
+    created(window, opener) {
       window.removeMenu()
-      // The title follows where the page is and how wide the window is; on another site the
-      // window first widens to fit that site's name, or closes when no window could.
+      // The site whose content the window shows: the opener's until the pop-up commits a
+      // document of its own (the opener may have written into the first, empty one), then each
+      // committed main-frame document's. Never the address it was asked to load.
+      let shown = openerUrl(opener)
+      // The title follows that site and how wide the window is; on another site the window
+      // first widens to fit that site's name, or closes when no window could (or when what it
+      // shows has no site to name).
       const keepTitle = () => {
         if (window.isDestroyed()) return
-        const url = window.webContents.getURL()
-        // Nothing committed yet: the title the window was made with stays.
-        if (!url) return
-        const least = Math.max(POPUP_MIN_SIZE.width, popupMinWidth(url))
+        const title = popupTitle(shown)
+        const least = Math.max(POPUP_MIN_SIZE.width, popupMinWidth(shown))
         const [width, height] = window.getSize() as [number, number]
         const [, minHeight] = window.getMinimumSize() as [number, number]
-        if (least > widest(window.getParentWindow() ?? undefined).width) {
+        if (!title || least > widest(window.getParentWindow() ?? undefined).width) {
           window.close()
           return
         }
         window.setMinimumSize(least, minHeight)
         if (width < least) window.setSize(least, height)
-        window.setTitle(popupTitle(url, Math.max(width, least)))
+        window.setTitle(popupTitle(shown, Math.max(width, least)))
       }
       keepTitle()
       window.on('page-title-updated', (event) => event.preventDefault())
       window.on('resize', keepTitle)
-      window.webContents.on('did-navigate', keepTitle)
-      window.webContents.on('did-navigate-in-page', (_event, _url, isMainFrame) => {
-        if (isMainFrame) keepTitle()
+      window.webContents.on('did-navigate', (_event, url) => {
+        shown = url
+        keepTitle()
       })
+      window.webContents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+        if (!isMainFrame) return
+        shown = url
+        keepTitle()
+      })
+      // The page's window.moveTo / resizeTo / resizeBy: its size was set when it opened; where
+      // the window is and how big it gets afterwards is the user's.
+      window.webContents.on('content-bounds-updated', (event) => event.preventDefault())
       // Closed with the tab that opened it (Electron also closes it with the app window).
       const close = () => {
         if (!window.isDestroyed()) window.close()

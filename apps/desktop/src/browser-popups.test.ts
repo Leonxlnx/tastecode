@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   isActivatingInput,
+  isDetachedPopupRequest,
+  isFromMainFrame,
   isPopupRequest,
   POPUP_DEFAULT_SIZE,
   POPUP_GESTURE_MS,
@@ -12,6 +14,7 @@ import {
   popupMinWidth,
   popupTitle,
   popupWindowOptions,
+  popupWindowProblem,
   siteTail,
   TITLE_CHAR_PX,
   TITLE_FRAME_PX,
@@ -160,5 +163,170 @@ describe('a page pop-up', () => {
     expect(options.webPreferences).not.toHaveProperty('partition')
     expect(options.show).toBe(false)
     expect(options.title).toBe('https://a.test')
+  })
+
+  // Electron 43.4.0, lib/browser/parse-features-string.ts: the window keys and web preferences a
+  // page's window.open features string can set, which Electron's own window would merge in.
+  const PAGE_WINDOW_KEYS = [
+    'x',
+    'y',
+    'width',
+    'height',
+    'minWidth',
+    'minHeight',
+    'opacity',
+    'show',
+    'center',
+    'useContentSize',
+    'frame',
+    'transparent',
+    'hasShadow',
+    'movable',
+    'closable',
+    'focusable',
+    'minimizable',
+    'maximizable',
+    'fullscreenable',
+    'alwaysOnTop',
+    'skipTaskbar',
+    'modal',
+    'acceptFirstMouse',
+    'autoHideMenuBar',
+    'enableLargerThanScreen',
+    'paintWhenInitiallyHidden',
+    'roundedCorners',
+    'thickFrame',
+    'disableAutoHideCursor',
+    'hiddenInMissionControl',
+    'title',
+    'backgroundColor',
+    'titleBarStyle',
+  ] as const
+  const PAGE_WEB_PREFERENCES = [
+    'zoomFactor',
+    'nodeIntegration',
+    'javascript',
+    'contextIsolation',
+    'webviewTag',
+  ] as const
+
+  it('sets every window key a page’s features string could, to a normal framed opaque window', () => {
+    const options = popupWindowOptions(
+      { x: 10, y: 20, width: 500, height: 600 },
+      'https://a.test',
+      400,
+    )
+    for (const key of PAGE_WINDOW_KEYS) expect(options, key).toHaveProperty(key)
+    for (const key of PAGE_WEB_PREFERENCES) expect(options.webPreferences, key).toHaveProperty(key)
+    expect(options).toMatchObject({
+      frame: true,
+      titleBarStyle: 'default',
+      titleBarOverlay: false,
+      transparent: false,
+      opacity: 1,
+      alwaysOnTop: false,
+      closable: true,
+      movable: true,
+      resizable: true,
+      focusable: true,
+      skipTaskbar: false,
+      kiosk: false,
+      fullscreen: false,
+      fullscreenable: false,
+      modal: false,
+      hasShadow: true,
+      thickFrame: true,
+      enableLargerThanScreen: false,
+      minWidth: 400,
+      minHeight: POPUP_MIN_SIZE.height,
+      backgroundColor: '#ffffff',
+      x: 10,
+      y: 20,
+    })
+    expect(options.webPreferences).toMatchObject({ zoomFactor: 1, javascript: true })
+    expect(options).not.toHaveProperty('parent')
+    // Even merged the way Electron merges (the page's keys first, ours on top), the page's
+    // hostile values are gone.
+    const hostile = Object.fromEntries(PAGE_WINDOW_KEYS.map((key) => [key, 'PAGE']))
+    const merged = { ...hostile, ...options }
+    for (const key of PAGE_WINDOW_KEYS) expect(merged[key], key).not.toBe('PAGE')
+  })
+
+  describe('the window as made', () => {
+    const good = () => ({
+      getBounds: () => ({ x: 0, y: 0, width: 516, height: 639 }),
+      getContentBounds: () => ({ x: 8, y: 31, width: 500, height: 600 }),
+      getContentSize: () => [500, 600],
+      getOpacity: () => 1,
+      isAlwaysOnTop: () => false,
+      isClosable: () => true,
+      isMovable: () => true,
+      isFocusable: () => true,
+      isKiosk: () => false,
+      isFullScreen: () => false,
+      isModal: () => false,
+      getBackgroundColor: () => '#FFFFFF',
+    })
+
+    it('passes a normal framed opaque window within the limits', () => {
+      expect(popupWindowProblem(good(), 'win32')).toBeUndefined()
+      expect(
+        popupWindowProblem({ ...good(), getBackgroundColor: () => '#FFFFFFFF' }, 'darwin'),
+      ).toBeUndefined()
+    })
+
+    it('names what is wrong with a window that does not look as required', () => {
+      const cases: [Partial<ReturnType<typeof good>>, string][] = [
+        [{ getContentBounds: () => ({ x: 0, y: 0, width: 516, height: 639 }) }, 'no title bar'],
+        [{ getOpacity: () => 0 }, 'not opaque'],
+        [{ getOpacity: () => 0.99 }, 'not opaque'],
+        [{ getBackgroundColor: () => '#00FFFFFF' }, 'transparent background'],
+        [{ getBackgroundColor: () => '#80000000' }, 'transparent background'],
+        [{ isAlwaysOnTop: () => true }, 'always on top'],
+        [{ isClosable: () => false }, 'not closable'],
+        [{ isMovable: () => false }, 'not movable'],
+        [{ isFocusable: () => false }, 'not focusable'],
+        [{ isKiosk: () => true }, 'full screen'],
+        [{ isFullScreen: () => true }, 'full screen'],
+        [{ isModal: () => true }, 'modal'],
+        [{ getContentSize: () => [POPUP_MIN_SIZE.width - 1, 600] }, 'outside the size limits'],
+        [{ getContentSize: () => [500, POPUP_MAX_SIZE.height + 1] }, 'outside the size limits'],
+        [{ getContentSize: () => [POPUP_MAX_SIZE.width + 1, 600] }, 'outside the size limits'],
+      ]
+      for (const [change, problem] of cases)
+        expect(popupWindowProblem({ ...good(), ...change }, 'win32'), problem).toBe(problem)
+    })
+
+    it('does not measure the title bar on Linux, where the window manager draws the frame', () => {
+      const flat = { ...good(), getContentBounds: () => ({ x: 0, y: 0, width: 516, height: 639 }) }
+      expect(popupWindowProblem(flat, 'linux')).toBeUndefined()
+      expect(popupWindowProblem({ ...flat, getOpacity: () => 0 }, 'linux')).toBe('not opaque')
+      // Nor for a window on no display (Windows reports no frame there); the rest still counts.
+      expect(popupWindowProblem(flat, 'win32', false)).toBeUndefined()
+      expect(popupWindowProblem({ ...flat, isAlwaysOnTop: () => true }, 'win32', false)).toBe(
+        'always on top',
+      )
+    })
+  })
+
+  it('treats noopener and noreferrer, in any spelling, as a request for no window', () => {
+    for (const features of ['popup,noopener', 'noreferrer', 'width=500, NoOpener=1', 'noopener=no'])
+      expect(isDetachedPopupRequest(features), features).toBe(true)
+    for (const features of ['popup,width=500,height=600', '', undefined])
+      expect(isDetachedPopupRequest(features)).toBe(false)
+  })
+
+  it('ties a request to the main frame only by its referrer’s origin, failing closed', () => {
+    expect(isFromMainFrame('https://a.test/page?x=1', 'https://a.test')).toBe(true)
+    expect(isFromMainFrame('https://a.test/', 'https://a.test')).toBe(true)
+    // A frame of another site on the page, or a sub-domain, is someone else.
+    expect(isFromMainFrame('https://ads.test/frame', 'https://a.test')).toBe(false)
+    expect(isFromMainFrame('https://x.a.test/', 'https://a.test')).toBe(false)
+    expect(isFromMainFrame('http://a.test/', 'https://a.test')).toBe(false)
+    // No referrer (a no-referrer policy), an opaque one or no main-frame origin: no.
+    for (const referrer of ['', undefined, 'about:blank', 'data:text/html,x'])
+      expect(isFromMainFrame(referrer, 'https://a.test')).toBe(false)
+    expect(isFromMainFrame('https://a.test/', undefined)).toBe(false)
+    expect(isFromMainFrame('https://a.test/', 'null')).toBe(false)
   })
 })

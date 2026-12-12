@@ -524,12 +524,33 @@ describe('embedded browser guest', () => {
   it('opens a pop-up after a real input as a guarded window, anything else in the page', () => {
     const owner = ownerHarness()
     const popupOptions = { width: 500, height: 600, title: 'https://id.test' }
-    const popups = { options: vi.fn(() => popupOptions), created: vi.fn() }
-    configureEmbeddedBrowser(owner.contents, { popups })
+    const userSession = {
+      webRequest: { onBeforeRequest: vi.fn() },
+      setPermissionCheckHandler: vi.fn(),
+      setPermissionRequestHandler: vi.fn(),
+      on: vi.fn(),
+    }
+    const made: { webContents: unknown; once: () => void }[] = []
+    const popups = {
+      options: vi.fn(() => popupOptions),
+      create: vi.fn((_options: unknown, webContents: unknown) => {
+        const window = { webContents, once: vi.fn(), isDestroyed: () => false, destroy: vi.fn() }
+        made.push(window)
+        return window
+      }),
+      problem: vi.fn(() => undefined),
+      created: vi.fn(),
+      embedder: vi.fn(),
+    }
+    configureEmbeddedBrowser(owner.contents, {
+      popups: popups as never,
+      userSession: () => userSession as never,
+    })
     const contentsMock = () => {
       const listeners = new Map<string, (...args: any[]) => void>()
       return {
         listeners,
+        mainFrame: { origin: 'https://opener.test' },
         getUserAgent: () => 'Chrome/150 Electron/43.4.0',
         setUserAgent: vi.fn(),
         on: vi.fn((name: string, listener: (...args: any[]) => void) =>
@@ -537,12 +558,7 @@ describe('embedded browser guest', () => {
         ),
         loadURL: vi.fn(async () => undefined),
         setWindowOpenHandler: vi.fn(),
-        session: {
-          webRequest: { onBeforeRequest: vi.fn() },
-          setPermissionCheckHandler: vi.fn(),
-          setPermissionRequestHandler: vi.fn(),
-          on: vi.fn(),
-        },
+        session: userSession,
       }
     }
     const guest = contentsMock()
@@ -550,7 +566,12 @@ describe('embedded browser guest', () => {
     const open = guest.setWindowOpenHandler.mock.calls[0]![0]
     const input = (type: string) => guest.listeners.get('input-event')!({}, { type })
     const popup = (url = 'https://id.test/signin') =>
-      open({ url, disposition: 'new-window', features: 'width=500,height=600' })
+      open({
+        url,
+        disposition: 'new-window',
+        features: 'width=500,height=600',
+        referrer: { url: 'https://opener.test/page', policy: 'strict-origin-when-cross-origin' },
+      })
 
     // No input: the page's own script opens nothing new; it loads in the page as before.
     expect(popup()).toEqual({ action: 'deny' })
@@ -560,10 +581,12 @@ describe('embedded browser guest', () => {
     expect(popup()).toEqual({ action: 'deny' })
     // A click: one pop-up window, not two.
     input('mouseDown')
-    expect(popup()).toEqual({
+    const allowed = popup()
+    expect(allowed).toEqual({
       action: 'allow',
       outlivesOpener: false,
       overrideBrowserWindowOptions: popupOptions,
+      createWindow: expect.any(Function),
     })
     expect(popups.options).toHaveBeenCalledWith(
       guest,
@@ -584,10 +607,20 @@ describe('embedded browser guest', () => {
     })
     expect(popups.options).toHaveBeenCalledOnce()
 
-    // The pop-up's window gets the same guards, its own pop-up rule, and is handed over.
+    // Electron hands over the page it made, with the page's features merged in: the window is
+    // built from our options alone, gets the same guards, its own pop-up rule, and is handed over.
     const child = { ...contentsMock(), session: guest.session }
-    const window = { webContents: child, once: vi.fn(), destroy: vi.fn() }
-    guest.listeners.get('did-create-window')!(window, {})
+    const returned = allowed.createWindow({
+      webContents: child,
+      frame: false,
+      transparent: true,
+      alwaysOnTop: true,
+      opacity: 0,
+    })
+    expect(popups.create).toHaveBeenCalledWith(popupOptions, child)
+    const window = made[0]!
+    expect(returned).toBe(child)
+    expect(popups.problem).toHaveBeenCalledWith(window)
     expect(window.destroy).not.toHaveBeenCalled()
     expect(child.setUserAgent).toHaveBeenCalledWith('Chrome/150')
     expect(child.setWindowOpenHandler).toHaveBeenCalledOnce()
@@ -611,6 +644,7 @@ describe('embedded browser guest', () => {
       return {
         id,
         listeners,
+        mainFrame: { origin: 'https://opener.test' },
         getUserAgent: () => '',
         setUserAgent: vi.fn(),
         on: vi.fn((name: string, listener: (...args: any[]) => void) =>
@@ -626,40 +660,63 @@ describe('embedded browser guest', () => {
       const userSession = newSession()
       const agentSession = newSession()
       const appWindow = { id: 100 }
+      const windowMock = (webContents: unknown) => {
+        const closed: (() => void)[] = []
+        let destroyed = false
+        return {
+          webContents,
+          once: vi.fn((name: string, listener: () => void) => {
+            if (name === 'closed') closed.push(listener)
+          }),
+          isDestroyed: () => destroyed,
+          destroy: vi.fn(() => {
+            destroyed = true
+          }),
+          close: () => closed.forEach((listener) => listener()),
+        }
+      }
       const popups = {
         options: vi.fn(() => ({ width: 500, height: 600 })),
+        create: vi.fn((_options: unknown, webContents: unknown) => windowMock(webContents)),
+        problem: vi.fn((_window: unknown): string | undefined => undefined),
         created: vi.fn(),
         embedder: vi.fn((contents: { id: number }) => (contents.id >= 50 ? appWindow : undefined)),
       }
       const download = vi.fn()
       configureEmbeddedBrowser(owner.contents, {
-        popups,
+        popups: popups as never,
         download,
         userSession: () => userSession as never,
         agentSession: () => agentSession as never,
       })
-      const guest = contentsMock(userSession)
-      owner.listener('did-attach-webview')({}, guest)
-      const open = guest.setWindowOpenHandler.mock.calls[0]![0]
-      const popup = () =>
-        open({ url: 'https://id.test/signin', disposition: 'new-window', features: '' })
-      const input = (fields: Record<string, unknown>) =>
-        guest.listeners.get('input-event')!({}, fields)
+      const mount = (session = userSession) => {
+        const guest = contentsMock(session)
+        owner.listener('did-attach-webview')({}, guest)
+        return guest
+      }
+      const guest = mount()
+      const handler = (on = guest) => on.setWindowOpenHandler.mock.calls[0]![0]
+      const popup = (fields: Record<string, unknown> = {}, on = guest) =>
+        handler(on)({
+          url: 'https://id.test/signin',
+          disposition: 'new-window',
+          features: '',
+          referrer: { url: 'https://opener.test/page', policy: 'strict-origin-when-cross-origin' },
+          ...fields,
+        })
+      const input = (fields: Record<string, unknown>, on = guest) =>
+        on.listeners.get('input-event')!({}, fields)
+      /** A click, a pop-up request, and the window Electron would ask for. */
       const createWindow = (session = userSession, id = 50) => {
-        const closed: (() => void)[] = []
-        const window = {
-          webContents: contentsMock(session, id),
-          once: vi.fn((name: string, listener: () => void) => {
-            if (name === 'closed') closed.push(listener)
-          }),
-          destroy: vi.fn(),
-          close: () => closed.forEach((listener) => listener()),
-        }
-        guest.listeners.get('did-create-window')!(window, {})
-        return window
+        input({ type: 'mouseDown' })
+        const allowed = popup()
+        expect(allowed).toMatchObject({ action: 'allow' })
+        allowed.createWindow({ webContents: contentsMock(session, id) })
+        return popups.create.mock.results.at(-1)!.value as ReturnType<typeof windowMock>
       }
       return {
         guest,
+        mount,
         popup,
         input,
         createWindow,
@@ -695,11 +752,7 @@ describe('embedded browser guest', () => {
     it('keeps at most a few of a page’s pop-ups open at once', () => {
       const { popup, input, createWindow } = setup()
       const windows = []
-      for (let n = 0; n < MAX_OPEN_POPUPS; n += 1) {
-        input({ type: 'mouseDown' })
-        expect(popup()).toMatchObject({ action: 'allow' })
-        windows.push(createWindow(undefined, 50 + n))
-      }
+      for (let n = 0; n < MAX_OPEN_POPUPS; n += 1) windows.push(createWindow(undefined, 50 + n))
       input({ type: 'mouseDown' })
       expect(popup()).toEqual({ action: 'deny' })
       // One closes: the next click may open one again.
@@ -716,18 +769,106 @@ describe('embedded browser guest', () => {
       expect(guest.loadURL).toHaveBeenCalledWith('https://id.test/signin')
     })
 
-    it('closes a pop-up that is not in its opener’s session', () => {
+    const nextTick = () => new Promise<void>((resolve) => process.nextTick(resolve))
+
+    it('closes a pop-up that is not in its opener’s session', async () => {
       const { createWindow, popups, agentSession } = setup()
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       for (const session of [agentSession, newSession()]) {
         const window = createWindow(session)
+        await nextTick()
         expect(window.destroy).toHaveBeenCalledOnce()
       }
       expect(popups.created).not.toHaveBeenCalled()
       warn.mockRestore()
       const same = createWindow()
+      await nextTick()
       expect(same.destroy).not.toHaveBeenCalled()
       expect(popups.created).toHaveBeenCalledOnce()
+    })
+
+    it('closes a pop-up window that is not exactly as required, before it is ever shown', async () => {
+      const { createWindow, popups, popup, input } = setup()
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      for (const problem of ['no title bar', 'not opaque', 'always on top', 'not closable']) {
+        popups.problem.mockReturnValueOnce(problem)
+        const window = createWindow()
+        await nextTick()
+        expect(window.destroy).toHaveBeenCalledOnce()
+        expect(warn).toHaveBeenLastCalledWith(`[browser] closed a pop-up window: ${problem}`)
+      }
+      // Never handed over (so never shown), and not counted as open.
+      expect(popups.created).not.toHaveBeenCalled()
+      for (let n = 0; n < MAX_OPEN_POPUPS; n += 1) createWindow()
+      input({ type: 'mouseDown' })
+      expect(popup()).toEqual({ action: 'deny' })
+      warn.mockRestore()
+    })
+
+    it('builds the window from our options only, never from the page’s features', () => {
+      const { popups, popup, input } = setup()
+      const ours = { width: 500, height: 600, frame: true, opacity: 1 }
+      popups.options.mockReturnValueOnce(ours as never)
+      input({ type: 'mouseDown' })
+      const allowed = popup({ features: 'popup,frame=no,opacity=0,alwaysOnTop=yes' })
+      const webContents = { session: {} }
+      allowed.createWindow({ webContents, frame: false, opacity: 0, alwaysOnTop: true })
+      expect(popups.create).toHaveBeenCalledWith(ours, webContents)
+    })
+
+    it('makes nothing when Electron would make the window without a page in the opener’s session', () => {
+      const { popups, popup, input } = setup()
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      input({ type: 'mouseDown' })
+      const allowed = popup()
+      expect(allowed.createWindow({ width: 800, height: 600 })).toBeUndefined()
+      expect(popups.create).not.toHaveBeenCalled()
+      expect(popups.created).not.toHaveBeenCalled()
+      warn.mockRestore()
+    })
+
+    it('closes any window Electron reports that the pop-up rules did not make', () => {
+      const { guest } = setup()
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const stray = { webContents: {}, destroy: vi.fn() }
+      guest.listeners.get('did-create-window')!(stray, {})
+      expect(stray.destroy).toHaveBeenCalledOnce()
+      warn.mockRestore()
+    })
+
+    it('opens no window for noopener or noreferrer; the request loads in the tab instead', () => {
+      const { guest, popup, input, popups } = setup()
+      for (const features of ['popup,noopener', 'popup,noreferrer', 'width=500,NOOPENER=1']) {
+        input({ type: 'mouseDown' })
+        expect(popup({ features })).toEqual({ action: 'deny' })
+        expect(guest.loadURL).toHaveBeenLastCalledWith('https://id.test/signin')
+      }
+      expect(popups.options).not.toHaveBeenCalled()
+      // The click was not used up: the page's own pop-up still opens.
+      expect(popup()).toMatchObject({ action: 'allow' })
+    })
+
+    it('a frame of another site on the page cannot use the user’s click on the page', () => {
+      const { popup, input, popups } = setup()
+      input({ type: 'mouseDown' })
+      for (const referrer of [
+        { url: 'https://ads.test/frame', policy: 'strict-origin-when-cross-origin' },
+        { url: '', policy: 'no-referrer' },
+        undefined,
+      ])
+        expect(popup({ referrer })).toEqual({ action: 'deny' })
+      expect(popups.options).not.toHaveBeenCalled()
+      // The main frame's own request, within the same gesture, opens one.
+      expect(popup()).toMatchObject({ action: 'allow' })
+    })
+
+    it('a page in the agent’s session opens no pop-up window; it loads in its own tab', () => {
+      const { mount, agentSession, popup, input, popups } = setup()
+      const agentTab = mount(agentSession)
+      input({ type: 'mouseDown' }, agentTab)
+      expect(popup({}, agentTab)).toEqual({ action: 'deny' })
+      expect(agentTab.loadURL).toHaveBeenCalledWith('https://id.test/signin')
+      expect(popups.options).not.toHaveBeenCalled()
     })
 
     it('lists a pop-up’s download in the app window, and never saves one unseen', () => {

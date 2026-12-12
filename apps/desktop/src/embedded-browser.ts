@@ -9,7 +9,13 @@ import type {
   WebPreferences,
 } from 'electron'
 import type { BrowserPermissions } from './browser-permissions.js'
-import { isPopupRequest, MAX_OPEN_POPUPS, PopupGate } from './browser-popups.js'
+import {
+  isDetachedPopupRequest,
+  isFromMainFrame,
+  isPopupRequest,
+  MAX_OPEN_POPUPS,
+  PopupGate,
+} from './browser-popups.js'
 
 /**
  * The in-app Browser's own session: kept on disk in the app's data folder (Partitions), so
@@ -91,6 +97,10 @@ export type BrowserPopupWindows = {
     url: string,
     features: string,
   ): BrowserWindowConstructorOptions | undefined
+  /** Makes the pop-up's window around the page Chromium made for it, from `options` alone. */
+  create(options: BrowserWindowConstructorOptions, contents: WebContents): BrowserWindow
+  /** What is wrong with a window as made (frameless, transparent, on top, ...), if anything. */
+  problem(window: BrowserWindow): string | undefined
   /** The pop-up's window exists (already guarded like a tab): show it, keep its title, tie it
       to its opener. */
   created(window: BrowserWindow, opener: WebContents): void
@@ -202,16 +212,82 @@ export function guardBrowserContents(
   const gate = new PopupGate()
   contents.on('input-event', (_event, input) => gate.noteInput(input, Date.now()))
   let openPopups = 0
+  /** The pop-up windows this page's requests made: any other window Electron reports is closed. */
+  const adopted = new WeakSet<BrowserWindow>()
+
+  /**
+   * Electron calls this instead of making the window itself (its own window would take the
+   * page's features string): the window is built from our options only, checked as made, and
+   * closed at once when it is not exactly what a pop-up must be. Without a page Chromium made
+   * in the opener's session (Electron's path for a window without an opener) nothing is made
+   * and nothing loads.
+   */
+  const adopt = (
+    popups: BrowserPopupWindows,
+    options: BrowserWindowConstructorOptions,
+    child: WebContents | undefined,
+  ): WebContents | undefined => {
+    if (!child) {
+      console.warn('[browser] refused a pop-up Electron would make outside its opener')
+      return undefined
+    }
+    const window = popups.create(options, child)
+    adopted.add(window)
+    const kind = browserSessionKind(child.session)
+    const problem =
+      kind !== 'user' || kind !== browserSessionKind(contents.session)
+        ? 'not in its opener’s session'
+        : popups.problem(window)
+    if (problem) {
+      console.warn(`[browser] closed a pop-up window: ${problem}`)
+      // Never shown (it is only shown from `created`). Destroyed once Electron has tied the
+      // page to its opener, so its own clean-up sees the page go rather than find it gone.
+      process.nextTick(() => {
+        if (!window.isDestroyed()) window.destroy()
+      })
+      return child
+    }
+    openPopups += 1
+    window.once('closed', () => {
+      openPopups -= 1
+    })
+    guardBrowserContents(window.webContents, services)
+    popups.created(window, contents)
+    return window.webContents
+  }
 
   contents.setWindowOpenHandler(({ url, postBody, referrer, disposition, features }) => {
     if (!isBrowserGuestUrl(url)) return { action: 'deny' }
     const popups = services.popups
-    if (popups && isPopupRequest(disposition) && !postBody && gate.take(Date.now())) {
+    if (
+      popups &&
+      isPopupRequest(disposition) &&
+      !postBody &&
+      // Only a page in the user's session: an agent's page opens no window it could drive.
+      browserSessionKind(contents.session) === 'user' &&
+      // A window that keeps its opener (one without may be made outside its session).
+      !isDetachedPopupRequest(features) &&
+      // Asked by the main frame's document, not by a frame of another site on the page.
+      isFromMainFrame(referrer?.url, contents.mainFrame?.origin) &&
+      gate.take(Date.now())
+    ) {
       // Enough of this page's pop-ups are open: this one opens nothing.
       if (openPopups >= MAX_OPEN_POPUPS) return { action: 'deny' }
       const options = popups.options(contents, url, features)
       if (options)
-        return { action: 'allow', outlivesOpener: false, overrideBrowserWindowOptions: options }
+        return {
+          action: 'allow',
+          outlivesOpener: false,
+          overrideBrowserWindowOptions: options,
+          // Electron hands the page it made as `webContents` (left out of its typings), and
+          // ignores the result when it made none (its typings ask for a WebContents).
+          createWindow: (made) =>
+            adopt(
+              popups,
+              options,
+              (made as { webContents?: WebContents }).webContents,
+            ) as WebContents,
+        }
     }
     const navigation = postBody
       ? contents.loadURL(url, {
@@ -228,20 +304,11 @@ export function guardBrowserContents(
     return { action: 'deny' }
   })
   contents.on('did-create-window', (window) => {
-    // A pop-up runs in its opener's session (Electron keeps it for a window with an opener);
-    // one that doesn't is closed before anything else.
-    const kind = browserSessionKind(window.webContents.session)
-    if (kind === undefined || kind !== browserSessionKind(contents.session)) {
-      console.warn('[browser] closed a pop-up that is not in its opener’s session')
-      window.destroy()
-      return
-    }
-    openPopups += 1
-    window.once('closed', () => {
-      openPopups -= 1
-    })
-    guardBrowserContents(window.webContents, services)
-    services.popups?.created(window, contents)
+    // Every pop-up window is made through `adopt` (Electron then reports none here); a window
+    // Electron made on its own from the page's request is closed before anything else.
+    if (adopted.has(window)) return
+    console.warn('[browser] closed a window the page opened outside the pop-up rules')
+    window.destroy()
   })
 
   contents.on('will-navigate', (event, url) => {
