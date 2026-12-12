@@ -197,7 +197,8 @@ const browserProfile = createBrowserProfile({
   appName: PRODUCT_NAME,
 })
 // A page's pop-up (a sign-in window) opens as a small child window, guarded like a tab.
-browserProfile.services.popups = createBrowserPopupWindows({ inactive: offscreen })
+const browserPopups = createBrowserPopupWindows({ inactive: offscreen })
+browserProfile.services.popups = browserPopups
 const windowChromePath = path.join(productDataPath, 'window-chrome.json')
 /** What window-chrome.json holds, so an unchanged report does not rewrite it. */
 let savedWindowChrome: string | undefined
@@ -830,11 +831,13 @@ function createWindow(): void {
   window.on('hide', closeSideChat)
   window.on('closed', closeSideChat)
 
-  window.on('close', (event) =>
+  window.on('close', (event) => {
+    // Its tabs' pop-ups go with it, also when it only hides to the tray.
+    browserPopups.closeAll(window)
     closeMainWindow(shouldHideWindowOnClose(process.platform, appIsQuitting), event, window, () =>
       serverSupervisor?.stopComputerUse(),
-    ),
-  )
+    )
+  })
   window.on('closed', () => {
     if (mainWindow === window) {
       mainWindow = undefined
@@ -1687,6 +1690,8 @@ ipcMain.handle('harness:savePastedFile', async (event, payload: unknown) => {
 if (ownsSingleInstance) {
   app.on('second-instance', showMainWindow)
   app.on('before-quit', (event) => {
+    // Pop-ups go first, so that no page in one can hold up the quit.
+    browserPopups.closeAll()
     if (waitingForUpdateCleanup || waitingForServerShutdown || waitingForHostShutdown) {
       event.preventDefault()
       return
