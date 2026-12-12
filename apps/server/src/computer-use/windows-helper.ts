@@ -13,6 +13,9 @@
  *   | {"id":n,"op":"click","x":x,"y":y,"button":"left","count":1}
  *   | {"id":n,"op":"type","text":"..."} | {"id":n,"op":"key","modifiers":["ctrl"],"key":"c"}
  *   | {"id":n,"op":"scroll","x":x,"y":y,"dx":0,"dy":3}
+ * Every input request (click, scroll, type, key) carries "protect":[pid,...], the app's own
+ * processes: input aimed at one of their windows (under the point, or with the keyboard focus)
+ * is refused with the error "OWN_WINDOW" and nothing is sent; without the list no input goes.
  * Answers: {"id":n,"ok":true,...} or {"id":n,"ok":false,"error":"..."}; first {"ready":true}.
  * Coordinates are physical pixels of the main display: the process declares itself DPI aware.
  */
@@ -43,6 +46,42 @@ public static class HarnessComputer {
   [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, INPUT[] inputs, int size);
   [DllImport("user32.dll")] static extern short VkKeyScan(char ch);
   [DllImport("user32.dll")] static extern uint GetDoubleClickTime();
+  [StructLayout(LayoutKind.Sequential)]
+  struct POINT { public int X; public int Y; }
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT point);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+
+  // The app's own processes: no input goes to a window of theirs (an agent must not answer
+  // the app's own questions). Sent with every input request; none known means no input.
+  static int[] protectedPids = new int[0];
+  public static void Protect(int[] pids) { protectedPids = pids ?? new int[0]; }
+
+  static bool IsProtected(IntPtr hwnd) {
+    if (protectedPids.Length == 0) throw new Exception("The app's own windows are not known, so no input was sent.");
+    IntPtr[] windows = new IntPtr[] { hwnd, GetAncestor(hwnd, 2), GetAncestor(hwnd, 3) };
+    foreach (IntPtr window in windows) {
+      if (window == IntPtr.Zero) continue;
+      uint pid;
+      GetWindowThreadProcessId(window, out pid);
+      if (Array.IndexOf(protectedPids, (int)pid) >= 0) return true;
+    }
+    return false;
+  }
+
+  static void GuardPoint(int x, int y) {
+    POINT point = new POINT();
+    point.X = x;
+    point.Y = y;
+    if (IsProtected(WindowFromPoint(point))) throw new Exception("OWN_WINDOW");
+  }
+
+  static void GuardFocus() {
+    IntPtr focused = GetForegroundWindow();
+    if (focused == IntPtr.Zero) throw new Exception("No window has the keyboard focus. Click into the app first.");
+    if (IsProtected(focused)) throw new Exception("OWN_WINDOW");
+  }
 
   const uint INPUT_MOUSE = 0;
   const uint INPUT_KEYBOARD = 1;
@@ -143,21 +182,26 @@ public static class HarnessComputer {
     uint down = MOUSEEVENTF_LEFTDOWN, up = MOUSEEVENTF_LEFTUP;
     if (button == "right") { down = MOUSEEVENTF_RIGHTDOWN; up = MOUSEEVENTF_RIGHTUP; }
     else if (button == "middle") { down = MOUSEEVENTF_MIDDLEDOWN; up = MOUSEEVENTF_MIDDLEUP; }
+    GuardPoint(x, y);
     MoveTo(x, y);
     int gap = (int)Math.Min(60, GetDoubleClickTime() / 4);
     for (int i = 0; i < count; i++) {
+      GuardPoint(x, y);
       Send(new INPUT[] { Mouse(down, 0), Mouse(up, 0) });
       if (i + 1 < count) Thread.Sleep(gap);
     }
   }
 
   public static void Scroll(int x, int y, int dx, int dy) {
+    GuardPoint(x, y);
     MoveTo(x, y);
     for (int i = 0; i < Math.Abs(dy); i++) {
+      GuardPoint(x, y);
       Send(new INPUT[] { Mouse(MOUSEEVENTF_WHEEL, dy > 0 ? -WHEEL_DELTA : WHEEL_DELTA) });
       Thread.Sleep(15);
     }
     for (int i = 0; i < Math.Abs(dx); i++) {
+      GuardPoint(x, y);
       Send(new INPUT[] { Mouse(MOUSEEVENTF_HWHEEL, dx > 0 ? WHEEL_DELTA : -WHEEL_DELTA) });
       Thread.Sleep(15);
     }
@@ -166,6 +210,7 @@ public static class HarnessComputer {
   public static void Type(string text) {
     foreach (char ch in text) {
       if (ch == '\r') continue;
+      GuardFocus();
       if (ch == '\n') Send(new INPUT[] { Key(0x0D, false, false), Key(0x0D, true, false) });
       else if (ch == '\t') Send(new INPUT[] { Key(0x09, false, false), Key(0x09, true, false) });
       else Send(new INPUT[] { Unicode(ch, false), Unicode(ch, true) });
@@ -228,6 +273,7 @@ public static class HarnessComputer {
     inputs[at++] = Key(main, false, extended);
     inputs[at++] = Key(main, true, extended);
     for (int i = held.Length - 1; i >= 0; i--) inputs[at++] = Key(held[i], true, heldExtended[i]);
+    GuardFocus();
     Send(inputs);
   }
 
@@ -259,6 +305,7 @@ while ($true) {
     $request = ConvertFrom-Json $line
     $id = [int]$request.id
     $out = ''
+    [HarnessComputer]::Protect([int[]]@($request.protect | Where-Object { $null -ne $_ }))
     switch ([string]$request.op) {
       'screen' { $out = [HarnessComputer]::Screen() }
       'screenshot' { $out = [HarnessComputer]::Screenshot([int]$request.width, [int]$request.height) }

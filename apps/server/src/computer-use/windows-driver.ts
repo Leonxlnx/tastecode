@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
+import { PRODUCT_NAME } from '@harness/contracts'
 import { ComputerDriverError, type ComputerDriver, type MouseButton } from './driver.js'
 import type { KeyCombo, Point, Size } from './geometry.js'
 import { WINDOWS_HELPER_SCRIPT } from './windows-helper.js'
@@ -13,6 +14,10 @@ const READY_TIMEOUT_MS = 30_000
 const ANSWER_TIMEOUT_MS = 60_000
 /** A helper nobody used for this long ends, so an idle TasteCode keeps no process for it. */
 const IDLE_MS = 5 * 60_000
+/** The helper's refusal of input aimed at one of the app's own windows. */
+const OWN_WINDOW = 'OWN_WINDOW'
+/** What the agent reads instead. */
+export const OWN_WINDOW_REFUSED = `Cannot act on ${PRODUCT_NAME} itself. Continue without it.`
 
 export type HelperProcess = Pick<ChildProcessWithoutNullStreams, 'stdin' | 'stdout' | 'stderr'> & {
   kill(): unknown
@@ -23,6 +28,11 @@ export type HelperProcess = Pick<ChildProcessWithoutNullStreams, 'stdin' | 'stdo
 export type WindowsDriverOptions = {
   /** A folder of TasteCode's own where the helper script is written. */
   helperDir: string
+  /**
+   * The app's own processes. The helper sends no input to a window of theirs (under the
+   * point, or with the keyboard focus), so an agent cannot click or type into the app.
+   */
+  protectedPids: readonly number[]
   /** Test seam: starts the helper from the script's path. */
   start?: (scriptPath: string) => HelperProcess
   idleMs?: number
@@ -115,19 +125,31 @@ export class WindowsComputerDriver implements ComputerDriver {
   }
 
   async click(at: Point, button: MouseButton, count: number, signal: AbortSignal) {
-    await this.#call({ op: 'click', x: at.x, y: at.y, button, count }, signal)
+    await this.#input({ op: 'click', x: at.x, y: at.y, button, count }, signal)
   }
 
   async type(text: string, signal: AbortSignal) {
-    await this.#call({ op: 'type', text }, signal)
+    await this.#input({ op: 'type', text }, signal)
   }
 
   async key(combo: KeyCombo, signal: AbortSignal) {
-    await this.#call({ op: 'key', modifiers: combo.modifiers, key: combo.key }, signal)
+    await this.#input({ op: 'key', modifiers: combo.modifiers, key: combo.key }, signal)
   }
 
   async scroll(at: Point, dx: number, dy: number, signal: AbortSignal) {
-    await this.#call({ op: 'scroll', x: at.x, y: at.y, dx, dy }, signal)
+    await this.#input({ op: 'scroll', x: at.x, y: at.y, dx, dy }, signal)
+  }
+
+  /** Every input request names the app's own processes; the helper refuses their windows. */
+  async #input(request: Record<string, unknown>, signal: AbortSignal): Promise<void> {
+    try {
+      await this.#call({ ...request, protect: [...this.#options.protectedPids] }, signal)
+    } catch (error) {
+      if (error instanceof ComputerDriverError && error.message === OWN_WINDOW) {
+        throw new ComputerDriverError(OWN_WINDOW_REFUSED)
+      }
+      throw error
+    }
   }
 
   close(): void {

@@ -1126,16 +1126,35 @@ same behaviour (`apps/server/src/computer-use/`).
 - **Consent.** Off until the user turns it on (app setting `computer-use`); listed only while on
   and only where a driver exists. Each chat then asks before its first action, whatever its
   access level, through the same server-owned `permissions` approval that sub-agent starts use:
-  approve holds for the turn, approve-session for the chat. Sub-agents and side chats cannot use it.
-- **Only the computer allows it.** The server refuses (`forbidden`) an approve or
-  approve-session for a computer-use ask that arrives over a phone link, the only kind of client
-  that is not this computer's own window; a phone may still deny or stop the turn, and the ask
-  stays open for the window. A prompt, steer or answer a phone sends into a chat takes back that
-  chat's computer-use permission, so a desktop "Always" never covers what a phone asked for.
+  approve holds for the turn, approve-session for the chat. TasteCode's own sub-agents and side
+  chats get no agent-tools token, and the turn check refuses a chat with a parent as well. An
+  engine's own sub-agents (Claude Code's Agent/Task, Codex's and Grok's) call the tools through
+  their parent's token, so the server cannot tell them from the parent; instead it refuses every
+  computer-use call in a chat while the engine reports one of its sub-agents running (the
+  `subagent` snapshot on the spawning call, a shared contract). This holds only as far as the
+  engine reports its sub-agents before they act.
+- **Only the computer allows it.** A request counts as the desktop's only when its connection
+  proved it is this launch's own app window (the per-launch instance token as WebSocket
+  subprotocol). A phone link is a phone; anything else is unknown and treated like a phone. So
+  there is no computer use without that token (`pnpm dev`, headless or CLI mode): the server
+  gives the broker no driver there and agents are told why. The server refuses (`forbidden`)
+  approve, approve-session and `computerUse.setEnabled` from anything but the proven window; a
+  phone may still deny or stop the turn, and the ask stays open for the window.
+- **Work from elsewhere asks again.** Every prompt carries who sent it. A prompt, steer or answer
+  that did not come from the proven window takes back the chat's permission (turn and "Always");
+  so does a queued prompt from elsewhere when it starts or is steered into a turn, whoever moves
+  it, and a question already open is asked anew. Queued prompts from the window are remembered
+  in memory only; one restored after a restart counts as from elsewhere.
+- **The app itself is off limits.** The driver sends no click or wheel to a window of the app's
+  own processes (the desktop process that started the server, and the server), and no key or
+  text while one has the keyboard focus; the check runs in the helper right before each
+  `SendInput`, for all five tools. Screenshots still show the app.
 - **Control.** One chat controls the computer at a time and one action runs at a time. A chat
   controls it from its first allowed action until its turn ends (`computerUse.changed` tells
   windows). `computerUse.stop` ends the action under way, takes the permission back and stops
-  the turn; the turn's own end or a cancelled call also ends an action under way.
+  the turn; the turn's own end or a cancelled call also ends an action under way. Any Stop of the
+  chat (its Stop button, Stop all) takes "Always" back too, and computer use stops for every chat
+  when the app's last proven window disconnects.
 - **Windows driver.** A Windows PowerShell 5.1 script compiles a small C# class once and answers
   JSON lines on stdio: GDI `CopyFromScreen` for the picture, `SendInput` for pointer, wheel and
   keys (Unicode typing), DPI-aware. It runs with `-File` from the data folder through the system
