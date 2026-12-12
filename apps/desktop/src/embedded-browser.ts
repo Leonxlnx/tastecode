@@ -1,6 +1,21 @@
 import { PRODUCT_NAME, PRODUCT_OS_NAME } from '@harness/contracts/product'
-import type { DownloadItem, Event, Session, WebContents, WebPreferences } from 'electron'
+import type {
+  BrowserWindow,
+  BrowserWindowConstructorOptions,
+  DownloadItem,
+  Event,
+  Session,
+  WebContents,
+  WebPreferences,
+} from 'electron'
 import type { BrowserPermissions } from './browser-permissions.js'
+import {
+  isDetachedPopupRequest,
+  isFromMainFrame,
+  isPopupRequest,
+  MAX_OPEN_POPUPS,
+  PopupGate,
+} from './browser-popups.js'
 
 /**
  * The in-app Browser's own session: kept on disk in the app's data folder (Partitions), so
@@ -69,6 +84,28 @@ export type BrowserSessionServices = {
   agentSession?: () => Session
   /** The user's session (made from BROWSER_PARTITION): only a tab in it gets the user's rules. */
   userSession?: () => Session
+  /** Pop-up windows (browser-popup-windows.ts); without it every pop-up loads in its own tab. */
+  popups?: BrowserPopupWindows
+}
+
+/** Makes the window a page's pop-up opens in, and looks after it once it exists. */
+export type BrowserPopupWindows = {
+  /** The new window's options, for a pop-up `opener` asked for with window.open's features;
+      none when no window could show where it is (it loads in the page instead). */
+  options(
+    opener: WebContents,
+    url: string,
+    features: string,
+  ): BrowserWindowConstructorOptions | undefined
+  /** Makes the pop-up's window around the page Chromium made for it, from `options` alone. */
+  create(options: BrowserWindowConstructorOptions, contents: WebContents): BrowserWindow
+  /** What is wrong with a window as made (frameless, transparent, on top, ...), if anything. */
+  problem(window: BrowserWindow): string | undefined
+  /** The pop-up's window exists (already guarded like a tab): show it, keep its title, tie it
+      to its opener. */
+  created(window: BrowserWindow, opener: WebContents): void
+  /** For a pop-up's page: the app window that lists its downloads (as a tab's embedder does). */
+  embedder(contents: WebContents): WebContents | undefined
 }
 
 /** Names a tab's session by identity; anything main can't name is 'unknown'. */
@@ -140,6 +177,10 @@ export function configureEmbeddedBrowser(
     // A guest with webviewTag could nest webviews whose will-attach-webview
     // fires on the guest's own webContents — outside this hardening listener.
     webPreferences.webviewTag = false
+    // Electron derives this from the element's allowpopups attribute; main decides instead. With
+    // it, a page's window.open reaches the window-open handler (guardBrowserContents), which
+    // opens a pop-up window only under its own rules.
+    ;(webPreferences as WebPreferences & { disablePopups?: boolean }).disablePopups = false
 
     if (!isBrowserGuestUrl(params['src'], true)) event.preventDefault()
   })
@@ -152,38 +193,137 @@ export function configureEmbeddedBrowser(
         '[browser] a tab attached in a session that is neither the user’s nor the agent’s: no permissions, no downloads',
       )
     configureBrowserSession(guest.session, services, kind)
-    guest.setUserAgent(browserUserAgent(guest.getUserAgent()))
+    guardBrowserContents(guest, services)
+  })
+}
 
-    guest.setWindowOpenHandler(({ url, postBody, referrer }) => {
-      if (isBrowserGuestUrl(url)) {
-        const navigation = postBody
-          ? guest.loadURL(url, {
-              postData: postBody.data,
-              httpReferrer: referrer,
-              extraHeaders: `Content-Type: ${postBody.contentType}${
-                postBody.boundary ? `; boundary=${postBody.boundary}` : ''
-              }`,
-            })
-          : guest.loadURL(url)
-        void navigation.catch((error) => {
-          console.warn('[browser] failed to open guest link', error)
+/**
+ * The guards every page of the Browser gets, a tab's and a pop-up's alike: the Chromium user
+ * agent, the navigation rules, and what it may open. A pop-up (window.open asking for a window,
+ * right after a real input on the page, http or https only) opens as a child window through
+ * `services.popups` in the opener's session and gets these same guards; anything else a page opens
+ * loads in the page itself.
+ */
+export function guardBrowserContents(
+  contents: WebContents,
+  services: BrowserSessionServices = {},
+): void {
+  contents.setUserAgent(browserUserAgent(contents.getUserAgent()))
+  const gate = new PopupGate()
+  contents.on('input-event', (_event, input) => gate.noteInput(input, Date.now()))
+  let openPopups = 0
+  /** The pop-up windows this page's requests made: any other window Electron reports is closed. */
+  const adopted = new WeakSet<BrowserWindow>()
+
+  /**
+   * Electron calls this instead of making the window itself (its own window would take the
+   * page's features string): the window is built from our options only, checked as made, and
+   * closed at once when it is not exactly what a pop-up must be. Without a page Chromium made
+   * in the opener's session (Electron's path for a window without an opener) nothing is made
+   * and nothing loads.
+   */
+  const adopt = (
+    popups: BrowserPopupWindows,
+    options: BrowserWindowConstructorOptions,
+    child: WebContents | undefined,
+  ): WebContents | undefined => {
+    if (!child) {
+      console.warn('[browser] refused a pop-up Electron would make outside its opener')
+      return undefined
+    }
+    const window = popups.create(options, child)
+    adopted.add(window)
+    const kind = browserSessionKind(child.session)
+    const problem =
+      kind !== 'user' || kind !== browserSessionKind(contents.session)
+        ? 'not in its opener’s session'
+        : popups.problem(window)
+    if (problem) {
+      console.warn(`[browser] closed a pop-up window: ${problem}`)
+      // Never shown (it is only shown from `created`). Destroyed once Electron has tied the
+      // page to its opener, so its own clean-up sees the page go rather than find it gone.
+      process.nextTick(() => {
+        if (!window.isDestroyed()) window.destroy()
+      })
+      return child
+    }
+    openPopups += 1
+    window.once('closed', () => {
+      openPopups -= 1
+    })
+    guardBrowserContents(window.webContents, services)
+    popups.created(window, contents)
+    return window.webContents
+  }
+
+  contents.setWindowOpenHandler(({ url, postBody, referrer, disposition, features }) => {
+    if (!isBrowserGuestUrl(url)) return { action: 'deny' }
+    const popups = services.popups
+    if (
+      popups &&
+      isPopupRequest(disposition) &&
+      !postBody &&
+      // Only a page in the user's session: an agent's page opens no window it could drive.
+      browserSessionKind(contents.session) === 'user' &&
+      // A window that keeps its opener (one without may be made outside its session).
+      !isDetachedPopupRequest(features) &&
+      // Asked by the main frame's document, not by a frame of another site on the page.
+      isFromMainFrame(referrer?.url, contents.mainFrame?.origin) &&
+      gate.take(Date.now())
+    ) {
+      // Enough of this page's pop-ups are open: this one opens nothing.
+      if (openPopups >= MAX_OPEN_POPUPS) return { action: 'deny' }
+      const options = popups.options(contents, url, features)
+      if (options)
+        return {
+          action: 'allow',
+          outlivesOpener: false,
+          overrideBrowserWindowOptions: options,
+          // Electron hands the page it made as `webContents` (left out of its typings), and
+          // ignores the result when it made none (its typings ask for a WebContents).
+          createWindow: (made) =>
+            adopt(
+              popups,
+              options,
+              (made as { webContents?: WebContents }).webContents,
+            ) as WebContents,
+        }
+    }
+    const navigation = postBody
+      ? contents.loadURL(url, {
+          postData: postBody.data,
+          httpReferrer: referrer,
+          extraHeaders: `Content-Type: ${postBody.contentType}${
+            postBody.boundary ? `; boundary=${postBody.boundary}` : ''
+          }`,
         })
-      }
-      return { action: 'deny' }
+      : contents.loadURL(url)
+    void navigation.catch((error) => {
+      console.warn('[browser] failed to open guest link', error)
     })
+    return { action: 'deny' }
+  })
+  contents.on('did-create-window', (window) => {
+    // Every pop-up window is made through `adopt` (Electron then reports none here); a window
+    // Electron made on its own from the page's request is closed before anything else.
+    if (adopted.has(window)) return
+    console.warn('[browser] closed a window the page opened outside the pop-up rules')
+    window.destroy()
+  })
 
-    guest.on('will-navigate', (event, url) => {
-      if (!isBrowserGuestUrl(url)) event.preventDefault()
-    })
-    guest.on('will-redirect', (event, url) => {
-      if (!isBrowserGuestUrl(url)) event.preventDefault()
-    })
-    // A guest that still ends up off the web gets unloaded.
-    guest.on('did-navigate', (_event, url) => {
-      if (!isBrowserGuestUrl(url, true)) {
-        void guest.loadURL('about:blank').catch(() => {})
-      }
-    })
+  contents.on('will-navigate', (event, url) => {
+    if (!isBrowserGuestUrl(url)) event.preventDefault()
+  })
+  contents.on('will-redirect', (event, url) => {
+    if (!isBrowserGuestUrl(url)) event.preventDefault()
+  })
+  contents.on('did-navigate', (_event, url) => {
+    // Another document in the main frame: a gesture on the last one opens nothing here.
+    gate.reset()
+    // A page that still ends up off the web gets unloaded.
+    if (!isBrowserGuestUrl(url, true)) {
+      void contents.loadURL('about:blank').catch(() => {})
+    }
   })
 }
 
@@ -312,7 +452,17 @@ export function configureBrowserSession(
       event.preventDefault()
       return
     }
-    services.download?.(item, contents?.hostWebContents ?? undefined)
+    // Listed (and cancellable) in the app window that shows the page: a tab's embedder, or
+    // for a pop-up the app window it belongs to. A download no window would list is dropped,
+    // never saved unseen.
+    const embedder =
+      contents?.hostWebContents ?? (contents ? services.popups?.embedder(contents) : undefined)
+    if (!embedder) {
+      console.warn('[browser] dropped a download no window would list')
+      event.preventDefault()
+      return
+    }
+    services.download?.(item, embedder)
   })
 }
 
