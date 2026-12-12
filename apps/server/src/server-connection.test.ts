@@ -11,6 +11,7 @@ import { PHONE_ACCESS_UNAVAILABLE } from './phone-access.js'
 import { generateNoiseKeyPair, NoiseInitiator, type NoiseSession } from './phone-noise.js'
 import { startServer } from './server.js'
 import type { Store } from './store.js'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 
 type ThreadRunFlag = Parameters<Store['markThreadThisRun']>[1]
 
@@ -639,7 +640,7 @@ describe('rejected websocket connections', () => {
       try {
         const [code, reason] = await once(other, 'close')
         expect(code).toBe(1008)
-        expect(String(reason)).toBe('Another TasteCode window')
+        expect(String(reason)).toBe(`Another ${PRODUCT_NAME} window`)
         expect(messages).toEqual([])
       } finally {
         other.terminate()
