@@ -501,6 +501,14 @@ comes back as a card with Build it and Revise. His mode menu's reference has a P
 - `chat/commands.ts`: `/plan` in `OWN`, offered only with `CommandContext.plan`, and an agent's
   own `/plan` hidden. Why: plan mode from the keyboard.
 
+### A message sent while the agents load (QA round 8, 2026-12-12)
+
+- `Composer.tsx` (bug 3): one import and one call, `useHeldSend` (`features/composer/held.ts`,
+  ours), and `send` calls its `hold()` where it used to return when the box can't send yet. In
+  a chat the held message waits for the chat's info too, so it goes with the chat's own model.
+  Why: for the first seconds after start (until the first full roster is in) Enter did nothing
+  and said nothing; now the message goes as soon as its agent is known.
+
 ### Computer use (2026-12-11)
 
 An agent can use this computer's screen, mouse and keyboard through TasteCode's own tools
