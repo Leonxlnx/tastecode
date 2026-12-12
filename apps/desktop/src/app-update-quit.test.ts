@@ -41,6 +41,7 @@ function fixture(
     luneriHost,
     appIsQuitting: false,
     previewCaptures: { cancelAll: vi.fn() },
+    browserPopups: { closeAll: vi.fn() },
     mainWindowStatePersistence: { saveAndStop: vi.fn() },
     mainWindow,
     console: { warn: vi.fn() },
@@ -104,6 +105,28 @@ describe('quit during an app update', () => {
       expect(context.appIsQuitting).toBe(true)
     },
   )
+
+  it('destroys every pop-up window first, on every quit request, before the server stops', async () => {
+    let finish!: () => void
+    const order: string[] = []
+    const stop = vi.fn(() => {
+      order.push('server stop')
+      return new Promise<void>((resolve) => (finish = resolve))
+    })
+    const mainWindow = { isDestroyed: () => false, hide: vi.fn(() => order.push('hide')) }
+    const { app, browserPopups } = fixture(() => {}, 'idle', { stop }, 0, mainWindow)
+    browserPopups.closeAll.mockImplementation(() => order.push('pop-ups'))
+    app.quit()
+    await flush()
+    // A page in a pop-up can't hold up the quit after the window is hidden and the server stops.
+    expect(order).toEqual(['pop-ups', 'hide', 'server stop'])
+    // All of them: no app window is named.
+    expect(browserPopups.closeAll).toHaveBeenCalledWith()
+    finish()
+    await flush()
+    expect(app.quit).toHaveBeenCalledTimes(2)
+    expect(browserPopups.closeAll).toHaveBeenCalledTimes(2)
+  })
 
   it('allows an ordinary quit without starting update cleanup', () => {
     const { app, appUpdater, events } = fixture(() => {}, 'idle')
