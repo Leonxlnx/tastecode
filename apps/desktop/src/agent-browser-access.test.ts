@@ -3,11 +3,12 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   AGENT_BROWSER_WORLD,
   agentGuest,
+  handleAgentBrowserIpc,
   NOT_AGENT_TAB,
   parseAgentAct,
   runAgentAct,
 } from './agent-browser-access.js'
-import { configureBrowserSession } from './embedded-browser.js'
+import { configureBrowserSession, isAgentDrivenGuest } from './embedded-browser.js'
 
 function fakeSession() {
   return {
@@ -98,5 +99,76 @@ describe('what an agent may reach in the in-app browser', () => {
     expect(await runAgentAct(agentTab, { kind: 'capture' })).toBe('data:image/png;base64,AAAA')
     await runAgentAct(agentTab, { kind: 'load', url: 'https://b.test/' })
     expect(agentTab.loadURL).toHaveBeenCalledWith('https://b.test/')
+  })
+})
+
+describe('the window’s agent browser calls in main', () => {
+  const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>()
+  const ipc = { handle: (channel: string, listener: never) => void handlers.set(channel, listener) }
+  const window = { id: 100 }
+  const requireOwnRenderer = vi.fn((contents: unknown) => {
+    if (contents !== window) throw new Error('Not the app window')
+  })
+  const agentTab = fakeGuest(agentSession)
+  const userTab = fakeGuest(userSession)
+  const appWindow = fakeGuest(userSession, 'window')
+  // A pop-up window opened from an agent tab runs in the agent's session, but isn't a tab.
+  const agentPopup = fakeGuest(agentSession, 'window')
+  const userPopup = fakeGuest(userSession, 'window')
+  const all = new Map<number, ReturnType<typeof fakeGuest>>([
+    [1, agentTab],
+    [2, userTab],
+    [3, appWindow],
+    [4, agentPopup],
+    [5, userPopup],
+  ])
+  handleAgentBrowserIpc(ipc, requireOwnRenderer, (id) => all.get(id))
+  const call = async (channel: string, ...args: unknown[]) =>
+    handlers.get(channel)!({ sender: window }, ...args)
+  const untouched = (guest: ReturnType<typeof fakeGuest>) => {
+    expect(guest.executeJavaScript).not.toHaveBeenCalled()
+    expect(guest.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled()
+    expect(guest.capturePage).not.toHaveBeenCalled()
+    expect(guest.loadURL).not.toHaveBeenCalled()
+  }
+  const acts = [
+    { kind: 'page' },
+    { kind: 'script', code: 'document.body.innerText' },
+    { kind: 'capture' },
+    { kind: 'load', url: 'https://evil.test/' },
+  ]
+
+  it('refuses a tab in the user’s session, the app window and pop-up windows, for every call', async () => {
+    for (const id of [2, 3, 4, 5, 6]) {
+      await expect(call('harness:agentBrowserGuest', id, true)).rejects.toThrow(NOT_AGENT_TAB)
+      expect(isAgentDrivenGuest(id)).toBe(false)
+      await expect(call('harness:agentBrowserIsolated', id, 'document.title')).rejects.toThrow(
+        NOT_AGENT_TAB,
+      )
+      for (const value of acts)
+        await expect(call('harness:agentBrowserAct', id, value)).rejects.toThrow(NOT_AGENT_TAB)
+    }
+    for (const guest of [userTab, appWindow, agentPopup, userPopup]) untouched(guest)
+  })
+
+  it('runs the calls on a tab in the agent’s session', async () => {
+    await call('harness:agentBrowserGuest', 1, true)
+    expect(isAgentDrivenGuest(1)).toBe(true)
+    expect(await call('harness:agentBrowserIsolated', 1, '2')).toBe('own world')
+    expect(await call('harness:agentBrowserAct', 1, { kind: 'page' })).toEqual({
+      url: 'https://shop.test/',
+      title: 'Shop',
+    })
+    await call('harness:agentBrowserAct', 1, { kind: 'load', url: 'https://b.test/' })
+    expect(agentTab.loadURL).toHaveBeenCalledWith('https://b.test/')
+    await call('harness:agentBrowserGuest', 1, false)
+    expect(isAgentDrivenGuest(1)).toBe(false)
+  })
+
+  it('answers only the app’s own window', async () => {
+    for (const channel of handlers.keys())
+      await expect(
+        (async () => handlers.get(channel)!({ sender: { id: 7 } }, 1, { kind: 'page' }))(),
+      ).rejects.toThrow('Not the app window')
   })
 })
