@@ -135,38 +135,46 @@ export function configureEmbeddedBrowser(
       services,
       agent !== undefined && guest.session === agent ? 'agent' : 'user',
     )
-    guest.setUserAgent(browserUserAgent(guest.getUserAgent()))
+    guardBrowserContents(guest, services)
+  })
+}
 
-    guest.setWindowOpenHandler(({ url, postBody, referrer }) => {
-      if (isBrowserGuestUrl(url)) {
-        const navigation = postBody
-          ? guest.loadURL(url, {
-              postData: postBody.data,
-              httpReferrer: referrer,
-              extraHeaders: `Content-Type: ${postBody.contentType}${
-                postBody.boundary ? `; boundary=${postBody.boundary}` : ''
-              }`,
-            })
-          : guest.loadURL(url)
-        void navigation.catch((error) => {
-          console.warn('[browser] failed to open guest link', error)
+/**
+ * The guards every page of the Browser gets: the Chromium user agent, the navigation rules, and
+ * what it may open (a new window loads in the page itself).
+ */
+export function guardBrowserContents(
+  contents: WebContents,
+  services: BrowserSessionServices = {},
+): void {
+  contents.setUserAgent(browserUserAgent(contents.getUserAgent()))
+  contents.setWindowOpenHandler(({ url, postBody, referrer }) => {
+    if (!isBrowserGuestUrl(url)) return { action: 'deny' }
+    const navigation = postBody
+      ? contents.loadURL(url, {
+          postData: postBody.data,
+          httpReferrer: referrer,
+          extraHeaders: `Content-Type: ${postBody.contentType}${
+            postBody.boundary ? `; boundary=${postBody.boundary}` : ''
+          }`,
         })
-      }
-      return { action: 'deny' }
+      : contents.loadURL(url)
+    void navigation.catch((error) => {
+      console.warn('[browser] failed to open guest link', error)
     })
-
-    guest.on('will-navigate', (event, url) => {
-      if (!isBrowserGuestUrl(url)) event.preventDefault()
-    })
-    guest.on('will-redirect', (event, url) => {
-      if (!isBrowserGuestUrl(url)) event.preventDefault()
-    })
-    // A guest that still ends up off the web gets unloaded.
-    guest.on('did-navigate', (_event, url) => {
-      if (!isBrowserGuestUrl(url, true)) {
-        void guest.loadURL('about:blank').catch(() => {})
-      }
-    })
+    return { action: 'deny' }
+  })
+  contents.on('will-navigate', (event, url) => {
+    if (!isBrowserGuestUrl(url)) event.preventDefault()
+  })
+  contents.on('will-redirect', (event, url) => {
+    if (!isBrowserGuestUrl(url)) event.preventDefault()
+  })
+  // A page that still ends up off the web gets unloaded.
+  contents.on('did-navigate', (_event, url) => {
+    if (!isBrowserGuestUrl(url, true)) {
+      void contents.loadURL('about:blank').catch(() => {})
+    }
   })
 }
 
