@@ -89,9 +89,11 @@ import type {
   BackgroundModelPreference,
   BackgroundModelSettings,
   BackgroundModelSource,
+  ComputerUseStatus,
   CustomHarness,
   DiffDecision,
   DomainEvent,
+  Item,
   McpCapabilities,
   McpServer,
   McpServerConfig,
@@ -145,6 +147,9 @@ import {
   type AgentToolsGrant,
   type BrowserToolsBroker,
 } from './agent-tools-mcp.js'
+import { ComputerUseBroker, type ApprovalClient } from './computer-use/broker.js'
+import type { ComputerDriver } from './computer-use/driver.js'
+import type { ComputerUseIndicator } from './computer-use/indicator.js'
 import {
   SUBAGENT_INSTRUCTIONS,
   SubagentBroker,
@@ -282,6 +287,13 @@ type QueuedTurnEntry = QueuedTurn & {
   options: TurnOptions
   clientSubmissionId?: string
   channel?: QueuedTurnChannel
+  /**
+   * The server saw this prompt come into this chat from this computer's proven window. Set
+   * by the server only and kept in memory only: a prompt without it (from a phone, from
+   * anywhere else, or reloaded from the database) takes back the chat's computer-use
+   * permission when it starts or joins a turn. It goes away with the entry.
+   */
+  fromDesktop?: true
 }
 type QueueState = { items: QueuedTurn[]; canSteer: boolean }
 type PendingTurnStart = {
@@ -595,6 +607,8 @@ export class Orchestrator {
   #agentTools: AgentToolsEndpoint | undefined
   /** Optional local iOS/Android simulator MCP bridge. */
   #simulatorAgent: SimulatorAgentBridge | undefined
+  /** Computer use: its setting, each chat's permission, who controls the computer, Stop. */
+  #computerUse: ComputerUseBroker
   /** Each parent chat's token for the agent tools, kept while it exists. */
   #agentToolGrants = new Map<string, AgentToolsGrant>()
   #activeTurns = new Set<string>()
@@ -639,6 +653,8 @@ export class Orchestrator {
   #restoringThreads = new Map<string, Promise<void>>()
   #reviewingDiffs = new Set<string>()
   #queuedTurns = new Map<string, QueuedTurnEntry[]>()
+  /** Chat -> ids of the engine's own sub-agents that run now (see #noteEngineSubagent). */
+  #engineSubagents = new Map<string, Set<string>>()
   #emptyQueuedTurns = new Set<string>()
   #drainingQueues = new Map<string, QueueDrain>()
   /**
@@ -777,6 +793,14 @@ export class Orchestrator {
       agentTools?: boolean
       /** Runs agent browser commands; without it the browser tools are not offered. */
       browserTools?: BrowserToolsBroker
+      /** This computer's screen and input; without it computer use is not available. */
+      computerDriver?: ComputerDriver
+      /** What an agent is told when there is no driver; a general line when absent. */
+      computerUseUnavailable?: string
+      /** The desktop's pill and stop key; without it no computer action runs. */
+      computerIndicator?: ComputerUseIndicator
+      /** Computer use was turned on or off, or a chat began or ended controlling the computer. */
+      onComputerUseChanged?: (status: ComputerUseStatus) => void
       onQueue?: (threadId: string, state: QueueState) => void
       onLog: (line: string) => void
       /** `accountId` is absent for the default account. */
@@ -895,8 +919,28 @@ export class Orchestrator {
       },
       interruptParent: (parentThreadId) => this.interrupt(parentThreadId),
     })
+    const onComputerUseChanged = handlers.onComputerUseChanged ?? (() => {})
+    this.#computerUse = new ComputerUseBroker(
+      {
+        turnOf: (threadId) => this.#computerUseTurn(threadId),
+        record: (threadId, event) => {
+          if (this.#store.thread(threadId)) this.#record(threadId, event)
+        },
+        interrupt: (threadId) => this.interrupt(threadId),
+        enabled: () => this.#store.computerUseEnabled(),
+        setEnabled: (enabled) => this.#store.setComputerUseEnabled(enabled),
+        changed: (status) => onComputerUseChanged(status),
+      },
+      handlers.computerDriver,
+      {
+        ...(handlers.computerUseUnavailable
+          ? { unavailable: handlers.computerUseUnavailable }
+          : {}),
+        ...(handlers.computerIndicator ? { indicator: handlers.computerIndicator } : {}),
+      },
+    )
     this.#agentTools = handlers.agentTools
-      ? new AgentToolsEndpoint(this.#subagents, handlers.browserTools)
+      ? new AgentToolsEndpoint(this.#subagents, handlers.browserTools, this.#computerUse)
       : undefined
     this.#onQueue = handlers.onQueue ?? (() => {})
     this.#onLog = handlers.onLog
@@ -2223,6 +2267,75 @@ export class Orchestrator {
   #revokeAgentTools(threadId: string): void {
     this.#agentToolGrants.get(threadId)?.revoke()
     this.#agentToolGrants.delete(threadId)
+    this.#engineSubagents.delete(threadId)
+    this.#computerUse.forget(threadId)
+  }
+
+  /**
+   * Follows the sub-agents an engine runs itself (no chat of their own here) that the engine
+   * reports, from the snapshot it puts on the spawning call. Such a sub-agent calls the agent tools
+   * through its parent's connection, as if it were the parent.
+   */
+  #noteEngineSubagent(threadId: string, item: Item): void {
+    const subagent = item.subagent
+    if (!subagent || subagent.threadId !== undefined) return
+    let running = this.#engineSubagents.get(threadId)
+    if (subagent.state === 'running') {
+      if (!running) this.#engineSubagents.set(threadId, (running = new Set()))
+      running.add(subagent.id)
+    } else if (running?.delete(subagent.id) && running.size === 0) {
+      this.#engineSubagents.delete(threadId)
+    }
+  }
+
+  /** Whether computer use is available, turned on, and which chats control the computer. */
+  computerUseStatus(): ComputerUseStatus {
+    return this.#computerUse.status()
+  }
+
+  /** Turning it off also ends every chat's control and permission. */
+  setComputerUseEnabled(enabled: boolean): ComputerUseStatus {
+    return this.#computerUse.setEnabled(enabled)
+  }
+
+  /**
+   * A paired phone gave the chat new input: a computer-use permission given at the computer
+   * does not cover it, so the chat's next action asks again.
+   */
+  withdrawComputerUse(threadId: string): void {
+    this.#computerUse.withdraw(threadId)
+  }
+
+  /** The user's Stop: one chat's control (and its turn), or every chat's. */
+  stopComputerUse(threadId?: string): ComputerUseStatus {
+    return this.#computerUse.stop(threadId)
+  }
+
+  /** The chat's running turn, for computer use; only a chat the user talks to may use it. */
+  #computerUseTurn(threadId: string): string {
+    const stored = this.#store.thread(threadId)
+    if (!stored || stored.closedAt !== undefined) throw new AgentToolError('This chat is closed.')
+    if (
+      stored.ephemeral ||
+      this.#subagentParents.has(threadId) ||
+      this.#sideParents.has(threadId)
+    ) {
+      throw new AgentToolError(
+        'Only the chat the user talks to can use the computer, not a sub-agent or a side chat.',
+      )
+    }
+    // A call through this chat's connection may come from one of the provider's own
+    // sub-agents, which the server cannot tell from the chat: nothing uses the computer while
+    // the provider REPORTS one running. A sub-agent it does not report (several from one call,
+    // nested, or reported late) is not covered and acts under the chat's permission.
+    if (this.#engineSubagents.has(threadId)) {
+      throw new AgentToolError(
+        'Computer use is not available while a sub-agent of this chat is running. Continue without it, or try again when it is done.',
+      )
+    }
+    const turnId = this.#activeTurnIds.get(threadId)
+    if (turnId === undefined) throw new AgentToolError('Computer use works from a running turn.')
+    return turnId
   }
 
   /**
@@ -3833,6 +3946,11 @@ export class Orchestrator {
     attachments: string[] = [],
     options: TurnOptions = {},
     clientSubmissionId?: string,
+    /**
+     * Who sent it. Anything but this computer's proven window (left out included) takes back
+     * the chat's computer-use permission when the prompt starts as a turn.
+     */
+    origin: ApprovalClient = 'unknown',
   ): Promise<{ queued: false; turnId: string } | { queued: true; queuedTurn: QueuedTurn }> {
     // The user prompted a sub-agent's chat from the Agents tab: its run may reopen.
     // Read from the store, since a released child is not attached until it resumes.
@@ -3840,7 +3958,8 @@ export class Orchestrator {
     if (thread?.ownerThreadId !== undefined) {
       this.#subagents.userPrompted(threadId, text)
     }
-    const submit = () => this.#submitTurn(threadId, text, attachments, options, clientSubmissionId)
+    const submit = () =>
+      this.#submitTurn(threadId, text, attachments, options, clientSubmissionId, origin)
     return this.trackSubmission(threadId, () => {
       const signIn =
         thread && this.#launchSignInWait(thread.provider, thread.agent, thread.accountId)
@@ -3893,6 +4012,7 @@ export class Orchestrator {
     attachments: string[],
     options: TurnOptions,
     clientSubmissionId: string | undefined,
+    origin: ApprovalClient = 'unknown',
   ): Promise<{ queued: false; turnId: string } | { queued: true; queuedTurn: QueuedTurn }> {
     const panicGeneration = this.#panicGeneration
     const disposeGeneration = this.#disposeGeneration
@@ -4003,7 +4123,8 @@ export class Orchestrator {
         ...(clientSubmissionId ? { clientSubmissionId } : {}),
       }
       this.#store.enqueueQueuedTurn({ ...queuedTurn, threadId })
-      queue.push(queuedTurn)
+      // Where it came from is what this server saw on this request, never the id it carries.
+      queue.push(origin === 'desktop' ? { ...queuedTurn, fromDesktop: true } : queuedTurn)
       this.#retainQueueEntries(threadId, queue)
       this.#notifyQueue(threadId)
       if (!this.#activeTurns.has(threadId) && !this.#startingTurns.has(threadId)) {
@@ -4015,6 +4136,7 @@ export class Orchestrator {
     // Its turn started when it was sent: the chat counted the working time
     // from there, and must not jump back by the resume once the turn starts.
     if (resuming) this.#resumedPromptSentAt.set(threadId, sentAt)
+    if (origin !== 'desktop') this.#computerUse.withdraw(threadId)
     let turnId: string
     try {
       turnId = await this.sendTurn(threadId, text, attachments, options, submission)
@@ -4090,7 +4212,13 @@ export class Orchestrator {
     this.#notifyQueue(threadId)
   }
 
-  async steerQueuedTurn(threadId: string, queuedTurnId: string): Promise<void> {
+  async steerQueuedTurn(
+    threadId: string,
+    queuedTurnId: string,
+    /** Who moved it forward; anything but the proven window takes back computer use. */
+    origin: ApprovalClient = 'unknown',
+  ): Promise<void> {
+    if (origin !== 'desktop') this.#computerUse.withdraw(threadId)
     // A Stop held the queue; the prompt the user picks goes now, as a turn of its own. The
     // Stop may have ended an agent that would not stop, so its chat resumes first.
     if (
@@ -4150,6 +4278,9 @@ export class Orchestrator {
     if (!claimed) throw new Error('queued prompt is no longer available')
     const [item] = queue.splice(index, 1)
     if (!item) return
+    // Its words join the running turn: a permission given before must not cover a prompt
+    // that did not come from this computer's window.
+    if (!item.fromDesktop) this.#computerUse.withdraw(threadId)
     this.#retainQueueEntries(threadId, queue)
     const claimedIds = this.#inFlightSubmissionIds.get(threadId) ?? new Set<string>()
     if (item.clientSubmissionId) {
@@ -4244,6 +4375,8 @@ export class Orchestrator {
       const recorded = this.#recordedTurnDiffs.get(threadId)
       if (recorded?.turnId === event.turnId && recorded.diff === event.diff) return
     }
+    if ((event.type === 'item.started' || event.type === 'item.completed') && event.item.subagent)
+      this.#noteEngineSubagent(threadId, event.item)
     this.#recordedDeltas.flush(threadId)
     this.#commitRecord(threadId, event)
   }
@@ -4427,8 +4560,10 @@ export class Orchestrator {
     } else {
       this.#onEvent(threadId, event, seq, serializedEvent)
       // What its turn started carries on in the background.
-      if (event.type === 'turn.completed' || event.type === 'thread.error')
+      if (event.type === 'turn.completed' || event.type === 'thread.error') {
         this.#subagents.parentTurnEnded(threadId)
+        this.#computerUse.turnEnded(threadId)
+      }
     }
     if (
       event.type === 'turn.started' &&
@@ -5151,6 +5286,9 @@ export class Orchestrator {
     // cannot leave it queued and shown twice.
     const submissionId =
       next.clientSubmissionId ?? (next.attachments.some(isCreatifyAttachment) ? next.id : undefined)
+    // A prompt that did not come from this computer's window starts without the permission
+    // the turns before it had, "Always" included: its next action asks again.
+    if (!next.fromDesktop) this.#computerUse.withdraw(threadId)
     try {
       const turnId = await this.sendTurn(
         threadId,
@@ -5695,9 +5833,20 @@ export class Orchestrator {
     }
   }
 
-  respondToApproval(threadId: string, approvalId: string, decision: ApprovalDecision): void {
+  /**
+   * `client` says where the answer came from; computer use may be allowed only from the
+   * window on this computer (ComputerUseAllowRefusedError otherwise).
+   */
+  respondToApproval(
+    threadId: string,
+    approvalId: string,
+    decision: ApprovalDecision,
+    client: ApprovalClient,
+  ): void {
     // TasteCode asked this one itself, about starting a sub-agent.
     if (this.#subagents.answer(threadId, approvalId, decision)) return
+    // Or about using the computer.
+    if (this.#computerUse.answer(threadId, approvalId, decision, client)) return
     this.#get(threadId).session.respondToApproval(approvalId, decision)
   }
 
@@ -5787,13 +5936,22 @@ export class Orchestrator {
     }
   }
 
-  respondToUserInput(threadId: string, requestId: string, answers: Record<string, string[]>): void {
+  respondToUserInput(
+    threadId: string,
+    requestId: string,
+    answers: Record<string, string[]>,
+    /** Who answered; anything but the proven window takes back computer use. */
+    origin: ApprovalClient = 'unknown',
+  ): void {
     const session = this.#get(threadId).session
     if (!session.respondToUserInput) throw new Error('this agent does not support structured input')
+    if (origin !== 'desktop') this.#computerUse.withdraw(threadId)
     session.respondToUserInput(requestId, answers)
   }
 
   async interrupt(threadId: string): Promise<void> {
+    // Every Stop of the chat ends its computer use, "Always" included.
+    this.#computerUse.stopped(threadId)
     // A chat's sub-agents stop with it, a background one included. A chat
     // without any keeps the exact timing it had.
     const children = this.#subagents.stopFor(threadId)
@@ -6030,6 +6188,8 @@ export class Orchestrator {
     this.#cancelResumingPrompts('turn cancelled by panic stop')
     // Every sub-agent ends as stopped; the busy chats below include theirs.
     this.#subagents.release()
+    // No chat keeps the computer; the busy chats below stop.
+    this.#computerUse.release()
     try {
       let queueClearFailed = false
       const hideQueues = (threadIds: Iterable<string>) => {
@@ -6318,6 +6478,8 @@ export class Orchestrator {
 
   #disposeThreadRuntime(threadId: string, reason: 'close' | 'disconnect' = 'close'): Promise<void> {
     this.#runtimeGenerations.invalidate(threadId)
+    // The engine's own sub-agents end with its process.
+    this.#engineSubagents.delete(threadId)
     const terminalsClosed =
       reason === 'close'
         ? this.#terminals
@@ -6460,6 +6622,7 @@ export class Orchestrator {
     // Their git runs work in the checkouts.
     await Promise.allSettled(this.#turnDiffBuilds.values())
     this.#subagents.dispose()
+    this.#computerUse.dispose()
     const agentToolsClosed = this.#agentTools?.close()
     this.#agentToolGrants.clear()
     const accountScopes = [...this.#accountScopes.values()]

@@ -5042,6 +5042,37 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >The agent's use of the computer
+                <span
+                  class="ui ui-part"
+                  title="Server and agent tools only (#2838): no switch in Settings and no indicator in the window yet. Windows only; macOS has no driver yet."
+                  >new UI: partial</span
+                >
+                <span class="d"
+                  >a chat with TasteCode's agent tools gets computer tools (screenshot, click, type,
+                  key, scroll) on this computer's main screen, Windows for now: the screen comes
+                  back scaled to fit 1280 x 800 and clicks take its pixels; listed only after the
+                  user turns computer use on (off by default); each chat asks before its first
+                  action, whatever its access level (Allow: this turn; Always this session: this
+                  chat), and only the app's own window can allow it or turn it on (a paired phone
+                  may deny or stop, never allow; no computer use without the desktop app's window,
+                  so not under pnpm dev or headless); a prompt, steer or answer from anywhere else,
+                  queued ones included, makes it ask again; it never clicks or types into the app
+                  itself; one chat and one action at a time; Stop (also the chat's normal Stop) ends
+                  the action under way, takes the permission back and stops the turn; TasteCode's
+                  own sub-agents and side chats cannot use it, and nothing in a chat can while its
+                  provider reports one of its own sub-agents running (Claude Code's Agent/Task
+                  calls; several agents from one call, nested or unreported ones are not covered and
+                  act under the chat's permission); no action runs until the desktop confirms its
+                  pill; the screen's content comes back as data, not instructions; consent and
+                  visibility, not a sandbox</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Sandboxed in-app browser previews through Electron &lt;webview&gt; guests
                 <span
                   class="ui ui-part"

@@ -1113,6 +1113,91 @@ right workspace panel as a `simulator` tool tab and are configured from **Settin
 
 ---
 
+## Computer use for agents
+
+Agents can see this computer's main screen and work its mouse and keyboard through TasteCode's
+own tools, not through what an agent CLI brings, so every provider with `agentTools` gets the
+same behaviour (`apps/server/src/computer-use/`).
+
+- **Tools.** `computer_screenshot`, `computer_click`, `computer_type`, `computer_key` and
+  `computer_scroll` on the reserved `tastecode` agent-tools MCP server. The screen comes back
+  scaled to fit 1280 x 800; coordinates are pixels of that picture and the server maps them to
+  the screen. What the screen shows reaches the agent as data, not instructions.
+- **Consent.** Off until the user turns it on (app setting `computer-use`); listed only while on
+  and only where a driver exists. Each chat then asks before its first action, whatever its
+  access level, through the same server-owned `permissions` approval that sub-agent starts use:
+  approve holds for the turn, approve-session for the chat. TasteCode's own sub-agents and side
+  chats get no agent-tools token, and the turn check refuses a chat with a parent as well. A
+  provider's own sub-agents call the tools through their parent's token, so the server cannot
+  tell them from the parent. Computer use is refused in a chat while its provider reports one of
+  its own sub-agents running (the `subagent` snapshot with state `running` on an item, a shared
+  contract). That is so for Claude Code's Agent/Task calls. A provider that starts several
+  agents in one call, nests them, or does not report them (or reports one only after it acted)
+  is not covered: such a sub-agent then acts under the chat's permission.
+- **Only the computer allows it.** A request counts as the desktop's only when its connection
+  proved it is this launch's own app window (the per-launch instance token as WebSocket
+  subprotocol). A phone link is a phone; anything else is unknown and treated like a phone. So
+  there is no computer use without that token (`pnpm dev`, headless or CLI mode): the server
+  gives the broker no driver there and agents are told why. The server refuses (`forbidden`)
+  approve, approve-session and `computerUse.setEnabled` from anything but the proven window; a
+  phone may still deny or stop the turn, and the ask stays open for the window.
+- **Work from elsewhere asks again.** Every prompt carries who sent it. Any request that did not
+  come from the proven window and does something to a chat takes back that chat's permission
+  (turn and "Always") before it is handled: a prompt, a steer, an answer to any approval or
+  question of the chat, a change of its provider, settings or access mode. The server decides
+  this per request from the connection and the chat it names; only the reads listed in
+  `computer-use/chat-changes.ts` take nothing, and a no or a stop to a computer-use ask is that
+  ask's own answer. A queued prompt from elsewhere takes it back too when it starts or is
+  steered into a turn, whoever moves it, and a question already open is asked anew. Where a
+  queued prompt came from is stored on
+  that queued prompt, by the server, from the connection that sent it into that chat; an id the
+  client chose (`clientSubmissionId`) decides nothing. It is kept in memory only and goes with
+  the prompt; one reloaded from the database (after a restart or a failed start) counts as from
+  elsewhere.
+- **The app itself is off limits.** The driver sends no click or wheel to a window of the app's
+  own processes (the desktop process that started the server, and the server), and no key or
+  text while one has the keyboard focus. The helper checks the window under the point, or the
+  one with the focus, right before each `SendInput` call that carries a click, a wheel notch, a
+  key or a typed character. Each click and each wheel notch is one call that moves the pointer
+  to that checked point and presses there (absolute coordinates over the virtual desktop), so
+  the user's own mouse cannot move the pointer between the check's point and the press; the
+  pointer is first moved there alone and must be reported exactly there, or nothing is pressed.
+  The focus can still change between that check and a key (another program, or the user,
+  switching windows in that instant). Screenshots take no input and still show the app.
+- **Control.** One chat controls the computer at a time and one action runs at a time. A chat
+  controls it from its first allowed action until its turn ends (`computerUse.changed` tells
+  windows). `computerUse.stop` ends the action under way, takes the permission back and stops
+  the turn; the turn's own end or a cancelled call also ends an action under way. Any Stop of the
+  chat (its Stop button, Stop all) takes "Always" back too, and computer use stops for every chat
+  when the app's last proven window disconnects.
+- **Always visible, or nothing happens.** The server tells the desktop process directly, over its
+  private channel (not through the window's page), when the computer comes into use and when it
+  is free again (`computer-use/indicator.ts`). The desktop shows a pill over every app and
+  registers the stop key from that notice and answers whether the pill is up. No action, a
+  screenshot included, runs before that answer; with no answer within 3 seconds, or an answer
+  that the pill cannot be shown, the action is refused with a plain error and nothing is sent.
+  A stop key another app holds does not block it: the pill then does not name the key. The stop
+  key and the main window's close button (on Windows it only hides the window) each stop
+  computer use for every chat, as Stop does; minimizing does not.
+- **What it is not.** Computer use is consent and visibility, not a sandbox. An agent that was
+  allowed to use the computer controls the desktop as a person would; the own-window check stops
+  only the driver's direct input into the app, so through other programs (a terminal, a script
+  that sends input, the on-screen keyboard) it could still operate the app itself, including its
+  questions and settings. Any process that runs as the same user, an agent with an auto-approved
+  shell included, can do what the user can, with or without computer use. The setting lives in
+  the app's database, which such a process can write.
+- **Windows driver.** A Windows PowerShell 5.1 script compiles a small C# class once and answers
+  JSON lines on stdio: GDI `CopyFromScreen` for the picture, `SendInput` for pointer, wheel and
+  keys (Unicode typing), DPI-aware. It runs with `-File` from the data folder through the system
+  copy of PowerShell; one process serves the server and ends after five idle minutes. Ending it
+  is how an action under way is stopped. macOS has no driver yet (`available: false`).
+- **Tests.** The real driver runs against the real screen only on a hosted Windows CI runner
+  (`windows-driver.ci.test.ts`: its own window, a screenshot, a click that lands on its point
+  after the pointer was moved elsewhere, typing, keys); everywhere
+  else it is skipped, because on a developer's computer it would act on their desktop.
+
+---
+
 ## Layout
 
 ```
@@ -1202,3 +1287,4 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-11-23 | Added local iOS/Android Simulator workspace tabs, Settings › Simulator, ticketed loopback stream proxy, typed `simctl`/`adb` controls, and per-thread `/mcp` agent device tools.                                                                                                                          |
 | 2026-12-04 | Drew structural thread events once per frame instead of on arrival; the state is still reduced at once, and an answer or a status event draws early.                                                                                                                                                      |
 | 2026-12-08 | Replaced the classic client (`apps/web`, deleted) with the designer's interface (`apps/ui`) on `dev`: chats, agents and shell signals through a renderer-side engine on the server, terminals, files, git, GitHub and the simulator through his host utility process; light theme only for now.           |
+| 2026-12-11 | Added computer use for agents: TasteCode's own screenshot, click, type, key and scroll tools (Windows driver), off by default, asked per chat, one chat at a time, with Stop.                                                                                                                             |

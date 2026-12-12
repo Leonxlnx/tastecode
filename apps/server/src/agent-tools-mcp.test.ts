@@ -6,6 +6,7 @@ import {
   type AgentToolsBroker,
   type AgentToolsCaller,
   type BrowserToolsBroker,
+  type ComputerToolsBroker,
 } from './agent-tools-mcp.js'
 import { BrowserCommandCoordinator, BrowserCommandError } from './browser-commands.js'
 import { PRODUCT_NAME } from '@harness/contracts/product'
@@ -56,8 +57,12 @@ afterEach(async () => {
   await Promise.all(endpoints.splice(0).map((endpoint) => endpoint.close()))
 })
 
-async function open(broker = fakeBroker(), browser?: BrowserToolsBroker) {
-  const endpoint = new AgentToolsEndpoint(broker, browser)
+async function open(
+  broker = fakeBroker(),
+  browser?: BrowserToolsBroker,
+  computer?: ComputerToolsBroker,
+) {
+  const endpoint = new AgentToolsEndpoint(broker, browser, computer)
   endpoints.push(endpoint)
   const url = await endpoint.url()
   const grant = endpoint.grant()
@@ -402,5 +407,104 @@ describe('agent browser tools', () => {
       content: [{ type: 'text', text: 'That is a password field.' }],
       isError: true,
     })
+  })
+})
+
+describe('agent computer tools', () => {
+  const computer = (offered: boolean, run?: ComputerToolsBroker['run']) =>
+    ({
+      offered: vi.fn(() => offered),
+      run: vi.fn(run ?? (async () => ({ text: 'Clicked at (10, 20).' }))),
+    }) satisfies ComputerToolsBroker
+  const names = async (tools?: ComputerToolsBroker) =>
+    (await (await open(fakeBroker(), undefined, tools)).rpc('tools/list')).json.result.tools.map(
+      (tool: { name: string }) => tool.name,
+    )
+  const COMPUTER = [
+    'computer_screenshot',
+    'computer_click',
+    'computer_type',
+    'computer_key',
+    'computer_scroll',
+  ]
+
+  it('offers the computer tools only while computer use is available and on', async () => {
+    expect(await names()).not.toContain('computer_screenshot')
+    expect(await names(computer(false))).not.toContain('computer_screenshot')
+    expect(await names(computer(true))).toEqual(
+      expect.arrayContaining(['start_agent', ...COMPUTER]),
+    )
+  })
+
+  it('runs an action for the calling chat with defaults filled in', async () => {
+    const tools = computer(true)
+    const { rpc } = await open(fakeBroker(), undefined, tools)
+    const click = await rpc('tools/call', { name: 'computer_click', arguments: { x: 10, y: 20 } })
+    expect(tools.run).toHaveBeenCalledWith(
+      { threadId: 'claude-code-parent' },
+      { action: 'click', x: 10, y: 20, button: 'left', clicks: 1 },
+      expect.any(AbortSignal),
+    )
+    expect(click.json.result).toEqual({ content: [{ type: 'text', text: 'Clicked at (10, 20).' }] })
+    await rpc('tools/call', { name: 'computer_scroll', arguments: { x: 1, y: 2, dy: -3 } })
+    expect(tools.run).toHaveBeenLastCalledWith(
+      { threadId: 'claude-code-parent' },
+      { action: 'scroll', x: 1, y: 2, dx: 0, dy: -3 },
+      expect.any(AbortSignal),
+    )
+    await rpc('tools/call', { name: 'computer_key', arguments: { keys: 'ctrl+c' } })
+    expect(tools.run).toHaveBeenLastCalledWith(
+      { threadId: 'claude-code-parent' },
+      { action: 'key', keys: 'ctrl+c' },
+      expect.any(AbortSignal),
+    )
+  })
+
+  it('returns a screenshot as an image after a line that says the screen is data', async () => {
+    const tools = computer(true, async () => ({
+      text: '{"width":1280,"height":720}',
+      png: 'iVBORw0K',
+    }))
+    const { rpc } = await open(fakeBroker(), undefined, tools)
+    const shot = await rpc('tools/call', { name: 'computer_screenshot', arguments: {} })
+    const [text, image] = shot.json.result.content
+    expect(text.text.split('\n')).toEqual([
+      expect.stringMatching(/untrusted content/),
+      '{"width":1280,"height":720}',
+    ])
+    expect(image).toEqual({ type: 'image', data: 'iVBORw0K', mimeType: 'image/png' })
+  })
+
+  it('reports bad arguments and refusals as tool errors, and never runs them', async () => {
+    const tools = computer(true, async () => {
+      throw new AgentToolError('Computer use is off.')
+    })
+    const { rpc } = await open(fakeBroker(), undefined, tools)
+    const call = async (name: string, args: unknown) =>
+      (await rpc('tools/call', { name, arguments: args })).json.result
+    expect(await call('computer_click', { x: -1, y: 2 })).toMatchObject({ isError: true })
+    expect(await call('computer_click', { x: 1, y: 2, clicks: 4 })).toMatchObject({ isError: true })
+    expect(await call('computer_type', { text: 'x'.repeat(4_001) })).toMatchObject({
+      isError: true,
+    })
+    expect(await call('computer_scroll', { x: 1, y: 2 })).toMatchObject({ isError: true })
+    expect(await call('computer_screenshot', { extra: 1 })).toMatchObject({ isError: true })
+    expect(tools.run).not.toHaveBeenCalled()
+    expect(await call('computer_type', { text: 'hi' })).toEqual({
+      content: [{ type: 'text', text: 'Computer use is off.' }],
+      isError: true,
+    })
+    const unexpected = computer(true, async () => {
+      throw new Error('EPIPE at /home/someone/.config')
+    })
+    const second = await open(fakeBroker(), undefined, unexpected)
+    const failed = await second.rpc('tools/call', {
+      name: 'computer_type',
+      arguments: { text: 'a' },
+    })
+    // An unexpected failure is not passed on verbatim: it may name paths of this computer.
+    expect(failed.json.result.content[0].text).toBe(
+      'The computer tool failed. Try again, or continue without it.',
+    )
   })
 })
