@@ -181,7 +181,11 @@ describe('local diagnostics', () => {
       expect((await stat(path.join(directory, file))).size).toBeLessThanOrEqual(512 * 1024)
       expect(await readFile(path.join(directory, file), 'utf8')).toMatch(/\n$/)
     }
-  })
+    // 180 records of 4 KB (enough to pass the 512 KB bound once) are written one after another,
+    // each a mkdir, a stat and an append: about 900 file calls in sequence, which is what this
+    // checks. On a busy Windows machine they took 6.3 s alone (scrubbing 0.2 s of it), past the
+    // 5 s default; the limit covers the file work, every assertion is unchanged.
+  }, 30_000)
 
   it('bounds a single entry without splitting a UTF-8 character', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'tastecode-diagnostics-'))
