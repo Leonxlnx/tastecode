@@ -1,7 +1,7 @@
 # Release notes draft: the release after 0.5.1
 
 Draft for Leon, written 2026-12-10 from `dev` at `1036fae8d` and brought up to date on
-2026-12-12 from `dev` at `05ef2bb2f`. Every word users see is Leon's to change. The release
+2026-12-12 from `dev` at `05ef2bb2f`, then again that morning from `dev` at `7dde4e57a`. Every word users see is Leon's to change. The release
 is planned for Tuesday 2026-12-15, cut from `dev` with the new interface (`apps/ui`); the
 latest public release before it is v0.5.1. The repository had no release-notes file: until
 now the notes were written straight into the GitHub release body (see
@@ -54,7 +54,12 @@ Downloads, Verification) so its first part can be pasted into the release body.
 - **Browser.** The chat's agent can use the Browser in the right panel, and you can stop it
   from the bar above the page. The Browser keeps your sign-ins, runs Chrome extensions, asks
   before a site uses the camera, microphone or notifications, saves downloads, and can find
-  and zoom.
+  and zoom. Pages the agent opens run in a browser session of their own, without your
+  sign-ins, site data or extensions, and empty at every start.
+- **Computer use (Windows).** An agent can look at your screen and click, type and scroll, once
+  you turn it on in Settings › Agents; it is off until then. Each chat asks first, and only the
+  window on your computer can allow it, not a paired phone. While an agent uses the computer, a
+  small pill at the top of the screen says so, and Ctrl+Alt+Esc or Stop ends it.
 - **While agents work**, your computer does not go to sleep (the screen still may). This ends
   a minute after the last agent stops.
 - **Faster start.** The chat box is ready sooner when Syntax starts.
@@ -63,6 +68,8 @@ Downloads, Verification) so its first part can be pasted into the release body.
 
 - A turn cut off by quitting Syntax ends as stopped, with its real duration.
 - Codex says why it refused to start instead of only an exit code.
+- When Claude's service refuses a Claude Code request (for example a rate limit or an
+  overload), the chat shows it as an error instead of as Claude's answer.
 - Grok keeps its full model list when a check runs while Grok is signed out.
 - Cursor turns no longer show twice, and Cursor's tool calls show in the chat.
 - A Claude Code chat whose background tasks were lost when its process ended tells the agent
@@ -139,6 +146,13 @@ evening.
   the designer's #2773 to #2800, #2823 to #2835, #2839, #2841, #2844). These lines are
   written from the pull requests' descriptions, not from a QA run: none of them was checked
   in a packaged app for these notes.
+- Added on the morning of 2026-12-12 from what merged in the night (#2644, #2836, #2837,
+  #2838, #2842, #2843, #2855). Also written from the pull requests, not from a QA run.
+  Computer use: no real agent turn has used it; the real-input test ran only on the hosted
+  Windows runner; the pill, the stop key and the close button were not seen on a real desktop;
+  macOS has no driver. The agent's own browser session: Electron runs of the PR only, no
+  installed app, no real sign-ins. Claude API errors: the tests follow the SDK's type
+  definitions, not a captured frame from a real refused request.
 
 - Not seen in any packaged app: Helpers on another account and its switch (#2729, #2757; fake
   server only), carry on as another account (#2756; fake server only, 5 of 6 flow checks),
@@ -207,6 +221,9 @@ evening.
 | Line comments in Changes                                                | #2827                                                                                      |
 | Animated background                                                     | #2839                                                                                      |
 | Browser sign-ins, extensions, permissions, downloads, find, zoom        | #2834                                                                                      |
+| The agent's pages in a session of their own                             | #2855                                                                                      |
+| Computer use                                                            | #2837 (contracts), #2838, #2842, #2843                                                     |
+| Claude API errors shown as errors                                       | #2644                                                                                      |
 | Skills and servers of a second account; `.mcp.json` label               | #2823, #2826, #2833; #2835 (qa.md bug 37)                                                  |
 | Kept on update                                                          | #2726, #2731, #2733, #2745, #2746, #2752, #2719; qa.md bug 3 server-side per-chat settings |
 | Not kept on update                                                      | qa.md bug 3 (rest after #2746), bug 8                                                      |
@@ -218,6 +235,8 @@ evening.
 - Whether to list the "not kept" settings at all, and whether the light-only interface needs
   its own line for users of 0.5.1's dark theme (dark mode is dropped from this release; PR
   #2755 is closed, not merged).
-- The lines added on 2026-12-12 (listed in the pull request) are new copy in the draft's
+- Whether computer use belongs on the release page at all, and how much of its limits to say
+  there (it asks for consent and shows that it runs; it is not a sandbox).
+- The lines added on 2026-12-12 (listed in the pull requests) are new copy in the draft's
   voice; shorten or drop any of them.
 - Whether the known problems belong on the release page.

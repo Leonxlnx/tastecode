@@ -293,10 +293,12 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-11 dev 7a22b2b56 (in the evening #2823, #2825 to #2835, #2839, #2841 and #2844 to
-          #2851 merged; computer use, the rename and #2840 held), on dev since 3317d2ad6 the
-          luneri-ui landing (PR #2712, base 26f261e61) · launch Tuesday 2026-12-15 · parallel runs
-          #2806, #2808, #2809 after the launch · nightly 8a60342f · main dd8f4264</span
+          >2026-12-12 dev 7dde4e57a (in the night to December 12 the docs #2802 to #2804, #2854,
+          #2644, the rename #2836, the agent's browser session #2855, computer use #2837, #2838,
+          #2842, #2843 and the test-only #2857 to #2862 merged; pop-up windows #2856 open), on dev
+          since 3317d2ad6 the luneri-ui landing (PR #2712, base 26f261e61) · launch Tuesday
+          2026-12-15 · parallel runs #2806, #2808, #2809 after the launch · nightly 8a60342f · main
+          dd8f4264</span
         >
       </div>
     </div>
@@ -467,6 +469,34 @@
           (#2836) until Leon confirms the name, computer use (#2837, #2838, #2842, #2843) until a
           real test with Leon and one open security question, and #2840, the alternative to #2841.
           Not verified on this dev: a QA round, a Claude Code turn in the new interface, packaged
+          macOS or Linux builds.
+        </p>
+        <p class="sub">
+          The night to December 12, dev 7dde4e57a: with Leon's go for the night's list, merged: the
+          release notes, release checklist and team facts (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/2802"
+            >#2802</a
+          >, <a href="https://github.com/Leonxlnx/tastecode/pull/2803">#2803</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2804">#2804</a>, docs);
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2854">#2854</a> (OpenCode 1.x reply
+          errors, landing #2709);
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2644">#2644</a> (a Claude Code turn
+          that ends on an API error shows as an error); the rename to Syntax
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2836">#2836</a>; the agent's pages in
+          a browser session of their own
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2855">#2855</a>; computer use on
+          Windows <a href="https://github.com/Leonxlnx/tastecode/pull/2837">#2837</a> (contracts,
+          additions only), <a href="https://github.com/Leonxlnx/tastecode/pull/2838">#2838</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2842">#2842</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2843">#2843</a>; and the test-only
+          fixes #2857 to #2862. #2644, #2836, #2855 and the four computer-use PRs each had a green
+          hosted CI run (Windows and macOS) on the head that merged, and hosted CI on dev 7dde4e57a
+          was green. #2855 and computer use merged only after independent security reviews found no
+          remaining way around their boundaries (the accepted limits of computer use, "consent and
+          visibility, not a sandbox", are in ARCHITECTURE.md). Closed without merging: #2840 (the
+          alternative to #2841), #2265, #2335, and #2709 (landed as #2854). Still open: pop-up
+          sign-in windows #2856. Not verified on this dev: a real agent turn using the computer, the
+          pill and stop key on a real desktop, real sign-ins next to the agent's session, packaged
           macOS or Linux builds.
         </p>
         <div class="lanes">
@@ -1045,41 +1075,94 @@
             </ul>
           </div>
 
-          <div class="lane l-todo">
-            <header>Held on December 11 <span class="count">3</span></header>
+          <div class="lane l-done">
+            <header>Merged in the night to December 12 <span class="count">7</span></header>
             <ul>
               <li>
-                <i class="tick"></i>
+                <i class="tick">✓</i>
                 <span
-                  >The rename
+                  >The product is called Syntax
+                  <span class="d">#2836; held on December 11, merged after Leon's go</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Computer use on Windows, off by default, allowed only at the computer, a pill and
+                  Ctrl+Alt+Esc to stop
                   <span class="d"
-                    >#2836 (rename to Syntax), open draft: waits for Leon's answer that the name is
-                    final</span
+                    >#2837 (contracts, additions only), #2838, #2842, #2843; after three security
+                    reviews and a delta review; no real agent turn has used it yet</span
                   >
                 </span>
               </li>
               <li>
-                <i class="tick"></i>
+                <i class="tick">✓</i>
                 <span
-                  >Computer use
-                  <span class="d"
-                    >#2837 (contracts), #2838, #2842, #2843, open drafts: wait for a real test with
-                    Leon and one open security question</span
-                  >
+                  >The agent's Browser pages run in a session of their own, without the user's
+                  sign-ins
+                  <span class="d">#2855; after two security reviews</span>
                 </span>
               </li>
               <li>
-                <i class="tick"></i>
+                <i class="tick">✓</i>
                 <span
-                  >Stream frames
-                  <span class="d">#2840, open draft: the alternative to #2841, parked</span>
+                  >A Claude Code turn that ends on an API error shows as an error
+                  <span class="d">#2644; tests follow the SDK types, not a captured frame</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >OpenCode 1.x replies saved as failed show their error
+                  <span class="d">#2854, landing #2709 (closed as landed)</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Release notes, release checklist, team facts
+                  <span class="d">#2802, #2803, #2804, docs</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Tests that held only on an idle machine
+                  <span class="d">#2857 to #2862, test-only</span>
                 </span>
               </li>
             </ul>
           </div>
 
           <div class="lane l-todo">
-            <header>Still open from December 10 <span class="count">10</span></header>
+            <header>Open or closed after the night <span class="count">2</span></header>
+            <ul>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Pop-up sign-in windows from Browser pages
+                  <span class="d"
+                    >#2856, open draft on top of #2855's branch: a third review found one blocker (a
+                    pop-up page could veto its own closing), fix under way</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Closed without merging
+                  <span class="d"
+                    >#2840 (stream frames, the alternative to #2841), #2265 (usage popover), #2335
+                    (select failed imports)</span
+                  >
+                </span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="lane l-todo">
+            <header>Still open from December 10 <span class="count">9</span></header>
             <ul>
               <li>
                 <i class="tick"></i>
@@ -1106,16 +1189,6 @@
                   <span class="d"
                     >row 71; #2755 and #2758 closed: Luneri builds dark mode from scratch
                     later</span
-                  >
-                </span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span
-                  >The rename
-                  <span class="d"
-                    >one source for the name is on dev (#2728, #2732); the rename itself is #2836,
-                    held (see above)</span
                   >
                 </span>
               </li>
@@ -1207,10 +1280,12 @@
               <li>
                 <i class="tick"></i>
                 <span
-                  >The held drafts
+                  >After the night's merges
                   <span class="d"
-                    >the new name (#2836); a real computer-use test and its security question
-                    (#2837, #2838, #2842, #2843); #2840 or keep #2841</span
+                    >a real computer-use test; its accepted limits (not a sandbox, other programs of
+                    the same user, provider sub-agents it cannot see) and its wording; the smaller
+                    weaknesses the reviews left in the agent's Browser session; pop-up windows
+                    (#2856); the names that keep "TasteCode" on purpose (#2836)</span
                   >
                 </span>
               </li>
@@ -1232,8 +1307,9 @@
                   <span class="d"
                     >launch Tuesday 2026-12-15 from dev, while the release tools accept only main;
                     the version number (0.5.1 now); Windows signing; Linux; the feedback key on each
-                    build machine; a real Claude Code turn; the new name; the drafts #2802 (release
-                    notes) and #2803 (release checklist, written for Monday) are his to edit</span
+                    build machine; a real Claude Code turn; the release notes and checklist (merged
+                    as drafts in #2802 and #2803, brought up to date on December 12) are his to
+                    edit</span
                   >
                 </span>
               </li>
