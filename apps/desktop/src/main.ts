@@ -34,6 +34,7 @@ import {
 import type { PreviewCaptureRequest } from '@harness/contracts'
 import { PRODUCT_NAME, PRODUCT_OS_NAME } from '@harness/contracts/product'
 import {
+  closeMainWindow,
   COMPUTER_USE_STOP_LABEL,
   ComputerUseOverlay,
   OVERLAY_BACKGROUND,
@@ -672,6 +673,8 @@ function startOwnedServer(): boolean {
     },
     onGaveUp: showServerFailureNotice,
     isReadyLine: (line: string) => line.startsWith(SERVER_READY_LINE),
+    // The server says when an agent uses the computer, and acts only once the pill is up.
+    onComputerUse: (using: boolean) => computerUseOverlay.update(using),
   }
   serverSupervisor =
     process.env['HARNESS_LEGACY_SERVER_PROCESS'] === '1'
@@ -732,6 +735,8 @@ function launchUtilityServer(
     killTree: () => killTree(server),
     requestShutdown: () => child.postMessage({ type: 'harness:shutdown' }),
     requestStopComputerUse: () => child.postMessage({ type: COMPUTER_USE_STOP_MESSAGE }),
+    onMessage: (listener) => child.on('message', (message: unknown) => listener(message)),
+    post: (message) => child.postMessage(message),
     onError: (listener) => {
       child.on('error', (type, location) => listener(new Error(`${type} at ${location}`)))
     },
@@ -827,11 +832,11 @@ function createWindow(): void {
   window.on('hide', closeSideChat)
   window.on('closed', closeSideChat)
 
-  window.on('close', (event) => {
-    if (!shouldHideWindowOnClose(process.platform, appIsQuitting)) return
-    event.preventDefault()
-    window.hide()
-  })
+  window.on('close', (event) =>
+    closeMainWindow(shouldHideWindowOnClose(process.platform, appIsQuitting), event, window, () =>
+      serverSupervisor?.stopComputerUse(),
+    ),
+  )
   window.on('closed', () => {
     if (mainWindow === window) {
       mainWindow = undefined
@@ -1408,12 +1413,6 @@ ipcMain.on('harness:runningAgents', (event, value: unknown) => {
   if (!isOwnRenderer(event.sender) || event.sender !== mainWindow?.webContents) return
   const count = parseRunningAgents(value)
   if (count !== undefined) runningAgents = count
-})
-
-// Whether an agent uses the computer, after every change: the overlay and its key.
-ipcMain.on('harness:computerUse', (event, value: unknown) => {
-  if (!isOwnRenderer(event.sender) || event.sender !== mainWindow?.webContents) return
-  computerUseOverlay.update(value === true)
 })
 
 // Chats whose agent works (not those waiting on the user), after every change

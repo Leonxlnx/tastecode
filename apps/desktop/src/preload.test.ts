@@ -89,14 +89,8 @@ describe('preload computer use', () => {
     send.mockReset()
   })
 
-  it('tells main whether an agent uses the computer, as a plain yes or no', () => {
-    api.reportComputerUse(true)
-    api.reportComputerUse('yes' as unknown as boolean)
-    api.reportComputerUse(false)
-    expect(send.mock.calls).toEqual([
-      ['harness:computerUse', true],
-      ['harness:computerUse', false],
-      ['harness:computerUse', false],
-    ])
+  it('gives the page no way to show or hide the pill: the server tells main directly', () => {
+    expect('reportComputerUse' in api).toBe(false)
+    expect(typeof api.onStopComputerUse).toBe('function')
   })
 })

@@ -35,6 +35,32 @@ export const SERVER_TREE_STOP_BUDGET_MS = 5_000
 const MAX_LOG_LINE = 64 * 1024
 /** The server stops every chat's computer use; mirrored in apps/server/src/desktop-message.ts. */
 export const COMPUTER_USE_STOP_MESSAGE = 'harness:stopComputerUse'
+/**
+ * The server says whether an agent uses the computer; mirrored in
+ * apps/server/src/computer-use/indicator.ts. The server acts only once this process answers
+ * with COMPUTER_USE_SHOWN_MESSAGE that it shows the pill.
+ */
+export const COMPUTER_USE_INDICATOR_MESSAGE = 'harness:computerUseIndicator'
+/** This process's answer; mirrored in apps/server/src/desktop-message.ts. */
+export const COMPUTER_USE_SHOWN_MESSAGE = 'harness:computerUseShown'
+
+/** The server's notice, or undefined for anything else: exactly its fields. */
+export function computerUseNotice(value: unknown): { seq: number; using: boolean } | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const keys = Reflect.ownKeys(value)
+  if (
+    keys.length !== 3 ||
+    !Object.hasOwn(value, 'type') ||
+    !Object.hasOwn(value, 'seq') ||
+    !Object.hasOwn(value, 'using') ||
+    !('type' in value && 'seq' in value && 'using' in value) ||
+    value.type !== COMPUTER_USE_INDICATOR_MESSAGE ||
+    !Number.isSafeInteger(value.seq) ||
+    typeof value.using !== 'boolean'
+  )
+    return undefined
+  return { seq: value.seq as number, using: value.using }
+}
 
 type SupervisorCallbacks = {
   onLog: (line: string) => void
@@ -42,6 +68,11 @@ type SupervisorCallbacks = {
   onGaveUp?: (() => void) | undefined
   /** Whether a line the running server wrote says it now accepts connections. */
   isReadyLine?: ((line: string) => boolean) | undefined
+  /**
+   * The server says whether an agent uses the computer: show or hide the pill and the stop
+   * key, and return whether the pill is shown now. Also called with false when the server ends.
+   */
+  onComputerUse?: ((using: boolean) => boolean) | undefined
 }
 
 type CommandSupervisorOptions = {
@@ -65,6 +96,10 @@ export type SupervisedServerProcess = {
   requestShutdown?: () => void | Promise<void>
   /** Asks the server to stop every chat's computer use, over the same private channel. */
   requestStopComputerUse?: () => void
+  /** Messages the server sends this process over the private channel. */
+  onMessage?: (listener: (value: unknown) => void) => void
+  /** Sends the server a message over the private channel. */
+  post?: (message: unknown) => void
   onError: (listener: (error: unknown) => void) => void
   onExit: (listener: (code: number | null, signal: NodeJS.Signals | null) => void) => void
 }
@@ -95,6 +130,10 @@ function supervisedChildProcess(child: ChildProcess): SupervisedServerProcess {
     requestStopComputerUse: () => {
       if (child.connected) child.send({ type: COMPUTER_USE_STOP_MESSAGE }, () => undefined)
     },
+    onMessage: (listener) => child.on('message', listener),
+    post: (message) => {
+      if (child.connected) child.send(message as object, () => undefined)
+    },
     onError: (listener) => child.on('error', listener),
     onExit: (listener) => child.on('exit', listener),
   }
@@ -112,6 +151,8 @@ export class ServerSupervisor {
   /** The running child wrote its ready line. Reset by every launch attempt. */
   #ready = false
   #readyWaiters = new Set<() => void>()
+  /** The running server last said an agent uses the computer. */
+  #usingComputer = false
 
   constructor(options: SupervisorOptions) {
     this.#options = options
@@ -217,6 +258,7 @@ export class ServerSupervisor {
     }
     forward(child.stdout)
     forward(child.stderr)
+    child.onMessage?.((value) => this.#serverMessage(child, value))
     child.onError((error) => {
       this.#options.onLog(`server failed to start: ${String(error)}`)
       this.#onExit(child)
@@ -284,8 +326,39 @@ export class ServerSupervisor {
     return this.#stopPromise
   }
 
+  /**
+   * The server's notice about computer use: the pill and key follow it, and the server hears
+   * whether the pill is shown, since it acts only once it is. The window's page has no part.
+   */
+  #serverMessage(child: SupervisedServerProcess, value: unknown): void {
+    if (this.#child !== child) return
+    const notice = computerUseNotice(value)
+    if (!notice) return
+    let shown = false
+    try {
+      shown = this.#options.onComputerUse?.(notice.using) === true
+    } catch (error) {
+      this.#options.onLog(`computer-use pill failed: ${String(error)}`)
+    }
+    this.#usingComputer = notice.using
+    try {
+      child.post?.({ type: COMPUTER_USE_SHOWN_MESSAGE, seq: notice.seq, shown })
+    } catch (error) {
+      this.#options.onLog(`could not answer the server about the pill: ${String(error)}`)
+    }
+  }
+
   #onExit(child: SupervisedServerProcess): void {
     if (this.#child !== child) return
+    // A server that is gone uses nothing: the pill and key go.
+    if (this.#usingComputer) {
+      this.#usingComputer = false
+      try {
+        this.#options.onComputerUse?.(false)
+      } catch {
+        // Logged when it was shown; nothing more to do here.
+      }
+    }
     this.#child = undefined
     this.#ready = false
     // This attempt is over: its waiters go and find out what holds the port.

@@ -7,7 +7,9 @@
  * The pill never takes a click or the keyboard focus (the agent's clicks land in the app under
  * it, as on the picture it saw) and is left out of screen captures, so the agent's screenshots
  * show the desktop as it is. The key works while any chat uses the computer and is given back
- * when none does. Only the main window's page reports; it hides the pill when it goes.
+ * when none does. The server tells this process directly when the computer comes into use and
+ * when it is free again (server-supervisor.ts), not the window's page, and acts only once this
+ * process answers that the pill is up.
  */
 import type { Rectangle } from 'electron'
 
@@ -69,6 +71,23 @@ export type ComputerUseOverlayDeps = {
   log(line: string): void
 }
 
+/**
+ * The main window's close button. On Windows (and macOS) it only hides the window, and then
+ * nobody sees the chat's Stop: computer use stops, as at Stop, whether the window hides or
+ * closes. Minimizing is not a close and leaves it running.
+ */
+export function closeMainWindow(
+  hideOnClose: boolean,
+  event: { preventDefault(): void },
+  window: { hide(): void },
+  stopComputerUse: () => void,
+): void {
+  stopComputerUse()
+  if (!hideOnClose) return
+  event.preventDefault()
+  window.hide()
+}
+
 export class ComputerUseOverlay {
   #deps: ComputerUseOverlayDeps
   #window: OverlayWindow | undefined
@@ -85,8 +104,13 @@ export class ComputerUseOverlay {
     return this.#using
   }
 
-  update(using: boolean): void {
-    if (using === this.#using) return
+  /**
+   * Shows or hides the pill and the key. Returns whether the pill is up now: the server acts
+   * on the computer only once it is. A key that could not be had is no reason to refuse: the
+   * pill then does not name it, and the chat's Stop and the pill still say what goes on.
+   */
+  update(using: boolean): boolean {
+    if (using === this.#using && (!using || this.#pillUp())) return this.#pillUp()
     this.#using = using
     if (using) {
       // The key first: the pill names it only when it works.
@@ -96,21 +120,31 @@ export class ComputerUseOverlay {
           this.#deps.log(`could not register ${COMPUTER_USE_STOP_KEY}; another app may hold it`)
       }
       const words = this.#key ? this.#deps.words : this.#deps.wordsWithoutKey
-      const bounds = overlayBounds(this.#deps.workArea())
-      if (this.#window && !this.#window.isDestroyed() && this.#shownWords !== words) {
-        this.#window.destroy()
+      try {
+        const bounds = overlayBounds(this.#deps.workArea())
+        if (this.#window && !this.#window.isDestroyed() && this.#shownWords !== words) {
+          this.#window.destroy()
+        }
+        if (!this.#window || this.#window.isDestroyed()) {
+          this.#window = this.#deps.createWindow(bounds, overlayPage(words))
+          this.#shownWords = words
+        } else {
+          this.#window.setBounds(bounds)
+        }
+        this.#window.showInactive()
+      } catch (error) {
+        this.#deps.log(`could not show the computer-use pill: ${String(error)}`)
+        return false
       }
-      if (!this.#window || this.#window.isDestroyed()) {
-        this.#window = this.#deps.createWindow(bounds, overlayPage(words))
-        this.#shownWords = words
-      } else {
-        this.#window.setBounds(bounds)
-      }
-      this.#window.showInactive()
-    } else {
-      if (this.#window && !this.#window.isDestroyed()) this.#window.hide()
-      this.#releaseKey()
+      return this.#pillUp()
     }
+    if (this.#window && !this.#window.isDestroyed()) this.#window.hide()
+    this.#releaseKey()
+    return false
+  }
+
+  #pillUp(): boolean {
+    return this.#using && this.#window !== undefined && !this.#window.isDestroyed()
   }
 
   dispose(): void {

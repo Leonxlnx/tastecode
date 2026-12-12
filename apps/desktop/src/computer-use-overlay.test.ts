@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  closeMainWindow,
   COMPUTER_USE_STOP_KEY,
   ComputerUseOverlay,
   overlayBounds,
@@ -105,6 +106,32 @@ describe('computer-use overlay', () => {
     expect(windows[1]!.shown).toBe(true)
   })
 
+  it('says whether the pill is up, which is what the server waits for', () => {
+    const { overlay, windows } = setup()
+    expect(overlay.update(true)).toBe(true)
+    expect(overlay.update(true)).toBe(true)
+    expect(overlay.update(false)).toBe(false)
+    // The pill window was closed under it (it should not be): the next notice opens a new one.
+    expect(overlay.update(true)).toBe(true)
+    windows[0]!.destroy()
+    expect(overlay.update(true)).toBe(true)
+    expect(windows).toHaveLength(2)
+  })
+
+  it('a key another app holds is no reason to refuse: the pill is up without naming it', () => {
+    const { overlay } = setup({ keyTaken: true })
+    expect(overlay.update(true)).toBe(true)
+  })
+
+  it('answers no when the pill cannot be shown, and says why in the log', () => {
+    const { overlay, deps } = setup()
+    deps.createWindow = () => {
+      throw new Error('no display')
+    }
+    expect(overlay.update(true)).toBe(false)
+    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining('no display'))
+  })
+
   it('is gone for good on dispose', () => {
     const { overlay, windows, keys } = setup()
     overlay.update(true)
@@ -112,6 +139,30 @@ describe('computer-use overlay', () => {
     expect(windows[0]!.destroyed).toBe(true)
     expect(keys.size).toBe(0)
     expect(overlay.shown).toBe(false)
+  })
+
+  describe("the main window's close button", () => {
+    const parts = () => ({
+      event: { preventDefault: vi.fn() },
+      window: { hide: vi.fn() },
+      stop: vi.fn(),
+    })
+
+    it('where it only hides the window (Windows), stops computer use as Stop does', () => {
+      const { event, window, stop } = parts()
+      closeMainWindow(true, event, window, stop)
+      expect(stop).toHaveBeenCalledOnce()
+      expect(event.preventDefault).toHaveBeenCalledOnce()
+      expect(window.hide).toHaveBeenCalledOnce()
+    })
+
+    it('where it closes the window, stops it too and lets the window close', () => {
+      const { event, window, stop } = parts()
+      closeMainWindow(false, event, window, stop)
+      expect(stop).toHaveBeenCalledOnce()
+      expect(event.preventDefault).not.toHaveBeenCalled()
+      expect(window.hide).not.toHaveBeenCalled()
+    })
   })
 
   it('is a page with its words only: no script, nothing loaded, the words escaped', () => {

@@ -21,22 +21,14 @@ let state: ComputerUseState = host.engine ? NOTHING : { ...NOTHING, known: true 
 let watching = false
 const listeners = new Set<() => void>()
 
-/** The desktop shell shows over every app that an agent uses the computer, and has a key
-    that stops it: told after every change, from the start. */
+/** The desktop shell's key that stops computer use. The shell learns from the server, not from
+    this page, when an agent uses the computer. */
 const shell = host.engine ? shellBridge() : undefined
-let told: boolean | undefined
-const tellShell = () => {
-  const using = state.using.length > 0
-  if (using === told) return
-  told = using
-  shell?.reportComputerUse?.(using)
-}
 
 if (host.engine) {
   host.on((message) => {
     if (message.type !== 'computer.state') return
     state = message.computer
-    tellShell()
     for (const listener of listeners) listener()
   })
 }
@@ -52,12 +44,7 @@ const subscribe = (listener: () => void) => {
 
 export const useComputerUse = () => useSyncExternalStore(subscribe, () => state)
 
-if (shell?.reportComputerUse) {
-  tellShell()
-  shell.onStopComputerUse?.(() => stopAllComputerUse())
-  // Heard from the start, so the shell knows even before anything on screen reads it.
-  subscribe(() => {})
-}
+shell?.onStopComputerUse?.(() => stopAllComputerUse())
 
 /** Whether this chat uses the computer right now. */
 export const useUsingComputer = (chat: string | null) =>
