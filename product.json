@@ -1,5 +1,5 @@
 {
   "$comment": "The product's visible name, in one place. name: what text says. osName: what the operating system shows (window titles, tray, installer, shortcuts, the macOS app). After a change run node tools/scripts/product-name.js --write. The identity installed copies rely on (app id, data folders, release repository, installer asset names) is not here and does not follow the name: tools/scripts/product-name-allowlist.json lists it.",
-  "name": "TasteCode",
-  "osName": "Taste Code"
+  "name": "Syntax",
+  "osName": "Syntax"
 }

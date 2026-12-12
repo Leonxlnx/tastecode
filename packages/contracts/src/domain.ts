@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { AccountIdSchema, DEFAULT_ACCOUNT_ID, ProviderIdSchema } from './ids.js'
+import { PRODUCT_NAME } from './product.js'
 
 /**
  * The provider-agnostic model every adapter translates into.
@@ -655,7 +656,7 @@ export const ProviderAccountSchema = z
       context.addIssue({
         code: 'custom',
         path: ['managed'],
-        message: 'the default account uses the CLI folder, which TasteCode does not manage',
+        message: `the default account uses the CLI folder, which ${PRODUCT_NAME} does not manage`,
       })
     }
   })

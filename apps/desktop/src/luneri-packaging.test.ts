@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { PRODUCT_OS_NAME } from '@harness/contracts/product'
 
 const manifest = JSON.parse(
   readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'),
@@ -37,7 +38,7 @@ describe("desktop packaging of the designer's interface", () => {
   })
 
   it('keeps the product identity and update feed', () => {
-    expect(manifest.productName).toBe('Taste Code')
+    expect(manifest.productName).toBe(PRODUCT_OS_NAME)
     expect(manifest.build.appId).toBe('dev.tastecode.desktop')
     expect(manifest.build.publish).toEqual([
       expect.objectContaining({ provider: 'github', owner: 'Leonxlnx', repo: 'tastecode' }),

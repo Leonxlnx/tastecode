@@ -71,7 +71,7 @@ export function updateFeedVerdicts(
   const published = rows.filter(
     (release) => !release.draft && release.published_at && versionOf(release.tag_name),
   )
-  if (published.length === 0) throw new Error('No published TasteCode release was found.')
+  if (published.length === 0) throw new Error(`No published release was found in ${repository}.`)
   const byDate = [...published].sort(
     (a, b) => Date.parse(b.published_at) - Date.parse(a.published_at),
   )[0]

@@ -18,6 +18,7 @@ import {
 import type { AgentAccountRoom } from './subagent-account.js'
 import { SUBAGENT_LIMITS } from './subagent-limits.js'
 import { Store } from './store.js'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
 
@@ -383,7 +384,9 @@ describe('SubagentBroker', () => {
     }
     await expect(
       f.broker.start({ threadId: 'third' }, { provider: 'codex', task: 'x' }),
-    ).rejects.toThrow(`TasteCode runs at most ${SUBAGENT_LIMITS.runningInApp} sub-agents at once`)
+    ).rejects.toThrow(
+      `${PRODUCT_NAME} runs at most ${SUBAGENT_LIMITS.runningInApp} sub-agents at once`,
+    )
   })
 
   it('updates the parent row at most once a second, and at once on a state change', async () => {
@@ -491,7 +494,7 @@ describe('SubagentBroker', () => {
     expect(short.length).toBe(SUBAGENT_LIMITS.resultCharacters)
     expect(short.startsWith('aaaa')).toBe(true)
     expect(short.endsWith('zzzz')).toBe(true)
-    expect(short).toContain('[… shortened by TasteCode …]')
+    expect(short).toContain(`[… shortened by ${PRODUCT_NAME} …]`)
   })
 
   it('cuts a report and a task without halving an emoji', async () => {
@@ -1133,6 +1136,6 @@ describe('sub-agents on other accounts', () => {
     expect(listed.providers.find((entry) => entry.provider === 'claude-code')).not.toHaveProperty(
       'accounts',
     )
-    expect(listed.accounts).toMatch(/TasteCode chooses the account/)
+    expect(listed.accounts).toContain(`${PRODUCT_NAME} chooses the account`)
   })
 })
