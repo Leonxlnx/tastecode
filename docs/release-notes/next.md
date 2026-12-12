@@ -1,7 +1,7 @@
 # Release notes draft: the release after 0.5.1
 
 Draft for Leon, written 2026-12-10 from `dev` at `1036fae8d` and brought up to date on
-2026-12-12 from `dev` at `05ef2bb2f`, then again that morning from `dev` at `7dde4e57a`. Every word users see is Leon's to change. The release
+2026-12-12 from `dev` at `05ef2bb2f`, then again that morning from `dev` at `7dde4e57a` and `49cf5ba88`. Every word users see is Leon's to change. The release
 is planned for Tuesday 2026-12-15, cut from `dev` with the new interface (`apps/ui`); the
 latest public release before it is v0.5.1. The repository had no release-notes file: until
 now the notes were written straight into the GitHub release body (see
@@ -55,7 +55,8 @@ Downloads, Verification) so its first part can be pasted into the release body.
   from the bar above the page. The Browser keeps your sign-ins, runs Chrome extensions, asks
   before a site uses the camera, microphone or notifications, saves downloads, and can find
   and zoom. Pages the agent opens run in a browser session of their own, without your
-  sign-ins, site data or extensions, and empty at every start.
+  sign-ins, site data or extensions, and empty at every start. A pop-up a site opens when you
+  click, such as a sign-in window, opens as a small window of its own.
 - **Computer use (Windows).** An agent can look at your screen and click, type and scroll, once
   you turn it on in Settings › Agents; it is off until then. Each chat asks first, and only the
   window on your computer can allow it, not a paired phone. While an agent uses the computer, a
@@ -153,6 +154,8 @@ evening.
   macOS has no driver. The agent's own browser session: Electron runs of the PR only, no
   installed app, no real sign-ins. Claude API errors: the tests follow the SDK's type
   definitions, not a captured frame from a real refused request.
+- Added after #2856 merged (dev `49cf5ba88`): pop-up windows. Electron runs of the PR only; no
+  real sign-in through a pop-up, no installed app, no macOS or Linux.
 
 - Not seen in any packaged app: Helpers on another account and its switch (#2729, #2757; fake
   server only), carry on as another account (#2756; fake server only, 5 of 6 flow checks),
@@ -222,6 +225,7 @@ evening.
 | Animated background                                                     | #2839                                                                                      |
 | Browser sign-ins, extensions, permissions, downloads, find, zoom        | #2834                                                                                      |
 | The agent's pages in a session of their own                             | #2855                                                                                      |
+| Pop-up windows                                                          | #2856                                                                                      |
 | Computer use                                                            | #2837 (contracts), #2838, #2842, #2843                                                     |
 | Claude API errors shown as errors                                       | #2644                                                                                      |
 | Skills and servers of a second account; `.mcp.json` label               | #2823, #2826, #2833; #2835 (qa.md bug 37)                                                  |
