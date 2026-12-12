@@ -18,6 +18,8 @@
  * is refused with the error "OWN_WINDOW" and nothing is sent; without the list no input goes.
  * Answers: {"id":n,"ok":true,...} or {"id":n,"ok":false,"error":"..."}; first {"ready":true}.
  * Coordinates are physical pixels of the main display: the process declares itself DPI aware.
+ * Every click and wheel notch is one SendInput call that moves the pointer to the point it
+ * checked and presses there, so the user's own mouse cannot move the pointer in between.
  */
 
 const CSHARP = String.raw`
@@ -42,12 +44,12 @@ public static class HarnessComputer {
 
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
-  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, INPUT[] inputs, int size);
   [DllImport("user32.dll")] static extern short VkKeyScan(char ch);
   [DllImport("user32.dll")] static extern uint GetDoubleClickTime();
   [StructLayout(LayoutKind.Sequential)]
   struct POINT { public int X; public int Y; }
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT point);
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT point);
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
@@ -88,6 +90,9 @@ public static class HarnessComputer {
   const uint KEYEVENTF_EXTENDEDKEY = 0x1;
   const uint KEYEVENTF_KEYUP = 0x2;
   const uint KEYEVENTF_UNICODE = 0x4;
+  const uint MOUSEEVENTF_MOVE = 0x1;
+  const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
+  const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
   const uint MOUSEEVENTF_LEFTDOWN = 0x2;
   const uint MOUSEEVENTF_LEFTUP = 0x4;
   const uint MOUSEEVENTF_RIGHTDOWN = 0x8;
@@ -147,10 +152,22 @@ public static class HarnessComputer {
     }
   }
 
-  static INPUT Mouse(uint flags, int data) {
+  // One coordinate as absolute SendInput input wants it: 0..65535 across the whole virtual
+  // desktop (every monitor; the main one starts at 0, others may lie left of or above it),
+  // aimed at the middle of the pixel so Windows' rounding back lands on that pixel.
+  public static int Normalize(int value, int origin, int size) {
+    if (size < 1) throw new Exception("Windows reported no screen.");
+    long n = ((long)(value - origin) * 65536 + 32768) / size;
+    return (int)Math.Max(0, Math.Min(65535, n));
+  }
+
+  // A pointer event pinned to (x, y): Windows moves the pointer there as part of this event.
+  static INPUT At(int x, int y, uint flags, int data) {
     INPUT input = new INPUT();
     input.type = INPUT_MOUSE;
-    input.u.mi.dwFlags = flags;
+    input.u.mi.dx = Normalize(x, GetSystemMetrics(76), GetSystemMetrics(78));
+    input.u.mi.dy = Normalize(y, GetSystemMetrics(77), GetSystemMetrics(79));
+    input.u.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | flags;
     input.u.mi.mouseData = unchecked((uint)data);
     return input;
   }
@@ -171,11 +188,21 @@ public static class HarnessComputer {
     return input;
   }
 
-  static void MoveTo(int x, int y) {
+  // Moves the pointer to (x, y) alone first and confirms it arrived there. Where Windows maps
+  // the absolute point elsewhere (for example monitors with different scaling), the point the
+  // check sees is not the one a press would reach: then nothing is pressed.
+  static void PointTo(int x, int y) {
     int sw = Width(), sh = Height();
     if (x < 0 || y < 0 || x >= sw || y >= sh) throw new Exception("The point is outside the screen.");
-    if (!SetCursorPos(x, y)) throw new Exception("Windows did not move the pointer.");
-    Thread.Sleep(30);
+    for (int attempt = 0; attempt < 3; attempt++) {
+      Send(new INPUT[] { At(x, y, 0, 0) });
+      for (int wait = 0; wait < 10; wait++) {
+        Thread.Sleep(10);
+        POINT at;
+        if (GetCursorPos(out at) && at.X == x && at.Y == y) return;
+      }
+    }
+    throw new Exception("The pointer did not stay on the point, so no click or scroll was sent. Try again; if it keeps failing, the screen's scaling may not be supported.");
   }
 
   public static void Click(int x, int y, string button, int count) {
@@ -183,26 +210,26 @@ public static class HarnessComputer {
     if (button == "right") { down = MOUSEEVENTF_RIGHTDOWN; up = MOUSEEVENTF_RIGHTUP; }
     else if (button == "middle") { down = MOUSEEVENTF_MIDDLEDOWN; up = MOUSEEVENTF_MIDDLEUP; }
     GuardPoint(x, y);
-    MoveTo(x, y);
+    PointTo(x, y);
     int gap = (int)Math.Min(60, GetDoubleClickTime() / 4);
     for (int i = 0; i < count; i++) {
       GuardPoint(x, y);
-      Send(new INPUT[] { Mouse(down, 0), Mouse(up, 0) });
+      Send(new INPUT[] { At(x, y, 0, 0), At(x, y, down, 0), At(x, y, up, 0) });
       if (i + 1 < count) Thread.Sleep(gap);
     }
   }
 
   public static void Scroll(int x, int y, int dx, int dy) {
     GuardPoint(x, y);
-    MoveTo(x, y);
+    PointTo(x, y);
     for (int i = 0; i < Math.Abs(dy); i++) {
       GuardPoint(x, y);
-      Send(new INPUT[] { Mouse(MOUSEEVENTF_WHEEL, dy > 0 ? -WHEEL_DELTA : WHEEL_DELTA) });
+      Send(new INPUT[] { At(x, y, 0, 0), At(x, y, MOUSEEVENTF_WHEEL, dy > 0 ? -WHEEL_DELTA : WHEEL_DELTA) });
       Thread.Sleep(15);
     }
     for (int i = 0; i < Math.Abs(dx); i++) {
       GuardPoint(x, y);
-      Send(new INPUT[] { Mouse(MOUSEEVENTF_HWHEEL, dx > 0 ? WHEEL_DELTA : -WHEEL_DELTA) });
+      Send(new INPUT[] { At(x, y, 0, 0), At(x, y, MOUSEEVENTF_HWHEEL, dx > 0 ? WHEEL_DELTA : -WHEEL_DELTA) });
       Thread.Sleep(15);
     }
   }
