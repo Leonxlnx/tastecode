@@ -2272,8 +2272,8 @@ export class Orchestrator {
   }
 
   /**
-   * Follows the sub-agents an engine runs itself (no TasteCode chat of their own), from the
-   * snapshot engines put on the spawning call. Such a sub-agent calls TasteCode's agent tools
+   * Follows the sub-agents an engine runs itself (no chat of their own here) that the engine
+   * reports, from the snapshot it puts on the spawning call. Such a sub-agent calls the agent tools
    * through its parent's connection, as if it were the parent.
    */
   #noteEngineSubagent(threadId: string, item: Item): void {
@@ -2324,8 +2324,10 @@ export class Orchestrator {
         'Only the chat the user talks to can use the computer, not a sub-agent or a side chat.',
       )
     }
-    // A call through this chat's connection may come from one of the engine's own
-    // sub-agents: none may use the computer, so nothing does while one runs.
+    // A call through this chat's connection may come from one of the provider's own
+    // sub-agents, which the server cannot tell from the chat: nothing uses the computer while
+    // the provider REPORTS one running. A sub-agent it does not report (several from one call,
+    // nested, or reported late) is not covered and acts under the chat's permission.
     if (this.#engineSubagents.has(threadId)) {
       throw new AgentToolError(
         'Computer use is not available while a sub-agent of this chat is running. Continue without it, or try again when it is done.',

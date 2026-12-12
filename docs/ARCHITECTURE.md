@@ -1127,12 +1127,13 @@ same behaviour (`apps/server/src/computer-use/`).
   and only where a driver exists. Each chat then asks before its first action, whatever its
   access level, through the same server-owned `permissions` approval that sub-agent starts use:
   approve holds for the turn, approve-session for the chat. TasteCode's own sub-agents and side
-  chats get no agent-tools token, and the turn check refuses a chat with a parent as well. An
-  engine's own sub-agents (Claude Code's Agent/Task, Codex's and Grok's) call the tools through
-  their parent's token, so the server cannot tell them from the parent; instead it refuses every
-  computer-use call in a chat while the engine reports one of its sub-agents running (the
-  `subagent` snapshot on the spawning call, a shared contract). This holds only as far as the
-  engine reports its sub-agents before they act.
+  chats get no agent-tools token, and the turn check refuses a chat with a parent as well. A
+  provider's own sub-agents call the tools through their parent's token, so the server cannot
+  tell them from the parent. Computer use is refused in a chat while its provider reports one of
+  its own sub-agents running (the `subagent` snapshot with state `running` on an item, a shared
+  contract). That is so for Claude Code's Agent/Task calls. A provider that starts several
+  agents in one call, nests them, or does not report them (or reports one only after it acted)
+  is not covered: such a sub-agent then acts under the chat's permission.
 - **Only the computer allows it.** A request counts as the desktop's only when its connection
   proved it is this launch's own app window (the per-launch instance token as WebSocket
   subprotocol). A phone link is a phone; anything else is unknown and treated like a phone. So
@@ -1143,8 +1144,11 @@ same behaviour (`apps/server/src/computer-use/`).
 - **Work from elsewhere asks again.** Every prompt carries who sent it. A prompt, steer or answer
   that did not come from the proven window takes back the chat's permission (turn and "Always");
   so does a queued prompt from elsewhere when it starts or is steered into a turn, whoever moves
-  it, and a question already open is asked anew. Queued prompts from the window are remembered
-  in memory only; one restored after a restart counts as from elsewhere.
+  it, and a question already open is asked anew. Where a queued prompt came from is stored on
+  that queued prompt, by the server, from the connection that sent it into that chat; an id the
+  client chose (`clientSubmissionId`) decides nothing. It is kept in memory only and goes with
+  the prompt; one reloaded from the database (after a restart or a failed start) counts as from
+  elsewhere.
 - **The app itself is off limits.** The driver sends no click or wheel to a window of the app's
   own processes (the desktop process that started the server, and the server), and no key or
   text while one has the keyboard focus; the check runs in the helper right before each
@@ -1155,6 +1159,22 @@ same behaviour (`apps/server/src/computer-use/`).
   the turn; the turn's own end or a cancelled call also ends an action under way. Any Stop of the
   chat (its Stop button, Stop all) takes "Always" back too, and computer use stops for every chat
   when the app's last proven window disconnects.
+- **Always visible, or nothing happens.** The server tells the desktop process directly, over its
+  private channel (not through the window's page), when the computer comes into use and when it
+  is free again (`computer-use/indicator.ts`). The desktop shows a pill over every app and
+  registers the stop key from that notice and answers whether the pill is up. No action, a
+  screenshot included, runs before that answer; with no answer within 3 seconds, or an answer
+  that the pill cannot be shown, the action is refused with a plain error and nothing is sent.
+  A stop key another app holds does not block it: the pill then does not name the key. The stop
+  key and the main window's close button (on Windows it only hides the window) each stop
+  computer use for every chat, as Stop does; minimizing does not.
+- **What it is not.** Computer use is consent and visibility, not a sandbox. An agent that was
+  allowed to use the computer controls the desktop as a person would; the own-window check stops
+  only the driver's direct input into the app, so through other programs (a terminal, a script
+  that sends input, the on-screen keyboard) it could still operate the app itself, including its
+  questions and settings. Any process that runs as the same user, an agent with an auto-approved
+  shell included, can do what the user can, with or without computer use. The setting lives in
+  the app's database, which such a process can write.
 - **Windows driver.** A Windows PowerShell 5.1 script compiles a small C# class once and answers
   JSON lines on stdio: GDI `CopyFromScreen` for the picture, `SendInput` for pointer, wheel and
   keys (Unicode typing), DPI-aware. It runs with `-File` from the data folder through the system
