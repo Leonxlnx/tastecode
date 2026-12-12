@@ -16,9 +16,11 @@
  * AGENT_BROWSER_PARTITION): never the user's sign-ins, site data, extensions or permissions;
  * every permission refused, every download dropped. Every read and action of a command goes
  * through the desktop shell, which refuses it for any tab that isn't in that session
- * (apps/desktop `agent-browser-access.ts`). A command for a Browser tab that shows a page in
- * the user's session first moves the tab into the agent's session: a new page there, the same
- * address reloaded, signed out. Nothing an agent asks ever runs in the user's session.
+ * (apps/desktop `agent-browser-access.ts`). A page in the user's session is never the agent's:
+ * a command other than open or navigate is refused while the Browser shows one, and an agent
+ * never learns its address, title or text. An agent's open starts a new empty page in its own
+ * session and the shell loads the address there. Nothing an agent asks ever runs in the user's
+ * session.
  *
  * Only the desktop app drives it: a plain browser's iframe can't be scripted across sites.
  */
@@ -140,7 +142,7 @@ const REFUSED_FIELD = {
 } as const
 
 /** What the agent reads when there's no page to act on. */
-export const NO_PAGE = 'No page is open in the browser. Open one first.'
+export const NO_PAGE = 'No page of yours is open in the browser. Open one first.'
 
 /**
  * Runs one command on a page and answers it. Every refusal is an `ok: false` answer with a
@@ -456,26 +458,28 @@ function loaded(view: HTMLElement) {
   })
 }
 
+/** The page an agent's new view starts on: the agent's address is loaded by the shell. */
+export const AGENT_BLANK = 'about:blank'
+
 /**
  * The Browser's part: while it's the tab up, it runs the agent's commands in its page, and
- * gives the bar what to show and Stop. `first`: the page it first opened (its view mounts
- * with it), null with none; `url`: where its page is now; `session`: which session its page
- * runs in; `mount`: changes whenever a new view (page) is mounted; `ready`: its view has said
- * dom-ready; `open`: opens a page as its address field would, in the session named (a new view
- * when the session changes).
+ * gives the bar what to show and Stop. `hasPage`: a view (page) is mounted; `session`: which
+ * session its page runs in; `mount`: changes whenever a new view (page) is mounted; `ready`:
+ * its view has said dom-ready; `open`: opens a page as its address field would, in the
+ * session named (a new view when the session changes). It is never told where a page is: an
+ * agent learns the address of its own pages from the shell, which answers only for them.
  */
 export function useAgentBrowser(pane: {
   active: boolean
   view: RefObject<HTMLElement | null>
   ready: RefObject<boolean>
-  first: string | null
-  url: string
+  hasPage: boolean
   session: BrowserSessionKind
   mount: number
   open: (url: string, session: BrowserSessionKind) => void
 }): { use: AgentUse | null; stop: () => void } {
   const current = useAgentUse()
-  const { active, ready, first, session, mount } = pane
+  const { active, ready, hasPage, session, mount } = pane
   // Electron's <webview>, typed where the agent's commands use it.
   const view = pane.view as RefObject<AgentWebview | null>
   const command = current?.command ?? null
@@ -511,13 +515,13 @@ export function useAgentBrowser(pane: {
 
   // A view mounted in the agent's session, handed to the command waiting for it.
   useEffect(() => {
-    if (first && session === 'agent' && view.current) mounted.current?.(view.current)
-  }, [first, session, mount, view])
+    if (hasPage && session === 'agent' && view.current) mounted.current?.(view.current)
+  }, [hasPage, session, mount, view])
 
-  // The page's console, kept while the agent uses this page.
+  // The page's console, kept while the agent uses this page; never a page in the user's session.
   useEffect(() => {
     const target = view.current
-    if (!first || !target) return
+    if (!hasPage || session !== 'agent' || !target) return
     const onConsole = (e: Event) => {
       if (driven.current === undefined) return
       const { level, message } = e as ConsoleEvent
@@ -530,7 +534,7 @@ export function useAgentBrowser(pane: {
       target.removeEventListener('console-message', onConsole)
       release()
     }
-  }, [first, mount, view])
+  }, [hasPage, session, mount, view])
 
   // The agent done with it (the bar gone): the shell no longer counts it as driven.
   useEffect(() => {
@@ -556,32 +560,23 @@ export function useAgentBrowser(pane: {
           throw shellError(error)
         })
       const now = latest.current
-      let target = now.first && now.session === 'agent' ? view.current : null
+      let target = now.hasPage && now.session === 'agent' ? view.current : null
       if (!target) {
-        // No page yet, or one in the user's session: the agent's page opens in its own session,
-        // as if typed in the address field. A user's page is reloaded there (signed out) first.
-        const opens = command.action === 'open' || command.action === 'navigate'
-        const to = opens ? command.url : now.first ? now.url : null
-        if (!to) return refuse(NO_PAGE)
-        if (!/^https?:\/\//i.test(to)) return refuse('That is not an http or https page.')
+        // No page of the agent's (none, or the user's own in the user's session, which an agent
+        // never reads, reloads or learns the address of): only open and navigate get a page,
+        // a new empty one in the agent's session. Its address is loaded by the shell below,
+        // which refuses a page that isn't in the agent's session.
+        if (command.action !== 'open' && command.action !== 'navigate') return refuse(NO_PAGE)
+        if (!/^https?:\/\//i.test(command.url)) return refuse('That is not an http or https page.')
         const arrived = new Promise<AgentWebview>((resolve) => {
           mounted.current = resolve
         })
-        now.open(to, 'agent')
+        now.open(AGENT_BLANK, 'agent')
         target = await arrived
         mounted.current = null
         const load = loaded(target)
         await attached(target)
-        const id = await drive(target)
-        try {
-          await load
-        } catch (error) {
-          return refuse(error instanceof Error ? error.message : String(error))
-        }
-        if (opens) {
-          const where = (await act(id, { kind: 'page' })) as { url: string; title: string }
-          return { id: command.id, ok: true, url: where.url, title: where.title }
-        }
+        await load
       } else {
         await once(target, 'dom-ready', ready.current === true)
       }

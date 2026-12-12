@@ -30,8 +30,11 @@ export const AGENT_BROWSER_PARTITION = 'harness-agent-browser'
  */
 export const AGENT_BROWSER_REQUEST = 'agent'
 
-/** Which of the two Browser sessions a session is. */
-export type BrowserSessionKind = 'user' | 'agent'
+/**
+ * Which of the two Browser sessions a session is. 'unknown': a tab attached in a session main
+ * could name as neither (it fails closed: no permissions, no downloads, no agent access).
+ */
+export type BrowserSessionKind = 'user' | 'agent' | 'unknown'
 
 const configuredSessions = new WeakMap<Session, BrowserSessionKind>()
 let userSession: Session | undefined
@@ -72,6 +75,8 @@ export type BrowserSessionServices = {
   download?: (item: DownloadItem, embedder: WebContents | undefined) => void
   /** The agent's session (made from AGENT_BROWSER_PARTITION), to tell a guest's session apart. */
   agentSession?: () => Session
+  /** The user's session (made from BROWSER_PARTITION): only a tab in it gets the user's rules. */
+  userSession?: () => Session
   /** Pop-up windows (browser-popup-windows.ts); without it every pop-up loads in its own tab. */
   popups?: BrowserPopupWindows
 }
@@ -83,6 +88,16 @@ export type BrowserPopupWindows = {
   /** The pop-up's window exists (already guarded like a tab): show it, keep its title, tie it
       to its opener. */
   created(window: BrowserWindow, opener: WebContents): void
+}
+
+/** Names a tab's session by identity; anything main can't name is 'unknown'. */
+export function guestSessionKind(
+  value: Session,
+  services: BrowserSessionServices,
+): BrowserSessionKind {
+  if (services.agentSession && value === services.agentSession()) return 'agent'
+  if (services.userSession && value === services.userSession()) return 'user'
+  return 'unknown'
 }
 /** Guests an agent drives now, by webContents id: a download they start is cancelled. */
 const agentDrivenGuests = new Set<number>()
@@ -153,12 +168,13 @@ export function configureEmbeddedBrowser(
   })
 
   owner.on('did-attach-webview', (_event, guest) => {
-    const agent = services.agentSession?.()
-    configureBrowserSession(
-      guest.session,
-      services,
-      agent !== undefined && guest.session === agent ? 'agent' : 'user',
-    )
+    // A tab only gets the user's rules (permission prompts, downloads) in the user's own session.
+    const kind = guestSessionKind(guest.session, services)
+    if (kind === 'unknown')
+      console.warn(
+        '[browser] a tab attached in a session that is neither the user’s nor the agent’s: no permissions, no downloads',
+      )
+    configureBrowserSession(guest.session, services, kind)
     guardBrowserContents(guest, services)
   })
 }
@@ -271,8 +287,9 @@ export function browserUserAgent(value: string): string {
  * Hardens the Browser's session once. Main configures it at start when extensions need it
  * early; otherwise the first guest that attaches does. Every permission is refused except what
  * `services.permissions` asks the user for, and never for a tab an agent drives. The agent's
- * session (`kind` 'agent') gets the same request guard, refuses every permission without asking
- * and drops every download. A session keeps the kind it was first configured with.
+ * session (`kind` 'agent') and a session main could not name ('unknown') get the same request
+ * guard, refuse every permission without asking and drop every download. A session keeps the
+ * kind it was first configured with.
  */
 export function configureBrowserSession(
   browserSession: Session,
@@ -292,7 +309,7 @@ export function configureBrowserSession(
         !isExtensionBackground(details.url, details.webContents),
     })
   })
-  if (kind === 'agent') {
+  if (kind !== 'user') {
     browserSession.setPermissionCheckHandler(() => false)
     browserSession.setPermissionRequestHandler((_contents, _permission, callback) =>
       callback(false),

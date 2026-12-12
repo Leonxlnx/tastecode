@@ -327,6 +327,9 @@ let host: HTMLElement
 const opened: string[] = []
 let viewEl: FakeView | null = null
 
+/** A window that gives every view the user's partition, whatever session it meant. */
+let mislabel = false
+
 /** Lets a test open a page as the user would (address field), in the user's session. */
 let userOpens: ((url: string) => void) | null = null
 
@@ -352,8 +355,7 @@ function Pane({ active }: { active: boolean }) {
     active,
     view,
     ready,
-    first: page?.url ?? null,
-    url: page?.url ?? '',
+    hasPage: !!page,
     session: page?.session ?? 'user',
     mount: page?.mount ?? 0,
     open,
@@ -364,7 +366,7 @@ function Pane({ active }: { active: boolean }) {
         <webview-stub
           key={page.mount}
           src={page.url}
-          partition={SESSION_PARTITION[page.session]}
+          partition={mislabel ? SESSION_PARTITION.user : SESSION_PARTITION[page.session]}
           ref={(el: HTMLElement | null) => {
             view.current = el ? fakeView(el) : null
             if (el) viewEl = view.current as FakeView | null
@@ -408,6 +410,7 @@ beforeEach(() => {
   opened.length = 0
   viewEl = null
   attachLater = false
+  mislabel = false
   pages.clear()
   nextId = 42
   for (const call of Object.values(shell)) call.mockClear()
@@ -448,7 +451,8 @@ describe('the Browser that’s up runs the agent’s commands', () => {
       }),
     )
     await flush()
-    expect(opened).toEqual(['agent https://shop.test/'])
+    // An empty page in the agent's session; the shell loads the address once it has checked it.
+    expect(opened).toEqual(['agent about:blank'])
     expect(host.querySelector('#bar')!.textContent).toBe('using')
     expect(answers()).toEqual([])
     await act(async () => viewEl!.dispatchEvent(new Event('did-stop-loading')))
@@ -479,6 +483,12 @@ describe('the Browser that’s up runs the agent’s commands', () => {
   })
 
   it('says why a first page couldn’t load', async () => {
+    // Electron's loadURL rejects with Chromium's words; the IPC wrapping is taken off.
+    shell.agentBrowserAct.mockImplementationOnce(async () => {
+      throw new Error(
+        "Error invoking remote method 'harness:agentBrowserAct': Error: ERR_CONNECTION_REFUSED (-102) loading 'http://127.0.0.1:9/'",
+      )
+    })
     await act(async () => root.render(<Pane active />))
     await act(async () =>
       tell({
@@ -487,13 +497,7 @@ describe('the Browser that’s up runs the agent’s commands', () => {
       }),
     )
     await flush()
-    const fail = Object.assign(new Event('did-fail-load'), {
-      errorCode: -102,
-      errorDescription: 'ERR_CONNECTION_REFUSED',
-      validatedURL: 'http://127.0.0.1:9/',
-      isMainFrame: true,
-    })
-    await act(async () => viewEl!.dispatchEvent(fail))
+    await act(async () => viewEl!.dispatchEvent(new Event('did-stop-loading')))
     await flush()
     expect(answers()).toEqual([
       {
@@ -556,41 +560,67 @@ describe('the Browser that’s up runs the agent’s commands', () => {
     expect(pages.get(42)?.session).toBe('agent')
   })
 
-  it('moves a page the user has open into the agent’s session before a command runs', async () => {
+  // A page the user has open in the user's session (signed in), with a sign-in code and a token
+  // in its address: nothing of it may reach an agent, and the agent may not make it load again.
+  const USERS_PAGE = 'https://mail.test/inbox?code=SECRET1#access_token=SECRET2'
+  const leaked = () => JSON.stringify(line.sent).match(/mail\.test|inbox|SECRET|Inbox/g)
+
+  it('never gives an agent the address, title or text of a page in the user’s session', async () => {
     await act(async () => root.render(<Pane active />))
-    // The user's own page, in the user's session (signed in).
-    await act(async () => userOpens!('https://mail.test/inbox'))
+    await act(async () => userOpens!(USERS_PAGE))
     const usersView = viewEl!
     expect(usersView.getAttribute('partition')).toBe(SESSION_PARTITION.user)
-    expect(pages.get(42)?.session).toBe('user')
+    document.body.insertAdjacentHTML('beforeend', '<p id="note">Inbox of the user SECRET3</p>')
+    const tools = [
+      { action: 'screenshot' },
+      { action: 'read_text' },
+      { action: 'read_text', selector: '#note' },
+      { action: 'click', selector: '#note' },
+      { action: 'click', x: 1, y: 1 },
+      { action: 'type', selector: '#note', text: 'x' },
+      { action: 'scroll', dx: 0, dy: 10 },
+      { action: 'console' },
+    ]
+    for (const [n, fields] of tools.entries()) {
+      await act(async () => tell({ type: 'browser.command', command: command(fields, `u-${n}`) }))
+      await flush()
+      await act(async () => viewEl!.dispatchEvent(new Event('did-stop-loading')))
+      await flush()
+    }
+    // Each one: open a page first, in words with no address in them.
+    expect(answers()).toEqual(tools.map((_, n) => ({ id: `u-${n}`, ok: false, error: NO_PAGE })))
+    expect(leaked()).toBeNull()
+    // The user's page was never reloaded anywhere, nor replaced, nor asked anything.
+    expect(opened).toEqual([`user ${USERS_PAGE}`])
+    expect(viewEl).toBe(usersView)
+    expect(usersView['loadURL']).not.toHaveBeenCalled()
+    expect(shell.setAgentBrowserGuest.mock.calls.filter(([, driven]) => driven)).toEqual([])
+    expect(shell.agentBrowserAct).not.toHaveBeenCalled()
+    expect(shell.agentBrowserIsolated).not.toHaveBeenCalled()
+  })
 
-    document.body.insertAdjacentHTML('beforeend', '<p id="note">hello</p>')
+  it('an agent’s open beside a user’s page gets a page of its own; nothing of the user’s', async () => {
+    await act(async () => root.render(<Pane active />))
+    await act(async () => userOpens!(USERS_PAGE))
     await act(async () =>
       tell({
         type: 'browser.command',
-        command: command({ action: 'read_text', selector: '#note' }, 'c-31'),
+        command: command({ action: 'open', url: 'https://shop.test/' }, 'c-31'),
       }),
     )
     await flush()
-    // A new view in the agent's session, the same address reloaded there.
-    expect(opened).toEqual(['user https://mail.test/inbox', 'agent https://mail.test/inbox'])
-    expect(viewEl).not.toBe(usersView)
+    // A new, empty view in the agent's session: the agent's address is loaded by the shell,
+    // which checks the session first; the user's address is never loaded there.
+    expect(opened).toEqual([`user ${USERS_PAGE}`, 'agent about:blank'])
     expect(viewEl!.getAttribute('partition')).toBe(SESSION_PARTITION.agent)
     await act(async () => viewEl!.dispatchEvent(new Event('did-stop-loading')))
     await flush()
-    expect(answers()).toEqual([
-      { id: 'c-31', ok: true, url: 'https://mail.test/inbox', title: 'Shop', text: 'hello' },
-    ])
-    // Only the agent's page (43) was ever driven or asked anything; the user's (42) never.
-    const asked = [
-      ...shell.setAgentBrowserGuest.mock.calls.filter(([, driven]) => driven),
-      ...shell.agentBrowserAct.mock.calls,
-      ...shell.agentBrowserIsolated.mock.calls,
-    ].map(([id]) => id)
-    expect(asked.length).toBeGreaterThan(0)
-    expect(new Set(asked)).toEqual(new Set([43]))
-    expect(usersView['executeJavaScript']).not.toHaveBeenCalled()
-    expect(usersView['capturePage']).not.toHaveBeenCalled()
+    expect(answers()).toEqual([{ id: 'c-31', ok: true, url: 'https://shop.test/', title: 'Shop' }])
+    expect(shell.agentBrowserAct).toHaveBeenCalledWith(43, {
+      kind: 'load',
+      url: 'https://shop.test/',
+    })
+    expect(leaked()).toBeNull()
   })
 
   it('a page the user opens again goes back to the user’s session, and the agent can’t use it', async () => {
@@ -605,9 +635,10 @@ describe('the Browser that’s up runs the agent’s commands', () => {
     await act(async () => viewEl!.dispatchEvent(new Event('did-stop-loading')))
     await flush()
     // The user types an address: a new view, in the user's session.
-    await act(async () => userOpens!('https://bank.test/'))
-    expect(viewEl!.getAttribute('partition')).toBe(SESSION_PARTITION.user)
-    const usersId = (viewEl!['getWebContentsId'] as () => number)()
+    await act(async () => userOpens!(USERS_PAGE))
+    const usersView = viewEl!
+    expect(usersView.getAttribute('partition')).toBe(SESSION_PARTITION.user)
+    const usersId = (usersView['getWebContentsId'] as () => number)()
     expect(pages.get(usersId)?.session).toBe('user')
     // The shell refuses every agent call for it.
     await expect(shell.agentBrowserAct(usersId, { kind: 'page' })).rejects.toThrow(
@@ -616,15 +647,36 @@ describe('the Browser that’s up runs the agent’s commands', () => {
     await expect(shell.setAgentBrowserGuest(usersId, true)).rejects.toThrow(
       'Not an agent browser tab',
     )
-    // The agent's next command moves it again rather than using it.
+    shell.agentBrowserAct.mockClear()
+    // The agent's next command is refused: it neither uses nor reloads the user's page.
     await act(async () =>
       tell({ type: 'browser.command', command: command({ action: 'console' }, 'c-33') }),
     )
     await flush()
-    expect(opened.at(-1)).toBe('agent https://bank.test/')
+    expect(answers().at(-1)).toEqual({ id: 'c-33', ok: false, error: NO_PAGE })
+    expect(opened.at(-1)).toBe(`user ${USERS_PAGE}`)
+    expect(viewEl).toBe(usersView)
+    expect(shell.agentBrowserAct).not.toHaveBeenCalled()
+    expect(leaked()).toBeNull()
+  })
+
+  it('an agent’s address never loads in a view the shell won’t count as the agent’s', async () => {
+    // A window that mislabels the agent's view (the user's partition): the shell refuses it,
+    // so the agent's address never loads with the user's sign-ins.
+    mislabel = true
+    await act(async () => root.render(<Pane active />))
+    await act(async () =>
+      tell({
+        type: 'browser.command',
+        command: command({ action: 'open', url: 'https://shop.test/' }, 'c-34'),
+      }),
+    )
+    await flush()
     await act(async () => viewEl!.dispatchEvent(new Event('did-stop-loading')))
     await flush()
-    expect(answers().at(-1)).toMatchObject({ id: 'c-33', ok: true, url: 'https://bank.test/' })
+    expect(answers()).toEqual([{ id: 'c-34', ok: false, error: 'Not an agent browser tab' }])
+    expect(viewEl!.getAttribute('src')).not.toContain('shop.test')
+    expect(viewEl!['loadURL']).not.toHaveBeenCalled()
   })
 
   it('takes back a command the engine ended', async () => {
