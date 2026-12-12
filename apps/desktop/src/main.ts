@@ -396,8 +396,6 @@ const keepAwake = createKeepAwake(powerSaveBlocker)
 /** Over every app while an agent uses the computer, with the key that stops it. */
 const computerUseOverlay = new ComputerUseOverlay({
   words: `${PRODUCT_NAME} is using your computer · ${COMPUTER_USE_STOP_LABEL} stops it`,
-  // When the key could not be had (another app holds it), the pill does not name it.
-  wordsWithoutKey: `${PRODUCT_NAME} is using your computer`,
   log: (line) => console.warn(`[computer-use] ${line}`),
   workArea: () => screen.getPrimaryDisplay().workArea,
   createWindow: (bounds, page) => {

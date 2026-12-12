@@ -66,8 +66,6 @@ export type ComputerUseOverlayDeps = {
   onStop(): void
   /** The pill's words, naming the key. */
   words: string
-  /** The same without the key, for when it could not be registered. */
-  wordsWithoutKey: string
   log(line: string): void
 }
 
@@ -106,20 +104,26 @@ export class ComputerUseOverlay {
 
   /**
    * Shows or hides the pill and the key. Returns whether the pill is up now: the server acts
-   * on the computer only once it is. A key that could not be had is no reason to refuse: the
-   * pill then does not name it, and the chat's Stop and the pill still say what goes on.
+   * on the computer only once it is. The pill takes no click, so the key is its only Stop:
+   * without the key there is no pill and the answer is no, and the server does nothing. The
+   * next notice that the computer comes into use tries the key again.
    */
   update(using: boolean): boolean {
     if (using === this.#using && (!using || this.#pillUp())) return this.#pillUp()
     this.#using = using
     if (using) {
-      // The key first: the pill names it only when it works.
       if (!this.#key) {
         this.#key = this.#deps.registerKey(COMPUTER_USE_STOP_KEY, () => this.#deps.onStop())
-        if (!this.#key)
-          this.#deps.log(`could not register ${COMPUTER_USE_STOP_KEY}; another app may hold it`)
+        if (!this.#key) {
+          this.#deps.log(
+            `could not register ${COMPUTER_USE_STOP_KEY}; another app may hold it, so no agent may use the computer`,
+          )
+          this.#using = false
+          if (this.#window && !this.#window.isDestroyed()) this.#window.hide()
+          return false
+        }
       }
-      const words = this.#key ? this.#deps.words : this.#deps.wordsWithoutKey
+      const words = this.#deps.words
       try {
         const bounds = overlayBounds(this.#deps.workArea())
         if (this.#window && !this.#window.isDestroyed() && this.#shownWords !== words) {

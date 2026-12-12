@@ -14,7 +14,6 @@ function setup(options: { keyTaken?: boolean } = {}) {
   const keys = new Map<string, () => void>()
   const deps: ComputerUseOverlayDeps = {
     words: 'The app is using your computer · Ctrl+Alt+Esc stops it',
-    wordsWithoutKey: 'The app is using your computer',
     log: vi.fn(),
     workArea: () => ({ x: 0, y: 0, width: 1920, height: 1040 }),
     createWindow: (_bounds, page) => {
@@ -79,31 +78,31 @@ describe('computer-use overlay', () => {
     expect(deps.registerKey).toHaveBeenCalledTimes(2)
   })
 
-  it('still shows when another app holds the key, and gives back nothing it did not get', () => {
+  it('without the stop key there is no way to stop it: no pill, the answer is no', () => {
+    // The pill takes no click, so its only Stop is the key. Another app holds it: the server
+    // must not act, so nothing claims an agent may use the computer.
     const { overlay, deps, windows } = setup({ keyTaken: true })
-    overlay.update(true)
-    expect(windows[0]!.shown).toBe(true)
-    overlay.update(false)
+    expect(overlay.update(true)).toBe(false)
+    expect(windows.filter((window) => window.shown)).toEqual([])
+    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining(COMPUTER_USE_STOP_KEY))
+    // Gives back nothing it did not get.
+    expect(overlay.update(false)).toBe(false)
     expect(deps.unregisterKey).not.toHaveBeenCalled()
   })
 
-  it('does not name a key it could not get, and says so in the log', () => {
+  it('tries the key again on the next notice, and shows the pill with it once it is free', () => {
     const options = { keyTaken: true }
-    const { overlay, deps, windows } = setup(options)
+    const { overlay, windows, keys } = setup(options)
     const words = (page: string) =>
       decodeURIComponent(page.replace(/^data:text\/html;charset=utf-8,/, ''))
-    overlay.update(true)
-    expect(words(windows[0]!.page)).toContain('The app is using your computer</div>')
-    expect(words(windows[0]!.page)).not.toContain('Ctrl+Alt+Esc')
-    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining(COMPUTER_USE_STOP_KEY))
+    expect(overlay.update(true)).toBe(false)
     overlay.update(false)
-    // Next time the key is free: the pill names it again.
     options.keyTaken = false
-    overlay.update(true)
-    expect(windows[0]!.destroyed).toBe(true)
-    expect(windows).toHaveLength(2)
-    expect(words(windows[1]!.page)).toContain('Ctrl+Alt+Esc stops it')
-    expect(windows[1]!.shown).toBe(true)
+    expect(overlay.update(true)).toBe(true)
+    expect(keys.has(COMPUTER_USE_STOP_KEY)).toBe(true)
+    const shown = windows.filter((window) => window.shown)
+    expect(shown).toHaveLength(1)
+    expect(words(shown[0]!.page)).toContain('Ctrl+Alt+Esc stops it')
   })
 
   it('says whether the pill is up, which is what the server waits for', () => {
@@ -116,11 +115,6 @@ describe('computer-use overlay', () => {
     windows[0]!.destroy()
     expect(overlay.update(true)).toBe(true)
     expect(windows).toHaveLength(2)
-  })
-
-  it('a key another app holds is no reason to refuse: the pill is up without naming it', () => {
-    const { overlay } = setup({ keyTaken: true })
-    expect(overlay.update(true)).toBe(true)
   })
 
   it('answers no when the pill cannot be shown, and says why in the log', () => {
