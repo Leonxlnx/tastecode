@@ -7,12 +7,16 @@ import {
   LINGER_MS,
   NO_PAGE,
   runAgentCommand,
+  SESSION_PARTITION,
+  shellError,
   scalePng,
   showChat,
   stopAgent,
   useAgentBrowser,
   useAgentBrowserPanel,
+  type AgentAct,
   type AgentGuest,
+  type BrowserSessionKind,
   type ScaleScreenshot,
 } from './AgentBrowser'
 
@@ -41,11 +45,41 @@ const tell = (message: HostMessage) => {
   for (const listener of line.listeners) listener(message)
 }
 
-/** The desktop shell's two calls, recorded. */
+/**
+ * The desktop shell's calls, recorded. Like the real shell (apps/desktop
+ * agent-browser-access.ts) it refuses every call for a page that isn't in the agent's session:
+ * `pages` says which session each view's page (by id) runs in.
+ */
+const pages = new Map<number, { session: BrowserSessionKind; view: FakeView }>()
+const agentPage = (id: number) => {
+  const page = pages.get(id)
+  if (page?.session !== 'agent') throw new Error('Not an agent browser tab')
+  return page.view
+}
 const shell = {
-  setAgentBrowserGuest: vi.fn(async (_id: number, _driven: boolean) => undefined),
-  // eslint-disable-next-line no-eval -- the test document stands in for the isolated world
-  agentBrowserIsolated: vi.fn(async (_id: number, code: string) => (0, eval)(code)),
+  setAgentBrowserGuest: vi.fn(async (id: number, driven: boolean) => {
+    if (driven) agentPage(id)
+  }),
+  agentBrowserIsolated: vi.fn(async (id: number, code: string) => {
+    agentPage(id)
+    // eslint-disable-next-line no-eval -- the test document stands in for the isolated world
+    return (0, eval)(code)
+  }),
+  agentBrowserAct: vi.fn(async (id: number, act: AgentAct) => {
+    const view = agentPage(id)
+    switch (act.kind) {
+      case 'page':
+        return { url: (view['getURL'] as () => string)(), title: 'Shop' }
+      case 'script':
+        // eslint-disable-next-line no-eval -- the page's own scripts, against the test document
+        return (0, eval)(act.code)
+      case 'capture':
+        return 'data:image/png;base64,AAAA'
+      case 'load':
+        await (view['loadURL'] as (url: string) => Promise<void>)(act.url)
+        return { url: act.url, title: 'Shop' }
+    }
+  }),
 }
 ;(globalThis as { harness?: unknown }).harness = shell
 
@@ -53,8 +87,7 @@ const shell = {
 function guest(overrides: Partial<AgentGuest> = {}): AgentGuest {
   return {
     loadURL: vi.fn(async () => undefined),
-    getURL: () => 'http://127.0.0.1:5173/checkout',
-    getTitle: () => 'Checkout',
+    page: async () => ({ url: 'http://127.0.0.1:5173/checkout', title: 'Checkout' }),
     // eslint-disable-next-line no-eval -- the page's own scripts, against the test document
     executeJavaScript: async (code) => (0, eval)(code),
     // eslint-disable-next-line no-eval -- the test document stands in for the isolated world
@@ -81,6 +114,17 @@ afterEach(() => {
 })
 
 describe('running an agent’s command on a page', () => {
+  it('reads a shell error without Electron’s IPC wrapping', () => {
+    expect(
+      shellError(
+        new Error(
+          "Error invoking remote method 'harness:agentBrowserAct': Error: ERR_CONNECTION_REFUSED (-102) loading 'http://127.0.0.1:4699/'",
+        ),
+      ).message,
+    ).toBe("ERR_CONNECTION_REFUSED (-102) loading 'http://127.0.0.1:4699/'")
+    expect(shellError('plain').message).toBe('plain')
+  })
+
   it('opens only http and https pages', async () => {
     const page = guest()
     expect(await run({ action: 'open', url: 'http://127.0.0.1:5173/' }, page)).toMatchObject({
@@ -236,11 +280,17 @@ type FakeView = HTMLElement & Record<string, unknown>
 let attachLater = false
 
 /** A <webview> stand-in: its page is the test document. */
+/** Each new view gets the next page id, as each new <webview> gets a new guest. */
+let nextId = 42
 function fakeView(el: HTMLElement): FakeView {
   const view = el as FakeView
   if (view['getWebContentsId']) return view
   let url = el.getAttribute('src') ?? ''
-  let id: number | undefined = attachLater ? undefined : 42
+  const own = nextId++
+  const session: BrowserSessionKind =
+    el.getAttribute('partition') === SESSION_PARTITION.agent ? 'agent' : 'user'
+  pages.set(own, { session, view })
+  let id: number | undefined = attachLater ? undefined : own
   Object.assign(view, {
     getWebContentsId: () => {
       if (id === undefined)
@@ -254,17 +304,20 @@ function fakeView(el: HTMLElement): FakeView {
     attachGuest: () => {
       view.dispatchEvent(new Event('did-attach'))
       setTimeout(() => {
-        id = 42
+        id = own
       }, 0)
     },
     getURL: () => url,
-    getTitle: () => 'Shop',
     loadURL: vi.fn(async (to: string) => {
       url = to
     }),
-    // eslint-disable-next-line no-eval -- the page's own scripts, against the test document
-    executeJavaScript: async (code: string) => (0, eval)(code),
-    capturePage: async () => ({ toDataURL: () => 'data:image/png;base64,AAAA' }),
+    // The page's own world, which the agent must never reach from the window.
+    executeJavaScript: vi.fn(async () => {
+      throw new Error('the window ran a script in the page itself')
+    }),
+    capturePage: vi.fn(async () => {
+      throw new Error('the window captured the page itself')
+    }),
   })
   return view
 }
@@ -274,29 +327,49 @@ let host: HTMLElement
 const opened: string[] = []
 let viewEl: FakeView | null = null
 
-/** His Browser pane, as far as the agent's part sees it. */
+/** A window that gives every view the user's partition, whatever session it meant. */
+let mislabel = false
+
+/** Lets a test open a page as the user would (address field), in the user's session. */
+let userOpens: ((url: string) => void) | null = null
+
+/** His Browser pane, as far as the agent's part sees it: a new view when the session changes. */
 function Pane({ active }: { active: boolean }) {
-  const [first, setFirst] = useState<string | null>(null)
+  const [page, setPage] = useState<{
+    url: string
+    session: BrowserSessionKind
+    mount: number
+  } | null>(null)
   const view = useRef<HTMLElement | null>(null)
   const ready = useRef(true)
+  const open = (url: string, session: BrowserSessionKind) => {
+    opened.push(`${session} ${url}`)
+    setPage((was) =>
+      was && was.session === session
+        ? { ...was, url }
+        : { url, session, mount: (was?.mount ?? 0) + 1 },
+    )
+  }
+  userOpens = (url) => open(url, 'user')
   const agent = useAgentBrowser({
     active,
     view,
     ready,
-    first,
-    open: (url) => {
-      opened.push(url)
-      setFirst(url)
-    },
+    hasPage: !!page,
+    session: page?.session ?? 'user',
+    mount: page?.mount ?? 0,
+    open,
   })
   return (
     <div>
-      {first && (
+      {page && (
         <webview-stub
-          src={first}
+          key={page.mount}
+          src={page.url}
+          partition={mislabel ? SESSION_PARTITION.user : SESSION_PARTITION[page.session]}
           ref={(el: HTMLElement | null) => {
             view.current = el ? fakeView(el) : null
-            viewEl = view.current as FakeView | null
+            if (el) viewEl = view.current as FakeView | null
           }}
         />
       )}
@@ -315,6 +388,7 @@ declare module 'react' {
     interface IntrinsicElements {
       'webview-stub': DetailedHTMLProps<HTMLAttributes<HTMLElement>, HTMLElement> & {
         src?: string
+        partition?: string
       }
     }
   }
@@ -336,6 +410,10 @@ beforeEach(() => {
   opened.length = 0
   viewEl = null
   attachLater = false
+  mislabel = false
+  pages.clear()
+  nextId = 42
+  for (const call of Object.values(shell)) call.mockClear()
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -373,7 +451,8 @@ describe('the Browser that’s up runs the agent’s commands', () => {
       }),
     )
     await flush()
-    expect(opened).toEqual(['https://shop.test/'])
+    // An empty page in the agent's session; the shell loads the address once it has checked it.
+    expect(opened).toEqual(['agent about:blank'])
     expect(host.querySelector('#bar')!.textContent).toBe('using')
     expect(answers()).toEqual([])
     await act(async () => viewEl!.dispatchEvent(new Event('did-stop-loading')))
@@ -404,6 +483,12 @@ describe('the Browser that’s up runs the agent’s commands', () => {
   })
 
   it('says why a first page couldn’t load', async () => {
+    // Electron's loadURL rejects with Chromium's words; the IPC wrapping is taken off.
+    shell.agentBrowserAct.mockImplementationOnce(async () => {
+      throw new Error(
+        "Error invoking remote method 'harness:agentBrowserAct': Error: ERR_CONNECTION_REFUSED (-102) loading 'http://127.0.0.1:9/'",
+      )
+    })
     await act(async () => root.render(<Pane active />))
     await act(async () =>
       tell({
@@ -412,13 +497,7 @@ describe('the Browser that’s up runs the agent’s commands', () => {
       }),
     )
     await flush()
-    const fail = Object.assign(new Event('did-fail-load'), {
-      errorCode: -102,
-      errorDescription: 'ERR_CONNECTION_REFUSED',
-      validatedURL: 'http://127.0.0.1:9/',
-      isMainFrame: true,
-    })
-    await act(async () => viewEl!.dispatchEvent(fail))
+    await act(async () => viewEl!.dispatchEvent(new Event('did-stop-loading')))
     await flush()
     expect(answers()).toEqual([
       {
@@ -466,6 +545,138 @@ describe('the Browser that’s up runs the agent’s commands', () => {
     expect(answers()).toEqual([])
     await act(async () => vi.advanceTimersByTime(LINGER_MS))
     expect(host.querySelector('#bar')!.textContent).toBe('none')
+  })
+
+  it('opens the agent’s page in the agent’s session, never the user’s', async () => {
+    await act(async () => root.render(<Pane active />))
+    await act(async () =>
+      tell({
+        type: 'browser.command',
+        command: command({ action: 'open', url: 'https://shop.test/' }, 'c-30'),
+      }),
+    )
+    await flush()
+    expect(viewEl!.getAttribute('partition')).toBe(SESSION_PARTITION.agent)
+    expect(pages.get(42)?.session).toBe('agent')
+  })
+
+  // A page the user has open in the user's session (signed in), with a sign-in code and a token
+  // in its address: nothing of it may reach an agent, and the agent may not make it load again.
+  const USERS_PAGE = 'https://mail.test/inbox?code=SECRET1#access_token=SECRET2'
+  const leaked = () => JSON.stringify(line.sent).match(/mail\.test|inbox|SECRET|Inbox/g)
+
+  it('never gives an agent the address, title or text of a page in the user’s session', async () => {
+    await act(async () => root.render(<Pane active />))
+    await act(async () => userOpens!(USERS_PAGE))
+    const usersView = viewEl!
+    expect(usersView.getAttribute('partition')).toBe(SESSION_PARTITION.user)
+    document.body.insertAdjacentHTML('beforeend', '<p id="note">Inbox of the user SECRET3</p>')
+    const tools = [
+      { action: 'screenshot' },
+      { action: 'read_text' },
+      { action: 'read_text', selector: '#note' },
+      { action: 'click', selector: '#note' },
+      { action: 'click', x: 1, y: 1 },
+      { action: 'type', selector: '#note', text: 'x' },
+      { action: 'scroll', dx: 0, dy: 10 },
+      { action: 'console' },
+    ]
+    for (const [n, fields] of tools.entries()) {
+      await act(async () => tell({ type: 'browser.command', command: command(fields, `u-${n}`) }))
+      await flush()
+      await act(async () => viewEl!.dispatchEvent(new Event('did-stop-loading')))
+      await flush()
+    }
+    // Each one: open a page first, in words with no address in them.
+    expect(answers()).toEqual(tools.map((_, n) => ({ id: `u-${n}`, ok: false, error: NO_PAGE })))
+    expect(leaked()).toBeNull()
+    // The user's page was never reloaded anywhere, nor replaced, nor asked anything.
+    expect(opened).toEqual([`user ${USERS_PAGE}`])
+    expect(viewEl).toBe(usersView)
+    expect(usersView['loadURL']).not.toHaveBeenCalled()
+    expect(shell.setAgentBrowserGuest.mock.calls.filter(([, driven]) => driven)).toEqual([])
+    expect(shell.agentBrowserAct).not.toHaveBeenCalled()
+    expect(shell.agentBrowserIsolated).not.toHaveBeenCalled()
+  })
+
+  it('an agent’s open beside a user’s page gets a page of its own; nothing of the user’s', async () => {
+    await act(async () => root.render(<Pane active />))
+    await act(async () => userOpens!(USERS_PAGE))
+    await act(async () =>
+      tell({
+        type: 'browser.command',
+        command: command({ action: 'open', url: 'https://shop.test/' }, 'c-31'),
+      }),
+    )
+    await flush()
+    // A new, empty view in the agent's session: the agent's address is loaded by the shell,
+    // which checks the session first; the user's address is never loaded there.
+    expect(opened).toEqual([`user ${USERS_PAGE}`, 'agent about:blank'])
+    expect(viewEl!.getAttribute('partition')).toBe(SESSION_PARTITION.agent)
+    await act(async () => viewEl!.dispatchEvent(new Event('did-stop-loading')))
+    await flush()
+    expect(answers()).toEqual([{ id: 'c-31', ok: true, url: 'https://shop.test/', title: 'Shop' }])
+    expect(shell.agentBrowserAct).toHaveBeenCalledWith(43, {
+      kind: 'load',
+      url: 'https://shop.test/',
+    })
+    expect(leaked()).toBeNull()
+  })
+
+  it('a page the user opens again goes back to the user’s session, and the agent can’t use it', async () => {
+    await act(async () => root.render(<Pane active />))
+    await act(async () =>
+      tell({
+        type: 'browser.command',
+        command: command({ action: 'open', url: 'https://shop.test/' }, 'c-32'),
+      }),
+    )
+    await flush()
+    await act(async () => viewEl!.dispatchEvent(new Event('did-stop-loading')))
+    await flush()
+    // The user types an address: a new view, in the user's session.
+    await act(async () => userOpens!(USERS_PAGE))
+    const usersView = viewEl!
+    expect(usersView.getAttribute('partition')).toBe(SESSION_PARTITION.user)
+    const usersId = (usersView['getWebContentsId'] as () => number)()
+    expect(pages.get(usersId)?.session).toBe('user')
+    // The shell refuses every agent call for it.
+    await expect(shell.agentBrowserAct(usersId, { kind: 'page' })).rejects.toThrow(
+      'Not an agent browser tab',
+    )
+    await expect(shell.setAgentBrowserGuest(usersId, true)).rejects.toThrow(
+      'Not an agent browser tab',
+    )
+    shell.agentBrowserAct.mockClear()
+    // The agent's next command is refused: it neither uses nor reloads the user's page.
+    await act(async () =>
+      tell({ type: 'browser.command', command: command({ action: 'console' }, 'c-33') }),
+    )
+    await flush()
+    expect(answers().at(-1)).toEqual({ id: 'c-33', ok: false, error: NO_PAGE })
+    expect(opened.at(-1)).toBe(`user ${USERS_PAGE}`)
+    expect(viewEl).toBe(usersView)
+    expect(shell.agentBrowserAct).not.toHaveBeenCalled()
+    expect(leaked()).toBeNull()
+  })
+
+  it('an agent’s address never loads in a view the shell won’t count as the agent’s', async () => {
+    // A window that mislabels the agent's view (the user's partition): the shell refuses it,
+    // so the agent's address never loads with the user's sign-ins.
+    mislabel = true
+    await act(async () => root.render(<Pane active />))
+    await act(async () =>
+      tell({
+        type: 'browser.command',
+        command: command({ action: 'open', url: 'https://shop.test/' }, 'c-34'),
+      }),
+    )
+    await flush()
+    await act(async () => viewEl!.dispatchEvent(new Event('did-stop-loading')))
+    await flush()
+    expect(answers()).toEqual([{ id: 'c-34', ok: false, error: 'Not an agent browser tab' }])
+    expect(viewEl!.getAttribute('src')).not.toContain('shop.test')
+    expect(viewEl!['loadURL']).not.toHaveBeenCalled()
   })
 
   it('takes back a command the engine ended', async () => {
