@@ -1141,18 +1141,29 @@ same behaviour (`apps/server/src/computer-use/`).
   gives the broker no driver there and agents are told why. The server refuses (`forbidden`)
   approve, approve-session and `computerUse.setEnabled` from anything but the proven window; a
   phone may still deny or stop the turn, and the ask stays open for the window.
-- **Work from elsewhere asks again.** Every prompt carries who sent it. A prompt, steer or answer
-  that did not come from the proven window takes back the chat's permission (turn and "Always");
-  so does a queued prompt from elsewhere when it starts or is steered into a turn, whoever moves
-  it, and a question already open is asked anew. Where a queued prompt came from is stored on
+- **Work from elsewhere asks again.** Every prompt carries who sent it. Any request that did not
+  come from the proven window and does something to a chat takes back that chat's permission
+  (turn and "Always") before it is handled: a prompt, a steer, an answer to any approval or
+  question of the chat, a change of its provider, settings or access mode. The server decides
+  this per request from the connection and the chat it names; only the reads listed in
+  `computer-use/chat-changes.ts` take nothing, and a no or a stop to a computer-use ask is that
+  ask's own answer. A queued prompt from elsewhere takes it back too when it starts or is
+  steered into a turn, whoever moves it, and a question already open is asked anew. Where a
+  queued prompt came from is stored on
   that queued prompt, by the server, from the connection that sent it into that chat; an id the
   client chose (`clientSubmissionId`) decides nothing. It is kept in memory only and goes with
   the prompt; one reloaded from the database (after a restart or a failed start) counts as from
   elsewhere.
 - **The app itself is off limits.** The driver sends no click or wheel to a window of the app's
   own processes (the desktop process that started the server, and the server), and no key or
-  text while one has the keyboard focus; the check runs in the helper right before each
-  `SendInput`, for all five tools. Screenshots still show the app.
+  text while one has the keyboard focus. The helper checks the window under the point, or the
+  one with the focus, right before each `SendInput` call that carries a click, a wheel notch, a
+  key or a typed character. Each click and each wheel notch is one call that moves the pointer
+  to that checked point and presses there (absolute coordinates over the virtual desktop), so
+  the user's own mouse cannot move the pointer between the check's point and the press; the
+  pointer is first moved there alone and must be reported exactly there, or nothing is pressed.
+  The focus can still change between that check and a key (another program, or the user,
+  switching windows in that instant). Screenshots take no input and still show the app.
 - **Control.** One chat controls the computer at a time and one action runs at a time. A chat
   controls it from its first allowed action until its turn ends (`computerUse.changed` tells
   windows). `computerUse.stop` ends the action under way, takes the permission back and stops
@@ -1181,7 +1192,8 @@ same behaviour (`apps/server/src/computer-use/`).
   copy of PowerShell; one process serves the server and ends after five idle minutes. Ending it
   is how an action under way is stopped. macOS has no driver yet (`available: false`).
 - **Tests.** The real driver runs against the real screen only on a hosted Windows CI runner
-  (`windows-driver.ci.test.ts`: its own window, a screenshot, a click, typing, keys); everywhere
+  (`windows-driver.ci.test.ts`: its own window, a screenshot, a click that lands on its point
+  after the pointer was moved elsewhere, typing, keys); everywhere
   else it is skipped, because on a developer's computer it would act on their desktop.
 
 ---

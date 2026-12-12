@@ -172,11 +172,32 @@ describe('Windows computer-use driver', () => {
 
   it('the real helper script checks the window before every input it sends', () => {
     // Pointer: the window under the point; keyboard: the window with the focus.
-    expect(WINDOWS_HELPER_SCRIPT).toMatch(/GuardPoint\(x, y\);\s*MoveTo\(x, y\);/)
     expect(WINDOWS_HELPER_SCRIPT.match(/GuardPoint\(x, y\);\s*Send\(/g)).toHaveLength(3)
     expect(WINDOWS_HELPER_SCRIPT.match(/GuardFocus\(\);\s*(?:if|Send)\b/g)).toHaveLength(2)
     // No list of the app's processes, no input at all.
     expect(WINDOWS_HELPER_SCRIPT).toMatch(/protectedPids\.Length == 0\) throw/)
+  })
+
+  it('sends every click and wheel notch together with the move to the point it checked', () => {
+    // A separate move and press would let the user's own mouse move the pointer in between,
+    // so the press could land elsewhere (in the app's own window) than where it was checked.
+    expect(WINDOWS_HELPER_SCRIPT).not.toContain('SetCursorPos')
+    const pointerSends = WINDOWS_HELPER_SCRIPT.match(/GuardPoint\(x, y\);\s*Send\([^;]*\);/g) ?? []
+    expect(pointerSends).toHaveLength(3)
+    for (const send of pointerSends) {
+      // One SendInput call: first the absolute move to (x, y), then the button or wheel event,
+      // which carries the same absolute point.
+      expect(send).toMatch(/Send\(new INPUT\[\] \{ At\(x, y, 0, 0\), At\(x, y, /)
+      expect(send).not.toMatch(/Mouse\(/)
+    }
+    // The click sends its press and release in that same call.
+    expect(WINDOWS_HELPER_SCRIPT).toMatch(
+      /Send\(new INPUT\[\] \{ At\(x, y, 0, 0\), At\(x, y, down, 0\), At\(x, y, up, 0\) \}\);/,
+    )
+    // Absolute points on the whole virtual desktop (every monitor), not relative motion.
+    expect(WINDOWS_HELPER_SCRIPT).toMatch(
+      /MOUSEEVENTF_MOVE \| MOUSEEVENTF_ABSOLUTE \| MOUSEEVENTF_VIRTUALDESK/,
+    )
   })
 
   it('returns the picture with the screen size it came from', async () => {
