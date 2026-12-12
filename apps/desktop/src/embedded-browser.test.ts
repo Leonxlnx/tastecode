@@ -13,6 +13,7 @@ import {
   isAgentSessionGuest,
   setAgentDrivenGuest,
 } from './embedded-browser.js'
+import { MAX_OPEN_POPUPS } from './browser-popups.js'
 
 describe('embedded browser guest', () => {
   it('accepts HTTPS pages, loopback HTTP and a blank bootstrap document', () => {
@@ -111,11 +112,12 @@ describe('embedded browser guest', () => {
     const willDownload = session.on.mock.calls.find(([name]) => name === 'will-download')![1] as (
       event: { preventDefault: () => void },
       item: unknown,
-      contents: { id: number },
+      contents: { id: number; hostWebContents: unknown },
     ) => void
     const download = (id: number) => {
       const event = { preventDefault: vi.fn() }
-      willDownload(event, {}, { id })
+      // A tab's page: shown in its embedder, the window that hosts it.
+      willDownload(event, {}, { id, hostWebContents: {} })
       return event.preventDefault
     }
     setAgentDrivenGuest(7, true)
@@ -571,9 +573,10 @@ describe('embedded browser guest', () => {
     expect(popups.options).toHaveBeenCalledOnce()
 
     // The pop-up's window gets the same guards, its own pop-up rule, and is handed over.
-    const child = contentsMock()
-    const window = { webContents: child }
+    const child = { ...contentsMock(), session: guest.session }
+    const window = { webContents: child, once: vi.fn(), destroy: vi.fn() }
     guest.listeners.get('did-create-window')!(window, {})
+    expect(window.destroy).not.toHaveBeenCalled()
     expect(child.setUserAgent).toHaveBeenCalledWith('Chrome/150')
     expect(child.setWindowOpenHandler).toHaveBeenCalledOnce()
     for (const name of ['will-navigate', 'will-redirect', 'did-navigate', 'input-event'])
@@ -582,6 +585,156 @@ describe('embedded browser guest', () => {
     child.listeners.get('will-navigate')!({ preventDefault: prevent }, 'file:///C:/x')
     expect(prevent).toHaveBeenCalledOnce()
     expect(popups.created).toHaveBeenCalledWith(window, guest)
+  })
+
+  describe('pop-up rules a page cannot get around', () => {
+    const newSession = () => ({
+      webRequest: { onBeforeRequest: vi.fn() },
+      setPermissionCheckHandler: vi.fn(),
+      setPermissionRequestHandler: vi.fn(),
+      on: vi.fn(),
+    })
+    const contentsMock = (session: ReturnType<typeof newSession>, id = 1) => {
+      const listeners = new Map<string, (...args: any[]) => void>()
+      return {
+        id,
+        listeners,
+        getUserAgent: () => '',
+        setUserAgent: vi.fn(),
+        on: vi.fn((name: string, listener: (...args: any[]) => void) =>
+          listeners.set(name, listener),
+        ),
+        loadURL: vi.fn(async () => undefined),
+        setWindowOpenHandler: vi.fn(),
+        session,
+      }
+    }
+    const setup = () => {
+      const owner = ownerHarness()
+      const userSession = newSession()
+      const agentSession = newSession()
+      const appWindow = { id: 100 }
+      const popups = {
+        options: vi.fn(() => ({ width: 500, height: 600 })),
+        created: vi.fn(),
+        embedder: vi.fn((contents: { id: number }) => (contents.id >= 50 ? appWindow : undefined)),
+      }
+      const download = vi.fn()
+      configureEmbeddedBrowser(owner.contents, {
+        popups,
+        download,
+        userSession: () => userSession as never,
+        agentSession: () => agentSession as never,
+      })
+      const guest = contentsMock(userSession)
+      owner.listener('did-attach-webview')({}, guest)
+      const open = guest.setWindowOpenHandler.mock.calls[0]![0]
+      const popup = () =>
+        open({ url: 'https://id.test/signin', disposition: 'new-window', features: '' })
+      const input = (fields: Record<string, unknown>) =>
+        guest.listeners.get('input-event')!({}, fields)
+      const createWindow = (session = userSession, id = 50) => {
+        const closed: (() => void)[] = []
+        const window = {
+          webContents: contentsMock(session, id),
+          once: vi.fn((name: string, listener: () => void) => {
+            if (name === 'closed') closed.push(listener)
+          }),
+          destroy: vi.fn(),
+          close: () => closed.forEach((listener) => listener()),
+        }
+        guest.listeners.get('did-create-window')!(window, {})
+        return window
+      }
+      return {
+        guest,
+        popup,
+        input,
+        createWindow,
+        popups,
+        download,
+        userSession,
+        agentSession,
+        appWindow,
+      }
+    }
+
+    it('a click on one page never opens a pop-up for the page that loads next', () => {
+      const { guest, popup, input } = setup()
+      input({ type: 'mouseDown' })
+      // The click followed a link; the next page calls window.open on its own.
+      guest.listeners.get('did-navigate')!({}, 'https://next.test/')
+      expect(popup()).toEqual({ action: 'deny' })
+      // A click on the new page itself does open one.
+      input({ type: 'mouseDown' })
+      expect(popup()).toMatchObject({ action: 'allow' })
+    })
+
+    it('a key held down opens one pop-up, not one per repeat', () => {
+      const { popup, input } = setup()
+      input({ type: 'rawKeyDown', keyCode: 'Space' })
+      expect(popup()).toMatchObject({ action: 'allow' })
+      for (let n = 0; n < 5; n += 1) {
+        input({ type: 'rawKeyDown', keyCode: 'Space', modifiers: ['isautorepeat'] })
+        expect(popup()).toEqual({ action: 'deny' })
+      }
+    })
+
+    it('keeps at most a few of a page’s pop-ups open at once', () => {
+      const { popup, input, createWindow } = setup()
+      const windows = []
+      for (let n = 0; n < MAX_OPEN_POPUPS; n += 1) {
+        input({ type: 'mouseDown' })
+        expect(popup()).toMatchObject({ action: 'allow' })
+        windows.push(createWindow(undefined, 50 + n))
+      }
+      input({ type: 'mouseDown' })
+      expect(popup()).toEqual({ action: 'deny' })
+      // One closes: the next click may open one again.
+      windows[0]!.close()
+      input({ type: 'mouseDown' })
+      expect(popup()).toMatchObject({ action: 'allow' })
+    })
+
+    it('opens no window when the pop-up’s site could not be shown in its title', () => {
+      const { popup, input, popups, guest } = setup()
+      popups.options.mockReturnValueOnce(undefined as never)
+      input({ type: 'mouseDown' })
+      expect(popup()).toEqual({ action: 'deny' })
+      expect(guest.loadURL).toHaveBeenCalledWith('https://id.test/signin')
+    })
+
+    it('closes a pop-up that is not in its opener’s session', () => {
+      const { createWindow, popups, agentSession } = setup()
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      for (const session of [agentSession, newSession()]) {
+        const window = createWindow(session)
+        expect(window.destroy).toHaveBeenCalledOnce()
+      }
+      expect(popups.created).not.toHaveBeenCalled()
+      warn.mockRestore()
+      const same = createWindow()
+      expect(same.destroy).not.toHaveBeenCalled()
+      expect(popups.created).toHaveBeenCalledOnce()
+    })
+
+    it('lists a pop-up’s download in the app window, and never saves one unseen', () => {
+      const { userSession, download, appWindow } = setup()
+      const willDownload = userSession.on.mock.calls.find(([name]) => name === 'will-download')![1]
+      const item = { getFilename: () => 'report.txt' }
+      // From a pop-up (no host webContents): the app window the pop-up belongs to lists it.
+      const fromPopup = { preventDefault: vi.fn() }
+      willDownload(fromPopup, item, { id: 50 })
+      expect(fromPopup.preventDefault).not.toHaveBeenCalled()
+      expect(download).toHaveBeenCalledWith(item, appWindow)
+      // From something no window shows: dropped.
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const unseen = { preventDefault: vi.fn() }
+      willDownload(unseen, item, { id: 7 })
+      expect(unseen.preventDefault).toHaveBeenCalledOnce()
+      expect(download).toHaveBeenCalledOnce()
+      warn.mockRestore()
+    })
   })
 
   it('without pop-up windows every pop-up loads in the page, as before', () => {

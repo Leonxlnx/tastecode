@@ -8,7 +8,7 @@ import type {
   WebPreferences,
 } from 'electron'
 import type { BrowserPermissions } from './browser-permissions.js'
-import { isActivatingInput, isPopupRequest, PopupGate } from './browser-popups.js'
+import { isPopupRequest, MAX_OPEN_POPUPS, PopupGate } from './browser-popups.js'
 
 /**
  * The in-app Browser's own session: kept on disk in the app's data folder (Partitions), so
@@ -83,11 +83,18 @@ export type BrowserSessionServices = {
 
 /** Makes the window a page's pop-up opens in, and looks after it once it exists. */
 export type BrowserPopupWindows = {
-  /** The new window's options, for a pop-up `opener` asked for with window.open's features. */
-  options(opener: WebContents, url: string, features: string): BrowserWindowConstructorOptions
+  /** The new window's options, for a pop-up `opener` asked for with window.open's features;
+      none when no window could show where it is (it loads in the page instead). */
+  options(
+    opener: WebContents,
+    url: string,
+    features: string,
+  ): BrowserWindowConstructorOptions | undefined
   /** The pop-up's window exists (already guarded like a tab): show it, keep its title, tie it
       to its opener. */
   created(window: BrowserWindow, opener: WebContents): void
+  /** For a pop-up's page: the app window that lists its downloads (as a tab's embedder does). */
+  embedder(contents: WebContents): WebContents | undefined
 }
 
 /** Names a tab's session by identity; anything main can't name is 'unknown'. */
@@ -192,19 +199,18 @@ export function guardBrowserContents(
 ): void {
   contents.setUserAgent(browserUserAgent(contents.getUserAgent()))
   const gate = new PopupGate()
-  contents.on('input-event', (_event, input) => {
-    if (isActivatingInput(input.type)) gate.noteInput(Date.now())
-  })
+  contents.on('input-event', (_event, input) => gate.noteInput(input, Date.now()))
+  let openPopups = 0
 
   contents.setWindowOpenHandler(({ url, postBody, referrer, disposition, features }) => {
     if (!isBrowserGuestUrl(url)) return { action: 'deny' }
     const popups = services.popups
     if (popups && isPopupRequest(disposition) && !postBody && gate.take(Date.now())) {
-      return {
-        action: 'allow',
-        outlivesOpener: false,
-        overrideBrowserWindowOptions: popups.options(contents, url, features),
-      }
+      // Enough of this page's pop-ups are open: this one opens nothing.
+      if (openPopups >= MAX_OPEN_POPUPS) return { action: 'deny' }
+      const options = popups.options(contents, url, features)
+      if (options)
+        return { action: 'allow', outlivesOpener: false, overrideBrowserWindowOptions: options }
     }
     const navigation = postBody
       ? contents.loadURL(url, {
@@ -221,6 +227,18 @@ export function guardBrowserContents(
     return { action: 'deny' }
   })
   contents.on('did-create-window', (window) => {
+    // A pop-up runs in its opener's session (Electron keeps it for a window with an opener);
+    // one that doesn't is closed before anything else.
+    const kind = browserSessionKind(window.webContents.session)
+    if (kind === undefined || kind !== browserSessionKind(contents.session)) {
+      console.warn('[browser] closed a pop-up that is not in its opener’s session')
+      window.destroy()
+      return
+    }
+    openPopups += 1
+    window.once('closed', () => {
+      openPopups -= 1
+    })
     guardBrowserContents(window.webContents, services)
     services.popups?.created(window, contents)
   })
@@ -231,8 +249,10 @@ export function guardBrowserContents(
   contents.on('will-redirect', (event, url) => {
     if (!isBrowserGuestUrl(url)) event.preventDefault()
   })
-  // A page that still ends up off the web gets unloaded.
   contents.on('did-navigate', (_event, url) => {
+    // Another document in the main frame: a gesture on the last one opens nothing here.
+    gate.reset()
+    // A page that still ends up off the web gets unloaded.
     if (!isBrowserGuestUrl(url, true)) {
       void contents.loadURL('about:blank').catch(() => {})
     }
@@ -353,7 +373,17 @@ export function configureBrowserSession(
       event.preventDefault()
       return
     }
-    services.download?.(item, contents?.hostWebContents ?? undefined)
+    // Listed (and cancellable) in the app window that shows the page: a tab's embedder, or
+    // for a pop-up the app window it belongs to. A download no window would list is dropped,
+    // never saved unseen.
+    const embedder =
+      contents?.hostWebContents ?? (contents ? services.popups?.embedder(contents) : undefined)
+    if (!embedder) {
+      console.warn('[browser] dropped a download no window would list')
+      event.preventDefault()
+      return
+    }
+    services.download?.(item, embedder)
   })
 }
 
