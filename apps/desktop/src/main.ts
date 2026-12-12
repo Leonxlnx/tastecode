@@ -55,6 +55,7 @@ import { ChatNotifier, type ShownNotification } from './chat-notifier.js'
 import { clipboardText } from './clipboard-text.js'
 import { droppedFolderPaths, MAX_DROPPED_PROJECT_PATHS } from './dropped-folder-paths.js'
 import { agentGuest, parseAgentAct, runAgentAct } from './agent-browser-access.js'
+import { createBrowserPopupWindows } from './browser-popup-windows.js'
 import { createBrowserProfile } from './browser-profile.js'
 import { forwardBrowserShortcuts } from './browser-shortcuts.js'
 import { configureEmbeddedBrowser, setAgentDrivenGuest } from './embedded-browser.js'
@@ -184,6 +185,8 @@ const browserProfile = createBrowserProfile({
       : app.getPath('downloads'),
   appName: PRODUCT_NAME,
 })
+// A page's pop-up (a sign-in window) opens as a small child window, guarded like a tab.
+browserProfile.services.popups = createBrowserPopupWindows({ inactive: offscreen })
 const windowChromePath = path.join(productDataPath, 'window-chrome.json')
 /** What window-chrome.json holds, so an unchanged report does not rewrite it. */
 let savedWindowChrome: string | undefined

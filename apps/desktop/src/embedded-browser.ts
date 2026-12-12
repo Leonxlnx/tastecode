@@ -1,5 +1,14 @@
-import type { DownloadItem, Event, Session, WebContents, WebPreferences } from 'electron'
+import type {
+  BrowserWindow,
+  BrowserWindowConstructorOptions,
+  DownloadItem,
+  Event,
+  Session,
+  WebContents,
+  WebPreferences,
+} from 'electron'
 import type { BrowserPermissions } from './browser-permissions.js'
+import { isActivatingInput, isPopupRequest, PopupGate } from './browser-popups.js'
 
 /**
  * The in-app Browser's own session: kept on disk in the app's data folder (Partitions), so
@@ -63,6 +72,17 @@ export type BrowserSessionServices = {
   download?: (item: DownloadItem, embedder: WebContents | undefined) => void
   /** The agent's session (made from AGENT_BROWSER_PARTITION), to tell a guest's session apart. */
   agentSession?: () => Session
+  /** Pop-up windows (browser-popup-windows.ts); without it every pop-up loads in its own tab. */
+  popups?: BrowserPopupWindows
+}
+
+/** Makes the window a page's pop-up opens in, and looks after it once it exists. */
+export type BrowserPopupWindows = {
+  /** The new window's options, for a pop-up `opener` asked for with window.open's features. */
+  options(opener: WebContents, url: string, features: string): BrowserWindowConstructorOptions
+  /** The pop-up's window exists (already guarded like a tab): show it, keep its title, tie it
+      to its opener. */
+  created(window: BrowserWindow, opener: WebContents): void
 }
 /** Guests an agent drives now, by webContents id: a download they start is cancelled. */
 const agentDrivenGuests = new Set<number>()
@@ -124,6 +144,10 @@ export function configureEmbeddedBrowser(
     // A guest with webviewTag could nest webviews whose will-attach-webview
     // fires on the guest's own webContents — outside this hardening listener.
     webPreferences.webviewTag = false
+    // Electron derives this from the element's allowpopups attribute; main decides instead. With
+    // it, a page's window.open reaches the window-open handler (guardBrowserContents), which
+    // opens a pop-up window only under its own rules.
+    ;(webPreferences as WebPreferences & { disablePopups?: boolean }).disablePopups = false
 
     if (!isBrowserGuestUrl(params['src'], true)) event.preventDefault()
   })
@@ -140,16 +164,32 @@ export function configureEmbeddedBrowser(
 }
 
 /**
- * The guards every page of the Browser gets: the Chromium user agent, the navigation rules, and
- * what it may open (a new window loads in the page itself).
+ * The guards every page of the Browser gets, a tab's and a pop-up's alike: the Chromium user
+ * agent, the navigation rules, and what it may open. A pop-up (window.open asking for a window,
+ * right after a real input on the page, http or https only) opens as a child window through
+ * `services.popups` in the opener's session and gets these same guards; anything else a page opens
+ * loads in the page itself.
  */
 export function guardBrowserContents(
   contents: WebContents,
   services: BrowserSessionServices = {},
 ): void {
   contents.setUserAgent(browserUserAgent(contents.getUserAgent()))
-  contents.setWindowOpenHandler(({ url, postBody, referrer }) => {
+  const gate = new PopupGate()
+  contents.on('input-event', (_event, input) => {
+    if (isActivatingInput(input.type)) gate.noteInput(Date.now())
+  })
+
+  contents.setWindowOpenHandler(({ url, postBody, referrer, disposition, features }) => {
     if (!isBrowserGuestUrl(url)) return { action: 'deny' }
+    const popups = services.popups
+    if (popups && isPopupRequest(disposition) && !postBody && gate.take(Date.now())) {
+      return {
+        action: 'allow',
+        outlivesOpener: false,
+        overrideBrowserWindowOptions: popups.options(contents, url, features),
+      }
+    }
     const navigation = postBody
       ? contents.loadURL(url, {
           postData: postBody.data,
@@ -164,6 +204,11 @@ export function guardBrowserContents(
     })
     return { action: 'deny' }
   })
+  contents.on('did-create-window', (window) => {
+    guardBrowserContents(window.webContents, services)
+    services.popups?.created(window, contents)
+  })
+
   contents.on('will-navigate', (event, url) => {
     if (!isBrowserGuestUrl(url)) event.preventDefault()
   })

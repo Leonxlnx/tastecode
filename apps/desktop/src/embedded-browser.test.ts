@@ -437,6 +437,111 @@ describe('embedded browser guest', () => {
     expect(session.setPermissionCheckHandler).toHaveBeenCalledOnce()
   })
 
+  it('opens a pop-up after a real input as a guarded window, anything else in the page', () => {
+    const owner = ownerHarness()
+    const popupOptions = { width: 500, height: 600, title: 'https://id.test' }
+    const popups = { options: vi.fn(() => popupOptions), created: vi.fn() }
+    configureEmbeddedBrowser(owner.contents, { popups })
+    const contentsMock = () => {
+      const listeners = new Map<string, (...args: any[]) => void>()
+      return {
+        listeners,
+        getUserAgent: () => 'Chrome/150 Electron/43.4.0',
+        setUserAgent: vi.fn(),
+        on: vi.fn((name: string, listener: (...args: any[]) => void) =>
+          listeners.set(name, listener),
+        ),
+        loadURL: vi.fn(async () => undefined),
+        setWindowOpenHandler: vi.fn(),
+        session: {
+          webRequest: { onBeforeRequest: vi.fn() },
+          setPermissionCheckHandler: vi.fn(),
+          setPermissionRequestHandler: vi.fn(),
+          on: vi.fn(),
+        },
+      }
+    }
+    const guest = contentsMock()
+    owner.listener('did-attach-webview')({}, guest)
+    const open = guest.setWindowOpenHandler.mock.calls[0]![0]
+    const input = (type: string) => guest.listeners.get('input-event')!({}, { type })
+    const popup = (url = 'https://id.test/signin') =>
+      open({ url, disposition: 'new-window', features: 'width=500,height=600' })
+
+    // No input: the page's own script opens nothing new; it loads in the page as before.
+    expect(popup()).toEqual({ action: 'deny' })
+    expect(guest.loadURL).toHaveBeenLastCalledWith('https://id.test/signin')
+    // A mouse move is no input.
+    input('mouseMove')
+    expect(popup()).toEqual({ action: 'deny' })
+    // A click: one pop-up window, not two.
+    input('mouseDown')
+    expect(popup()).toEqual({
+      action: 'allow',
+      outlivesOpener: false,
+      overrideBrowserWindowOptions: popupOptions,
+    })
+    expect(popups.options).toHaveBeenCalledWith(
+      guest,
+      'https://id.test/signin',
+      'width=500,height=600',
+    )
+    expect(popup()).toEqual({ action: 'deny' })
+    // Only http and https (loopback http): a non-web pop-up is refused outright, even after a click.
+    input('mouseDown')
+    const loads = guest.loadURL.mock.calls.length
+    expect(popup('file:///C:/secret.txt')).toEqual({ action: 'deny' })
+    expect(popup('javascript:alert(1)')).toEqual({ action: 'deny' })
+    expect(popup('http://192.168.1.1/')).toEqual({ action: 'deny' })
+    expect(guest.loadURL.mock.calls.length).toBe(loads)
+    // A link to a new tab keeps loading in the page.
+    expect(open({ url: 'https://a.test/', disposition: 'foreground-tab', features: '' })).toEqual({
+      action: 'deny',
+    })
+    expect(popups.options).toHaveBeenCalledOnce()
+
+    // The pop-up's window gets the same guards, its own pop-up rule, and is handed over.
+    const child = contentsMock()
+    const window = { webContents: child }
+    guest.listeners.get('did-create-window')!(window, {})
+    expect(child.setUserAgent).toHaveBeenCalledWith('Chrome/150')
+    expect(child.setWindowOpenHandler).toHaveBeenCalledOnce()
+    for (const name of ['will-navigate', 'will-redirect', 'did-navigate', 'input-event'])
+      expect(child.listeners.has(name)).toBe(true)
+    const prevent = vi.fn()
+    child.listeners.get('will-navigate')!({ preventDefault: prevent }, 'file:///C:/x')
+    expect(prevent).toHaveBeenCalledOnce()
+    expect(popups.created).toHaveBeenCalledWith(window, guest)
+  })
+
+  it('without pop-up windows every pop-up loads in the page, as before', () => {
+    const owner = ownerHarness()
+    configureEmbeddedBrowser(owner.contents)
+    const listeners = new Map<string, (...args: any[]) => void>()
+    const guest = {
+      getUserAgent: () => '',
+      setUserAgent: vi.fn(),
+      on: vi.fn((name: string, listener: (...args: any[]) => void) =>
+        listeners.set(name, listener),
+      ),
+      loadURL: vi.fn(async () => undefined),
+      setWindowOpenHandler: vi.fn(),
+      session: {
+        webRequest: { onBeforeRequest: vi.fn() },
+        setPermissionCheckHandler: vi.fn(),
+        setPermissionRequestHandler: vi.fn(),
+        on: vi.fn(),
+      },
+    }
+    owner.listener('did-attach-webview')({}, guest)
+    listeners.get('input-event')!({}, { type: 'mouseDown' })
+    const open = guest.setWindowOpenHandler.mock.calls[0]![0]
+    expect(open({ url: 'https://id.test/', disposition: 'new-window', features: '' })).toEqual({
+      action: 'deny',
+    })
+    expect(guest.loadURL).toHaveBeenCalledWith('https://id.test/')
+  })
+
   it.each([
     { contentType: 'application/x-www-form-urlencoded', boundary: undefined },
     { contentType: 'multipart/form-data', boundary: '----chromium-form-boundary' },
