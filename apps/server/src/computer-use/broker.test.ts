@@ -4,11 +4,13 @@ import { AgentToolError } from '../agent-tools-mcp.js'
 import {
   COMPUTER_ALLOW_ON_DESKTOP_ONLY,
   COMPUTER_APPROVAL_PREFIX,
+  COMPUTER_INDICATOR_REFUSED,
   ComputerUseAllowRefusedError,
   ComputerUseBroker,
   type ComputerUseHost,
 } from './broker.js'
 import { ComputerDriverError, type ComputerDriver } from './driver.js'
+import { DesktopIndicator, type ComputerUseIndicator, type IndicatorNotice } from './indicator.js'
 
 /** A driver that records what it was asked and touches nothing. */
 function fakeDriver(overrides: Partial<ComputerDriver> = {}) {
@@ -37,7 +39,23 @@ function fakeDriver(overrides: Partial<ComputerDriver> = {}) {
   return { driver, calls }
 }
 
-function setup(options: { enabled?: boolean; driver?: ComputerDriver | null } = {}) {
+/** The desktop's side of the indicator: answers every notice at once, as shown. */
+function confirmingIndicator() {
+  const notices: IndicatorNotice[] = []
+  const indicator: DesktopIndicator = new DesktopIndicator((notice) => {
+    notices.push(notice)
+    queueMicrotask(() => indicator.confirm(notice.seq, true))
+  })
+  return { indicator, notices }
+}
+
+function setup(
+  options: {
+    enabled?: boolean
+    driver?: ComputerDriver | null
+    indicator?: ComputerUseIndicator | null
+  } = {},
+) {
   const events: Array<{ threadId: string; event: DomainEvent }> = []
   const statuses: ComputerUseStatus[] = []
   const turns = new Map<string, string>([
@@ -61,7 +79,14 @@ function setup(options: { enabled?: boolean; driver?: ComputerDriver | null } = 
   }
   const fake = fakeDriver()
   const driver = options.driver === null ? undefined : (options.driver ?? fake.driver)
-  const broker = new ComputerUseBroker(host, driver, { now: () => 1_000, askWaitMs: 200 })
+  const confirming = confirmingIndicator()
+  const indicator =
+    options.indicator === null ? undefined : (options.indicator ?? confirming.indicator)
+  const broker = new ComputerUseBroker(host, driver, {
+    now: () => 1_000,
+    askWaitMs: 200,
+    ...(indicator ? { indicator } : {}),
+  })
   const signal = new AbortController().signal
   const asks = () =>
     events.flatMap(({ threadId, event }) =>
@@ -79,7 +104,19 @@ function setup(options: { enabled?: boolean; driver?: ComputerDriver | null } = 
       broker.answer(ask.threadId, ask.id, decision, 'desktop')
     }, 1)
   }
-  return { broker, host, events, statuses, turns, asks, resolved, answerNext, signal, ...fake }
+  return {
+    broker,
+    host,
+    events,
+    statuses,
+    turns,
+    asks,
+    resolved,
+    answerNext,
+    signal,
+    notices: confirming.notices,
+    ...fake,
+  }
 }
 
 describe('computer use broker', () => {
@@ -102,6 +139,72 @@ describe('computer use broker', () => {
     await expect(
       broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal),
     ).rejects.toThrow(/not available/)
+  })
+
+  describe('acts only once the desktop confirmed its pill and stop key', () => {
+    it('tells the desktop when the computer comes into use and is free again', async () => {
+      const { broker, signal, answerNext, notices, calls } = setup()
+      answerNext('approve')
+      await broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+      expect(calls).toHaveLength(1)
+      expect(notices).toEqual([{ type: 'harness:computerUseIndicator', seq: 1, using: true }])
+      broker.turnEnded('chat-a')
+      expect(notices.at(-1)).toEqual({ type: 'harness:computerUseIndicator', seq: 2, using: false })
+    })
+
+    it('refuses with a plain error and sends nothing when the desktop does not confirm in time', async () => {
+      const notices: IndicatorNotice[] = []
+      // A desktop that never answers (a hung main process, or no pill window).
+      const silent = new DesktopIndicator((notice) => notices.push(notice), 50)
+      const { broker, signal, answerNext, calls, driver } = setup({ indicator: silent })
+      answerNext('approve-session')
+      await expect(
+        broker.run(
+          { threadId: 'chat-a' },
+          { action: 'click', x: 1, y: 1, button: 'left', clicks: 1 },
+          signal,
+        ),
+      ).rejects.toThrow(COMPUTER_INDICATOR_REFUSED)
+      expect(notices).toHaveLength(1)
+      expect(calls).toEqual([])
+      expect(driver.screen).not.toHaveBeenCalled()
+      // A late answer is still the pill for this use: the next action runs.
+      silent.confirm(1, true)
+      await broker.run({ threadId: 'chat-a' }, { action: 'type', text: 'x' }, signal)
+      expect(calls).toEqual([['type', 'x']])
+    })
+
+    it('refuses when the desktop says it cannot show the pill', async () => {
+      const silent: DesktopIndicator = new DesktopIndicator((notice) =>
+        queueMicrotask(() => silent.confirm(notice.seq, false)),
+      )
+      const { broker, signal, answerNext, calls } = setup({ indicator: silent })
+      answerNext('approve')
+      await expect(
+        broker.run({ threadId: 'chat-a' }, { action: 'key', keys: 'Enter' }, signal),
+      ).rejects.toThrow(COMPUTER_INDICATOR_REFUSED)
+      expect(calls).toEqual([])
+    })
+
+    it('refuses every action where there is no indicator at all', async () => {
+      const { broker, signal, answerNext, calls } = setup({ indicator: null })
+      answerNext('approve')
+      await expect(
+        broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal),
+      ).rejects.toThrow(COMPUTER_INDICATOR_REFUSED)
+      expect(calls).toEqual([])
+    })
+
+    it('a Stop while it waits for the desktop ends the action, and nothing is sent', async () => {
+      const silent = new DesktopIndicator(() => {}, 5_000)
+      const { broker, signal, answerNext, calls } = setup({ indicator: silent })
+      answerNext('approve')
+      const typing = broker.run({ threadId: 'chat-a' }, { action: 'type', text: 'x' }, signal)
+      await vi.waitFor(() => expect(broker.status().controlling).toHaveLength(1))
+      broker.stop()
+      await expect(typing).rejects.toThrow(/stopped computer use/)
+      expect(calls).toEqual([])
+    })
   })
 
   it('asks before the first action, whatever the access level, and acts once allowed', async () => {

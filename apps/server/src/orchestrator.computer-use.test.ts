@@ -97,6 +97,8 @@ function harness({ driver = fakeDriver() }: { driver?: ComputerDriver } = {}) {
     onEvent: (threadId, event) => events.push({ threadId, event }),
     agentTools: true,
     computerDriver: driver,
+    // The desktop's pill and stop key, confirmed at once (indicator.test.ts tests the wait).
+    computerIndicator: { set: () => {}, shown: async () => true },
     onComputerUseChanged: (status) => statuses.push(status),
     onLog: () => {},
     onLogin: () => {},
@@ -503,6 +505,127 @@ describe('computer use in a chat', { timeout: 30_000 }, () => {
       h.orchestrator.respondToApproval(chat.id, asks(h.events)[1]!.id, 'deny', 'desktop')
       await shot
       expect(h.driver.screenshot).toHaveBeenCalledTimes(1)
+    })
+
+    describe('a queued prompt id the sender chose decides nothing', () => {
+      /** The phone's prompt starts after the computer said "Always": its first action must ask. */
+      async function expectAskAfterTurnEnds(
+        h: ReturnType<typeof harness>,
+        chat: { chat: { id: string }; session: FakeSession; options: StartOptions },
+        n: number,
+      ) {
+        const before = asks(h.events).length
+        ended(chat.session, n)
+        await until(() => chat.session.sent.length === n + 1)
+        expect(chat.session.sent[n]).toBe('phone work')
+        started(chat.session, chat.chat.id, n + 1)
+        const click = tool(chat.options, 'computer_click', { x: 1, y: 1 })
+        await until(() => asks(h.events).length === before + 1)
+        expect(h.driver.click).not.toHaveBeenCalled()
+        h.orchestrator.respondToApproval(chat.chat.id, asks(h.events).at(-1)!.id, 'deny', 'desktop')
+        expect((await click).isError).toBe(true)
+        expect(h.driver.click).not.toHaveBeenCalled()
+      }
+
+      it("the review's scenario: the phone reuses, in chat B, an id the computer queued in chat A", async () => {
+        const h = harness()
+        const a = await desktopTurn(h)
+        const desktopQueued = await h.orchestrator.submitTurn(
+          a.chat.id,
+          'desktop queued',
+          [],
+          {},
+          'shared-id',
+          'desktop',
+        )
+        if (!desktopQueued.queued) throw new Error('expected the prompt to queue')
+        // 1. The phone reads that id from chat A's queue (thread.queue is a phone method).
+        expect(h.orchestrator.queue(a.chat.id).items.map((item) => item.id)).toEqual(['shared-id'])
+        // 2. While a turn the computer started runs in chat B, the phone sends to chat B with it.
+        const b = await desktopTurn(h)
+        h.orchestrator.withdrawComputerUse(b.chat.id)
+        const phone = await h.orchestrator.submitTurn(
+          b.chat.id,
+          'phone work',
+          [],
+          {},
+          'shared-id',
+          'phone',
+        )
+        expect(phone.queued).toBe(true)
+        // 3. The person at the computer answers "Always" in chat B's turn.
+        await allow(h, b.chat.id, b.options, 'approve-session')
+        // 4. Chat B's turn ends and the phone's prompt starts: it asks again.
+        await expectAskAfterTurnEnds(h, b, 1)
+      })
+
+      it('the computer steering that phone prompt into chat B takes "Always" back as well', async () => {
+        const h = harness()
+        const a = await desktopTurn(h)
+        await h.orchestrator.submitTurn(a.chat.id, 'desktop queued', [], {}, 'shared-id', 'desktop')
+        const b = await desktopTurn(h)
+        h.orchestrator.withdrawComputerUse(b.chat.id)
+        await h.orchestrator.submitTurn(b.chat.id, 'phone work', [], {}, 'shared-id', 'phone')
+        await allow(h, b.chat.id, b.options, 'approve-session')
+        await h.orchestrator.steerQueuedTurn(b.chat.id, 'shared-id', 'desktop')
+        expect(b.session.steered).toEqual(['phone work'])
+        const key = tool(b.options, 'computer_key', { keys: 'Enter' })
+        await until(() => asks(h.events).length === 2)
+        expect(h.driver.key).not.toHaveBeenCalled()
+        h.orchestrator.respondToApproval(b.chat.id, asks(h.events)[1]!.id, 'deny', 'desktop')
+        expect((await key).isError).toBe(true)
+        expect(h.driver.key).not.toHaveBeenCalled()
+      })
+
+      it('the same id in the same chat, after the computer removed its own prompt', async () => {
+        const h = harness()
+        const b = await desktopTurn(h)
+        await h.orchestrator.submitTurn(b.chat.id, 'desktop queued', [], {}, 'same-id', 'desktop')
+        h.orchestrator.deleteQueuedTurn(b.chat.id, 'same-id')
+        h.orchestrator.withdrawComputerUse(b.chat.id)
+        await h.orchestrator.submitTurn(b.chat.id, 'phone work', [], {}, 'same-id', 'phone')
+        await allow(h, b.chat.id, b.options, 'approve-session')
+        await expectAskAfterTurnEnds(h, b, 1)
+      })
+
+      it('a stale id after Stop all', async () => {
+        const h = harness()
+        const b = await desktopTurn(h)
+        await h.orchestrator.submitTurn(b.chat.id, 'desktop queued', [], {}, 'stale-id', 'desktop')
+        // Stop all empties every queue and stops the turn.
+        const stopping = h.orchestrator.panicStop()
+        ended(b.session, 1)
+        await stopping
+        await until(() => !h.orchestrator.isTurnRunning(b.chat.id))
+        expect(h.orchestrator.queue(b.chat.id).items).toEqual([])
+        // The computer starts a new turn; the phone queues behind it with the old id.
+        await h.orchestrator.submitTurn(b.chat.id, 'desktop again', [], {}, undefined, 'desktop')
+        started(b.session, b.chat.id, 2)
+        h.orchestrator.withdrawComputerUse(b.chat.id)
+        const phone = await h.orchestrator.submitTurn(
+          b.chat.id,
+          'phone work',
+          [],
+          {},
+          'stale-id',
+          'phone',
+        )
+        expect(phone.queued).toBe(true)
+        await allow(h, b.chat.id, b.options, 'approve-session')
+        await expectAskAfterTurnEnds(h, b, 2)
+      })
+
+      it('a prompt the computer queued with its own id still keeps "Always"', async () => {
+        const h = harness()
+        const b = await desktopTurn(h)
+        await h.orchestrator.submitTurn(b.chat.id, 'desktop queued', [], {}, 'desk-id', 'desktop')
+        await allow(h, b.chat.id, b.options, 'approve-session')
+        ended(b.session, 1)
+        await until(() => b.session.sent.length === 2)
+        started(b.session, b.chat.id, 2)
+        expect((await tool(b.options, 'computer_click', { x: 1, y: 1 })).isError).toBeUndefined()
+        expect(asks(h.events)).toHaveLength(1)
+      })
     })
   })
 
