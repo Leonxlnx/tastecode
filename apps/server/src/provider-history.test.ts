@@ -2677,6 +2677,29 @@ describe('a chat that ran in TasteCode before it was imported', () => {
     expect(imported(designBriefingContinuation([question], { audience: ['Locals'] }))).toEqual([])
   })
 
+  it('hides a bare brief and its continuation stored under the earlier product name', () => {
+    const question = {
+      id: 'audience',
+      header: 'Audience',
+      question: 'Who is the page for?',
+      allowOther: true,
+      options: [{ label: 'Locals', description: 'People nearby' }],
+    }
+    // The first lines as TasteCode up to 0.5.x sent them, whatever the name is today.
+    const brief = designBriefingPrompt(request).replace(
+      /^You are running .+ Design Briefing mode\.\n/,
+      'You are running TasteCode Design Briefing mode.\n',
+    )
+    const continuation = designBriefingContinuation([question], { audience: ['Locals'] }).replace(
+      /^Continue the .+ Design Briefing using the answers below\.\n/,
+      'Continue the TasteCode Design Briefing using the answers below.\n',
+    )
+    expect(brief.startsWith('You are running TasteCode Design Briefing mode.\n')).toBe(true)
+    expect(continuation.startsWith('Continue the TasteCode Design Briefing')).toBe(true)
+    expect(imported(brief)).toEqual([])
+    expect(imported(continuation)).toEqual([])
+  })
+
   it('shows a not_design request as the ordinary turn that carried it on', () => {
     const native = [
       ...turn('brief', phaseBrief('How do I rename a git branch?'), '{"status":"not_design"}'),

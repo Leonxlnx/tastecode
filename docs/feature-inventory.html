@@ -599,7 +599,10 @@
                   start allows 60 s, and its timeout says whether Claude Code itself or the
                   project's MCP servers stalled; a Stop whose run reports no result within 15 s,
                   answered or not, ends the turn as stopped together with the CLI process, and the
-                  next send resumes the session in a new one</span
+                  next send resumes the session in a new one; a turn that ends on an API error (such
+                  as 400, 429 or 529) shows that error as the chat's error, live as after a restart,
+                  instead of as Claude's reply, and a sub-agent that failed on one reports it as its
+                  reason</span
                 ></span
               ></label
             >
@@ -5025,11 +5028,13 @@
                   the turn ends; with no window showing the chat a call fails at once; agent pages
                   run in a browser session of their own, in memory and empty at every start, that
                   never holds the user's sign-ins, site data, extensions or permissions (every
-                  permission refused, every download dropped, the same request guard); a command for
-                  a Browser tab showing a page in the user's session first moves the tab into the
-                  agent's session (the same address reloaded, signed out), and the user's own
-                  navigation moves it back; the desktop shell refuses every agent read or action on
-                  a tab in the user's session (#2855)</span
+                  permission refused, every download dropped, the same request guard); a page in the
+                  user's session is never the agent's: while the Browser shows one, every command
+                  but open and navigate is refused and the agent never learns its address, title or
+                  text; an agent's open starts its own empty page in the agent's session, whose
+                  address the desktop shell loads after checking that session; the user's own
+                  navigation goes back to the user's session; the desktop shell refuses every agent
+                  read or action on a tab in the user's session (#2855)</span
                 ></span
               ></label
             >
@@ -5138,6 +5143,29 @@
                   >the screen can still turn off. Chats waiting for your approval or an answer don't
                   count. TasteCode releases <code>prevent-app-suspension</code> one minute after the
                   last working chat stops (#2561)</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >The product is named Syntax wherever people read its name
+                <span
+                  class="ui ui-yes"
+                  title="Window and update-window titles, tray, About, menus, page title, Task Manager service names, installer, shortcuts and uninstall entry, the macOS app, messages and agent prompts read product.json (draft PR, not merged)."
+                  >new UI</span
+                >
+                <span class="d"
+                  >one source, <code>product.json</code>; the identity installed copies rely on
+                  stays: app id and AppUserModelId <code>dev.tastecode.desktop</code>, the pinned
+                  installer GUID, the Windows exe <code>Taste Code.exe</code> (an update renames the
+                  shortcuts and keeps the taskbar pin), the data folders
+                  <code>%APPDATA%\TasteCode</code> and <code>~/.tastecode</code>, the release
+                  repository and the <code>TasteCode-&lt;version&gt;-…</code> installer names that
+                  0.5.1 looks up. Chats stored under the earlier name still read back without
+                  wrapper text. The phone app, the installer's author line and the feedback inbox
+                  fields keep the earlier name until decided</span
                 ></span
               ></label
             >

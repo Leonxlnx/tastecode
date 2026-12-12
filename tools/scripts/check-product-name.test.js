@@ -34,7 +34,6 @@ test('the checkout writes the earlier name only where the allowlist says why', (
     throw error
   }
   assert.deepEqual(result.problems, [])
-  assert.equal(result.renamed, false)
 })
 
 test('after a rename, only the pending entries are left to do in code', (context) => {
@@ -83,6 +82,15 @@ test('pending text is allowed until product.json names something else; identity 
   const after = evaluate(classified, entries, renamed).problems
   assert.equal(after.length, 1)
   assert.match(after[0], /apps\/x\/src\/b\.ts:1/)
+})
+
+test('kept text never fails: it waits for a decision on its wording', () => {
+  const kept = entry({ files: 'apps/z/a.ts', pattern: 'TasteCode', kind: 'kept' })
+  const classified = classify([match('apps/z/a.ts', "author: 'TasteCode'")], [kept], noText)
+  assert.equal(classified[0].entry, kept)
+  for (const product of [earlier, renamed]) {
+    assert.deepEqual(evaluate(classified, [kept], product).problems, [])
+  }
 })
 
 test('an entry that matches nothing fails, so the list cannot rot', () => {

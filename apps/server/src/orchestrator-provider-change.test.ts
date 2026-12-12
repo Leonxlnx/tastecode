@@ -39,6 +39,8 @@ type FakeSession = AgentSession & {
   sent: string[]
   /** Finishes the running turn, with an answer when one is given. */
   finish(answer?: string, status?: 'completed' | 'interrupted' | 'failed'): void
+  /** Fails the running turn on an error item, as an engine reports a refused request. */
+  failWith(error: string): void
 }
 
 type Launch = {
@@ -134,6 +136,22 @@ function setup(
           })
         }
         emit({ type: 'turn.completed', turnId, status })
+        running = undefined
+      },
+      failWith: (error) => {
+        const turnId = running!
+        emit({
+          type: 'item.completed',
+          item: {
+            id: `${turnId}-error`,
+            turnId,
+            type: 'error',
+            status: 'completed',
+            text: error,
+            createdAt: Date.now(),
+          },
+        })
+        emit({ type: 'turn.completed', turnId, status: 'failed' })
         running = undefined
       },
       interrupt: async () => {},
@@ -501,6 +519,29 @@ describe('moving a chat to another provider', () => {
     sessions[1]!.finish('Partly done.', 'failed')
     await send(orchestrator, chat.id, 'Finish it')
     expect(sessions[1]!.sent[2]).toBe('Finish it')
+    await orchestrator.disposeAll()
+  })
+
+  it('carries the handover again when the first turn there fails on an error item', async () => {
+    const repo = repository()
+    const { orchestrator, sessions } = setup()
+    const chat = await orchestrator.startThread('codex', repo)
+    await send(orchestrator, chat.id, 'Rename the config loader')
+    await settle()
+    sessions[0]!.finish('Renamed.')
+    await orchestrator.changeProvider(chat.id, { provider: 'claude-code' })
+
+    // A refused request (Claude Code's API errors arrive as an error item, #2644) is no
+    // answer: as for every engine, the next prompt carries the handover again. Chosen on
+    // purpose; an engine-declared "the request reached the model" signal would be needed
+    // to tell a refused handover from an unrelated 429 or 529.
+    await send(orchestrator, chat.id, 'Go on')
+    await settle()
+    sessions[1]!.failWith('API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}')
+    await send(orchestrator, chat.id, 'Go on, please')
+    expect(sessions[1]!.sent[1]!.startsWith(HANDOVER_CONTEXT_NOTICE)).toBe(true)
+    expect(sessions[1]!.sent[1]).toContain('Rename the config loader')
+    expect(sessions[1]!.sent[1]!.endsWith('User request:\nGo on, please')).toBe(true)
     await orchestrator.disposeAll()
   })
 

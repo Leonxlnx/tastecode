@@ -1,3 +1,4 @@
+import { PRODUCT_NAME, PRODUCT_OS_NAME } from '@harness/contracts/product'
 import type { Event, WebContents, WebPreferences } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -53,6 +54,17 @@ describe('embedded browser guest', () => {
         'Mozilla/5.0 Chrome/150.0.0.0 Safari/537.36 Electron/43.4.0 TasteCode/1.0.0',
       ),
     ).toBe('Mozilla/5.0 Chrome/150.0.0.0 Safari/537.36')
+  })
+
+  it('strips the name of today too, which Electron writes without spaces', () => {
+    for (const name of [PRODUCT_NAME, PRODUCT_OS_NAME]) {
+      const token = `${name.replace(/\s/g, '')}/0.6.0`
+      expect(
+        browserUserAgent(
+          `Mozilla/5.0 AppleWebKit/537.36 ${token} Chrome/150.0.0.0 Electron/43.4.0 Safari/537.36`,
+        ),
+      ).toBe('Mozilla/5.0 AppleWebKit/537.36 Chrome/150.0.0.0 Safari/537.36')
+    }
   })
 
   it('hardens guests before attachment and rejects privileged bootstrap URLs', () => {
