@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { ComputerDriverError } from './driver.js'
 import { WINDOWS_HELPER_SCRIPT } from './windows-helper.js'
 import {
+  appProcessIds,
   OWN_WINDOW_REFUSED,
   WindowsComputerDriver,
   windowsPowerShell,
@@ -141,6 +142,32 @@ describe('Windows computer-use driver', () => {
     expect(OWN_WINDOW_REFUSED).toMatch(/^Cannot act on .+ itself\./)
     // Every input request named the app's processes; the helper checks them where it sends.
     expect(helper.requests.every((request) => request['protect'] !== undefined)).toBe(true)
+  })
+
+  it("protects the server and the desktop process that started it, which owns the app's windows", async () => {
+    const stub = { pid: 111, ppid: 222 }
+    expect(appProcessIds(stub)).toEqual([111, 222])
+    // The helper's window lookup, stubbed: the window under the point and the focused one
+    // belong to the desktop process (the stub's ppid).
+    const helper = fakeHelper((request) =>
+      Array.isArray(request['protect']) && (request['protect'] as number[]).includes(stub.ppid)
+        ? { ok: false, error: 'OWN_WINDOW' }
+        : { ok: true },
+    )
+    const driver = new WindowsComputerDriver({
+      helperDir: tempDir(),
+      protectedPids: appProcessIds(stub),
+      start: () => helper.child,
+    })
+    drivers.push(driver)
+    helper.ready()
+    const refused = new ComputerDriverError(OWN_WINDOW_REFUSED)
+    await expect(driver.click({ x: 1, y: 1 }, 'left', 1, signal())).rejects.toThrow(refused)
+    await expect(driver.type('Allow', signal())).rejects.toThrow(refused)
+    expect(helper.requests.map((request) => request['protect'])).toEqual([
+      [111, 222],
+      [111, 222],
+    ])
   })
 
   it('the real helper script checks the window before every input it sends', () => {
