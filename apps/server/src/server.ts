@@ -36,6 +36,7 @@ import { acquireDataLease } from './data-lease.js'
 import { BrowserCommandCoordinator } from './browser-commands.js'
 import { ComputerUseAllowRefusedError, type ApprovalClient } from './computer-use/broker.js'
 import { WindowsComputerDriver } from './computer-use/windows-driver.js'
+import { DesktopIndicator, type IndicatorNotice } from './computer-use/indicator.js'
 import { PreviewCaptureCoordinator } from './preview-capture.js'
 import type { CheckoutPullRequests } from './checkout-pull-request.js'
 import type { PullRequestService } from './pull-requests.js'
@@ -174,6 +175,11 @@ export function startServer(
     rendererOrigin?: string
     /** Resolved by the entry point, which also removes it from the environment. */
     feedback?: FeedbackConfig
+    /**
+     * Sends to the desktop process over its private channel (the utility process's parent
+     * port, or Node IPC); only a server the desktop app started has one.
+     */
+    toDesktop?: (notice: IndicatorNotice) => void
   } = {},
 ) {
   applyDesktopPath()
@@ -193,6 +199,8 @@ export function startServer(
   }
   restoreProviderExecutablePaths(store)
   const ownWindow = options.instanceToken ? instanceProtocol(options.instanceToken) : undefined
+  const toDesktop = options.toDesktop
+  const computerIndicator = toDesktop ? new DesktopIndicator(toDesktop) : undefined
   let httpServer: ReturnType<typeof createServer>
   let wss: WebSocketServer
   let handleHttpRequest: (req: IncomingMessage, res: ServerResponse) => Promise<void> = async (
@@ -425,19 +433,22 @@ export function startServer(
     // Computer use drives this machine's screen: Windows for now (macOS needs its own driver).
     // Only the desktop app's own server has it: without the window token (`pnpm dev`,
     // headless or CLI mode) no client can prove it is the person at the computer, so nobody
-    // could allow it.
-    ...(process.platform === 'win32' && ownWindow
+    // could allow it. It also needs the desktop process's own channel: the desktop shows the
+    // pill and the stop key from there, and confirms them before any action runs.
+    ...(process.platform === 'win32' && ownWindow && computerIndicator
       ? {
           computerDriver: new WindowsComputerDriver({
             helperDir: path.join(simulatorDataRoot, 'computer-use'),
             // The app's own windows belong to the desktop process that started this server.
             protectedPids: [process.pid, process.ppid],
           }),
+          computerIndicator,
         }
       : {
-          computerUseUnavailable: ownWindow
-            ? `Computer use is not available on this computer's system yet. Continue without it.`
-            : `Computer use works only in the ${PRODUCT_NAME} desktop app. Continue without it.`,
+          computerUseUnavailable:
+            ownWindow && computerIndicator
+              ? `Computer use is not available on this computer's system yet. Continue without it.`
+              : `Computer use works only in the ${PRODUCT_NAME} desktop app. Continue without it.`,
         }),
     onComputerUseChanged: (status) => push.broadcast('computerUse.changed', status),
     simulatorAgent: {
@@ -2370,6 +2381,10 @@ export function startServer(
      */
     stopComputerUse: () => {
       orchestrator.stopComputerUse()
+    },
+    /** The desktop process's answer: it shows (or cannot show) the pill for notice `seq`. */
+    computerUseShown: (seq: number, shown: boolean) => {
+      computerIndicator?.confirm(seq, shown)
     },
     close: async () => {
       historyClosing = true
