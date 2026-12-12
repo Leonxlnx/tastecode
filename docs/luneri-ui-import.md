@@ -515,6 +515,16 @@ An agent can use this computer's screen, mouse and keyboard through TasteCode's 
   between the working row and the goal. Why: while the chat's agent uses the computer, the chat
   says so over its box, with Stop.
 
+### `apps/ui/src`: fixes after QA round 8 (2026-12-12)
+
+- `panel/Browser.tsx` (bug 1, a page that closes itself): `closed` state (the mount whose page
+  closed itself) and `gone`; the view's `close` and `destroyed` events mark it, clear `ready`,
+  the guest id, loading and back/forward; `go` mounts a new view when `gone`, Reload loads the
+  address again in a new view, and the agent's part gets `hasPage` false for it. Why: Electron
+  destroys a page that calls `window.close()` but keeps its `<webview>`, so every later address
+  or Reload went to a page that no longer existed ("Invalid guestInstanceId") and the tab was
+  dead until it was closed.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
