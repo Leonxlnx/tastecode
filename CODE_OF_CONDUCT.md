@@ -1,6 +1,6 @@
 # Code of conduct
 
-TasteCode is built in public by people with different backgrounds and levels of experience.
+Syntax is built in public by people with different backgrounds and levels of experience.
 Participation requires respectful, constructive, and professional behavior.
 
 ## Expected behavior
@@ -14,7 +14,7 @@ Participation requires respectful, constructive, and professional behavior.
 ## Scope
 
 These expectations apply in the repository, issue tracker, pull requests, project chat, and
-public spaces where someone is representing TasteCode.
+public spaces where someone is representing Syntax.
 
 ## Reporting and enforcement
 
