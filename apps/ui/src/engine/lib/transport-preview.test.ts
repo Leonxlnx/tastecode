@@ -1,7 +1,13 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PreviewCaptureResult } from '@harness/contracts'
 import { Transport } from './transport.js'
+// The transport loads its protocol validators on the first push. Cold, that load takes about
+// a second here (apps/ui transforms the contracts on the way), which the first case's one-second
+// wait for the capture would otherwise pay; the validators are what both cases share, not what
+// they check. Loading them while the file is collected keeps that cost out of any timeout: in a
+// whole-suite run on a busy machine, a beforeAll doing this ran past its 10 s hook timeout.
+import './transport-validation.js'
 
 const native = vi.hoisted(() => ({ capture: vi.fn(), cancel: vi.fn(async () => {}) }))
 vi.mock('./server-bridge.js', () => ({
@@ -37,13 +43,6 @@ class Socket {
     this.onopen?.()
   }
 }
-// The transport loads its protocol validators on the first push. Cold, that load takes about
-// a second here (apps/ui transforms the contracts on the way), which the first case's one-second
-// wait for the capture would otherwise pay; the validators are what both cases share, not what
-// they check.
-beforeAll(async () => {
-  await import('./transport-validation.js')
-})
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.clearAllMocks()
