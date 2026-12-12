@@ -54,7 +54,9 @@ slower full release list, which spends API quota, so avoid bursts of non-release
 The first release with the new interface (`apps/ui`), cut from `dev`; the latest public
 release before it is v0.5.1. Installed 0.5.1 apps update themselves, so it reaches users' real
 data within hours. Written 2026-12-10 from `dev` `1036fae8d`, brought up to date 2026-12-12
-from `dev` `05ef2bb2f`, when the launch moved from Monday to Tuesday. A step marked **to
+from `dev` `05ef2bb2f`, when the launch moved from Monday to Tuesday, and checked again on
+the morning of 2026-12-12 against `dev` `7dde4e57a` after the night run (rename, computer use,
+the agent's own browser session, Claude API errors). A step marked **to
 confirm** could not be checked from the repository; settle it by Sunday 2026-12-13 evening,
 when everything is to be ready.
 
@@ -130,6 +132,8 @@ windows` and `node tools/scripts/stage-release-assets.js release <staged-dir> wi
    - a new chat starts on the saved defaults and a hidden model stays hidden;
    - one short real turn each with Claude Code, Codex, Grok and Cursor (QA had no real Claude Code
      or Codex turn in the new interface by 2026-12-10);
+   - Settings › Agents › Computer use is off after the update (Windows; it is new and off by
+     default), and a page the agent opens in the Browser is not signed in where the user is;
    - quit leaves no Syntax process (`Taste Code.exe` on Windows); the app starts again;
    - **Settings > About > Check for updates** answers "up to date".
 2. **macOS (Karol)**: the same on an installed 0.5.1 for arm64, and a start of the Intel app
