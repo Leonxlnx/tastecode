@@ -85,7 +85,7 @@ describe('embedded browser guest', () => {
 
   it('denies permissions and keeps new-window links inside the guest', async () => {
     const owner = ownerHarness()
-    configureEmbeddedBrowser(owner.contents)
+    configureEmbeddedBrowser(owner.contents, { userSession: () => session as never })
     const session = {
       webRequest: { onBeforeRequest: vi.fn() },
       setPermissionCheckHandler: vi.fn(),
@@ -138,7 +138,11 @@ describe('embedded browser guest', () => {
       request: vi.fn(async () => true),
     }
     const download = vi.fn()
-    configureEmbeddedBrowser(owner.contents, { permissions, download })
+    configureEmbeddedBrowser(owner.contents, {
+      permissions,
+      download,
+      userSession: () => session as never,
+    })
     const session = {
       webRequest: { onBeforeRequest: vi.fn() },
       setPermissionCheckHandler: vi.fn(),
@@ -360,6 +364,7 @@ describe('embedded browser guest', () => {
       permissions,
       download,
       agentSession: () => agentSession as never,
+      userSession: () => userSession as never,
     })
     const attach = (session: ReturnType<typeof newSession>) => {
       const guest = {
@@ -422,6 +427,71 @@ describe('embedded browser guest', () => {
     expect(agentTab.on.mock.calls.map(([name]) => name)).toEqual(
       userTab.on.mock.calls.map(([name]) => name),
     )
+  })
+
+  it.each([
+    { name: 'the agent session service is missing', agent: false },
+    { name: 'the agent session object does not match', agent: true },
+  ])('fails closed for a tab in a session it cannot name ($name)', ({ agent }) => {
+    const owner = ownerHarness()
+    const permissions = { check: vi.fn(() => true), request: vi.fn(async () => true) }
+    const download = vi.fn()
+    const newSession = () => ({
+      webRequest: { onBeforeRequest: vi.fn() },
+      setPermissionCheckHandler: vi.fn(),
+      setPermissionRequestHandler: vi.fn(),
+      on: vi.fn(),
+    })
+    const userSession = newSession()
+    const otherAgentObject = newSession()
+    const strange = newSession()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    configureEmbeddedBrowser(owner.contents, {
+      permissions,
+      download,
+      userSession: () => userSession as never,
+      ...(agent ? { agentSession: () => otherAgentObject as never } : {}),
+    })
+    const guest = {
+      id: 9,
+      getType: () => 'webview',
+      getUserAgent: () => '',
+      setUserAgent: vi.fn(),
+      on: vi.fn(),
+      loadURL: vi.fn(async () => undefined),
+      setWindowOpenHandler: vi.fn(),
+      session: strange,
+    }
+    owner.listener('did-attach-webview')({}, guest)
+
+    // Not the user's: no permission prompt, no download handling. Not the agent's either.
+    expect(browserSessionKind(strange as never)).toBe('unknown')
+    expect(isAgentSessionGuest(guest as never)).toBe(false)
+    const check = strange.setPermissionCheckHandler.mock.calls[0]![0]
+    expect(check({ id: 9 }, 'notifications', 'https://a.test', {})).toBe(false)
+    const answered = vi.fn()
+    strange.setPermissionRequestHandler.mock.calls[0]![0](
+      { id: 9, getURL: () => 'https://a.test/' },
+      'media',
+      answered,
+      { mediaTypes: ['audio'] },
+    )
+    expect(answered).toHaveBeenCalledWith(false)
+    expect(permissions.check).not.toHaveBeenCalled()
+    expect(permissions.request).not.toHaveBeenCalled()
+    const willDownload = strange.on.mock.calls.find(([name]) => name === 'will-download')![1]
+    const event = { preventDefault: vi.fn() }
+    willDownload(event, {}, { id: 9, hostWebContents: {} })
+    expect(event.preventDefault).toHaveBeenCalledOnce()
+    expect(download).not.toHaveBeenCalled()
+    // The same request guard as every Browser tab, and it says so in the log.
+    expect(strange.webRequest.onBeforeRequest).toHaveBeenCalledOnce()
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('no permissions, no downloads'))
+    warn.mockRestore()
+
+    // The user's own session is still named and asks as before.
+    owner.listener('did-attach-webview')({}, { ...guest, session: userSession })
+    expect(browserSessionKind(userSession as never)).toBe('user')
   })
 
   it('keeps the kind a session was first configured with', () => {

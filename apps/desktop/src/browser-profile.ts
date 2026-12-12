@@ -67,6 +67,7 @@ export function createBrowserProfile(options: {
     }),
     download: (item, embedder) => downloads.start(item, embedder),
     agentSession: () => agentSession(),
+    userSession: () => browserSession(),
   }
 
   const browserSession = () => {
