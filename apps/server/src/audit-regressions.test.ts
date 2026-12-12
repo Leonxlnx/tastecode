@@ -316,5 +316,9 @@ describe('audit integration regressions', () => {
     } finally {
       if (!closed) store.close()
     }
-  })
+    // About 40 real Git processes (the fixture, a worktree, two snapshots, three retained refs,
+    // the prune and a gc), 2.5-3.9 s on an idle machine. Each Git start costs about 0.5 s on a
+    // loaded Windows machine: 22 s alone there, and over the package's 20 s on slow hosted
+    // Windows runners. The work is the check; a longer limit leaves every assertion as it was.
+  }, 60_000)
 })
