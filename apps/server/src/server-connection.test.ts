@@ -2452,6 +2452,9 @@ describe('phone links', () => {
         'stopComputerUse()',
       ]),
     )
+    // The desktop process's own stop (its key, its main window closing) needs no window.
+    running!.stopComputerUse()
+    expect(state.handled.filter((line) => line.startsWith('stopComputerUse'))).toHaveLength(2)
   })
 
   it('keeps one setup per chat that the phone and the desktop both follow', async () => {
