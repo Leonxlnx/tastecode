@@ -18,9 +18,14 @@ the two differ. Both are dated snapshots: recheck live GitHub state
 
 - **Leon** (`Leonxlnx`): owner. Product direction, Windows, all taste calls. Writes casually,
   mixes English and German; everything in the repo stays English.
-- **Karol** (`Blueemi`, "bluedev"): macOS, including signing and notarization, and much of
-  the visual UI.
-- **yqecea**: Linux release line and process-ownership PRs.
+- **Karol** (`Blueemi`, "bluedev"): macOS, including signing and notarization, and the
+  Android and iOS app.
+- **Luneri**: the designer. His interface, `apps/ui`, is the only interface on `dev`.
+- yqecea is not on the team.
+
+The next release, the first with the new interface, is cut from `dev` and planned for Tuesday
+2026-12-15 (everything ready Sunday 2026-12-13 evening); the latest public release before it is
+v0.5.1. Dark mode is dropped from that release. See `docs/RELEASING.md`.
 
 ## Working with Leon
 
@@ -53,10 +58,11 @@ the more permissive merge rule in `AGENTS.md`.
 
 ## Branches in one paragraph
 
-Three long-lived branches, in this order: `dev` → `nightly` → `main`. All work starts from
-`dev` and lands there by PR. `nightly` takes promotions from `dev` (merge-commit PR) when a
-set of changes works; `main`, the public beta (currently released as v0.1.1, shipping only
-Codex, Claude Code and Grok), takes promotions from `nightly` only after Leon tested it.
+Three long-lived branches, in this order: `dev` → `nightly` → `main`. `dev` is the default
+branch on GitHub; all work starts from `dev` and lands there by PR. `nightly` takes
+promotions from `dev` (merge-commit PR) when a set of changes works; `main`, the public beta
+(currently released as v0.5.1, whose release builds offer Claude Code, Codex, Grok and
+Cursor), takes promotions from `nightly` only after Leon tested it.
 Hotfixes for the beta may go to `main` as draft PRs and are merged down to `nightly` and
 `dev` the same day. Never rebase or force-push a shared branch. See `AGENTS.md` and
 `rules/git.md`.

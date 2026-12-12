@@ -78,6 +78,7 @@ import {
   reduceEventLog,
 } from '../../ui/src/engine/lib/thread-store.js'
 import { projectThreadItems } from '../../ui/src/engine/lib/turns.js'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 
 /**
  * What must stay true when several sessions run at once.
@@ -2341,14 +2342,16 @@ describe('default skills', () => {
       if (PROVIDER_CAPABILITIES[provider].defaultSkillsPlugin) {
         // Loaded natively as a plugin, so the catalog would only repeat it.
         expect(startedOptions[0]?.skillPlugin).toBe(root)
-        expect(startedOptions[0]?.instructions).not.toContain('Skills included with TasteCode')
+        expect(startedOptions[0]?.instructions).not.toContain(
+          `Skills included with ${PRODUCT_NAME}`,
+        )
       } else {
-        expect(startedOptions[0]?.instructions).toContain('Skills included with TasteCode')
+        expect(startedOptions[0]?.instructions).toContain(`Skills included with ${PRODUCT_NAME}`)
         expect(startedOptions[0]?.instructions).toContain(path.join(root, 'skills'))
         expect(startedOptions[0]?.instructions).toContain('- cook: long reference-matching loops')
         expect(startedOptions[0]?.skillPlugin).toBeUndefined()
       }
-      expect(startedOptions[1]?.instructions).not.toContain('Skills included with TasteCode')
+      expect(startedOptions[1]?.instructions).not.toContain(`Skills included with ${PRODUCT_NAME}`)
       expect(startedOptions[1]?.skillPlugin).toBeUndefined()
       await orchestrator.disposeAll()
     },
@@ -2357,7 +2360,7 @@ describe('default skills', () => {
   it('starts without a catalog when no bundle was given', async () => {
     const { orchestrator, startedOptions } = harness()
     await orchestrator.startThread('cursor', process.cwd())
-    expect(startedOptions[0]?.instructions).not.toContain('Skills included with TasteCode')
+    expect(startedOptions[0]?.instructions).not.toContain(`Skills included with ${PRODUCT_NAME}`)
     await orchestrator.disposeAll()
   })
 
@@ -2647,7 +2650,7 @@ describe('default skills', () => {
     const { orchestrator } = await skillsHarness()
     await expect(
       orchestrator.setSkillEnabled('codex', process.cwd(), 'tastecode:cook', false),
-    ).rejects.toThrow(/included with TasteCode/)
+    ).rejects.toThrow(`included with ${PRODUCT_NAME}`)
     await orchestrator.disposeAll()
   })
 })
@@ -4616,7 +4619,7 @@ describe('persisted threads', () => {
     const { orchestrator } = harness(undefined, store)
 
     await expect(orchestrator.submitTurn('claude-thread', 'continue')).rejects.toThrow(
-      'claude-code sessions cannot resume after TasteCode restarts yet',
+      `claude-code sessions cannot resume after ${PRODUCT_NAME} restarts yet`,
     )
   })
 })

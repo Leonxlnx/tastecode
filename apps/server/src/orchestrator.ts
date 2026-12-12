@@ -3718,12 +3718,13 @@ export class Orchestrator {
     const answer = items.findLast(
       (item) => item.type === 'message' && item.role === 'assistant' && item.text?.trim(),
     )?.text
+    const error = items.findLast((item) => item.type === 'error' && item.text?.trim())?.text
     const changedPaths = [
       ...new Set(
         items.flatMap((item) => (item.type === 'file_change' && item.path ? [item.path] : [])),
       ),
     ]
-    return { answer, changedPaths }
+    return { answer, error, changedPaths }
   }
 
   async sendTurn(
