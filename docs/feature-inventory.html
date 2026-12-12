@@ -5056,26 +5056,28 @@
                   the toolbar and from inside the page (Alt+Left/Right, Ctrl/Command+R or F5,
                   Ctrl/Command+L, Ctrl/Command+W closes the Browser tab, Esc restores an edited
                   address), and new-window navigation retained inside the guest, except a page's
-                  pop-up (window.open asking for a window right after a click or key press, one per
-                  input, http and https only), which opens as a small child window of the app in the
-                  page's session with window.opener kept: sandboxed, no Node, the same guards as a
-                  tab, the page's origin as its title, centred on the app window and closed with its
-                  tab (#2856); HTTP localhost and IPv6 loopback addresses normalize to 127.0.0.1;
-                  Design capture requests open or reuse one dedicated tab and repair requests reload
-                  it, while exact review evidence stays in a separate hidden Electron window; the
-                  DOM-owned host follows workspace layout, with 1280 × 800, 768 × 1024 and 390 × 844
-                  presets scaled to fit without stretching, plus an explicit system-browser handoff;
-                  the canvas takes the theme background until a page paints, then a browser's white,
-                  and page captures for comments and the agent are put on white too; a failed load
-                  shows a calm view in the canvas with the host, one plain sentence, Retry and Edit
-                  address, reported once and not at all after Stop, while a refused address says
-                  why; loads after the first page keep it visible under a thin progress line; a
-                  Browser tab the user opened lists Recently used pages from earlier tabs and app
-                  sessions, newest first and up to 50, each with its title, address and age, and a
-                  row opens its page in that tab; a row's remove button takes one page off the list
-                  and Clear empties it; only pages that finished loading are listed, never the
-                  agent's tab or a Design preview, and the list stays in this device's renderer
-                  storage</span
+                  pop-up (window.open asking for a window within 1 s of a click or key press on the
+                  same page, one per press, never for the next page, at most two open per tab, http
+                  and https only), which opens as a small child window of the app in the page's
+                  session with window.opener kept (closed if its session differs): sandboxed, no
+                  Node, the same guards as a tab, its site as its title with the end of the host
+                  always shown, its downloads listed like a tab's, centred on the app window and
+                  closed with its tab (#2856); HTTP localhost and IPv6 loopback addresses normalize
+                  to 127.0.0.1; Design capture requests open or reuse one dedicated tab and repair
+                  requests reload it, while exact review evidence stays in a separate hidden
+                  Electron window; the DOM-owned host follows workspace layout, with 1280 × 800, 768
+                  × 1024 and 390 × 844 presets scaled to fit without stretching, plus an explicit
+                  system-browser handoff; the canvas takes the theme background until a page paints,
+                  then a browser's white, and page captures for comments and the agent are put on
+                  white too; a failed load shows a calm view in the canvas with the host, one plain
+                  sentence, Retry and Edit address, reported once and not at all after Stop, while a
+                  refused address says why; loads after the first page keep it visible under a thin
+                  progress line; a Browser tab the user opened lists Recently used pages from
+                  earlier tabs and app sessions, newest first and up to 50, each with its title,
+                  address and age, and a row opens its page in that tab; a row's remove button takes
+                  one page off the list and Clear empties it; only pages that finished loading are
+                  listed, never the agent's tab or a Design preview, and the list stays in this
+                  device's renderer storage</span
                 ></span
               ></label
             >
