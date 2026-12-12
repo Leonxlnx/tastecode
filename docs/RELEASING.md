@@ -18,9 +18,10 @@ error; the app does not silently fall back to an older release.
 ## The product's name
 
 `product.json` at the repository root holds the visible name: `name` is what text says
-("TasteCode"), `osName` what the operating system shows ("Taste Code": window titles, the tray,
-the installer and its shortcuts, the exe, the macOS app). The server, the desktop shell, the
-adapters, the design agent and the interface read it as `PRODUCT_NAME` / `PRODUCT_OS_NAME` from
+("Syntax"), `osName` what the operating system shows ("Syntax": window titles, the tray, the
+installer, its shortcuts and uninstall entry, the macOS app). Up to 0.5.1 the product was
+TasteCode ("Taste Code" for the operating system). The server, the desktop shell, the adapters,
+the design agent and the interface read it as `PRODUCT_NAME` / `PRODUCT_OS_NAME` from
 `@harness/contracts/product`. Files that cannot import it carry a mirror:
 `node tools/scripts/product-name.js --write` rewrites them, and `--check` (part of `pnpm test`)
 fails when one differs.
@@ -28,12 +29,18 @@ fails when one differs.
 The identity installed copies rely on does not follow the name: the app id
 `dev.tastecode.desktop` (also the Windows AppUserModelId and the macOS bundle id), the Windows
 installer GUID (pinned in `apps/desktop/package.json` to the value every earlier installer
-derived from that app id; another GUID installs a second copy), the data folders, the release
-repository and the `TasteCode-<version>-…` installer names that installed copies look up.
-`node tools/scripts/check-product-name.js` (also part of `pnpm test`) lists every place that
-still writes the earlier name and fails on one that `tools/scripts/product-name-allowlist.json`
-does not explain. After a rename it also fails on each `pending` entry until that text reads
-the new name.
+derived from that app id; another GUID installs a second copy), the Windows exe file name
+`Taste Code.exe` (`win.executableName`: an in-app update keeps the shortcuts, renaming them to
+the new name, and the taskbar pin only while the exe it installs already exists at the old path;
+it also names a fresh install's folder), the data folders (`%APPDATA%\TasteCode`,
+`~/.tastecode`), the release repository and the `TasteCode-<version>-…` installer names that
+installed copies look up. Never rename the repository or the installer assets: every installed
+copy up to 0.5.1 would stop finding updates. Prompts stored in chats keep the wording of their
+day; `apps/server/src/earlier-product-names.ts` lists the earlier names their matchers still
+accept. `node tools/scripts/check-product-name.js` (also part of `pnpm test`) lists every place
+that still writes the earlier name and fails on one that `tools/scripts/product-name-allowlist.json`
+does not explain: `identity` stays for good, `kept` waits for a decision named in its reason, and
+`pending` fails once product.json names something new, until that text reads the new name.
 
 ## How installs find a release
 
@@ -41,6 +48,120 @@ The app reads the public release feed, which lists the ten newest tags, and spen
 API request only on a tag newer than the installed version. A pushed tag without a published
 release is harmless. More than ten new tags after the newest release push installs onto the
 slower full release list, which spends API quota, so avoid bursts of non-release tags.
+
+## Checklist for Tuesday 2026-12-15 (the release after 0.5.1)
+
+The first release with the new interface (`apps/ui`), cut from `dev`; the latest public
+release before it is v0.5.1. Installed 0.5.1 apps update themselves, so it reaches users' real
+data within hours. Written 2026-12-10 from `dev` `1036fae8d`, brought up to date 2026-12-12
+from `dev` `05ef2bb2f`, when the launch moved from Monday to Tuesday. A step marked **to
+confirm** could not be checked from the repository; settle it by Sunday 2026-12-13 evening,
+when everything is to be ready.
+
+Who: **Leon** (owner) builds Windows, runs the installed-upgrade test on Windows, edits the
+notes and gives the go. **Karol** builds, signs and notarizes both Mac DMGs and tests them; he
+also makes the Android and iOS app. **Luneri** is the designer: his interface `apps/ui` is the
+only interface on `dev`. Dark mode is dropped from this release.
+
+### Gates (times Europe/Berlin)
+
+The hours below are the ones planned for Monday, moved to the new days; each is **to
+confirm**.
+
+| When                 | Gate                                                                                                    |
+| -------------------- | ------------------------------------------------------------------------------------------------------- |
+| Saturday 2026-12-12  | Last features of the night run land on `dev`. After it only fixes, Luneri's visual changes, the rename. |
+| Sunday 2026-12-13    | RC: Windows on Leon's machine (by him or an agent there: **to confirm**), macOS from Karol, one commit. |
+| Sunday evening       | Everything ready: notes, version, release source, candidate approved.                                   |
+| Tuesday 16:00        | Final candidate built from the approved commit.                                                         |
+| Tuesday by 18:00     | Leon's go, after the checks under "Before publishing".                                                  |
+| Tuesday 20:00        | Publish.                                                                                                |
+| Every merge to `dev` | Hosted CI green on Windows and macOS, packaged Windows flows pass, no real data touched except copies.  |
+
+### Before the candidates (by Sunday 2026-12-13 evening)
+
+1. **Choose the version** (Leon). It must be higher than 0.5.1; 0.6.0 is proposed. One PR
+   changes `apps/desktop/package.json` `version`. Not done yet.
+2. **Decide where the release is built from** (Leon). **To confirm.** The plan says "cut from
+   `dev`", but the tools only accept `main`: `verify-release-input.js` requires
+   `EVENT_REF=refs/heads/main`, `upload-draft-release.js` refuses unless `main`'s tip is the
+   approved commit, and the **Release artifact proof** workflow runs only on `main`. `main` is
+   at 0.5.1 plus one hotfix (`dd8f42649`); `dev` is about 2,200 commits ahead, and `nightly`
+   stopped at the November 8 promotion. Either promote `dev` → `nightly` → `main` by the
+   branch model in `AGENTS.md` (two merge-commit PRs) and build from `main`, or change the
+   three checks first. The steps below assume the promotion.
+3. **The name.** The rename to "Syntax" is PR #2836, in `dev` since 2026-12-12: `product.json`
+   names Syntax and `node tools/scripts/product-name.js --write` has run; the app id, installer
+   GUID, data folders, release repository and `TasteCode-<version>-…` asset names stay (see "The product's name").
+   If any of those changed, 0.5.1 could not find or install the update.
+4. **Release notes**: the draft is `docs/release-notes/next.md`; Leon edits it.
+5. **Feedback inbox key** in the build environment (see "Feedback inbox key"); without it the
+   build hides feedback.
+
+### Build a candidate (RC1, RC2 and the final)
+
+1. Pin the commit. In a clean checkout of it, set `APPROVED_SHA` and `EVENT_SHA` to its full
+   SHA and `EVENT_REF=refs/heads/main`, then `node tools/scripts/verify-release-input.js`.
+2. Gates: `pnpm install --frozen-lockfile`, then `pnpm licenses:verify`, `pnpm lint`,
+   `pnpm typecheck`, `pnpm test`, `pnpm build`.
+3. **Windows (Leon)**: `pnpm --filter @harness/desktop dist:release --win --x64 --publish never`.
+   Plain `dist` and `dist:dir` build the dev edition, which offers every provider; only
+   `dist:release` gives the release edition (Claude Code, Codex, Grok, Cursor). The installer
+   stays unsigned, as in 0.5.1 (**to confirm** that this is still Leon's choice; signing it now
+   changes what Windows shows, not whether 0.5.1 accepts it, **to confirm** against
+   electron-updater's publisher check). Then `node tools/scripts/release-checksums.js release
+windows` and `node tools/scripts/stage-release-assets.js release <staged-dir> windows`.
+4. **macOS (Karol)**: both DMGs as in "Both Mac builds on one Apple Silicon Mac", from the same
+   commit (signing identity and Apple team unchanged from 0.5.1: **to confirm** with Karol).
+5. **Linux**: not built by these steps. `apps/desktop/package.json` has no Linux target, and
+   neither CI nor the proof workflow builds Linux. Luneri and Karol test Linux themselves;
+   whether Linux ships Tuesday, and how (#2451 AppImage, no auto-update), is **to confirm**.
+6. Combine the staged directories and run `node tools/scripts/verify-release-assets.js
+<combined-dir>`.
+
+### Before publishing (final candidate, Tuesday 16:00 to 18:00)
+
+1. **Installed 0.5.1 → new build, Windows (Leon)**, on a machine or Windows user that is not
+   his daily data: install the public `TasteCode-0.5.1-win-x64.exe`, make or copy chats into it,
+   then update to the candidate (the real updater once the draft is published, or the
+   installer over it before). Check:
+   - every project and chat is in the sidebar, old chats open with their whole history;
+   - accounts are signed in and their limits show;
+   - a new chat starts on the saved defaults and a hidden model stays hidden;
+   - one short real turn each with Claude Code, Codex, Grok and Cursor (QA had no real Claude Code
+     or Codex turn in the new interface by 2026-12-10);
+   - quit leaves no Syntax process (`Taste Code.exe` on Windows); the app starts again;
+   - **Settings > About > Check for updates** answers "up to date".
+2. **macOS (Karol)**: the same on an installed 0.5.1 for arm64, and a start of the Intel app
+   (0.5.1's report did not say whether the Intel app was started).
+3. Create one draft for the version, align it as in step 6 of "Prepare, build, then publish",
+   upload Windows with `upload-draft-release.js` and the DMGs as in "Both Mac builds", then
+   `pnpm release:check-updates --draft v<version>` with `GH_TOKEN` set: both client generations
+   must report `ok`.
+4. Paste the edited notes, fill in the commit SHA and the three SHA-256 values.
+5. Leon's go.
+
+### Publish (Tuesday 20:00)
+
+1. Publish the draft as a normal release (`prerelease=false`, `make_latest=true`).
+2. `pnpm release:check-updates` without a token: both generations `ok`; all three downloads
+   answer.
+3. An installed 0.5.1 finds the update through **Check for updates** (Leon on Windows, Karol
+   on a Mac).
+4. Update `docs/dashboard.html` (release, date, SHA) and add a "<version> published" section
+   here with sizes and digests, as for 0.5.1.
+
+### If the release is bad
+
+- **Before most installs have downloaded it**: return the release to draft (as with the Linux
+  proof on 2026-09-22). Installed 0.5.1 apps then see 0.5.1 as the newest release again and
+  stop offering the update. Apps that already updated stay on the new build: the updater never
+  downgrades.
+- **Never** replace published files or move the tag. Fix forward with a higher patch version
+  through the same steps.
+- **A user who must go back**: install 0.5.1 by hand. QA on 2026-12-09 started the official
+  0.5.1 server on data the new build had written and read every project, chat and history; the
+  0.5.1 installer over a newer install was not tried (**to confirm**).
 
 ## 0.5.1 published
 
@@ -294,7 +415,7 @@ macos-x64` runs the native-binding proof and must run as x64 (an Intel Mac, or N
 
 6. There must be one draft for the version. A preparation draft is an empty reservation,
    not a source approval. Before upload, explicitly align its target to the approved SHA,
-   its title to `Taste Code <version> — packaging proof`, and its body to
+   its title to `Syntax <version> — packaging proof`, and its body to
    `draftDescription(approvedSha)` from `tools/scripts/upload-draft-release.js`. Do this
    before any asset upload. The writer deliberately refuses a stale or mismatched draft.
 7. Set `GITHUB_REPOSITORY=Leonxlnx/tastecode`, provide the maintainer's `GITHUB_TOKEN` only
@@ -377,7 +498,7 @@ that fails here must stop the release, not be worked around.
    pnpm exec electron-builder --mac dmg zip --x64 --publish never --config.directories.output=../../release/mac-x64-out
    cd ../..
    arch -x86_64 node tools/scripts/verify-release-assets.js --containers release/mac-x64-out macos-x64
-   lipo -archs "release/mac-x64-out/mac/Taste Code.app/Contents/MacOS/Taste Code"
+   lipo -archs "release/mac-x64-out/mac/Syntax.app/Contents/MacOS/Syntax"
    ```
 
    `lipo` must print `x86_64` (and `arm64` for `release/mac-arm64-out/mac-arm64/...`). The
@@ -388,8 +509,8 @@ that fails here must stop the release, not be worked around.
 
    ```sh
    for dir in release/mac-arm64-out/mac-arm64 release/mac-x64-out/mac; do
-     codesign --verify --deep --strict --verbose=2 "$dir/Taste Code.app"
-     spctl --assess --type execute -vv "$dir/Taste Code.app"
+     codesign --verify --deep --strict --verbose=2 "$dir/Syntax.app"
+     spctl --assess --type execute -vv "$dir/Syntax.app"
    done
    for dmg in release/mac-arm64-out/TasteCode-*-mac-arm64.dmg release/mac-x64-out/TasteCode-*-mac-x64.dmg; do
      xcrun stapler validate "$dmg"

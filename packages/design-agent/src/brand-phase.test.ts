@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { DesignBrief } from './brief.js'
 import { designBrandPrompt, parseBrandPhaseOutput } from './brand-phase.js'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 
 // Dashboards are parked behind DASHBOARD_REFERENCES_ENABLED; these tests keep that path working.
 vi.mock('./dashboard-references.js', () => ({ DASHBOARD_REFERENCES_ENABLED: true }))
@@ -157,7 +158,7 @@ describe('brand phase', () => {
 
   it('locks supplied identity before filling open brand decisions', () => {
     const prompt = designBrandPrompt(brief)
-    expect(prompt).toContain('WEBSITE MOTION (TasteCode Design, hybrid)')
+    expect(prompt).toContain(`WEBSITE MOTION (${PRODUCT_NAME} Design, hybrid)`)
     expect(prompt).toContain('TASTESKILL WEBSITE RULES')
     expect(prompt).toContain('Do not turn missing material into an invented requirement')
     expect(prompt).toContain('explicit user requirements')

@@ -215,7 +215,7 @@ function readV2(db: DatabaseSync, sessionId: string): Turn[] {
           )
         }
       }
-      const failure = text((data['error'] as Row | undefined)?.['message'])
+      const failure = errorMessage(data['error'])
       if (failure) {
         turn.failed = true
         turn.items.push(errorItem(`${id}-error`, turn.id, failure, createdAt))
@@ -295,7 +295,7 @@ function readLegacy(db: DatabaseSync, sessionId: string): Turn[] {
         )
       }
     }
-    const failure = text((data['error'] as Row | undefined)?.['message'])
+    const failure = errorMessage(data['error'])
     if (failure) {
       turn.failed = true
       turn.items.push(errorItem(`${id}-error`, turn.id, failure, createdAt))
@@ -502,6 +502,20 @@ function parsed(value: unknown): Row | undefined {
   } catch {
     return undefined
   }
+}
+
+/**
+ * The text of a reply's saved error. 2.x rows keep it as `{ message }`; 1.x rows keep
+ * it as `{ name, data: { message } }`, captured in fixtures/opencode-1.18.31-v1-turns.json.
+ */
+function errorMessage(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null) return undefined
+  const row = error as Row
+  const data = row['data']
+  return (
+    text(row['message']) ??
+    (typeof data === 'object' && data !== null ? text((data as Row)['message']) : undefined)
+  )
 }
 
 function text(value: unknown): string | undefined {

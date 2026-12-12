@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { designPreviewPrompt, parsePreviewPhaseOutput, parsePreviewPlan } from './preview.js'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 
 const plan = {
   version: 1,
@@ -22,7 +23,7 @@ describe('preview plan', () => {
     expect(prompt).toContain('Do not install dependencies')
     expect(prompt).toContain('package-lock.json means npm')
     expect(prompt).toContain('Never invoke another package manager')
-    expect(prompt).toContain('TasteCode serves static projects itself')
+    expect(prompt).toContain(`${PRODUCT_NAME} serves static projects itself`)
     expect(prompt).not.toContain('write one small static file server')
     expect(parsePreviewPhaseOutput(JSON.stringify(plan))).toMatchObject({ command: 'pnpm' })
   })
