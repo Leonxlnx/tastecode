@@ -293,11 +293,11 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-12 dev 7dde4e57a (in the night to December 12 the docs #2802 to #2804, #2854,
+          >2026-12-12 dev 49cf5ba88 (in the night to December 12 the docs #2802 to #2804, #2854,
           #2644, the rename #2836, the agent's browser session #2855, computer use #2837, #2838,
-          #2842, #2843 and the test-only #2857 to #2862 merged; pop-up windows #2856 open), on dev
-          since 3317d2ad6 the luneri-ui landing (PR #2712, base 26f261e61) · launch Tuesday
-          2026-12-15 · parallel runs #2806, #2808, #2809 after the launch · nightly 8a60342f · main
+          #2842, #2843, the test-only #2857 to #2862 and pop-up windows #2856 merged), on dev since
+          3317d2ad6 the luneri-ui landing (PR #2712, base 26f261e61) · launch Tuesday 2026-12-15 ·
+          parallel runs #2806, #2808, #2809 after the launch · nightly 8a60342f · main
           dd8f4264</span
         >
       </div>
@@ -472,7 +472,7 @@
           macOS or Linux builds.
         </p>
         <p class="sub">
-          The night to December 12, dev 7dde4e57a: with Leon's go for the night's list, merged: the
+          The night to December 12, dev 49cf5ba88: with Leon's go for the night's list, merged: the
           release notes, release checklist and team facts (<a
             href="https://github.com/Leonxlnx/tastecode/pull/2802"
             >#2802</a
@@ -494,10 +494,12 @@
           was green. #2855 and computer use merged only after independent security reviews found no
           remaining way around their boundaries (the accepted limits of computer use, "consent and
           visibility, not a sandbox", are in ARCHITECTURE.md). Closed without merging: #2840 (the
-          alternative to #2841), #2265, #2335, and #2709 (landed as #2854). Still open: pop-up
-          sign-in windows #2856. Not verified on this dev: a real agent turn using the computer, the
-          pill and stop key on a real desktop, real sign-ins next to the agent's session, packaged
-          macOS or Linux builds.
+          alternative to #2841), #2265, #2335, and #2709 (landed as #2854). At 08:47 pop-up sign-in
+          windows <a href="https://github.com/Leonxlnx/tastecode/pull/2856">#2856</a> merged after
+          its review findings were fixed (hosted CI run 48947692377 green on a head with the same
+          tree as dev 49cf5ba88). Not verified on this dev: a real sign-in through a pop-up, a real
+          agent turn using the computer, the pill and stop key on a real desktop, real sign-ins next
+          to the agent's session, packaged macOS or Linux builds.
         </p>
         <div class="lanes">
           <div class="lane l-done">
@@ -1076,7 +1078,7 @@
           </div>
 
           <div class="lane l-done">
-            <header>Merged in the night to December 12 <span class="count">7</span></header>
+            <header>Merged in the night to December 12 <span class="count">8</span></header>
             <ul>
               <li>
                 <i class="tick">✓</i>
@@ -1132,22 +1134,21 @@
                   <span class="d">#2857 to #2862, test-only</span>
                 </span>
               </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >A Browser page's pop-up, such as a sign-in, opens as a small sandboxed window
+                  <span class="d"
+                    >#2856, merged on the morning of December 12 after its reviews</span
+                  >
+                </span>
+              </li>
             </ul>
           </div>
 
           <div class="lane l-todo">
-            <header>Open or closed after the night <span class="count">2</span></header>
+            <header>Closed after the night <span class="count">1</span></header>
             <ul>
-              <li>
-                <i class="tick"></i>
-                <span
-                  >Pop-up sign-in windows from Browser pages
-                  <span class="d"
-                    >#2856, open draft on top of #2855's branch: a third review found one blocker (a
-                    pop-up page could veto its own closing), fix under way</span
-                  >
-                </span>
-              </li>
               <li>
                 <i class="tick"></i>
                 <span
@@ -1284,8 +1285,8 @@
                   <span class="d"
                     >a real computer-use test; its accepted limits (not a sandbox, other programs of
                     the same user, provider sub-agents it cannot see) and its wording; the smaller
-                    weaknesses the reviews left in the agent's Browser session; pop-up windows
-                    (#2856); the names that keep "TasteCode" on purpose (#2836)</span
+                    weaknesses the reviews left in the agent's Browser session and in pop-up windows
+                    (#2855, #2856); the names that keep "TasteCode" on purpose (#2836)</span
                   >
                 </span>
               </li>
