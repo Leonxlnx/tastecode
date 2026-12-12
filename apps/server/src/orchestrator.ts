@@ -286,6 +286,13 @@ type QueuedTurnEntry = QueuedTurn & {
   options: TurnOptions
   clientSubmissionId?: string
   channel?: QueuedTurnChannel
+  /**
+   * The server saw this prompt come into this chat from this computer's proven window. Set
+   * by the server only and kept in memory only: a prompt without it (from a phone, from
+   * anywhere else, or reloaded from the database) takes back the chat's computer-use
+   * permission when it starts or joins a turn. It goes away with the entry.
+   */
+  fromDesktop?: true
 }
 type QueueState = { items: QueuedTurn[]; canSteer: boolean }
 type PendingTurnStart = {
@@ -645,12 +652,6 @@ export class Orchestrator {
   #restoringThreads = new Map<string, Promise<void>>()
   #reviewingDiffs = new Set<string>()
   #queuedTurns = new Map<string, QueuedTurnEntry[]>()
-  /**
-   * Queued prompts this computer's proven window sent. Kept in memory only: a prompt not in
-   * it (from a phone, from anywhere else, or restored after a restart) takes back the chat's
-   * computer-use permission when it starts or joins a turn.
-   */
-  #desktopQueuedTurns = new Set<string>()
   /** Chat -> ids of the engine's own sub-agents that run now (see #noteEngineSubagent). */
   #engineSubagents = new Map<string, Set<string>>()
   #emptyQueuedTurns = new Set<string>()
@@ -4112,8 +4113,8 @@ export class Orchestrator {
         ...(clientSubmissionId ? { clientSubmissionId } : {}),
       }
       this.#store.enqueueQueuedTurn({ ...queuedTurn, threadId })
-      if (origin === 'desktop') this.#desktopQueuedTurns.add(queuedTurn.id)
-      queue.push(queuedTurn)
+      // Where it came from is what this server saw on this request, never the id it carries.
+      queue.push(origin === 'desktop' ? { ...queuedTurn, fromDesktop: true } : queuedTurn)
       this.#retainQueueEntries(threadId, queue)
       this.#notifyQueue(threadId)
       if (!this.#activeTurns.has(threadId) && !this.#startingTurns.has(threadId)) {
@@ -4186,7 +4187,6 @@ export class Orchestrator {
       throw new Error('That queued prompt already started or was removed.')
     }
     queue.splice(index, 1)
-    this.#desktopQueuedTurns.delete(queuedTurnId)
     this.#retainQueueEntries(threadId, queue)
     this.#notifyQueue(threadId)
     this.#pruneIdleThreadRuntimes()
@@ -4270,7 +4270,7 @@ export class Orchestrator {
     if (!item) return
     // Its words join the running turn: a permission given before must not cover a prompt
     // that did not come from this computer's window.
-    if (!this.#desktopQueuedTurns.delete(item.id)) this.#computerUse.withdraw(threadId)
+    if (!item.fromDesktop) this.#computerUse.withdraw(threadId)
     this.#retainQueueEntries(threadId, queue)
     const claimedIds = this.#inFlightSubmissionIds.get(threadId) ?? new Set<string>()
     if (item.clientSubmissionId) {
@@ -5278,7 +5278,7 @@ export class Orchestrator {
       next.clientSubmissionId ?? (next.attachments.some(isCreatifyAttachment) ? next.id : undefined)
     // A prompt that did not come from this computer's window starts without the permission
     // the turns before it had, "Always" included: its next action asks again.
-    if (!this.#desktopQueuedTurns.has(next.id)) this.#computerUse.withdraw(threadId)
+    if (!next.fromDesktop) this.#computerUse.withdraw(threadId)
     try {
       const turnId = await this.sendTurn(
         threadId,
@@ -5296,7 +5296,6 @@ export class Orchestrator {
             }
           : undefined,
       )
-      this.#desktopQueuedTurns.delete(next.id)
       if (this.#threads.get(threadId) !== entry) return
       if (generation !== this.#panicGeneration) {
         // A panic landed while the adapter call was in flight: the user said
