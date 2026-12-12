@@ -1156,8 +1156,14 @@ same behaviour (`apps/server/src/computer-use/`).
   elsewhere.
 - **The app itself is off limits.** The driver sends no click or wheel to a window of the app's
   own processes (the desktop process that started the server, and the server), and no key or
-  text while one has the keyboard focus; the check runs in the helper right before each
-  `SendInput`, for all five tools. Screenshots still show the app.
+  text while one has the keyboard focus. The helper checks the window under the point, or the
+  one with the focus, right before each `SendInput` call that carries a click, a wheel notch, a
+  key or a typed character. Each click and each wheel notch is one call that moves the pointer
+  to that checked point and presses there (absolute coordinates over the virtual desktop), so
+  the user's own mouse cannot move the pointer between the check's point and the press; the
+  pointer is first moved there alone and must be reported exactly there, or nothing is pressed.
+  The focus can still change between that check and a key (another program, or the user,
+  switching windows in that instant). Screenshots take no input and still show the app.
 - **Control.** One chat controls the computer at a time and one action runs at a time. A chat
   controls it from its first allowed action until its turn ends (`computerUse.changed` tells
   windows). `computerUse.stop` ends the action under way, takes the permission back and stops
@@ -1186,7 +1192,8 @@ same behaviour (`apps/server/src/computer-use/`).
   copy of PowerShell; one process serves the server and ends after five idle minutes. Ending it
   is how an action under way is stopped. macOS has no driver yet (`available: false`).
 - **Tests.** The real driver runs against the real screen only on a hosted Windows CI runner
-  (`windows-driver.ci.test.ts`: its own window, a screenshot, a click, typing, keys); everywhere
+  (`windows-driver.ci.test.ts`: its own window, a screenshot, a click that lands on its point
+  after the pointer was moved elsewhere, typing, keys); everywhere
   else it is skipped, because on a developer's computer it would act on their desktop.
 
 ---
