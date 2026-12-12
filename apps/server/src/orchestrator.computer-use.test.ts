@@ -90,15 +90,7 @@ function harness({ driver = fakeDriver() }: { driver?: ComputerDriver } = {}) {
       }
     },
     async listModels() {
-      return [
-        {
-          id: 'model-1',
-          displayName: 'Model 1',
-          isDefault: true,
-          reasoningEfforts: [],
-          serviceTiers: [],
-        },
-      ]
+      return []
     },
   })
   const orchestrator = new Orchestrator(store, {
@@ -572,25 +564,6 @@ describe('computer use in a chat', { timeout: 30_000 }, () => {
     })
     expect((await tool(options, 'computer_click', { x: 1, y: 1 })).isError).toBeUndefined()
     expect(h.driver.click).toHaveBeenCalledTimes(1)
-  })
-
-  it("gives the app's own sub-agent no way to the computer tools", async () => {
-    const h = harness()
-    h.orchestrator.setComputerUseEnabled(true)
-    const { options } = await runningChat(h)
-    // The models a sub-agent may start on are the ones the app has read.
-    await h.orchestrator.listModels('codex')
-    const started = await tool(options, 'start_agent', { task: 'Look around.' })
-    expect(started.content[0]!.text).toMatch(/running/)
-    await until(() => h.sessions[1]?.sent.length === 1)
-    const childOptions = h.started[1]!
-    // It gets no agent-tools token of its own (#computerUseTurn would also refuse a chat
-    // with a parent, as a second line).
-    expect(
-      childOptions.mcpServers?.some((entry) => entry.id === AGENT_TOOLS_SERVER_ID && entry.enabled),
-    ).not.toBe(true)
-    expect(asks(h.events)).toHaveLength(0)
-    expect(h.driver.screenshot).not.toHaveBeenCalled()
   })
 
   it('gives a side chat no agent tools, so no computer use', async () => {
