@@ -5022,7 +5022,14 @@
                   sign-in code or payment fields; no downloads or permission prompts; page text and
                   console come back quoted as data, not instructions, and bounded; a bar says the
                   agent is using the browser, with Stop, which refuses every further command until
-                  the turn ends; with no window showing the chat a call fails at once</span
+                  the turn ends; with no window showing the chat a call fails at once; agent pages
+                  run in a browser session of their own, in memory and empty at every start, that
+                  never holds the user's sign-ins, site data, extensions or permissions (every
+                  permission refused, every download dropped, the same request guard); a command for
+                  a Browser tab showing a page in the user's session first moves the tab into the
+                  agent's session (the same address reloaded, signed out), and the user's own
+                  navigation moves it back; the desktop shell refuses every agent read or action on
+                  a tab in the user's session (#2855)</span
                 ></span
               ></label
             >
@@ -5085,10 +5092,10 @@
                   address until reset; the browser keys pressed inside a page work again in the new
                   interface; Settings › Browser adds unpacked Chrome extensions (copied into the
                   data folder, loaded into the Browser's session only), turns them on and off and
-                  removes them, forgets a site's permissions, and clears browsing data. Extensions
-                  get what Electron supports: content scripts, background scripts, runtime
-                  messaging, storage, scripting, parts of tabs; no toolbar buttons or pop-ups,
-                  context menus, declarativeNetRequest, Web Store or .crx</span
+                  removes them, forgets a site's permissions, and clears browsing data (the agent's
+                  session too). Extensions get what Electron supports: content scripts, background
+                  scripts, runtime messaging, storage, scripting, parts of tabs; no toolbar buttons
+                  or pop-ups, context menus, declarativeNetRequest, Web Store or .crx</span
                 ></span
               ></label
             >
