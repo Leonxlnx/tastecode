@@ -2364,6 +2364,13 @@ export function startServer(
 
   return {
     port,
+    /**
+     * The desktop's stop key, or its main window closing: every chat's computer use stops.
+     * The desktop process asks for it directly, so it works when the window's page does not.
+     */
+    stopComputerUse: () => {
+      orchestrator.stopComputerUse()
+    },
     close: async () => {
       historyClosing = true
       clearTimeout(backgroundTimer)
