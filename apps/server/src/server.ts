@@ -35,6 +35,7 @@ import { storeLocation } from './data-location.js'
 import { acquireDataLease } from './data-lease.js'
 import { BrowserCommandCoordinator } from './browser-commands.js'
 import { ComputerUseAllowRefusedError, type ApprovalClient } from './computer-use/broker.js'
+import { chatChangedBy } from './computer-use/chat-changes.js'
 import { appProcessIds, WindowsComputerDriver } from './computer-use/windows-driver.js'
 import { DesktopIndicator, type IndicatorNotice } from './computer-use/indicator.js'
 import { PreviewCaptureCoordinator } from './preview-capture.js'
@@ -1056,6 +1057,13 @@ export function startServer(
     if (phoneLinks.has(socket) && !PHONE_METHODS.has(method)) {
       respondError(socket, id, ErrorCode.FORBIDDEN, `${method} is not available from a phone`)
       return
+    }
+    // Whatever anything but the proven window does to a chat (a prompt, an answer to any
+    // approval or question, its provider, settings or access mode) is not covered by computer
+    // use allowed at the computer: that permission goes first. See CHAT_READS.
+    const changedChat = chatChangedBy(method, params)
+    if (changedChat !== undefined && clientKind(socket) !== 'desktop') {
+      orchestrator.withdrawComputerUse(changedChat)
     }
     // Store reads that arrived in the same batch answer first; see PROVIDER_READS.
     if (PROVIDER_READS.has(method)) await new Promise<void>((resolve) => setImmediate(resolve))
@@ -2109,10 +2117,9 @@ export function startServer(
 
       case 'thread.sendTurn': {
         const p = parseParams(method, params)
+        // Where it came from goes with the prompt; from anywhere but the proven window it has
+        // already taken back the chat's computer use (handleMessage).
         const origin = clientKind(socket)
-        // What a phone (or any other client) asks for is not covered by computer use allowed
-        // at the computer.
-        if (origin !== 'desktop') orchestrator.withdrawComputerUse(p.threadId)
         if (providerHistoryReady?.runningElsewhere(p.threadId))
           throw new Error(
             `This chat is running in ${elsewhereName(p.threadId)} right now. Send your message when that turn ends.`,

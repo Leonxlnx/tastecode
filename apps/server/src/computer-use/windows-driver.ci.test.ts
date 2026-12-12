@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -36,6 +36,10 @@ $box = New-Object System.Windows.Forms.TextBox
 $box.Location = New-Object System.Drawing.Point(20, 20)
 $box.Width = 440
 $form.Controls.Add($box)
+$box.Add_MouseDown({
+  [Console]::Out.WriteLine('CLICK:' + $_.X + ',' + $_.Y)
+  [Console]::Out.Flush()
+})
 $box.Add_KeyDown({
   if ($_.KeyCode -eq 'Return') {
     [Console]::Out.WriteLine('TEXT:' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($box.Text)))
@@ -101,6 +105,16 @@ function pixelOf(png: Buffer, x: number, y: number): [number, number, number] {
     previous = row
   }
   return [row[x * channels]!, row[x * channels + 1]!, row[x * channels + 2]!]
+}
+
+/** Puts the real pointer elsewhere, from another process, as the user's own mouse would. */
+function moveCursor(x: number, y: number) {
+  execFileSync(windowsPowerShell(), [
+    '-NoProfile',
+    '-NonInteractive',
+    '-Command',
+    `Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(${x}, ${y})`,
+  ])
 }
 
 describe.runIf(ON_CI_RUNNER)('Windows computer use on a CI runner', () => {
@@ -186,7 +200,12 @@ describe.runIf(ON_CI_RUNNER)('Windows computer use on a CI runner', () => {
     expect(b).toBeGreaterThan(200)
 
     const reported = next('TEXT:')
+    // The pointer is somewhere else just before (as when the user moves the mouse): the click
+    // still lands on the point it was aimed at, the text box's (10, 8).
+    moveCursor(Math.floor(screen.width * 0.9), Math.floor(screen.height * 0.9))
+    const clicked = next('CLICK:')
     await driver.click({ x: boxX, y: boxY }, 'left', 1, signal)
+    expect((await clicked).split(',').map(Number)).toEqual([10, 8])
     await driver.type('replace me', signal)
     // A WinForms text box has no Ctrl+A; Home, then Shift+End, selects its text (a held key).
     await driver.key({ modifiers: [], key: 'home' }, signal)
