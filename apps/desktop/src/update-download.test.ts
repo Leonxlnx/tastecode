@@ -111,13 +111,25 @@ function options(change: Partial<VerifiedDownload> = {}): VerifiedDownload {
 
 const stored = () => path.join(directory, `${sha256}.dmg`)
 
+/**
+ * The stored file holds exactly the asset's bytes. `toEqual` walks a 256 KB Buffer through
+ * its generic deep equality one element at a time: 5-8 s per comparison on a busy machine,
+ * far longer than the download it checks, which pushed these cases past their 5 s timeout.
+ * The same length and the first differing byte (-1: none) give the same verdict in
+ * milliseconds and say where a wrong file goes wrong.
+ */
+function expectAsset(actual: Buffer) {
+  expect(actual.length).toBe(bytes.length)
+  expect(actual.findIndex((byte, index) => byte !== bytes[index])).toBe(-1)
+}
+
 describe('resumable update downloads', () => {
   it('downloads and verifies a fresh asset with whole-file progress', async () => {
     const onProgress = vi.fn()
     const file = await downloadVerified(options({ onProgress }))
 
     expect(file).toBe(stored())
-    expect(await readFile(file)).toEqual(bytes)
+    expectAsset(await readFile(file))
     expect(requests).toEqual([{ range: undefined }])
     expect(onProgress).toHaveBeenLastCalledWith(
       expect.objectContaining({ total: bytes.length, transferred: bytes.length, percent: 100 }),
@@ -128,7 +140,7 @@ describe('resumable update downloads', () => {
     await writeFile(stored(), bytes.subarray(0, 100_000))
     const onProgress = vi.fn()
 
-    expect(await readFile(await downloadVerified(options({ onProgress })))).toEqual(bytes)
+    expectAsset(await readFile(await downloadVerified(options({ onProgress }))))
     expect(requests).toEqual([{ range: 'bytes=100000-' }])
     const first = onProgress.mock.calls[0]![0]
     expect(first.transferred).toBeGreaterThan(100_000)
@@ -138,7 +150,7 @@ describe('resumable update downloads', () => {
     behavior = 'ignore-ranges'
     await writeFile(stored(), bytes.subarray(0, 100_000))
 
-    expect(await readFile(await downloadVerified(options()))).toEqual(bytes)
+    expectAsset(await readFile(await downloadVerified(options())))
     expect(requests).toEqual([{ range: 'bytes=100000-' }])
   })
 
@@ -146,7 +158,7 @@ describe('resumable update downloads', () => {
     behavior = 'refuse-ranges'
     await writeFile(stored(), bytes.subarray(0, 100_000))
 
-    expect(await readFile(await downloadVerified(options()))).toEqual(bytes)
+    expectAsset(await readFile(await downloadVerified(options())))
     expect(requests).toEqual([{ range: 'bytes=100000-' }, { range: undefined }])
   })
 
@@ -163,7 +175,7 @@ describe('resumable update downloads', () => {
 
     await expect(downloadVerified(options())).rejects.toThrow(/hash or size/)
     await expect(stat(stored())).rejects.toThrow()
-    expect(await readFile(await downloadVerified(options()))).toEqual(bytes)
+    expectAsset(await readFile(await downloadVerified(options())))
   })
 
   it('keeps what arrived before a cancellation for the next attempt', async () => {
@@ -177,7 +189,7 @@ describe('resumable update downloads', () => {
 
     behavior = 'ranges'
     requests = []
-    expect(await readFile(await downloadVerified(options()))).toEqual(bytes)
+    expectAsset(await readFile(await downloadVerified(options())))
     expect(requests).toEqual([{ range: `bytes=${bytes.length / 2}-` }])
   })
 
@@ -188,7 +200,7 @@ describe('resumable update downloads', () => {
 
     behavior = 'ranges'
     requests = []
-    expect(await readFile(await downloadVerified(options()))).toEqual(bytes)
+    expectAsset(await readFile(await downloadVerified(options())))
     expect(requests).toEqual([{ range: `bytes=${bytes.length / 2}-` }])
   })
 
@@ -214,7 +226,7 @@ describe('resumable update downloads', () => {
       return originalRm(target, settings)
     })
     try {
-      expect(await readFile(await downloadVerified(options()))).toEqual(bytes)
+      expectAsset(await readFile(await downloadVerified(options())))
       expect(removal).toHaveBeenCalledWith(locked, expect.any(Object))
       expect(await readFile(path.join(locked, 'older.dmg'), 'utf8')).toBe('older release')
     } finally {
@@ -234,7 +246,7 @@ describe('resumable update downloads', () => {
 
     behavior = 'ranges'
     requests = []
-    expect(await readFile(await downloadVerified(options()))).toEqual(bytes)
+    expectAsset(await readFile(await downloadVerified(options())))
     expect(requests).toEqual([{ range: kept > 0 ? `bytes=${kept}-` : undefined }])
   })
 
@@ -255,13 +267,13 @@ describe('resumable update downloads', () => {
   it('keeps the range when GitHub redirects to its storage host', async () => {
     behavior = 'redirect'
     await writeFile(stored(), bytes.subarray(0, 100_000))
-    expect(await readFile(await downloadVerified(options()))).toEqual(bytes)
+    expectAsset(await readFile(await downloadVerified(options())))
     expect(requests).toEqual([{ range: 'bytes=100000-' }])
   })
 
   it('starts over when more bytes are stored than the asset has', async () => {
     await writeFile(stored(), Buffer.concat([bytes, Buffer.from('extra')]))
-    expect(await readFile(await downloadVerified(options()))).toEqual(bytes)
+    expectAsset(await readFile(await downloadVerified(options())))
     expect(requests).toEqual([{ range: undefined }])
   })
 
