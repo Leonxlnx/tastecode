@@ -82,8 +82,12 @@ export type SubagentChildSpec = {
   task: string
 }
 
-/** What a finished child turn left: its last answer and the files it changed. */
-export type SubagentOutcome = { answer?: string | undefined; changedPaths: string[] }
+/** What a finished child turn left: its last answer, its last error and the files it changed. */
+export type SubagentOutcome = {
+  answer?: string | undefined
+  error?: string | undefined
+  changedPaths: string[]
+}
 
 /** The account a new sub-agent runs as, or why none of its provider's can take it now. */
 export type SubagentPlacement =
@@ -157,7 +161,7 @@ export interface SubagentHost {
   stopChild(threadId: string): Promise<void>
   /** Ends the child's agent process; its chat stays readable. */
   releaseChild(threadId: string): Promise<void>
-  /** The child's answer and changed files once a turn ended, from its recorded transcript. */
+  /** The child's answer, error and changed files once a turn ended, from its recorded transcript. */
   outcome(threadId: string, turnId: string): SubagentOutcome
   /** Records an event on the parent's transcript and sends it to clients. */
   recordOnParent(parentThreadId: string, event: DomainEvent): void
@@ -554,19 +558,23 @@ export class SubagentBroker implements AgentToolsBroker {
       case 'turn.completed': {
         const outcome = this.#host.outcome(threadId, event.turnId)
         live.changedPaths = outcome.changedPaths
-        if (event.status === 'failed' && this.#mayMove(live)) {
-          void this.#failOrMove(live, { answer: outcome.answer })
-          return
-        }
-        this.#finish(
-          live,
+        const state =
           event.status === 'completed'
             ? 'completed'
             : event.status === 'interrupted'
               ? 'stopped'
-              : 'failed',
-          outcome.answer,
-        )
+              : 'failed'
+        // A failed turn that left no answer tells why with the error it ended on.
+        const reason = state === 'failed' && !outcome.answer?.trim() && outcome.error?.trim()
+        if (state === 'failed' && this.#mayMove(live)) {
+          void this.#failOrMove(live, {
+            answer: outcome.answer,
+            error: reason ? shorten(reason, SUBAGENT_LIMITS.resultCharacters) : undefined,
+          })
+          return
+        }
+        if (reason) live.error ??= shorten(reason, SUBAGENT_LIMITS.resultCharacters)
+        this.#finish(live, state, outcome.answer)
         return
       }
       case 'thread.error':
