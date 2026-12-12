@@ -1,5 +1,5 @@
-import type { WebContents } from 'electron'
-import { browserGuestUrl, isAgentSessionGuest } from './embedded-browser.js'
+import type { IpcMainInvokeEvent, WebContents } from 'electron'
+import { browserGuestUrl, isAgentSessionGuest, setAgentDrivenGuest } from './embedded-browser.js'
 
 /**
  * The only way an agent's command reaches a page: the window names a guest by its webContents
@@ -55,6 +55,47 @@ export function parseAgentAct(value: unknown): AgentBrowserAct {
   }
   if (kind === 'load') return { kind, url: browserGuestUrl(act!['url']) }
   throw new Error('Invalid agent browser request')
+}
+
+/** The part of Electron's ipcMain the handlers below use. */
+export type AgentBrowserIpc = {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Electron's own listener type
+  handle(channel: string, listener: (event: IpcMainInvokeEvent, ...args: any[]) => unknown): void
+}
+
+/**
+ * The window's three calls for the in-app browser tab an agent drives. Only a tab in the agent's
+ * own session can be driven: a tab in the user's session, the app's window or a pop-up window is
+ * refused, so an agent never acts with the user's sign-ins. `lookup` is webContents.fromId.
+ */
+export function handleAgentBrowserIpc(
+  ipc: AgentBrowserIpc,
+  requireOwnRenderer: (contents: WebContents) => void,
+  lookup: (id: number) => Guest | undefined,
+): void {
+  ipc.handle('harness:agentBrowserGuest', (event, webContentsId: unknown, driven: unknown) => {
+    requireOwnRenderer(event.sender)
+    if (!Number.isSafeInteger(webContentsId) || typeof driven !== 'boolean')
+      throw new Error('Invalid agent browser guest')
+    // Letting go of a tab is always allowed (it may already be gone).
+    if (driven) agentGuest(webContentsId, lookup)
+    setAgentDrivenGuest(webContentsId as number, driven)
+  })
+
+  // Every read or action of an agent's command on its page runs here, after the session check.
+  ipc.handle(
+    'harness:agentBrowserIsolated',
+    async (event, webContentsId: unknown, code: unknown) => {
+      requireOwnRenderer(event.sender)
+      const act = parseAgentAct({ kind: 'isolated', code })
+      return runAgentAct(agentGuest(webContentsId, lookup), act)
+    },
+  )
+  ipc.handle('harness:agentBrowserAct', async (event, webContentsId: unknown, value: unknown) => {
+    requireOwnRenderer(event.sender)
+    const act = parseAgentAct(value)
+    return runAgentAct(agentGuest(webContentsId, lookup), act)
+  })
 }
 
 /** Runs one checked act on the agent's page. */

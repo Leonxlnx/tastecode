@@ -54,10 +54,10 @@ import { badgeBitmap, badgeDescription } from './attention-badge.js'
 import { ChatNotifier, type ShownNotification } from './chat-notifier.js'
 import { clipboardText } from './clipboard-text.js'
 import { droppedFolderPaths, MAX_DROPPED_PROJECT_PATHS } from './dropped-folder-paths.js'
-import { agentGuest, parseAgentAct, runAgentAct } from './agent-browser-access.js'
+import { handleAgentBrowserIpc } from './agent-browser-access.js'
 import { createBrowserProfile } from './browser-profile.js'
 import { forwardBrowserShortcuts } from './browser-shortcuts.js'
-import { configureEmbeddedBrowser, setAgentDrivenGuest } from './embedded-browser.js'
+import { configureEmbeddedBrowser } from './embedded-browser.js'
 import { configureImageContextMenu } from './image-context-menu.js'
 import { createKeepAwake } from './keep-awake.js'
 import { isMacHapticPattern, MacOSHaptics } from './macos-haptics.js'
@@ -1575,33 +1575,9 @@ ipcMain.handle('harness:previewViewedImage', async (event, reference: unknown) =
 // The in-app Browser's downloads, extensions and site permissions.
 browserProfile.handleIpc(requireOwnRenderer)
 
-// The in-app browser tab an agent drives. Only a tab in the agent's own session can be driven
-// (agent-browser-access.ts): a tab in the user's session is refused, so an agent never acts
-// with the user's sign-ins.
-const agentLookup = (id: number) => webContents.fromId(id) ?? undefined
-ipcMain.handle('harness:agentBrowserGuest', (event, webContentsId: unknown, driven: unknown) => {
-  requireOwnRenderer(event.sender)
-  if (!Number.isSafeInteger(webContentsId) || typeof driven !== 'boolean')
-    throw new Error('Invalid agent browser guest')
-  // Letting go of a tab is always allowed (it may already be gone).
-  if (driven) agentGuest(webContentsId, agentLookup)
-  setAgentDrivenGuest(webContentsId as number, driven)
-})
-
-// Every read or action of an agent's command on its page runs here, after the session check.
-ipcMain.handle(
-  'harness:agentBrowserIsolated',
-  async (event, webContentsId: unknown, code: unknown) => {
-    requireOwnRenderer(event.sender)
-    const act = parseAgentAct({ kind: 'isolated', code })
-    return runAgentAct(agentGuest(webContentsId, agentLookup), act)
-  },
-)
-ipcMain.handle('harness:agentBrowserAct', async (event, webContentsId: unknown, value: unknown) => {
-  requireOwnRenderer(event.sender)
-  const act = parseAgentAct(value)
-  return runAgentAct(agentGuest(webContentsId, agentLookup), act)
-})
+// The in-app browser tab an agent drives: only a tab in the agent's own session
+// (agent-browser-access.ts), so an agent never acts with the user's sign-ins.
+handleAgentBrowserIpc(ipcMain, requireOwnRenderer, (id) => webContents.fromId(id) ?? undefined)
 
 ipcMain.handle('harness:revealPath', (event, value: unknown) => {
   requireOwnRenderer(event.sender)
